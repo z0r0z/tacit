@@ -40,8 +40,8 @@ export const V2_DEPLOYMENTS = Object.freeze({
     usdc: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
     usdt: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
     usds: '0xdC035D45d973E3EC169d2276DDab16f1e407384F',
-    // TacitV2StableZap2 (USDe, BOLD into DAI): the zero address until it is deployed, and while it is zero neither coin is offered.
-    stableZap2: '0x0000000000000000000000000000000000000000',
+    // TacitV2StableZap2 (USDe, BOLD into DAI): swaps USDe through one Curve pool and BOLD through two, and deposits in the same transaction. Beta only. While this is the zero address neither coin is offered.
+    stableZap2: '0x0000000000028bA55dCfb437AeddE0Bd7aE7d5d2',
     usde: '0x4c9EDD5852cd905f086C759E8383e09bff1E68B3',
     bold: '0x6440f144b7e50D6a8439336510312d2F54beB01D',
     quoter: '0x000000bd2DB80567c23E353ca95a251c573cBf9B',
