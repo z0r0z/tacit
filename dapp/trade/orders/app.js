@@ -3,7 +3,7 @@
 // The calldata and the pricing are evm-limit-orders.js and evm-dutch-orders.js (both run against a mainnet fork); this file reads, draws and sends.
 import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
 import { $, esc, ethCall, rpc, word, wordAt, now as wallNow, fmtUnits, parseUnits, plain, usd, sig, short } from '/trade/util.js?cb=9c8b4133';
-import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=37e86fc6';
+import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=dc5b8205';
 import { kindOf, resolveRecipient } from '/trade/orders/names.js?cb=adb40914';
 import { SWAPBOARD, EXPIRY_CHOICES, buildPlaceOrder, buildCancel, readTacOrders, readInitial, filledBps, legsFromPrice, encQuoteFill, decQuoteFill } from '/evm-limit-orders.js?cb=66fc3fbf';
 import {
@@ -81,8 +81,12 @@ function reprice() {
   S.rows = S.raw.map((x) => (x.board === 'dutch' ? dutchRow(x.l, x.l.kind, t) : swapRow(x.o, t))).filter(Boolean);
   if (S.T.pin && !S.rows.some((r) => r.key === S.T.pin)) S.T.pin = null;      // the order it named is gone: back to the best price
 }
-const visible = () => S.rows.filter((r) => visibleTo(r, me()) && (r.live || lc(r.maker) === lc(me())));
-const mineRows = () => S.rows.filter((r) => lc(r.maker) === lc(me()));
+// What is left of an order under 0.01 TAC is the dust a run of fills leaves behind: nobody can take it for a price worth a transaction, so it is not
+// the book (not on the map, not a card, not the best ask, not a leg of the best-price plan). Its maker still sees it, to cancel and take the rest back.
+const DUST = 10n ** 16n;
+const isMine = (r) => lc(r.maker) === lc(me());
+const visible = () => S.rows.filter((r) => visibleTo(r, me()) && (r.live || isMine(r)) && (r.tac >= DUST || isMine(r)));
+const mineRows = () => S.rows.filter(isMine);
 const ammE18 = () => (S.amm ? BigInt(Math.round(S.amm * 1e18)) : null);
 
 // ── formatting ─────────────────────────────────────────────────────────────────
@@ -100,8 +104,9 @@ const priceTxt = (p) => usdPx(p) || `${pxTxt(p)} ETH`;
 const roundSig = (v, n = 5) => { const t = v.toString(); if (t.length <= n) return v; const m = 10n ** BigInt(t.length - n); return ((v + m / 2n) / m) * m; };
 const usdOf = (eth) => (S.ethUsd && Number.isFinite(eth) ? usd(eth * S.ethUsd) : '');
 const span = (t) => { if (t <= 0) return 'now'; const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600), m = Math.floor((t % 3600) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${Math.max(1, m)}m`; };
-const tacTxt = (w) => fmtUnits(w, 18, w >= 10n ** 20n ? 0 : 2);
-const ethTxt = (w) => fmtUnits(w, 18, w >= 10n ** 18n ? 3 : 5);
+// (an amount too small for the digits shown reads "<0.01", never a bare 0: a card that says 0 TAC cannot be told from an empty one)
+const tacTxt = (w) => (w > 0n && w < 10n ** 16n ? '<0.01' : fmtUnits(w, 18, w >= 10n ** 20n ? 0 : 2));
+const ethTxt = (w) => (w > 0n && w < 10n ** 13n ? '<0.00001' : fmtUnits(w, 18, w >= 10n ** 18n ? 3 : 5));
 // How far a price sits from the pool, signed so that + is always better for whoever takes it.
 const edge = (r) => (S.amm ? (r.kind === 'sell' ? -1 : 1) * pctFrom(f18(r.priceNow), S.amm) : null);
 
@@ -123,14 +128,15 @@ function paintHero() {
   if (S.amm == null) { px.textContent = '…'; return; }
   px.textContent = S.ethUsd ? usd(S.amm * S.ethUsd) : sig(S.amm, 4);
   const top = topOfBook(visible(), me()), a = ammE18();
-  const chip = (label, p, sign) => {
-    if (!(p && a)) return '';
+  // the same small-label stats as the price page's head: what the pool says, the best a taker can get from the orders on either side, how many there are
+  const st = (label, v) => `<span class="st"><i>${label}</i> <span class="v">${v}</span></span>`;
+  const best = (label, p, sign) => {
+    if (!S.loaded) return st(label, '<span class="mute">…</span>');
+    if (!(p && a)) return st(label, '<span class="mute">None yet</span>');
     const pc = pctFrom(f18(p), S.amm), t = tone(sign * -pc);
-    return `<span class="hchip"><i>${label}</i> <b class="num">${priceTxt(p)}</b> <span class="${t}">${vsShort(pc)}</span></span>`;
+    return st(label, `<b class="num">${priceTxt(p)}</b> <span class="${t}">${vsShort(pc)}</span>`);
   };
-  sub.innerHTML = `<span class="num">Pool price <b>${sig(S.amm, 4)}</b> ETH per TAC</span>`
-    + chip('Buy from', top.ask, 1) + chip('Sell into', top.bid, -1)
-    + `<span class="mute">${S.loaded ? `${visible().filter((r) => r.live).length} orders` : 'Reading the boards…'}</span>`;
+  sub.innerHTML = `<span class="stats">${st('Pool price', `<b class="num">${sig(S.amm, 4)}</b> ETH per TAC`)}${best('Buy from', top.ask, 1)}${best('Sell into', top.bid, -1)}${st('Open orders', S.loaded ? `<b class="num">${visible().filter((r) => r.live).length}</b>` : '<span class="mute">…</span>')}</span>`;
 }
 
 // ── map ────────────────────────────────────────────────────────────────────────
@@ -181,18 +187,19 @@ function cardHtml(r, t) {
   const pcv = S.amm ? pctFrom(p, S.amm) : null;
   const state = pcv == null ? '' : `<span class="oc-e ${mine ? '' : tone(e)}"${mine ? '' : ' title="Green: a better price than the pool for whoever takes it. Red: worse."'}>${vsPool(pcv)}</span>`;
   const prog = r.filledBps > 0 ? `<div class="oc-bar" title="${(r.filledBps / 100).toFixed(1)}% filled"><i style="width:${Math.min(100, r.filledBps / 100)}%"></i></div>` : '';
+  const filled = r.filledBps > 0 ? ` · ${r.filledBps < 100 ? 'under 1' : Math.min(99, Math.round(r.filledBps / 100))}% filled` : '';
   const act = mine
     ? `<button class="btn ghost oc-b" type="button" data-act="cancel" data-key="${r.key}"${S.busy ? ' disabled' : ''}>${r.live ? 'Cancel' : 'Reclaim'}</button>`
     : canTake(r, me()) ? `<button class="btn oc-b ${sell ? '' : 'alt'}" type="button" data-act="take" data-key="${r.key}">${sell ? 'Buy TAC' : 'Sell TAC'}</button>`
       : `<span class="oc-na">${r.private ? 'Private offer' : 'Not open yet'}</span>`;
-  return `<article class="oc ${sell ? 'sell' : 'buy'}${mine ? ' mine' : ''}${S.T.pin === r.key ? ' pin' : ''}" data-key="${r.key}" tabindex="0" aria-label="${sell ? 'Sell' : 'Buy'} TAC order">
+  return `<article class="oc ${sell ? 'sell' : 'buy'}${mine ? ' mine' : ''}${S.T.pin === r.key ? ' pin' : ''}" data-key="${r.key}" tabindex="0" aria-label="${esc(s.label)}${mine ? ', yours' : ''}">
     <header><span class="oc-k"><i></i>${sell ? 'Selling TAC' : 'Buying TAC'}${mine ? ' · yours' : ''}</span><span class="oc-ts">${chips.join('')}</span></header>
     <div class="oc-p"><b class="num">${usdPx(r.priceNow) || pxTxt(r.priceNow)}</b><span> per TAC</span>${S.ethUsd ? `<em class="num">${pxTxt(r.priceNow)} ETH</em>` : ''}</div>
     ${state}
     <div class="oc-s" data-spark="${r.key}"></div>
     <div class="oc-kv"><span class="num"><b>${tacTxt(r.tac)}</b> TAC</span><span class="num">${ethTxt(r.eth)} ETH</span></div>
-    <p class="oc-l">${line}${!r.partial && !r.curve ? ' · whole only' : ''}</p>
-    ${prog}${act}
+    <p class="oc-l">${line}${!r.partial && !r.curve ? ' · whole only' : ''}${filled}</p>
+    <div class="oc-a">${prog}${act}</div>
   </article>`;
 }
 function paintCards() {
@@ -439,7 +446,7 @@ function updateTake() {
   const T = S.T, buy = T.side === 'buy';
   computePlan(); askPool();
   const pin = T.pin ? S.rows.find((r) => r.key === T.pin) : null;
-  host.querySelector('#pin').innerHTML = pin ? `<div class="callout"><span>Taking one order: ${typeOf(pin).toLowerCase()} at ${pxTxt(pin.priceNow)} ETH per TAC</span><button class="linkbtn" type="button" data-act="unpin">Best price</button></div>` : '';
+  host.querySelector('#pin').innerHTML = pin ? `<div class="callout"><span>Taking one ${typeOf(pin).toLowerCase()} order at <b class="num">${priceTxt(pin.priceNow)}</b></span><button class="linkbtn" type="button" data-act="unpin">Use best price</button></div>` : '';
   const plan = T.plan, el = host.querySelector('#plan');
   const gotUnit = buy ? 'TAC' : 'ETH', payUnit = buy ? 'ETH' : 'TAC', fmtG = buy ? tacTxt : ethTxt, fmtP = buy ? ethTxt : tacTxt;
   if (!S.loaded) { el.innerHTML = '<p class="note">Reading the order boards…</p>'; return; }
@@ -454,7 +461,7 @@ function updateTake() {
   el.innerHTML = `<table class="table plan"><thead><tr><th>Order</th><th class="r">You get</th></tr></thead><tbody>${rowsHtml}</tbody></table>
     <div class="kv tot"><span>You get</span><b class="num">${fmtG(plan.got)} ${gotUnit}${buy && S.ethUsd ? '' : ''}</b></div>
     <div class="kv"><span>You ${buy ? 'pay' : 'sell'}</span><b class="num">${fmtP(plan.spent)} ${payUnit}${plan.left > 0n ? ` <i class="mute">(${fmtP(plan.left)} left over)</i>` : ''}</b></div>
-    ${avgPc != null ? `<div class="kv"><span>Average price</span><b class="num">${S.ethUsd ? `${usd(avg * S.ethUsd)} per TAC` : `${sig(avg, 4)} ETH per TAC`} · <span class="${Math.abs(avgPc) < 0.5 ? '' : (buy ? avgPc <= 0 : avgPc >= 0) ? 'ok' : 'err'}">${vsPool(avgPc)}</span></b></div>` : ''}
+    ${avgPc != null ? `<div class="kv"><span>Average price</span><b class="num">${S.ethUsd ? usd(avg * S.ethUsd) : `${sig(avg, 4)} ETH per TAC`} · <span class="${Math.abs(avgPc) < 0.5 ? '' : (buy ? avgPc <= 0 : avgPc >= 0) ? 'ok' : 'err'}">${vsPool(avgPc)}</span></b></div>` : ''}
     <div class="poolcmp" id="poolcmp"></div>`;
   renderPool(el, plan);
 }
