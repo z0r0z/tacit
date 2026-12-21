@@ -1803,15 +1803,27 @@ async function publishSwap(short, row, router, current = () => true) {
   const unknown = () => said('Swap publication is unconfirmed. No withdrawal was sent. Check your Ethereum wallet before trying again.');
   if (!current() || typeof cfg.intentReceipt !== 'function') throw unknown();
   const forget = () => { try { replaceIntent(short, row, null); } catch {} };
-  let hash;
+  // Without phase reports the outcome is ambiguous. Once the wallet starts
+  // submission, a lost reply must never discard recovery information.
+  let hash, phase;
   try {
     hash = sentHash(await sendTx({
       to: router, data: intentCall('announce', row.intent), value: 0n,
       label: 'Publish the swap details on Ethereum, so they can be recovered',
-      onWalletPhase: () => { if (!current()) throw unknown(); },
+      onWalletPhase: step => {
+        if (!current()) throw new Error('Wallet changed before publication.');
+        phase = step;
+      },
     }));
   }
   catch (e) {
+    if (phase === 'prepare') {
+      forget();
+      const message = e?.code === -32002 || /already pending/i.test(String(e?.message || ''))
+        ? 'Your wallet already has a request open. Finish it there, then press again.'
+        : 'Could not prepare the wallet for publication. No withdrawal was sent. Check your Ethereum connection.';
+      throw said(message, { cause: e });
+    }
     if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') {
       forget();
       throw said('You cancelled publishing the swap details. No withdrawal was sent.', { cause: e });

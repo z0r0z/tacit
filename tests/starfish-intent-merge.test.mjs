@@ -97,9 +97,9 @@ test('a session change during wallet preparation stops publication before submis
     submitted = true;
     return hash;
   } });
-  await assert.rejects(publish(() => active), /unconfirmed/);
+  await assert.rejects(publish(() => active), /prepare the wallet/);
   assert.equal(submitted, false);
-  assert.equal(rows()[0].status, 'saved');
+  assert.deepEqual(rows(), []);
 });
 
 test('an explicit rejection clears the draft without polling Ethereum', async () => {
@@ -204,5 +204,21 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
     assert.equal(rows()[0].status, mode === 'local' ? 'saved' : 'announced');
     await assert.rejects(exit(), /already saved/);
     assert.equal(events.filter(e => e === 'exit').length, 1);
+  }
+});
+
+test('publication removes only a known unsent draft and preserves an ambiguous submission', async () => {
+  for (const phase of ['prepare', 'submit', 'unknown']) {
+    fixture();
+    const error = Object.assign(new Error('request already pending'), { code: -32002 });
+    T.configure({ sendTx: async ({ onWalletPhase }) => {
+      if (phase !== 'unknown') onWalletPhase('prepare');
+      if (phase === 'submit') onWalletPhase('submit');
+      throw error;
+    } });
+    await assert.rejects(publish(), e => phase === 'prepare'
+      ? e.cause === error && /request open/.test(e.message)
+      : /unconfirmed/.test(e.message));
+    assert.deepEqual(rows().map(r => r.status), phase === 'prepare' ? [] : ['saved']);
   }
 });
