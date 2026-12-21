@@ -839,16 +839,6 @@ await step('farmback', async () => {
     if (r.errors.length) { fails++; console.log('FAIL farmback page errors: ' + r.errors.slice(0, 3).join(' | ')); }
   } finally { await r.browser.close(); }
 });
-// The front page has no quick-start chips for a visitor with nothing held: the farms stand under the card on their own.
-await step('hints', async () => {
-  const r = await openPage({ account: A0, key: K0 }), p = r.page;
-  try {
-    await p.goto(r.url);
-    await p.waitForSelector('#fms a', { timeout: 60000 });
-    ok(await p.evaluate(() => { const h = document.querySelector('#hints'); return !h || h.hidden || !h.querySelector('.hint:not(.own)'); }), 'hints: no quick-start chips with nothing held, only the farms');
-  } finally { await r.browser.close(); }
-});
-
 // The tile's Bridge tab: five tabs (Shield, which reads Withdraw when turned round, Swap, Send, Earn, More), Bridge and Borrow under More, and the Bridge panel also under Shield and Withdraw while its coin fits them (their Bitcoin switch); a #card=bridge:<source> link, and the page's own bridge buttons, open it on that way;
 // its From picker lists what crosses (each saying where it goes), its steps run from one chain to the other, the flip turns the way around, and
 // the line under it leads to the bridge page. The Swap card keeps TAC on Bitcoin's shielding, with a line over to the Bridge tab, and two coins
@@ -875,9 +865,9 @@ await step('hxbridge', async () => {
     ok(await p.$eval('#hx-brl a', (a) => a.getAttribute('href') === '/bridge/') && !(await p.$('#hx-brl a[href="/fast/"]')) && !(await p.$('#hx-brl a[href="/fast/#provide"]')), 'hxbridge: the line under it leads to the bridge page (the fast bridge is TAC from Bitcoin only)');
     await p.evaluate(() => { location.hash = ''; });
     await p.click('[data-hxm="swap"]');
-    await p.click('.wd-wire[data-hx="shield:btc:eth"]');
+    await bridgeTo(p, 'btc');
     await until(p, () => document.querySelector('[data-hxm="bridge"]')?.getAttribute('aria-selected') === 'true' && document.querySelector('#hx-go')?.textContent === 'Sign in to bridge' && /^Burned on Bitcoin/.test(document.querySelector('#hx-panel .hx-brs li')?.textContent.trim() || ''), null, 60000);
-    ok(true, "hxbridge: the page's bridge between TAC on Bitcoin and private TAC opens the Bridge tab");
+    ok(true, "hxbridge: from Swap, the link to TAC from Bitcoin opens the Bridge tab");
     await moveFrom(p, 'btc');
     await until(p, () => /Shield TAC on Bitcoin/.test(document.querySelector('#hx-swap #go')?.textContent || '') && !!document.querySelector('#hx-have [data-hxin="bridge:btc"]'), null, 60000);
     ok((await toPlaces(p)) === 'bitcoin', `hxbridge: on the Swap card TAC on Bitcoin goes only to Bitcoin (${await toPlaces(p)})`);
@@ -892,32 +882,6 @@ await step('hxbridge', async () => {
     ok(true, "hxbridge: and the switch's Ethereum leaves it for the card's own swap");
     if (r.errors.length) { fails++; console.log('FAIL hxbridge page errors: ' + r.errors.slice(0, 3).join(' | ')); }
   } finally { await r.browser.close(); }
-});
-
-// The picture of the two chains under the front page's lanes: read nothing until it is near, then its own feed, drawn, and no sideways scroll.
-await step('flowpanel', async () => {
-  for (const [tag, viewport] of [['desk', { width: 1280, height: 900 }], ['phone', { width: 390, height: 900 }]]) {
-    const r = await openPage({ account: A0, key: K0, viewport });
-    let reads = 0;
-    await r.ctx.route(/^https:\/\/api\.tacit\.finance\/flow/, (route) => { reads++; return json(route, flowFeed()); });
-    await r.ctx.route(/^https:\/\/(mempool\.space|blockstream\.info)\/api\/blocks\/tip\/height/, (route) => route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: '969200' }));
-    try {
-      await r.page.goto(r.url);
-      await r.page.waitForSelector('#kept', { state: 'attached' });
-      await sleep(1500);
-      ok(reads === 0 && !(await r.page.$('#kept-v .fl')), `flowpanel (${tag}): nothing is read or drawn until the section is near (${reads} reads)`);
-      await r.page.locator('#kept').scrollIntoViewIfNeeded();
-      await until(r.page, () => /proven to block/.test(document.querySelector('#kept-v .fl-foot')?.textContent || ''), null, 30000);
-      await sleep(1500);
-      const fl = await flowLook(r.page, '#kept-v');
-      ok(fl.has && fl.drawn > 200, `flowpanel (${tag}): the picture is drawn (${fl.drawn} pixels)`);
-      ok(/proven to block 969,159/.test(fl.foot) && /41 blocks behind Bitcoin/.test(fl.foot) && /3 proofs · 2 private transactions/.test(fl.foot), `flowpanel (${tag}): its counters are the feed's (${fl.foot})`);
-      ok(reads >= 1 && /3 proofs of Bitcoin landed on Ethereum/.test(fl.sr), `flowpanel (${tag}): one feed, and the words say what it shows (${reads} reads)`);
-      ok(await r.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `flowpanel (${tag}): no sideways scroll`);
-      await shot(r.page, `flowpanel-${tag}`);
-      if (r.errors.length) { fails++; console.log(`FAIL flowpanel (${tag}) page errors: ` + r.errors.slice(0, 3).join(' | ')); }
-    } finally { await r.browser.close(); }
-  }
 });
 
 await step('ux', async () => {
@@ -6263,11 +6227,9 @@ await step('rewardsto', async () => {
     const n = await openPage({ account: A0, viewport: { width: 1000, height: 900 } });
     try {
       await n.page.goto(n.url);
-      await n.page.waitForSelector('#air-news', { timeout: 60000 });
-      ok((await n.page.getAttribute('#air-news', 'href')) === '/rewards/', 'rewardsto: the lander\'s airdrop line is a link to the rewards page');
       await n.page.evaluate(() => { location.hash = '#airdrop'; });
       await n.page.waitForURL(/\/rewards\/$/, { timeout: 30000 });
-      ok(true, 'rewardsto: and its #airdrop link opens the rewards page');
+      ok(true, 'rewardsto: the front page\'s #airdrop link opens the rewards page');
       await n.page.goto(n.url);
       // The host serves the front page for a path that is not a file; this server does not, so it is asked to for /airdrop.
       await n.ctx.route(/\/airdrop(\?.*)?$/, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: readFileSync(join(DAPP, 'index.html')) }));
@@ -7299,10 +7261,9 @@ await step('dash', async () => {
       await r.page.click('#pts-connect');
       await until(r.page, () => !document.querySelector('#dash').hidden, null, 30000);
       if (tag === 'desk') {
-        await until(r.page, () => !!document.querySelector('#hints [data-hint="bal"]'), null, 30000);
-        await r.page.click('#hints [data-hint="bal"]');
+        await r.page.evaluate(() => { location.hash = '#portfolio'; });
         await r.page.waitForSelector(PF_PAGE, { timeout: 15000 });
-        ok(true, 'dash: signed in, the chips under the tile are My balances (and Activity once there is some), and My balances opens the Portfolio');
+        ok(true, 'dash: signed in, #portfolio opens the Portfolio');
         await r.page.click('header.top a.brand');      // the Portfolio is a page: the mark leaves it for the front page
         await r.page.waitForFunction(() => !document.documentElement.dataset.view, null, { timeout: 15000 });
       }
@@ -11176,41 +11137,6 @@ await step('tradelinks', async () => {
       if (r.errors.length) { fails++; console.log('FAIL tradelinks page errors: ' + r.errors.slice(0, 3).join(' | ')); }
     } finally { await r.browser.close(); }
   }
-});
-
-// The farms under the rewards line: the public pool and each private pool the Earn tab offers, as its pair and its APR, best first. The row keeps its
-// height (the hero does not move when the farms arrive), scrolls instead of widening the page on a phone, and a press opens the Earn tab on that
-// pool with the same APR in its row. Between reward periods only the public pool is left.
-await step('fmchips', async () => {
-  const read = (p) => p.evaluate(() => ({
-    chips: [...document.querySelectorAll('#fms a')].map((a) => ({ apr: Number(a.querySelector('b').textContent.replace(/[,%+]/g, '')), icons: [...a.querySelectorAll('use')].map((u) => u.getAttribute('href')).join(), hx: a.dataset.hx, href: a.getAttribute('href') })),
-    top: document.querySelector('.hero').getBoundingClientRect().top, h: document.querySelector('#fms').getBoundingClientRect().height, scroll: document.documentElement.scrollWidth > innerWidth + 1,
-  }));
-  for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 360, height: 740 }]]) {
-    const r = await openPage({ account: A0, key: K0, viewport });
-    const p = r.page;
-    try {
-      await p.goto(r.url);
-      await p.waitForSelector('#hx-body .hx-h');
-      const top0 = await p.$eval('.hero', (e) => e.getBoundingClientRect().top);
-      await p.waitForFunction(() => document.querySelector('#fms.on'), null, { timeout: 120000 });
-      const s = await read(p), pub = s.chips.find((c) => c.href === '/farm/#tac-eth');
-      ok(s.chips.length >= 2 && !!pub && pub.icons === '#tk-tac,#tk-eth' && s.chips.every((c) => c.apr > 0 && c.icons.split(',').length === 2), `fmchips (${name}): the public pool and the private pools, each a pair of marks and its APR (${s.chips.map((c) => `${c.hx.slice(11)} ${c.apr}%`).join(', ')})`);
-      ok(s.chips.every((c, i) => i === 0 || s.chips[i - 1].apr >= c.apr), `fmchips (${name}): best APR first`);
-      ok(s.chips.every((c) => /^\/farm\/#[a-z0-9]+(-[a-z0-9]+)+$/.test(c.href) && !c.hx), `fmchips (${name}): each opens its farm on the farm page, the one place to farm (${s.chips.map((c) => c.href).join(' ')})`);
-      ok(Math.abs(s.top - top0) < 1 && s.h >= 24 && !s.scroll, `fmchips (${name}): the row was already there, so the hero did not move (${Math.round(s.top - top0)}px), and the page does not scroll sideways`);
-      if (r.errors.length) { fails++; console.log('FAIL fmchips page errors: ' + r.errors.slice(0, 3).join(' | ')); }
-    } finally { await r.browser.close(); }
-  }
-  const r = await openPage({ account: A0, key: K0 });
-  await r.page.route(/^https:\/\/api\.tacit\.finance\/farm\/program/, async (route) => { try { const res = await route.fetch(); const j = await res.json(); j.epoch = { ...(j.epoch || {}), active: false }; await route.fulfill({ response: res, json: j }); } catch { } });   // a read still out as the page closes is let go
-  try {
-    await r.page.goto(r.url);
-    await r.page.waitForFunction(() => document.querySelector('#fms.on'), null, { timeout: 120000 });
-    const s = await read(r.page);
-    ok(s.chips.length === 1 && s.chips[0].hx === 'earn:ether:public', `fmchips: between reward periods only the public pool is left (${s.chips.map((c) => c.hx).join()})`);
-    if (r.errors.length) { fails++; console.log('FAIL fmchips page errors: ' + r.errors.slice(0, 3).join(' | ')); }
-  } finally { await r.page.unrouteAll({ behavior: 'ignoreErrors' }); await r.browser.close(); }          // a poll's fetch may still be in flight
 });
 
 // The card's Shield by what is held: each source has its own ways (a way that moves ETH into the Tacit pool needs Ethereum, so a pool on

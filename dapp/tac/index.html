@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=e0297e2d">
+<link rel="modulepreload" href="/front/main.js?cb=822a0ac0">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1342,6 +1342,51 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .tp-pin { width: 7em; font: 400 13px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair); padding: 2px 6px; }
 .tp-pin.wide { width: 100%; padding: 12px; font-size: 14px; }
 .tp-out { width: 100%; margin-top: 8px; font: 400 12px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair); padding: 10px; }
+/* ── the story under the card (/lander/): one picture filling the screen while the page scrolls past it, its parts' words changing over it ── */
+.ld { position: relative; height: 720vh; margin-top: 40px; }
+.ld-in { position: sticky; top: 0; display: flex; align-items: center; height: 100vh; height: 100svh; }
+.ld-c { position: absolute; top: 0; left: calc(50% - 50vw); width: 100vw; height: 100%; -webkit-mask: linear-gradient(90deg, rgb(0 0 0 / .07) 43%, #000 57%); mask: linear-gradient(90deg, rgb(0 0 0 / .07) 43%, #000 57%); }
+.ld-steps { position: relative; display: grid; align-items: center; width: min(40%, 460px); }
+.ld-step { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: flex-start; opacity: 0; transform: translateY(56px); transition: opacity .28s, transform .6s var(--ease); pointer-events: none; }
+.ld-step.past { transform: translateY(-56px); }
+.ld-step.on { opacity: 1; transform: none; pointer-events: auto; transition-delay: .1s; }
+.ld-step h3 { margin: 0; font: 400 clamp(38px, 4.6vw, 64px)/1.02 var(--serif); letter-spacing: -.03em; text-wrap: balance; }
+.ld-step p { margin: 18px 0 0; font: 400 17px/1.5 var(--sans); color: color-mix(in srgb, var(--ink) 78%, var(--paper)); text-wrap: pretty; }
+/* the words come in one after another, a line at a time */
+.ld-step > * { transform: translateY(26px); opacity: 0; transition: opacity .2s, transform .2s; }
+.ld-step.on > * { transform: none; opacity: 1; transition: opacity .5s, transform .8s var(--ease); }
+.ld-step.on > :nth-child(2) { transition-delay: .09s; } .ld-step.on > :nth-child(3) { transition-delay: .18s; } .ld-step.on > :nth-child(4) { transition-delay: .27s; }
+@media (prefers-reduced-motion: reduce) { .ld-step, .ld-step > *, .ld-step.on > * { transform: none; transition: none; } }
+.ld-step dl { width: 100%; margin: 22px 0 0; font: 400 14px/1.45 var(--sans); }
+.ld-step dl div { display: flex; justify-content: space-between; gap: 20px; padding: 9px 0; border-top: 1px solid var(--hair-2); }
+.ld-step dt { flex: none; color: var(--mute); } .ld-step dd { margin: 0; text-align: right; }
+.ld-chip { display: inline-flex; align-items: center; gap: 9px; margin-top: 18px; font: 500 13px/1.4 var(--sans); color: var(--ink); text-decoration: none; }
+.ld-chip i { padding: 2px 9px; font-style: normal; font-size: 12px; color: var(--mute); border: 1px solid var(--hair-2); border-radius: 999px; }
+.ld-chip.live i { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+a.ld-chip { min-height: 32px; } a.ld-chip:hover { text-decoration: underline; text-underline-offset: 4px; }
+.ld-end { display: grid; justify-items: center; gap: 44px; text-align: center; }
+.ld-v2 h2 { margin: 0; font: 400 clamp(32px, 4.4vw, 52px)/1.08 var(--serif); letter-spacing: -.025em; text-wrap: balance; }
+.ld-v2 p { margin: 14px auto 0; max-width: 34em; font: 400 16px/1.5 var(--sans); color: var(--mute); text-wrap: pretty; }
+.ld-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 28px; }
+.ld-open { width: auto; min-width: 200px; margin: 0; border-radius: 14px; font: 500 16px var(--sans); text-decoration: none; }
+.ld-open:not(.ghost) { color: var(--card); background: var(--ink); border-color: var(--ink); }
+.ld-v2 .ld-note { font-size: 13px; }
+.ld-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; padding-bottom: 28px; font: 400 13px/1.5 var(--sans); }
+.ld-more a { padding: 4px 0; color: var(--mute); text-decoration: none; } .ld-more a:hover { color: var(--ink); }
+/* the picture's glyphs are pale on dark; on the light ground they are turned to ink on paper, their hues kept */
+@media (prefers-color-scheme: light) { .ld-c { filter: invert(1) hue-rotate(180deg); } }
+@media (max-width: 820px) {
+  .ld { height: 640vh; }
+  .ld-in { align-items: flex-end; padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .ld-c { -webkit-mask: linear-gradient(#000 48%, rgb(0 0 0 / .12) 60%); mask: linear-gradient(#000 48%, rgb(0 0 0 / .12) 60%); }
+  .ld-steps { width: 100%; align-items: end; }
+  .ld-step h3 { font-size: 34px; } .ld-step p { margin-top: 10px; font-size: 15px; }
+  .ld-step dl { margin-top: 12px; font-size: 13px; } .ld-step dl div { padding: 6px 0; } .ld-chip { margin-top: 10px; }
+  .ld-more a { padding: 8px 0; }
+  .ld-go { flex-direction: column; } .ld-open { width: 100%; }
+}
+@media (scripting: none) { .ld, .ld-in { position: static; height: auto; } .ld-c { display: none; } .ld-steps { gap: 40px; } .ld-step, .ld-step > * { grid-area: auto; opacity: 1; transform: none; } }
+
 /* ── TAC's page (/tac/): this page drawn as TAC's own, the landing's sections out of the way while it shows ── */
 html[data-page="tac"] :is(.hero, #dash, #how, #tac, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
 .tpg { max-width: 600px; margin: 0 auto; padding: 36px 0 8px; }
@@ -2441,7 +2486,7 @@ html:not([data-page="spx"]) {
 .mobile-home[data-wallet-masked] .dash-due-masked { display: inline; }
 .wallet-avatar { display: none; width: 32px; height: 32px; border-radius: 50%; image-rendering: pixelated; }
 @media (max-width: 640px) {
-  .mobile-home .hero > :is(.hero-t, .qdn, #hx, .starts, .proof-row, .says, .tape),
+  .mobile-home .hero > :is(.hero-t, #hx),
   .mobile-home :is(#how, #tac, .pg, .sx.pi) { display: none; }
   .mobile-home :is(#hold-tot, #pxs),
   .mobile-home #dash:not(:has(#dash-due > *)),
@@ -3177,35 +3222,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="hero-h">Private <span class="hero-w2">DeFi</span><span class="sr"> on BTC and ETH</span><span class="hero-pair" aria-hidden="true"><svg class="tk"><use href="#tk-btc"/></svg><svg class="tk"><use href="#tk-eth"/></svg></span></h1>
       <p class="sub">One <b>tacit1</b>&nbsp;ID for both chains. Private inside the pool.</p>
     </div>
-    <div class="newsl qdn"><a class="news" id="sfb-news" href="/starfish/"><b><svg viewBox="0 0 24 24" aria-hidden="true" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" style="vertical-align:-2.5px;margin-right:6px;color:#8fc7ae"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg>Starfish beta</b><span>Private ETH, TAC, DAI and wstETH</span><span class="go">→</span></a></div>
     <section class="hx" id="hx" aria-label="Shield, swap, send, earn, withdraw, bridge or borrow"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
     <p class="fback" id="hx-fback" hidden></p>
-    <div class="starts">
-      <div class="hints" id="hints" role="group" aria-label="Quick starts: each fills the card above"></div>
-      <div class="fms" id="fms" role="group" aria-label="Farms and their APR now; each opens its ETH zap"></div>
-    </div>
-    <div class="proof-row">
-      <a class="proof" href="/weld/stats/" title="All stats">
-        <span data-nums><b class="num"><span data-num="tx"><span class="sk" style="--w:4ch"></span></span></b>private transactions</span>
-      </a>
-      <div class="proof-f">
-        <span class="trust">No custodian, no multisig, an immutable pool</span>
-      </div>
-    </div>
-    <div class="says">
-      <div class="newsl below">
-        <a class="news" id="air-news" href="/rewards/"><span class="dot" data-dot="tac"></span><b>TAC airdrop</b><span data-foot="tac">Is your wallet in it?</span><span class="go"><span class="w">Check yours </span>→</span></a>
-      </div>
-      <div class="newsl pooln" id="pool-news" hidden>
-        <a class="news" id="pool-news-a" href="/swap/#pool" hidden><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>Bitcoin pool</b><span>Swap tETH and TAC, or add both for your share of the 0.30% swap fee</span><span class="go">→</span></a>
-        <button type="button" class="news-x" id="pool-news-x" aria-label="Dismiss the Bitcoin pool note">×</button>
-      </div>
-    </div>
-    <div class="pxs" id="pxs" role="group" aria-label="Prices in dollars"></div>
-    <div class="tape" id="tape" role="region" aria-label="Recent activity on Tacit" hidden>
-        <span class="tape-l"><span class="dot live" aria-hidden="true"></span>Live</span>
-        <div class="tape-v"><ul class="tape-run" id="tape-run"></ul></div>
-      </div>
   </section>
 
   <section class="dash" id="dash" aria-labelledby="dash-h" hidden>
@@ -3215,135 +3233,35 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </section>
 
 
-  <section class="sx" id="how" aria-labelledby="wd-h">
-    <div class="sx-h"><h2 id="wd-h">One ID, <em>both chains</em>.</h2><a class="sec-a" href="/bridge/">Bridge <span aria-hidden="true">→</span></a><p><span>Sealed on Bitcoin.</span> <span>Proven across.</span> <span>Private on Ethereum.</span></p></div>
-    <div class="wd" role="group" aria-labelledby="wd-h">
-      <div class="wd-top">
-        <span class="wd-ch"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>Bitcoin</span>
-        <button class="wd-key" type="button" data-signin aria-label="Your tacit1 ID: sign in or make one"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><code id="wd-id">tacit1…</code><small>from your wallet or a passkey</small></button>
-        <span class="wd-ch r">Ethereum<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>
+  <section class="ld" id="how" aria-labelledby="ld-h">
+    <div class="ld-in">
+      <h2 class="sr" id="ld-h">How Tacit works</h2>
+      <canvas class="ld-c" id="ld-c" aria-hidden="true"></canvas>
+      <div class="ld-steps">
+        <div class="ld-step on"><h3>Lock your bitcoin</h3><p>Your BTC never leaves Bitcoin. It sits in a lock there, and you get txBTC, which stands for it inside Tacit.</p><dl><div><dt>Your BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>You hold</dt><dd>txBTC</dd></div><div><dt>Each lock</dt><dd>has its own fresh key</dd></div></dl><span class="ld-chip" data-part="txbtc">txBTC<i>Soon</i></span></div>
+        <div class="ld-step"><h3>A proof crosses, not your coins</h3><p>The proof reads Bitcoin’s own blocks and shows Ethereum that your BTC is locked. Ethereum checks it for itself.</p><dl><div><dt>Custodian</dt><dd>none</dd></div><div><dt>Signers to trust</dt><dd>none</dd></div><div><dt>What crosses</dt><dd>a proof</dd></div></dl><span class="ld-chip" data-part="bridge">V2 bridge<i>Soon</i></span></div>
+        <div class="ld-step"><h3>Every note looks the same</h3><p>All assets share one pool. Your txBTC becomes a sealed note in the crowd, and only you can open it.</p><dl><div><dt>Hidden</dt><dd>how much a note holds, and whose it is</dd></div><div><dt>Public</dt><dd>what enters or leaves the pool</dd></div><div><dt>Who can change the rules</dt><dd>nobody</dd></div></dl><span class="ld-chip" data-part="pool">V2 pool<i>Soon</i></span></div>
+        <div class="ld-step"><h3>Private money that earns</h3><p>Starfish is private DeFi on Ethereum. Each spend and each exit leaves a fee in the pool, so the notes that stay are worth more.</p><dl><div><dt>Holds today</dt><dd>ETH, TAC, DAI and wstETH</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-chip live" data-part="starfish" href="/starfish/">Starfish<i>Beta</i></a></div>
+        <div class="ld-step"><h3>Leave whenever you want</h3><p>Turn txBTC back into BTC, on Bitcoin, the same way it came. Or send it to anyone, privately.</p><dl><div><dt>Back on Bitcoin</dt><dd>real BTC</dd></div><div><dt>Who can block you</dt><dd>nobody</dd></div><div><dt>If a pool ever stops</dt><dd>every note can still leave</dd></div></dl><span class="ld-chip" data-part="bridge">V2 bridge<i>Soon</i></span></div>
       </div>
-      <ol class="wd-lanes">
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:btc:pool"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC</b><small>shielded, sells for sats</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:btc:eth" aria-label="Bridge TAC between Bitcoin and Ethereum, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="swap:eth:tac"><span><b>TAC</b><small>private, swaps and farms</small></span><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="borrow:cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><span><b>BTC</b><small>locked at your own address</small></span></button>
-          <button class="wd-wire one" type="button" data-hx="borrow:cbtc" aria-label="Lock BTC to mint cBTC on Ethereum"><i class="wd-wl"></i><span>mints</span></button>
-          <button class="wd-end r" type="button" data-hx="borrow:cusd"><span><b>cBTC, cUSD</b><small>private BTC, borrow dollars</small></span><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg></span></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:tb:back"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><span><b>tETH</b><small>your ETH, on Bitcoin</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:eth:btc" aria-label="Bridge tETH between Ethereum and Bitcoin, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="shield:ether:defi"><span><b>tETH</b><small>private ETH, one for one</small></span><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:ut:back"><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg><span><b>USDT</b><small>your dollars, on Bitcoin</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:cusdt:btc" aria-label="Bridge USDT between Ethereum and Bitcoin, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="shield:wusdt:pay"><span><b>USDT</b><small>private dollars, one for one</small></span><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg></button>
-        </li>
-      </ol>
-      <div class="kept" id="kept"><h3 class="kept-h">Bitcoin, proven on Ethereum<a href="/weld/stats/">All stats <span aria-hidden="true">→</span></a></h3><div id="kept-v"></div></div>
     </div>
   </section>
 
-  <section class="sx tc" id="tac" aria-labelledby="tc-h">
-    <div class="sech"><h2 id="as-h">Assets</h2><a class="sec-a" href="/etch/">Etch your own <span aria-hidden="true">→</span></a></div>
-    <div class="tc-card">
-    <div class="tc-as" role="tablist" aria-label="Tacit’s assets">
-      <button type="button" role="tab" id="tc-t-tac" aria-controls="tc-tac" aria-selected="true" data-tc="tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button>
-      <button type="button" role="tab" id="tc-t-teth" aria-controls="tc-teth" aria-selected="false" tabindex="-1" data-tc="teth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</button>
-      <button type="button" role="tab" id="tc-t-cbtc" aria-controls="tc-cbtc" aria-selected="false" tabindex="-1" data-tc="cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</button>
-      <button type="button" role="tab" id="tc-t-cusd" aria-controls="tc-cusd" aria-selected="false" tabindex="-1" data-tc="cusd"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</button>
+  <div class="sx pi ld-end">
+    <div class="ld-v2">
+      <h2>Make the move to V2</h2>
+      <p>V1 is still safe today, but its proofs would not hold against a quantum computer. V2 checks every block with hash-based proofs, which have no known quantum attack.</p>
+      <div class="ld-go"><a class="btn ld-open" data-move="deposit" href="/starfish/">Deposit to V2</a><a class="btn ghost ld-open" data-move="from" href="/starfish/?move=tac">Move from V1</a></div>
+      <p class="ld-note" id="ld-note">Moving from V1 works for TAC today.</p>
     </div>
-    <div class="tc-stage" aria-hidden="true">
-      <div class="tc-hand"><div class="tc-tilt"><div class="tc-coin">
-        <div class="tc-edge"><i style="transform:translateZ(-7.00px);background:hsl(38 8% 14%)"></i><i style="transform:translateZ(-6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(-5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(-5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(-4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(-3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(-3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(-2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(-1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(-1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(-0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(7.00px);background:hsl(38 8% 14%)"></i></div>
-        <div class="tc-face tc-front"><svg><use id="tc-ic" href="#tk-tac"/></svg></div>
-        <div class="tc-face tc-back"><svg class="tc-btc"><use href="#c-btc"/></svg><svg class="tc-eth"><use href="#c-eth"/></svg></div>
-      </div></div></div>
-      <div class="tc-shadow"></div>
-    </div>
-    <div class="tc-sets">
-    <div class="tc-set on" id="tc-tac" role="tabpanel" aria-labelledby="tc-t-tac">
-      <div class="sx-h"><h2 id="tc-h">TAC is private money, <em>born on Bitcoin</em>.</h2><p>Private by default, fully shielded in the pool, with markets on Ethereum.</p></div>
-      <dl class="tc-facts">
-        <div><dt>fixed supply</dt><dd class="num">21,000,000</dd></div>
-        <div><dt>wallets airdropped, both chains</dt><dd class="num">14,000+</dd></div>
-        <div><dt>sale or VC</dt><dd>None</dd></div>
-      </dl>
-      <div class="tc-links"><button class="btn" type="button" data-hx="swap:ether:tac">Buy TAC</button><a class="tl" href="/tac/">Stake and pay →</a><a class="tl" href="/trade/tac/?src=lander">Trade and chart →</a><a class="tl" href="/shop/?src=lander">Spend it on NFTs →</a></div>
-      <p class="tc-more"><button type="button" data-asset="tac">About TAC</button><span class="tc-ix">Bitcoin-side supply and holders on <a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan</a> and <a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan</a></span></p>
-    </div>
-    <div class="tc-set" id="tc-teth" role="tabpanel" aria-labelledby="tc-t-teth">
-      <div class="sx-h"><h2 id="tc-h-teth">tETH is ETH that <em>earns privately, on either chain</em>.</h2></div>
-      <dl class="tc-facts">
-        <div><dt>with ETH, in and out</dt><dd>1 : 1</dd></div>
-        <div><dt>chains it earns on</dt><dd>2</dd></div>
-        <div data-nums><dt>ETH private now</dt><dd class="num"><span data-num="tnow"><span class="sk" style="--w:3ch"></span></span></dd></div>
-      </dl>
-      <div class="tc-links"><button class="btn" type="button" data-hx="shield:ether:defi">Shield ETH</button><a class="tl" href="/teth/">Price and pools →</a></div>
-      <p class="tc-more"><button type="button" data-asset="teth">About tETH</button></p>
-    </div>
-    <div class="tc-set" id="tc-cbtc" role="tabpanel" aria-labelledby="tc-t-cbtc">
-      <div class="sx-h"><h2 id="tc-h-cbtc">cBTC is your bitcoin, <em>private on Ethereum</em>.</h2></div>
-      <dl class="tc-facts">
-        <div><dt>with BTC you lock</dt><dd>1 : 1</dd></div>
-        <div><dt>the only key to that bitcoin</dt><dd>Yours</dd></div>
-        <div><dt>custodian holding it</dt><dd>None</dd></div>
-      </dl>
-      <div class="tc-links"><button class="btn" type="button" data-hx="borrow:cbtc">Lock BTC</button><a class="tl" href="/cbtc/">Price and backing →</a></div>
-      <p class="tc-more"><button type="button" data-asset="cbtc">About cBTC</button></p>
-    </div>
-    <div class="tc-set" id="tc-cusd" role="tabpanel" aria-labelledby="tc-t-cusd">
-      <div class="sx-h"><h2 id="tc-h-cusd">cUSD is a dollar, <em>backed by bitcoin</em>.</h2></div>
-      <dl class="tc-facts">
-        <div><dt>bitcoin you sell to borrow</dt><dd>None</dd></div>
-        <div><dt>can tie the loan to you</dt><dd>Nobody</dd></div>
-        <div><dt>to repay and take it back</dt><dd>Any time</dd></div>
-      </dl>
-      <div class="tc-links"><button class="btn" type="button" data-hx="borrow:cusd">Borrow cUSD</button><a class="tl" href="/vault/#btc">Borrow page →</a></div>
-      <p class="tc-more"><button type="button" data-asset="cusd">About cUSD</button></p>
-    </div>
-    </div>
-    </div>
-  </section>
-
-  <div class="sx pi">
-  <section class="ig" aria-labelledby="ig-h">
-    <div class="sech"><h2 class="ig-k" id="ig-h">Integrations</h2><a class="sec-a" href="/build/">Build <span aria-hidden="true">→</span></a></div>
-    <ul class="ig-l">
-      <li><a href="https://zswap.wei.limo" rel="noopener">
-        <svg class="ig-lg" aria-hidden="true"><use href="#lg-zfi"/></svg>
-        <span class="ig-t"><span class="ig-n"><b>zFi</b></span><span class="ig-d">DeFi extensions</span></span>
-        <span class="ig-go" aria-hidden="true">↗</span>
-      </a></li>
-      <li><a href="https://wei.domains" rel="noopener">
-        <svg class="ig-lg" aria-hidden="true"><use href="#lg-wns"/></svg>
-        <span class="ig-t"><span class="ig-n"><b>WNS</b></span><span class="ig-d">a .wei name for your tacit1&nbsp;ID</span></span>
-        <span class="ig-go" aria-hidden="true">↗</span>
-      </a></li>
-      <li><a href="https://nani.ooo/" rel="noopener">
-        <svg class="ig-lg" aria-hidden="true"><use href="#lg-nani"/></svg>
-        <span class="ig-t"><span class="ig-n"><b>nani</b></span><span class="ig-d">agentic wallet</span></span>
-        <span class="ig-go" aria-hidden="true">↗</span>
-      </a></li>
-    </ul>
-    <p class="ig-p">In the press: <a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">Bankless, “Tacit: A New Take on Confidential Bitcoin DeFi” ↗</a></p>
-  </section>
-  <!-- crowd-preview:begin -->
-  <section class="cw" aria-labelledby="cw-h">
-    <div class="cw-h"><h2 class="ig-k" id="cw-h">Community</h2><a href="/crowd/">28,982 in the crowd →</a></div>
-    <ul class="cw-l">
-      <li><a href="/crowd/#code"><span class="cw-art" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/Barabazs.png?v=3fd2d781" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/asianviking.jpg?v=5db9c99a" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/dialethia.png?v=fdb3fc68" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"></span><b>13</b><span class="cw-w">GitHub contributors</span></a></li>
-      <li><a href="/crowd/#nodes"><span class="cw-art" aria-hidden="true"><img src="/crowd/logos/src-co.svg?v=e0602138" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/logos/dnzn-labs.png?v=86b031f6" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>2</b><span class="cw-w">nodes: SRC CO and DNZN LABS</span></a></li>
-      <li><a href="/crowd/#swarm"><span class="cw-art" aria-hidden="true"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>3,785</b><span class="cw-w">in the prover swarm</span></a></li>
-      <li><a href="/crowd/#nfts"><span class="cw-art" aria-hidden="true"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>3,739</b><span class="cw-w">NFT wearers</span></a></li>
-    </ul>
-  </section>
-  <!-- crowd-preview:end -->
+    <nav class="ld-more" aria-label="More about Tacit">
+      <a href="/#/defi">Open app</a><a href="/tac/">TAC</a><a href="/teth/">tETH</a><a href="/cbtc/">cBTC</a><a href="/vault/#btc">cUSD</a>
+      <a href="https://zswap.wei.limo" rel="noopener">zFi</a><a href="https://wei.domains" rel="noopener">WNS</a><a href="https://nani.ooo/" rel="noopener">nani</a>
+      <a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">Press</a>
+      <!-- crowd-preview:begin -->
+      <a href="/crowd/">28,982 in the crowd</a>
+      <!-- crowd-preview:end -->
+    </nav>
   </div>
   </main>
 
@@ -3536,6 +3454,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=e0297e2d"></script>
+<script type="module" src="/front/main.js?cb=822a0ac0"></script>
+<script type="module" src="/lander/lander.js?cb=08f3db35"></script>
 </body>
 </html>

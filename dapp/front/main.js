@@ -3084,7 +3084,6 @@ function paintWallet() {
   $('#wallet-dot').className = 'dot' + (S.key ? ' on' : S.address ? ' live' : '');
   $('#wallet').setAttribute('aria-haspopup', S.key ? 'menu' : 'dialog');
   if (ACM) acctMenu(ACM.open);
-  const wid = $('#wd-id'); if (wid) wid.textContent = S.key?.tacit ? short(S.key.tacit, 6) : 'tacit1…';
   hxHomePaint();
   mount($('#wallet-label'), S.key ? (S.key.tacit ? chipView(S.key.tacit) : html`Opening…`) : html`${knownWallet() || otherWallet() ? 'Open wallet' : S.address ? short(S.address) : 'Sign in'}`);
 }
@@ -6851,7 +6850,6 @@ const toSelf = (pub, assetId, ns, amount = null) => withKey((t) => noteToSelf(t,
 const air = makeTacAirdrop({ call: makeRpcCall({ rpcs: RPCS }), keccak256: keccak_256 });
 let AIR = null;
 const AIR_CLOSE = `Claims close ${dayFmt(air.config.deadline)}`;
-if (Number(air.config.deadline) * 1000 < Date.now()) $('#air-news').hidden = true;
 async function praxisBar() {
   const box = $('#pxb-p');
   if (!box) return;
@@ -10921,7 +10919,7 @@ async function loadNums() {
   store.set(NUMS_KEY, p);
   paintNums(p);
 }
-const refreshNums = () => loadNums().catch(() => { if (!store.get(NUMS_KEY)) paintNums(null); });
+const refreshNums = () => !$('[data-nums]') ? Promise.resolve() : loadNums().catch(() => { if (!store.get(NUMS_KEY)) paintNums(null); });
 if (!TACP.on) { if (store.get(NUMS_KEY)) paintNums(store.get(NUMS_KEY)); refreshNums(); }
 
 const TAPE = { key: '' };
@@ -10972,7 +10970,7 @@ function paintTape(d, rec) {
   if (half > 0 && half < strip) fill(Math.ceil(strip / half));
   run.style.setProperty('--tape-s', `${Math.max(60, Math.round(run.scrollWidth / 2 / 24))}s`);
 }
-const refreshTape = () => Promise.all([readStats().catch(() => null), readRecent()]).then(([d, rec]) => paintTape(d, rec)).catch(() => {});
+const refreshTape = () => !$('#tape') ? Promise.resolve() : Promise.all([readStats().catch(() => null), readRecent()]).then(([d, rec]) => paintTape(d, rec)).catch(() => {});
 
 const HX = { tab: 'swap', flow: DEPOSITS_PAUSED ? null : 'shield', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
   sf: 'ether', sd: 'defi', chain: 1, bm: 'cusd', bsrc: 'btc', bwr: '200', swq: 'to=USDC&private=to', ern: 'ether', br: 'btc' };
@@ -16564,7 +16562,7 @@ const hxActionIntent = (e) => {
 document.addEventListener('pointerover', hxActionIntent, { passive: true });
 document.addEventListener('pointerdown', hxActionIntent, { passive: true });
 document.addEventListener('focusin', hxActionIntent);
-{
+if ($('.tc-stage')) {
   const stage = $('.tc-stage'), hand = $('.tc-hand'), ic = $('#tc-ic'), tabs = $$('[data-tc]'), TC = { k: 'tac', half: null, back: null, out: null };
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cycle = () => stage.getAnimations({ subtree: true }).filter((a) => a.animationName && a.animationName !== 'tc-bob');

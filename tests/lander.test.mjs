@@ -1,0 +1,34 @@
+// The front page's story (dapp/lander/): what its labels say, and that the page, the labels and the scene agree.
+//   node --test tests/lander.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { MOVES, PARTS, labelOf } from '../dapp/lander/contracts.js';
+
+const read = (f) => readFileSync(new URL(`../dapp/${f}`, import.meta.url), 'utf8');
+const page = read('index.html');
+
+test('a part with no address, or a wrong one, reads Soon and links nowhere', () => {
+  for (const address of [null, undefined, '', '0x', '0x1234', '0x' + '0'.repeat(40), '0x' + 'g'.repeat(40), '0x' + 'a'.repeat(41)])
+    assert.deepEqual(labelOf({ name: 'x', address, page: '/x/', word: 'Live' }), { live: false, text: 'Soon', href: null }, String(address));
+});
+test('an address turns the label into a link: to its page, else to the contract', () => {
+  const address = '0x' + 'ab'.repeat(20);
+  assert.deepEqual(labelOf({ name: 'x', address, page: '/x/', word: 'Beta' }), { live: true, text: 'Beta', href: '/x/' });
+  assert.equal(labelOf({ name: 'x', address, page: null, word: 'Live' }).href, `https://etherscan.io/address/${address}`);
+});
+test('the page shows every part, and says without a script what the script will say', () => {
+  const drawn = [...page.matchAll(/<(a|span) class="ld-chip( live)?" data-part="(\w+)"(?: href="([^"]+)")?>([^<]+)<i>([^<]+)<\/i>/g)];
+  assert.deepEqual([...new Set(drawn.map((m) => m[3]))].sort(), Object.keys(PARTS).sort());
+  for (const [, tag, live, key, href, name, word] of drawn) {
+    const want = labelOf(PARTS[key]);
+    assert.deepEqual([name, word, !!live, href || null, tag], [PARTS[key].name, want.text, want.live, want.href, want.href ? 'a' : 'span'], key);
+  }
+});
+test('Starfish is the beta contract its own page reads', () => {
+  assert.ok(read('starfish/tracker-config.js').toLowerCase().includes(PARTS.starfish.address.toLowerCase()));
+});
+test('the two V2 buttons and their note are the ones contracts.js names', () => {
+  for (const k of ['deposit', 'from']) assert.ok(page.includes(`data-move="${k}" href="${MOVES[k]}"`), k);
+  assert.ok(page.includes(`id="ld-note">${MOVES.note}</p>`));
+});

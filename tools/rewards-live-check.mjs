@@ -59,8 +59,6 @@ try {
   ok(true, `the folds read: ${await p.$$eval('#c-pts .rows li', (a) => a.length)} days, ${await p.$$eval('#earn-b .ways li', (a) => a.length)} ways to earn, ${await p.$$eval('#lb-b .board li', (a) => a.length)} on the board`);
   // the ways in
   p = await open();
-  await p.goto(`${BASE}/`);
-  ok((await p.getAttribute('#air-news', 'href')) === '/rewards/', "the lander's airdrop line links to the rewards page");
   await p.goto(`${BASE}/airdrop`);
   await p.waitForURL('**/rewards/**', { timeout: 15000 }).catch(() => {});
   ok(new URL(p.url()).pathname === '/rewards/', `/airdrop lands on the rewards page (${p.url()})`);

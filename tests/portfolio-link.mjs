@@ -68,7 +68,7 @@ try {
       await page.click('#ws-in [data-in="paste"]');
       await page.fill('#ws-hex', KEY);
       await page.click('#ws-in [data-in="key"]');
-      await page.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
+      await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
       await page.waitForFunction(() => document.querySelectorAll('#ppg-body [data-pf-open]').length > 0 && !document.querySelector('dialog.sheet[open]'), null, { timeout: 30000 }).catch(() => {});
       s = await state(page);
       ok(s.view === 'portfolio' && !s.sheets && s.hash === '#portfolio', `once the key is open the page is there, the sheet gone, the address its link (${s.hash}, sheets ${s.sheets || 'none'})`);

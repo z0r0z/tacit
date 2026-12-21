@@ -174,7 +174,8 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'front/main.js',
+  'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'lander/contracts.js', 'lander/scene.js', 'lander/player.js', 'lander/worker.js', 'lander/lander.js', 'index.html', 'weld/stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
 // The page's glyph pictures follow the same order: the stage, what the clips share, the clips, their player, its worker, the page's script.
@@ -376,12 +377,8 @@ function spxPageOf(text) {
     if (text.split(a).length !== 2) throw new Error(`index.html has no single ${a}: update SPX_PAGE_SWAPS in build/build.mjs`);
     text = text.replace(a, b);
   }
-  const top = /    <div class="hero-t">\n      <h1 id="hero-h">[^\n]*<\/h1>\n      <p class="sub">[^\n]*<\/p>\n    <\/div>\n/, below = '  <section class="sx" id="how"', end = '<!-- chrome:head:end -->';
+  const top = /    <div class="hero-t">\n      <h1 id="hero-h">[^\n]*<\/h1>\n      <p class="sub">[^\n]*<\/p>\n    <\/div>\n/, below = '  <section class="ld" id="how"', end = '<!-- chrome:head:end -->';
   if (text.split(top).length !== 2 || text.split(below).length !== 2 || text.split(end).length !== 2) throw new Error('index.html should have one hero title block, one #how section and one chrome:head:end marker: update spxPageOf in build/build.mjs');
-  // the Q-Day banner is the front page's own; SPX's page does not carry it
-  const qd = /    <div class="newsl qdn">[^\n]*<\/div>\n/;
-  if (text.split(qd).length !== 2) throw new Error('index.html should have one Q-Day banner: update spxPageOf in build/build.mjs');
-  text = text.replace(qd, '');
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);

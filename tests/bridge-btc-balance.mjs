@@ -102,7 +102,7 @@ try {
   await page.click('#ws-in [data-in="paste"]');
   await page.fill('#ws-hex', KEY);
   await page.click('#ws-in [data-in="key"]');
-  await page.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
+  await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
   await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');      // (with a key open the chip is the account's menu, and the wallet sheet its first entry)
   await page.waitForSelector('#wbal-re:not([disabled])', { timeout: 30000 });
   await page.click('#wbal-re');
@@ -164,7 +164,7 @@ try {
     await p2.click('#ws-in [data-in="paste"]');
     await p2.fill('#ws-hex', KEY);
     await p2.click('#ws-in [data-in="key"]');
-    await p2.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
+    await p2.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
     await p2.click('#wallet'); if (await p2.$('#acct-pop:not([hidden])')) await p2.click('#acct-pop [data-acct="wallet"]');
     await p2.waitForSelector('#wbal-re:not([disabled])', { timeout: 30000 });
     await p2.click('#wbal-re');
@@ -203,7 +203,7 @@ try {
     await p3.click('#ws-in [data-in="paste"]');
     await p3.fill('#ws-hex', KEY);
     await p3.click('#ws-in [data-in="key"]');
-    await p3.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
+    await p3.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
     await p3.keyboard.press('Escape');
     await p3.waitForFunction(() => !document.querySelector('dialog.sheet[open]'), null, { timeout: 10000 }).catch(() => {});
     await p3.click('#hx [data-hxm="more"]');

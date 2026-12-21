@@ -4,7 +4,7 @@
 
 import { ease, span, lin, mix, rnd, TAU, project } from "/starfish/glyph/engine.js?cb=e3684813";
 import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=a45b1e4a";
-import { coinSprite, markRgb } from "/starfish/glyph/coins.js?cb=0e102ff4";
+import { coinSprite, markRgb } from "/starfish/glyph/coins.js?cb=87010722";
 
 const T = 10.5, HOME = [480, 224], FOOD_R = 27;
 const FEED = { arm: 4, fall: [2.0, 2.8], grab: [3.35, 4.45], gape: [3.7, 4.2], drop: [4.25, 4.7], gulp: [4.82, 5.28], open: [4.85, 5.75] };
