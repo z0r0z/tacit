@@ -127,6 +127,9 @@ export async function v2Fetch(path, init = {}) {
     error.status = Number(res?.status || 0);
     if ((path === '/forced' || path === '/spend') && error.status === 400) {
       try { error.nodeReason = (await res.json())?.error; } catch { /* still require confirmation */ }
+    } else if (error.status === 502 || error.status === 503 || error.status === 429) {
+      // a leader that is starting answers 503 {"error":"starting","retryAfter":10}; the proxy drops the Retry-After header, so the body carries it
+      try { const b = await res.json(); error.nodeReason = b?.error; if (Number(b?.retryAfter) > 0) error.retryAfter = Number(b.retryAfter); } catch { /* no body */ }
     }
     throw error;
   }
@@ -276,8 +279,10 @@ function forceButtons(progress) {
   if (isDeposit && progress.onChain === false) return '';
   const canReclaim = held && (progress.reclaimNow || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)));
   const reclaim = canReclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Take it back</button>' : '';
+  // a leader that could not take a held deposit yet ("not takeable now") can take it later: offer the same bytes again
+  const again = held && /no longer takeable|not takeable now/i.test(String(progress.receipt?.error || progress.error || '')) ? '<button type="button" class="v2-link" data-v2-resend>Resend now</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
-  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
+  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
 }
 
 const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
@@ -602,6 +607,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         // a proof over the size Ethereum takes for a forced entry is made again (fresh randomness, the same spend): each attempt is shown
         ui.progress = { ...base, proofAttempt: info.attempt, proofBytes: info.bytes };
         ui.status = info.fits === false ? `info:Proof ${info.attempt} of ${info.of} came out ${info.bytes} bytes, over the ${info.limit} that can be forced on Ethereum. Proving again…` : `info:Proof ${info.attempt}${info.attempt > 1 ? ` of ${info.of}` : ''} is ${info.bytes} bytes. Sending…`;
+      } else if (stage === 'restarting' && info.before) {
+        // nothing is sent yet: the same bytes go to the leader again once it has started (a deposit's Ethereum transaction waits for that)
+        ui.progress = { ...base, stage: 'sending', wallet: false };
+        ui.status = 'info:The leader is restarting. Nothing has been sent yet: this waits for it and tries again.';
       } else if (stage === 'retrying') {
         ui.progress = { ...base, stage };
         ui.status = 'info:Checking the same signed spend again.';
