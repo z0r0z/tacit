@@ -41,6 +41,7 @@ globalThis.fetch = async (url, init = {}) => {
       if (c.method === 'eth_call') {
         const d = c.params[0].data;
         if (d.startsWith('0x8f79306e')) { const amt = BigInt('0x' + d.slice(-64)); quotes.push(amt); return { jsonrpc: '2.0', id: c.id, result: word(amt * 10n ** 12n * 99_986n / 100_000n) }; }
+        if (d.startsWith('0x70a08231')) return { jsonrpc: '2.0', id: c.id, result: word(65n * 10n ** 18n) };   // the DAI the one DAI/USDS pool holds
         return { jsonrpc: '2.0', id: c.id, result: word(0) };
       }
       return { jsonrpc: '2.0', id: c.id, result: '0x1' };
@@ -103,9 +104,9 @@ t('exact pay: the typed amount is what is paid, and the DAI that lands is read o
 t('USDS has no view: it is taken at par; leaving to another asset drops the stablecoin', async () => {
   click(document.querySelector('[data-asset="usds"]'));
   assert.equal($('sfc-unit').textContent, 'USDS');
-  type('50');
+  type('40');
   await settle();
-  assert.match(document.body.textContent, /You pay exactly 50 USDS/);
+  assert.match(document.body.textContent, /You pay exactly 40 USDS/);
   click(document.querySelector('[data-asset="dai"]'));
   assert.equal($('sfc-unit').textContent, 'DAI');
   assert.equal($('sfc-stable-mode').hidden, true);
@@ -114,4 +115,13 @@ t('USDS has no view: it is taken at par; leaving to another asset drops the stab
 });
 
 // the card keeps its own timers (balance and fee polling): end the process once the tests are done
+t('USDS beyond the one thin pool is refused with the way out', async () => {
+  click(document.querySelector('[data-tab="deposit"]'));
+  click(document.querySelector('[data-asset="usds"]'));
+  type('60');
+  await settle();
+  assert.match(document.body.textContent, /The USDS pool holds little DAI right now: about 48\.75 DAI at most at once/);
+  assert.match(document.body.textContent, /Use USDC or USDT for more/);
+});
+
 after(() => { setTimeout(() => process.exit(process.exitCode || 0), 2500).unref?.(); });
