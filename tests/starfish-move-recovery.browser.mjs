@@ -132,11 +132,13 @@ try {
   await reopened.getByText('Moved', { exact: true }).waitFor();
   assert.equal(await reopened.evaluate(() => window.record()), null);
   assert.deepEqual(await reopened.evaluate(() => window.rows()), original);
-  assert.deepEqual(await reopened.evaluate(() => window.reconcile()), []);
-  assert.deepEqual(await reopened.evaluate(() => window.rows()), []);
+  // A leader receipt alone must leave the original proof available until the wallet scans the block.
+  const retained = [{ ...original[0], status: 'landed', receipt: { status: 'landed' } }];
+  assert.deepEqual(await reopened.evaluate(() => window.reconcile()), retained);
+  assert.deepEqual(await reopened.evaluate(() => window.rows()), retained);
   assert.deepEqual(calls, ['spend-01', 'complete', 'spend-02', 'complete']);
   assert.deepEqual(errors, []);
-  console.log('ok - reopening detects the emptied box without resubmitting, then wallet reconciliation clears the landed spend');
+  console.log('ok - reopening detects the emptied box without resubmitting, then the receipt preserves the proof until a wallet scan');
 } catch (e) {
   console.error({ errors, calls });
   throw e;

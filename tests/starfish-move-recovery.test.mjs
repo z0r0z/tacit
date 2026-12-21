@@ -33,7 +33,7 @@ const wallet = {
   }),
 };
 
-test('reload during the relay POST retains the deposit until the node reports it landed', async (t) => {
+test('reload during the relay POST preserves the deposit proof even after a landed receipt', async (t) => {
   const store = new Map();
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -80,8 +80,10 @@ test('reload during the relay POST retains the deposit until the node reports it
     body: '0x' + '04'.repeat(32), refund,
   });
   status = 'landed';
-  assert.deepEqual(await fresh.reconcilePending(wallet), []);
-  assert.deepEqual(fresh.pendingRead(short), []);
+  // A leader receipt alone cannot replace the wallet's own scan.
+  const retained = [{ ...rows[0], status: 'landed', receipt: { status: 'landed' } }];
+  assert.deepEqual(await fresh.reconcilePending(wallet), retained);
+  assert.deepEqual(fresh.pendingRead(short), retained);
   assert.deepEqual(calls, ['/v2-beta/fee', '/v2-beta/spend', '/starfish-move/complete',
     '/v2-beta/receipt/abcd', '/v2-beta/receipt/abcd']);
 });
