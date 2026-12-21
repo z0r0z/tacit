@@ -222,6 +222,40 @@ test('a silent wallet cannot pin a scan after public logs recover', { timeout: 5
   } finally { late?.([]); }
 });
 
+test('queued scans skip a silent wallet temporarily and retry it after the pause', { timeout: 8000 }, async t => {
+  mem.clear();
+  const ux = outage().ux();
+  const range = { fromBlock: 29_999_900, toBlock: 30_000_000 };
+  const timer = globalThis.setTimeout, now = Date.now;
+  let offset = 0, calls = 0, late;
+  t.mock.method(Date, 'now', () => now() + offset);
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timer(fn, ms === 25_000 ? 5 : ms, ...args));
+  const wallet = { request: () => ++calls === 1 ? new Promise(resolve => { late = resolve; }) : Promise.resolve([]) };
+  ux.useWallet(() => wallet);
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => ux.fetchEvents(range)));
+    assert.equal(calls, 1, 'queued callers must not each wait on the wallet');
+    for (const result of results) {
+      assert.equal(result.status, 'rejected');
+      assert.match(result.reason.message, /Failed to fetch|wallet log read timed out/i);
+    }
+    offset = 30_001;
+    assert.deepEqual(await ux.fetchEvents(range), []);
+    assert.equal(calls, 2);
+  } finally { late?.([]); }
+});
+
+test('a wallet losing eligibility at dispatch preserves the public log error', async () => {
+  mem.clear();
+  const ux = outage().ux();
+  let checks = 0, calls = 0;
+  const wallet = { request: () => { calls++; return []; } };
+  ux.useWallet(() => ++checks % 2 ? wallet : null);
+  await assert.rejects(ux.fetchEvents({ fromBlock: 29_999_900, toBlock: 30_000_000 }), /Failed to fetch/);
+  assert.equal(checks, 4, 'both passes recheck at dispatch');
+  assert.equal(calls, 0);
+});
+
 test('concurrent fallback scans share the two wallet read slots', async () => {
   mem.clear();
   let active = 0, peak = 0;

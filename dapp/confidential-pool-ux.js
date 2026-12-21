@@ -294,6 +294,10 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _logHealth = nodeHealth({ store: _store, key: `tacit-pool-rpc-logrest-v1:${cfg.chainId}`, strict: true, shared: _fetch || true });
   let _walletGet = null;
   const _wallet = walletNode(() => (_walletGet ? _walletGet() : Number(cfg.chainId) === 1 ? connectedInjected() : null));
+  // A silent injected request cannot be cancelled. Give queued scans a chance
+  // to retry public nodes without each waiting on the same wallet for 25 s.
+  let walletLogsRestUntil = 0;
+  const walletLogsReady = (params) => Date.now() >= walletLogsRestUntil && _wallet.usable('eth_getLogs', params);
   const SPANS = `tacit-pool-rpc-span-v1:${cfg.chainId}`;
   const _spans = (() => { try { return JSON.parse(_store?.getItem(SPANS) || 'null') || {}; } catch { return {}; } })();
   const _eps = (cfg.logRpcs || cfg.rpcs).map((url) => ({ url, span: Math.min(Number(_spans[url]) > 0 ? Number(_spans[url]) : Infinity, logSpan(url)) }));
@@ -303,7 +307,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   async function _postNow(ep, method, params, ms = 10000) {
     if (ep.wallet) {
       // once() defers the send. Another scan may have taken the last slot in the meantime.
-      if (!_wallet.usable(method, params)) throw Object.assign(new Error('wallet unavailable'), { kind: 'busy' });
+      if (!walletLogsReady(params)) throw Object.assign(new Error('wallet unavailable'), { walletSkipped: true });
       const deadline = new Error('wallet log read timed out');
       let timer;
       try {
@@ -453,14 +457,20 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
             const end = start + span - 1;
             const filter = { ...params, fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16) };
             // The wallet checks both block bounds. Check the actual chunk, including any narrower retry.
-            if (ep.wallet && !_wallet.usable('eth_getLogs', [filter])) break;
+            if (ep.wallet && !walletLogsReady([filter])) break;
             try {
               const logs = await _post(ep, 'eth_getLogs', [filter], 25000);
               got = { logs: Array.isArray(logs) ? logs : [], end };
               _logHealth.ok(ep.url);
             } catch (e) {
               // The injected request cannot be aborted. Retry public nodes only after a timeout.
-              if (ep.wallet && e.walletTimeout) { walletTimedOut = true; lastErr = e; break; }
+              if (ep.wallet && e.walletSkipped) break; // No request was sent. Keep the public node's error.
+              if (ep.wallet && e.walletTimeout) {
+                walletLogsRestUntil = Date.now() + 30_000;
+                walletTimedOut = true;
+                lastErr = e;
+                break;
+              }
               const wide = !narrow(ep);
               if (wide || !lastWide) { lastErr = e; lastWide = wide; }
               const n = _narrower(e, span);
