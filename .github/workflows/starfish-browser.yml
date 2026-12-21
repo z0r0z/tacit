@@ -1,0 +1,60 @@
+name: Starfish browser journeys
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+    paths: &starfish
+      - 'tests/lib/starfish-browser.mjs'
+      - 'tests/starfish-ui-browser.mjs'
+      - 'tests/starfish-deposit.browser.mjs'
+      - 'tests/starfish-send.browser.mjs'
+      - 'tests/starfish-receive.browser.mjs'
+      - 'dapp/**'
+      - 'tools/noweb.cjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/starfish-browser.yml'
+  push:
+    branches: [main]
+    paths: *starfish
+  workflow_dispatch:
+
+concurrency:
+  group: starfish-browser-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  starfish:
+    name: Starfish browser journeys (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20'
+          package-manager-cache: false
+      # Use the locked Playwright client and the runner's installed Chrome.
+      - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      # Node exits successfully on an empty script. Require each suite to be nonempty.
+      - name: Signed-out card and wallet
+        run: |
+          test -s tests/starfish-ui-browser.mjs
+          node --require ./tools/noweb.cjs tests/starfish-ui-browser.mjs
+      - name: Deposit, reload and settlement
+        run: |
+          test -s tests/starfish-deposit.browser.mjs
+          node --require ./tools/noweb.cjs tests/starfish-deposit.browser.mjs
+      - name: Private send and withdrawal
+        run: |
+          test -s tests/starfish-send.browser.mjs
+          node --require ./tools/noweb.cjs tests/starfish-send.browser.mjs
+      - name: Receive and wallet consent
+        run: |
+          test -s tests/starfish-receive.browser.mjs
+          node --require ./tools/noweb.cjs tests/starfish-receive.browser.mjs

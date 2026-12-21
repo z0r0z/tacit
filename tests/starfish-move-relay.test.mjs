@@ -15,13 +15,13 @@ let relay;
 const call = ({ asset = 2, owner = '0x' + '22'.repeat(20), tip = 100n * TAC, tipTo = relay, validUntil = SECS + 1800, body = 7 } = {}) =>
   `0x${SEL_COMPLETE}${w(asset)}${w(owner)}${w(5)}${w(5)}${w(body)}${w('0x' + '33'.repeat(20))}${w(tip)}${w(tipTo)}${w(validUntil)}${w(320)}${w(65)}${'ab'.repeat(65)}${'00'.repeat(31)}`;
 
-function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false, base = GWEI / 2n, sendFails = false, balance = 10n ** 18n } = {}) {
+function setup({ beforeEstimate, env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false, base = GWEI / 2n, sendFails = false, balance = 10n ** 18n } = {}) {
   const sent = [], asked = [], open = [];
   let t = NOW;
   const s = { revert: false };
   const rpc = async (method, params) => {
     asked.push(method);
-    if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
+    if (method === 'eth_estimateGas') { await beforeEstimate?.(); if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
     if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + base.toString(16) };
     if (method === 'eth_maxPriorityFeePerGas') return '0x' + (GWEI / 10n).toString(16);
     if (method === 'eth_getTransactionCount') return '0x0';
@@ -62,6 +62,29 @@ await check('only the canonical encoding of a completion is read', () => {
   for (const bad of [good + '00', good.slice(0, -2), '0x4c66168c' + good.slice(10), good.slice(0, -2) + '01', good.replace(w(320), w(352)), '0x' + SEL_COMPLETE, good.slice(0, 10 + 64) + 'f'.repeat(64) + good.slice(10 + 128)]) {
     assert.throws(() => decodeComplete(bad), /not a box completion/);
   }
+});
+await check('two tabs while the first simulation is pending share one job or conflict on the same box', async () => {
+  let entered, release;
+  const estimating = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const s = setup({ beforeEstimate: () => { entered(); return gate; } });
+  const data = call(), other = call({ body: 8 });
+  const first = s.post(data);
+  try {
+    await Promise.race([estimating, first.then(() => assert.fail('returned before simulation'))]);
+    const duplicate = await s.post(data);
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(duplicate.body, { id: idOf(data), state: 'queued' });
+    assert.equal((await s.post(other)).status, 409);
+    assert.equal((await s.ask('GET', '/starfish-move/status/' + idOf(other))).status, 404);
+    assert.equal(s.sent.length, 0);
+  } finally { release(); }
+  const result = await first;
+  assert.equal(result.body.state, 'sent');
+  const status = await s.ask('GET', '/starfish-move/status/' + idOf(data));
+  assert.deepEqual(status.body, result.body);
+  assert.equal(s.asked.filter(m => m === 'eth_estimateGas').length, 1);
+  assert.equal(s.sent.length, 1);
 });
 await check('a valid completion is simulated, sent once, and the same data again is the same job', async () => {
   const s = setup(), data = call();
