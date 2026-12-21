@@ -35,8 +35,10 @@ import {ShopBox, IShopNft, IShopPool, IShopPermit, IShopChain} from "./TacitShop
 ///
 ///         WHICH CARDS. At first the owner allows collections one at a time (Zombi, zOrgz). `openToAll` then lifts the
 ///         limit for good: any ERC-721 sells, the collection's own `transferFrom` is the only thing trusted, and a card that is
-///         not found at the receiving address afterwards reverts the sale. Before that the owner can only add a collection,
-///         never remove one, and has no say over listings, fees, boxes or money.
+///         not found at the receiving address afterwards reverts the sale. Before that the owner can only add a collection, never
+///         remove one. Its one other power is the fee RATE asked of a NEW listing (`setFee`, never above `MAX_FEE_BPS`): it cannot
+///         reach a listing already signed, since each pays the rate its seller signed, and it moves no money and touches no box.
+///         The owner has no other say over listings, fees, boxes or money, and `renounceOwnership` ends even these for good.
 ///         ROYALTIES. A listing pays `royaltyBps` of its price as a royalty (never above `MAX_ROYALTY_BPS`), on the pool's unit like the fee
 ///         and rounded down the same way. The seller signs it, so what the sale leaves them is known when they sign it and their note can
 ///         commit to it — the amount a sale pays is fixed by the listing alone, never by what the collection answers at the time of the sale.

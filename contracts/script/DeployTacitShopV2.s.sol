@@ -24,7 +24,8 @@ interface IPoolAssetsV2 {
 ///           SHOP_SALT=0x… SHOP_EXPECTED=0x… forge script script/DeployTacitShopV2.s.sol --rpc-url $RPC --broadcast --private-key $KEY       (deploy)
 ///         Build it with the settings the review saw (solc 0.8.37, prague, via_ir, 200 optimizer runs, no metadata hash), not this repo's size-minimising
 ///         foundry.toml, so the verified source matches. SHOP_OWNER defaults to the ops multisig (the owner can only allow a collection or open the shop
-///         to every collection, for good). Wiring is the first shop's: the fee is 1% (immutable) to the same two addresses. The collections the first shop
+///         to every collection, for good, and set the fee RATE asked of a NEW listing within MAX_FEE_BPS, which reaches no listing already signed). Wiring is the first shop's, to the same two fee addresses; the fee RATE starts at FEE_BPS below and the owner may change it within
+///         MAX_FEE_BPS, which reaches only listings signed after the change (each listing signs and pays its own rate). The collections the first shop
 ///         sells are allowed here from the start. A royalty is the share of the price a LISTING pays (at most 10%, `MAX_ROYALTY_BPS`), signed by
 ///         the seller and paid to whoever the collection names through ERC-2981; the collection's own answer only bounds a sale, never raises it.
 ///         After it lands: CARDS_SHOP and CARDS_FROM_BLOCK in dapp/shop/cards.js, SHOP_ADDR on tacit-api and on tacit-settle, and each collection with a
@@ -91,14 +92,25 @@ contract DeployTacitShopV2 is Script {
         address predicted = CREATEX.computeCreate3Address(keccak256(abi.encode(deployer, salt)), address(CREATEX));
         require(predicted == expected, "this salt's address is not the expected one");
         require(predicted.code.length == 0, "something is already at the expected address (spent)");
+        // ETH anyone sent to the announced address before the code existed can never leave it (`receive` refuses, and nothing sweeps),
+        // so a place that already holds some is not a clean place to deploy into
+        require(predicted.balance == 0, "the expected address already holds ETH: it would be stuck there for good");
         address deployed = CREATEX.deployCreate3(salt, initCode);
         require(deployed == predicted, "did NOT land at the expected address");
         vm.stopBroadcast();
 
         shop = TacitShopV2(payable(deployed));
-        require(shop.owner() == owner && shop.TAC() == TAC && address(shop.POOL()) == POOL && shop.feeBps() == FEE_BPS, "wiring mismatch");
+        // The code is this contract's by construction: `initCode` above is `type(TacitShopV2).creationCode` with the args appended, and
+        // CreateX runs exactly that. (It cannot be compared against `runtimeCode`, which Solidity does not offer for a contract with
+        // immutables, since those are written into the code at construction.) What is checked here is that code arrived and answers as itself.
+        require(deployed.code.length > 1000, "nothing, or a stub, at the deployed address");
+        require(shop.owner() == owner && shop.TAC() == TAC && address(shop.POOL()) == POOL, "wiring mismatch");
         require(shop.TAC_FEE_TO() == OPS && shop.ETH_FEE_TO() == BUYBACK && shop.CHAIN() == CHAIN, "fee or chain wiring mismatch");
-        require(shop.MAX_ROYALTY_BPS() == 1000 && !shop.open(), "royalty or open mismatch");
+        // the literals the review saw, not the constants this script built the init code from (those cannot catch a wrong constant)
+        require(shop.feeBps() == 50, "the fee rate is not the 0.5% the review saw");
+        require(shop.MAX_FEE_BPS() == 500 && shop.MAX_ROYALTY_BPS() == 1000, "a ceiling is not what the review saw");
+        require(shop.UNIT() == 1e10 && !shop.open(), "unit or open mismatch");
+        require(owner == OPS || vm.envOr("SHOP_OWNER_IS_EOA", false), "the owner is not the ops multisig: set SHOP_OWNER_IS_EOA=1 to mean it");
         for (uint256 i; i < collections.length; ++i) {
             require(shop.allowed(collections[i]), "collections mismatch");
         }
