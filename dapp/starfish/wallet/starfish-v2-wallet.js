@@ -689,7 +689,7 @@ async function readReceipt(id) {
 const EVICTED = /took its place|mempool is full/i;
 function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refused' && EVICTED.test(String(r.error || ''))); }
 function pendingInfo(record, receipt = null) {
-  return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || undefined };
+  return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || record.receipt || undefined };
 }
 async function waitReceipt(recordOrId, options = {}) {
   const record = typeof recordOrId === 'object' ? recordOrId : { id: recordOrId };
@@ -737,6 +737,26 @@ async function waitReceipt(recordOrId, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }
+// Whether a deposit is held by the contract now: `pending(depositKey(...))`, read by quorum (a wrong "not there" would drop the only record a reclaim
+// is built from). -> { held, madeAt, reclaimAt } (seconds), or null when the endpoints did not agree.
+const RECLAIM_AFTER_SECONDS = 7 * 24 * 3600;
+const depositReads = new Map();
+async function depositOnChain(r) {
+  const c = configuredContracts(), id = `${strip(r.asset)}:${r.shares}:${r.amount}:${strip(r.body)}:${String(r.refund).toLowerCase()}`;
+  const kept = depositReads.get(id);
+  if (kept && Date.now() - kept.at < 60_000) return kept.value;
+  const key = await readWordQuorum(c.chain, `0aea3f4f${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`);
+  const words = [];
+  if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(c.chain, `0x1808eeb8${key}`)) if (x != null && strip(x).length >= 192) words.push(strip(x).slice(0, 192).toLowerCase()); }
+  else { const x = strip(await read(c.chain, `0x1808eeb8${key}`)); if (x.length >= 192) words.push(x.slice(0, 192).toLowerCase()); }
+  const need = typeof cfg.readEach === 'function' ? POOL_QUORUM : 1;
+  if (words.length < need || new Set(words).size > 1) return null;
+  const w = words[0], held = !/^0+$/.test(w.slice(24, 64)), madeAt = Number(BigInt(`0x${w.slice(64, 128)}`));
+  const value = { held, madeAt, reclaimAt: held ? madeAt + RECLAIM_AFTER_SECONDS : 0 };
+  depositReads.set(id, { at: Date.now(), value });
+  return value;
+}
+const DEPOSIT_NOT_MADE = /not made on Ethereum in time|may be reclaimed now/i;
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
   const seen = (record) => { try { return !!record.payload && scannedSpend(wallet, bytes(record.payload)); } catch { return false; } };
@@ -754,6 +774,18 @@ async function reconcilePending(wallet, options = {}) {
       continue;
     }
     if (receipt?.status === 'refused' && !needsRepost(receipt)) pendingPut(short, pendingInfo(record, receipt));   // kept: one leader's refusal is not the chain's, and Force stays possible
+    if (record.kind === 'deposit' && record.reclaim) {
+      // a deposit's spend means something only while the contract holds its deposit: read that, and drop a row whose deposit never reached Ethereum
+      const held = await depositOnChain(record.reclaim).catch(() => null);
+      if (held && !held.held && receipt?.status === 'refused' && DEPOSIT_NOT_MADE.test(String(receipt?.error || ''))) {
+        pendingDrop(short, record.id);
+        try { dropRow(activityStore(), short, record.id); } catch {}
+        const never = /not made on Ethereum in time/i.test(String(receipt?.error || ''));
+        options.onStage?.('dropped', { ...record, message: never ? 'Your deposit transaction never reached Ethereum, so nothing was taken. Press Deposit again.' : 'The contract no longer holds this deposit: it was already reclaimed to its refund address.' });
+        continue;
+      }
+      if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && /may be reclaimed now/i.test(String(receipt?.error || '')) });
+    }
     if (needsRepost(receipt) && record.payload) {
       options.onStage?.('retrying', record);
       try {
@@ -2020,7 +2052,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another
