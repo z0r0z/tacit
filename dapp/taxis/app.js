@@ -1,4 +1,4 @@
-import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountLanding, mountCommands, mountQuickstart, showSources, el } from '/taxis/ui.js?cb=86318ab4';
+import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountLanding, mountCommands, mountQuickstart, showSources, el } from '/taxis/ui.js?cb=0f2e026a';
 import { makeRpc, readPool } from '/taxis/tracker.js?cb=4af59123';
 
 // The page wires real dependencies only: the data file and the Ethereum reader (the site's wallet route). What each part draws and how it behaves is in ui.js and

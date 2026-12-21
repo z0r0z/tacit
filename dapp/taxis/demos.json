@@ -173,6 +173,38 @@
         { "k": "Verify", "v": "the statement, proof, key and lock file are public, with the scripts that check them", "gist": "file-3-verify-md" },
         { "k": "Open the lock", "v": "download the lock file and open it with the lock tool", "gist": "file-8-lock-tool-md" }
       ]
+    },
+    {
+      "id": "claimant-bound",
+      "kind": "bound",
+      "route": "Bitcoin",
+      "chains": ["btc"],
+      "title": "Claimant-bound output",
+      "plain": "Bitcoin that needs two keys: the lock's and the claimant's.",
+      "status": "done",
+      "statusText": "Open research",
+      "date": "2026-12-21",
+      "flow": [
+        { "chain": "btc", "label": "Locked", "fig": "1,000 sats", "step": 1, "badge": "lock" },
+        { "chain": "btc", "label": "One key alone", "fig": "refused", "step": 2 },
+        { "chain": "btc", "label": "Both keys", "fig": "700 sats", "step": 3, "badge": "unlock" }
+      ],
+      "summary": "A Taxis lock's output can be paid to the lock's key plus the claimant's key. A maker that kept its shares cannot spend it, and neither can anyone who gets hold of the proof: the spend key is the sum of the lock's secret and the claimant's. This run funded and spent such an output on mainnet, with test keys standing in for a lock's.",
+      "shows": "Bitcoin enforces both keys: a public node refused the lock's key alone, the claimant's key alone and a random key, and accepted the two together. On chain it is an ordinary one-signature Taproot spend.",
+      "steps": [
+        { "label": "Output made", "note": "the lock's point plus the claimant's key; an independent script re-derived the address", "state": "done", "src": "log" },
+        { "label": "Bitcoin output funded", "note": "1,000 sats to the bound address", "state": "done", "src": "chain", "btc": { "tx": "6a540eca197dac790b8429453c209a54db8c20b5b4301d34ba447ba8819a913d", "block": 981052 }, "at": "2026-12-21T11:15:41Z", "scan": false },
+        { "label": "Each key tried alone", "note": "the lock's key, the claimant's key and a random key, each refused by a public node; both together accepted", "state": "done", "src": "log" },
+        { "label": "Spent with both keys", "note": "700 sats back to the address that funded it; one 64-byte signature on the key path", "state": "done", "src": "chain", "btc": { "tx": "e10f2b490d5adfad27b056af8aaf2a32e8f850306706f6602c50617180a9fc28", "block": 981053 }, "at": "2026-12-21T11:24:10Z", "scan": false }
+      ],
+      "headline": "Funded in Bitcoin block 981,052; spent in block 981,053.",
+      "facts": [
+        { "k": "Bound address", "v": "bc1phrkwvwvz78t8ggr77uxlvkarl34dep70gggrmtqpfevdj9594kls6efkq8", "addr": "bc1phrkwvwvz78t8ggr77uxlvkarl34dep70gggrmtqpfevdj9594kls6efkq8" },
+        { "k": "Made from", "v": "the lock's point plus the claimant's key" },
+        { "k": "Fees", "v": "450 sats to fund, 300 sats to spend" },
+        { "k": "Verify", "v": "the lock point, the claimant's key and the scripts that check the address are public", "gist": "file-9-claimant-bound-md" },
+        { "k": "Build it", "v": "the quick start: bind the coins to the claimant", "page": "qs-bound" }
+      ]
     }
   ],
   "life": {

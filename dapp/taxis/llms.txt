@@ -139,7 +139,7 @@ $BTC sweep --lock lock.json --opened pot.lock.key --utxo <txid:vout> --to <addre
 
 ## Bind the coins to the claimant (open research)
 
-The output also needs the claimant’s key, the one the statement names, so a maker that kept every share cannot spend it, and neither can anyone who gets hold of the proof. Two steps of the path above change; the gate, the proof and the lock file do not. Python 3 only.
+The output also needs the claimant’s key, the one the statement names, so a maker that kept every share cannot spend it, and neither can anyone who gets hold of the proof. Two steps of the path above change; the gate, the proof and the lock file do not. Python 3 only. It ran on mainnet with test keys: the demo `claimant-bound` in demos.json, and `9-CLAIMANT-BOUND.md` in the gist.
 
 ### 1. Make the output’s key
 
