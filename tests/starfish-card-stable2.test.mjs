@@ -91,6 +91,9 @@ const TO = '0x' + 'ab'.repeat(20);
 // ───────────── zap in ─────────────
 
 t('USDe and BOLD are in the dropdown with their logos, and hidden while the zap is the zero address', () => {
+  globalThis.__tacitV2.contracts = { stableZap2: '0x' + '00'.repeat(20) };   // the page ships with the deployed address; this is the not-yet-deployed case
+  click(document.querySelector('[data-tab="withdraw"]'));
+  click(document.querySelector('[data-tab="deposit"]'));
   for (const k of ['usde', 'bold']) {
     const b = document.querySelector(`[data-asset="${k}"]`);
     assert.ok(b, `${k} entry`);
@@ -141,7 +144,7 @@ t('USDe beyond what its pool holds is refused with the way out, and BOLD (a deep
 t('leaving Deposit hides them again; an unset zap hides them from the picker', async () => {
   click(document.querySelector('[data-tab="withdraw"]'));
   for (const k of ['usde', 'bold']) assert.equal(document.querySelector(`[data-asset="${k}"]`).hidden, true);
-  globalThis.__tacitV2.contracts = {};
+  globalThis.__tacitV2.contracts = { stableZap2: '0x' + '00'.repeat(20) };
   click(document.querySelector('[data-tab="deposit"]'));
   for (const k of ['usde', 'bold']) assert.equal(document.querySelector(`[data-asset="${k}"]`).hidden, true);
 });
