@@ -302,7 +302,21 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _post = (ep, method, params, ms = 10000) => (_fixed(method, params) ? once(_fetch, `${ep.url}|${JSON.stringify(params)}`, 20000, () => _postNow(ep, method, params, ms)) : _postNow(ep, method, params, ms));
   async function _postNow(ep, method, params, ms = 10000) {
     if (ep.wallet) {
-      try { return await _wallet.send(method, params); } catch (e) { throw Object.assign(new Error((e && e.message) || 'the wallet did not answer'), { kind: 'rpc' }); }
+      // once() defers the send. Another scan may have taken the last slot in the meantime.
+      if (!_wallet.usable(method, params)) throw Object.assign(new Error('wallet unavailable'), { kind: 'busy' });
+      const deadline = new Error('wallet log read timed out');
+      let timer;
+      try {
+        return await Promise.race([
+          _wallet.send(method, params),
+          new Promise((_, reject) => {
+            timer = setTimeout(reject, ms, deadline);
+          }),
+        ]);
+      } catch (e) {
+        if (e === deadline) throw Object.assign(deadline, { walletTimeout: true });
+        throw Object.assign(new Error(e?.message || 'the wallet did not answer'), { kind: 'rpc' });
+      } finally { clearTimeout(timer); }
     }
     let r;
     try {
@@ -422,6 +436,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _namesNoOne = (params) => (params.topics || []).slice(1).every((t) => t == null);
   async function _logsIn(params, from, to, prog = null) {
     const out = [];
+    let walletTimedOut = false;
     for (let start = from, lastErr = null, lastWide = false; start <= to;) {
       let got = null;
       for (let pass = 0; pass < 2 && !got; pass++) {
@@ -431,7 +446,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         const byUrl = new Map(wide.map((e) => [e.url, e]));
         const ordered = _logHealth.order(wide.map((e) => e.url)).map((u) => byUrl.get(u));
         const refused = (ep) => refuses(ep.url, 'eth_getLogs', [{ fromBlock: '0x' + start.toString(16), toBlock: '0x' + Math.min(to, start + Math.min(ep.span, to - start + 1) - 1).toString(16) }], to);
-        const eps = [...ordered.filter((ep) => !refused(ep) && !_logHealth.quotaRest(ep.url)), ...(_namesNoOne(params) ? [_walletEp] : [])];
+        const eps = [...ordered.filter((ep) => !refused(ep) && !_logHealth.quotaRest(ep.url)), ...(!walletTimedOut && _namesNoOne(params) ? [_walletEp] : [])];
         for (const ep of eps) {
           let span = Math.min(to - start + 1, ep.span);
           for (let tries = 0; tries < 16 && !got; tries++) {
@@ -444,6 +459,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
               got = { logs: Array.isArray(logs) ? logs : [], end };
               _logHealth.ok(ep.url);
             } catch (e) {
+              // The injected request cannot be aborted. Retry public nodes only after a timeout.
+              if (ep.wallet && e.walletTimeout) { walletTimedOut = true; lastErr = e; break; }
               const wide = !narrow(ep);
               if (wide || !lastWide) { lastErr = e; lastWide = wide; }
               const n = _narrower(e, span);
