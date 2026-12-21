@@ -67,7 +67,7 @@ let held = null;
 function own(env) {
   if (globalThis.__tacitV2?.moveFetch) return env;
   if (!held) {
-    const rpc = jsonRpc(['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'], walletRpcFetch(1, { sensitive: () => true }));
+    const rpc = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'], walletRpcFetch(1, { sensitive: () => true }));
     held = { rpc, read: (to, data) => rpc('eth_call', [{ to, data }, 'latest']) };
   }
   return held;

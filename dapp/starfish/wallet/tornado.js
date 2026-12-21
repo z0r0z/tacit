@@ -32,7 +32,7 @@ let held = null;
 // every read here names a box or a note's nullifier, or sits next to one that does: the private route or not at all
 function node() {
   if (globalThis.__tacitV2?.tornadoRpc) return globalThis.__tacitV2.tornadoRpc;
-  return (held ||= jsonRpc(['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'], walletRpcFetch(1, { sensitive: () => true })));
+  return (held ||= jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'], walletRpcFetch(1, { sensitive: () => true })));
 }
 const read = (to, data) => node()('eth_call', [{ to, data }, 'latest']);
 
