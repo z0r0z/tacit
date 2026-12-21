@@ -10,8 +10,8 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=b2004688';
-import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
+} from '/starfish/wallet/starfish-v2.js?cb=8c8f5217';
+import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
 const UNIT = 10n ** 10n;
@@ -688,13 +688,32 @@ async function exodus(wallet, payout, options = {}) {
 function statusId(id) { return String(id || '').replace(/^0x/, ''); }
 async function readReceipt(id) {
   try { return await readV2Receipt(id); }
-  catch (e) { return e?.status === 404 ? { status: 'missing', id } : null; }
+  catch (e) { return e?.status === 404 ? { status: 'missing', id } : transientError(e) ? { status: 'unreachable', id } : null; }
+}
+/// A leader that is restarting answers 503 ("starting") until it has caught up, and one that is down does not answer: both pass, and what was
+/// sent to it is sent again. A 400 is a refusal; anything else is not known to pass.
+function transientError(e) { const n = Number(e?.status || 0); return n === 0 || n === 502 || n === 503 || n === 504 || n === 429; }
+/// The wait before resending a row after `tries` failed sends: 15 s, 30 s, 60 s, then every 2 minutes.
+const resendDelay = (tries) => (tries <= 0 ? 0 : Math.min(15_000 * 2 ** (tries - 1), 120_000));
+const STALLED_MS = 15 * 60_000;
+/// Sends a kept spend again. -> the leader's answer, or null after a failure that passes (the row records it, with when to try next); a refusal throws.
+async function resendRow(short, record) {
+  try {
+    const reposted = await postV2Spend(record.payload, record.announce);
+    pendingPut(short, { id: record.id, tries: 0, retryAt: 0, leader: null });
+    return reposted;
+  } catch (e) {
+    if (!transientError(e)) throw e;
+    const tries = Number(record.tries || 0) + 1;
+    pendingPut(short, { id: record.id, tries, retryAt: Date.now() + resendDelay(tries), leader: 'restarting' });
+    return null;
+  }
 }
 // A node that evicted a spend for a richer one, or a receipt it no longer has, did not refuse it for good: it is posted again.
 const EVICTED = /took its place|mempool is full/i;
 function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refused' && EVICTED.test(String(r.error || ''))); }
 function pendingInfo(record, receipt = null) {
-  return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || undefined };
+  return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || record.receipt || undefined };
 }
 export function minedTxStatus(hash, tx) {
   if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash) ||
@@ -720,7 +739,7 @@ async function revertedDeposit(short, record) {
   if (minedTxStatus(hash, tx) !== 'reverted') return null;
   // A concurrent refresh may already have landed or replaced this attempt.
   const current = pendingRead(short).find(r => r.id === record.id);
-  if (!current || current.payload !== record.payload || current.uncertain ||
+  if (!current || current.payload !== record.payload || current.uncertain || exactLanding(current.receipt, current.id) ||
       (current.depositTx && current.depositTx !== hash)) return null;
   const failed = { ...current, revertedTx: hash };
   pendingPut(short, failed);
@@ -732,13 +751,14 @@ async function waitReceipt(recordOrId, options = {}) {
   if (!id) return null;
   const short = record.short || options.short;
   const deadline = Date.now() + Number(options.timeoutMs ?? 180_000);
-  let lastRetry = 0;
+  let lastRetry = 0, waitTries = 0;
   // the page is told of a stage when it changes, not at every poll (the caller has shown 'accepted' by the time it waits here)
   let told = options.told ?? 'accepted';
   const tell = (stage, info) => { if (told === stage) return; told = stage; options.onStage?.(stage, info); };
   for (;;) {
     const r = await readReceipt(id);
-    const retry = needsRepost(r) && record.payload && Date.now() - lastRetry >= 2_000;
+    if (r?.status === 'unreachable') tell('restarting', { ...record, receipt: r });
+    const retry = needsRepost(r) && record.payload && Date.now() - lastRetry >= resendDelay(waitTries);
     if (short && record.kind === 'deposit') {
       const exact = r?.status === 'landed' && r.id === id && r.matched !== 'effects';
       if (!exact) {
@@ -746,16 +766,19 @@ async function waitReceipt(recordOrId, options = {}) {
         const saved = pendingRead(short).find(row => row.id === id);
         if (failed || saved?.revertedTx) return { status: 'reverted', id };
         // A refresh can settle this attempt while Ethereum is responding.
-        if (retry && (!saved || saved.payload !== record.payload || saved.uncertain)) return { status: 'waiting', id };
+        if (retry && (!saved || saved.payload !== record.payload || saved.uncertain || exactLanding(saved.receipt, id))) return { status: 'waiting', id };
       }
     }
     if (retry) {
       lastRetry = Date.now();
       tell('retrying', { ...record, receipt: r });
       try {
-        const reposted = await postV2Spend(record.payload, record.announce);
+        let reposted;
+        try { reposted = await postV2Spend(record.payload, record.announce); waitTries = 0; }
+        catch (e) { if (!transientError(e)) throw e; waitTries++; if (short) pendingPut(short, { id, tries: waitTries, retryAt: Date.now() + resendDelay(waitTries), leader: 'restarting' }); tell('restarting', { ...record, receipt: r }); continue; }
+        if (short) pendingPut(short, { id, tries: 0, retryAt: 0, leader: null });
         if (reposted?.status === 'landed') {
-          if (short) pendingDrop(short, id);
+          if (short) pendingPut(short, pendingInfo({ ...record, id }, reposted));   // kept until a scan sees it: see reconcilePending
           tell('landed', { ...record, receipt: reposted });
           return reposted;
         }
@@ -766,12 +789,15 @@ async function waitReceipt(recordOrId, options = {}) {
         tell('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
       } catch { /* the next poll retries without turning an accepted spend into an error */ }
     } else if (r?.status === 'landed') {
-      if (short) pendingDrop(short, id);
+      // a leader's word that it landed: the row (the spend's only copy for a forced send) stays, marked landed, until the wallet's own scan of
+      // blocks checked against Ethereum sees its inputs spent (reconcilePending drops it then)
+      if (short) pendingPut(short, pendingInfo({ ...record, id }, r));
       tell('landed', { ...record, receipt: r });
       return r;
     } else if (r?.status === 'refused') {
-      // a deposit's spend is the only copy of what the contract holds for it: its record stays (as refused) until it lands
-      if (short) { if (record.kind === 'deposit' || record.pending?.kind === 'deposit') pendingPut(short, pendingInfo({ ...record, id }, r)); else pendingDrop(short, id); }
+      // the record stays (as refused): a deposit's spend is the only copy of what the contract holds for it, and a send refused by one leader may be
+      // taken by another or forced; the user drops it (clearPending) or a scan that sees it spent does
+      if (short) pendingPut(short, pendingInfo({ ...record, id }, r));
       return r;
     } else if (r?.status === 'queued' || r?.status === 'pending' || r?.status === 'waiting') {
       tell('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
@@ -783,12 +809,36 @@ async function waitReceipt(recordOrId, options = {}) {
 function exactLanding(receipt, id) {
   return receipt?.status === 'landed' && receipt.id === id && receipt.matched !== 'effects';
 }
+// Whether a deposit is held by the contract now: `pending(depositKey(...))`, read by quorum (a wrong "not there" would drop the only record a reclaim
+// is built from). -> { held, madeAt, reclaimAt } (seconds), or null when the endpoints did not agree.
+const RECLAIM_AFTER_SECONDS = 7 * 24 * 3600;
+const depositReads = new Map();
+async function depositOnChain(r) {
+  const c = configuredContracts(), id = `${strip(r.asset)}:${r.shares}:${r.amount}:${strip(r.body)}:${String(r.refund).toLowerCase()}`;
+  const kept = depositReads.get(id);
+  if (kept && Date.now() - kept.at < 60_000) return kept.value;
+  const key = await readWordQuorum(c.chain, `0aea3f4f${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`);
+  const words = [];
+  if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(c.chain, `0x1808eeb8${key}`)) if (x != null && strip(x).length >= 192) words.push(strip(x).slice(0, 192).toLowerCase()); }
+  else { const x = strip(await read(c.chain, `0x1808eeb8${key}`)); if (x.length >= 192) words.push(x.slice(0, 192).toLowerCase()); }
+  const need = typeof cfg.readEach === 'function' ? POOL_QUORUM : 1;
+  if (words.length < need || new Set(words).size > 1) return null;
+  const w = words[0], held = !/^0+$/.test(w.slice(24, 64)), madeAt = Number(BigInt(`0x${w.slice(64, 128)}`));
+  const value = { held, madeAt, reclaimAt: held ? madeAt + RECLAIM_AFTER_SECONDS : 0 };
+  depositReads.set(id, { at: Date.now(), value });
+  return value;
+}
+const DEPOSIT_NOT_MADE = /not made on Ethereum in time|may be reclaimed now/i;
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
+  const seen = (record) => { try { return !!record.payload && scannedSpend(wallet, bytes(record.payload)); } catch { return false; } };
   for (const row of rows) {
     // Startup has no UI listener. Let the first visible refresh report a late landing.
     if (options.startup && row.uncertain) { out.push(row); continue; }
     const record = { ...row, short };
+    // only the wallet's own scan of checked blocks lets a row go: a leader saying "landed" (or dropping the receipt) cannot delete the copy a forced send needs
+    if (seen(record)) { pendingDrop(short, record.id); options.onStage?.('landed', { ...record }); continue; }
+    if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
     const receipt = await readReceipt(record.id);
     const exact = exactLanding(receipt, record.id);
     if (!exact) {
@@ -797,7 +847,7 @@ async function reconcilePending(wallet, options = {}) {
       if (record.kind === 'deposit' && !record.uncertain) {
         const current = pendingRead(short).find(x => x.id === record.id);
         if (!current) continue;
-        if (current.payload !== record.payload || current.uncertain || current.revertedTx) { out.push(current); continue; }
+        if (current.payload !== record.payload || current.uncertain || current.revertedTx || (exactLanding(current.receipt, current.id) && !exactLanding(record.receipt, record.id))) { out.push(current); continue; }
       }
     }
     // A proof can already be queued without an Ethereum transaction. Until an exact
@@ -808,33 +858,61 @@ async function reconcilePending(wallet, options = {}) {
       continue;
     }
     if (receipt?.status === 'landed') {
-      pendingDrop(short, record.id);
+      pendingPut(short, pendingInfo(record, receipt));
       options.onStage?.('landed', { ...record, receipt });
+      const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
+      if (current) out.push(pendingInfo(current));
       continue;
     }
-    if (receipt?.status === 'refused' && !needsRepost(receipt)) {
-      if (record.kind !== 'deposit') { pendingDrop(short, record.id); continue; }
-      pendingPut(short, pendingInfo(record, receipt));
+    if (receipt?.status === 'refused' && !needsRepost(receipt)) pendingPut(short, pendingInfo(record, receipt));   // kept: one leader's refusal is not the chain's, and Force stays possible
+    if (record.kind === 'deposit' && record.reclaim) {
+      // a deposit's spend means something only while the contract holds its deposit: read that, and drop a row whose deposit never reached Ethereum
+      const held = await depositOnChain(record.reclaim).catch(() => null);
+      if (held && !held.held && receipt?.status === 'refused' && DEPOSIT_NOT_MADE.test(String(receipt?.error || ''))) {
+        pendingDrop(short, record.id);
+        try { if (/not made on Ethereum in time/i.test(String(receipt?.error || ''))) markNotMade(activityStore(), short, record.id); else dropRow(activityStore(), short, record.id); } catch {}
+        const never = /not made on Ethereum in time/i.test(String(receipt?.error || ''));
+        options.onStage?.('dropped', { ...record, message: never ? 'Your deposit transaction never reached Ethereum, so nothing was taken. Press Deposit again.' : 'The contract no longer holds this deposit: it was already reclaimed to its refund address.' });
+        continue;
+      }
+      if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && /may be reclaimed now/i.test(String(receipt?.error || '')) });
     }
-    if (needsRepost(receipt) && record.payload) {
+    if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting' });
+    else if (receipt && !needsRepost(receipt) && record.leader) pendingPut(short, { id: record.id, leader: null, tries: 0, retryAt: 0 });
+    if (needsRepost(receipt) && record.payload && (options.now || Date.now()) >= Number(record.retryAt || 0)) {
       options.onStage?.('retrying', record);
+      pendingPut(short, { id: record.id, leader: 'resending' });
       try {
-        const reposted = await postV2Spend(record.payload, record.announce);
+        const reposted = await resendRow(short, record);
+        if (!reposted) { options.onStage?.('restarting', record); const cur = pendingRead(short).find((x) => String(x.id) === String(record.id)); if (cur) out.push(pendingInfo(cur)); continue; }
         if (reposted?.status === 'landed') {
-          pendingDrop(short, record.id);
+          pendingPut(short, pendingInfo({ ...record, leader: null, tries: 0, retryAt: 0 }, reposted));
           options.onStage?.('landed', { ...record, receipt: reposted });
           continue;
         }
         const nextId = statusId(reposted?.id) || record.id;
         if (nextId !== record.id) { pendingDrop(short, record.id); renameRow(activityStore(), short, record.id, nextId); }
-        pendingPut(short, pendingInfo({ ...record, id: nextId }, reposted));
+        pendingPut(short, pendingInfo({ ...record, id: nextId, leader: null, tries: 0, retryAt: 0 }, reposted));
         options.onStage?.('accepted', { ...record, receipt: reposted });
-      } catch { /* keep the bytes: a later visit gets another chance */ }
+      } catch (e) { if (e?.status === 400) pendingPut(short, pendingInfo({ ...record, leader: null }, { status: 'refused', id: record.id, error: String(e.nodeReason || '').slice(0, 240) })); /* else: keep the bytes, a later pass tries again */ }
     }
     const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
     if (current) out.push(pendingInfo(current));
   }
   return out;
+}
+/// "Resend now": the row's wait is cleared and it is sent at once.
+async function resendNow(wallet, id) {
+  const short = wallet.shortAddress(), row = pendingRead(short).find((x) => String(x.id) === String(id));
+  if (!row?.payload) throw new Error('This browser does not hold that spend any more.');
+  if (row.uncertain || row.revertedTx) throw new Error('Check this deposit in your wallet before trying again.');
+  pendingPut(short, { id: row.id, retryAt: 0 });
+  const reposted = await resendRow(short, row);
+  if (!reposted) return { status: 'restarting' };
+  const nextId = statusId(reposted?.id) || row.id;
+  if (nextId !== row.id) { pendingDrop(short, row.id); renameRow(activityStore(), short, row.id, nextId); }
+  pendingPut(short, pendingInfo({ ...row, id: nextId, leader: null }, reposted));
+  return reposted;
 }
 // The contract refuses a forced entry above MAX_FORCED_LEN (and the node refuses to queue one), so a proven spend over it could never be forced
 // onto Ethereum if the node dropped it: refuse before anything is sent.
@@ -888,8 +966,29 @@ async function proveFitting(build, options = {}, post = null) {
 async function announce(spent, options = {}, wait = true) {
   checkForcedFits(spent.payload());
   const payload = hex(spent.payload());
-  const posted = await postV2Spend(payload, options.announce);
   const short = options.short || null;
+  // The proven spend is kept BEFORE any leader is asked: if every leader refuses or none answers, its bytes are what "Force this spend" sends.
+  // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
+  const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
+  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent' }));
+  let posted;
+  try {
+    // a leader that is restarting (or briefly unreachable) is waited for, 15 s, 30 s, then 60 s, before this gives up
+    for (let tries = 0; ; tries++) {
+      try { posted = await postV2Spend(payload, options.announce); break; }
+      catch (e) {
+        if (!transientError(e) || tries >= Number(options.postTries ?? 3)) throw e;
+        options.onStage?.('restarting', { before: true, tries: tries + 1 });
+        await new Promise((ok) => setTimeout(ok, Number(options.postDelayMs ?? resendDelay(tries + 1))));
+      }
+    }
+  }
+  catch (e) {
+    if (transientError(e) && options.pending?.kind === 'deposit') e = said('The leader is restarting and did not answer in time. Nothing was sent and nothing was taken: try again in a minute.', { cause: e, status: e?.status });
+    if (early) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240) });
+    throw e;
+  }
+  if (early) pendingDrop(short, localId);
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
   const saved = record.id && short && pendingPut(short, pendingInfo(record, posted));
   if (!saved && record.kind === 'deposit') {
@@ -1221,6 +1320,7 @@ async function submitDeposit(short, posted, asset, tx, submit = null) {
   }
   posted.pending.uncertain = false;
   posted.pending.depositTx = txHash;
+  posted.pending.txHash = txHash;
   posted.pending.sentAt = Date.now();
   if (pendingRead(short).some(row => row.id === posted.pending.id)) pendingPut(short, posted.pending);
   return txHash;
@@ -1365,7 +1465,8 @@ async function resolveRecipient(raw) {
 }
 async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
-  const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && x.status !== 'landed');
+  // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
+  const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && !['landed', 'refused', 'unsent'].includes(x.status));
   if (waiting) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
   options.onStage?.('sending', { asset, amount: String(amount), recipient, kind: 'send' });
   const raw = String(recipient || '').trim();
@@ -1554,10 +1655,30 @@ async function sendable(wallet, asset) {
   } finally { terms.free?.(); }
 }
 // What the card draws: the balances, what is on its way in or out, and what the holdings have earned, all from one scan. Everything that reads
-// the wallet's notes and the rows' standing is taken in one synchronous step after the last read, so an amount is never both in a balance and arriving.
+/// What a row's kept spend says about it, for the card: a leader that is restarting, a spend being resent, a mined deposit no block has taken for a
+/// while, and, for a deposit the node refused, whether the contract holds it (and from when it can be taken back) or its transaction never went through.
+function standing(r, p, now = Date.now()) {
+  if (!p || ['landed', 'failed', 'superseded', 'notmade'].includes(r.state)) return r;
+  const deposit = r.kind === 'deposit';
+  if (r.state === 'reclaimable' || r.state === 'refused') {
+    if (!deposit) return r;
+    if (p.onChain === false) return { ...r, state: 'notmade' };
+    if (p.onChain === true) return { ...r, state: p.reclaimNow || (Number(p.reclaimAt) > 0 && now / 1000 >= Number(p.reclaimAt)) ? 'reclaimable' : 'held', reclaimAt: Number(p.reclaimAt) || 0 };
+    return { ...r, state: 'held', reclaimAt: 0 };
+  }
+  const live = !['missing', 'unreachable'].includes(p.receipt?.status) && !p.leader;
+  if (deposit && r.mined && !live && now - Number(r.at || p.acceptedAt || now) > STALLED_MS) return { ...r, state: 'stalled' };
+  if (p.leader === 'restarting' || p.receipt?.status === 'unreachable') return { ...r, state: 'restarting' };
+  if (p.leader === 'resending' || p.receipt?.status === 'missing') return { ...r, state: 'resending' };
+  return r;
+}
+const reconciledAt = new WeakMap();
+// the wallet's notes and the rows' standing is taken in one synchronous step after the last read// the wallet's notes and the rows' standing is taken in one synchronous step after the last read, so an amount is never both in a balance and arriving.
 async function view(wallet) {
   // the pool rates do not depend on the scan, so both are read at once; a balance shows no cap, so none is read
   const [{ incoming }, pools] = await Promise.all([scanWallet(wallet), Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend', false)))]);
+  // kept spends a leader lost or could not take are sent again here, on each row's own backoff (reconcilePending), at most every 15 s
+  if (Date.now() - (reconciledAt.get(wallet) || 0) >= 15_000) { reconciledAt.set(wallet, Date.now()); reconcilePending(wallet).catch(() => {}); }   // not awaited: the balance does not wait on a leader
   const short = wallet.shortAddress(), store = activityStore(), mine = scanOf(wallet);
   const before = store ? readRows(store, short) : [];
   const height = Number(wallet.height()), notes = json(wallet.notes());
@@ -1568,7 +1689,8 @@ async function view(wallet) {
     txStatus: cfg.txStatus,
     receipt: async (id) => { const r = await readReceipt(statusId(id)); return !r ? null : r.status === 'refused' && !needsRepost(r) ? 'refused' : 'other'; },
   });
-  const rows = store ? commitRows(store, short, before, settled) : [];
+  const kept = new Map(pendingRead(short).map((p) => [String(p.id), p]));
+  const rows = (store ? commitRows(store, short, before, settled) : []).map((r) => standing(r, kept.get(String(r.id))));
   const worth = (id) => (pool, shares, held) => { const t = termsFor(id, pool, shares); try { return BigInt(t.paidOut(BigInt(held))); } finally { t.free?.(); } };
   const out = { height, balances: {}, earned: {}, rows, totals: {} };
   for (const p of pools) {
@@ -1862,7 +1984,8 @@ async function publishSwap(short, row, router, current = () => true) {
   const until = Date.now() + 10 * 60_000;
   while (current() && Date.now() < until) {
     let receipt;
-    try { receipt = await cfg.depositReceipt(hash); } catch { throw unknown(); }
+    try { receipt = await cfg.depositReceipt(hash); } catch { receipt = null; }
+    if (!current() || Date.now() >= until) throw unknown();
     if (receipt === null) { await pause(Number(cfg.pollMs ?? 3000)); continue; }
     const status = minedTxStatus(hash, receipt);
     if (status === 'reverted') { forget(); throw said('Ethereum refused the swap publication. No withdrawal was sent.'); }
@@ -1902,15 +2025,21 @@ const OUT_SLIPPAGE_BPS = 50n, OUT_DEADLINE_SECONDS = 6 * 3600;
 const outTokenOf = (key) => { const t = configuredContracts()[key]; if (!STABLE_OUT[key] || !/^0x[0-9a-f]{40}$/i.test(String(t || ''))) throw new Error('That token cannot be received here. Nothing was sent.'); return t; };
 /// The HIGHEST answer of the endpoints that agreed enough to be heard: a quote that is too low would set too low a floor (a price a sandwich could take), one too high only makes the swap
 /// fail its floor, so the dearest is taken. → bigint.
-async function readMaxWord(to, data) {
+async function readAgreedWord(to, data) {
   const words = [];
   if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(to, `0x${data}`)) if (x != null && strip(x).length >= 64) words.push(BigInt(`0x${strip(x).slice(0, 64)}`)); }
   else { const x = strip(await read(to, `0x${data}`)); if (x.length >= 64) words.push(BigInt(`0x${x.slice(0, 64)}`)); }
   if (words.length < (typeof cfg.readEach === 'function' ? POOL_QUORUM : 1)) throw new Error('Too few Ethereum endpoints answered for a price. Try again in a minute; nothing was sent.');
-  return words.reduce((a, b) => (a > b ? a : b));
+  if (words.length === 1) return words[0];
+  // A price sets the swap's floor: one endpoint answering high would make the swap revert, one answering low would let it be taken. So the answers
+  // must agree (within POOL_AGREE_BPS of their median, at least POOL_QUORUM of them), and the lowest of those that agree is taken.
+  const sorted = [...words].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), mid = sorted[(sorted.length - 1) >> 1];
+  const near = sorted.filter((w) => (w > mid ? w - mid : mid - w) * 10_000n <= mid * POOL_AGREE_BPS);
+  if (near.length < POOL_QUORUM) throw new Error('The Ethereum endpoints disagree about the swap price. Try again in a minute, or change your endpoints; nothing was sent.');
+  return near[0];
 }
 /// The quote of one Curve pool's own view: `get_dy(i, j, dx)`, the dearest answer of the endpoints that agree.
-const curveDy = (pool, i, j, dx) => readMaxWord(pool, `5e0d443f${word(i)}${word(j)}${word(dx)}`);
+const curveDy = (pool, i, j, dx) => readAgreedWord(pool, `5e0d443f${word(i)}${word(j)}${word(dx)}`);
 /// What `daiWei` of DAI buys of the token, by the venue this page uses for it (Curve's own view, two of them chained for BOLD, or Uniswap's quoter). → bigint (token units).
 export async function stableOutQuote(key, daiWei) {
   const r = STABLE_OUT[key], token = outTokenOf(key), dx = BigInt(daiWei);
@@ -1920,7 +2049,7 @@ export async function stableOutQuote(key, daiWei) {
     const usdc = (await curveDy(CURVE_3POOL, 0n, 1n, dx)) * (10000n - BOLD_HOP1_BPS) / 10000n;
     return usdc > 0n ? curveDy(r.pool, 1n, 0n, usdc) : 0n;
   }
-  return readMaxWord(QUOTER2, `c6a5026a${addr(DAI_TOKEN)}${addr(token)}${word(dx)}${word(r.fee)}${word(0)}`);
+  return readAgreedWord(QUOTER2, `c6a5026a${addr(DAI_TOKEN)}${addr(token)}${word(dx)}${word(r.fee)}${word(0)}`);
 }
 /// Whether the venue is too thin for `daiWei`: a quote more than 2% under par means a partial fill, which the swap would then fail. BOLD is not worth a dollar to the cent (it trades a little above), so its
 /// check compares the rate at the full amount with the rate at a tenth of it (a deep pool barely moves). → { quoted, thin }
@@ -2195,6 +2324,7 @@ function adapter(root) {
     importIntents: async (text) => importIntents(await use(), text),
     intentMark: async (escrow, status) => intentMark((await use()).shortAddress(), escrow, status),
     reclaim: async (id) => reclaim(await use(), id),
+    resend: async (id) => resendNow(await use(), id),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
     exodusCoverage: () => exodusCoverage(),
@@ -2214,7 +2344,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { decodeIntent, recoverIntents, exportIntents, importIntents, hasUncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, hasUncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

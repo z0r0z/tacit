@@ -61,6 +61,17 @@ const run = async (amountUnits, extra = {}) => {
 };
 const reset = () => { store.clear(); calls.length = 0; sent = []; sendError = null; confirms = 0; built = null; receipts = [{ status: 'queued' }, { status: 'queued' }, { status: 'landed', height: 9 }]; };
 
+// A leader report changes the status but the wallet keeps the proof until its own scan.
+function keptLanding(rows, id = ID) {
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, id);
+  assert.equal(rows[0].status, 'landed');
+  assert.ok(rows[0].payload);
+  assert.ok(rows[0].reclaim);
+  assert.equal(rows[0].receipt.status, 'landed');
+}
+
+
 // ---- 1. the deposit the wallet is asked to sign: the contract, the selector, the five words, and the exact value
 reset();
 {
@@ -78,7 +89,7 @@ reset();
   assert.equal(stages.filter(([s]) => s === 'accepted').length, 1, 'two queued polls did not tell the page "accepted" again');
   assert.equal(out.txHash, `0x${'ee'.repeat(32)}`);
   assert.equal(out.receipt.status, 'landed');
-  assert.deepEqual(T.pendingRead(SHORT), [], 'a landed deposit leaves no record');
+  keptLanding(T.pendingRead(SHORT));
   assert.equal(confirms, 1, 'confirmed once');
 }
 
@@ -227,15 +238,15 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   assert.equal(sent.length, 1);
   assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
   receipts = [{ status: 'landed', id: ID, height: 9 }];
-  assert.deepEqual(await T.reconcilePending(boxWallet), []);
-  assert.deepEqual(T.pendingRead(SHORT), []);
+  keptLanding(await T.reconcilePending(boxWallet));
+  keptLanding(T.pendingRead(SHORT));
 
   reset(); sendError = { code: 4001 };
   await assert.rejects(complete(), /You cancelled/);
   assert.deepEqual(T.pendingRead(SHORT), []);
   reset(); receipts = [{ status: 'landed', id: ID, height: 10 }];
   assert.equal((await complete()).receipt.status, 'landed');
-  assert.deepEqual(T.pendingRead(SHORT), []);
+  keptLanding(T.pendingRead(SHORT));
 
   // A relay sends the Move completion, so its own answer decides what is kept.
   reset();
@@ -255,7 +266,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   assert.equal((await T.reconcilePending(boxWallet, { startup: true }))[0].id, ID);
   assert.equal(calls.filter(c => c === 'POST /spend').length, 2);
   receipts = [{ status: 'landed', id: ID, height: 11 }];
-  assert.deepEqual(await T.reconcilePending(boxWallet), []);
+  keptLanding(await T.reconcilePending(boxWallet));
   assert.equal(sent.length, 0, 'the connected wallet sends nothing');
 
   // Receive and Move now share the ETH box helper. A lost relay reply and a
@@ -382,9 +393,9 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   assert.deepEqual(await T.reconcilePending(wallet, { startup: true }), original);
   assert.deepEqual(T.pendingRead(SHORT), original);
   const events = [];
-  assert.deepEqual(await T.reconcilePending(wallet, { onStage: s => events.push(s) }), []);
+  keptLanding(await T.reconcilePending(wallet, { onStage: s => events.push(s) }));
   assert.deepEqual(events, ['landed']);
-  assert.deepEqual(T.pendingRead(SHORT), []);
+  keptLanding(T.pendingRead(SHORT));
   assert.equal(broadcasts.length, 1);
   assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
 }
@@ -446,19 +457,23 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   const rows = await T.reconcilePending(wallet, { onStage: (_, r) => landed.push(r.id) });
   assert.deepEqual(queries, [hash]);
   assert.deepEqual(landed, [later.id]);
-  assert.deepEqual(rows, [{ ...old, revertedTx: hash }]);
+  assert.deepEqual(rows[0], { ...old, revertedTx: hash });
+  keptLanding(rows.slice(1), later.id);
+  assert.equal(rows[1].payload, later.payload);
+  store.set('tacit-v2-pending:' + SHORT, JSON.stringify([rows[0]]));
   T.reviewDeposit(wallet, ID);
   for (const r of [{ status: 'missing' }, { status: 'landed', id: later.id }, { status: 'landed', id: ID, matched: 'effects' }]) {
     receipts = [r];
     assert.deepEqual(await T.reconcilePending(wallet), [{ ...old, revertedTx: hash, reviewed: true }]);
   }
   receipts = [{ status: 'landed', id: ID }];
-  assert.deepEqual(await T.reconcilePending(wallet), []);
-  assert.deepEqual(T.pendingRead(SHORT), []);
-
+  keptLanding(await T.reconcilePending(wallet));
+  keptLanding(T.pendingRead(SHORT));
+  reset();
   journal([]);
   const direct = { ...old, depositTx: hash };
   for (const poll of [false, true]) {
+    reset();
     T.pendingPut(SHORT, direct);
     receipts = [{ status: 'missing' }];
     T.configure({ depositReceipt: async () => {
@@ -468,8 +483,9 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     } });
     if (poll) await T.waitReceipt(direct, { short: SHORT, timeoutMs: 1 });
     else await T.reconcilePending(wallet);
-    assert.deepEqual(T.pendingRead(SHORT), []);
+    keptLanding(T.pendingRead(SHORT));
   }
+  reset();
   T.configure({ depositReceipt: async () => failed });
   T.pendingPut(SHORT, direct);
   receipts = [{ status: 'missing' }];

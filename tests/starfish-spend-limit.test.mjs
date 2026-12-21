@@ -206,10 +206,10 @@ test('publication needs a matching mined receipt before the withdrawal', async (
     const { calls, rows, swap, receipt } = swapFixture();
     let reads = 0;
     W.configure({ depositReceipt: async () => {
-      if (!reads++) return null;
+      if (!reads++) throw Error('temporary failure');
       if (outcome === 'mismatch') return { ...receipt, transactionHash: '0x' + word(99) };
       if (outcome === 'revert') return { ...receipt, status: '0x0' };
-      if (outcome === 'lost') throw Error('offline');
+      if (outcome === 'lost') return {};
       return receipt;
     } });
     await assert.rejects(swap(), outcome === 'success' ? /stop at build/ : outcome === 'revert' ? /refused/ : /unconfirmed/);

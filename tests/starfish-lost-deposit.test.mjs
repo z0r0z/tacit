@@ -317,17 +317,22 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
 {
   const old = { id: 'old', kind: 'deposit', asset: 1, amount: '300000', acceptedAt: Date.now() - 1197 * 60000, status: 'queued', payload: '0xaa', reclaim: {} };
   const later = { ...old, id: 'later', acceptedAt: Date.now() - 72 * 60000 };
-  let rows = [old, later];
+  let rows = [old, later], landed = false;
   const binding = {
     pending: async ({ onStage }) => {
-      if (rows.length === 1) onStage('landed', { ...later, receipt: { id: later.id, status: 'landed', height: 123 } });
+      if (landed) onStage('landed', { ...later, receipt: { id: later.id, status: 'landed', height: 123 } });
       return rows;
     },
     reviewDeposit: async id => { assert.equal(id, old.id); rows = [{ ...rows[0], reviewed: true }]; },
   };
   const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
   await m.ui.refresh();
+  assert.match(m.html(), /72 min so far/, 'the newest deposit has priority');
+  rows = [old];
+  m.ui.state.progress = null;
+  m.ui.state.readAt = 0; await m.ui.refresh();
   assert.match(m.html(), /1197 min so far/);
+  landed = true;
   rows = [{ ...old, revertedTx: '0x' + 'ab'.repeat(32) }];
   let scrolls = 0;
   m.root.querySelector = sel => sel === '#deposit-recovery' ? { scrollIntoView() { scrolls++; } } : null;
