@@ -400,7 +400,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
         const next = current || (!ui.busy && ui.pending[0]);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
-          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
           ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
           ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };

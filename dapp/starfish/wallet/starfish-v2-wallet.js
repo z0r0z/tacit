@@ -709,7 +709,7 @@ async function waitReceipt(recordOrId, options = {}) {
       try {
         const reposted = await postV2Spend(record.payload, record.announce);
         if (reposted?.status === 'landed') {
-          if (short) pendingDrop(short, id);
+          if (short) pendingPut(short, pendingInfo({ ...record, id }, reposted));   // kept until a scan sees it: see reconcilePending
           tell('landed', { ...record, receipt: reposted });
           return reposted;
         }
@@ -720,12 +720,15 @@ async function waitReceipt(recordOrId, options = {}) {
         tell('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
       } catch { /* the next poll retries without turning an accepted spend into an error */ }
     } else if (r?.status === 'landed') {
-      if (short) pendingDrop(short, id);
+      // a leader's word that it landed: the row (the spend's only copy for a forced send) stays, marked landed, until the wallet's own scan of
+      // blocks checked against Ethereum sees its inputs spent (reconcilePending drops it then)
+      if (short) pendingPut(short, pendingInfo({ ...record, id }, r));
       tell('landed', { ...record, receipt: r });
       return r;
     } else if (r?.status === 'refused') {
-      // a deposit's spend is the only copy of what the contract holds for it: its record stays (as refused) until it lands
-      if (short) { if (record.kind === 'deposit' || record.pending?.kind === 'deposit') pendingPut(short, pendingInfo({ ...record, id }, r)); else pendingDrop(short, id); }
+      // the record stays (as refused): a deposit's spend is the only copy of what the contract holds for it, and a send refused by one leader may be
+      // taken by another or forced; the user drops it (clearPending) or a scan that sees it spent does
+      if (short) pendingPut(short, pendingInfo({ ...record, id }, r));
       return r;
     } else if (r?.status === 'queued' || r?.status === 'pending' || r?.status === 'waiting') {
       tell('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
@@ -736,24 +739,27 @@ async function waitReceipt(recordOrId, options = {}) {
 }
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
+  const seen = (record) => { try { return !!record.payload && scannedSpend(wallet, bytes(record.payload)); } catch { return false; } };
   for (const row of rows) {
     const record = { ...row, short };
+    // only the wallet's own scan of checked blocks lets a row go: a leader saying "landed" (or dropping the receipt) cannot delete the copy a forced send needs
+    if (seen(record)) { pendingDrop(short, record.id); options.onStage?.('landed', { ...record }); continue; }
+    if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
     const receipt = await readReceipt(record.id);
     if (receipt?.status === 'landed') {
-      pendingDrop(short, record.id);
+      pendingPut(short, pendingInfo(record, receipt));
       options.onStage?.('landed', { ...record, receipt });
+      const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
+      if (current) out.push(pendingInfo(current));
       continue;
     }
-    if (receipt?.status === 'refused' && !needsRepost(receipt)) {
-      if (record.kind !== 'deposit') { pendingDrop(short, record.id); continue; }
-      pendingPut(short, pendingInfo(record, receipt));
-    }
+    if (receipt?.status === 'refused' && !needsRepost(receipt)) pendingPut(short, pendingInfo(record, receipt));   // kept: one leader's refusal is not the chain's, and Force stays possible
     if (needsRepost(receipt) && record.payload) {
       options.onStage?.('retrying', record);
       try {
         const reposted = await postV2Spend(record.payload, record.announce);
         if (reposted?.status === 'landed') {
-          pendingDrop(short, record.id);
+          pendingPut(short, pendingInfo(record, reposted));
           options.onStage?.('landed', { ...record, receipt: reposted });
           continue;
         }
@@ -820,8 +826,18 @@ async function proveFitting(build, options = {}, post = null) {
 async function announce(spent, options = {}, wait = true) {
   checkForcedFits(spent.payload());
   const payload = hex(spent.payload());
-  const posted = await postV2Spend(payload, options.announce);
   const short = options.short || null;
+  // The proven spend is kept BEFORE any leader is asked: if every leader refuses or none answers, its bytes are what "Force this spend" sends.
+  // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
+  const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
+  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent' }));
+  let posted;
+  try { posted = await postV2Spend(payload, options.announce); }
+  catch (e) {
+    if (early) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240) });
+    throw e;
+  }
+  if (early) pendingDrop(short, localId);
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
   if (record.id && short) {
     pendingPut(short, pendingInfo(record, posted));
@@ -1256,7 +1272,8 @@ async function resolveRecipient(raw) {
 }
 async function send(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
-  const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && x.status !== 'landed');
+  // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
+  const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && !['landed', 'refused', 'unsent'].includes(x.status));
   if (waiting) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
   options.onStage?.('sending', { asset, amount: String(amount), recipient, kind: 'send' });
   const raw = String(recipient || '').trim();
