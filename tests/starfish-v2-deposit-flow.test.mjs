@@ -35,7 +35,8 @@ globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url), method = init.method || 'GET';
   calls.push(`${method} ${u.pathname}`);
   const ok = (body) => ({ ok: true, status: 200, json: async () => body });
-  if (u.pathname === '/fee') return ok({ assets: [{ asset: 1, least: '1000', tip: String(TIP), fee: '0', depositFee: String(DEPOSIT_FEE), pool: String(POOL), shares: String(SHARES), cap: String(CAP) }] });
+  if (u.pathname === '/fee') return ok({ assets: [{ asset: 1, least: '1000', tip: String(TIP), fee: '0', depositFee: String(DEPOSIT_FEE), pool: String(POOL), shares: String(SHARES), cap: String(CAP) },
+    { asset: 2, depositFee: '1002' }] });
   if (u.pathname === '/state') return ok({ height: 3, pools: [{ asset: 1, pool: String(POOL), cap: String(CAP) }] });
   if (method === 'POST' && u.pathname === '/spend') return ok({ id: ID, status: 'queued', acceptedAt: 1 });
   if (u.pathname.startsWith('/receipt/')) { const r = receipts.length > 1 ? receipts.shift() : receipts[0]; return ok(r); }
@@ -212,6 +213,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   let review;
   await assert.rejects(complete({ confirm: info => { review = info; return false; } }), /Cancelled/);
   assert.equal(review.kind, 'complete-box');
+  assert.equal(review.fee, '1000', '1002 fee shares pay out 1000 TAC base units after rounding');
   assert.equal(review.uncertain.amount, row.amount);
   const { confirmV2Spend } = await import('../dapp/starfish/wallet/starfish-v2.js');
   assert.equal(confirmV2Spend(review), false, 'without a prompt, do not repeat');
@@ -219,6 +221,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   globalThis.confirm = text => { prompt = text; return false; };
   try { assert.equal(confirmV2Spend(review), false); } finally { delete globalThis.confirm; }
   assert.match(prompt, /Complete deposit box for .* TAC/);
+  assert.match(prompt, /Node fee: 0\.00001 TAC/);
   assert.match(prompt, /may have been sent/);
   assert.match(prompt, /separate deposit/);
   assert.equal(sent.length, 1);
