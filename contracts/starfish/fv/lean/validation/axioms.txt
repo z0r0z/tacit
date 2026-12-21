@@ -4,6 +4,23 @@
 'Tacit.ApplicationHash.compress_lane' depends on axioms: [propext, Quot.sound]
 'Tacit.ApplicationHash.compress_canonical' depends on axioms: [propext, Quot.sound]
 'Tacit.ApplicationHash.node_lane' depends on axioms: [propext, Quot.sound]
+'Tacit.AtomicFreeze.classification' depends on axioms: [propext]
+'Tacit.AtomicFreeze.success' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AtomicFreeze.rollback' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AtomicFreeze.guard_failure' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AtomicFreeze.reply_failure' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AtomicFreeze.commit' depends on axioms: [propext]
+'Tacit.AtomicFreeze.takenField' does not depend on any axioms
+'Tacit.AtomicFreeze.heldField' depends on axioms: [propext]
+'Tacit.AtomicFreeze.fields' depends on axioms: [propext]
+'Tacit.AtomicFreeze.firstWord' does not depend on any axioms
+'Tacit.AtomicFreeze.late' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AtomicFreeze.Examples.tokenReadOrder' depends on axioms: [propext]
+'Tacit.AtomicFreeze.Examples.matrix' depends on axioms: [propext]
+'Tacit.AtomicFreeze.Examples.boundaries' depends on axioms: [propext]
+'Tacit.AtomicFreeze.Examples.alternatives' depends on axioms: [propext]
+'Tacit.AtomicFreeze.Examples.prefixWrites' depends on axioms: [propext]
+'Tacit.AtomicFreeze.Examples.mixed' depends on axioms: [propext]
 'Tacit.AuthenticatedOpening.inputPair_injective' depends on axioms: [propext, Quot.sound]
 'Tacit.AuthenticatedOpening.rootOf_cons_input' depends on axioms: [propext]
 'Tacit.AuthenticatedOpening.calls_length' depends on axioms: [propext]
@@ -571,6 +588,72 @@
 'Tacit.EntryPoints.landPushedCall_refines' depends on axioms: [propext]
 'Tacit.EntryPoints.landPushedCall_keeps_solvency' depends on axioms: [propext, Quot.sound]
 'Tacit.EntryPoints.landPushedCall_failure_rolls_back' depends on axioms: [propext]
+'Tacit.EthSolvency.prefunded' depends on axioms: [propext, Quot.sound]
+'Tacit.EthSolvency.landing_budget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.freeze_cap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.exit_bound' depends on axioms: [propext, Quot.sound]
+'Tacit.EthSolvency.preserves' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.cash_available' depends on axioms: [propext, Quot.sound]
+'Tacit.EthSolvency.slack_preserved' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.solvent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.rounded' depends on axioms: [propext]
+'Tacit.EthSolvency.allocation_history' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.exodus_solvency' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.worked_history' depends on axioms: [propext]
+'Tacit.EthSolvency.ledger_solvent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.snapshot_matches' does not depend on any axioms
+'Tacit.EthSolvency.snapshot_fixed' depends on axioms: [propext]
+'Tacit.EthSolvency.debit_matches' depends on axioms: [propext, Quot.sound]
+'Tacit.EthSolvency.unit_bound' depends on axioms: [propext, Quot.sound]
+'Tacit.EthSolvency.one_exit' depends on axioms: [propext, Quot.sound]
+'Tacit.EthSolvency.exit_batch' depends on axioms: [propext, Quot.sound]
+'Tacit.EthSolvency.exit_call' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.EthSolvency.settlement_matches' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.allocation_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ExodusConservation.share_rounding' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.absent' depends on axioms: [propext]
+'Tacit.ExodusConservation.sum_change' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.cap' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.coverage' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.ledger_step' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.withdrawable' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.advance' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.conservation' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.recipient' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.seen_stays' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.no_reissue' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.full_withdrawal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ExodusConservation.from_freeze' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ExodusConservation.full_rate' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.shortfall_example' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.freeze_allocation' does not depend on any axioms
+'Tacit.ExodusConservation.initial_matches' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.capture_start' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.ExodusConservation.issue_matches' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.one_note' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.exit_batch' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.exit_call' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.withdrawal_call' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.refund_call' depends on axioms: [propext]
+'Tacit.ExodusConservation.reclaim_call' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.append_history' does not depend on any axioms
+'Tacit.ExodusConservation.exit_conservation' depends on axioms: [propext, Quot.sound]
+'Tacit.ExodusConservation.canonical_shortfall' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.write_outside' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.clear_sum' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.post_balance' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.landing_partition' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.refund_effect' depends on axioms: [propext]
+'Tacit.ForcedEscrow.change_balance' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.change_solvent' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.history_balance' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.from_genesis' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.landing_covered' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.clear_persists' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.no_second_refund' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.refund_available' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.reachable_pass_over' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedEscrow.reserve_covered' depends on axioms: [propext, Quot.sound]
 'Tacit.ForcedQueue.rangeFees_append' depends on axioms: [propext, Quot.sound]
 'Tacit.ForcedQueue.passed_and_taken_partition' depends on axioms: [propext, Quot.sound]
 'Tacit.ForcedQueue.takenFees_ignores_passed_over' depends on axioms: [propext, Quot.sound]
@@ -579,6 +662,22 @@
 'Tacit.ForcedQueue.sum_append_nat' depends on axioms: [propext, Quot.sound]
 'Tacit.ForcedQueue.passed_over_escrow_stays' depends on axioms: [propext, Quot.sound]
 'Tacit.ForcedQueue.settled_entry_never_refundable' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.provenance' depends on axioms: [propext]
+'Tacit.GlobalPayouts.unique_owner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.GlobalPayouts.exit_at' depends on axioms: [propext]
+'Tacit.GlobalPayouts.refund_at' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.migration_at' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.fee_at' depends on axioms: [propext]
+'Tacit.GlobalPayouts.size' depends on axioms: [propext]
+'Tacit.GlobalPayouts.position' depends on axioms: [propext]
+'Tacit.GlobalPayouts.payment_projection' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.slot_projection' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.execution' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.attribution' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.Example.mixed' depends on axioms: [propext, Quot.sound]
+'Tacit.GlobalPayouts.Example.control' does not depend on any axioms
+'Tacit.GlobalPayouts.Example.refusal' does not depend on any axioms
+'Tacit.GlobalPayouts.Example.zeros' does not depend on any axioms
 'Tacit.GovernanceCaps.unitsOf_le_max' depends on axioms: [propext, Quot.sound]
 'Tacit.GovernanceCaps.unitsOf_exact_in_range' depends on axioms: [propext, Quot.sound]
 'Tacit.GovernanceCaps.unitsOf_clamps' depends on axioms: [propext, Quot.sound]
@@ -675,6 +774,28 @@
 'Tacit.HouseTransfer.execution_preserves_liveness' depends on axioms: [propext]
 'Tacit.HouseTransfer.execution_retire_is_permanent' depends on axioms: [propext]
 'Tacit.HouseTransfer.house_history_is_a_chain_of_accepts' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.canonical_iff' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.pool_phase' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.projection' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.success' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.reject' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.JointLanding.writes' depends on axioms: [propext]
+'Tacit.JointLanding.shared' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.inactive' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.legacy_fixed' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.active' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.JointLanding.settlement' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.JointLanding.consumed' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.Example.ready' depends on axioms: [propext, Quot.sound]
+'Tacit.JointLanding.Example.fourth' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.JointLanding.Example.early' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.JointLanding.Example.invalid' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.JointLanding.Example.mixed' does not depend on any axioms
+'Tacit.JointLanding.Example.simultaneous' does not depend on any axioms
+'Tacit.JointLanding.Example.failures' does not depend on any axioms
+'Tacit.JointLanding.Example.refused' does not depend on any axioms
+'Tacit.JointLanding.Example.empty' does not depend on any axioms
+'Tacit.JointLanding.Example.alias' does not depend on any axioms
 'Tacit.KoalaBear.modulus_formula' does not depend on any axioms
 'Tacit.KoalaBear.trial_certificate_checked' does not depend on any axioms
 'Tacit.KoalaBear.no_small_divisor' depends on axioms: [propext, Quot.sound]
@@ -746,6 +867,19 @@
 'Tacit.Obligations.second_shift_accounts_for_work' depends on axioms: [propext]
 'Tacit.Obligations.commutation_shift_accounts_for_work' depends on axioms: [propext, Quot.sound]
 'Tacit.Obligations.composition_bookkeeping_example' does not depend on any axioms
+'Tacit.PayoutAttribution.amounts' depends on axioms: [propext]
+'Tacit.PayoutAttribution.scaleFees' depends on axioms: [propext]
+'Tacit.PayoutAttribution.ordered_amounts' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.select_sum' depends on axioms: [propext]
+'Tacit.PayoutAttribution.requested_attach' depends on axioms: [propext]
+'Tacit.PayoutAttribution.due_append' depends on axioms: [propext]
+'Tacit.PayoutAttribution.due_stash' depends on axioms: [propext]
+'Tacit.PayoutAttribution.attributed' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.history' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.landing' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.projection' does not depend on any axioms
+'Tacit.PayoutAttribution.outcomes' does not depend on any axioms
+'Tacit.PayoutAttribution.substitution' does not depend on any axioms
 'Tacit.Pricing.tip_implies_priced_exit' depends on axioms: [propext]
 'Tacit.Pricing.retained_fee_priced' depends on axioms: [propext]
 'Tacit.Pricing.effects_priced_with_tip' depends on axioms: [propext]
@@ -801,6 +935,42 @@
 'Tacit.PrivateGeometry.one_more_agreement_passes' does not depend on any axioms
 'Tacit.PrivateGeometry.largest_integer_agreement_at_112' does not depend on any axioms
 'Tacit.PrivateGeometry.row_agreement_inside_query_radius' does not depend on any axioms
+'Tacit.RecipientPayouts.recipient_history' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.successful_pull' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.no_double_pull' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.failed_pull' depends on axioms: [propext]
+'Tacit.RecipientPayouts.fallback' depends on axioms: [propext]
+'Tacit.RecipientPayouts.immediate' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.absent' depends on axioms: [propext]
+'Tacit.RecipientPayouts.sum_change' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.backed_step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.backed_history' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.other_recipient' depends on axioms: [propext]
+'Tacit.RecipientPayouts.zero_push' depends on axioms: [propext]
+'Tacit.RecipientPayouts.no_replay' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.mixed_batch' does not depend on any axioms
+'Tacit.RecipientPayouts.deposit_budget' depends on axioms: [propext]
+'Tacit.RecipientPayouts.credit_budget' depends on axioms: [propext]
+'Tacit.RecipientPayouts.fee_cash' depends on axioms: [propext]
+'Tacit.RecipientPayouts.landing_budget' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.push_bridge' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.scheduled_cost' depends on axioms: [propext]
+'Tacit.RecipientPayouts.scheduled_landing' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.pushes_preserve_old_credit' depends on axioms: [propext]
+'Tacit.RecipientPayouts.withdrawal_bridge' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.roster_landing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.mixed_landing' does not depend on any axioms
+'Tacit.RecoveryBridge.bridge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecoveryBridge.recover' depends on axioms: [propext, Quot.sound]
+'Tacit.RecoveryBridge.track' depends on axioms: [propext, Quot.sound]
+'Tacit.RecoveryBridge.exit' depends on axioms: [propext, Quot.sound]
+'Tacit.RecoveryBridge.withdraw' depends on axioms: [propext, Quot.sound]
+'Tacit.RecoveryBridge.refund' depends on axioms: [propext, Quot.sound]
+'Tacit.RecoveryBridge.reclaim' depends on axioms: [propext, Quot.sound]
+'Tacit.RecoveryBridge.Examples.virtualUnits' depends on axioms: [propext]
+'Tacit.RecoveryBridge.Examples.four' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecoveryBridge.Examples.dai' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecoveryBridge.Examples.controls' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.SeatsContract.join_succeeds_iff' does not depend on any axioms
 'Tacit.SeatsContract.leave_succeeds_iff' does not depend on any axioms
 'Tacit.SeatsContract.claim_succeeds_iff' does not depend on any axioms
@@ -981,6 +1151,28 @@
 'Tacit.Settlement.verified_checks_every_index' depends on axioms: [propext, Quot.sound]
 'Tacit.Settlement.step_consumes_of_binding' depends on axioms: [propext, Quot.sound]
 'Tacit.Settlement.no_replay_of_binding' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementFreeze.sumAt_eq' depends on axioms: [propext]
+'Tacit.SettlementFreeze.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SettlementFreeze.landing_capture' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SettlementFreezeAssets.encoding' does not depend on any axioms
+'Tacit.SettlementFreezeAssets.disjoint' does not depend on any axioms
+'Tacit.SettlementFreezeAssets.coverage' does not depend on any axioms
+'Tacit.SettlementFreezeAssets.priced' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SettlementFreezeAssets.identity' does not depend on any axioms
+'Tacit.SettlementFreezeAssets.separate' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementFreezeAssets.legacy' depends on axioms: [propext]
+'Tacit.SettlementFreezeAssets.tokenFees' depends on axioms: [propext]
+'Tacit.SettlementFreezeAssets.landing_capture' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SettlementFreezeAssets.Example.initialized' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SettlementFreezeAssets.Example.mixed' does not depend on any axioms
+'Tacit.SettlementFreezeAssets.Example.reports' does not depend on any axioms
+'Tacit.SettlementFreezeAssets.Example.rejected' does not depend on any axioms
+'Tacit.SettlementFreezeAssets.Example.invalidRecord' depends on axioms: [propext, Quot.sound]
+'Tacit.SettlementFreezeAssets.Example.rounding' does not depend on any axioms
+'Tacit.SettlementFreeze.Example.initialized' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SettlementFreeze.Example.mixed' does not depend on any axioms
+'Tacit.SettlementFreeze.Example.reports' does not depend on any axioms
+'Tacit.SettlementFreeze.Example.rejected' does not depend on any axioms
 'Tacit.SettlementLiveness.verified_progress' does not depend on any axioms
 'Tacit.SettlementLiveness.progress_weaken' does not depend on any axioms
 'Tacit.SettlementLiveness.progress_at_end_verified' depends on axioms: [propext, Quot.sound]

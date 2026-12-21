@@ -323,6 +323,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     if (p.startsWith('/farm/')) return ['defi', 'farm'];
     if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
     if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
+    if (/^\/trade\/tac\/orders\/?(?:index\.html)?$/.test(p)) return ['tac', 'orders'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
     if (p.startsWith('/providers/')) return ['chains', 'providers'];
     if (p.startsWith('/govern/')) return inTac('vote') ? ['tac', 'vote'] : null;

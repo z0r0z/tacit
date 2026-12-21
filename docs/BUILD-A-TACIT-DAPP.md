@@ -1260,6 +1260,45 @@ let s = await w.sync();                     // the notes since the point; s.behi
 if (s.behind) s = await w.backfill();       // the rest; s.behind is null once the balance is whole, else call it again later
 ```
 
+**To run it outside a browser, pass `prove`.** The built-in prover needs a browser's `Worker`, which Node does not have. `prove` takes the
+circuit input and returns `{ proof, publicSignals }` in snarkjs's format. It can be snarkjs itself (install `snarkjs@0.7.6`, the version the
+wallet is built with) or a native prover such as rapidsnark: make the witness file from the input and `transact.wasm`, run rapidsnark on it,
+and `JSON.parse` the proof and public signals files that rapidsnark writes. With snarkjs:
+
+```js
+import { readFileSync } from 'node:fs';
+import * as snarkjs from 'snarkjs';
+import { makeEvmPoolWallet } from './dapp/evm-pool/tacit-evm-pool-wallet.js';
+
+const vk = JSON.parse(readFileSync('transact_vk.json', 'utf8'));
+const prove = async (input) => {
+  const { proof, publicSignals } = await snarkjs.groth16.fullProve(input, 'transact.wasm', 'transact_final.zkey');
+  if (!(await snarkjs.groth16.verify(vk, publicSignals, proof))) throw new Error('the proof does not verify');
+  return { proof, publicSignals };
+};
+const w = await makeEvmPoolWallet({ provider, chainId: 1, identityKey, prove });
+```
+
+- **Load it as an ES module.** If you copy the wallet file into a project of your own, set `"type": "module"` in that project's
+  `package.json` or rename the file to `.mjs`. Older Node versions (20.11 and 22.3, for example) otherwise cannot import it.
+- **`provider` has to sign and send.** A plain RPC URL is not enough. On a server, wrap your signer in `{ request({ method, params }) }` that
+  answers `eth_chainId`, `eth_requestAccounts` (the signer's address) and `eth_sendTransaction`, and passes the reads on to a node, or
+  give `rpc` for the reads.
+- **Check the files and the proof yourself.** Leave `artifacts` out and compare the SHA-256 of the wasm, the zkey and the vk with
+  `dapp/evm-pool/pin.json`. The wallet refuses an answer for any statement but the one it asked for, but it does not verify the proof:
+  do that in `prove`, as above. Without it, a bad proof is caught only by the `eth_call` the wallet makes before your signer sends,
+  which is as good as the node that answers it, and with a `relay` it is handed to the relay as it is.
+- **Run the prover yourself, not as someone else's service.** Its input holds no key that can spend, but it names the notes a spend uses
+  and creates, with their amounts: the link the pool hides. It also holds the nullifier key of each note spent. A prover who sent you one
+  of those notes can work out the wallet's nullifier secret from it, and with that find all your private ETH addresses and see when any
+  note they sent you is spent. A prover who knows or guesses the recipient can also submit a withdrawal that leaves no change after you
+  decided not to send it.
+- **Run one action at a time.** With snarkjs each proof in progress takes about 1 GB, and of two proved against the same state of the pool
+  only one can land: the wallet proves the other again, but its first transaction may already have cost gas.
+- **End the script.** The threads of snarkjs keep it from exiting: call `await globalThis.curve_bn128?.terminate()` after the last proof.
+- **With a `relay`, pass `maxFee`.** Outside a browser the wallet does not check the relayer's address, only that the fee is below a
+  fixed limit (0.05 ETH on Ethereum).
+
 **Pass a `store` that lasts, and check `held()`.** `bridgeOut`, `toV1` and the lower-level `withdrawAndCall` pay a box that only
 their intent opens. The wallet keeps that intent in `store` before anything is sent and throws an error with `escrow` set if the
 box was paid but not run. `held()` lists such boxes and `finishHeld(box)` finishes or returns one from the user's wallet. Do
