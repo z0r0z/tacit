@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=8c8f5217';
+} from '/starfish/wallet/starfish-v2.js?cb=8c42ba8a';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -695,6 +695,10 @@ async function readReceipt(id) {
 function transientError(e) { const n = Number(e?.status || 0); return n === 0 || n === 502 || n === 503 || n === 504 || n === 429; }
 /// The wait before resending a row after `tries` failed sends: 15 s, 30 s, 60 s, then every 2 minutes.
 const resendDelay = (tries) => (tries <= 0 ? 0 : Math.min(15_000 * 2 ** (tries - 1), 120_000));
+/// The wait the leader asked for (`retryAfter` seconds in its 503 body), else `fallback` ms; held to 1 s .. 60 s.
+const askedWait = (e, fallback) => (Number(e?.retryAfter) > 0 ? Math.min(Math.max(Number(e.retryAfter) * 1000, 1_000), 60_000) : fallback);
+/// How long a new spend is resent to a leader that is starting before the page gives up (a leader replaying its queue took about 2.5 minutes).
+const POST_WINDOW_MS = 5 * 60_000;
 const STALLED_MS = 15 * 60_000;
 /// Sends a kept spend again. -> the leader's answer, or null after a failure that passes (the row records it, with when to try next); a refusal throws.
 async function resendRow(short, record) {
@@ -705,12 +709,14 @@ async function resendRow(short, record) {
   } catch (e) {
     if (!transientError(e)) throw e;
     const tries = Number(record.tries || 0) + 1;
-    pendingPut(short, { id: record.id, tries, retryAt: Date.now() + resendDelay(tries), leader: 'restarting' });
+    pendingPut(short, { id: record.id, tries, retryAt: Date.now() + askedWait(e, resendDelay(tries)), leader: 'restarting' });
     return null;
   }
 }
 // A node that evicted a spend for a richer one, or a receipt it no longer has, did not refuse it for good: it is posted again.
 const EVICTED = /took its place|mempool is full/i;
+// a deposit a leader could not take yet (it was starting, or its view was behind): it can take it later, so the row offers "Resend now"
+const TAKEABLE_LATER = /no longer takeable|not takeable now/i;
 function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refused' && EVICTED.test(String(r.error || ''))); }
 function pendingInfo(record, receipt = null) {
   return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || record.receipt || undefined };
@@ -973,13 +979,16 @@ async function announce(spent, options = {}, wait = true) {
   if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent' }));
   let posted;
   try {
-    // a leader that is restarting (or briefly unreachable) is waited for, 15 s, 30 s, then 60 s, before this gives up
+    // a leader that is starting (503 "starting") or briefly unreachable gets the same bytes again after the wait it asks for (10 s by default),
+    // for up to about 5 minutes; a deposit's Ethereum transaction is sent only after a leader has taken its spend
+    const started = Date.now(), windowMs = Number(options.postWindowMs ?? POST_WINDOW_MS);
     for (let tries = 0; ; tries++) {
       try { posted = await postV2Spend(payload, options.announce); break; }
       catch (e) {
-        if (!transientError(e) || tries >= Number(options.postTries ?? 3)) throw e;
-        options.onStage?.('restarting', { before: true, tries: tries + 1 });
-        await new Promise((ok) => setTimeout(ok, Number(options.postDelayMs ?? resendDelay(tries + 1))));
+        const wait = Number(options.postDelayMs ?? askedWait(e, 10_000));
+        if (!transientError(e) || (options.postTries != null && tries >= Number(options.postTries)) || Date.now() - started + wait > windowMs) throw e;
+        options.onStage?.('restarting', { before: true, tries: tries + 1, waitMs: wait });
+        await new Promise((ok) => setTimeout(ok, wait));
       }
     }
   }
@@ -1663,7 +1672,7 @@ function standing(r, p, now = Date.now()) {
   if (r.state === 'reclaimable' || r.state === 'refused') {
     if (!deposit) return r;
     if (p.onChain === false) return { ...r, state: 'notmade' };
-    if (p.onChain === true) return { ...r, state: p.reclaimNow || (Number(p.reclaimAt) > 0 && now / 1000 >= Number(p.reclaimAt)) ? 'reclaimable' : 'held', reclaimAt: Number(p.reclaimAt) || 0 };
+    if (p.onChain === true) return { ...r, state: p.reclaimNow || (Number(p.reclaimAt) > 0 && now / 1000 >= Number(p.reclaimAt)) ? 'reclaimable' : 'held', reclaimAt: Number(p.reclaimAt) || 0, resendable: TAKEABLE_LATER.test(String(p.receipt?.error || p.error || '')) };
     return { ...r, state: 'held', reclaimAt: 0 };
   }
   const live = !['missing', 'unreachable'].includes(p.receipt?.status) && !p.leader;
