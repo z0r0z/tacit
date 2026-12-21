@@ -53,7 +53,7 @@ test('a spend no leader takes is saved first, and stays saved as refused or unse
     store = new Map();
     answer = { spend };
     const spent = { payload: () => new Uint8Array(400).fill(0xab) };
-    await assert.rejects(T.announce(spent, { short: 'cafe', pending: { kind: 'send' } }, false));
+    await assert.rejects(T.announce(spent, { short: 'cafe', pending: { kind: 'send' }, postDelayMs: 1 }, false));
     assert.equal(rows().length, 1, `${status}: saved`);
     assert.equal(rows()[0].status, status);
     assert.equal(rows()[0].payload, payload, `${status}: with the bytes a forced send needs`);
