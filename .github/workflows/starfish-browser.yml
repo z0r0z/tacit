@@ -12,6 +12,7 @@ on:
       - 'tests/starfish-deposit.browser.mjs'
       - 'tests/starfish-send.browser.mjs'
       - 'tests/starfish-receive.browser.mjs'
+      - 'tests/starfish-move-recovery.browser.mjs'
       - 'dapp/**'
       - 'tools/noweb.cjs'
       - 'package.json'
@@ -58,3 +59,7 @@ jobs:
         run: |
           test -s tests/starfish-receive.browser.mjs
           node --require ./tools/noweb.cjs tests/starfish-receive.browser.mjs
+      - name: V1 Move recovery across tabs
+        run: |
+          test -s tests/starfish-move-recovery.browser.mjs
+          node --require ./tools/noweb.cjs tests/starfish-move-recovery.browser.mjs

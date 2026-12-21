@@ -13,6 +13,7 @@ const errors = [];
 const calls = [];
 try {
   // No server, network, wallet extension or funded account.
+  await context.routeWebSocket('**/*', socket => socket.close());
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin === origin && url.pathname === '/') {
