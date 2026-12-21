@@ -450,10 +450,10 @@ async function stableAmountIn(c, payKey, base) {
 }
 async function stableApprovePermit2(token, who, options) {
   options.onStage?.('approve', { step: 'wallet', amount: 'unlimited' });
-  let hash;
-  try { hash = sentHash(await sendTx({ to: token, data: staticCall(SEL.approve, [addr(PERMIT2), word((1n << 256n) - 1n)]), value: 0n, label: 'Approve spending through Permit2' })); }
+  let hash, phase;
+  try { hash = sentHash(await sendTx({ onWalletPhase: value => { phase = value; }, to: token, data: staticCall(SEL.approve, [addr(PERMIT2), word((1n << 256n) - 1n)]), value: 0n, label: 'Approve spending through Permit2' })); }
   catch (e) {
-    const text = sendFailureText(e, 3);
+    const text = sendFailureText(e, 3, phase) || 'The unlimited Permit2 approval may have been sent, but nothing was deposited. Check your wallet activity before trying again.';
     throw said(/cancelled/.test(text) ? 'You cancelled the approval in your wallet. Nothing was sent.' : text, { cause: e });
   }
   options.onStage?.('approve', { step: 'mining', txHash: hash });

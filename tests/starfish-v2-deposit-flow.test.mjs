@@ -305,6 +305,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
     if (sel === '6cc6a48c') return `0x${word(CAP)}`;
     if (sel === '70a08231') return `0x${word(10n ** 30n)}`;
     if (sel === 'e0bab4c4') return '0x' + word(dai);
+    if (sel === '8f79306e') return '0x' + word(10n ** 30n); // stable swap quote
     return `0x${word(0)}`;
   };
   globalThis.fetch = async (url, init) => new URL(url).pathname === '/fee'
@@ -318,6 +319,24 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
       assert.ok(sent[0].data.startsWith('0x095ea7b3'));
       assert.ok(!calls.includes('POST /spend'));
       assert.deepEqual(T.pendingRead(SHORT), []);
+    }
+    // A lost Permit2 approval reply leaves the allowance uncertain, before any deposit.
+    for (const payToken of ['usdc', 'usdt', 'usds']) {
+      for (const [at, error, words] of [
+        ['prepare', new Error('insufficient funds'), /Not enough ETH to pay the network fee/],
+        ['submit', { code: 4001 }, /cancelled the approval/],
+        ['submit', new Error('offline'), /unlimited Permit2 approval may have been sent, but nothing was deposited/],
+        [null, new Error('offline'), /unlimited Permit2 approval may have been sent, but nothing was deposited/],
+      ]) {
+        reset();
+        T.configure({ read, sendTx: async tx => { sent.push(tx); if (at) tx.onWalletPhase?.(at); throw error; } });
+        await assert.rejects(T.deposit(wallet, 3, 300_000n, { kind: 'stable-swap', payToken }), words);
+        assert.equal(sent.length, 1);
+        assert.ok(sent[0].data.startsWith('0x095ea7b3'));
+        assert.ok(sent[0].data.endsWith('f'.repeat(64)));
+        assert.ok(!calls.includes('POST /spend'));
+        assert.deepEqual(T.pendingRead(SHORT), []);
+      }
     }
   } finally { globalThis.fetch = state; }
 }
