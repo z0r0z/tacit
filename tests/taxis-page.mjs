@@ -34,6 +34,8 @@ const PROOF = {
   'eth-75': [[tx('4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682')], [blk(26671834)], [tx('e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513')]],
   vending: [[tx('915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664')], [tx('d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899')], [tx('97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175')]],
   tripwire: [[tx('ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef')], [tx('892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4')], [tx('90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7')]],
+  // the node where each key is tried alone is read from our log: it has no transaction to link
+  'claimant-bound': [[tx('6a540eca197dac790b8429453c209a54db8c20b5b4301d34ba447ba8819a913d')], [], [tx('e10f2b490d5adfad27b056af8aaf2a32e8f850306706f6602c50617180a9fc28')]],
 };
 
 const server = createServer((req, res) => {
@@ -98,17 +100,17 @@ const heroAt = (page, sel) => page.locator(sel).evaluateAll((l) => l.map((x) => 
 const inARow = (pts) => pts.every((q, i) => i === 0 || (Math.abs(q.y - pts[0].y) <= 3 && q.x > pts[i - 1].x));
 const inAColumn = (pts) => pts.every((q, i) => i === 0 || (Math.abs(q.x - pts[0].x) <= 3 && q.y > pts[i - 1].y));
 
-await check('the page as it stands: the title, a short top with three nodes, three finished demos in order with three nodes each and the first run as a line in the first; loads clean and asks for nothing outside the page', async () => {
+await check('the page as it stands: the title, a short top with three nodes, four demos in order with three nodes each and the first run as a line in the first; loads clean and asks for nothing outside the page', async () => {
   const p = await open({});
   assert.equal(await p.page.title(), 'tacit taxis');
   assert.equal(await p.text('.hero h1'), 'Bitcoin that opens on a proof.');
   assert.equal(await p.page.locator('.hero .nodes > li').count(), 3);
   assert.deepEqual((await p.page.locator('.hero .nodes use').evaluateAll((u) => u.map((x) => x.getAttribute('href')))), ['#tk-eth', '#tk-btc', '#i-proof', '#tk-btc', '#i-unlock']);
   assert.equal(inARow(await heroAt(p.page, '.hero .nodes > li')), true, 'the three steps of the top sit in a row on a wide screen');
-  assert.deepEqual(await p.page.locator('#demo-list > article').evaluateAll((a) => a.map((x) => [x.id, x.dataset.status])), [['demo-eth-75', 'done'], ['demo-vending', 'done'], ['demo-tripwire', 'done']]);
-  assert.deepEqual(await p.page.locator('#demo-list > article h3').allInnerTexts(), ['The 75 ETH lock', 'Vending lock', 'Tripwire lock']);
-  assert.deepEqual(await p.page.locator('#demo-list > article .route').evaluateAll((r) => r.map((x) => x.textContent.replace(/\s+/g, ' ').trim())), ['Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin']);
-  assert.deepEqual(await p.page.locator('#demo-list > article .route').evaluateAll((r) => r.map((x) => [...x.querySelectorAll('use')].map((u) => u.getAttribute('href')))), [['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
+  assert.deepEqual(await p.page.locator('#demo-list > article').evaluateAll((a) => a.map((x) => [x.id, x.dataset.status])), [['demo-eth-75', 'done'], ['demo-vending', 'done'], ['demo-tripwire', 'done'], ['demo-claimant-bound', 'done']]);
+  assert.deepEqual(await p.page.locator('#demo-list > article h3').allInnerTexts(), ['The 75 ETH lock', 'Vending lock', 'Tripwire lock', 'Claimant-bound output']);
+  assert.deepEqual(await p.page.locator('#demo-list > article .route').evaluateAll((r) => r.map((x) => x.textContent.replace(/\s+/g, ' ').trim())), ['Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin']);
+  assert.deepEqual(await p.page.locator('#demo-list > article .route').evaluateAll((r) => r.map((x) => [...x.querySelectorAll('use')].map((u) => u.getAttribute('href')))), [['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
   assert.equal(await p.text('#build h2'), 'Build with Taxis');
   assert.equal(await p.page.locator('#build ol.four > li').count(), 4);
   assert.equal(inARow(await heroAt(p.page, '#build ol.four > li')), true, 'the four steps of the build section sit in a row on a wide screen');
@@ -119,7 +121,7 @@ await check('the page as it stands: the title, a short top with three nodes, thr
   assert.equal(await p.page.locator('#demos .lead a[data-sources-link]:visible').count(), 1, 'the demos intro shows the one link to everything');
   assert.equal(await p.page.locator('#demos .lead a[data-sources-link]').getAttribute('href'), 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76', 'it opens the gist itself');
   assert.equal(await p.page.locator('#build pre.gate-code').isVisible(), true);
-  for (const href of ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']) assert.equal(await p.page.locator(`#demo-list ${href}`).count(), 1, `${href} is on the page for the build section to point at`);
+  for (const href of ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire', '#demo-claimant-bound']) assert.equal(await p.page.locator(`#demo-list ${href}`).count(), 1, `${href} is on the page for the build section to point at`);
   for (const id of Object.keys(PROOF)) {
     assert.equal(await p.page.locator(`#demo-${id} .rail > li`).count(), 3, `${id}: three nodes`);
     assert.equal(inARow(await heroAt(p.page, `#demo-${id} .rail > li`)), true, `${id}: the nodes sit in a row on a wide screen`);
@@ -138,8 +140,8 @@ await check('every node that happened links its proof: the Bitcoin transaction o
   }
   const bad = await p.page.locator('#demo-list a[href^="http"]').evaluateAll((as) => as.filter((a) => a.target !== '_blank' || !/noopener/.test(a.rel)).map((a) => a.href));
   assert.deepEqual(bad, [], 'every outside link opens in a new tab without the opener');
-  assert.deepEqual(await p.page.locator('#demo-list .rail .lbl').allInnerTexts(), ['Locked', 'Pool reached 75 ETH', 'Unlocked', 'Locked', 'Payment made', 'Unlocked', 'Locked', 'Coin spent', 'Unlocked']);
-  assert.deepEqual(await p.page.locator('#demo-list .rail .fig').allInnerTexts(), ['7,000 sats', '76.24 ETH', '6,850 sats', '1,000 sats', '600 sats', '850 sats', '1,000 sats', '738 sats', '850 sats']);
+  assert.deepEqual(await p.page.locator('#demo-list .rail .lbl').allInnerTexts(), ['Locked', 'Pool reached 75 ETH', 'Unlocked', 'Locked', 'Payment made', 'Unlocked', 'Locked', 'Coin spent', 'Unlocked', 'Locked', 'One key alone', 'Both keys']);
+  assert.deepEqual(await p.page.locator('#demo-list .rail .fig').allInnerTexts(), ['7,000 sats', '76.24 ETH', '6,850 sats', '1,000 sats', '600 sats', '850 sats', '1,000 sats', '738 sats', '850 sats', '1,000 sats', 'refused', '700 sats']);
   clean(p); await p.ctx.close();
 });
 
@@ -155,8 +157,8 @@ await check('Ethereum unreadable: the pool line stays out of sight, the rows are
   const p = await open({ ethDown: true });
   await p.page.waitForFunction(() => (window.__ethCalls || 0) >= 1); await p.page.waitForTimeout(400);
   assert.equal(await p.page.locator('#demo-eth-75 .pool').isHidden(), true);
-  assert.equal(await p.page.locator('#demo-list > article').count(), 3);
-  assert.equal(await p.page.locator('#demo-list .rail > li').count(), 9);
+  assert.equal(await p.page.locator('#demo-list > article').count(), 4);
+  assert.equal(await p.page.locator('#demo-list .rail > li').count(), 12);
   clean(p); await p.ctx.close();
 });
 
@@ -304,6 +306,26 @@ await check('the build section: a gate links its demo card, the ceremony link op
   await shot(p.page, 'build'); clean(p); await p.ctx.close();
 });
 
+await check('the claimant-bound card: its "All steps" hold four steps with the two transactions, each linked to its tacitscan page; its "Build it" row opens the quick start path, and the path links back to the card', async () => {
+  const p = await open({}), card = '#demo-claimant-bound';
+  await p.page.click(`${card} details > summary`);
+  assert.equal(await p.page.locator(`${card} ol.steps > li.done`).count(), 4);
+  assert.deepEqual(await p.page.locator(`${card} ol.steps a`).evaluateAll((as) => as.map((a) => a.href).filter((h) => h.startsWith('https://tacitscan.io/'))), ['https://tacitscan.io/tx/6a540eca197dac790b8429453c209a54db8c20b5b4301d34ba447ba8819a913d', 'https://tacitscan.io/tx/e10f2b490d5adfad27b056af8aaf2a32e8f850306706f6602c50617180a9fc28'], 'each of the two transactions links to its tacitscan page');
+  assert.equal(await p.text(`${card} .headline`), 'Funded in Bitcoin block 981,052; spent in block 981,053.');
+  assert.equal(await p.page.locator(`${card} .rail > li.pending`).count(), 0);
+  const back = p.page.locator(`${card} dl.facts a[href="#qs-bound"]`);
+  assert.equal(await back.count(), 1); assert.equal(await back.getAttribute('target'), null, 'it opens in the page');
+  assert.equal(await p.page.locator('#quickstart').evaluate((d) => d.open), false);
+  await back.click();
+  assert.equal(await p.page.evaluate(() => location.hash), '#qs-bound');
+  await p.page.waitForFunction(() => { const r = document.querySelector('#qs-bound').getBoundingClientRect(); return document.querySelector('#qs-bound').open && r.top > -4 && r.top < innerHeight * 0.6; }, null, { timeout: 8000 });
+  assert.equal(await p.page.locator('#quickstart').evaluate((d) => d.open), true, 'the quick start opened around it');
+  await p.page.click('#qs-bound .qs-intro a[href="#demo-claimant-bound"]');
+  assert.equal(await p.page.evaluate(() => location.hash), '#demo-claimant-bound');
+  await p.page.waitForFunction(() => { const r = document.getElementById('demo-claimant-bound').getBoundingClientRect(); return r.top > -4 && r.top < innerHeight * 0.6; }, null, { timeout: 8000 });
+  await shot(p.page, 'bound'); clean(p); await p.ctx.close();
+});
+
 await check('the quick start: closed at first; opens from its summary and from the page\u2019s hashes; Copy puts the command on the clipboard; the agent prompt names llms.txt; llms.txt is served', async () => {
   const p = await open({});
   await p.ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
@@ -321,7 +343,7 @@ await check('the quick start: closed at first; opens from its summary and from t
   const r = await p.page.request.get(`${base}/taxis/llms.txt`);
   assert.equal(r.status(), 200); assert.match(r.headers()['content-type'], /^text\/plain/); assert.match(await r.text(), /^# Taxis\n/);
   await shot(p.page, 'quickstart'); clean(p); await p.ctx.close();
-  for (const [hash, opened] of [['#quickstart', ['quickstart']], ['#qs-open-run', ['quickstart', 'qs-open']], ['#qs-gate-build', ['quickstart', 'qs-gate']], ['#qs-agents', ['quickstart', 'qs-agents']], ['#qs-spend', ['quickstart', 'qs-lock']]]) {
+  for (const [hash, opened] of [['#quickstart', ['quickstart']], ['#qs-open-run', ['quickstart', 'qs-open']], ['#qs-gate-build', ['quickstart', 'qs-gate']], ['#qs-agents', ['quickstart', 'qs-agents']], ['#qs-spend', ['quickstart', 'qs-lock']], ['#qs-bound-check', ['quickstart', 'qs-bound']]]) {
     const q = await open({ hash });
     await q.page.waitForFunction((h) => { const r = document.querySelector(h).getBoundingClientRect(); return r.top > -4 && r.top < innerHeight * 0.6; }, hash, { timeout: 8000 });
     for (const id of opened) assert.equal(await q.page.locator(`#${id}`).evaluate((d) => d.open), true, `${hash} opens #${id}`);

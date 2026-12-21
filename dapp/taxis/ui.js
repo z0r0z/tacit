@@ -44,7 +44,7 @@ function stepLi(doc, s, links) {
   if (s.state !== 'pending') {
     if (s.btc?.block) refs.append(ext(doc, explorer(links, 'btcBlock', s.btc.block), `block ${n(s.btc.block)}`));
     if (s.btc?.tx) refs.append(ext(doc, explorer(links, 'btcTx', s.btc.tx), `tx ${short(s.btc.tx)}`, { title: s.btc.tx }));
-    if (s.btc?.tx) { const scan = explorer(links, 'btcTxScan', s.btc.tx); if (scan) refs.append(ext(doc, scan, 'on tacitscan', { title: 'What this transaction did, explained on tacitscan' })); }
+    if (s.btc?.tx && s.scan !== false) { const scan = explorer(links, 'btcTxScan', s.btc.tx); if (scan) refs.append(ext(doc, scan, 'on tacitscan', { title: 'What this transaction did, explained on tacitscan' })); }
     if (s.eth?.block) refs.append(ext(doc, explorer(links, 'ethBlock', s.eth.block), `Ethereum block ${n(s.eth.block)}`));
     if (s.eth?.address) refs.append(ext(doc, explorer(links, 'ethAddress', s.eth.address), short(s.eth.address, 6, 4), { title: s.eth.address }));
     const t = s.at && UTC(s.at); if (t) refs.append(el(doc, 'span', {}, t));
@@ -64,7 +64,8 @@ function factDd(doc, f, links) {
   const dd = el(doc, 'dd', {});
   const href = (f.eth && explorer(links, 'ethAddress', f.eth)) || (f.addr && explorer(links, 'btcAddress', f.addr)) || (f.btcTx && explorer(links, 'btcTx', f.btcTx))
     || (f.ethBlock && explorer(links, 'ethBlock', f.ethBlock)) || (f.btcBlock && explorer(links, 'btcBlock', f.btcBlock)) || (f.gist && explorer(links, 'gist', f.gist));
-  dd.append(href ? ext(doc, href, f.v) : f.v);
+  const here = typeof f.page === 'string' && SAFE_ID.test(f.page) ? `#${f.page}` : null;
+  dd.append(href ? ext(doc, href, f.v) : here ? el(doc, 'a', { href: here }, f.v) : f.v);
   return dd;
 }
 
