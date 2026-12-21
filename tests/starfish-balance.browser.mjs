@@ -75,9 +75,9 @@ const mocks = {
         localStorage.setItem('tacit-v2-box:test:' + id, JSON.stringify({ address, index: 1 }));
         return address;
       },
-      deposit: (_, __, { onStage, confirm }) => new Promise((resolve, reject) => {
+      deposit: (asset, amount, { onStage, confirm, kind, payToken, payExact }) => new Promise((resolve, reject) => {
         onStage('wallet');
-        deposits.push({ confirm, accept: () => onStage('accepted', { txHash: '0x' + '11'.repeat(32) }),
+        deposits.push({ asset, amount, kind, payToken, payExact, onStage, confirm, accept: () => onStage('accepted', { txHash: '0x' + '11'.repeat(32) }),
           finish: status => resolve({ receipt: { status }, txHash: '0x' + '11'.repeat(32) }), reject });
       }),
     };
@@ -408,6 +408,47 @@ try {
         deposits[0].reject(Object.assign(Error(uncertain ? 'Check activity' : 'Reconnect'), { cause, uncertain }));
       }, uncertain);
       assert.match(await notice(), uncertain ? /Check activity/ : /Reload this page/);
+    }
+
+    // A mode change during the pre-submit delay must not reinterpret the amount.
+    for (const token of ['usdc', 'usdt', 'usds']) {
+      await page.goto('https://test.invalid/starfish/index.html');
+      await page.waitForFunction(() => window.reads?.length === 1);
+      await finish(0, 4);
+      await page.evaluate(key => document.querySelector(`[data-asset="${key}"]`).click(), token);
+      const units = token === 'usds' ? 1250000000000000000n : 1250000n;
+      for (const [i, mode] of ['in', 'out'].entries()) {
+        const other = mode === 'in' ? 'out' : 'in';
+        await page.click(`[data-smode="${mode}"]`);
+        await amount.fill('1.25');
+        const preserved = await page.evaluate(next => {
+          document.querySelector('#sfc-go').click();
+          document.querySelector(`[data-smode="${next}"]`).click();
+          const input = document.querySelector('#sfc-amt');
+          const preserved = input.value;
+          // Simulate a later edit before the wallet call. Only the submitted amount should be used.
+          input.value = '2';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return preserved;
+        }, other);
+        assert.equal(preserved, '1.25');
+        assert.equal(await page.locator('[data-smode]:disabled').count(), 2);
+        await tick(50);
+        await page.waitForFunction(n => deposits.length === n, i + 1);
+        const sent = await page.evaluate(([index, next, pay]) => {
+          const { asset, amount, kind, payToken, payExact, onStage } = deposits[index];
+          document.querySelector(`[data-smode="${next}"]`).click();
+          onStage('sign', { amount: pay });
+          return { asset, amount, kind, payToken, payExact };
+        }, [i, other, units]);
+        assert.deepEqual(sent, { asset: 3, amount: 125000000n, kind: 'stable-swap',
+          payToken: token, payExact: mode === 'in' ? units : undefined });
+        assert.equal(await notice(), `Sign for ${mode === 'in' ? 'exactly' : 'up to'} 1.25 ${token.toUpperCase()} in your wallet.`);
+        assert.equal(await amount.inputValue(), '2');
+        assert.equal(await page.locator('[data-smode]:disabled').count(), 2);
+        await page.evaluate(index => index ? deposits[index].accept() : deposits[index].finish('refused'), i);
+        assert.equal(await page.locator('[data-smode]:enabled').count(), 2);
+      }
     }
 
     // Exercise the real Tornado panel and shared completion helper with a

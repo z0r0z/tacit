@@ -908,7 +908,10 @@ function paint() {
   if (sp) {
     $('sfc-amt-label').textContent = S.stableIn ? 'You pay' : 'You get private (in DAI)';
     $('sfc-smode-in').textContent = `Pay exact ${sp.symbol}`;
-    card.querySelectorAll('[data-smode]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.smode === 'in') === S.stableIn)));
+    card.querySelectorAll('[data-smode]').forEach((x) => {
+      x.disabled = S.busy;
+      x.setAttribute('aria-pressed', String((x.dataset.smode === 'in') === S.stableIn));
+    });
     priceStable();
   }
   $('sfc-who').textContent = S.address ? short(S.address) : '';
@@ -1057,6 +1060,8 @@ async function go() {
     }
     else if (swapping()) kind = 'eth-swap';
     const sp = stablePay();
+    // Keep the signing notice and wallet request on the same terms across the submit delay.
+    const payExact = sp && S.stableIn ? stablePaid() : null;
     if (sp) kind = 'stable-swap';
     const onStage = (stage, info = {}) => {
       if (flowDone) return;
@@ -1068,7 +1073,7 @@ async function go() {
       if (stage === 'warning') say(info.message, { bad: true });
       else if (stage === 'wallet') say('Confirm the deposit in your wallet.');
       else if (stage === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm. The deposit comes next.' : sp ? `Step 1 of 2: let Permit2 move your ${sp.symbol}, once, in your wallet.` : `Step 1 of 2: approve exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
-      else if (stage === 'sign') say(sp ? `Sign for ${S.stableIn ? 'exactly' : 'up to'} ${payText(info.amount, sp)} ${sp.symbol} in your wallet.` : `Sign for exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
+      else if (stage === 'sign') say(sp ? `Sign for ${payExact != null ? 'exactly' : 'up to'} ${payText(info.amount, sp)} ${sp.symbol} in your wallet.` : `Sign for exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
       else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : t !== 'deposit' ? 'Proved. Sending…' : id === 3 ? 'Proved. Checking your DAI…' : id !== 1 && !kind ? `Proved. Sign the ${assetOf(S.asset.key).symbol} permit in your wallet.` : 'Proved. Confirm in your wallet.');
       else if (stage === 'accepted') {
         say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : 'Withdrawal sent. It shows as done here once its block lands.');
@@ -1085,7 +1090,7 @@ async function go() {
     if (t !== 'deposit') await w.pending?.().catch(() => {});
     if (stale()) return;
     const options = { kind, onStage, confirm: info => !stale() && confirmSpend(info) };
-    if (sp) { options.payToken = sp.key; if (S.stableIn) options.payExact = stablePaid(); }
+    if (sp) { options.payToken = sp.key; if (payExact != null) options.payExact = payExact; }
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : await w.send(id, amount, to, options);
     if (stale()) return;
     if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
@@ -1125,7 +1130,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (tab) { S.tab = tab.dataset.tab; if (S.tab !== 'deposit') S.payStable = null; if (S.gift === 'make') S.gift = null; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
     if (e.target.closest('#sfc-giftlink') && !S.lock) { S.gift = 'make'; say(''); paint(); }
     const smode = e.target.closest('[data-smode]');
-    if (smode) { S.stableIn = smode.dataset.smode === 'in'; S.stable = null; $('sfc-amt').value = ''; paint(); }
+    if (smode && !S.lock) { S.stableIn = smode.dataset.smode === 'in'; S.stable = null; $('sfc-amt').value = ''; paint(); }
     if (chip) { const sc = STABLE_PAY.find((p) => p.key === chip.dataset.asset); S.payStable = sc ? sc.key : null; if (sc) { S.payEth = false; S.swap = null; } S.stable = null; S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(sc ? 'dai' : S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
     if (e.target.closest('#sfc-v1')) { e.preventDefault(); if (S.lock) return; S.tab = 'deposit'; S.move = true; S.asset = assetOf('tac'); say(''); paint(); }
   });
