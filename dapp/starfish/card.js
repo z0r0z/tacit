@@ -81,7 +81,7 @@ async function sendMainnet(p, tx, beforeSend) {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=eb3719ad'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=186f1142'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -1280,12 +1280,17 @@ async function go() {
     if (stale()) return;
     const options = { kind, onStage, confirm: info => !stale() && confirmSpend(info) };
     if (sp) { options.payToken = sp.key; if (payExact != null) options.payExact = payExact; }
-    const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, publishIntent: info => {
-      if (stale()) throw new Error('Wallet changed before swap publication.');
-      return publishIntent(info);
-    } }) : await w.send(id, amount, to, options);
-    // A later flow in this wallet must not suppress a local-only backup.
-    if (so && r && r.published === false && session === reads) w.exportIntents().then(text => { if (session === reads) saveSwapsFile(text); }).catch(() => {});
+    const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, {
+      ...options, current: () => !stale(),
+      publishIntent(info) {
+        if (stale()) throw new Error('Wallet changed before swap publication.');
+        return publishIntent(info);
+      },
+      backupIntent(text) {
+        if (stale()) throw new Error('Wallet changed before saving the backup.');
+        saveSwapsFile(text);
+      },
+    }) : await w.send(id, amount, to, options);
     if (stale()) return;
     if (t === 'deposit' && r?.receipt?.status === 'reverted') showRevert(r.txHash);
     else if (r?.receipt?.status === 'refused' && (t !== 'deposit' || displayedDeposit)) say('The node refused this. Check it before trying again.', { bad: true, wallet: true });

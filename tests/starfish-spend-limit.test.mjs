@@ -38,6 +38,7 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
     maxTip: undefined,
     keccak: () => '0x' + word(1),
     read: async (_, data) => {
+      if (data.startsWith('0xf4c04d8f')) return '0x' + '34'.repeat(20).padStart(64, '0');
       if (!data.startsWith('0xb5217bb4')) return '0x' + word(1);
       calls.push('pool');
       return '0x' + word(pool) + word(100000000);
@@ -181,3 +182,86 @@ test('fixed overrides allow the maximum, dynamic policies are evaluated only for
   W.configure({ maxTip: { 2: 100000000n } });
   await assert.rejects(W.send(wallet, 2, 10000000000n, priv), /9 TAC/);
 });
+
+// Exercise the actual exit path, stopping at wallet.exit just before proof creation.
+function swapFixture() {
+  const { wallet, calls } = fixture();
+  const store = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
+  } });
+  const hash = '0x' + word(10), receipt = { transactionHash: hash, blockHash: '0x' + word(11), status: '0x1' };
+  const rows = () => W.intentsRead(wallet.shortAddress());
+  W.configure({ owner: eth, exitAndCall: true, pollMs: 0,
+    sendTx: async () => { calls.push('publish'); return hash; },
+    depositReceipt: async () => receipt });
+  function swap(options = {}, amount = 1000000000n, to = eth) {
+    return W.exitAndCall(wallet, 3, amount, { nonce: 1n, to, refund: eth, deadline: Math.floor(Date.now()/1000) + 3600 }, options);
+  }
+  return { calls, rows, swap, receipt };
+}
+
+test('publication needs a matching mined receipt before the withdrawal', async () => {
+  for (const outcome of ['success', 'mismatch', 'revert', 'lost']) {
+    const { calls, rows, swap, receipt } = swapFixture();
+    let reads = 0;
+    W.configure({ depositReceipt: async () => {
+      if (!reads++) return null;
+      if (outcome === 'mismatch') return { ...receipt, transactionHash: '0x' + word(99) };
+      if (outcome === 'revert') return { ...receipt, status: '0x0' };
+      if (outcome === 'lost') throw Error('offline');
+      return receipt;
+    } });
+    await assert.rejects(swap(), outcome === 'success' ? /stop at build/ : outcome === 'revert' ? /refused/ : /unconfirmed/);
+    assert.equal(reads, 2);
+    assert.equal(calls.filter(x => x === 'publish').length, 1);
+    assert.equal(calls.some(Array.isArray), outcome === 'success');
+    assert.equal(rows()[0]?.status, outcome === 'success' ? 'announced' : outcome === 'revert' ? undefined : 'saved');
+  }
+});
+
+test('local-only backup precedes withdrawal and a stale decision leaves no draft', async () => {
+  const { calls, rows, swap } = swapFixture();
+  const to = '0x' + '33'.repeat(20);
+  let active = true;
+  await assert.rejects(swap({ current: () => active, publishIntent() { active = false; return true; } }, undefined, to), /Wallet changed/);
+  assert.deepEqual(rows(), []);
+  await assert.rejects(swap({ publishIntent: () => false, backupIntent(text) {
+    const [item] = JSON.parse(text).intents;
+    assert.equal(item.escrow, rows()[0].escrow);
+    assert.equal(item.intent.to, to);
+    calls.push('backup');
+  } }, undefined, to), /stop at build/);
+  assert.deepEqual(calls.filter(x => x === 'publish' || x === 'backup' || Array.isArray(x)).map(x => Array.isArray(x) ? x[0] : x), ['backup', 'exit']);
+});
+
+test('two-note refusal comes before any publication or draft', async () => {
+  const { calls, rows, swap } = swapFixture();
+  await assert.rejects(swap({}, 1098000001n), /Not enough in two notes/);
+  assert.deepEqual(rows(), []);
+  assert.ok(!calls.includes('publish'));
+});
+
+for (const source of ['recover', 'restore']) {
+  test(source + ' preserves a local withdrawal saved during escrow validation', async () => {
+    const { swap, rows } = swapFixture();
+    const wallet = { shortAddress: () => 'tacit2:test' };
+    const escrow = '0x' + '56'.repeat(20);
+    const intent = { asset: '0x' + word(3), amount: '1000', bounty: '0', nonce: '7', deadline: '9999999999',
+      calls: [], outTokens: [], minOuts: [], to: eth, refund: eth, canceller: eth };
+    let resume;
+    const result = new Promise(resolve => { resume = resolve; });
+    let entered;
+    const validating = new Promise(resolve => { entered = resolve; });
+    const logs = [{ topics: ['', '0x' + word(escrow)], data: '0x' + word(32) + W.encodeIntent(intent) }];
+    W.configure({ getLogs: async () => logs, readEach: async () => { entered(); return result; } });
+    const lookup = source === 'recover' ? W.recoverIntents(wallet) : W.importIntents(wallet, JSON.stringify([{ escrow, intent }]));
+    await validating;
+    W.configure({ readEach: undefined });
+    await assert.rejects(swap({ announce: false }), /stop at build/);
+    const first = rows()[0].escrow;
+    resume(Array(3).fill('0x' + word(escrow)));
+    await lookup;
+    assert.deepEqual(JSON.parse(W.exportIntents(wallet)).intents.map(r => r.escrow), [first, escrow]);
+  });
+}

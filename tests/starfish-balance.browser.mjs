@@ -2,7 +2,7 @@
 // Serve the actual card from disk. No wallet, RPC or network access.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright');
@@ -590,6 +590,70 @@ try {
     assert.equal(await page.evaluate(() => executions), 0);
     assert.equal(await swaps.locator('[data-swap]').count(), 0);
     assert.doesNotMatch(await swaps.textContent(), /new swap|old swap|restored swap/);
+
+    // Publication is optional. Opting out saves the original wallet's backup
+    // before the spend can lose its reply, even if the user then disconnects.
+    await page.goto('https://test.invalid/starfish/index.html');
+    await page.waitForFunction(() => window.reads?.length === 1);
+    await finish(0, 4);
+    await page.evaluate(to => {
+      window.questions = [];
+      window.confirm = text => { questions.push(text); return false; };
+      window.saves = [];
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download) saves.push(this.download);
+        return click.call(this);
+      };
+      mockWallet.pending = async () => [];
+      mockWallet.exitToStable = async (_, key, dest, opts) => {
+        window.swapOptions = opts;
+        if (!opts.current() || await opts.publishIntent({ to: dest })) throw Error('Expected private backup');
+        opts.backupIntent('{"kind":"original-wallet"}');
+        window.savedBeforeSpend = saves.length;
+        opts.onStage('accepted');
+        return new Promise((_, reject) => { window.loseReply = () => reject(Error('Lost reply')); });
+      };
+      document.querySelector('[data-tab="withdraw"]').click();
+      document.querySelector('[data-asset="dai"]').click();
+      document.querySelector('[data-out="bold"]').click();
+      document.querySelector('#sfc-to').value = to;
+    }, recipient);
+    await amount.fill('1.25');
+    const downloading = page.waitForEvent('download');
+    await page.click('#sfc-go');
+    await tick(50);
+    const backup = await downloading;
+    assert.equal(readFileSync(await backup.path(), 'utf8'), '{"kind":"original-wallet"}');
+    assert.equal(await page.evaluate(() => savedBeforeSpend), 1);
+    assert.match(await page.evaluate(() => questions[0]), /Publish this swap/);
+    await disconnect();
+    await page.evaluate(() => loseReply());
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => document.querySelector('#sfc-who').textContent.includes('cd'));
+    assert.deepEqual(await page.evaluate(async to => {
+      try { await swapOptions.publishIntent({ to }); } catch { /* stale session can abort */ }
+      return [swapOptions.current(), questions.length, saves.length];
+    }, recipient), [false, 1, 1]);
+
+    // Pause a manual backup and a restore while reading the chosen file.
+    // Neither the download nor the import may cross a session boundary.
+    await page.evaluate(() => {
+      document.querySelector('[data-tab="withdraw"]').click();
+      mockWallet.exportIntents = () => new Promise(resolve => { window.finishExport = resolve; });
+      File.prototype.text = () => new Promise(resolve => { window.finishFile = resolve; });
+      window.imports = 0;
+      mockWallet.importIntents = async () => ++imports;
+    });
+    await swaps.locator('[data-swap-tool="backup"]').click();
+    await page.waitForFunction(() => window.finishExport);
+    const choosing = page.waitForEvent('filechooser');
+    await swaps.locator('[data-swap-tool="restore"]').click();
+    await (await choosing).setFiles({ name: 'swaps.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+    await page.waitForFunction(() => window.finishFile);
+    await disconnect();
+    await page.evaluate(() => { finishExport('old wallet'); finishFile('{}'); });
+    assert.deepEqual(await page.evaluate(() => [saves.length, imports]), [1, 0]);
 
     // Exercise the real Tornado panel and shared completion helper with a
     // simulated funded box and an unavailable relay.

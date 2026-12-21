@@ -1363,7 +1363,7 @@ async function resolveRecipient(raw) {
   if (/^0x[0-9a-f]{40}$/i.test(s)) return null;
   throw new Error('Enter a whole or short Starfish address, or a registered tacit1 address.');
 }
-async function send(wallet, asset, amount, recipient, options = {}) {
+async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
   const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && x.status !== 'landed');
   if (waiting) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
@@ -1389,6 +1389,10 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   }
   // Gift sweeps also recognise this refusal and can retry with a smaller amount.
   if (shares + fee > capacity.cover || value > capacity.send) throw said(`Not enough in two notes to cover this amount and the fee. ${note}`);
+  return { note, value, feeUnits, typed, raw, terms, shares, fee, resolved };
+}
+async function send(wallet, asset, amount, recipient, options = {}) {
+  const { note, value, feeUnits, typed, raw, terms, shares, fee, resolved } = await prepareSend(wallet, asset, amount, recipient, options);
   await confirmSpend(options, {
     kind: 'send', note, asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
     recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
@@ -1663,32 +1667,43 @@ function exportIntents(wallet) { return JSON.stringify({ kind: 'tacit-v2-intents
 async function importIntents(wallet, text) {
   let list; try { const j = JSON.parse(String(text)); list = Array.isArray(j) ? j : j?.intents; } catch {}
   if (!Array.isArray(list)) throw new Error('This file is not a swap backup from this page.');
-  const short = wallet.shortAddress(), rows = intentsReadWhole(short); let added = 0;
+  const short = wallet.shortAddress(), restored = [];
   for (const r of list) {
     let intent; try { intent = intentBack(r.intent); } catch { continue; }
     const escrow = await escrowFor(intent).catch(() => '');
     if (!escrow || (r.escrow && String(r.escrow).toLowerCase() !== escrow)) continue;
-    if (rows.some((x) => String(x.escrow).toLowerCase() === escrow)) continue;
-    rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: r.note ? String(r.note).slice(0, 80) : 'Restored from a backup' }); added++;
+    restored.push({ escrow, intent, createdAt: now(), status: 'saved', note: r.note ? String(r.note).slice(0, 80) : 'Restored from a backup' });
   }
-  if (added && !intentsWrite(short, rows)) throw new Error('This browser could not keep the restored swaps. Your file is unchanged: try again.');
-  return added;
+  return mergeIntents(short, restored, 'This browser could not keep the restored swaps. Your file is unchanged: try again.');
+}
+// Validation awaits Ethereum. Merge only after the last read so intervening
+// attempts (including one for the same escrow) keep their current status.
+function mergeIntents(short, incoming, failure) {
+  const rows = intentsReadWhole(short), count = rows.length;
+  const known = new Set(rows.map(r => String(r.escrow).toLowerCase()));
+  for (const row of incoming) {
+    if (known.has(row.escrow)) continue;
+    rows.push(row);
+    known.add(row.escrow);
+  }
+  if (rows.length > count && !intentsWrite(short, rows)) throw new Error(failure);
+  return rows.length - count;
 }
 async function recoverIntents(wallet, { addresses = [] } = {}) {
   const c = requireCalls(), short = wallet.shortAddress();
   if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read Ethereum logs, so it cannot look for your swaps.');
   const mine = new Set([owner(), ...addresses].filter((a) => /^0x[0-9a-f]{40}$/i.test(String(a || ''))).map((a) => String(a).toLowerCase()));
   const logs = await cfg.getLogs({ address: c.calls, topics: [ANNOUNCED_TOPIC], fromBlock: `0x${CALLS_BORN_BLOCK.toString(16)}`, toBlock: 'latest' });
-  const rows = intentsReadWhole(short), found = [];
+  const found = [];
   for (const l of logs || []) {
     let intent; try { intent = decodeIntent(strip(l.data).slice(64)); } catch { continue; }
     if (![intent.to, intent.refund, intent.canceller].some((a) => mine.has(String(a).toLowerCase()))) continue;
     const escrow = `0x${strip(l.topics?.[1] || '').slice(24)}`.toLowerCase();
     if (await escrowFor(intent).catch(() => '') !== escrow) continue;   // an event whose intent is not the one its escrow commits to
     found.push({ escrow, intent });
-    if (!rows.some((r) => String(r.escrow).toLowerCase() === escrow)) rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: 'Recovered from Ethereum' });
   }
-  if (found.length && !intentsWrite(short, rows)) throw new Error('This browser could not keep the recovered swaps. They are still on Ethereum: try again.');
+  mergeIntents(short, found.map(r => ({ ...r, createdAt: now(), status: 'saved', note: 'Recovered from Ethereum' })),
+    'This browser could not keep the recovered swaps. They are still on Ethereum: try again.');
   return found;
 }
 const refundCall = (i, token) => `0x${CALLS_SEL.refund}${word(64)}${addr(token)}${encodeIntent(i)}`;
@@ -1790,29 +1805,72 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
-  const short = wallet.shortAddress();
-  const rows = intentsReadWhole(short).filter((r) => r.escrow !== escrow);
-  rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
-  const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
-  if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');
-  // The intent is also published on Ethereum before the spend is sent (the router's `announce`, which moves nothing), so it can be recovered from
-  // the chain with the wallet alone if this browser's copy is lost: an escrow cannot be refunded without its intent. Sent from the connected
-  // account, the announcement links that account to the intent's addresses; when they differ, `options.publishIntent({ to, refund })` decides
-  // (true: publish; false: keep only this browser's copy), and with no such answer the copy is kept here only.
+  const current = options.current || (() => true);
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
+  // Resolve the privacy choice before creating a draft. A refused or stale
+  // prompt must not leave a withdrawal waiting for a block that will never come.
   const me = String(owner() || '').toLowerCase(), linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
   let publish = options.announce;
   if (publish == null) publish = !linked ? true : typeof options.publishIntent === 'function' ? await options.publishIntent({ to: intent.to, refund: intent.refund, escrow }) : false;
-  if (publish === true) {
-    // nothing has gone to the escrow yet, so a failure here forgets the row: a row with no exit behind it would show a swap that never started
-    const forget = () => { try { intentsWrite(short, intentsReadWhole(short).filter((r) => r.escrow !== escrow)); } catch {} };
-    let hash;
-    try { hash = sentHash(await sendTx({ to: c.calls, data: intentCall('announce', intent), value: 0n, label: 'Publish the swap details on Ethereum, so they can be recovered' })); }
-    catch (e) { forget(); throw said(/cancel|reject|denied/i.test(String(e?.message || e)) ? 'You cancelled publishing the swap details. Nothing was sent.' : 'The swap details could not be published on Ethereum. Nothing was sent.', { cause: e }); }
-    if (await txOutcome(hash) === 'reverted') { forget(); throw said('Ethereum refused the transaction publishing the swap details. Nothing was sent.'); }
-    intentMark(short, escrow, 'announced');
-  }
-  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: null });
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
+  // Check the pending spend, fee and note limits before paying to announce.
+  // send() checks them again because they can change while publication mines.
+  await prepareSend(wallet, Number(asset), value, escrow, { ...options, onStage: null });
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
+  const short = wallet.shortAddress();
+  const rows = intentsReadWhole(short);
+  if (rows.some(r => String(r.escrow).toLowerCase() === escrow)) throw new Error('This swap is already saved. Check its status before trying again.');
+  rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
+  const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
+  if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');
+  if (publish === true) await publishSwap(short, rows.at(-1), c.calls, current);
+  else options.backupIntent?.(exportIntents(wallet));
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
+  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: () => current() });
   return { ...posted, intent, escrow, published: publish === true };
+}
+// An announcement is not a swap attempt. Only a matching successful receipt
+// establishes that the details are available on Ethereum before the exit.
+async function publishSwap(short, row, router, current = () => true) {
+  const unknown = () => said('Swap publication is unconfirmed. No withdrawal was sent. Check your Ethereum wallet before trying again.');
+  if (!current() || typeof cfg.depositReceipt !== 'function') throw unknown();
+  const updateDraft = (status) => {
+    const rows = intentsReadWhole(short);
+    const i = rows.findIndex(r => r.escrow === row.escrow);
+    if (i < 0 || rows[i].status !== 'saved' || rows[i].createdAt !== row.createdAt || intentJson(rows[i].intent) !== intentJson(row.intent)) throw unknown();
+    if (status) rows[i].status = status;
+    else rows.splice(i, 1);
+    if (!intentsWrite(short, rows)) throw unknown();
+  };
+  const forget = () => updateDraft(null);
+  let hash;
+  try {
+    hash = sentHash(await sendTx({
+      to: router, data: intentCall('announce', row.intent), value: 0n,
+      label: 'Publish the swap details on Ethereum, so they can be recovered',
+      onWalletPhase: () => { if (!current()) throw unknown(); },
+    }));
+  }
+  catch (e) {
+    if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') {
+      forget();
+      throw said('You cancelled publishing the swap details. No withdrawal was sent.', { cause: e });
+    }
+    throw unknown();
+  }
+  if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash)) throw unknown();
+  const until = Date.now() + 10 * 60_000;
+  while (current() && Date.now() < until) {
+    let receipt;
+    try { receipt = await cfg.depositReceipt(hash); } catch { throw unknown(); }
+    if (receipt === null) { await pause(Number(cfg.pollMs ?? 3000)); continue; }
+    const status = minedTxStatus(hash, receipt);
+    if (status === 'reverted') { forget(); throw said('Ethereum refused the swap publication. No withdrawal was sent.'); }
+    if (status !== 'mined') throw unknown();
+    updateDraft('announced');
+    return;
+  }
+  throw unknown();
 }
 async function sendIntent(name, intent, extra = '', label) {
   const c = requireCalls();
