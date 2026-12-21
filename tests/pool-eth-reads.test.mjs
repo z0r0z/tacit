@@ -245,6 +245,53 @@ test('queued scans skip a silent wallet temporarily and retry it after the pause
   } finally { late?.([]); }
 });
 
+test('slow public passes cannot make already queued scans retry a silent wallet', { timeout: 8000 }, async t => {
+  mem.clear();
+  const timer = globalThis.setTimeout, now = Date.now;
+  let elapsed = 0, calls = 0, late, recovered = false;
+  t.mock.method(Date, 'now', () => now() + elapsed);
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timer(fn, ms === 25_000 ? 5 : ms, ...args));
+  const ux = outage(() => { elapsed += 4000; return false; }).ux();
+  const range = { fromBlock: 29_999_900, toBlock: 30_000_000 };
+  const wallet = { request: async () => {
+    calls++;
+    if (recovered) return [];
+    if (calls > 1) throw Error('unexpected wallet retry');
+    return new Promise(resolve => { late = resolve; });
+  } };
+  ux.useWallet(() => wallet);
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => ux.fetchEvents(range)));
+    assert.ok(elapsed > 60_000, 'public retries outlasted the pause');
+    assert.equal(calls, 1);
+    assert.ok(results.every(r => r.status === 'rejected'));
+    recovered = true;
+    assert.deepEqual(await ux.fetchEvents(range), [], 'a fresh scan can retry after expiry');
+    assert.equal(calls, 2);
+  } finally { late?.([]); }
+});
+
+test('a timeout follows the silent provider across wallet changes', { timeout: 5000 }, async t => {
+  mem.clear();
+  const timer = globalThis.setTimeout, ux = outage().ux();
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timer(fn, ms === 25_000 ? 5 : ms, ...args));
+  let late, calls = 0, replacements = 0;
+  const silent = { request: () => { calls++; return new Promise(resolve => { late = resolve; }); } };
+  const working = { request: async () => { replacements++; return []; } };
+  let current = silent;
+  ux.useWallet(() => current);
+  const scan = fromBlock => ux.fetchEvents({ fromBlock, toBlock: 30_000_000 });
+  try {
+    await assert.rejects(scan(29_999_900), /Failed to fetch|wallet log read timed out/i);
+    current = working;
+    assert.deepEqual(await scan(29_999_900), []);
+    assert.equal(replacements, 1);
+    ux.useWallet(() => silent);
+    await assert.rejects(scan(29_999_901), /Failed to fetch/);
+    assert.equal(calls, 1, 'switching back does not reset the silent provider');
+  } finally { late?.([]); }
+});
+
 test('a wallet losing eligibility at dispatch preserves the public log error', async () => {
   mem.clear();
   const ux = outage().ux();

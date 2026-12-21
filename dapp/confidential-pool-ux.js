@@ -293,32 +293,45 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _health = nodeHealth({ store: _store, key: `tacit-pool-rpc-rest-v1:${cfg.chainId}`, shared: _fetch || true });
   const _logHealth = nodeHealth({ store: _store, key: `tacit-pool-rpc-logrest-v1:${cfg.chainId}`, strict: true, shared: _fetch || true });
   let _walletGet = null;
-  const _wallet = walletNode(() => (_walletGet ? _walletGet() : Number(cfg.chainId) === 1 ? connectedInjected() : null));
-  // A silent injected request cannot be cancelled. Give queued scans a chance
-  // to retry public nodes without each waiting on the same wallet for 25 s.
-  let walletLogsRestUntil = 0;
-  const walletLogsReady = (params) => Date.now() >= walletLogsRestUntil && _wallet.usable('eth_getLogs', params);
+  const currentWallet = () => (_walletGet ? _walletGet() : Number(cfg.chainId) === 1 ? connectedInjected() : null);
+  const _wallet = walletNode(currentWallet);
+  // Compare against queue entry, not dispatch. Slow public retries must not
+  // make the same batch wait on a silent provider again. A new wallet can help.
+  const walletLogsRestUntil = new WeakMap();
+  function logWallet(params, started) {
+    const provider = currentWallet();
+    if (!provider || started < walletLogsRestUntil.get(provider)) return null;
+    const node = walletNode(() => provider);
+    return node.usable('eth_getLogs', params) ? { provider, node } : null;
+  }
   const SPANS = `tacit-pool-rpc-span-v1:${cfg.chainId}`;
   const _spans = (() => { try { return JSON.parse(_store?.getItem(SPANS) || 'null') || {}; } catch { return {}; } })();
   const _eps = (cfg.logRpcs || cfg.rpcs).map((url) => ({ url, span: Math.min(Number(_spans[url]) > 0 ? Number(_spans[url]) : Infinity, logSpan(url)) }));
   const _keepSpan = (ep) => { _spans[ep.url] = ep.span; try { _store?.setItem(SPANS, JSON.stringify(_spans)); } catch { } };
   const _fixed = (method, params) => method === 'eth_getLogs' && /^0x[0-9a-f]+$/i.test(String(params?.[0]?.fromBlock)) && /^0x[0-9a-f]+$/i.test(String(params?.[0]?.toBlock));
-  const _post = (ep, method, params, ms = 10000) => (_fixed(method, params) ? once(_fetch, `${ep.url}|${JSON.stringify(params)}`, 20000, () => _postNow(ep, method, params, ms)) : _postNow(ep, method, params, ms));
-  async function _postNow(ep, method, params, ms = 10000) {
+  function _post(ep, method, params, ms, started) {
+    const run = () => _postNow(ep, method, params, ms, started);
+    return _fixed(method, params) ? once(_fetch, `${ep.url}|${JSON.stringify(params)}`, 20000, run) : run();
+  }
+  async function _postNow(ep, method, params, ms = 10000, started = Date.now()) {
     if (ep.wallet) {
-      // once() defers the send. Another scan may have taken the last slot in the meantime.
-      if (!walletLogsReady(params)) throw Object.assign(new Error('wallet unavailable'), { walletSkipped: true });
+      // once() defers the send. Recheck the slot and use exactly the provider checked here.
+      const wallet = logWallet(params, started);
+      if (!wallet) throw Object.assign(new Error('wallet unavailable'), { walletSkipped: true });
       const deadline = new Error('wallet log read timed out');
       let timer;
       try {
         return await Promise.race([
-          _wallet.send(method, params),
+          wallet.node.send(method, params),
           new Promise((_, reject) => {
             timer = setTimeout(reject, ms, deadline);
           }),
         ]);
       } catch (e) {
-        if (e === deadline) throw Object.assign(deadline, { walletTimeout: true });
+        if (e === deadline) {
+          walletLogsRestUntil.set(wallet.provider, Date.now() + 30_000);
+          throw Object.assign(deadline, { walletTimeout: true });
+        }
         throw Object.assign(new Error(e?.message || 'the wallet did not answer'), { kind: 'rpc' });
       } finally { clearTimeout(timer); }
     }
@@ -438,7 +451,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   }
   const _walletEp = { url: 'wallet', wallet: true, span: 5000 };
   const _namesNoOne = (params) => (params.topics || []).slice(1).every((t) => t == null);
-  async function _logsIn(params, from, to, prog = null) {
+  async function _logsIn(params, from, to, prog = null, started = Date.now()) {
     const out = [];
     let walletTimedOut = false;
     for (let start = from, lastErr = null, lastWide = false; start <= to;) {
@@ -457,16 +470,15 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
             const end = start + span - 1;
             const filter = { ...params, fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16) };
             // The wallet checks both block bounds. Check the actual chunk, including any narrower retry.
-            if (ep.wallet && !walletLogsReady([filter])) break;
+            if (ep.wallet && !logWallet([filter], started)) break;
             try {
-              const logs = await _post(ep, 'eth_getLogs', [filter], 25000);
+              const logs = await _post(ep, 'eth_getLogs', [filter], 25000, started);
               got = { logs: Array.isArray(logs) ? logs : [], end };
               _logHealth.ok(ep.url);
             } catch (e) {
               // The injected request cannot be aborted. Retry public nodes only after a timeout.
               if (ep.wallet && e.walletSkipped) break; // No request was sent. Keep the public node's error.
               if (ep.wallet && e.walletTimeout) {
-                walletLogsRestUntil = Date.now() + 30_000;
                 walletTimedOut = true;
                 lastErr = e;
                 break;
@@ -595,6 +607,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _logsBusy = new Map();
   async function getLogsChunked(params, from, to) {
     const key = _qkey(params, from);
+    const started = Date.now();
     let queued = false;
     for (let r; (r = _logsBusy.get(key)); ) { queued = true; await r.catch(() => {}); }
     // A caller that waited behind a read of this very query takes its answer when that read reached the head the caller asked for: a block after it is read again, as ever. Every such caller
@@ -605,7 +618,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       const c = _logsCache.get(key);
       if (c && c.at && Date.now() - c.at < 8000 && c.toBlock >= to) return c.logs.filter((l) => _blockOf(l) <= to);
     }
-    const run = _getLogsChunked(params, from, to, key);
+    const run = _getLogsChunked(params, from, to, key, started);
     _logsBusy.set(key, run);
     try { return await run; } finally { if (_logsBusy.get(key) === run) _logsBusy.delete(key); }
   }
@@ -616,7 +629,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     _logsCache.set(key, { toBlock: finalTo + FINAL, logs, stored: true, snapTo, ...(cached && cached.snap ? { snap: true } : {}) });
     if (_kept) _kept.put(key, { v: 1, finalTo, logs, ...(snapTo ? { snap: snapTo } : {}) }).catch(() => {});
   }
-  async function _getLogsChunked(params, from, to, key) {
+  async function _getLogsChunked(params, from, to, key, started) {
     let cached = _logsCache.get(key);
     if (!cached && _kept) {
       const rec = await _kept.get(key).catch(() => null);
@@ -631,11 +644,11 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     const walkFrom = cached ? Math.max(from, cached.toBlock - FINAL + 1) : from;
     const prog = { next: walkFrom, logs: [] };
     let fresh;
-    try { fresh = await _logsIn(params, walkFrom, to, prog); } catch (e) { _keepPartial(key, cached, walkFrom, to, prog, snapTo); throw e; }
+    try { fresh = await _logsIn(params, walkFrom, to, prog, started); } catch (e) { _keepPartial(key, cached, walkFrom, to, prog, snapTo); throw e; }
     let logs = [...(cached ? cached.logs.filter((l) => _blockOf(l) < walkFrom) : []), ...fresh].filter((l) => _blockOf(l) <= to);
     let sound = true;
     if (cached && cached.snap ? !(await _treesHold(logs, to)) : cached && cached.stored && (await _leavesAddUp(params, from, logs, to)) === false) {
-      logs = await _logsIn(params, from, to);
+      logs = await _logsIn(params, from, to, null, started);
       sound = (await _leavesAddUp(params, from, logs, to)) !== false;
       snapTo = null;
       if (_kept) _kept.del(key).catch(() => {});
