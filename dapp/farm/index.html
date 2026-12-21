@@ -34,8 +34,9 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=def9f15b">
-<link rel="modulepreload" href="/farm/pools.js?cb=a5209218">
+<link rel="modulepreload" href="/farm/app.js?cb=2617d4c1">
+<link rel="modulepreload" href="/swap/tokens.js?cb=73f33d2c">
+<link rel="modulepreload" href="/farm/pools.js?cb=bf71f86a">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
@@ -699,6 +700,10 @@ html[data-view="menu"] .hero { display:none }
 #explorer [aria-sort=descending] button::after { content:' ↓'; }
 #explorer [aria-sort=ascending] button::after { content:' ↑'; }
 #explorer td:first-child { font-weight:600; }
+#explorer .pairtk { vertical-align:middle; margin-right:12px; }
+#explorer .pairtk .tk { width:26px; height:26px; background:var(--field); }
+#explorer .pairtk .tk + .tk { margin-left:-9px; }
+#explorer .pairtk .initials { display:grid; place-items:center; font-size:10px; }
 #explorer td small { margin-left:8px; font-weight:400; }
 #explorer a { color:inherit; text-underline-offset:3px; }
 #explorer summary { cursor:pointer; }
@@ -883,6 +888,6 @@ html[data-view="menu"] .hero { display:none }
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=def9f15b"></script>
+<script type="module" src="/farm/app.js?cb=2617d4c1"></script>
 </body>
 </html>

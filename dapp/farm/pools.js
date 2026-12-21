@@ -46,7 +46,7 @@ async function publicRow(call, to, sampled, state) {
   const tvl = main ? (x + y / price) / 1e18 * state.px.ethUsd : Number(sampled) / 1e18;
   const fee = await call({ to: lens, data: '0xef66de32' + word(to) + '0'.repeat(64) + word(tokens[0]) + word(hex(10n ** 15n)) })
     .then(v => Number(BigInt(v.slice(0, 66))) / 100).catch(() => null);
-  return { id: to, name: main ? 'TAC / ETH' : names.join(' / '), kind: 'Public', fee,
+  return { id: to, tokens: main ? [tokens[1], tokens[0]] : tokens, name: main ? 'TAC / ETH' : names.join(' / '), kind: 'Public', fee,
     tvl: Number.isFinite(tvl) && tvl > 0 ? tvl : null, units: x + y / price,
     href: main ? '#tac-eth' : 'https://etherscan.io/address/' + to };
 }
@@ -78,7 +78,10 @@ export async function discover(t, call, program, failed, readReserves) {
       if (!live(r)) return;
       const p = pools.get(id), names = await Promise.all([label(r.assetA), label(r.assetB)]);
       const pair = p?.pair || names.map(s => s === 'tETH' ? 'cETH' : s).join('/');
-      rows.push({ id, name: pair.replace('cETH', 'tETH').replace('/', ' / '), kind: 'Private',
+      // Program pair labels can list the assets in the opposite order to reserves.
+      const tokens = [r.assetA, r.assetB].map(id => assets.get(id)?.underlying);
+      if (pair.split('/')[0].replace(/^cETH$/, 'tETH') === names[1]) tokens.reverse();
+      rows.push({ id, tokens, name: pair.replace('cETH', 'tETH').replace('/', ' / '), kind: 'Private',
         fee: r.feeBps, reserves: r, pair, usdSide: usdValue(r.assetA, r.reserveA) ?? usdValue(r.assetB, r.reserveB), href: p ? '/#card=earn:ether:p' + Number(p.pid) : null });
     }));
   }

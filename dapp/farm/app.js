@@ -4,7 +4,8 @@
 // private, and the relay bonds it. What the key holds in the private farms is the rewards page's panel (rewards/farms.js), on one
 // sign-in with the deposits. The borrow markets' pools are joined on the vault page: their tiles lead there.
 // Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js, trade/lp-campaign.js), so a farm's APR is the same on each.
-import { loadPools, ranked } from '/farm/pools.js?cb=a5209218';
+import { LIST as swapTokens } from '/swap/tokens.js?cb=73f33d2c';
+import { loadPools, ranked } from '/farm/pools.js?cb=bf71f86a';
 import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
@@ -878,6 +879,26 @@ function onWallet() {
 }
 
 
+const poolLogos = new Map(swapTokens.map(t => [t.a.toLowerCase(), t.l]));
+const poolMarks = new Map([
+  ['0xa1313eb9f3a445606d9583bcac3ebeb56a858279', 'tac'],
+  ['0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 'spx'],
+  ['0xa0f6b02561c8ef08335b69ad25e022c0b342147c', 'tacd'],
+  ['0x9de27883c5dc9db47be12e595d59b8f1abec8570', 'tace'],
+  ['0xdf1d99148beb7a9aff1d95c49b3d22b7ed90d696', 'cbtc'],
+  ['0x23cacffac2674514a6d4f6cd420b4cc2ac921564', 'cusd'],
+]);
+function poolIcons(row) {
+  const icons = row.name.split(' / ').map((symbol, i) => {
+    const token = row.tokens[i]?.toLowerCase();
+    if (/^0x0{40}$/.test(token)) return tk(row.kind === 'Private' ? 'teth' : 'eth');
+    if (poolMarks.has(token)) return tk(poolMarks.get(token));
+    const logo = poolLogos.get(token);
+    if (logo) return `<img class="tk" alt="" src="${esc(logo)}">`;
+    return `<span class="tk initials">${esc(symbol.slice(0, 2).toUpperCase())}</span>`;
+  });
+  return `<span class="pairtk" aria-hidden="true">${icons.join('')}</span>`;
+}
 let poolRows = [], poolMessage = 'Finding funded pools…', sorting = 'tvl', direction = -1, loading = false;
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 const money = v => v == null ? '—' : v > 0 && v < .01 ? '<$0.01' : dollars.format(v);
@@ -888,7 +909,7 @@ function renderPools(rows = poolRows, message = poolMessage) {
   const matches = rows.filter(r => [r.name, r.id, r.kind].some(v => v.toLowerCase().includes(term)));
   $('#pool-rows').innerHTML = ranked(matches, sorting, direction).map(r => {
     const name = r.href ? `<a href="${esc(r.href)}">${esc(r.name)}</a>` : esc(r.name);
-    return `<tr><td title="${esc(r.id)}">${name}<small>${r.fee == null ? '' : r.fee / 100 + '%'}</small></td>
+    return `<tr><td title="${esc(r.id)}">${poolIcons(r)}${name}<small>${r.fee == null ? '' : r.fee / 100 + '%'}</small></td>
       <td>${r.kind}</td><td>${esc(money(r.tvl))}</td><td>${esc(money(r.volume))}</td><td>${aprText(r.apr) || '—'}</td></tr>`;
   }).join('');
   $('#pool-status').textContent = term && !matches.length ? 'No matching pools.' : message;
