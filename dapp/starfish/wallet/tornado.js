@@ -8,7 +8,7 @@ import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=bb913964';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=86f3c295';
-import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=9d8d8d2d';
+import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=73f9c81e';
 import { parseNoteString, FIXED_POOLS, commitmentBytes32 } from '/fixed-pool-notes.js';
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';
@@ -32,7 +32,7 @@ let held = null;
 // every read here names a box or a note's nullifier, or sits next to one that does: the private route or not at all
 function node() {
   if (globalThis.__tacitV2?.tornadoRpc) return globalThis.__tacitV2.tornadoRpc;
-  return (held ||= jsonRpc(['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'], walletRpcFetch(1, { sensitive: () => true })));
+  return (held ||= jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'], walletRpcFetch(1, { sensitive: () => true })));
 }
 const read = (to, data) => node()('eth_call', [{ to, data }, 'latest']);
 
