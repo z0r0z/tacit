@@ -1693,11 +1693,12 @@ async function intentStatus(row) {
 
 // Compare the complete row before replacing it. An earlier tab's slow response
 // must not overwrite a more recent attempt. Keep other intents from the latest read.
+class IntentChanged extends Error {}
 function replaceIntent(short, before, after) {
   const rows = intentsReadWhole(short);
   const i = rows.findIndex((r) => r.escrow === before.escrow);
   const encoded = (r) => r && JSON.stringify({ ...r, intent: intentJson(r.intent) });
-  if (encoded(rows[i]) !== encoded(before)) throw new Error('This swap changed. Check it again.');
+  if (encoded(rows[i]) !== encoded(before)) throw new IntentChanged('This swap changed. Check it again.');
   rows[i] = after;
   if (!intentsWrite(short, rows) || encoded(intentsReadWhole(short)[i]) !== encoded(after)) {
     throw new Error('Could not save the swap status. Check your wallet before trying again.');
@@ -1710,7 +1711,7 @@ async function refreshIntent(short, row, current) {
   const st = await intentStatus(row);
   if (row.status === 'pending' && st.state === 'done' && current()) {
     try { replaceIntent(short, row, { ...row, status: 'done' }); }
-    catch { return { state: 'unsaved' }; } // Retain the existing row and retry on the next refresh.
+    catch (e) { return { state: e instanceof IntentChanged ? 'changed' : 'unsaved' }; }
   }
   return st;
 }

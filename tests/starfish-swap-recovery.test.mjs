@@ -238,7 +238,7 @@ test('a late completion read cannot mark another attempt or a disconnected walle
   assert.equal(f.read().status, 'pending');
   f.full = false;
   f.saved = JSON.stringify([{ ...JSON.parse(f.saved)[0], attempt: 'new' }]);
-  assert.equal((await w.refreshIntent(owner, row, current)).state, 'unsaved');
+  assert.equal((await w.refreshIntent(owner, row, current)).state, 'changed');
   assert.equal(f.read().attempt, 'new');
   assert.equal(f.read().status, 'pending');
 });
@@ -312,7 +312,7 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
     intents: async () => rows.slice(),
     intentStatus: async r => {
       if (stall) return new Promise(resolve => { release = resolve; });
-      return { state: r.status === 'pending' ? 'ready' : r.escrow === '5' ? 'unsaved' : 'waiting' };
+      return { state: r.status === 'pending' ? 'ready' : r.escrow === '5' ? 'unsaved' : r.escrow === '4' ? 'changed' : 'waiting' };
     },
   };
   const panel = runInNewContext(section + '\n' + stage + '\n({paintSwaps, onStage, refresh() { swapsAt = 0; swapsFetch(); }})', {
@@ -328,9 +328,16 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
     assert.match(box.textContent, /^row 7/);
     assert.ok(button('Finish swap'));
     assert.match(box.textContent, /browser storage/);
+    assert.match(box.textContent, /status changed in this browser/);
     assert.doesNotMatch(box.textContent, /private route/);
     button('More swaps').click(); await flush();
     assert.ok(button('Previous swaps'));
+    const previousRoot = S.root, pageTwo = box.textContent;
+    S.root = {};
+    panel.onStage('accepted'); await flush();
+    assert.ok(button('Previous swaps'));
+    assert.equal(box.textContent, pageTwo);
+    S.root = previousRoot;
     add('other tab');
     panel.refresh(); await flush();
     assert.match(box.textContent, /^other tab/);
@@ -374,4 +381,63 @@ test('real wallet adapter only persists verified completion for a current card r
   assert.equal((await wallet.intentStatus(row, current)).state, 'done');
   assert.equal(f.read().status, 'done');
   assert.deepEqual(f.read().intent, row.intent);
+});
+
+test('page one rotates stale rows fairly and keeps observed funded swaps in view', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const { window } = new JSDOM('<div id="sfc-swaps"></div>');
+  const { document } = window, box = document.querySelector('div');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
+  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  let rows, funded, reads;
+  const api = {
+    intents: async () => rows.slice(),
+    intentStatus: async r => {
+      reads.push(r.escrow);
+      return { state: funded.has(r.escrow) ? 'ready' : r.status === 'saved' ? 'waiting' : 'empty' };
+    },
+  };
+  const panel = runInNewContext(section + '\n({resetSwaps, refresh() { swapsAt = 0; swapsFetch(); }})', {
+    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+  });
+  async function refresh() {
+    reads = [];
+    panel.refresh(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads.length, 6);
+    assert.equal(new Set(reads).size, 6);
+    return [...box.querySelectorAll('button[data-swap]')].map(b => b.dataset.swap);
+  }
+  function history(saved, pending) {
+    panel.resetSwaps();
+    rows = Array.from({ length: saved + pending }, (_, i) => ({
+      escrow: String(i), status: i < saved ? 'saved' : 'pending', intent: { amount: 10n ** 10n },
+    }));
+  }
+  try {
+    // A newer empty attempt, an older last retry, and the oldest saved withdrawal.
+    for (const [pending, target, both] of [[2, '6', false], [2, '6', true], [1, '0', false]]) {
+      history(6, pending);
+      funded = new Set(both ? [target, '7'] : [target]);
+      if (both) rows[6].attempt = 'newer';
+      await refresh();
+      assert.deepEqual(reads.slice(0, 2), ['5', String(5 + pending)]);
+      for (let i = 0; i < 4; i++) assert.deepEqual(new Set(await refresh()), funded);
+    }
+    history(16, 1);
+    funded = new Set(['16', '15', '14', '13', '12']);
+    const seen = new Set();
+    for (let i = 0; i < 12; i++) {
+      assert.deepEqual(new Set(await refresh()), funded);
+      reads.forEach(x => seen.add(x));
+    }
+    assert.equal(seen.size, 17);
+    // A previously empty escrow can still fill while the page is open.
+    funded.delete('12');
+    funded.add('11');
+    for (let i = 0; i < 12; i++) await refresh();
+    assert.deepEqual(new Set(await refresh()), funded);
+  } finally { window.close(); }
 });

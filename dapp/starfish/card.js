@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=1177c108'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2ee133af'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -613,7 +613,11 @@ function outLine(n, v, a) {
 // and run from the connected wallet, which pays the gas. After the deadline, whatever the escrow still holds can be taken back to the address the withdrawal named.
 // Keep each refresh bounded, but allow access to older intents including legacy done rows.
 let swapsAt = 0, swapsBusy = false, swapsPage = 0, swapsOlder = false, swapsOrder = new Map();
+// Session-only hints for scheduling reads, never for offering an action.
+const swapChecks = new Map();
+let swapSequence = 0;
 function resetSwaps() {
+  swapChecks.clear(); swapSequence = 0;
   swapsAt = 0; swapsBusy = false; swapsOlder = false; swapsPage = 0; swapsOrder.clear(); S.swaps = [];
 }
 function swapsFetch() {
@@ -629,11 +633,19 @@ function swapsFetch() {
     // history, so a newly confirmed swap cannot pull unseen rows past us.
     if (swapsPage && rows.some(r => r.status === 'saved' && !swapsOrder.has(r.escrow))) swapsPage = 0;
     if (!swapsPage) {
-      // Reserve space for the latest attempt even with a backlog of unsent
-      // withdrawals, and always lead with the newest saved withdrawal.
+      // Put the latest new withdrawal and attempt first. Keep up to five
+      // observed actions in view, leaving room to check unseen or older rows.
       const saved = rows.find(r => r.status === 'saved'), pending = rows.find(r => r.status === 'pending');
-      const rank = r => r === saved ? 0 : r === pending ? 1 : r.status === 'saved' ? 2 : r.status === 'done' ? 4 : 3;
-      rows.sort((a, b) => rank(a) - rank(b));
+      const seen = r => swapChecks.get(r.escrow);
+      const byAge = (a, b) => (seen(a)?.order ?? 0) - (seen(b)?.order ?? 0);
+      const active = new Set(rows.filter(r => seen(r)?.action).sort(byAge).slice(0, 5));
+      const rank = r => {
+        if (!seen(r) && r === saved) return 0;
+        if (!seen(r) && r === pending) return 1;
+        if (active.has(r)) return 2;
+        return r.status === 'done' ? 4 : 3;
+      };
+      rows.sort((a, b) => rank(a) - rank(b) || byAge(a, b) || Number(b.status === 'saved') - Number(a.status === 'saved'));
       swapsOrder = new Map(rows.map((r, i) => [r.escrow, i]));
     } else {
       const rank = r => swapsOrder.get(r.escrow) ?? swapsOrder.size;
@@ -644,6 +656,7 @@ function swapsFetch() {
       let st = null;
       try { st = await w.intentStatus(r, current); } catch { /* unread: no action */ }
       if (!current()) return;
+      swapChecks.set(r.escrow, { order: ++swapSequence, action: st?.state === 'ready' || st?.state === 'refundable' });
       if (st?.state !== 'done') out.push({ row: r, escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'unknown', review: st?.review });
     }
     swapsOlder = rows.length > start + 6;
@@ -660,6 +673,7 @@ function renderSwaps() {
       ready: 'its block has landed',
       refundable: 'time ran out, take the DAI back',
       short: 'the escrow holds less than the swap needs',
+      changed: 'swap status changed in this browser. Refresh to check it again',
       unsaved: 'local swap record could not be updated. Check browser storage and refresh',
       waiting: 'waiting for its block to land, or already finished',
       empty: 'escrow empty. Check wallet activity for the outcome',
