@@ -195,6 +195,17 @@ test('a scan that began after its pool opened starts again from an earlier POINT
     assert.ok(total(s.store) > 0n, 'and the holders are paid');
   } finally { s.cleanup(); }
 });
+test('days before the schedule that were closed empty do not keep a late start: the scan still starts again', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), fromBlock: T(D0) - 3600 - EPOCH } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    await hours(s, T(D0) - 2 * HOUR, T(D0) + HOUR);
+    s.store.db.prepare('INSERT OR IGNORE INTO lp_days (day, paid_at, wei) VALUES (?, ?, ?)').run(D0 - 1, T(D0), '0');          // the service closes the days before the schedule empty
+    s.cfg.fromBlock = T(D0) - 3 * HOUR - EPOCH; s.lp = s.rebuild();
+    await hours(s, T(D0) + HOUR, T(D0) + 2 * HOUR);
+    assert.ok(s.said.some((m) => /starts again from POINTS_LP_FROM_BLOCK/.test(m)), s.said.join('\n'));
+  } finally { s.cleanup(); }
+});
 test('once a day is paid, or a pool\'s replay agrees, a changed POINTS_LP_FROM_BLOCK is kept as it was', async () => {
   const s = service({ cfg: { pools: parseLpPools(P1) } });
   try {

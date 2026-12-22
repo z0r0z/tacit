@@ -132,7 +132,9 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       // A scan that began after a pool was opened can never add up to its supply (the pool is then "not counted"). While it has paid nothing, has no pool whose replay agrees with
       // the chain, and the new start is EARLIER, it is started again from the new block: the samples (the chain's own readings) are kept, the transfers read are not. Once a day or
       // an opening bonus has been paid, or a pool's replay agrees, the start is kept, as before.
-      const paid = q('SELECT 1 FROM lp_days LIMIT 1').get() || q(`SELECT 1 FROM reward_adjustments WHERE id LIKE ? ESCAPE '\\' LIMIT 1`).get(`${prefix.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
+      // Days before the schedule begins are closed empty (0 wei) as the service passes them: they are not payments.
+      const first = Math.min(...cfg.schedule.map((e) => e.fromDay));
+      const paid = q('SELECT 1 FROM lp_days WHERE wei != \'0\' OR day >= ? LIMIT 1').get(Number.isFinite(first) ? first : 0) || q(`SELECT 1 FROM reward_adjustments WHERE id LIKE ? ESCAPE '\\' LIMIT 1`).get(`${prefix.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
       const agreed = q('SELECT 1 FROM lp_cursor WHERE verified = 1 LIMIT 1').get();
       if (!paid && !agreed && cfg.fromBlock < Number(getMeta('start_block'))) {
         db.transaction(() => { for (const t of ['lp_events', 'lp_cursor', 'lp_openers', 'lp_bal']) q(`DELETE FROM ${t}`).run(); setMeta('start_block', cfg.fromBlock); })();
