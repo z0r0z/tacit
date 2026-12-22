@@ -174,7 +174,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/story.js', 'front-route.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
 // The page's glyph pictures follow the same order: the stage, what the clips share, the clips, their player, its worker, the page's script.
@@ -381,6 +381,10 @@ function spxPageOf(text) {
   const qd = /    <div class="newsl qdn">[^\n]*<\/div>\n/;
   if (text.split(qd).length !== 2) throw new Error('index.html should have one Q-Day banner: update spxPageOf in build/build.mjs');
   text = text.replace(qd, '');
+  // the front page's story bands (Starfish, the V2 bridge pool, Taxis) are its own; SPX's page keeps the Bitcoin-proven-on-Ethereum panel and nothing of them
+  const story = /    <!-- front-story:begin -->[\s\S]*?<!-- front-story:end -->\n\n/;
+  if (text.split(story).length !== 2 || text.split('id="how" aria-labelledby="fs-h"').length !== 2) throw new Error('index.html should have one front-story block in #how: update spxPageOf in build/build.mjs');
+  text = text.replace(story, '').replace('id="how" aria-labelledby="fs-h"', 'id="how" aria-label="Bitcoin, proven on Ethereum"');
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);

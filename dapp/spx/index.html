@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=8c69a948">
+<link rel="modulepreload" href="/front/main.js?cb=28d04393">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -799,6 +799,88 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .wd-wire:hover span, .wd-lane:has(.wd-end:hover) .wd-wire span { color: var(--ink); }
 /* The picture of the two chains: what is passing between them now, and over the last day; the bridge card's last band. */
 .kept { padding: 16px 24px 12px; border-top: 1px solid var(--hair); }
+/* What is live and what is coming, told with the scroll: Starfish (the page's own story, drawn by /starfish/glyphs.js), the V2 bridge pool and Taxis (front/story.js).
+   Each is a tall box with a picture that stays put while its words pass. */
+#how { --fs-bg: #0c0d0f; --fs-fg: #eef1ed; --fs-dim: #a3aba6; --fs-or: #f7931a; --fs-blue: #7f8cf0; }
+.fsh { max-width: 64ch; padding: 6px 0 30px; }
+.fs-k { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.fs-dot { width: 8px; height: 8px; border-radius: 50%; background: #3aa66a; box-shadow: 0 0 0 0 rgba(58, 166, 106, .45); }
+.fs-tag { padding: 5px 10px; border: 1px solid var(--hair-2); border-radius: 999px; }
+.fsh h2, .sb h2 { margin: 0 0 12px; font: 400 clamp(32px, 4.6vw, 50px)/1.02 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+.fsh h2 em, .sb h2 em { font-style: italic; }
+.fs-sub { margin: 0 0 18px; max-width: 54ch; color: var(--mute); font-size: 14px; line-height: 1.65; }
+.fs-go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 4px; }
+.fs-go .btn { display: inline-flex; align-items: center; justify-content: center; width: auto; padding: 0 26px; }
+.fs-go .tl { color: var(--ink); }
+.txb .fs-go .btn { background: #eef1ed; color: #0c0d0f; border-color: #eef1ed; }
+@media (prefers-reduced-motion: no-preference) { .fs-dot { animation: fs-pulse 2.4s ease-out infinite; } }
+@keyframes fs-pulse { 70% { box-shadow: 0 0 0 9px rgba(58, 166, 106, 0); } 100% { box-shadow: 0 0 0 0 rgba(58, 166, 106, 0); } }
+/* Starfish: the page's own band, as a card in the column, the picture on the right and the parts passing up the left */
+#how .story { --fg: #eef1ed; --dim: #a3aba6; --ac: #9bd0b0; --line: rgba(238, 241, 237, .16); --line-2: rgba(238, 241, 237, .09); --pad: clamp(18px, 3vw, 34px);
+  position: relative; display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); column-gap: 24px; margin: 0; padding: 0 var(--pad); border-radius: 24px; background: var(--fs-bg); color: var(--fs-fg); color-scheme: dark; }
+#how .story-stage { grid-column: 2; grid-row: 1; position: sticky; top: 0; height: 100vh; height: 100svh; display: flex; align-items: center; margin-right: calc(-1 * var(--pad)); }
+#how .story-stage canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; -webkit-mask-image: linear-gradient(to right, transparent, #000 14%), linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 14%), linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); mask-composite: intersect; }
+#how .story-parts { grid-column: 1; grid-row: 1; padding: 12vh 0 36vh; }
+#how .story .built-label { margin: 0 0 10vh; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+.part { position: relative; box-sizing: border-box; min-height: 70vh; }
+.part-in { position: sticky; top: 24vh; padding: 0 0 6vh; opacity: var(--out, 1); }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.part .ch { opacity: clamp(0, calc((var(--r, 100000) - var(--i) - 8.5) / 5.5), 1); }
+.dust { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; pointer-events: none; }
+#how .story .part dl > div { border-top-color: rgb(238 241 237 / calc(.09 * clamp(0, calc((var(--r, 100000) - var(--i) - 8.5) / 5.5), 1))); }
+.part h2 { margin: 0; font: 400 clamp(26px, 2.5vw, 36px)/1.12 var(--serif); letter-spacing: -.005em; color: var(--fs-fg); }
+.part p { margin: 14px 0 0; color: var(--dim); font-size: 13.5px; line-height: 1.7; }
+.part dl { margin: 18px 0 0; }
+.part dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; padding: 8px 0; border-top: 1px solid var(--line-2); font-size: 12.5px; line-height: 1.5; }
+.part dt { flex: none; color: var(--dim); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+.part dd { margin: 0; text-align: right; text-wrap: balance; }
+/* the V2 bridge pool and Taxis: words on the left that light in turn, one picture held on the right */
+.sb { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 0 36px; margin: 64px 0 0; padding: 0 clamp(18px, 3vw, 34px); border-radius: 24px; min-height: 250vh; }
+.v2b { background: var(--card); border: 1px solid var(--hair); }
+.txb { background: var(--fs-bg); color: var(--fs-fg); color-scheme: dark; --mute: #a3aba6; --ink: #eef1ed; --hair: rgba(238, 241, 237, .16); --hair-2: rgba(238, 241, 237, .09); }
+.sb-parts { position: sticky; top: 14vh; align-self: start; padding: 8vh 0 0; }
+.sb-stage { position: sticky; top: 0; align-self: start; height: 100vh; height: 100svh; display: grid; place-items: center; }
+.sb-steps { list-style: none; margin: 8px 0 22px; padding: 0; counter-reset: st; }
+.sb-steps li { counter-increment: st; position: relative; padding: 14px 0 14px 40px; border-top: 1px solid var(--hair); opacity: .38; transition: opacity .35s; }
+.sb-steps li[data-on], [data-still] .sb-steps li { opacity: 1; }
+.sb-steps li::before { content: counter(st); position: absolute; left: 0; top: 14px; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--hair-2); border-radius: 50%; font: 500 11px/1 var(--mono); color: var(--mute); }
+.sb-steps li[data-on]::before { background: var(--ink); border-color: var(--ink); color: var(--card, #0c0d0f); }
+.txb .sb-steps li[data-on]::before { color: #0c0d0f; }
+.sb-steps b { display: block; font: 400 21px/1.2 var(--serif); letter-spacing: -.005em; }
+.sb-steps span { display: block; margin-top: 6px; color: var(--mute); font-size: 13px; line-height: 1.65; }
+.sb-foot { margin: 0; color: var(--mute); font-size: 12.5px; }
+.v2-svg, .tx-svg { width: 100%; max-width: 640px; height: auto; max-height: 86vh; overflow: visible; }
+.v2-rail path { stroke: var(--hair-2); stroke-width: 1.5; stroke-dasharray: 3 7; fill: none; }
+.v2-rail text, .v2-layer text { fill: var(--mute); font: 500 15px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.v2-layer { opacity: .35; }
+.v2-layer rect { fill: color-mix(in srgb, var(--ink) 4%, transparent); stroke: var(--ink); stroke-opacity: .35; stroke-width: 1.4; stroke-dasharray: 5 6; }
+.v2-both { fill: var(--ink); font: italic 400 30px var(--serif); opacity: 0; }
+.v2-coin circle { fill: var(--card); stroke: var(--hair-2); stroke-width: 1.5; }
+.v2-note rect { stroke-width: 2; fill: var(--card); }
+.v2-note path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.v2-note.eth rect, .v2-note.eth path { stroke: var(--fs-blue); }
+.v2-note.btc rect, .v2-note.btc path { stroke: var(--fs-or); }
+.v2-coin, .v2-note { opacity: 0; }
+#v2-ce, #v2-cb { opacity: 1; }
+.tx-svg { color: var(--fs-or); }
+.tx-end circle { fill: #15171a; stroke: rgba(238, 241, 237, .2); stroke-width: 1.5; }
+.tx-proof { fill: var(--mute); font: 500 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; opacity: 0; }
+#tx-open { opacity: 0; }
+@media (max-width: 899px) {
+  #how .story { grid-template-columns: minmax(0, 1fr); padding: 0 16px; --pad: 16px; }
+  #how .story-stage { grid-column: 1; grid-row: 1; height: auto; top: 0; z-index: 2; margin: 0 -16px; padding: 8px 0 18px; background: linear-gradient(var(--fs-bg) 85%, transparent); }
+  #how .story-stage canvas { -webkit-mask-image: none; mask-image: none; }
+  #how .story-parts { grid-row: 2; padding: 4vh 0 30vh; }
+  .part { min-height: 60vh; }
+  .part-in { top: calc(56.25vw + 34px); }
+  .sb { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 22px 18px 26px; margin-top: 40px; }
+  .sb-parts { position: static; padding: 0; order: 2; }
+  .sb-stage { position: sticky; top: 0; height: auto; z-index: 2; order: 1; padding: 6px 0 14px; background: linear-gradient(var(--card) 80%, transparent); }
+  .txb .sb-stage { background: linear-gradient(var(--fs-bg) 80%, transparent); }
+  .v2-svg, .tx-svg { max-height: 40vh; }
+  .sb-steps li { opacity: 1; }
+}
+
 .kept-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 6px; font: 400 17px/1.2 var(--serif); letter-spacing: -.01em; }
 .kept-h a { font: 500 12px var(--mono); letter-spacing: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
 #kept-v { min-height: 148px; }
@@ -868,6 +950,20 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .tc { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .tc .sx-h { margin-bottom: 26px; }
 /* the row is the stage's height: the coin's box is 200px whatever its scale, and a row of that size would hang it from the stage's top, over the line below */
+/* the TAC logo in characters, large and faint behind the coin: its ring in ink, its t in the logo's orange, drawn in from the top once and then breathing */
+.tc-ascii { position: absolute; inset: -50px 0 -34px; z-index: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity .45s; }
+.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-ascii { opacity: 1; }
+.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-shadow { opacity: 0; pointer-events: none; }
+.tc-hand, .tc-shadow { transition: opacity .35s; }
+.tc-ascii pre { grid-area: 1 / 1; margin: 0; font: 500 clamp(9px, 1vw, 12px)/1 var(--mono); letter-spacing: 0; white-space: pre; color: var(--ink); opacity: .42; user-select: none; }
+.tc-ascii .a-t { color: #f7931a; opacity: .95; font-weight: 700; }
+.tc-hand, .tc-shadow { z-index: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .tc-ascii pre { animation: tc-scan 2.2s cubic-bezier(.3, .7, .2, 1) both; }
+  .tc-ascii .a-t { animation: tc-scan 2.2s cubic-bezier(.3, .7, .2, 1) .25s both, tc-breathe 5s ease-in-out 2.6s infinite; }
+}
+@keyframes tc-scan { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes tc-breathe { 50% { opacity: .62; text-shadow: 0 0 14px rgba(247, 147, 26, .55); } }
 .tc-stage { position: relative; width: 100%; height: 168px; margin-bottom: 14px; display: grid; grid-template-rows: 100%; place-items: center; perspective: 900px; }
 .tc-tilt { scale: .62; transform-style: preserve-3d; animation: tc-bob 7s ease-in-out infinite; }
 @keyframes tc-bob { 0%, 100% { transform: rotateX(8deg) rotateZ(-4deg) translateY(-3px); } 50% { transform: rotateX(8deg) rotateZ(-4deg) translateY(3px); } }
@@ -3302,36 +3398,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <p class="spx-fine">$SPX has no intrinsic value or expectation of financial return. A community page on Tacit, not made or run by the SPX6900 team.</p>
   </section>
 
-  <section class="sx" id="how" aria-labelledby="wd-h">
-    <div class="sx-h"><h2 id="wd-h">One ID, <em>both chains</em>.</h2><a class="sec-a" href="/bridge/">Bridge <span aria-hidden="true">→</span></a><p><span>Sealed on Bitcoin.</span> <span>Proven across.</span> <span>Private on Ethereum.</span></p></div>
-    <div class="wd" role="group" aria-labelledby="wd-h">
-      <div class="wd-top">
-        <span class="wd-ch"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>Bitcoin</span>
-        <button class="wd-key" type="button" data-signin aria-label="Your tacit1 ID: sign in or make one"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><code id="wd-id">tacit1…</code><small>from your wallet or a passkey</small></button>
-        <span class="wd-ch r">Ethereum<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>
-      </div>
-      <ol class="wd-lanes">
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:btc:pool"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC</b><small>shielded, sells for sats</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:btc:eth" aria-label="Bridge TAC between Bitcoin and Ethereum, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="swap:eth:tac"><span><b>TAC</b><small>private, swaps and farms</small></span><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="borrow:cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><span><b>BTC</b><small>locked at your own address</small></span></button>
-          <button class="wd-wire one" type="button" data-hx="borrow:cbtc" aria-label="Lock BTC to mint cBTC on Ethereum"><i class="wd-wl"></i><span>mints</span></button>
-          <button class="wd-end r" type="button" data-hx="borrow:cusd"><span><b>cBTC, cUSD</b><small>private BTC, borrow dollars</small></span><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg></span></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:tb:back"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><span><b>tETH</b><small>your ETH, on Bitcoin</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:eth:btc" aria-label="Bridge tETH between Ethereum and Bitcoin, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="shield:ether:defi"><span><b>tETH</b><small>private ETH, one for one</small></span><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:ut:back"><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg><span><b>USDT</b><small>your dollars, on Bitcoin</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:cusdt:btc" aria-label="Bridge USDT between Ethereum and Bitcoin, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="shield:wusdt:pay"><span><b>USDT</b><small>private dollars, one for one</small></span><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg></button>
-        </li>
-      </ol>
+  <section class="sx" id="how" aria-label="Bitcoin, proven on Ethereum">
+    <div class="wd" role="group" aria-label="Bitcoin, proven on Ethereum">
+      <code id="wd-id" hidden>tacit1…</code>
       <div class="kept" id="kept"><h3 class="kept-h">Bitcoin, proven on Ethereum<a href="/weld/stats/">All stats <span aria-hidden="true">→</span></a></h3><div id="kept-v"></div></div>
     </div>
   </section>
@@ -3346,6 +3415,49 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <button type="button" role="tab" id="tc-t-cusd" aria-controls="tc-cusd" aria-selected="false" tabindex="-1" data-tc="cusd"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</button>
     </div>
     <div class="tc-stage" aria-hidden="true">
+      <div class="tc-ascii" aria-hidden="true"><pre class="a-r">                                              
+               .:oo00000000oo:.               
+            :0000oo:......:o00000:            
+         :000o:                :o000:         
+       .000:                      :000.       
+      o00o                          o00o      
+     000.                            .000     
+    000                                000    
+   :00:                                :00:   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   :00:                                :00:   
+    000                                000    
+     000.                            .000     
+      o00o                          o00o      
+       .000:                      :000.       
+         :0000:                :0000:         
+            :00000o::....::o00000:            
+               .:o0000000000o:.               
+                                              </pre><pre class="a-t">                                              
+                                              
+                                              
+                                              
+                       @@@@                   
+                      +@@@@                   
+              :::::::+@@@@#::::               
+             @@@@@@@@@@@@@@@@@@#              
+             :++++++#@@@@++++++               
+                    @@@@+                     
+                   +@@@@                      
+                   @@@@:                      
+                  #@@@@                       
+                  @@@@                        
+                 @@@@#                        
+                 @@@@+::+++                   
+                 #@@@@@@@@@@                  
+                   +#####++                   
+                                              
+                                              
+                                              
+                                              </pre></div>
       <div class="tc-hand"><div class="tc-tilt"><div class="tc-coin">
         <div class="tc-edge"><i style="transform:translateZ(-7.00px);background:hsl(38 8% 14%)"></i><i style="transform:translateZ(-6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(-5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(-5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(-4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(-3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(-3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(-2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(-1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(-1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(-0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(7.00px);background:hsl(38 8% 14%)"></i></div>
         <div class="tc-face tc-front"><svg><use id="tc-ic" href="#tk-tac"/></svg></div>
@@ -3623,6 +3735,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=8c69a948"></script>
+<script type="module" src="/front/main.js?cb=28d04393"></script>
 </body>
 </html>

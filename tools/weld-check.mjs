@@ -879,9 +879,10 @@ await step('hxbridge', async () => {
     ok(await p.$eval('#hx-brl a', (a) => a.getAttribute('href') === '/bridge/') && !(await p.$('#hx-brl a[href="/fast/"]')) && !(await p.$('#hx-brl a[href="/fast/#provide"]')), 'hxbridge: the line under it leads to the bridge page (the fast bridge is TAC from Bitcoin only)');
     await p.evaluate(() => { location.hash = ''; });
     await p.click('[data-hxm="swap"]');
-    await p.click('.wd-wire[data-hx="shield:btc:eth"]');
+    // the old "One ID, both chains" lanes are gone from the page; a `data-hx` link (any page may carry one) still opens the card on that route
+    await p.evaluate(() => { const b = document.createElement('button'); b.dataset.hx = 'shield:btc:eth'; document.body.append(b); b.click(); b.remove(); });
     await until(p, () => document.querySelector('[data-hxm="bridge"]')?.getAttribute('aria-selected') === 'true' && document.querySelector('#hx-go')?.textContent === 'Sign in to bridge' && /^Burned on Bitcoin/.test(document.querySelector('#hx-panel .hx-brs li')?.textContent.trim() || ''), null, 60000);
-    ok(true, "hxbridge: the page's bridge between TAC on Bitcoin and private TAC opens the Bridge tab");
+    ok(true, "hxbridge: a data-hx link between TAC on Bitcoin and private TAC opens the Bridge tab");
     await moveFrom(p, 'btc');
     await until(p, () => /Shield TAC on Bitcoin/.test(document.querySelector('#hx-swap #go')?.textContent || '') && !!document.querySelector('#hx-have [data-hxin="bridge:btc"]'), null, 60000);
     ok((await toPlaces(p)) === 'bitcoin', `hxbridge: on the Swap card TAC on Bitcoin goes only to Bitcoin (${await toPlaces(p)})`);
