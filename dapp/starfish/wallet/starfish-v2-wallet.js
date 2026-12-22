@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=2df368bd';
+} from '/starfish/wallet/starfish-v2.js?cb=28505497';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -814,14 +814,19 @@ async function exodusPayout(wallet, options = {}) {
     const order = [askers[at], ...askers.filter((_, k) => k !== at)];
     const nfs = wallet.exodusNullifiers(), parts = [];
     for (let i = 0; i < nfs.length; i += 32) {
-      let w = null, wrong = false;
+      let w = null, wrong = false, answered = false;
       for (const ask of order) {
         const got = await ask(`/exodus?nullifier=${hex(nfs.slice(i, i + 32))}`);
-        if (!got?.nullifier?.witness) continue;
+        // a leader that answered says "here is its witness" or "no witness: it is spent"; one that did not answer (down, an error) has said nothing
+        if (!(got && typeof got === 'object' && got.nullifier && typeof got.nullifier === 'object')) continue;
+        answered = true;
+        if (!got.nullifier.witness) continue;
         const c = bytes(got.nullifier.witness);
         if (await witnessHolds(c, nfs.slice(i, i + 32), { nfRoot, nfSize, hasher, chainId: st.chainId })) { w = c; break; }
         wrong = true;
       }
+      // no answer at all is not "spent": an exit built without this note would leave it unpaid, and the page would call it done
+      if (!w && !answered) throw new Error('No leader answered about one of your notes, so nothing was sent: an exit built without it would leave it unpaid. Turn a leader on in Settings, or try again when one is up.');
       if (!w && !wrong) continue;
       if (!w) throw new Error('A leader gave a nullifier witness that does not match the frozen chain. Nothing was sent. Try another leader.');
       parts.push(w);
@@ -2458,6 +2463,9 @@ function adapter(root) {
     exodusStatus: async (to = null) => exodusStatus(await use(), to),
     exodusPayout: async (options = {}) => exodusPayout(await use(), options),
     exodusCoverage: () => exodusCoverage(),
+    // for the consent: whether the exit asks every leader the page knows (switched off ones too), and the address the payout goes to when a wallet is connected
+    exodusAsksAllLeaders: () => typeof cfg.exodusSources === 'function',
+    exodusPayoutTo: () => { try { return owner(); } catch { return null; } },
     // a box by its index alone, with nothing kept: the Tacit V1 move finds its boxes this way (move.js)
     boxAt: async (index, asset) => hex((await use()).boxAt(boxIndexOf(index), Number(asset))),
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),

@@ -35,7 +35,7 @@ function pairingSheet(uri) {
   return d;
 }
 
-export function makeWcProvider({ read }) {
+export function makeWcProvider({ read, status = () => {} }) {
   let client = null, sess = null, pairing = null;
   const listeners = {};
   const emit = (ev, v) => { for (const f of listeners[ev] || []) try { f(v); } catch { /* a listener's own error */ } };
@@ -51,7 +51,11 @@ export function makeWcProvider({ read }) {
     if (k) { try { await fresh().resume(PROJECT, k); sess = k; return sess; } catch { keep(null); } }
     if (pairing) return pairing;
     pairing = (async () => {
-      const { uri, done } = await fresh().pair(PROJECT, { name: 'Tacit V2', description: 'Private money on Ethereum', url: location.origin === 'null' ? 'https://github.com/z0r0z/tacit' : location.origin, icons: [] });
+      status('Connecting to the WalletConnect relay…');   // the pairing sheet waits for the relay: until it answers, this is all there is to see
+      let paired;
+      try { paired = await fresh().pair(PROJECT, { name: 'Tacit V2', description: 'Private money on Ethereum', url: location.origin === 'null' ? 'https://github.com/z0r0z/tacit' : location.origin, icons: [] }); }
+      catch (e) { client?.close?.(); client = null; pairing = null; status('The WalletConnect relay could not be reached. Try again, or use a browser wallet.'); throw e; }
+      const { uri, done } = paired;
       const sheet = pairingSheet(uri);
       const shut = new Promise((_, no) => sheet.addEventListener('close', () => no(cancelled())));
       try { sess = await Promise.race([done, shut]); keep(sess); return sess; }

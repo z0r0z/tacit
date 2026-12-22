@@ -23,8 +23,10 @@ const STATE = new Uint8Array(2264).fill(0xcd); STATE.set(Buffer.from(NFROOT, 'he
 const witness = (nf, { low = '00'.repeat(32), next = '00'.repeat(32), index = 3 } = {}) => '0x' + nf + low + next + index.toString(16).padStart(16, '0') + '77'.repeat(32 * 32);
 let leaderWitness = (nf) => witness(nf);
 let leaderState = () => '0x' + Buffer.from(STATE).toString('hex');
+let nullifierDown = false;
 (globalThis.__tacitV2 ||= {}).routeFetch = async (url) => {
   const u = String(url); asked.push(u);
+  if (nullifierDown && /\/exodus\?nullifier=/.test(u)) return reply(503, {});   // a leader that gave the state and then stopped answering
   if (/\/exodus\?nullifier=0x(11|22)/.test(u)) return reply(200, { nullifier: { witness: leaderWitness(u.slice(-64)) } });
   if (/\/exodus\?nullifier=/.test(u)) return reply(200, { nullifier: { witness: null } });
   if (u.endsWith('/exodus')) return reply(200, { stateBytes: leaderState() });
@@ -101,6 +103,17 @@ test('with no payout known yet (a phrase account before a wallet is connected) t
     st = await T.exodusStatus(wallet);
     assert.equal(st.stage, 'committed'); assert.equal(st.payout, TO);
   } finally { T.configure({ owner: () => TO }); }
+});
+
+test('a leader that stops answering about a note is not taken for "spent": nothing is sent and the page says so', async () => {
+  reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n } });
+  nullifierDown = true;
+  try {
+    await assert.rejects(T.exodusPayout(wallet), /No leader answered about one of your notes, so nothing was sent/);
+    assert.equal(chain.sent.length, 0, 'an exit that leaves a note out is not sent');
+  } finally { nullifierDown = false; }
+  const r = await T.exodusPayout(wallet);   // answering again, the same call goes through
+  assert.equal(r.exits.length, 2);
 });
 
 test('bound less than a day ago: the payout is refused with its opening time, and nothing is sent', async () => {

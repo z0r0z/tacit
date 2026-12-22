@@ -12,6 +12,8 @@ const reply = (status, body) => ({ ok: status < 300, status, json: async () => b
 (globalThis.__tacitV2 ||= {}).routeFetch = async () => reply(404, {});
 const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// a page element keeps the listeners of the first UI that drew into it: each UI gets elements of its own
+const fresh = () => { const root = document.createElement('main'), accountRoot = document.createElement('section'); document.body.append(root, accountRoot); return { root, accountRoot }; };
 
 test('a failed exit-status read is read again, and Start shows once the chain reads as frozen', async () => {
   let reads = 0, answer = new Error('the node did not answer');
@@ -40,4 +42,38 @@ test('a healthy chain offers no Start, whether or not a payout is known', async 
   ui.render({ root, accountRoot }); ui.state.recoverOpen = true; ui.render({ root, accountRoot }); await tick(); await tick();
   assert.match(accountRoot.textContent, /nothing to start/);
   assert.ok(!accountRoot.querySelector('[data-v2-exodus]'));
+});
+
+test('the consent shows the payout address, says every leader is asked, and a refused wallet prompt is said by the panel', async () => {
+  const TO = '0x' + 'ab'.repeat(20);
+  let refuse = true;
+  const mk = (extra = {}) => ({ shortAddress: () => 'cafe', exodusStatus: async () => ({ stage: 'frozen', payout: null }), exodus: async () => { if (refuse) throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); return { payout: TO }; }, ...extra });
+  const open = async (wallet) => {
+    const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => wallet, getAddress: async () => TO });
+    const { root, accountRoot } = fresh();
+    ui.render({ root, accountRoot }); ui.state.recoverOpen = true; ui.render({ root, accountRoot }); await tick(); await tick();
+    accountRoot.querySelector('[data-v2-exodus]').click(); await tick();
+    return { ui, root, accountRoot };
+  };
+  let t = await open(mk({ exodusPayoutTo: () => TO, exodusAsksAllLeaders: () => true }));
+  let text = t.accountRoot.querySelector('.v2-exodus-consent').textContent;
+  assert.ok(text.includes(TO), 'the payout address is shown in full');
+  assert.match(text, /every leader this page knows.*including leaders switched off/);
+  t = await open(mk({ exodusPayoutTo: () => null, exodusAsksAllLeaders: () => false }));
+  text = t.accountRoot.querySelector('.v2-exodus-consent').textContent;
+  assert.match(text, /the Ethereum address you connect next/);
+  assert.doesNotMatch(text, /switched off/, 'a page that asks only its own leader does not say so');
+  // a refused wallet prompt at the commit step: said by the panel, not only in the card
+  t.accountRoot.querySelector('[data-v2-exodus-confirm]').click(); await tick(); await tick(); await tick();
+  assert.match(t.accountRoot.textContent, /Cancelled in your wallet\. Nothing was committed\./);
+  refuse = false;
+});
+
+test('Escape closes the fee details', async () => {
+  const ui = createV2Ui({ getWallet: () => null });
+  const { root, accountRoot } = fresh();
+  ui.render({ root, accountRoot });
+  ui.state.feeOpen = true;
+  root.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(ui.state.feeOpen, false);
 });

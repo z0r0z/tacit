@@ -105,5 +105,22 @@ test('the card: a refusal stays readable through the card\'s own refresh, and a 
   assert.match(root.textContent, /Taken back: 0\.0115 ETH/, 'and the result stays through the next refresh');
 });
 
+test('a spend forced onto Ethereum stays "Sent it yourself" through the card\'s refresh; a forced entry that reverted offers the button again', async () => {
+  const row = { ...depositRow('d3'), onChain: true, status: 'queued', estimateSeconds: 300, forced: true, forcedTx: '0x' + '7'.repeat(64), forcedOutcome: null };
+  let now = [row];
+  const binding = { shortAddress: () => 'beef', balances: async () => ({}), pendingIncoming: async () => [], pending: async () => now };
+  const u = createUi(binding);
+  const root = document.getElementById('card'), accountRoot = document.getElementById('acct');
+  u.render({ root, accountRoot }); await u.refresh(); await tick();
+  assert.match(root.textContent, /Sent it yourself/);
+  assert.match(root.textContent, /A block must now take it/);
+  assert.ok(!root.querySelector('[data-v2-force]'), 'no second force button while the first is out');
+  u.state.readAt = 0; await u.refresh(); await tick();
+  assert.match(root.textContent, /Sent it yourself/, 'and the next refresh does not take it back to "Accepted"');
+  now = [{ ...row, forcedOutcome: 'reverted' }];
+  u.state.progress = null; u.state.readAt = 0; await u.refresh(); await tick();
+  assert.ok(root.querySelector('[data-v2-force]'), 'a reverted forced entry can be tried again');
+});
+
 function createUi(binding) { return ui.createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding }); }
 function tick() { return new Promise((r) => setTimeout(r, 0)); }

@@ -5,7 +5,7 @@ import { SHARED_ORIGIN, openSealed, closeSealed, flushSealed, storageState, expo
 import { forget } from '/starfish/wallet/remember.js';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js';
-import { createV2Ui, V2_CONTRACTS, V2_NODE_URL } from '/starfish/wallet/starfish-v2.js';
+import { createV2Ui, formatValue, V2_CONTRACTS, V2_NODE_URL } from '/starfish/wallet/starfish-v2.js';
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js';
 import { askPhrase } from './phrase.js';
 import { makeLineage } from './lineage.js';
@@ -137,7 +137,9 @@ globalThis.__tacitV2.routeFetch = async (url, init) => {
 
 // ---- the wallet ---------------------------------------------------------------------------------------------------------------------------
 // WalletConnect sits in the wallet list next to the browser's own wallets; it reaches its relay only once picked
-const wc = makeWcProvider({ read: (m, p) => rpc(m, p) });
+const wc = makeWcProvider({ read: (m, p) => rpc(m, p), status: (t) => say(t) });
+// the relay's client rejects, with no one waiting, when its connection drops: the wallet row's own message says it, so the browser's console is not told it twice
+globalThis.addEventListener?.('unhandledrejection', (e) => { if (/relay connection dropped/i.test(String(e?.reason?.message || e?.reason || ''))) e.preventDefault(); });
 const announceWc = () => globalThis.dispatchEvent?.(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info: WC_INFO, provider: wc }) }));
 // a browser wallet that does not announce itself (EIP-6963) is listed by its window.ethereum, as "Browser wallet"
 let announced = 0;
@@ -303,7 +305,7 @@ async function connect() {
 }
 const ui = createV2Ui({
   confirmSpend: reviewSpend,
-  confirmPost: ({ fee, bytes }) => review({ title: 'Post your spend to Ethereum?', ok: 'Post to Ethereum', rows: [['What', `Your spend, ${Math.round(Number(bytes) / 1000)} KB of data, posted straight to the Starfish contract`], ['Escrow', fee ? `${(Number(fee) / 1e18).toFixed(6)} ETH, held for the leader that lands the block taking it` : 'None'], ['Also', 'Network gas, paid from your connected wallet']], note: 'A block must then take your spend, in order. This does not move your funds by itself.' }),
+  confirmPost: ({ fee, bytes }) => review({ title: 'Post your spend to Ethereum?', ok: 'Post to Ethereum', rows: [['What', `Your spend, ${Math.round(Number(bytes) / 1000)} KB of data, posted straight to the Starfish contract`], ['Escrow', fee ? `${formatValue(BigInt(fee) / 10n ** 10n, 8)} ETH, held for the leader that lands the block taking it` : 'None'], ['Also', 'Network gas, paid from your connected wallet']], note: 'A block must then take your spend, in order. This does not move your funds by itself.' }),
   confirmAnyway: (reason) => review({ title: 'Post it to Ethereum anyway?', ok: 'Post anyway', danger: true, rows: [['The node said', String(reason || '')]], note: 'This page could not check that the spend\'s notes are unspent. Posting costs Ethereum gas even if the spend cannot land.' }),
   getWallet: () => S.key,
   getAddress: async () => { await fundingWallet().catch(() => {}); return S.address; },
