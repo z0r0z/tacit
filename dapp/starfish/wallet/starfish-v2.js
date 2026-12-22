@@ -495,7 +495,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     return `${base} Each deployment has its own keys, so it does not reveal the history of notes made with another deployment's keys.`;
   };
   const shortAddr = (x) => { const t = String(x || ''); return t.length > 14 ? `${t.slice(0, 6)}…${t.slice(-4)}` : t; };
-  const utcAt = (t) => `${new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  const utcAt = (t) => { const d = new Date(Number(t) * 1000); return Number.isFinite(d.getTime()) && Number(t) > 0 ? `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC` : ''; };
   // Where this account's emergency exit stands on Ethereum, read only while its section is open (it is several reads).
   const loadExodus = () => {
     const w = binding();
