@@ -69,14 +69,32 @@ test('Max uses two notes after fees while the private balance shows all three', 
   assert.match(root.innerHTML, /data-v2-max/);
   ui.state.amount = '12';
   ui.render();
-  assert.match(root.innerHTML, /One payment can use at most two notes.*10\.98 DAI/);
+  assert.match(root.innerHTML, /After the fee, you can send up to 10\.98 DAI in one payment\. If you have more than two notes, only the two largest count/);
   assert.match(root.innerHTML, /disabled[^>]*>Above payment limit/);
   click({ target: { closest: s => s === '[data-v2-max]' ? {} : null } });
-  assert.doesNotMatch(root.innerHTML, /One payment can use at most two notes/);
+  assert.doesNotMatch(root.innerHTML, /After the fee, you can send up to/);
   assert.equal(ui.state.amount, '10.98');
   assert.equal(calls.filter(x => x === 'notes').length, 1);
   assert.equal(calls.filter(x => x === 'fee').length, 1);
   assert.equal((await W.balances(wallet))[3], '1498500000');
+});
+
+test('a single note can fall short on fees without hitting the two-note limit', async () => {
+  const { createV2Ui, assetOf } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  const { wallet, notes } = fixture();
+  notes.splice(0, notes.length, { asset: 3, value: 100000000 });
+  globalThis.__tacitV2.enabled = true;
+  const binding = { spendBalances: quote => W.balances(wallet, quote) };
+  const root = { innerHTML: '', querySelector: () => null, addEventListener() {} };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  Object.assign(ui.state, { mode: 'send', asset: assetOf(3), recipient: eth, amount: '0.9985' });
+  ui.render({ root });
+  await ui.refresh();
+  assert.match(root.innerHTML, /After the fee, you can send up to 0\.98 DAI in one payment\. If you have more than two notes/);
+  assert.match(root.innerHTML, /disabled[^>]*>Above payment limit/);
+  ui.state.amount = '0.98';
+  ui.render();
+  assert.doesNotMatch(root.innerHTML, /Above payment limit|After the fee, you can send up to/);
 });
 
 test('a malformed fee hides only its own Max and preserves every scanned balance', async () => {

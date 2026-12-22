@@ -736,7 +736,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const short = avail && typed && avail.plain && avail.max != null ? (ui.mode === 'deposit' ? typed + (fv || 0n) > avail.have : typed > avail.max) : false;
     const zeroHeld = avail && avail.plain && avail.have === 0n;
     const noteLimit = short && avail.private && typed <= avail.have && ui.limits
-      ? `<small class="v2-note">One payment can use at most two notes. After the fee you can send up to ${esc(formatValue(avail.max))} ${esc(avail.symbol)}.</small>` : '';
+      ? `<small class="v2-note">After the fee, you can send up to ${esc(formatValue(avail.max))} ${esc(avail.symbol)} in one payment. If you have more than two notes, only the two largest count toward this limit.</small>` : '';
     const availLine = !avail ? '' : `<small class="v2-avail"><span>${avail.private ? 'Private' : 'In your wallet'}: ${esc(formatValue(avail.have, 6))} ${esc(avail.symbol)}</span>${avail.max && avail.max > 0n ? `<button type="button" class="v2-link" data-v2-max>Max</button>` : ''}</small>`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
