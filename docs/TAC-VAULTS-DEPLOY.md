@@ -1,5 +1,7 @@
 # TAC vaults: public deployment
 
+> **The TAC vaults are paused in the app.** V2 is coming. You can still repay and withdraw. The contracts are unchanged.
+
 The TAC vaults are deployed by anyone, in a handful of transactions, to addresses fixed in advance. Nothing about the
 sender matters: the addresses commit to the exact code, constructor arguments and owner, so the only thing a deployer
 chooses is whether to pay the gas.

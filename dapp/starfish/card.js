@@ -37,7 +37,7 @@ function load() {
     const each = URLS.map((u) => jr.jsonRpc([u], routed));
     const callData = (to, data) => [{ to, data }, 'latest'];
     const read = (to, data) => rpc('eth_call', callData(to, data));
-    wc.startWalletConnect(URLS[1]);   // a wallet app paired through WalletConnect, for a phone with no wallet extension
+    try { wc.startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
     const evm = ew.makeEvmWallet({ secp: d.secp, sha256: d.sha256, hmac: d.hmac, keccak256: d.keccak_256, bytesToHex: d.bytesToHex, hexToBytes: d.hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
     const provider = () => S.provider || evm.provider();
     wm.configureV2Wallet({
@@ -1238,6 +1238,9 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
   }
   if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); }
+  // a link that is about one asset (TAC's Shield) opens the card on it; a name that is none of the four leaves the first
+  const want = V2_ASSETS.find((a) => a.key === String(asked.get('asset') || '').toLowerCase());
+  if (want && !S.move) S.asset = want;
   // a gift link: its secret is in the fragment, which a browser keeps to itself
   const opened = () => /^#gift=/.test(location.hash);
   if (opened()) S.gift = 'claim';
