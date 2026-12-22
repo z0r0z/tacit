@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=14bf29f2';
+} from '/starfish/wallet/starfish-v2.js?cb=cc4af1ef';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -2085,10 +2085,12 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   if (rows.some(r => String(r.escrow).toLowerCase() === escrow)) throw new Error('This swap is already saved. Check its status before trying again.');
   // A fresh nonce gives a retry a different escrow and another publication fee.
   // Compare the original withdrawal amount, not a quote that may have moved.
-  const previous = pendingRead(short).find(p => p.kind === 'send' && p.status === 'unsent' &&
+  const previous = pendingRead(short).filter(p => p.kind === 'send' && p.status === 'unsent' &&
     p.asset === Number(asset) && p.amount === String(value) && p.payload &&
     rows.some(r => r.escrow.toLowerCase() === String(p.recipient).toLowerCase() &&
       r.intent.to.toLowerCase() === intent.to.toLowerCase()));
+  // Consent refers to these unsent withdrawals. If one finishes, the prompt is stale.
+  const originals = new Set(previous.map(p => String(p.recipient).toLowerCase()));
   let snapshot = storageGet(intentKey(short));
   const checkHistory = () => {
     // A background receipt check can finish older swaps during the repeat prompt or proving.
@@ -2100,7 +2102,8 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
       let completed = false;
       if (Array.isArray(updated)) {
         for (const [i, row] of rows.entries()) {
-          if (row.status === 'pending' && row.txHash && updated[i]?.status === 'done') {
+          if (row.status === 'pending' && row.txHash && updated[i]?.status === 'done' &&
+              !originals.has(row.escrow.toLowerCase())) {
             row.status = 'done';
             completed = true;
           }
@@ -2110,7 +2113,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
       snapshot = latest;
     }
   };
-  if (previous) {
+  if (originals.size) {
     if (await options.confirmNewSwap?.() !== true) throw said('Check the unsent withdrawal in the Starfish wallet first. No new withdrawal was sent.');
     if (!current()) throw new Error('Wallet changed before the withdrawal.');
     checkHistory();

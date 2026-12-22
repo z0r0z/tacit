@@ -84,3 +84,34 @@ try {
     assert.doesNotMatch(page.html(), /Input already spent/);
   } finally { page.end(); }
 }
+
+// The same scan can confirm the active send and supersede another one in either order.
+for (const reverse of [false, true]) {
+  const old = { id: 'old', kind: 'send', status: 'queued', acceptedAt: 1 };
+  const current = { ...old, id: 'current', acceptedAt: 2 };
+  let pass = 0;
+  const source = { pending: async ({ onStage }) => {
+    if (++pass === 1) return [old, current];
+    if (pass === 2) {
+      const events = [['superseded', old], ['landed', { ...current, seen: true, scannedSend: true }]];
+      for (const [stage, row] of reverse ? events.reverse() : events) onStage(stage, row);
+    }
+    return [];
+  } };
+  let active = source;
+  const page = mount({ getWallet: () => wallet, getBinding: () => active });
+  try {
+    await page.ui.refresh();
+    assert.equal(page.ui.state.progress.id, current.id);
+    for (let i = 0; i < 3; i++) {
+      page.ui.state.readAt = 0;
+      await page.ui.refresh();
+      assert.match(page.html(), /Final on Ethereum/);
+      assert.equal(page.html().match(/Input already spent/g)?.length, 1);
+      assert.doesNotMatch(page.html(), /Send it yourself/);
+    }
+    active = {};
+    page.ui.render();
+    assert.doesNotMatch(page.html(), /Input already spent/);
+  } finally { page.end(); }
+}

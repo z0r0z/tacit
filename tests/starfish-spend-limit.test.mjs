@@ -361,3 +361,45 @@ test('repeat withdrawal accepts only background completions during consent and p
     } else assert.equal(localStorage.getItem(key), expected);
   }
 });
+
+for (const when of ['unrelated in prompt', 'original in prompt', 'original in proof']) {
+  test('repeat withdrawal completion guard: ' + when, async () => {
+    const { calls, rows, swap, receipt } = swapFixture();
+    const short = 'tacit2:test', key = 'tacit-v2-intents:' + short;
+    await assert.rejects(swap(), /stop before posting/);
+    const [original] = JSON.parse(localStorage.getItem(key));
+    Object.assign(original, { status: 'pending', txHash: receipt.transactionHash });
+    const other = { ...original, escrow: '0x' + '77'.repeat(20) };
+    localStorage.setItem(key, JSON.stringify([original, other]));
+    W.pendingPut(short, { id: 'local:original', status: 'unsent', kind: 'send', asset: 3,
+      amount: '1000000000', recipient: original.escrow.toUpperCase(), payload: '0x01' });
+    W.configure({ intentReads: async () => Array(3).fill('0x' + word(0)) });
+    calls.length = 0;
+    let prompts = 0;
+    const allowed = when === 'unrelated in prompt';
+    const attempt = swap({
+      async confirmNewSwap() {
+        prompts++;
+        for (const i of when === 'original in prompt' ? [1, 0] : [1]) {
+          assert.equal((await W.refreshIntent(short, rows()[i], () => true)).state, 'done');
+        }
+        return true;
+      },
+      onStage(stage) {
+        if (stage === 'proof' && when === 'original in proof') {
+          const history = JSON.parse(localStorage.getItem(key));
+          history[0].status = 'done';
+          localStorage.setItem(key, JSON.stringify(history));
+        }
+      },
+    }, undefined, eth, 2n);
+    await assert.rejects(attempt, allowed ? /stop before posting/ : /Saved swaps changed/);
+    assert.equal(prompts, 1);
+    assert.equal(calls.filter(x => x === 'prove').length, when === 'original in prompt' ? 0 : 1);
+    assert.equal(calls.filter(x => x === 'publish').length, allowed ? 1 : 0);
+    const kept = JSON.parse(localStorage.getItem(key));
+    assert.deepEqual(kept.slice(0, 2), [allowed ? original : { ...original, status: 'done' }, { ...other, status: 'done' }]);
+    assert.equal(kept.length, allowed ? 3 : 2);
+    assert.equal(W.pendingRead(short)[0].id, 'local:original');
+  });
+}

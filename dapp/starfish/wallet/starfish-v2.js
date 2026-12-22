@@ -487,18 +487,19 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
     const priorLandings = new Map(ui.landed);
+    const scanBatch = {};
     let landed, dropped, stale = false;
     const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit, scannedSend }) => {
       // A spent input alone cannot identify a deposit. Require its scanned body.
       const verified = seen === true && (kind === 'send' ? scannedSend === true : scannedDeposit === true);
       if (stage === 'superseded' && wallet === binding()) {
-        rememberScan(wallet, id, { stage });
+        rememberScan(wallet, id, { stage, scanBatch });
         ui.landed.delete(String(id));
         return;
       }
       if (verified && (receipt?.status !== 'landed' || receipt.id !== id || (scannedDeposit && receipt.matched === 'effects'))) receipt = { id, status: 'landed' };
       if (receipt) receipt = { ...receipt, seen: verified };
-      if (stage === 'landed' && verified && wallet === binding()) rememberScan(wallet, id, { stage, receipt });
+      if (stage === 'landed' && verified && wallet === binding()) rememberScan(wallet, id, { stage, receipt, scanBatch });
       if (stage === 'held') ui.landed.delete(String(id));
       if (stage === 'dropped') dropped = { id: String(id), message };
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
@@ -651,8 +652,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const recoveries = ui.pending.filter(row => row.revertedTx || unsure(row));
     if (ui.progress?.stage === 'uncertain' && !recoveries.some(row => row.id === ui.progress.id)) recoveries.push(ui.progress);
     // Keep the active card and its recovery controls. A different send may have been superseded.
-    const otherSpent = ui.progress && ui.progress.stage !== 'superseded' && ui.pending.some(row => row.id === ui.progress.id) &&
-      [...(scanResults.get(binding())?.values() ?? [])].some(result => result.stage === 'superseded');
+    const results = scanResults.get(binding());
+    const activeScan = results?.get(String(ui.progress?.id));
+    const pendingCard = ui.progress && ui.pending.some(row => row.id === ui.progress.id);
+    const otherSpent = ui.progress && ui.progress.stage !== 'superseded' && results &&
+      [...results.values()].some(result => result.stage === 'superseded' &&
+        (pendingCard || result.scanBatch === activeScan?.scanBatch));
     const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '')
       + (otherSpent ? '<p class="v2-note" role="status"><strong>Input already spent.</strong> The wallet could not verify an earlier payment. Check activity before trying it again.</p>' : '')
       + (ui.mode === 'deposit' && signed && hasRoot() && coverage() ? `<p class="v2-note" data-coverage>${esc(coverage())}</p>` : '')
