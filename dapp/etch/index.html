@@ -25,7 +25,7 @@
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <!-- preload-roots: /etch/app.js | | /trade/btc.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/etch/app.js?cb=63f4dfc9">
+<link rel="modulepreload" href="/etch/app.js?cb=69154c2b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -147,6 +147,8 @@ img.tk { object-fit: cover; background: var(--field); }
 .mode { display: inline-flex; gap: 2px; margin: 0 0 12px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 12.5px; }
 .mode button { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 2px 14px 2px 10px; border: 0; border-radius: 999px; background: none; color: var(--mute); cursor: pointer; transition: background .15s, color .15s; }
 .mode .tk { width: 16px; height: 16px; }
+.mode button:disabled { opacity: .5; cursor: not-allowed; }
+.mode .soon { font-size: 9px; font-weight: 700; letter-spacing: .08em; padding: 0 5px; line-height: 14px; border: 1px solid currentColor; border-radius: 7px; }
 .mode button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 @media (pointer: coarse) { .mode button { min-height: 38px; } }
 .more { margin: 12px 2px 0; }
@@ -622,7 +624,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
               <div id="edit">
                 <div class="mode" id="chain" role="radiogroup" aria-label="Chain">
                   <button type="button" role="radio" aria-checked="true" data-chain="btc"><svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</button>
-                  <button type="button" role="radio" aria-checked="false" data-chain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum</button>
+                  <button type="button" role="radio" aria-checked="false" aria-disabled="true" disabled title="Ethereum returns with V2" data-chain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum<small class="soon">V2</small></button>
                 </div>
                 <div class="f">
                   <div class="fh"><label for="tk">Ticker</label><span class="where" id="tk-note"></span></div>
@@ -665,7 +667,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div id="p-find" role="tabpanel" aria-labelledby="t-find" hidden>
             <div class="mode" id="fchain" role="radiogroup" aria-label="Chain">
               <button type="button" role="radio" aria-checked="true" data-fchain="btc"><svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</button>
-              <button type="button" role="radio" aria-checked="false" data-fchain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum</button>
+              <button type="button" role="radio" aria-checked="false" aria-disabled="true" disabled title="Ethereum returns with V2" data-fchain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum<small class="soon">V2</small></button>
             </div>
             <div class="srch"><input id="find" type="search" placeholder="Ticker, name or asset ID" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Search assets"></div>
             <div class="cnt num" id="cnt" role="status"></div>
@@ -719,6 +721,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </template>
 <!-- warm:end -->
 <div class="sr" id="live" role="status" aria-live="polite"></div>
-<script type="module" src="/etch/app.js?cb=63f4dfc9"></script>
+<script type="module" src="/etch/app.js?cb=69154c2b"></script>
 </body>
 </html>
