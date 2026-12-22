@@ -42,6 +42,7 @@ program and check the deployed contracts against those pins, follow [`REPRODUCE-
 | [`QUANTUM-STATUS.md`](QUANTUM-STATUS.md) | which parts are post-quantum, and which are not yet |
 | [`REPRODUCE-BETA.md`](REPRODUCE-BETA.md) | rebuild the proof program and the Ziren verifier entry, and check the deployed contracts against `pins.json` |
 | [`contracts/starfish/e2e/README.md`](../contracts/starfish/e2e/README.md) | how real proofs of both legs are produced, and what a block cost on mainnet |
+| [`STARFISH-SELF-HOST.md`](STARFISH-SELF-HOST.md) | run the one-file Starfish beta app yourself: check it, open it from disk, localhost or IPFS, your own node and leader |
 
 ## Run or operate it
 

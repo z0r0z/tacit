@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=2df368bd';
+} from '/starfish/wallet/starfish-v2.js?cb=28505497';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -685,11 +685,12 @@ async function exodus(wallet, payout, options = {}) {
   const calls = rawCalls.map((call, i) => ({ ...call, chainId: deployments[i]?.chainId }));
   if (!calls.length || calls.length !== deployments.length) throw new Error('The Starfish wallet could not build its exodus commit calls.');
   options.onStage?.('committing', { calls });
-  storageSet(payoutKey, hex(to));
   const sent = [], minimumByChain = new Map();
   for (const call of calls) {
     const tx = await sendExodusTx(call, { label: `Commit Starfish recovery on chain ${call.chainId}` });
     sent.push(tx);
+    // the address is held only once a commit is out: a wallet prompt that was refused commits nothing, and must not lock the address
+    if (sent.length === 1) storageSet(payoutKey, hex(to));
     const n = blockNumber(tx.receipt);
     if (n) minimumByChain.set(Number(call.chainId), n > (minimumByChain.get(Number(call.chainId)) || 0n) ? n : minimumByChain.get(Number(call.chainId)));
   }
@@ -716,7 +717,17 @@ const EXODUS_SEL = Object.freeze({ bindings: '2680c7d8', hasher: '568781a1', own
 const ALREADY_EXITED = /AlreadyExited|f6596278/i;
 async function exodusStatus(wallet, payout = null) {
   const stored = storageGet(exodusPayoutKey(wallet.shortAddress()));
-  const to = bytes(stored || payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentAddresses(deployments.slice(1));
+  let who = stored || payout;
+  if (!who) { try { who = owner(); } catch { who = null; } }
+  const deployments = exodusDeployments();
+  if (!who) {
+    // No payout is known yet: a recovery-phrase account that has not connected a wallet. What an exit has committed depends on the payout, but whether
+    // the chain is frozen does not, so that much is read; the exit asks for the payout wallet when it starts, and the status is read again with it.
+    const d = deployments[0], settled = await settledBlock(d, 0n, Number(cfg.exodusConfirmations ?? 2));
+    const core = hex(d.lander), frozen = readWord(await readAt(core, `0x${SEL.frozen}`, settled.tag, d.chainId)) !== 0n;
+    return { payout: null, core, chainId: Number(d.chainId), frozen, committed: 0n, now: blockTime(settled.block), owed: {}, stage: frozen ? 'frozen' : 'open' };
+  }
+  const to = bytes(who, 20), elsewhere = deploymentAddresses(deployments.slice(1));
   const calls = json(wallet.exodusCommitCalls(to, elsewhere)).map((call, i) => ({ ...call, chainId: deployments[i]?.chainId }));
   if (!calls.length || calls.length !== deployments.length) throw new Error('The Starfish wallet could not build its exodus commit calls.');
   const core = calls[0].to, chainId = Number(calls[0].chainId), confirmations = Number(cfg.exodusConfirmations ?? 2);
@@ -803,14 +814,19 @@ async function exodusPayout(wallet, options = {}) {
     const order = [askers[at], ...askers.filter((_, k) => k !== at)];
     const nfs = wallet.exodusNullifiers(), parts = [];
     for (let i = 0; i < nfs.length; i += 32) {
-      let w = null, wrong = false;
+      let w = null, wrong = false, answered = false;
       for (const ask of order) {
         const got = await ask(`/exodus?nullifier=${hex(nfs.slice(i, i + 32))}`);
-        if (!got?.nullifier?.witness) continue;
+        // a leader that answered says "here is its witness" or "no witness: it is spent"; one that did not answer (down, an error) has said nothing
+        if (!(got && typeof got === 'object' && got.nullifier && typeof got.nullifier === 'object')) continue;
+        answered = true;
+        if (!got.nullifier.witness) continue;
         const c = bytes(got.nullifier.witness);
         if (await witnessHolds(c, nfs.slice(i, i + 32), { nfRoot, nfSize, hasher, chainId: st.chainId })) { w = c; break; }
         wrong = true;
       }
+      // no answer at all is not "spent": an exit built without this note would leave it unpaid, and the page would call it done
+      if (!w && !answered) throw new Error('No leader answered about one of your notes, so nothing was sent: an exit built without it would leave it unpaid. Turn a leader on in Settings, or try again when one is up.');
       if (!w && !wrong) continue;
       if (!w) throw new Error('A leader gave a nullifier witness that does not match the frozen chain. Nothing was sent. Try another leader.');
       parts.push(w);
@@ -937,9 +953,17 @@ async function depositOnChain(r) {
   depositReads.set(id, { at: Date.now(), value });
   return value;
 }
+// Whether the chain is frozen now: `frozen()`, read by quorum. A frozen chain takes no more blocks and no forced entries (a forced entry reverts), and gives every
+// pending deposit back at once. A read that fails leaves the last answer standing (false before there is one), and is made again at the next pass.
+let lastFrozen = false;
+async function chainFrozen() {
+  try { lastFrozen = readWord(await readWordQuorum(configuredContracts().chain, SEL.frozen)) !== 0n; } catch { /* the last answer stands */ }
+  return lastFrozen;
+}
 const DEPOSIT_NOT_MADE = /not made on Ethereum in time|may be reclaimed now/i;
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
+  const frozen = rows.length ? await chainFrozen() : false;
   const seen = (record) => { try { return !!record.payload && scannedSpend(wallet, bytes(record.payload)); } catch { return false; } };
   for (const row of rows) {
     const record = { ...row, short };
@@ -989,7 +1013,8 @@ async function reconcilePending(wallet, options = {}) {
     const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
     if (current) out.push(pendingInfo(current));
   }
-  return out;
+  // (not kept with the row: whether the chain is frozen is the chain's, read again each pass)
+  return out.map((x) => ({ ...x, frozen }));
 }
 /// "Resend now": the row's wait is cleared and it is sent at once.
 async function resendNow(wallet, id) {
@@ -1304,7 +1329,7 @@ const said = (message, extra = {}) => Object.assign(new Error(message), { said: 
 // `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
 function sendFailureText(e, asset) {
   const m = String(e?.shortMessage || e?.message || e || '');
-  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. Nothing was sent.';
+  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. No funds moved.';
   if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
   let known = ''; try { known = typeof cfg.revertText === 'function' ? cfg.revertText(e) || '' : ''; } catch {}
   if (known) return `${String(known).replace(/\s+$/, '')} Nothing was sent.`;
@@ -1609,7 +1634,22 @@ async function reclaim(wallet, id) {
   if (!row?.reclaim) throw new Error('No deposit record to reclaim.');
   const r = row.reclaim, c = configuredContracts();
   const data = `0x${SEL.reclaim}${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`;
-  return { txHash: await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a Starfish deposit' }) };
+  // asked of Ethereum first: a reclaim the contract would refuse (a forced entry for this deposit is queued: DepositQueued) is not sent
+  try { await read(c.chain, data); }
+  catch (e) {
+    if (e?.revert || /revert|3c8046cf/i.test(String(e?.data || e?.message || ''))) {
+      throw said(/3c8046cf/i.test(String(e?.data || e?.message || '')) ? 'A forced entry for this deposit is queued, so it cannot be taken back now. It comes back if a block does not take it. Nothing was sent.' : 'Ethereum would refuse the reclaim right now, so nothing was sent. Try again later.');
+    }
+  }
+  const txHash = sentHash(await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a Starfish deposit' }));
+  // the result is Ethereum's, not the wallet's: the transaction is waited for, and only a mined reclaim takes the deposit's rows away
+  const outcome = await txOutcome(txHash);
+  if (outcome === 'reverted') throw said('Ethereum refused the reclaim, so your deposit is still held. Only the gas was spent. Try again later.', { txHash });
+  if (outcome === 'mined') {
+    pendingDrop(wallet.shortAddress(), row.id);
+    try { dropRow(activityStore(), wallet.shortAddress(), row.id); } catch { /* the row stays, the scan shows no deposit */ }
+  }
+  return { txHash, outcome, asset: Number(BigInt(`0x${strip(r.asset)}`)), amount: String(r.amount), refund: String(r.refund) };
 }
 // The beta chain's `force` is payable: it needs msg.value >= the chain's least forced-entry escrow, a whole number of 1e10-wei units, held for the leader that lands the block
 // taking the entry. The chain says what that is now: `forceFeeNow()` (a view that follows the base fee, at least `FORCE_FEE()`, at most 0.01 ETH) or, on a build without it,
@@ -1642,7 +1682,7 @@ async function forceFee(chain) {
   }
   return (await readFee(chain, SEL.forceFee)) ?? 0n;
 }
-async function force(wallet, payload, { confirmAnyway, refusal } = {}) {
+async function force(wallet, payload, { confirmAnyway, confirmPost, refusal } = {}) {
   const p = bytes(payload);
   checkForcedFits(p);
   const checkInputs = () => {
@@ -1673,6 +1713,8 @@ async function force(wallet, payload, { confirmAnyway, refusal } = {}) {
   if (before?.forcedTx && before.forcedOutcome !== 'reverted') throw said(`This spend was already forced on Ethereum (transaction ${String(before.forcedTx).slice(0, 12)}…). It is waiting for a block to take it. No transaction was sent.`);
   const c = configuredContracts();
   const fee = await forceFee(c.chain);
+  // a page that can show a sheet is asked before the wallet: what is posted, and the escrow that goes with it
+  if (typeof confirmPost === 'function' && (await confirmPost({ fee, bytes: p.length })) !== true) throw said('Cancelled. Nothing was posted.');
   const txHash = sentHash(await sendTx({ to: c.chain, data: forcedData(p), value: fee, label: fee ? `Post forced Starfish spend (fee ${formatUnits(fee, 18, 6)} ETH)` : 'Post forced Starfish spend' }));
   if (before) pendingPut(short, { id: before.id, forced: true, forcedTx: txHash, forcedAt: Date.now(), forcedOutcome: null });
   const outcome = await txOutcome(txHash);
@@ -2421,6 +2463,9 @@ function adapter(root) {
     exodusStatus: async (to = null) => exodusStatus(await use(), to),
     exodusPayout: async (options = {}) => exodusPayout(await use(), options),
     exodusCoverage: () => exodusCoverage(),
+    // for the consent: whether the exit asks every leader the page knows (switched off ones too), and the address the payout goes to when a wallet is connected
+    exodusAsksAllLeaders: () => typeof cfg.exodusSources === 'function',
+    exodusPayoutTo: () => { try { return owner(); } catch { return null; } },
     // a box by its index alone, with nothing kept: the Tacit V1 move finds its boxes this way (move.js)
     boxAt: async (index, asset) => hex((await use()).boxAt(boxIndexOf(index), Number(asset))),
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),
@@ -2437,7 +2482,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { exodus, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

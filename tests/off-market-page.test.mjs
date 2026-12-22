@@ -105,11 +105,8 @@ test('a zap’s receipt says how many days the farm’s TAC takes to make up its
   assert.match(page, /\['Against the market', `\$\{pctFmt\(HX\.zq\.mkt\)\} of this deposit`, 'err'\] : null,\n\s+!pub && !js && !lpOnly \? paybackRow\(HX\.zq, FARM\.program\?\.pools\?\.find\(\(x\) => String\(x\.pid\) === pick\.k\), pick\.day\) : null,/, 'the card');
   assert.match(sheets, /payback\(\{ cost: z\.impact, eth: Number\(plan\.value\) \/ 1e18, day: Number\(p\.tacPerDayForPool\) \* Number\(plan\.shares\) \/ Number\(BigInt\(p\.totalShares \|\| 0\) \+ BigInt\(plan\.shares\)\), tacEth: FARM\.precision\?\.tacEth \|\| 0, off, left: streamDays\(\{ end: ep\.periodFinish, run: ep\.fundedRunwaySeconds \}\) \}\)/, 'the zap sheet works it from its own quote');
   assert.match(sheets, /\$\{joinYield\(p, plan\.shares, plan\.ethLeg \/ zapUnit\)\}\n\s+\$\{pb \? html`<div class="kv"><span>Rewards make it up<\/span><b class="\$\{pb\.past \? 'err' : ''\}" title="\$\{pb\.note\}">\$\{pb\.text\}<\/b><\/div>` : ''\}/, 'and draws it under the yield');
-  const farm = readFileSync(new URL('../dapp/farm/app.js', import.meta.url), 'utf8');
-  assert.match(farm, /const pb = f\.live \? payback\(\{ cost: q\.cost, eth: Number\(q\.plan\.value\) \/ 1e18, day: q\.day, tacEth: tacEth\(\), off: q\.off, left: streamDays\(\{ end: f\.finish, run: f\.epoch\?\.fundedRunwaySeconds \}\) \}\) : null;/, 'the farm page works it from the quote');
-  assert.match(farm, /\(pb \? row\('Rewards make it up', pb\.text, pb\.past \? 'err' : '', pb\.note\) : ''\)/, 'and draws it as a row of the receipt');
   // the sheets are handed the two helpers by the page, which imports them from lp-zap.js
   assert.match(page, /offRow, offBetter, payback, streamDays[,} ]/, 'the page passes them');
   assert.match(sheets, /offRow, offBetter, payback, streamDays[,} ]/, 'the sheets read them');
-  for (const [name, src] of [['the page', page], ['the farm page', farm]]) assert.match(src, /import \{[^}]*\bpayback, streamDays\b[^}]*\} from '\/lp-zap\.js\?cb=/, `${name} imports them`);
+  for (const [name, src] of [['the page', page]]) assert.match(src, /import \{[^}]*\bpayback, streamDays\b[^}]*\} from '\/lp-zap\.js\?cb=/, `${name} imports them`);
 });

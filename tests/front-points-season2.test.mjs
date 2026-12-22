@@ -29,15 +29,15 @@ const S1_READS = cut(main, 'const ptsGet = ', 'load.pts = ', 'season 1\'s reads 
 const S2_MAIN = cut(main, '// ── Points, season 2 ──', '// ── end Points, season 2 ──', 'the season 2 block of the page\'s module');
 const S2_SHEET = cut(sheets, '// ── Points, season 2 ──', '// ── end Points, season 2 ──', 'the season 2 block of the sheets module');
 const S1_CLAIM = cut(sheets, 'async function claimPoints(r) {', '// ── Points, season 2 ──', 'season 1\'s claimPoints');
-const NAMES = ['API', 'within', 'ethCall', 'sendTx', 'S', 'ADDR', 'SEL', 'DISTRIBUTOR', 'PGM', 'PTS', 'PTS_BOARD', 'OUT', 'now', 'ptsDays', 'tacOf', 'pointsWho', 'takeProgram', 'noteSeen', 'paintPointsFoot', 'dashSoon', 'rerender', 'sendLog'];
-const EXPORTS = 'return { REVERTS, revertText, SEASON2, PTS2, wei2, proofOk, season2Get, readSeason2, loadSeason2, paintSeason2, owed2Of, season2Block, claimSeason2, claimPoints, readRow, readPoints, html, fmt, tacShort, DISTRIBUTOR };';
+const NAMES = ['API', 'within', 'ethCall', 'sendTx', 'S', 'ADDR', 'SEL', 'DISTRIBUTOR', 'PGM', 'PTS', 'PTS_BOARD', 'OUT', 'now', 'ptsDays', 'tacOf', 'pointsWho', 'takeProgram', 'noteSeen', 'paintPointsFoot', 'dashSoon', 'rerender', 'sendLog', 'readSfPoints', 'sfWalletPerDay'];
+const EXPORTS = 'return { REVERTS, revertText, SEASON2, PTS2, wei2, proofOk, season2Get, readSeason2, loadSeason2, paintSeason2, owed2Of, readToday2, loadToday2, today2Of, season2Block, claimSeason2, claimPoints, readRow, readPoints, html, fmt, tacShort, DISTRIBUTOR };';
 
 let w;
 beforeEach(() => { w = world(); });
 afterEach(() => w.restore());
 
 // The page's code over the fake world. `owed1` is what season 1's distributor answers to owed(); `who` the addresses the page reads; `acct` the Tacit key's address, if one is open.
-function mod({ owed1 = 0n, who = [[USER, 'Wallet']], acct = null } = {}) {
+function mod({ owed1 = 0n, who = [[USER, 'Wallet']], acct = null, sf = null } = {}) {
   const seen = { repaint: [], sent: [], program: 0 };
   const S = { acct: acct && { address: acct }, wallet: USER };
   const PTS = { at: 0, key: '', rows: null, board: null, day: null, pulse: null, view: 'all', jump: false };
@@ -51,6 +51,7 @@ function mod({ owed1 = 0n, who = [[USER, 'Wallet']], acct = null } = {}) {
     API, within: (ms) => AbortSignal.timeout(ms), ethCall, sendTx, S, ADDR: { tac: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279' }, SEL: { balanceOf: '70a08231' },
     DISTRIBUTOR: D1, PGM: { startDay: 20000 }, PTS, PTS_BOARD: 500, OUT: { paint: () => seen.repaint.push('out') }, now: () => Math.floor(Date.now() / 1000), ptsDays: () => 90, tacOf: () => 0n,
     pointsWho: () => who, takeProgram: () => { seen.program++; }, noteSeen: () => {}, paintPointsFoot: () => seen.repaint.push('foot'), dashSoon: () => seen.repaint.push('dash'), rerender: (n) => seen.repaint.push(`rerender:${n}`), sendLog: seen.sent,
+    readSfPoints: async () => sf, sfWalletPerDay: (v, unlocking) => (unlocking > 0 ? 2.5 : null),
   };
   const m = new Function(...NAMES, `${HELPERS}\n${S1_READS}\n${S2_MAIN}\n${S2_SHEET}\n${S1_CLAIM}\n${EXPORTS}`)(...NAMES.map((n) => stubs[n]));
   return Object.assign(m, { seen, PTS, S });
@@ -370,4 +371,16 @@ test('in the page\'s module, season 2 is asked for after season 1\'s rows are in
   assert.ok(at > 0 && ask > at, 'after season 1\'s rows are committed and drawn');
   assert.ok(!/await\s+loadSeason2|return\s+loadSeason2|Promise\.all\([^)]*loadSeason2|\.then\([^)]*loadSeason2/.test(rp), 'and nothing waits for it');
   assert.equal((rp.match(/loadSeason2/g) || []).length, 1);
+});
+
+// ── what season 2 pays this wallet so far today (the Points row once season 1's own day is over) ──
+test('today so far: the Starfish points\' day for this wallet, 0 for one that is not in the ledger, and nothing known when nothing could be read', async () => {
+  const sf = { ledger: { accounts: [{ address: USER, unlocking: 100, points: 120 }] } };
+  const m = mod({ sf });
+  assert.equal(await m.readToday2(USER), 2500000000000000000n, 'a wallet in the ledger: its Starfish day, in wei');
+  assert.equal(await m.readToday2(OTHER), 0n, 'a wallet not in it: 0, which is a read that went through');
+  assert.equal(await mod({ sf: null }).readToday2(USER), null, 'nothing read at all is not 0');
+  await m.loadToday2([USER, OTHER]);
+  assert.equal(m.today2Of([{ addr: USER }, { addr: OTHER }]), 2500000000000000000n, 'the row\'s sum over the wallets it shows');
+  assert.equal(m.today2Of([{ addr: OTHER }]), 0n);
 });

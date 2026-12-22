@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RENDER_YAML, readBlueprint, writeBlueprint, spliceRegion, iso } from './points-s2-lib.mjs';
-import { POCKETS, FIRST_DAY, DAYS, LAST_DAY, END_SEC, WAD, BASE_POT_TAC, dailyTac, scheduleOf, pocketWeiOf, settingsOf, endSecOf, hoursText, totalTac, dailyTotalCents, baseDayCents, fullProgramCents } from './points-s2-pockets.mjs';
+import { POCKETS, FIRST_DAY, DAYS, LAST_DAY, END_SEC, WAD, BASE_POT_TAC, dailyTac, firstDailyTac, scheduleOf, pocketWeiOf, settingsOf, endSecOf, hoursText, totalTac, dailyTotalCents, baseDayCents, fullProgramCents } from './points-s2-pockets.mjs';
 
 export { POCKETS, FIRST_DAY, DAYS, END_SEC };
 export const PROGRAM_FIRST_DAY = FIRST_DAY;
@@ -68,7 +68,7 @@ export function tableLines(rows) {
     L.push(`- ${r.name} (${r.env}_*), decided by z: ${thousands(r.sizeTac)} TAC. ${settings}${r.id === 'tethbtc_pool' ? ' (its end is POINTS_TETHBTC_END_SEC)' : ''}.`);
     const had = s1.totalWei ? `sized ${tacText(s1.totalWei)} TAC, ${tacText(s1.creditedWei)} paid, ${tacText(s1.remainingWei)} left, ends ${iso(s1.endSec).slice(0, 10)}${s1.terms ? `, now daily=${s1.terms.daily},cap=${s1.terms.cap}` : ''}${s1.nextOff ? `, off from day ${s1.nextOff}` : ''}` : 'no figures read';
     const avg = r.avg7 > 0n ? `${tacText(r.avg7, 1)} TAC a day over its last 7 days, ${tacText(r.avg14, 1)} over 14 (${r.paidDays14} of 14 days paid)` : `nothing in its last 14 days`;
-    const dailyWei = BigInt(dailyTac(r.sizeTac).replace('.', '')) * 10n ** 16n;
+    const dailyWei = BigInt(firstDailyTac(r).replace('.', '')) * 10n ** 16n;
     const pct = r.avg7 > 0n ? `; this daily is ${dailyWei * 100n / r.avg7}% of that` : '';
     L.push(`    tacit-points: ${had}; paid ${avg}${pct}.`);
     leftover += size - fullProgramCents(r) * 10n ** 16n;
