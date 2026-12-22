@@ -5,7 +5,7 @@
 // sign-in with the deposits.
 // Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so a farm's APR is the same on each.
 import { LIST as swapTokens } from '/swap/tokens.js?cb=73f33d2c';
-import { loadPools, ranked } from '/farm/pools.js?cb=1bc8a8c4';
+import { loadPools, ranked } from '/farm/pools.js?cb=620941c3';
 import { makeConnect } from '/trade/connect.js?cb=19feee56';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';

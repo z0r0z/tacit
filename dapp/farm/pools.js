@@ -1,6 +1,6 @@
 import { POOL as precision, poolWorthEth } from '../trade/farm-read.js?cb=fb6ec72f';
 import { batchReads } from '../trade/batch.js';
-import { POINTS } from '../trade/lp-campaign.js?cb=a37af5f0';
+import { POINTS } from '../trade/lp-campaign.js?cb=87103f99';
 
 
 const swapTopic = '0x2a9237ff5aa599ef4c5ee4b1142b53429d5755e2685fe6288b2e3320202115f5';
