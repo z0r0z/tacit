@@ -13,7 +13,7 @@ import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCe
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
-const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';
+const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points-s2.onrender.com', POINTS_S1 = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';
 const SAVED_ADDR = 'tacit-prove-address';                          // shared with the keeper page's card
 const SHOW = 40, FEW = 5;                                          // blocks on the strip, and how many are read each time once it is drawn
 const $ = (s) => document.querySelector(s);
@@ -85,6 +85,10 @@ addEventListener('tacit:prove-wallet', (e) => {
   if (a && !$('#desk').hidden && !$('#addr').value.trim()) { $('#addr').value = a; addressChanged(); }
 });
 
+// Season 1 paid its mining pot out until day 20808 and has been off since; its total is read once (no address) and added to the lifetime "TAC paid out".
+let paidS1 = null;
+const readPaidS1 = () => get(`${POINTS_S1}/mine`).then((m) => { const c = m?.pocket?.creditedWei; if (/^\d+$/.test(String(c ?? ''))) { paidS1 = BigInt(c); if (points) paintNet(); } }).catch(() => {});
+readPaidS1();
 let pointsFor = null;
 async function readRemote() {
   const a = addr();
@@ -424,7 +428,7 @@ function paintNet() {
   setNum('#n-done', done == null ? '—' : done.toLocaleString('en-US'));
   // what the mining campaign has paid out so far, from the points service's pot (the same figure as "Prover pot" under More numbers)
   const credited = points?.pocket?.creditedWei;
-  setNum('#n-paid', /^\d+$/.test(String(credited ?? '')) ? Number(tac(credited, 0)).toLocaleString('en-US') : '—');
+  setNum('#n-paid', /^\d+$/.test(String(credited ?? '')) ? Number(tac(String(BigInt(credited) + (paidS1 ?? 0n)), 0)).toLocaleString('en-US') : '—');
   paintIdle(); paintNow(); paintOffer();
   const cells = nextCells(), ghost = $('#chain .cube.ghost');
   if (cells !== nextShown && ghost) { nextShown = cells; ghost.innerHTML = cells; }   // drawn again only when the counts change, so the lit squares keep their beat

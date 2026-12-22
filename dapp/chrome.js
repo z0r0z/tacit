@@ -250,7 +250,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     ['payments/links', 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2', 'Send via link'],
     ['/pay/'],
   ]);
-  group('', [['menu', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'More'], ['/starfish/']]);
+  group('', [['/shop/', 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4', 'NFT shop'], ['menu', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'More'], ['/starfish/']]);
   const promo = links.get('/starfish/').link.cloneNode(true);
   promo.className = 'ts-starfish';
   promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span>';
@@ -300,7 +300,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   const ABOUT = { '/#/chains': 'Move money between Bitcoin and Ethereum', '/vault/': 'Borrow against BTC; TAC vaults paused', '/rewards/': 'Airdrop, points and the leaderboard',
     '/assets/': 'The assets and how each is backed', '/tac/': 'How the Tacit chain works', '/starfish/': 'Private DeFi on Ethereum that earns', '/trade/tac/?src=menu': 'Price, buy and sell, shield, bridge',
     '/pay/': 'Pay BTC, TAC and ETH privately from one key', '/bridge/': 'Every way between Bitcoin and Ethereum', '/btc/': 'Swap Bitcoin and ETH directly', '/trade/tac/orders/': 'Fixed, falling and private offers for TAC',
-    '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros, for TAC', '/face/': 'The biggest TAC buyer wins the address', '/prove/': 'Run a prover and send waiting settles', '/tasks/': 'Small jobs paid in TAC',
+    '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros, for TAC', '/face/': 'The biggest TAC buyer wins the address', '/taxis/': 'Bitcoin locks that open on a proof, and a community guide', '/prove/': 'Run a prover and send waiting settles', '/tasks/': 'Small jobs paid in TAC',
     '/praxis/': 'Help build the key for smart contracts on Bitcoin', '/govern/': 'Signal on proposals with your TAC', '/crowd/': 'Everyone building and backing Tacit', '/pq/#qday': 'Post-quantum backup for your account' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
