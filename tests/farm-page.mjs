@@ -238,6 +238,7 @@ try {
       await ready(q);
       const x = await head(q);
       ok(x.apr === '—' && /^\$14,400$/.test(x.cells.find((c) => c.k === 'Pool size').v), `with the points service down the pool is read and no APR is claimed (${x.apr})`);
+      ok(x.kind === 'Reward terms unavailable' && x.cells.find((c) => c.k === 'Points a day').v === '—', `and it says the terms are unavailable, not that the campaign is between periods (${x.kind})`);
       clean(b, 'the service down');
       await b.browser.close();
     }

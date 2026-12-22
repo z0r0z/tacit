@@ -80,7 +80,7 @@ function confetti() {
 const cheer = (words) => { react('up', 4200); confetti(); said(words); import('/reward-pop.js').then((m) => m.chime(), () => {}); };
 
 // ── what is read: the pool, the prices, the points program's terms ──
-const S = { pub: null, lp2: null, px: {}, read: false, failed: false };
+const S = { pub: null, lp2: null, lpDone: false, px: {}, read: false, failed: false };
 // The pool pays its providers in points for holding its shares (season 2's program), not through the staking farm: the APR is the program's.
 function pool() {
   const f = { read: false, live: false, apr: null, perDay: 0, finish: 0 };
@@ -99,7 +99,7 @@ async function readAll() {
   readTimer = setTimeout(tick, 120e3);
   const facts = readPrecision(call).catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
-  readLpS2().then((l) => { if (l) { S.lp2 = l; paint(); } });
+  readLpS2().then((l) => { S.lpDone = true; if (l) S.lp2 = l; paint(); });   // lpDone: asked and answered (or failed), so a missing answer is told apart from a campaign that is off
   facts.then((f) => { if (f) { S.pub = f; paint(); } });
   Promise.all([facts, spot]).then(([f, px]) => {
     S.px = { ethUsd: px?.ethUsd ?? S.px.ethUsd ?? null, btcUsd: px?.btcUsd ?? S.px.btcUsd ?? null };            // a price that cannot be read now keeps the last good one
@@ -112,7 +112,8 @@ async function readAll() {
 // ── the head: what the pool pays now ──
 function paint() {
   const f = pool();
-  $('#k-kind').textContent = f.read && !f.live ? 'Between reward periods' : 'Hold the shares, earn points';
+  const unknown = S.lpDone && !S.lp2;                                           // the points service gave no terms: the campaign's state is not known, so say that, not that it is off
+  $('#k-kind').textContent = unknown ? 'Reward terms unavailable' : f.read && !f.live ? 'Between reward periods' : 'Hold the shares, earn points';
   $('#k-apr').textContent = f.apr == null ? (f.read ? '—' : '') : aprText(f.apr);
   const fn = $('#farm-note');
   if (S.failed) fn.textContent = 'The pool could not be read. Trying again shortly.';
