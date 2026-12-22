@@ -142,7 +142,7 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
     if (u.searchParams.get('address')) return json(route, { mine: st.mine || null });
     return json(route, st.lp2);
   });
-  // season 1's points service and the API's farm list: the pool page does not use their answers (the pools table below still asks season 1 for its list)
+  // season 1's points service and the API's farm list: the pool page does not use their answers, so a request is counted
   await ctx.route('https://tacit-points.onrender.com/**', (route) => { st.s1Asked = (st.s1Asked || 0) + 1; return json(route, { error: 'down' }, 503); });
   await ctx.route('https://api.tacit.finance/**', (route) => { if (/farm\/program/.test(route.request().url())) st.programAsked = (st.programAsked || 0) + 1; return json(route, null, 404); });
   await ctx.route('https://ipfs.filebase.io/**', (route) => route.fulfill({ status: 404, body: '' }));
@@ -267,6 +267,8 @@ try {
     ok(await page.evaluate(() => !document.querySelector('#station').hidden && document.querySelector('#k-name').textContent === 'TAC / ETH'), 'Escape leaves the pool where it is');
     ok(await text(page, '#k-more') === 'Your shares stay in your wallet: the points program reads them from there, so there is nothing to stake and nothing to claim.', 'the page says where the shares live and that there is nothing to claim');
     ok(await page.evaluate(() => !document.querySelector('#k-priv') || document.querySelector('#k-priv').hidden), 'no private pool form is shown');
+    ok(await page.evaluate(() => !document.querySelector('#explorer, #pool-rows, #pool-search')), 'the pools table is not on the page');
+    ok(!r.st.s1Asked && !r.st.programAsked, `and its data is not read: season 1's service and the farm list are not asked (${r.st.s1Asked || 0}, ${r.st.programAsked || 0})`);
     clean(r, 'the one pool');
     await r.browser.close();
   }

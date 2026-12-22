@@ -33,12 +33,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=1af06a71">
-<link rel="modulepreload" href="/swap/tokens.js?cb=73f33d2c">
-<link rel="modulepreload" href="/farm/pools.js?cb=620941c3">
-<link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/batch.js">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=87103f99">
+<link rel="modulepreload" href="/farm/app.js?cb=6f5a3819">
 <link rel="modulepreload" href="/trade/connect.js?cb=19feee56">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -53,6 +48,9 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
+<link rel="modulepreload" href="/trade/batch.js">
+<link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
+<link rel="modulepreload" href="/trade/lp-campaign.js?cb=87103f99">
 <link rel="modulepreload" href="/farm-ops.js?cb=c5192cc4">
 <link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
 <link rel="modulepreload" href="/zrouter-guard.js">
@@ -676,32 +674,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <!-- chrome:head:end -->
 <style>
 html[data-view="menu"] .hero { display:none }
-#explorer { margin-bottom:20px; font-size:14px; }
-#explorer h2 { font:400 36px var(--serif); margin:0 auto 0 0; }
-.pool-tools { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:12px 0; }
-#explorer input, #explorer button { font:inherit; border:0; color:inherit; background:none; }
-#explorer input { background:var(--card); border:1px solid var(--hair); border-radius:12px; padding:12px; min-width:0; }
-#explorer button { cursor:pointer; font-weight:600; }
-#explorer .pool-tools button { background:var(--ink); color:var(--paper); padding:12px 18px; border-radius:24px; }
-#pool-create { padding:20px; background:var(--card); border-radius:16px; margin-bottom:16px; }
-#pool-token { flex:1; }
-.pool-scroll { overflow:auto; border-radius:16px; background:var(--card); }
-#explorer table { width:100%; border-collapse:collapse; white-space:nowrap; font-variant-numeric:tabular-nums; }
-#explorer :is(th,td) { text-align:right; padding:18px 14px; border-bottom:1px solid var(--hair); }
-#explorer :is(th,td):nth-child(-n+2) { text-align:left; }
-#explorer :is(th,small,details,#pool-status) { color:var(--mute); font-size:13px; }
-#explorer [aria-sort=descending] button::after { content:' ↓'; }
-#explorer [aria-sort=ascending] button::after { content:' ↑'; }
-#explorer td:first-child { font-weight:600; }
-#explorer .pairtk { vertical-align:middle; margin-right:12px; }
-#explorer .pairtk .tk { width:26px; height:26px; background:var(--field); }
-#explorer .pairtk .tk + .tk { margin-left:-9px; }
-#explorer .pairtk .initials { display:grid; place-items:center; font-size:10px; }
-#explorer td small { margin-left:8px; font-weight:400; }
-#explorer a { color:inherit; text-underline-offset:3px; }
-#explorer summary { cursor:pointer; }
-#explorer details { margin:14px 0 36px; line-height:1.6; }
-@media(max-width:600px) { #pool-search { order:3; width:100%; } #explorer :is(th,td) { padding:14px 10px; } }
+.menu-h { font:400 36px var(--serif); margin:0 0 20px; }
 </style>
 </head>
 <body>
@@ -775,31 +748,7 @@ html[data-view="menu"] .hero { display:none }
     </section>
 
     <section class="menu" id="menu" aria-labelledby="menu-h">
-      <div id="explorer">
-        <div class="pool-tools"><h2 id="menu-h">Pools</h2>
-          <input type="search" id="pool-search" aria-label="Search pools" placeholder="Search tokens or pool ID">
-          <button type="button" id="pool-new" aria-controls="pool-create" aria-expanded="false">+ New pool</button>
-        </div>
-        <form id="pool-create" hidden>
-          <label for="pool-token">Start a private tETH pool with an Ethereum token</label>
-          <div class="pool-tools"><input id="pool-token" required pattern="0x[a-fA-F0-9]{40}" placeholder="0x… token contract address" autocomplete="off" spellcheck="false"><button>Continue</button></div>
-          <small>Review the token and deposit on the Earn card. If a pool already exists, you can add liquidity there.</small>
-        </form>
-        <div class="pool-scroll" tabindex="0" role="region" aria-label="Pool rankings">
-          <table><thead><tr><th>Pool</th><th>Type</th>
-            <th aria-sort="descending"><button data-sort="tvl">TVL</button></th>
-            <th><button data-sort="volume">24h volume</button></th>
-            <th><button data-sort="apr">Est. fee APR</button></th>
-          </tr></thead><tbody id="pool-rows"></tbody></table>
-        </div>
-        <p role="status" id="pool-status">Finding funded pools…</p>
-        <details><summary>How estimates work</summary>
-          TVL uses current reserves and reference prices or the latest public LP valuation. Public volume uses swap logs at current prices.
-          Private volume is inferred from growth in reserves per LP share and the fee tier. Estimated fee APR annualizes one day of fees, excluding farm rewards.
-          Changes in liquidity and rounding can skew estimates. A dash means data is unavailable.
-        </details>
-        <h2>Farms</h2>
-      </div>
+      <h2 id="menu-h" class="menu-h">Farms</h2>
       <ul class="dishes" id="dishes">
         <li style="--i:0"><a class="dish" id="d-tac-eth" href="#tac-eth" data-farm="tac-eth"><span class="plate"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><b class="nm">TAC / ETH</b><span class="kind">Public pool</span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a></li>
       </ul>
@@ -875,6 +824,6 @@ html[data-view="menu"] .hero { display:none }
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=1af06a71"></script>
+<script type="module" src="/farm/app.js?cb=6f5a3819"></script>
 </body>
 </html>
