@@ -311,7 +311,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     refresh();
   }
 
-  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer };
+  // params and excluded: what the ledger scores with, for lib/points-sfbucket.js, which pays from the same dayRows rows under the same terms.
+  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer, params: p, excluded };
 }
 
 // The service's part: opens the ledger, runs the scan on its own timer and answers GET /starfish (totals and every account) and

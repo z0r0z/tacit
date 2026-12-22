@@ -17,11 +17,17 @@ let store = new Map();
 globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); }, key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } };
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
 const asked = [];
+// a frozen state (2,264 bytes) whose nullifier root sits at 1064 and its size at 1096, and witnesses for it: nullifier ‖ low ‖ next ‖ index ‖ 32 path words
+const NFROOT = '5e'.repeat(32);
+const STATE = new Uint8Array(2264).fill(0xcd); STATE.set(Buffer.from(NFROOT, 'hex'), 1064); STATE.set(Buffer.from('0000000000000010', 'hex'), 1096);
+const witness = (nf, { low = '00'.repeat(32), next = '00'.repeat(32), index = 3 } = {}) => '0x' + nf + low + next + index.toString(16).padStart(16, '0') + '77'.repeat(32 * 32);
+let leaderWitness = (nf) => witness(nf);
+let leaderState = () => '0x' + Buffer.from(STATE).toString('hex');
 (globalThis.__tacitV2 ||= {}).routeFetch = async (url) => {
   const u = String(url); asked.push(u);
-  if (/\/exodus\?nullifier=0x(11|22)/.test(u)) return reply(200, { nullifier: { witness: '0x' + u.slice(-64) + 'ab'.repeat(8) } });
+  if (/\/exodus\?nullifier=0x(11|22)/.test(u)) return reply(200, { nullifier: { witness: leaderWitness(u.slice(-64)) } });
   if (/\/exodus\?nullifier=/.test(u)) return reply(200, { nullifier: { witness: null } });
-  if (u.endsWith('/exodus')) return reply(200, { stateBytes: '0x' + 'cd'.repeat(40), noteRoot: '0x' + '00'.repeat(32) });
+  if (u.endsWith('/exodus')) return reply(200, { stateBytes: leaderState() });
   return reply(404, {});
 };
 const { __test: T } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
@@ -29,6 +35,8 @@ const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const CORE = '0x000000000000001a8f86d612db457d7c0252a282', HASHER = '0x000000000000d60948f04bae9eef705346924947';
 const TO = '0x' + 'ee'.repeat(20), OWNER = 'ab'.repeat(32), COMMITMENT = 'c0'.repeat(32), BINDKEY = '1b'.repeat(32), NK = '2c'.repeat(32);
 const DAY = 86_400n;
+const { createHash } = await import('node:crypto');
+const STATE_HASH = createHash('sha256').update(Buffer.concat([Buffer.from('tacit-v2-state'), Buffer.from(STATE)])).digest('hex');
 
 let chain;
 const reset = (over = {}) => {
@@ -43,6 +51,8 @@ T.configure({
     if (a === CORE && sel === '054f7d9c') return '0x' + word(chain.frozen ? 1 : 0);
     if (a === CORE && sel === '47885781') { assert.equal(data.slice(10), COMMITMENT); return '0x' + word(chain.committed); }
     if (a === CORE && sel === '568781a1') return '0x' + word(BigInt(HASHER));
+    if (a === CORE && sel === 'c19d93fb') return '0x' + STATE_HASH;
+    if (a === HASHER && sel === 'd3b4feca') return '0x' + (data.slice(202, 202 + 64 * 32) === '77'.repeat(32 * 32) ? NFROOT : 'ff'.repeat(32));
     if (a === HASHER && sel === 'a67e84b1') { assert.equal(data.slice(10), BINDKEY + NK); return '0x' + OWNER; }
     if (a === CORE && sel === '2680c7d8') { assert.equal(data.slice(10), OWNER); return '0x' + word(BigInt(chain.boundTo)) + word(chain.committed) + word(chain.boundAt); }
     if (a === CORE && sel === 'a7bd6f1b') { assert.equal(data.slice(74), word(BigInt(TO))); return '0x' + word(chain.owed[Number(BigInt('0x' + data.slice(10, 74)))] || 0n); }
@@ -62,8 +72,8 @@ const wallet = {
   exodusBindCall: (to) => new Uint8Array(Buffer.from('aabbccdd' + BINDKEY + NK + word(BigInt('0x' + Buffer.from(to).toString('hex'))), 'hex')),
   exodusNullifiers: () => new Uint8Array(Buffer.from('11'.repeat(32) + '22'.repeat(32) + '33'.repeat(32), 'hex')),
   exodusExitCalls: (state, witnesses, bound, to) => {
-    assert.equal(Buffer.from(state).toString('hex'), 'cd'.repeat(40));
-    assert.equal(witnesses.length, 2 * 40, 'one witness per unspent nullifier, the spent one left out');
+    assert.equal(Buffer.from(state).toString('hex'), Buffer.from(STATE).toString('hex'));
+    assert.equal(witnesses.length, 2 * 1128, 'one witness per unspent nullifier, the spent one left out');
     assert.equal('0x' + Buffer.from(bound).toString('hex'), TO);
     return JSON.stringify(['0xeeeeeeee01', '0xeeeeeeee02']);
   },
@@ -112,4 +122,55 @@ test('an exit that fails for any other reason stops the payout', async () => {
   reset({ now: 1_000_000n + 3_700n + DAY });
   T.configure({ sendTx: async () => { throw new Error('execution reverted: BadNote()'); } });
   await assert.rejects(T.exodusPayout(wallet), /BadNote/);
+});
+
+test('a leader whose frozen state does not hash to the contract\'s, or whose witness is off the frozen root, is refused before anything is sent', async () => {
+  reset({ now: 1_000_000n + 3_700n + DAY });
+  T.configure({ sendTx: async (tx) => { chain.sent.push(tx); return { hash: '0x01' }; } });
+  leaderState = () => '0x' + 'cd'.repeat(2264);
+  await assert.rejects(T.exodusPayout(wallet), /frozen state that does not match Ethereum/);
+  leaderState = () => '0x' + Buffer.from(STATE).toString('hex');
+  leaderWitness = (nf) => witness(nf, { low: 'ff'.repeat(32) });   // the low record is above the nullifier
+  await assert.rejects(T.exodusPayout(wallet), /witness that does not match the frozen chain/);
+  leaderWitness = (nf) => witness(nf, { index: 16 });   // past the frozen tree's size
+  await assert.rejects(T.exodusPayout(wallet), /witness that does not match/);
+  leaderWitness = (nf) => witness(nf);
+  assert.equal(chain.sent.length, 0);
+});
+
+test('with the page\'s other leaders as sources: a wrong state or witness from one is passed over and a good one taken, and with no leader on any source serves', async () => {
+  reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n } });
+  T.configure({ sendTx: async (tx) => { chain.sent.push(tx); return { hash: '0x01' }; } });
+  // the route's leader is wrong on both counts; a seat leader asked directly is right
+  leaderState = () => '0x' + 'cd'.repeat(2264);
+  leaderWitness = (nf) => witness(nf, { low: 'ff'.repeat(32) });
+  const direct = [], realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url); direct.push(u);
+    if (!u.startsWith('https://seat.example')) return reply(503, {});
+    if (/\/exodus\?nullifier=0x(11|22)/.test(u)) return reply(200, { nullifier: { witness: witness(u.slice(-64)) } });
+    if (/\/exodus\?nullifier=/.test(u)) return reply(200, { nullifier: { witness: null } });
+    if (u.endsWith('/exodus')) return reply(200, { stateBytes: '0x' + Buffer.from(STATE).toString('hex') });
+    return reply(404, {});
+  };
+  try {
+    T.configure({ exodusSources: async () => ['https://down.example/', 'https://seat.example', 'https://seat.example'] });
+    const r = await T.exodusPayout(wallet);
+    assert.equal(r.exits.length, 2);
+    assert.ok(direct.includes('https://seat.example/exodus') && direct.includes('https://down.example/exodus'));
+    assert.equal(direct.filter((u) => u === 'https://seat.example/exodus').length, 1, 'a source listed twice is asked once');
+    // no leader on: the route refuses, a source still serves
+    reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n } });
+    const route = globalThis.__tacitV2.routeFetch;
+    globalThis.__tacitV2.routeFetch = async () => { throw Object.assign(new Error('No leader is on.'), { noLeader: true }); };
+    try { assert.equal((await T.exodusPayout(wallet)).exits.length, 2); } finally { globalThis.__tacitV2.routeFetch = route; }
+    // every source wrong: refused, nothing sent
+    reset({ now: 1_000_000n + 3_700n + DAY });
+    T.configure({ exodusSources: async () => ['https://down.example'] });
+    await assert.rejects(T.exodusPayout(wallet), /frozen state that does not match Ethereum/);
+    assert.equal(chain.sent.length, 0);
+  } finally {
+    globalThis.fetch = realFetch; T.configure({ exodusSources: undefined });
+    leaderState = () => '0x' + Buffer.from(STATE).toString('hex'); leaderWitness = (nf) => witness(nf);
+  }
 });

@@ -1,5 +1,5 @@
 // preload-later:begin
-for (const u of ["/weld/stats/read.js?cb=b98861d7","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/weld/stats/read.js?cb=019b79b8","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
 const WARM_MODULES = ["/confidential-pool-ux.js?cb=753f1b29","/confidential-deployments.js","/confidential-deployments.generated.js","/json-rpc.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
@@ -28,6 +28,7 @@ import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVen
 import { parseRecipient } from '/confidential-payout.js?cb=6360255f';
 import { planMerge, planAll, planPick, countAll, opsCompared } from '/bridge-all.js?cb=45f85325';
 import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
+import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=a37af5f0';
 import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
@@ -1894,10 +1895,10 @@ function tacNotesOpen(...a) { if (TAC_CODE) return TAC_CODE.tacNotesOpen(...a); 
 const tacWarm = (e) => { if (!TAC_CODE && e.target.closest?.('a[href^="/tac/"], a[href^="/chain/"]')) tacReady().catch(() => {}); };
 for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm, { passive: true });
 // front-sheets:begin
-const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
+const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, SEASON2, PTS2, season2Get, proofOk, wei2, loadSeason2, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=ab984716').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=bc08c293').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
 const walletStatusCopy = (title, subtitle, step) => html`
@@ -3989,7 +3990,7 @@ const STATS = { p: null, at: 0 };
 function readStats() {
   if (STATS.p && Date.now() - STATS.at < 300e3) return STATS.p;
   STATS.at = Date.now();
-  return (STATS.p = Promise.all([import('/weld/stats/read.js?cb=b98861d7'), fetch(`${API}/stats?network=mainnet&view=front`, { signal: within(20e3) })])
+  return (STATS.p = Promise.all([import('/weld/stats/read.js?cb=019b79b8'), fetch(`${API}/stats?network=mainnet&view=front`, { signal: within(20e3) })])
     .then(([{ fromJson }, r]) => (r.ok ? r.text().then(fromJson) : Promise.reject(new Error(`stats ${r.status}`))))
     .catch((e) => { STATS.p = null; throw e; }));
 }
@@ -8418,9 +8419,48 @@ async function readPoints(current) {
   Object.assign(PTS, { at: Date.now(), key, rows, board: lb, day, pulse });
   paintPointsFoot();
   OUT.paint?.();
+  loadSeason2(rows.map((r) => r.addr), true);
 }
 load.pts = () => { holdingRefresh(); return loadPoints(); };
 RETRY.points = () => loadPoints(true).then(() => rerender('pts')).catch(() => {});
+// ── Points, season 2 ── (the sheet's season 2 rows: asked for once season 1's are in and never waited for; whatever they do leaves season 1's rows, sums and claim as they were)
+const SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', api: `${API}/s2`, start: Date.UTC(2026, 11, 22), days: 90, pot: 100000n * 10n ** 18n };   // first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days, a 100,000 TAC pot
+SEASON2.end = SEASON2.start + SEASON2.days * 864e5;
+const PTS2 = new Map();   // address -> { at, s, p, n }: the last answer s (null: none) and when it came, the read in flight p, and how many reads were started n
+const wei2 = (v) => (/^\d{1,78}$/.test(String(v ?? '')) ? BigInt(v) : 0n);
+const proofOk = (p) => Array.isArray(p) && p.length > 0 && p.length <= 64 && p.every((h) => /^0x[0-9a-fA-F]{64}$/.test(String(h)));
+// a plain GET (no cookies, no custom headers, eight seconds at most): the answer, or null whatever goes wrong
+const season2Get = (path) => fetch(`${SEASON2.api}/${path}`, { credentials: 'omit', signal: within(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// What season 2's service says of an address: null when it did not answer; { state: 'off' } when it answered with nothing usable or names no distributor (no list out yet);
+// { state: 'wrong' } when it names another contract's; else { state: 'live', earned, claimed, owed, unread }, with what its own distributor says it has paid the address.
+async function readSeason2(addr) {
+  try {
+    const c = await season2Get(`claim/${addr}`);
+    if (c == null) return null;
+    if (typeof c !== 'object' || Array.isArray(c) || !c.distributor) return { state: 'off' };
+    if (String(c.distributor).toLowerCase() !== SEASON2.distributor.toLowerCase()) return { state: 'wrong' };
+    const earned = wei2(c.cumulativeAmount), paid = earned > 0n ? await ethCall(SEASON2.distributor, 'c884ef83' + addrWord(addr)).then((r) => wordAt(r, 0)).catch(() => null) : null;
+    const claimed = paid ?? wei2(c.claimedWei);
+    return { state: 'live', earned, claimed, owed: proofOk(c.proof) && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n };
+  } catch { return null; }
+}
+// Reads these addresses' season 2 rows (all of them, or only those not read in the last half minute) and draws what came; a read that never comes leaves what was drawn.
+function loadSeason2(addrs, force = false) {
+  const reads = [];
+  for (const a of new Set(addrs)) {
+    const e = PTS2.get(a) || PTS2.set(a, { at: 0, s: null, p: null, n: 0 }).get(a);
+    if (force || (!e.p && Date.now() - e.at > 30e3)) {
+      const n = ++e.n, p = readSeason2(a).then((s) => { if (e.n === n) { e.s = s; e.at = Date.now(); } }).finally(() => { if (e.p === p) e.p = null; });
+      e.p = p;
+    }
+    if (e.p) reads.push(e.p);
+  }
+  return Promise.all(reads).then(() => { if (reads.length) paintSeason2(); }).catch(() => {});
+}
+const paintSeason2 = () => { paintPointsFoot(); OUT.paint?.(); dashSoon(); rerender('pts'); };
+// What season 2 owes these rows' addresses, apart from season 1's `owed`, which it never touches: only a read that went through, with a proof, and the chain's own word on what is paid.
+const owed2Of = (rows) => rows.reduce((sum, r) => { const s = PTS2.get(r.addr)?.s; return sum + (s?.state === 'live' && !s.unread ? s.owed : 0n); }, 0n);
+// ── end Points, season 2 ──
 function paintEarn() {
   const per = (n) => n.toLocaleString('en-US'), prog = FARM.program;
   const pools = prog?.epoch?.active && FARM.precision?.tacEth ? (prog.pools || []).map((p) => ({ p, apr: shieldedApr(p) })).filter((x) => x.apr != null).sort((a, b) => b.apr - a.apr) : [];
@@ -8472,8 +8512,9 @@ function paintFarmChips(pools) {
     spec: `p${p.pid}`, poolId: p.poolId, href: `/farm/#${farmSlug(pairName(p.pair))}`, name: pairName(p.pair), apr, kind: 'private farm',
     impact: zapImpact(p, Number(HINT_ETH), { split: true }), off: offMarket(poolVsMarket(p)?.ratio),
     icons: farmIcons(p) }));
-  const pub = FARM.top?.apr;
-  if (pub != null) chips.push({ spec: 'public', href: '/farm/#tac-eth', name: 'TAC / ETH', apr: pub, kind: 'public farm', icons: ['tk-tac', 'tk-eth'] });
+  lpS2Read();
+  const pub = lpS2Apr();
+  if (pub != null) chips.push({ spec: 'public', href: '/farm/', name: 'TAC / ETH', apr: pub, kind: 'LP points', icons: ['tk-tac', 'tk-eth'], tip: 'TAC / ETH pool: hold its LP shares, in your wallet and not staked anywhere, and earn TAC in points every day. The rate is this season’s daily pot over the dollars in the pool, so it moves as liquidity comes and goes', unit: 'APR · points' });
   chips.sort((a, b) => b.apr - a.apr);
   const best = chips.find((c) => c.poolId && !c.off);
   HINT_POOL = hintFarm(pools) || (best ? { spec: best.spec, poolId: best.poolId, apr: best.apr, icons: best.icons, name: best.name } : null);
@@ -8483,12 +8524,42 @@ function paintFarmChips(pools) {
   fmsPaint();
 }
 let FMS_SHOWN = [];
+// Season 2's TAC/ETH pool: its LP shares earn TAC in points with no staking. The rate is the program's daily pot over the dollars the pool holds (read from the chain here,
+// where the Precision pool's reserves already are), read a minute at a time.
+const LPS2 = { lp: null, at: 0 };
+function lpS2Read() {
+  if (Date.now() - LPS2.at < 60e3) return;
+  LPS2.at = Date.now();
+  readLpS2().then((lp) => { if (lp) { LPS2.lp = lp; paintEarn(); } else LPS2.at = 0; });
+}
+function lpS2Apr() {
+  const x = FARM.precision, px = fpx();
+  if (!LPS2.lp || !x?.tacEth || !px.ethUsd || !(x.value > 0)) return null;
+  return lpAprOf(LPS2.lp, x.value / 1e18 * px.ethUsd, x.tacEth * px.ethUsd);
+}
+// The V2 pool (Starfish): one chip for each asset it takes, with what a share of it has gained since the pool opened (its fees stay in the pool, so a share is worth more over
+// time: the same figure the Starfish page's Earn rows show), linking to that asset's own Shield on the Starfish page. Not annualized: the pool is days old.
+const SF_CHIPS = [['eth', 1, 'ETH', 1e5], ['tac', 2, 'TAC', 1e8], ['dai', 3, 'DAI', 1e8], ['wsteth', 4, 'wstETH', 1e5]];
+function sfGain(id, virtual) {
+  let p = null;
+  try { p = SF.state?.pools?.find((x) => Number(x.asset) === id); } catch { return null; }   // SF is declared further down the module
+  if (!p || !(BigInt(p.shares || 0) > 0n)) return null;
+  const v = BigInt(virtual), price = Number((BigInt(p.pool) + v) * 10n ** 9n / (BigInt(p.shares) + v)) / 1e9;
+  return (price - 1) * 100;
+}
+function sfChips() {
+  try { sfRead(); } catch { return ''; }
+  const rows = SF_CHIPS.map(([k, id, sym, v]) => { const g = sfGain(id, v); return [k, sym, g > 0 ? g : null]; });   // a pool with no fees yet shows a dash, not 0%
+  if (rows.every(([, , g]) => g == null)) return '';
+  const pct = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
+  return html`<span class="fms-g" aria-hidden="true">TAC rollup v2 (Starfish)</span>${rows.map(([k, sym, g]) => html`<a href="/starfish/?asset=${k}" title="${sym} in TAC rollup v2 (Starfish): a share of its pool is worth ${g == null ? 'the same as at the start' : `${pct(g)} more than when the pool opened`}, from the fees that stay in the pool. Opens the Starfish Shield for ${sym}"><span class="pair">${icoHtml(`tk-${k}`)}</span><b class="num">${g == null ? '–' : `+${pct(g)}`}</b><small>so far</small></a>`)}`;
+}
 function fmsPaint() {
   const el = $('#fms'), shown = FMS_SHOWN;
   if (!el) return;
-  const view = html`<span class="fms-k" aria-hidden="true">Earn</span>${chainChip()}${shown.map((c) => html`<a href="${c.href}" title="${c.name}, ${c.kind}: put ETH in with one transaction${c.off ? `. Off the market: its price for the other coin is ${pctFmt(c.off.gap * 100)} ${c.off.dear ? 'above' : 'below'} the market’s, and a zap swaps half of the deposit at it. Adding both coins together swaps nothing` : c.impact >= 0.05 ? `. A small pool: a ${HINT_ETH} ETH deposit moves its price ${pctFmt(c.impact * 100)}` : ''}"><span class="pair">${c.icons.map((i) => icoHtml(i))}</span><b class="num">${c.apr >= 10000 ? '10,000+' : Math.round(c.apr).toLocaleString('en-US')}%</b><small>APR${c.off ? html` · <i class="fms-thin fms-off">off the market</i>` : c.impact >= 0.05 ? html` · <i class="fms-thin">small pool</i>` : ''}</small></a>`)}`;
+  const view = html`<span class="fms-k" aria-hidden="true">Earn</span>${chainChip()}${shown.map((c) => html`<a href="${c.href}" title="${c.tip || `${c.name}, ${c.kind}: put ETH in with one transaction`}${c.off ? `. Off the market: its price for the other coin is ${pctFmt(c.off.gap * 100)} ${c.off.dear ? 'above' : 'below'} the market’s, and a zap swaps half of the deposit at it. Adding both coins together swaps nothing` : c.impact >= 0.05 ? `. A small pool: a ${HINT_ETH} ETH deposit moves its price ${pctFmt(c.impact * 100)}` : ''}"><span class="pair">${c.icons.map((i) => icoHtml(i))}</span><b class="num">${c.apr >= 10000 ? '10,000+' : Math.round(c.apr).toLocaleString('en-US')}%</b><small>${c.unit || 'APR'}${c.off ? html` · <i class="fms-thin fms-off">off the market</i>` : c.impact >= 0.05 ? html` · <i class="fms-thin">small pool</i>` : ''}</small></a>`)}${sfChips()}`;
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
-  el.classList.toggle('on', shown.length > 0 || !!chainChip());
+  el.classList.toggle('on', shown.length > 0 || !!chainChip() || !!view.s.includes('fms-g'));
 }
 const CHY = { key: 'tacit-chain-yield-v1', ttl: 6 * 3600e3, day: 7200, pages: 12, unit: 100000000n, p: null };
 function chainYieldOf(hist, headEth) {
@@ -8551,7 +8622,7 @@ function chainChip() {
   const y = TACP.yld;
   if (!y || y.young || !(y.apy > 0)) return '';
   const v = y.apy * 100, t = v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US');
-  return html`<a href="/tac/#private" class="fms-chain" title="Tacit chain: TAC shielded there earns a share of every fee on it, no lock. ${t}% a year is the past 7 days’ fees over today’s pool, compounded: what the chain paid, not a promise"><span class="pair">${icoHtml('tk-tac')}</span><b class="num">${t}%</b><small>APY · Tacit chain</small></a>`;
+  return html`<a href="/tac/#private" class="fms-chain" title="TAC rollup v1 (the Tacit chain): TAC shielded there earns a share of every fee on it, no lock. ${t}% a year is the past 7 days’ fees over today’s pool, compounded: what the chain paid, not a promise"><span class="pair">${icoHtml('tk-tac')}</span><b class="num">${t}%</b><small>APY · TAC rollup v1</small></a>`;
 }
 setTimeout(chainYieldKick, 0);
 function zapEntryOf(p, eth, { split = true } = {}) {
@@ -8574,7 +8645,7 @@ function paintPointsFoot() {
   if (!document.querySelector('[data-foot="pts"], [data-dot="pts"]')) { dashSoon(); return; }
   const rows = PTS.key && PTS.key === pointsWho().map(([a]) => a).join() ? PTS.rows : null;
   if (!rows || !rows.some((r) => r.read)) { setFoot('pts', `${fmt(PGM.totalWei, 18, 0)} TAC over ${PGM.days} days`); return; }
-  const pts = rows.reduce((s, r) => s + r.points, 0), owed = rows.reduce((s, r) => s + r.owed, 0n), rank = Math.min(...rows.map((r) => r.rank || Infinity));
+  const pts = rows.reduce((s, r) => s + r.points, 0), owed = rows.reduce((s, r) => s + r.owed, 0n) + owed2Of(rows), rank = Math.min(...rows.map((r) => r.rank || Infinity));
   setFoot('pts', owed > 0n ? `${tacShort(owed)} TAC to claim` : `${rank < Infinity ? `#${rank} · ` : ''}${ptsFmt(pts)} points`, owed > 0n ? 'live' : pts ? 'on' : '');
 }
 function bondEarnText(r, day, n) {
@@ -10634,7 +10705,7 @@ function dashItems() {
   }
   const pw = pointsWho(), rows = PTS.key && PTS.key === pw.map(([a]) => a).join() ? PTS.rows : null;
   if (pw.length) {
-    const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) : 0n;
+    const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) + owed2Of(rows) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) : 0n;
     out.push({ key: 'pts', icon: 'i-pts', label: 'Points', num: true, v: rows ? rows.reduce((a, r) => a + r.points, 0) : null, err: !!rows && rows.every((r) => !r.read), live: owed > 0n, open: 'pts', core: true,
       meta: !rows ? '' : owed > 0n ? `${tacShort(owed)} TAC to claim` : share > 0 ? `${sharePct(share)} of today · about ${fmt(day, 18, 2)} TAC` : 'none yet today' });
   }
@@ -10827,7 +10898,7 @@ function paintDash0() {
     const vnear = dashVaults().filter((x) => x.near).sort((a, b) => a.fall - b.fall)[0];
     if (vnear) due.push([`A ${vnear.sym} vault owing ${fmt(vnear.debt, 18, vnear.dp)} ${vnear.sym} stands at ${Math.floor(vnear.ratio)}%${vnear.fall > 0 ? `, and TAC falling ${fallText(vnear.fall)} opens an auction on it` : ': it can be auctioned now'}. Repay it.`, 'loans', 'Open']);
     const claims = [];
-    const pw = pointsWho(), prow = PTS.key && PTS.key === pw.map(([a]) => a).join() ? PTS.rows || [] : [], owed = prow.reduce((a, r) => a + r.owed, 0n);
+    const pw = pointsWho(), prow = PTS.key && PTS.key === pw.map(([a]) => a).join() ? PTS.rows || [] : [], owed = prow.reduce((a, r) => a + r.owed, 0n) + owed2Of(prow);
     if (owed > 0n) claims.push([`${tacShort(owed)} TAC from points`, 'pts', 'Points']);
     const pf = FARM.precision && FARM.precision.who === S.address ? FARM.precision : null, pfe = pf ? earnedNow(pf) : 0n;
     if (pfe > 0n && ethOfTac(pfe, FARM.precision) >= 10n ** 15n) claims.push([`${tacShort(pfe)} TAC from the public farm`, 'farm', 'Public farm']);
@@ -11011,12 +11082,10 @@ function sfV1Held() {
   if (!S.key || !P.scan) return null;
   return [['eth', 'tETH'], ['tac', 'TAC'], ['cusd', 'cUSD'], ['cbtc', 'cBTC']].map(([k, u]) => { try { return [k, u, spendable(k)]; } catch { return [k, u, 0n]; } }).filter(([, , v]) => v > 0n);
 }
-function sfBody({ field, mid }) {
+function sfBody({ field, mid, coin }) {
   const [k, sym, ic, lands, a] = sfCoin(), zap = a !== k;
-  const chip = ([k2, s2, ic2]) => html`<button type="button" role="radio" aria-checked="${String(k2 === k)}" tabindex="${k2 === k ? 0 : -1}" data-sfa="${k2}">${hxIco(ic2)}<span>${s2}</span></button>`;
   const input = html`<input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${sym} to shield" value="${HX.sfAmt}">`;
-  return html`<div class="hx-sfc" role="radiogroup" aria-label="Coin to shield">${SF_COINS.map(chip)}</div>
-    ${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, html`<span class="coin one">${hxIco(ic)}${sym}</span>`, false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
+  return html`${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, coin('sf-coin', zap ? 'You pay' : 'You shield', [['Shield from your wallet', SF_COINS.map(([k2, s2, ic2]) => [k2, s2, ic2, 8, s2]), 'wallet']], k), false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
     ${mid()}
     ${field('Into', html`<span class="where priv">Starfish beta</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
     <dl class="rcpt" id="sf-rc"></dl>
@@ -11052,15 +11121,13 @@ const SF = { state: null, at: 0 };
 function sfRead() {
   if (Date.now() - SF.at < 20e3) return;
   SF.at = Date.now();
-  leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); } }, () => { SF.at = 0; });
+  leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); fmsPaint(); } }, () => { SF.at = 0; });
 }
 function sfWire(el) {
   const p = $('#hx-panel', el);
   for (const ev of ['pointerdown', 'keydown']) p.addEventListener(ev, () => { HX.sfTouched = true; }, { once: true });
-  const pick = (k) => { if (!SF_KEYS.includes(k) || k === HX.sfa) return; HX.sfa = k; hxRemember(); paintHx(); $(`[data-sfa="${k}"]`)?.focus(); };
-  for (const b of $$('[data-sfa]', p)) b.onclick = () => pick(b.dataset.sfa);
-  const g = $('.hx-sfc', p);
-  if (g) g.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = SF_KEYS.indexOf(sfCoin()[0]); pick(SF_KEYS[(i + d + SF_KEYS.length) % SF_KEYS.length]); };
+  const pick = (k) => { if (!SF_KEYS.includes(k) || k === HX.sfa) return; HX.sfa = k; hxRemember(); paintHx(); $('.coin[data-pk="sf-coin"]')?.focus(); };
+  $('#sf-coin', p)?.addEventListener('change', (e) => pick(e.target.value));
   const inp = $('#sf-amt', p);
   if (inp) inp.oninput = () => {
     let dot = false;
@@ -13467,6 +13534,7 @@ function hxBalPaint() {
   };
 }
 function hxSubOf(id, k) {
+  if (id === 'sf-coin') return { eth: 'private ETH', tac: 'private TAC', wsteth: 'private wstETH', dai: 'private DAI', usdc: 'zapped into private DAI', usdt: 'zapped into private DAI' }[k] || '';
   if (id === 'hx-from' && HX.tab === 'bridge' && HX.via && hxViaKey() === 'shield' && hxPlaceOf('bridge', k) === 'wallet') return 'shield it from your wallet';
   if (id === 'hx-to') return k === 'wallet' ? 'public, in your wallet' : 'at your Bitcoin address';
   if (id === 'hx-from' && HX.tab === 'bridge') return k === 'ether' ? 'to Bitcoin, as tETH' : HX_BR[k] === 'btc' ? 'to Bitcoin' : 'to Ethereum, private';
@@ -13536,7 +13604,8 @@ function hxPick(sel, opener, animate = false) {
   card.__pkClose?.();
   const os = [...sel.options];
   if (os.length < 2 || !panel) return;
-  const held = (o) => (sel.id === 'hx-to' ? null : hxHeldOf(o.value));
+  const sfKey = (v) => (sel.id === 'sf-coin' ? ({ eth: 'ether', tac: 'wtac' }[v] || null) : v);   // the Starfish card pays from the wallet: only ETH and TAC have a balance read here
+  const held = (o) => { const hk = sfKey(o.value); return sel.id === 'hx-to' || !hk ? null : hxHeldOf(hk); };
   const many = sel.querySelectorAll('optgroup').length > 1;
   const placeOf = (o) => o.parentElement?.dataset?.place || '';
   const kinds = sel.id === 'hx-sa' && many ? Object.keys(HX_KIND).filter((p) => os.some((o) => placeOf(o) === p)) : [];
@@ -13604,12 +13673,14 @@ function hxPick(sel, opener, animate = false) {
   card.__pkBals = () => {
     if (sel.id === 'hx-to') return;
     for (const r of $$('.pk-r', box)) {
-      const h = hxHeldOf(r.dataset.v), em = $('em', r), v = html`${hxPkAmt(h, r.dataset.v)}`;
+      const hk = sfKey(r.dataset.v);
+      if (!hk) continue;
+      const h = hxHeldOf(hk), em = $('em', r), v = html`${hxPkAmt(h, hk)}`;
       if (em.innerHTML !== v.s) mount(em, v);
       r.classList.toggle('off', !!h && h[0] === 0n);
     }
   };
-  if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => o.value));
+  if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => sfKey(o.value)).filter(Boolean));
   document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', away, true);
   box.onclick = (e) => {
     if (drawer?.exiting) return;
@@ -16080,7 +16151,7 @@ function paintHx() {
     <p class="q" id="hx-alt" hidden></p>`;
   let body;
   if (m === 'starfish') {
-    body = sfBody({ field, mid });
+    body = sfBody({ field, mid, coin });
   } else if (m === 'swap') {
     body = html`${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}<div class="hx-swap" id="hx-swap"></div>`;
   } else if (m === 'bridge') {
