@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=2df368bd';
+} from '/starfish/wallet/starfish-v2.js?cb=3f5031e5';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -1304,7 +1304,7 @@ const said = (message, extra = {}) => Object.assign(new Error(message), { said: 
 // `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
 function sendFailureText(e, asset) {
   const m = String(e?.shortMessage || e?.message || e || '');
-  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. Nothing was sent.';
+  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. No funds moved.';
   if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
   let known = ''; try { known = typeof cfg.revertText === 'function' ? cfg.revertText(e) || '' : ''; } catch {}
   if (known) return `${String(known).replace(/\s+$/, '')} Nothing was sent.`;

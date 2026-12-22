@@ -200,7 +200,7 @@ export function classifyRecipient(value) {
   if (/^tacit1[:_]/i.test(s) || /^tacit1[0-9a-z]/i.test(s)) return { kind: 'tacit1', label: 'A tacit1 address can’t be paid from here. Ask for their tacit2: address or name.' };
   if (/^st:eth:/i.test(s)) return { kind: 'stealth', label: 'A stealth address can’t be paid from here. Use a tacit2: address or a .wei, .gwei or .eth name.' };
   if (/^0x[0-9a-f]{40}$/i.test(s)) return { kind: 'ethereum', label: 'Withdraws to this Ethereum address. The amount and time are public.' };
-  if (/^[^\s.]+\.(?:wei|gwei|eth|xyz|com|org)$/i.test(s)) return { kind: 'name', label: /\.(g?wei|eth)$/i.test(s) ? 'Sends privately, if this name has a Starfish address.' : 'Only .wei, .gwei and .eth names can be paid from here.' };
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(?:wei|gwei|eth)$/i.test(s) || /^[^\s.]+\.(?:xyz|com|org)$/i.test(s)) return { kind: 'name', label: /\.(g?wei|eth)$/i.test(s) ? 'Sends privately, if this name has a Starfish address.' : 'Only .wei, .gwei and .eth names can be paid from here.' };
   return { kind: 'unknown', label: 'This is not an address this page can pay. Use a tacit2: address, a .wei, .gwei or .eth name, or an 0x address.' };
 }
 /// A form that only withdraws (`withdrawOnly`) takes an Ethereum address; a Starfish address or a .wei name is paid privately, from Send.
