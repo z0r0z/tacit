@@ -22,7 +22,7 @@ export const CHROME_PAGES = {
   'splitter/index.html': '', 'pq/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
   'farm/index.html': 'defi', 'btc/index.html': 'chains', 'providers/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
-  'crowd/index.html': 'crowd', 'quantum/index.html': '', 'taxis/index.html': '',
+  'crowd/index.html': 'crowd', 'quantum/index.html': '', 'taxis/index.html': 'taxis',
 };
 
 // 24×24 line drawings, the lander's tabs' hand; drawn by chrome.css (stroke, round caps) unless a glyph is .fill. The tac glyph is the TAC logo's t in its ring, at the logo's proportions (slanted stem, wide high bar, foot sweeping right); assets is a stack of coins. The llama is DefiLlama's mark in one colour
@@ -40,6 +40,7 @@ const G = {
   bridge: '<path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/>',
   farm: '<path d="M6.5 14.2A4.2 4.2 0 0 1 7.8 6.1a4.6 4.6 0 0 1 8.4 0 4.2 4.2 0 0 1 1.3 8.1"/><path d="M6.5 14.2V19a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-4.8"/><path d="M6.5 16.8h11"/>',
   rewards: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/>',
+  taxis: '<g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g>',
   etch: '<path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/>',
   orders: '<path d="M3 5.5c5.5 0 7.5 2.6 9.5 6.5s4 6.5 8.5 6.5"/><path d="M3 12h3M9 12h3M15 12h3"/>',
   shop: '<path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/>',
@@ -82,7 +83,7 @@ const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?sr
 // the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
 const MORE = [
   ['Yours', [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['starfish', '/starfish/', 'Starfish'], ['pay', '/pay/', 'Pay pool']]],
-  ['Make', [['orders', '/trade/tac/orders/', 'TAC orders'], ['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['face', '/face/', 'FACE']]],
+  ['Make', [['orders', '/trade/tac/orders/', 'TAC orders'], ['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['face', '/face/', 'FACE'], ['taxis', '/taxis/', 'Taxis']]],
   ['Help build', [['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['praxis', '/praxis/', 'Praxis'], ['govern', '/govern/', 'Govern'], ['crowd', '/crowd/', 'Crowd'], ['qday', '/pq/#qday', 'Q-Day']]],
 ];
 const MORE_ALL = MORE.flatMap(([, l]) => l);

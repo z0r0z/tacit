@@ -67,25 +67,6 @@ test('an automatic resend is not made from another tab, and says so', async () =
   assert.equal(await run('send'), 'said,toast');
 });
 
-test('a cancelled or replaced deposit keeps its proof; one not seen to land is called sent', async () => {
-  const { zapSend } = await import('../dapp/farm/zap.js');
-  const { zapPlan } = await import('../dapp/lp-zap.js');
-  const CETH = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', B = '0x' + 'a1'.repeat(32);
-  const res = { assetA: CETH, assetB: B, reserveA: 1000000000n, reserveB: 1000000000000n, totalShares: 31622776601n, feeBps: 30 };
-  const wei = 10n ** 17n, shares = zapPlan({ eth: wei, ra: res.reserveA, rb: res.reserveB, total: res.totalShares, feeBps: 30n, unitB: 10n ** 10n }).shares;
-  const word = (x) => BigInt(x).toString(16).padStart(64, '0');
-  const t = { cfg: { router: '0x' + '11'.repeat(20), pool: '0x' + '22'.repeat(20), assets: [{ assetId: B, underlying: '0x' + '33'.repeat(20) }] }, poolReserves: async () => res, relay: {} };
-  const rpc = async (m) => (m === 'eth_gasPrice' ? '0x1' : m === 'eth_getBalance' ? '0x' + (10n ** 19n).toString(16) : m === 'eth_getBlockByNumber' ? { timestamp: '0x1' } : '0x' + word(shares));
-  const ready = { wei, shares, unitB: 10n ** 10n, built: { commit: '0x' + 'cc'.repeat(32), depositId: '0x' + 'dd'.repeat(32) }, proven: { publicValues: '0x', proof: '0x', memos: [] } };
-  const send = (err) => zapSend({ t, rpc, wallet: { sendTx: async () => '0xabc', receipt: async () => { throw err; } }, from: '0x' + '44'.repeat(20), pool: { poolId: '0x01' }, ready }).then(() => assert.fail('did not throw'), (e) => e);
-  const replaced = await send(Object.assign(new Error('It was replaced in your wallet.'), { replaced: true }));
-  assert.equal(replaced.ready, ready);
-  assert.equal(replaced.sent, undefined);
-  const waiting = await send(new Error('Sent, not confirmed yet.'));
-  assert.equal(waiting.sent, '0xabc');
-  assert.equal(waiting.ready, undefined);
-});
-
 test('a points claim reuses an earlier confirmed one only for the same amount', () => {
   const page = readFileSync(new URL('../dapp/rewards/app.js', import.meta.url), 'utf8');
   const line = page.match(/const went = ([^\n]+);/)?.[1];

@@ -19,10 +19,11 @@ for (const [from, to] of [
   ['/starfish/docs?x=1#a', '/starfish/docs/?x=1#a'],
   ['/praxis/signet', '/praxis/signet/'],
   ['/starfish', '/starfish/'],
+  ['/starfish/app', '/starfish/app/'],
   ['/zombi', '/zombi/'],
   ['/praxis', '/praxis/'],
 ]) assert.equal(route(from).to, to, `${from} → ${to}`);
 assert.equal(route('/borrow').replaced, '/#borrow', 'a front-page view still stays on the front page');
 const redirects = readFileSync(new URL('../dapp/_redirects', import.meta.url), 'utf8');
-for (const p of ['/starfish/docs', '/zombi']) assert.match(redirects, new RegExp(`^${p}\\s+${p}/\\s+301$`, 'm'), `_redirects sends ${p} to ${p}/`);
+for (const p of ['/starfish/docs', '/starfish/app', '/zombi']) assert.match(redirects, new RegExp(`^${p}\\s+${p}/\\s+301$`, 'm'), `_redirects sends ${p} to ${p}/`);
 console.log('front-route pages: ok');
