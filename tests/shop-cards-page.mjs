@@ -15,11 +15,14 @@ import { join, extname } from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
-const ARTIFACT = process.env.SHOP_ARTIFACT || new URL('../contracts/out/TacitShop.sol/TacitShop.json', import.meta.url).pathname;
+// Which shop this run exercises. Both are open on the site: SHOP_V=2 (the default) deploys the royalty shop and serves it as the only board, SHOP_V=1 the first shop.
+// The page's own code decides which board a new listing is signed for, so the same scenes run either way; what differs is the shape of the listing and its selectors.
+const SHOP_V = process.env.SHOP_V === '1' ? '1' : '2';
+const ARTIFACT = process.env.SHOP_ARTIFACT || new URL(SHOP_V === '2' ? '../contracts/out/TacitShopV2.sol/TacitShopV2.json' : '../contracts/out/TacitShop.sol/TacitShop.json', import.meta.url).pathname;
 const FORK = process.env.FORK || 'https://ethereum-rpc.publicnode.com', SHOTS = process.env.SHOTS || null;   // fast per-slot state for the fork's many reads (the Zombi logs it needs are recent enough)
 const PORT = 22000 + Math.floor(Math.random() * 1000), WEB = PORT + 1, ANVIL = `http://127.0.0.1:${PORT}`;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-if (!existsSync(ARTIFACT)) { console.error(`no TacitShop artifact at ${ARTIFACT} (set SHOP_ARTIFACT)`); process.exit(2); }
+if (!existsSync(ARTIFACT)) { console.error(`no shop artifact at ${ARTIFACT} (set SHOP_ARTIFACT)`); process.exit(2); }
 
 const anvil = spawn('anvil', ['--port', String(PORT), '--fork-url', FORK, '--chain-id', '1', '--silent', '--no-rate-limit'], { stdio: 'ignore' });
 let server;
@@ -68,9 +71,17 @@ server = http.createServer((req, res) => {
   if (stubs.on && p === '/trade/key.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(KEY_STUB); }
   if (stubs.on && p === '/private-route.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(ROUTE_STUB); }
   if (stubs.on && p === '/trade/poolux.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(POOL_STUB); }
-  if (p === '/shop/cards.js' && !patch.on) body = String(body).replace(/export const CARDS_SHOP = [^;]*;/, 'export const CARDS_SHOP = null;');
-  if (p === '/shop/cards.js' && patch.on && patch.shop) {
-    body = String(body).replace(/export const CARD_ZAP = [^;]*;/, `export const CARD_ZAP = ${patch.zap ? `'${patch.zap.toLowerCase()}'` : 'null'};`).replace(/export const CARDS_SHOP = [^;]*;/, `export const CARDS_SHOP = '${patch.shop.toLowerCase()}';`).replace(/export const CARDS_FROM_BLOCK = \d+;/, `export const CARDS_FROM_BLOCK = ${patch.from};`);
+  if (p === '/shop/cards.js') {
+    // the board under test is the one the page is given; the other is served as none, so the page runs on one shop against this anvil
+    const live = patch.on && patch.shop ? `'${patch.shop.toLowerCase()}'` : 'null';
+    body = String(body)
+      .replace(/export const CARDS_SHOP = [^;]*;/, `export const CARDS_SHOP = ${SHOP_V === '1' ? live : 'null'};`)
+      .replace(/export const CARDS_SHOP_V2 = [^;]*;/, `export const CARDS_SHOP_V2 = ${SHOP_V === '2' ? live : 'null'};`);
+    if (patch.on && patch.shop) {
+      body = String(body).replace(/export const CARD_ZAP = [^;]*;/, `export const CARD_ZAP = ${patch.zap ? `'${patch.zap.toLowerCase()}'` : 'null'};`)
+        .replace(/export const CARDS_FROM_BLOCK = \d+;/, `export const CARDS_FROM_BLOCK = ${patch.from};`)
+        .replace(/export const CARDS_V2_FROM_BLOCK = \d+;/, `export const CARDS_V2_FROM_BLOCK = ${patch.from};`);
+    }
   }
   res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   res.end(body);
@@ -201,10 +212,15 @@ try {
   const rc = await sendAs(deployer.account, null, code + args.slice(2));
   patch.shop = rc.contractAddress; patch.from = Number(BigInt(rc.blockNumber));
   // CardZap beside it, on the real zRouter and TAC (served to the page only where the test turns it on)
-  const zapArt = JSON.parse(readFileSync(ARTIFACT.replace('TacitShop.sol/TacitShop.json', 'CardZap.sol/CardZap.json'), 'utf8'));
-  const zrc = await sendAs(deployer.account, null, (zapArt.bytecode?.object || zapArt.bytecode) + cast('abi-encode', 'f(address,address,address)', '0x000000000000FB114709235f1ccBFfb925F600e4', TAC, patch.shop).slice(2));
-  const ZAP = zrc.contractAddress;
-  ok(/^0x[0-9a-f]{40}$/i.test(patch.shop), `the shop is deployed on the fork at ${patch.shop}`);
+  // CardZap holds the first shop's listing shape and its address for good, so there is no zap for the royalty shop: a card priced in TAC is then paid for with ETH in
+  // two steps (swap into the buyer's own wallet, then buy), which this test exercises in both runs.
+  let ZAP = null;
+  if (SHOP_V === '1') {
+    const zapArt = JSON.parse(readFileSync(new URL('../contracts/out/CardZap.sol/CardZap.json', import.meta.url).pathname, 'utf8'));
+    const zrc = await sendAs(deployer.account, null, (zapArt.bytecode?.object || zapArt.bytecode) + cast('abi-encode', 'f(address,address,address)', '0x000000000000FB114709235f1ccBFfb925F600e4', TAC, patch.shop).slice(2));
+    ZAP = zrc.contractAddress;
+  }
+  ok(/^0x[0-9a-f]{40}$/i.test(patch.shop), `the ${SHOP_V === '2' ? 'royalty ' : ''}shop is deployed on the fork at ${patch.shop}`);
 
   // ---- before the shop is live: the tab says when it opens
   patch.on = false;
@@ -296,7 +312,8 @@ try {
   await s.click('#sellform button[type=submit]');
   await noteHas(s, /^Listed\./, 300000);
   const posted1 = SW.sends.slice(before);
-  ok(SW.typed.length === 1 && SW.typed[0].primaryType === 'Listing' && SW.typed[0].domain.name === 'TacitShop' && same(SW.typed[0].domain.verifyingContract, patch.shop), 'the wallet is asked to sign one Listing, in the shop\'s own domain');
+  ok(SW.typed.length === 1 && SW.typed[0].primaryType === 'Listing' && SW.typed[0].domain.name === 'TacitShop' && SW.typed[0].domain.version === SHOP_V && same(SW.typed[0].domain.verifyingContract, patch.shop), `the wallet is asked to sign one Listing, in the shop's own domain (version ${SHOP_V})`);
+  ok(SW.typed[0].types.Listing.length === (SHOP_V === '2' ? 12 : 10) && (SHOP_V === '1' || SW.typed[0].message.royaltyBps !== undefined), `the listing signed carries ${SHOP_V === '2' ? 'its fee and royalty rates' : 'the first shop\'s ten fields'}`);
   ok(posted1.length === 2 && same(posted1[0].to, ZOMBI) && posted1[0].data.startsWith('0xa22cb465') && same(posted1[1].to, patch.shop) && posted1[1].data.startsWith('0x1f215b02'), 'a wallet that cannot batch sends the collection\'s approval, then the post');
   await until(s, () => document.querySelectorAll('#cards .card').length === 1, null, 120000);
   let shelf = await tiles(s, '#cards');
@@ -465,23 +482,26 @@ try {
   ok(await b.evaluate(() => !![...document.querySelectorAll('#buyform .way')].find((w) => w.querySelector('input').value === 'chain')?.querySelector('.wico-badge')), 'the Tacit chain way has its own icon, not the plain ETH or TAC mark');
   const align = await b.$$eval('#buyform .way', (ways) => ways.map((w) => { const icon = w.querySelector('.wico').getBoundingClientRect(), title = w.querySelector('b').getBoundingClientRect(); return Math.round((icon.top + icon.height / 2) - (title.top + title.height / 2)); }));
   ok(align.every((d) => Math.abs(d) <= 6), `each way's icon sits level with its title, not visibly high or low (${align.join(', ')} px off)`);
-  patch.zap = ZAP;
-  await b.reload();
-  await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
-  for (let i = 0; i < 20 && !(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'))); i++) await sleep(500);
-  await pick('zOrg #5');
-  // with the zap live the page asks the pool: 3 TAC costs far less ETH than 0.05, so the swap path is first and chosen, said plainly, with what it costs
-  await until(b, () => document.querySelector('#buyform input[name=way]')?.value === 'ethswap' && document.querySelector('#buyform input[name=way]').checked, null, 60000);
-  const better = await b.evaluate(() => ({ way: document.querySelector('#buyform .way .best')?.textContent.trim(), go: document.querySelector('#paygo')?.textContent.trim(), ways: [...document.querySelectorAll('#buyform input[name=way]')].map((i) => i.value).join() }));
-  ok(/^Best price · saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,private,tac,chain', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
-  ok(/one transaction/.test(await text(b, '#buyform')), 'with the zap live, the ETH way says one transaction');
-  const s1 = BW.sends.length, typed1 = BW.typed.length;
-  await b.click('#paygo');
-  if (!(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect')))) { await until(b, () => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'), null, 60000); await b.click('#paygo'); }
-  await until(b, () => /Yours: zOrg #5/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
-  ok(same(await ownerOf(ZORGZ, 5n), buyer.account) && BW.sends.length - s1 === 1 && same(BW.sends[s1].to, ZAP) && BW.sends[s1].data.startsWith('0x3e2a9095') && BW.typed.length === typed1, 'zOrg #5 bought in one transaction to the zap, nothing signed');
-  ok((await tacBal(ZAP)) === 0n && BigInt(await rpcA('eth_getBalance', [ZAP, 'latest'])) === 0n, 'the zap keeps nothing');
-  patch.zap = null;
+  // the zap's own scenes: the first shop only (the royalty shop has none, and its TAC cards are paid for with ETH in the two steps the next scene covers)
+  if (ZAP) {
+    patch.zap = ZAP;
+    await b.reload();
+    await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
+    for (let i = 0; i < 20 && !(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'))); i++) await sleep(500);
+    await pick('zOrg #5');
+    // with the zap live the page asks the pool: 3 TAC costs far less ETH than 0.05, so the swap path is first and chosen, said plainly, with what it costs
+    await until(b, () => document.querySelector('#buyform input[name=way]')?.value === 'ethswap' && document.querySelector('#buyform input[name=way]').checked, null, 60000);
+    const better = await b.evaluate(() => ({ way: document.querySelector('#buyform .way .best')?.textContent.trim(), go: document.querySelector('#paygo')?.textContent.trim(), ways: [...document.querySelectorAll('#buyform input[name=way]')].map((i) => i.value).join() }));
+    ok(/^Best price · saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,private,tac,chain', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
+    ok(/one transaction/.test(await text(b, '#buyform')), 'with the zap live, the ETH way says one transaction');
+    const s1 = BW.sends.length, typed1 = BW.typed.length;
+    await b.click('#paygo');
+    if (!(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect')))) { await until(b, () => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'), null, 60000); await b.click('#paygo'); }
+    await until(b, () => /Yours: zOrg #5/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
+    ok(same(await ownerOf(ZORGZ, 5n), buyer.account) && BW.sends.length - s1 === 1 && same(BW.sends[s1].to, ZAP) && BW.sends[s1].data.startsWith('0x3e2a9095') && BW.typed.length === typed1, 'zOrg #5 bought in one transaction to the zap, nothing signed');
+    ok((await tacBal(ZAP)) === 0n && BigInt(await rpcA('eth_getBalance', [ZAP, 'latest'])) === 0n, 'the zap keeps nothing');
+    patch.zap = null;
+  }
   await setTac(buyer.account, 500n * E18);
 
   // the seller withdraws the shop's approval for Zombi: the Zorgified one is not offered as for sale any more

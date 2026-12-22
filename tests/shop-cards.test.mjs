@@ -6,7 +6,10 @@ import { readFileSync, statSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
   setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
-  untilText, expiryIn, NORMIES, WNS, GNS, sameAddress } from '../dapp/shop/cards.js';
+  untilText, expiryIn, NORMIES, WNS, GNS, sameAddress,
+  CARD_TOPICS_V2, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, CARDS_SHOP, CARDS_SHOP_V2, listingVersion, LISTING_FIELDS_V2, shopOf, boardOf, feeOnListing, royaltyOnListing,
+  royaltyBpsFor, shareOn, pctText, feeBpsData, feeDueData, royaltyOnData, royaltyDueData, decodeRoyalty, zapOf, compactCards, cardsScan, validCardsScan,
+  MAX_FEE_BPS, MAX_ROYALTY_BPS, FEE_BPS } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
 const E18 = 10n ** 18n, w32 = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -386,4 +389,163 @@ test('Normies, Wei Name Service and Gwei Name Service are shop collections that 
   assert.equal(cardName(NORMIES, 6829), 'Normie #6829');
   assert.equal(new Set(WIDE.map((c) => c.address.toLowerCase())).size, WIDE.length, 'no collection twice');
   assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other', 'any other collection is still not one of ours');
+});
+
+
+// ── the royalty shop (TacitShopV2), open beside the first one ──
+const L2 = { ...L, feeBps: 50n, royaltyBps: 500n };
+const listedLog2 = (id, l, block, idx = 0, shop = CARDS_SHOP_V2) => ({ address: shop, topics: [CARD_TOPICS_V2.listed, id, topicAddr(l.collection), '0x' + w32(l.tokenId)],
+  data: '0x' + listingWords(l) + w32((LISTING_FIELDS_V2.length + 1) * 32) + w32(65) + SIG.slice(2) + '00'.repeat(31), ...at(block, idx) });
+
+test('a royalty listing is encoded for the royalty shop: cast calldata, its own selectors, and the first shop untouched', () => {
+  assert.equal(listingVersion(L), '1');
+  assert.equal(listingVersion(L2), '2');
+  assert.equal(postData(L2, SIG), G.post2);
+  assert.equal(buyData(L2, SIG, TO), G.buy2);
+  assert.equal(buyWithTacData(L2, SIG, TO, { deadline: 1800000600, v: 28, r: '0x' + '12'.repeat(32), s: '0x' + '34'.repeat(32) }), G.buyWithTac2);
+  assert.equal(fillData(L2, SIG, O), G.fill2);
+  assert.equal(cancelData(L2), G.cancel2);
+  assert.equal(listingIdData(L2), G.listingId2);
+  // the two shops never share a call: a listing of one cannot be sent to the other by mistake
+  for (const k of ['post', 'buy', 'buyWithTac', 'fill', 'cancel', 'listingId']) assert.notEqual(G[k].slice(0, 10), G[`${k}2`].slice(0, 10), k);
+  assert.equal(postData(L, SIG), G.post, 'the first shop encodes exactly as before');
+  // the signature's own offset moved by the two rates' words, and the words themselves are the last two
+  assert.equal(listingWords(L2).length / 64, 12);
+  assert.equal(listingWords(L2).slice(64 * 10, 64 * 12), w32(50) + w32(500));
+  assert.equal(feeBpsData(), G.feeBps2);
+  assert.equal(royaltyOnData(NORMIES, 7, E18), G.royaltyOn2);
+  assert.equal(royaltyDueData(E18, 500), G.royaltyDue2);
+  assert.equal(feeDueData(E18, 50), G.feeDue2);
+});
+
+test('a royalty listing is signed for the royalty shop, and the two domains keep the shops apart', () => {
+  const t1 = listingTyped(L), t2 = listingTyped(L2);
+  assert.equal(t1.domain.version, '1');
+  assert.equal(t2.domain.version, '2');
+  assert.equal(t1.domain.verifyingContract, CARDS_SHOP);
+  assert.equal(t2.domain.verifyingContract, CARDS_SHOP_V2);
+  assert.equal(t2.types.Listing.length, 12);
+  assert.deepEqual(t2.types.Listing.slice(-2), [{ name: 'feeBps', type: 'uint16' }, { name: 'royaltyBps', type: 'uint16' }]);
+  assert.equal(t2.message.royaltyBps, '500');
+  assert.equal(t1.types.Listing.length, 10, 'the first shop signs the same ten fields it always did');
+  assert.equal(shopOf('2'), CARDS_SHOP_V2);
+  assert.equal(SELL_BOARD.shop, CARDS_SHOP_V2, 'a new listing goes to the royalty shop');
+  assert.equal(boardOf(CARDS_SHOP).version, '1');
+  assert.equal(SCAN_FROM, Math.min(...BOARDS.map((b) => b.fromBlock)));
+});
+
+test('the shelf holds both shops at once, each listing read in its own shop\'s layout', () => {
+  const now = 1700000000;
+  const a = { ...L, tokenId: 1n }, b = { ...L2, tokenId: 2n };
+  const logs = [{ ...listedLog(idOf(1), a, 10), address: CARDS_SHOP }, listedLog2(idOf(2), b, 11)];
+  const shelf = foldCards(logs, now);
+  assert.deepEqual(shelf.map((x) => x.id).sort(), [idOf(1), idOf(2)].sort(), 'both shops are on one shelf');
+  const one = shelf.find((x) => x.id === idOf(1)), two = shelf.find((x) => x.id === idOf(2));
+  assert.equal(one.version, '1');
+  assert.equal(one.listing.royaltyBps, undefined);
+  assert.equal(one.shop, CARDS_SHOP);
+  assert.equal(two.version, '2');
+  assert.equal(two.listing.royaltyBps, 500n);
+  assert.equal(two.listing.feeBps, 50n);
+  assert.equal(two.shop, CARDS_SHOP_V2);
+  // and each is encoded back for the shop it came from
+  assert.equal(cancelData(two.listing).slice(0, 10), G.cancel2.slice(0, 10));
+  assert.equal(cancelData(one.listing).slice(0, 10), G.cancel.slice(0, 10));
+});
+
+test('a nonce called back at one shop does not reach the other shop\'s listings', () => {
+  const now = 1700000000;
+  const a = { ...L, tokenId: 1n, nonce: 3n }, b = { ...L2, tokenId: 2n, nonce: 3n };
+  const logs = [
+    { ...listedLog(idOf(1), a, 10), address: CARDS_SHOP }, listedLog2(idOf(2), b, 11),
+    { address: CARDS_SHOP, topics: [CARD_TOPICS.calledBelow, topicAddr(L.seller)], data: '0x' + w32(9), ...at(20) },
+  ];
+  assert.deepEqual(foldCards(logs, now).map((x) => x.id), [idOf(2)], 'the first shop\'s listing is called back, the royalty shop\'s stands');
+  const both = [...logs, { address: CARDS_SHOP_V2, topics: [CARD_TOPICS.calledBelow, topicAddr(L.seller)], data: '0x' + w32(9), ...at(21) }];
+  assert.deepEqual(foldCards(both, now), [], 'called back at both: nothing stands');
+  // and a kept scan says which shop each log came from, so a later fold of it agrees
+  const kept = compactCards(logs, now);
+  assert.deepEqual(foldCards(kept, now).map((x) => x.id), [idOf(2)]);
+  assert.equal(kept.every((l) => l.address), true, 'every kept log keeps its shop');
+});
+
+test('a scan kept in the browser covers both shops, and one of a single shop is not read back', () => {
+  const b0 = SCAN_FROM + 1;                                  // a scan only keeps logs from its own start block on
+  const logs = [{ ...listedLog(idOf(1), L, b0), address: CARDS_SHOP }, listedLog2(idOf(2), L2, b0 + 1)];
+  const s = cardsScan(BOARDS.map((b) => b.shop), SCAN_FROM, b0 + 200, logs);
+  assert.equal(validCardsScan(JSON.parse(JSON.stringify(s)), BOARDS.map((b) => b.shop), SCAN_FROM)?.logs.length, 2);
+  assert.equal(validCardsScan(JSON.parse(JSON.stringify(s)), [CARDS_SHOP], SCAN_FROM), null, 'a scan of both shops is not a scan of one');
+  assert.equal(validCardsScan({ ...JSON.parse(JSON.stringify(s)), v: 1 }, BOARDS.map((b) => b.shop), SCAN_FROM), null, 'the older shape is dropped');
+});
+
+test('what a sale pays: the listing fixes both shares, and the seller is left with the rest', () => {
+  // the real Normies case, checked on a mainnet fork against the deployed shop: 1 ETH -> 0.05 to the creator, 0.005 to the shop, 0.945 to the seller
+  assert.equal(royaltyOnListing(L2, E18), E18 * 5n / 100n);
+  assert.equal(feeOnListing(L2, E18), E18 * 5n / 1000n);
+  assert.equal(sellerGets(E18, L2), 945n * E18 / 1000n);
+  // the first shop is unchanged: 1% and no royalty
+  assert.equal(feeOnListing(L, E18), E18 / 100n);
+  assert.equal(royaltyOnListing(L, E18), 0n);
+  assert.equal(sellerGets(E18, L), 99n * E18 / 100n);
+  assert.equal(sellerGets(E18), 99n * E18 / 100n, 'with no listing it is still the first shop\'s fee');
+  // every share is a whole number of the pool's grain, as the shop rounds it
+  for (const p of [1n, 7n * UNIT + 13n, 777n * 10n ** 15n, 123456789n * UNIT]) {
+    assert.equal(shareOn(p, 500n) % UNIT, 0n);
+    assert.equal(sellerGets(p, L2) + feeOnListing(L2, p) + royaltyOnListing(L2, p), p, 'nothing is lost or made up');
+  }
+  assert.equal(pctText(50n), '0.5%');
+  assert.equal(pctText(500n), '5%');
+});
+
+test('the rate a listing must sign to cover what a collection asks', () => {
+  assert.equal(royaltyBpsFor([{ price: E18, asked: E18 * 5n / 100n }]), 500n);
+  assert.equal(royaltyBpsFor([{ price: E18, asked: 0n }]), 0n, 'a collection that asks nothing');
+  assert.equal(royaltyBpsFor([{ price: 0n, asked: 0n }]), 0n, 'a price not set');
+  // two prices on one listing: the rate must cover the heavier of them
+  assert.equal(royaltyBpsFor([{ price: E18, asked: E18 * 3n / 100n }, { price: 50n * E18, asked: 50n * E18 * 5n / 100n }]), 500n);
+  // what the shop itself would pay at that rate always covers what was asked, at any price
+  for (const [p, bps] of [[E18, 500n], [777n * 10n ** 15n, 500n], [3n * 10n ** 17n, 250n], [7n * UNIT, 1000n], [12345n * UNIT, 333n]]) {
+    const asked = p * bps / 10000n;
+    const got = royaltyBpsFor([{ price: p, asked }]);
+    assert.notEqual(got, null);
+    assert.equal(shareOn(p, got) >= asked - (asked % UNIT), true, `${p} at ${bps}`);
+  }
+  assert.equal(royaltyBpsFor([{ price: E18, asked: E18 * 15n / 100n }]), null, 'above the shop\'s ceiling: it cannot be listed');
+  assert.equal(MAX_ROYALTY_BPS, 1000n);
+  assert.equal(MAX_FEE_BPS, 500n);
+  assert.equal(FEE_BPS, 100n, 'the first shop\'s fee is fixed at 1% for good');
+});
+
+test('royaltyOn\'s answer is read back, and a listing with no royalty receiver is not made', () => {
+  const who = '0xA68A225f62772E6158f2B5f8afC184AdB69c3282';
+  const data = '0x' + who.slice(2).toLowerCase().padStart(64, '0') + w32(E18 * 5n / 100n);
+  assert.deepEqual(decodeRoyalty(data), { to: who.toLowerCase(), amount: E18 * 5n / 100n });
+  assert.equal(decodeRoyalty('0x'), null);
+  assert.equal(decodeRoyalty('0x' + w32(0) + w32(0)).amount, 0n);
+});
+
+test('the zap cannot pay for a royalty listing, so that purchase takes the two steps', () => {
+  assert.equal(zapOf(L2), null);
+  assert.notEqual(zapOf(L), null);
+  assert.throws(() => zapBuyData('0x1234', L2, SIG, TO), /royalty/, 'rather than encode it for the wrong shop');
+});
+
+test('a listing from the API keeps its shop and rates, and one that does not add up is dropped', () => {
+  const rows = listingRows([{ id: idOf(1), listing: L2, sig: SIG }, { id: idOf(2), listing: L, sig: SIG }]);
+  assert.equal(rows[0].version, '2');
+  assert.equal(rows[0].royaltyBps, 500);
+  assert.equal(rows[0].feeBps, 50);
+  assert.equal(rows[0].shop, CARDS_SHOP_V2);
+  assert.equal(rows[1].version, undefined, 'a first-shop row is the same row it always was');
+  const back = listingsFromApi(rows);
+  assert.equal(back.length, 2);
+  assert.equal(back[0].listing.royaltyBps, 500n);
+  assert.equal(back[0].shop, CARDS_SHOP_V2);
+  assert.equal(listingVersion(back[0].listing), '2');
+  assert.equal(listingVersion(back[1].listing), '1');
+  assert.equal(listingsFromApi([{ ...rows[0], royaltyBps: 1001 }]).length, 0, 'a royalty above the shop\'s ceiling');
+  assert.equal(listingsFromApi([{ ...rows[0], feeBps: 501 }]).length, 0, 'a fee above the shop\'s ceiling');
+  assert.equal(listingsFromApi([{ ...rows[0], shop: CARDS_SHOP }]).length, 0, 'a royalty listing said to be the first shop\'s');
+  assert.equal(listingsFromApi([{ ...rows[0], royaltyBps: undefined, feeBps: undefined }]).length, 0, 'said to be version 2 with no rates');
+  assert.equal(CARD_TOPICS_ALL.length, 6, 'both shops\' Listed and Sold, and the two they share');
 });

@@ -90,7 +90,8 @@ test('a scan kept and read back starts the next read 64 blocks early, and only f
   assert.deepEqual(back.logs.map((l) => l.topics[1]), [idOf(1)], 'and a log inside them is left to that read');
   assert.equal(validCardsScan(saved, '0x' + '12'.repeat(20), FROM), null, 'another shop');
   assert.equal(validCardsScan(saved, SHOP, FROM - 1), null, 'another start block');
-  assert.equal(validCardsScan({ ...saved, v: 2 }, SHOP, FROM), null, 'another version');
+  assert.equal(validCardsScan({ ...saved, v: CARDS_SCAN_VERSION + 1 }, SHOP, FROM), null, 'a newer version');
+  assert.equal(validCardsScan({ ...saved, v: CARDS_SCAN_VERSION - 1 }, SHOP, FROM), null, 'the shape of an older release');
   assert.equal(validCardsScan(null, SHOP, FROM), null);
   assert.equal(validCardsScan('x', SHOP, FROM), null);
   assert.equal(validCardsScan({ ...saved, to: 50 }, SHOP, FROM), null, 'a block before the shop existed');

@@ -18,7 +18,8 @@ interface IPoolAssetsV2 {
 }
 
 /// @notice Deploys TacitShopV2 (the royalty-respecting shop) through CreateX's CREATE3. NOT TO BE RUN until the outside review of its difference from
-///         TacitShop has passed. Unlike the first shop it has no reserved address: name the salt (first 20 bytes the deployer, then 0x00) and the
+///         TacitShop has passed. Unlike the first shop it has no reserved address: name the salt (first 20 bytes the deployer, then 0x00; or one of the
+///         stockpile's portable salts with SHOP_SALT_PORTABLE=1, which anyone may use, so send that deploy through a private relay) and the
 ///         address it must give, so the page and the API can name it before the code exists.
 ///           SHOP_SALT=0x… SHOP_EXPECTED=0x… forge script script/DeployTacitShopV2.s.sol --rpc-url $RPC --sender $DEPLOYER                    (simulate)
 ///           SHOP_SALT=0x… SHOP_EXPECTED=0x… forge script script/DeployTacitShopV2.s.sol --rpc-url $RPC --broadcast --private-key $KEY       (deploy)
@@ -87,9 +88,16 @@ contract DeployTacitShopV2 is Script {
 
         vm.startBroadcast();
         (, address deployer,) = vm.readCallers();
-        require(address(bytes20(salt)) == deployer, "this salt is not the deployer's: its first 20 bytes are another address");
         require(salt[20] == 0x00, "this salt's flag byte is not 0x00");
-        address predicted = CREATEX.computeCreate3Address(keccak256(abi.encode(deployer, salt)), address(CREATEX));
+        // A salt whose first 20 bytes are the deployer's address is one only that deployer can use, so its place cannot be taken.
+        // SHOP_SALT_PORTABLE=1 takes instead a salt from the stockpile's portable form, whose first 20 bytes are not an address:
+        // CreateX lets ANYONE use such a salt, so its place is open to whoever deploys there first. Send such a deploy privately.
+        bool portable = vm.envOr("SHOP_SALT_PORTABLE", false);
+        require(portable || address(bytes20(salt)) == deployer, "this salt is not the deployer's: set SHOP_SALT_PORTABLE=1 to use a portable one");
+        require(!portable || address(bytes20(salt)) != deployer, "SHOP_SALT_PORTABLE is set but this salt IS the deployer's");
+        address predicted = CREATEX.computeCreate3Address(
+            portable ? keccak256(abi.encode(salt)) : keccak256(abi.encode(deployer, salt)), address(CREATEX)
+        );
         require(predicted == expected, "this salt's address is not the expected one");
         require(predicted.code.length == 0, "something is already at the expected address (spent)");
         // ETH anyone sent to the announced address before the code existed can never leave it (`receive` refuses, and nothing sweeps),

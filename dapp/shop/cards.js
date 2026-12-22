@@ -6,6 +6,20 @@
 // The shop (TacitShop, CREATE3 through CreateX from the Tacit deployer, tx 0xd18917eeb7391410a8156b4e42592c6d34aa3c2160f31b26dd590d4b33deffdb).
 export const CARDS_SHOP = '0x0000000000013c24454e1172517f8aea9856711f';
 export const CARDS_FROM_BLOCK = 26526996;         // the block the shop was deployed in: its events start there
+// The royalty shop (TacitShopV2, the same code plus a royalty and a settable fee rate; CREATE3 through CreateX from the Tacit deployer, tx
+// 0x91cba92791c60f06472ca5bcec4c7cc495cca5663039da5f508d05c9d7a955b7). Both shops run side by side: the first keeps selling what it already holds
+// listings for, and new listings go here. A listing signed for one can never be used on the other -- the EIP-712 domain versions differ ("1", "2").
+export const CARDS_SHOP_V2 = '0x0000000049db6f5269312ebd5f6c0eb7589fd1ef';
+export const CARDS_V2_FROM_BLOCK = 26682107;
+// Every board a shelf is read from, newest first: the one a new listing is signed for is `BOARDS[0]`.
+export const BOARDS = [
+  { shop: CARDS_SHOP_V2, fromBlock: CARDS_V2_FROM_BLOCK, version: '2', royalties: true },
+  { shop: CARDS_SHOP, fromBlock: CARDS_FROM_BLOCK, version: '1', royalties: false },
+].filter((b) => b.shop);
+export const boardOf = (shop) => BOARDS.find((b) => sameAddress(b.shop, shop)) || null;
+// The shop a new listing is signed for: the newest open board. The others are read, not written to -- what is already on their shelves keeps selling.
+export const SELL_BOARD = BOARDS[0] || null;
+export const SCAN_FROM = BOARDS.length ? Math.min(...BOARDS.map((b) => b.fromBlock)) : 0;
 // CardZap (contracts/src/CardZap.sol, reviewed, CREATE3 through CreateX from the Tacit deployer, Sourcify-verified): pays a TAC price with ETH in one transaction, the
 // swap and the buy together. Unset (null), the page swaps through zRouter into the buyer's wallet and buys with the TAC instead.
 export const CARD_ZAP = '0x000000000001968e12a4669d9929d7f95103b096';   // tx 0x3bbe0643a5bf86660e34f27acb1fa6e1dfdf64db5158a7a2b95894c3bd058f51
@@ -25,7 +39,12 @@ export const FACE = '0x000000EfFDC3c95de4385781007BB89467182050';          // FA
 export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
 export const HYBRID_OFFSET = 1000000n;            // a Zorgified Zombi's id is this plus the id of the zOrg it wears
 export const UNIT = 10n ** 10n;                   // the pool's grain for TAC and ETH: every price is a whole number of these
-export const FEE_BPS = 100n;                      // 1% of each sale, fixed in the shop
+export const FEE_BPS = 100n;                      // the FIRST shop's fee: 1% of each sale, fixed in it for good
+// The royalty shop's rate is not fixed: its owner can change what it ASKS of a new listing (never above 5%), and every listing signs and pays the rate
+// it was signed with, so a change reaches no listing already signed. Read `feeBps()` off the shop before signing one; this is only the deployed start.
+export const FEE_BPS_V2_AT_DEPLOY = 50n;          // 0.5%
+export const MAX_FEE_BPS = 500n;
+export const MAX_ROYALTY_BPS = 1000n;
 export const MAX_DECIMALS = 8;                    // what a price can say below the point (a whole number of UNIT)
 export const COLLECTIONS = [
   { address: ZOMBI, key: 'zombi', name: 'Project Zombi', first: 1, last: 10000 },
@@ -49,12 +68,34 @@ export const CARD_TOPICS = {
   called: '0xc2368ee5963dcb4fc1cfc7433d5600952f1febe21b72311df060b8d4d403fba7',    // Called(bytes32 indexed listing)
   calledBelow: '0x49b6b41664915cf6ea95df5f5e0858de53d852c62ac51e63f682025b6a5ec87c', // CalledBelow(address indexed seller, uint256 nonce)
 };
+// The royalty shop's own topics. Its `Listing` carries two more words and its `Sold` two more fields, so the hash of each signature differs from the first shop's and
+// a log says by its own topic which shop's listing layout it holds. `Called` and `CalledBelow` take no listing, so those two are the same words in both.
+export const CARD_TOPICS_V2 = {
+  listed: '0x21164b06cb6ad9784fd9482abd93fd990ad281632688268560af561f254c7254',    // Listed(bytes32,address,uint256,(…,uint16 feeBps,uint16 royaltyBps),bytes)
+  sold: '0x19cf451f71edfb1c08dbeaa604bf378bc9eb3fb86cfd2227495bd479d37e3a97',      // Sold(…, uint256 fee, uint256 royalty, address royaltyTo, bool shielded)
+  called: CARD_TOPICS.called,
+  calledBelow: CARD_TOPICS.calledBelow,
+};
+// Every topic either shop writes, for one `eth_getLogs` filter over both.
+export const CARD_TOPICS_ALL = [...new Set([...Object.values(CARD_TOPICS), ...Object.values(CARD_TOPICS_V2)])];
+// Which shop's layout a log holds: '2' for the royalty shop's, '1' for the first shop's, null for neither.
+export const topicVersion = (topic) => (topic === CARD_TOPICS_V2.listed || topic === CARD_TOPICS_V2.sold ? '2'
+  : Object.values(CARD_TOPICS).includes(topic) ? '1' : null);
+export const topicsOf = (version) => (String(version) === '2' ? CARD_TOPICS_V2 : CARD_TOPICS);
 export const TRANSMUTED = '0x3e648c46c06dc2b3dcf296da9794e939c1b8b1e055c4109f478010527361dca2';  // Project Zombi's Transmuted(address indexed owner, uint256 indexed zombiId, uint256 indexed zorgId, uint256 hybridId)
 const SEL = {
   post: '0x1f215b02', buy: '0xe39f80ab', buyWithTac: '0x1ebd4866', fill: '0xfae4b389', cancel: '0x3cdc4632', cancelBelow: '0xf28ad83b',
   listingId: '0x975d17ca', boxOf: '0x91c4e808', done: '0x388a3cf5', minNonce: '0xaa99fa98',
   ownerOf: '0x6352211e', isApprovedForAll: '0xe985e9c5', setApprovalForAll: '0xa22cb465', tokenURI: '0xc87b56dd', balanceOf: '0x70a08231',
 };
+// The royalty shop's own selectors: every call that takes a listing is a different function there, because its listing carries two more words. The calls that take
+// none -- a box, a nonce, a card -- are the same word at both shops, so only the six are listed here.
+const SEL_V2 = {
+  ...SEL,
+  post: '0x072ee7b4', buy: '0x769ac888', buyWithTac: '0xba1fdc83', fill: '0x3144d460', cancel: '0x0f509722', listingId: '0x1f7c6c93',
+  feeBps: '0x24a9d853', feeDue: '0x5cd1c615', royaltyOn: '0x190bd25d', royaltyDue: '0xfdc74bac',
+};
+const sel = (l) => (listingVersion(l) === '2' ? SEL_V2 : SEL);
 
 const strip = (h) => String(h ?? '').replace(/^0x/i, '').toLowerCase();
 const word = (v) => BigInt(v).toString(16).padStart(64, '0');
@@ -82,17 +123,27 @@ export const collectionOf = (address) => COLLECTIONS.find((c) => sameAddress(c.a
 // `payTo` in public); `expiry` is a unix time; `nonce` lets a seller call back everything under a number at once.
 export const LISTING_FIELDS = [['collection', 'address'], ['tokenId', 'uint256'], ['seller', 'address'], ['priceTac', 'uint256'], ['priceEth', 'uint256'], ['tacCommit', 'bytes32'],
   ['ethCommit', 'bytes32'], ['payTo', 'address'], ['expiry', 'uint64'], ['nonce', 'uint256']];
+// The royalty shop's listing says two more things, and the shop holds a seller to both: `feeBps`, the fee rate the sale pays (it cannot sell while the shop asks more),
+// and `royaltyBps`, the share of the price the collection's creator is paid (it cannot sell while the collection asks more). Both are fixed here and not read live at the
+// sale, so what the seller is left with -- the amount their note is written for -- is settled by what they signed and can never be moved by anyone afterwards.
+export const LISTING_FIELDS_V2 = [...LISTING_FIELDS, ['feeBps', 'uint16'], ['royaltyBps', 'uint16']];
+// Which shop a listing is for: one that says a royalty rate is the royalty shop's. (A listing is never valid at the other: the two shops' EIP-712 domains differ.)
+export const listingVersion = (l) => (l && l.royaltyBps !== undefined && l.royaltyBps !== null ? '2' : '1');
+export const fieldsOf = (version) => (String(version) === '2' ? LISTING_FIELDS_V2 : LISTING_FIELDS);
+export const shopOf = (version) => (String(version) === '2' ? CARDS_SHOP_V2 : CARDS_SHOP) || null;
 export function listingWords(l) {
-  return addrWord(l.collection) + word(l.tokenId) + addrWord(l.seller) + word(l.priceTac) + word(l.priceEth) + b32(l.tacCommit) + b32(l.ethCommit) + addrWord(l.payTo) + word(l.expiry) + word(l.nonce);
+  const head = addrWord(l.collection) + word(l.tokenId) + addrWord(l.seller) + word(l.priceTac) + word(l.priceEth) + b32(l.tacCommit) + b32(l.ethCommit) + addrWord(l.payTo) + word(l.expiry) + word(l.nonce);
+  return listingVersion(l) === '2' ? head + word(l.feeBps) + word(l.royaltyBps) : head;
 }
-// What the wallet is asked to sign: the shop's EIP-712 domain ("TacitShop", "1") and the listing, every number as a decimal string.
-export function listingTyped(l, shop = CARDS_SHOP, chainId = 1) {
-  const message = {};
-  for (const [k, t] of LISTING_FIELDS) message[k] = t === 'address' ? String(l[k]).toLowerCase() : t === 'bytes32' ? '0x' + b32(l[k]) : BigInt(l[k]).toString();
+// What the wallet is asked to sign: the shop's EIP-712 domain ("TacitShop", the shop's version) and the listing, every number as a decimal string. The version comes
+// from the listing itself, so a royalty listing can never be signed for the first shop, nor the other way about.
+export function listingTyped(l, shop = shopOf(listingVersion(l)), chainId = 1) {
+  const message = {}, fields = fieldsOf(listingVersion(l));
+  for (const [k, t] of fields) message[k] = t === 'address' ? String(l[k]).toLowerCase() : t === 'bytes32' ? '0x' + b32(l[k]) : BigInt(l[k]).toString();
   return {
     types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
-      Listing: LISTING_FIELDS.map(([name, type]) => ({ name, type })) },
-    primaryType: 'Listing', domain: { name: 'TacitShop', version: '1', chainId, verifyingContract: String(shop).toLowerCase() }, message,
+      Listing: fields.map(([name, type]) => ({ name, type })) },
+    primaryType: 'Listing', domain: { name: 'TacitShop', version: listingVersion(l), chainId, verifyingContract: String(shop).toLowerCase() }, message,
   };
 }
 // An order: what a private buyer pays a box for (the shop's `boxOf`). Kept here so the page can ask the shop where a box is; paying one is the private way to buy.
@@ -101,13 +152,44 @@ export function orderWords(o) {
 }
 
 // ── calldata ──
-export const listingIdData = (l) => SEL.listingId + listingWords(l);
-export const postData = (l, sig) => SEL.post + listingWords(l) + word(11 * 32) + tail(sig);
-export const buyData = (l, sig, to) => SEL.buy + listingWords(l) + word(12 * 32) + addrWord(to) + tail(sig);
-export const buyWithTacData = (l, sig, to, { deadline = 0, v = 0, r = '0x', s = '0x' } = {}) => SEL.buyWithTac + listingWords(l) + word(16 * 32) + addrWord(to) + word(deadline) + word(v) + b32(r) + b32(s) + tail(sig);
-export const fillData = (l, sig, o) => SEL.fill + listingWords(l) + word(18 * 32) + orderWords(o) + tail(sig);
-export const cancelData = (l) => SEL.cancel + listingWords(l);
+// Where the signature starts in each call: the listing's own words, then the offset word itself, then whatever stands between it and the signature (the recipient, the
+// permit, the order). Counted from the listing's field list, so the royalty shop's two extra words move every one of them without a number being written twice.
+const sigAt = (l, after) => word((fieldsOf(listingVersion(l)).length + 1 + after) * 32);
+export const listingIdData = (l) => sel(l).listingId + listingWords(l);
+export const postData = (l, sig) => sel(l).post + listingWords(l) + sigAt(l, 0) + tail(sig);
+export const buyData = (l, sig, to) => sel(l).buy + listingWords(l) + sigAt(l, 1) + addrWord(to) + tail(sig);
+export const buyWithTacData = (l, sig, to, { deadline = 0, v = 0, r = '0x', s = '0x' } = {}) => sel(l).buyWithTac + listingWords(l) + sigAt(l, 5) + addrWord(to) + word(deadline) + word(v) + b32(r) + b32(s) + tail(sig);
+export const fillData = (l, sig, o) => sel(l).fill + listingWords(l) + sigAt(l, 7) + orderWords(o) + tail(sig);
+export const cancelData = (l) => sel(l).cancel + listingWords(l);
 export const cancelBelowData = (nonce) => SEL.cancelBelow + word(nonce);
+// The royalty shop's own reads, for the seller's side of a listing. Ask the shop, never work them out here: the two shares settle what the seller is left with, and a
+// listing signed for any other amount than the shop's own arithmetic gives cannot be made good afterwards.
+export const feeBpsData = () => SEL_V2.feeBps;                                                  // feeBps(): the rate the shop asks of a new listing, in hundredths of a percent
+export const feeDueData = (price, bps) => SEL_V2.feeDue + word(price) + word(bps);              // feeDue(price, feeBps): what a listing at that rate pays
+export const royaltyOnData = (collection, tokenId, price) => SEL_V2.royaltyOn + addrWord(collection) + word(tokenId) + word(price);   // royaltyOn(): who the collection names, and what it asks
+export const royaltyDueData = (price, bps) => SEL_V2.royaltyDue + word(price) + word(bps);      // royaltyDue(price, royaltyBps): what a listing at that rate pays the creator
+// royaltyOn's answer: the address the creator is paid at and the amount it asks (zero and zero when the collection names none, or answers nothing a shop can use).
+export function decodeRoyalty(hexData) {
+  const d = strip(hexData || '');
+  if (d.length < 128) return null;
+  const to = '0x' + d.slice(24, 64), amount = BigInt('0x' + d.slice(64, 128));
+  return { to: to.toLowerCase(), amount };
+}
+// The royalty rate a listing must sign to cover what a collection asks on each of its prices: the smallest whole rate whose share, as the shop works it out, is at least
+// the amount asked. Given each price with the amount the collection asks on it. null when no rate within the shop's ceiling would cover it (the card cannot be listed).
+export function royaltyBpsFor(asks) {
+  let bps = 0n;
+  for (const { price, asked } of asks) {
+    // what the shop compares against is the asked amount as IT reads it: rounded down to the grain, as royaltyOn already gives it. A fraction of a grain is asked of nobody.
+    const p = BigInt(price || 0), raw = BigInt(asked || 0), a = raw - (raw % UNIT);
+    if (p <= 0n || a <= 0n) continue;
+    let want = (a * 10000n + p - 1n) / p;                        // the rate that price would need, rounded up
+    while (want <= MAX_ROYALTY_BPS && shareOn(p, want) < a) want += 1n;   // the shop rounds its share down to the grain: a rate that lands short is raised
+    if (want > MAX_ROYALTY_BPS) return null;
+    if (want > bps) bps = want;
+  }
+  return bps;
+}
 export const boxOfData = (o) => SEL.boxOf + orderWords(o);
 export const doneData = (id) => SEL.done + b32(id);
 export const minNonceData = (who) => SEL.minNonce + addrWord(who);
@@ -169,19 +251,30 @@ export function parseTokenUri(uri) {
   } catch { return null; }
 }
 
-// A Listed log's listing and signature (the data: ten words of listing, the offset of the signature, its length and bytes).
+// The shop a log was written by: its own address, which a node always gives. (Only a hand-made log has none; then the layout's own shop stands.)
+const shopAddr = (log) => (/^0x[0-9a-fA-F]{40}$/.test(String(log?.address || '')) ? String(log.address).toLowerCase() : null);
+// A seller's called-back nonce floor is the shop's own state, not the seller's: a nonce raised at one shop must not reach a listing at the other. Keyed by both. A log
+// with no address of its own (only a hand-made one has none) counts as the first shop's, which is what decodeListed falls back to as well, so the two always agree.
+const floorKey = (log, who) => `${shopAddr(log) || shopOf('1')}|${String(who).toLowerCase()}`;
+
+// A Listed log's listing and signature (the data: the listing's words, the offset of the signature, its length and bytes). Which shop wrote it is read from the log's
+// own first topic, so a shelf folded from both shops' logs keeps each listing in the layout its own shop holds it in -- and a listing carries the shop it is for.
 export function decodeListed(log) {
   const t = Array.isArray(log?.topics) ? log.topics : [], d = strip(log?.data || '');
-  if (t[0] !== CARD_TOPICS.listed || t.length < 4 || d.length < 64 * 12) return null;
+  const v = t[0] === CARD_TOPICS_V2.listed ? '2' : t[0] === CARD_TOPICS.listed ? '1' : null;
+  const n = v === '2' ? 12 : 10;                                   // the listing's own words, before the signature's offset
+  if (!v || t.length < 4 || d.length < 64 * (n + 2)) return null;
   const w = (i) => d.slice(64 * i, 64 * (i + 1)), big = (i) => BigInt('0x' + w(i)), addr = (i) => '0x' + w(i).slice(24);
   const l = { collection: addr(0), tokenId: big(1), seller: addr(2), priceTac: big(3), priceEth: big(4), tacCommit: '0x' + w(5), ethCommit: '0x' + w(6), payTo: addr(7), expiry: big(8), nonce: big(9) };
-  const off = Number(big(10)) * 2, len = Number(BigInt('0x' + d.slice(off, off + 64))) * 2, sig = d.slice(off + 64, off + 64 + len);
+  if (v === '2') { l.feeBps = big(10); l.royaltyBps = big(11); }
+  const off = Number(big(n)) * 2, len = Number(BigInt('0x' + d.slice(off, off + 64))) * 2, sig = d.slice(off + 64, off + 64 + len);
   if (sig.length !== len || len < 130) return null;
+  if (v === '2' && (l.feeBps > MAX_FEE_BPS || l.royaltyBps > MAX_ROYALTY_BPS)) return null;   // neither rate can be above what the shop itself takes: no shop writes such a log
   // the indexed words must say what the data says: a log that does not agree with itself is not the shop's
   if (!sameAddress('0x' + strip(t[2]).slice(-40), l.collection) || BigInt(t[3]) !== l.tokenId) return null;
   const id = '0x' + strip(t[1]).padStart(64, '0');
   if (!/^0x[0-9a-f]{64}$/.test(id)) return null;
-  return { id, listing: l, sig: '0x' + sig };
+  return { id, listing: l, sig: '0x' + sig, version: v, shop: shopAddr(log) || shopOf(v) };
 }
 
 // The shelf from the shop's logs (its four topics, any order): a listing posted and not sold, called back or under its seller's raised nonce, and not past its
@@ -197,22 +290,23 @@ export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = fal
   const live = new Map(), gone = new Set(), floor = new Map();
   for (const { l } of placed.sort((a, b) => a.at - b.at)) {
     const t = Array.isArray(l.topics) ? l.topics : [];
-    if (t[0] === CARD_TOPICS.listed) {
+    if (t[0] === CARD_TOPICS.listed || t[0] === CARD_TOPICS_V2.listed) {
       const x = decodeListed(l);
       if (x && !gone.has(x.id)) live.set(x.id, { ...x, block: num(l.blockNumber) });
-    } else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS.called) && t[1]) {
+    } else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS_V2.sold || t[0] === CARD_TOPICS.called) && t[1]) {
+      // a listing's id is its EIP-712 digest, and the two shops' domains differ, so one id is never both shops': the ids of either stand apart on their own
       const id = '0x' + strip(t[1]).padStart(64, '0');
       gone.add(id); live.delete(id);
     } else if (t[0] === CARD_TOPICS.calledBelow && t[1]) {
-      const who = '0x' + strip(t[1]).slice(-40), n = decodeWord(l.data);
-      if (n !== null) floor.set(who, n > (floor.get(who) ?? 0n) ? n : floor.get(who));
+      const k = floorKey(l, '0x' + strip(t[1]).slice(-40)), n = decodeWord(l.data);
+      if (n !== null) floor.set(k, n > (floor.get(k) ?? 0n) ? n : floor.get(k));
     }
   }
   const newest = new Map(), every = [];
   for (const x of live.values()) {
     const L = x.listing;
     if (!collectionOf(L.collection)) continue;
-    if (L.expiry < BigInt(now) || L.nonce < (floor.get(L.seller.toLowerCase()) ?? 0n)) continue;
+    if (L.expiry < BigInt(now) || L.nonce < (floor.get(`${x.shop}|${L.seller.toLowerCase()}`) ?? 0n)) continue;
     every.push(x);
     const card = `${L.collection.toLowerCase()}:${L.tokenId}:${L.seller.toLowerCase()}`, had = newest.get(card);
     if (!had || x.block > had.block) newest.set(card, x);
@@ -234,35 +328,39 @@ export function compactCards(logs, now = Math.floor(Date.now() / 1000)) {
   const gone = new Map(), floor = new Map(), listed = [];
   for (const { l, at } of placed) {
     const t = Array.isArray(l.topics) ? l.topics : [];
-    if (t[0] === CARD_TOPICS.listed) { const x = decodeListed(l); if (x) listed.push({ l, x }); }
-    else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS.called) && t[1]) { const id = '0x' + strip(t[1]).padStart(64, '0'); if (!gone.has(id)) gone.set(id, l); }
+    if (t[0] === CARD_TOPICS.listed || t[0] === CARD_TOPICS_V2.listed) { const x = decodeListed(l); if (x) listed.push({ l, x }); }
+    else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS_V2.sold || t[0] === CARD_TOPICS.called) && t[1]) { const id = '0x' + strip(t[1]).padStart(64, '0'); if (!gone.has(id)) gone.set(id, l); }
     else if (t[0] === CARD_TOPICS.calledBelow && t[1]) {
-      const who = '0x' + strip(t[1]).slice(-40), n = decodeWord(l.data);
-      if (n !== null && n > (floor.get(who)?.n ?? -1n)) floor.set(who, { n, l });
+      const k = floorKey(l, '0x' + strip(t[1]).slice(-40)), n = decodeWord(l.data);
+      if (n !== null && n > (floor.get(k)?.n ?? -1n)) floor.set(k, { n, l });
     }
   }
   const out = [];
-  for (const l of gone.values()) out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: '0x' });
-  for (const { l, n } of floor.values()) out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: l.data });
+  // each log keeps the shop that wrote it: with two shops open the nonce a seller called back at one must not reach their listings at the other
+  for (const l of gone.values()) out.push({ address: l.address, blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: '0x' });
+  for (const { l } of floor.values()) out.push({ address: l.address, blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: l.data });
   for (const { l, x } of listed) {
     const L = x.listing;
-    if (gone.has(x.id) || L.expiry < BigInt(now) || L.nonce < (floor.get(L.seller.toLowerCase())?.n ?? 0n)) continue;
-    out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: l.topics, data: l.data });
+    if (gone.has(x.id) || L.expiry < BigInt(now) || L.nonce < (floor.get(floorKey(l, L.seller))?.n ?? 0n)) continue;
+    out.push({ address: l.address, blockNumber: l.blockNumber, logIndex: l.logIndex, topics: l.topics, data: l.data });
   }
   return out.sort((a, b) => (num(a.blockNumber) * 1e6 + num(a.logIndex)) - (num(b.blockNumber) * 1e6 + num(b.logIndex)));    // in the chain's order, whatever order they came in
 }
-export const CARDS_SCAN_VERSION = 1;
-// What a browser keeps of the shop scan: the shop, where it began, the settled block it was read to, and the logs of compactCards.
-export const cardsScan = (shop, from, to, logs, now) => ({ v: CARDS_SCAN_VERSION, shop: String(shop).toLowerCase(), from, to, logs: compactCards(logs, now) });
-// A scan read back from the browser's storage as { to, logs } to start from, or null when it is not one for this shop and start block. It is only a head start: the listings it
+export const CARDS_SCAN_VERSION = 2;                      // 2: both shops in one scan, each log keeping the shop that wrote it
+// Every shop a scan covers, as one word to compare: both shops are read in a single filter, so one kept scan stands for both.
+export const scanShops = (shops) => (Array.isArray(shops) ? shops : [shops]).filter(Boolean).map((a) => String(a).toLowerCase()).sort().join(',');
+// What a browser keeps of the shop scan: the shops, where it began, the settled block it was read to, and the logs of compactCards.
+export const cardsScan = (shops, from, to, logs, now) => ({ v: CARDS_SCAN_VERSION, shop: scanShops(shops), from, to, logs: compactCards(logs, now) });
+// A scan read back from the browser's storage as { to, logs } to start from, or null when it is not one for these shops and start block. It is only a head start: the listings it
 // shows are each checked against the chain before they stand (stillGood), and the last `rewind` blocks are read again, so a reorganisation of that depth cannot leave a stale log.
-export function validCardsScan(s, shop, from, { rewind = 64 } = {}) {
+export function validCardsScan(s, shops, from, { rewind = 64 } = {}) {
   try {
-    if (!s || s.v !== CARDS_SCAN_VERSION || String(s.shop).toLowerCase() !== String(shop).toLowerCase() || s.from !== from) return null;
+    if (!s || s.v !== CARDS_SCAN_VERSION || String(s.shop).toLowerCase() !== scanShops(shops) || s.from !== from) return null;
     if (!Number.isSafeInteger(s.to) || s.to < from - 1 || !Array.isArray(s.logs) || s.logs.length > 20000) return null;
     for (const l of s.logs) {
       if (!l || !Array.isArray(l.topics) || l.topics.length < 2 || l.topics.length > 4 || !l.topics.every((x) => /^0x[0-9a-f]{64}$/i.test(x)) || typeof l.data !== 'string' || !/^0x[0-9a-f]*$/i.test(l.data)) return null;
-      if (![CARD_TOPICS.listed, CARD_TOPICS.sold, CARD_TOPICS.called, CARD_TOPICS.calledBelow].includes(l.topics[0])) return null;
+      if (!CARD_TOPICS_ALL.includes(l.topics[0])) return null;
+      if (l.address !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(String(l.address))) return null;
       const b = num(l.blockNumber);
       if (!Number.isSafeInteger(b) || b < from || b > s.to || !Number.isSafeInteger(num(l.logIndex))) return null;
     }
@@ -309,9 +407,18 @@ export function cardName(collection, tokenId) {
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
 
 // ── money ──
-// The fee the shop takes from a price (rounded down to the grain) and what the seller is left with.
-export function feeOn(price) { const f = (BigInt(price) * FEE_BPS) / 10000n; return f - (f % UNIT); }
-export const sellerGets = (price) => BigInt(price) - feeOn(price);
+// A rate in hundredths of a percent as a percent to read: 500 -> "5%", 50 -> "0.5%", 25 -> "0.25%".
+export const pctText = (bps) => `${(Number(bps) / 100).toFixed(2).replace(/\.?0+$/, '')}%`;
+// A share of a price, as the shop works one out: rounded down to the grain, so what is paid is always a whole number of them (TacitShopV2._checkFee and _checkRoyalty).
+export const shareOn = (price, bps) => { const f = (BigInt(price) * BigInt(bps)) / 10000n; return f - (f % UNIT); };
+// The fee the shop takes from a price. With no rate given it is the first shop's, fixed at 1% for good; a royalty listing says its own rate and pays that one.
+export function feeOn(price, bps = FEE_BPS) { return shareOn(price, bps); }
+export const feeOnListing = (l, price) => shareOn(price, listingVersion(l) === '2' ? l.feeBps : FEE_BPS);
+// What the collection's creator is paid from a price: nothing at the first shop, and at the royalty shop the share the listing itself fixed.
+export const royaltyOnListing = (l, price) => (listingVersion(l) === '2' ? shareOn(price, l.royaltyBps) : 0n);
+// What the seller is left with: the price less the fee, less the royalty. This is the amount their note is written for, so it must be worked out exactly as the shop does
+// -- a note written for any other amount is paid into the pool and can never be claimed. Read the two shares off the shop itself (feeDue, royaltyDue) before signing.
+export const sellerGets = (price, l = null) => (l ? BigInt(price) - feeOnListing(l, price) - royaltyOnListing(l, price) : BigInt(price) - feeOn(price));
 // A card priced in both: what paying its TAC price with ETH (swapped on the pool) saves against its ETH price, as a percent, when it saves enough to say so (3% or
 // more, so a few cents of gas and quote noise never move the default); otherwise null and the ETH price stands.
 export function swapSaving(priceEth, swapIn) {
@@ -468,8 +575,14 @@ export function pickPrivateNote(notes, need) {
 // An order deadline rounded up to ten minutes, so it does not carry the second the order was made.
 export const coarseDeadline = (now, ttl = ORDER_TTL) => BigInt(Math.ceil((now + ttl) / 600) * 600);
 
-// CardZap's buyWithEth(bytes swapData, Listing l, bytes sig, address to): the swap call, the listing inline, the signature, the card's recipient
-export const zapBuyData = (swapData, l, sig, to) => '0x3e2a9095' + word(13 * 32) + listingWords(l) + word(13 * 32 + (tail(swapData).length / 2)) + addrWord(to) + tail(swapData) + tail(sig);
+// CardZap's buyWithEth(bytes swapData, Listing l, bytes sig, address to): the swap call, the listing inline, the signature, the card's recipient.
+// The zap was built for the FIRST shop and holds its address and its listing shape for good, so it can never pay for a royalty listing: `zapOf` gives null for one and the
+// page takes the two steps instead (swap the ETH into the buyer's own wallet, then buy with the TAC). A royalty listing passed here is refused rather than mis-encoded.
+export const zapOf = (l) => (listingVersion(l) === '2' ? null : CARD_ZAP);
+export const zapBuyData = (swapData, l, sig, to) => {
+  if (listingVersion(l) === '2') throw new Error('the zap cannot buy a royalty-shop listing');
+  return '0x3e2a9095' + word(13 * 32) + listingWords(l) + word(13 * 32 + (tail(swapData).length / 2)) + addrWord(to) + tail(swapData) + tail(sig);
+};
 
 // ── paying from the Tacit chain ──
 // The chain's exits credit an address (TacitBlocks.owed) and the shop takes in what the chain owes an order's box when it fills, so a buyer pays by exiting exactly the
@@ -508,13 +621,25 @@ export function listingsFromApi(rows) {
     if (!r || !H.test(r.id || '') || !A.test(r.collection || '') || !A.test(r.seller || '') || !A.test(r.payTo || '') || !collectionOf(r.collection)) continue;
     if (![r.tokenId, r.priceTac, r.priceEth, r.expiry, r.nonce].every((v) => N.test(String(v))) || !H.test(r.tacCommit || '') || !H.test(r.ethCommit || '')) continue;
     if (!/^0x([0-9a-fA-F]{2}){65,2048}$/.test(r.sig || '')) continue;
-    out.push({ id: r.id.toLowerCase(), listing: { collection: r.collection, tokenId: BigInt(r.tokenId), seller: r.seller, priceTac: BigInt(r.priceTac), priceEth: BigInt(r.priceEth), tacCommit: r.tacCommit,
-      ethCommit: r.ethCommit, payTo: r.payTo, expiry: BigInt(r.expiry), nonce: BigInt(r.nonce) }, sig: r.sig, block: 0 });
+    // A row that says nothing about a royalty is the first shop's, as every row was before the royalty shop opened. One that says which shop it is for must name a shop
+    // this page knows, and its two rates must be whole numbers no higher than that shop's own ceilings: anything else is dropped rather than guessed at.
+    const v = r.version !== undefined ? String(r.version) : r.royaltyBps !== undefined ? '2' : '1';
+    if (v !== '1' && v !== '2') continue;
+    if (r.shop !== undefined && !BOARDS.some((b) => sameAddress(b.shop, r.shop) && b.version === v)) continue;
+    const listing = { collection: r.collection, tokenId: BigInt(r.tokenId), seller: r.seller, priceTac: BigInt(r.priceTac), priceEth: BigInt(r.priceEth), tacCommit: r.tacCommit,
+      ethCommit: r.ethCommit, payTo: r.payTo, expiry: BigInt(r.expiry), nonce: BigInt(r.nonce) };
+    if (v === '2') {
+      if (![r.feeBps, r.royaltyBps].every((x) => /^\d{1,5}$/.test(String(x)))) continue;
+      listing.feeBps = BigInt(r.feeBps); listing.royaltyBps = BigInt(r.royaltyBps);
+      if (listing.feeBps > MAX_FEE_BPS || listing.royaltyBps > MAX_ROYALTY_BPS) continue;
+    }
+    out.push({ id: r.id.toLowerCase(), listing, sig: r.sig, block: 0, version: v, shop: shopOf(v) });
   }
   return out;
 }
 export const listingRows = (list) => list.map((x) => ({ id: x.id, collection: x.listing.collection, tokenId: x.listing.tokenId.toString(), seller: x.listing.seller, priceTac: x.listing.priceTac.toString(), priceEth: x.listing.priceEth.toString(),
-  tacCommit: x.listing.tacCommit, ethCommit: x.listing.ethCommit, payTo: x.listing.payTo, expiry: x.listing.expiry.toString(), nonce: x.listing.nonce.toString(), sig: x.sig }));
+  tacCommit: x.listing.tacCommit, ethCommit: x.listing.ethCommit, payTo: x.listing.payTo, expiry: x.listing.expiry.toString(), nonce: x.listing.nonce.toString(), sig: x.sig,
+  ...(listingVersion(x.listing) === '2' ? { version: '2', shop: CARDS_SHOP_V2, feeBps: Number(x.listing.feeBps), royaltyBps: Number(x.listing.royaltyBps) } : {}) }));
 // What a seller can look at when naming a price: the cheapest live listing and the latest sale of the same kind of card (a Zombi against Zombis, a zOrg against zOrgz), in the
 // currency being priced, and a few one-tap prices from them. `own` is the id of this card's listing already on the shelf (left out of the floor). Vanity addresses are priced
 // by their zeros, not by their kind, so they get none. null when there is nothing to say.
