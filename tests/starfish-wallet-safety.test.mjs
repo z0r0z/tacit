@@ -75,3 +75,13 @@ test('a forced entry is waited for, recorded, and a second press does not pay ag
   await assert.rejects(T.force(wallet, payload), /already forced/);
   assert.equal(sent, before + 1, 'no second transaction');
 });
+
+test('one endpoint that gives another value for a contract setting does not stop the wallet; a tie does', async () => {
+  const w = (n) => '0x' + word(n);
+  T.configure({ readEach: async () => [w(7), w(7), w(9)] });
+  assert.equal(await T.readWordQuorum('0x' + '11'.repeat(20), 'abcdef01'), word(7));
+  T.configure({ readEach: async () => [w(7), w(9)] });
+  await assert.rejects(T.readWordQuorum('0x' + '11'.repeat(20), 'abcdef01'), /Too few Ethereum endpoints agreed/);
+  T.configure({ readEach: async () => [w(7), null, w(7)] });
+  assert.equal(await T.readWordQuorum('0x' + '11'.repeat(20), 'abcdef01'), word(7));
+});
