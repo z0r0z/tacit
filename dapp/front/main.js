@@ -11025,7 +11025,7 @@ const leaderState = (base) => {
   p.catch(() => { if (LEADER.get(base)?.p === p) LEADER.delete(base); });
   return p;
 };
-// V1 reports landed spends and settlements. Starfish /state reports nullifiers (including
+// The Tacit chain reports landed spends and settlements. Starfish /state reports nullifiers (including
 // deposit keys) and pending deposits, neither of which counts landed operations.
 function activityCount(value) {
   const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
