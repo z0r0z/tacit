@@ -793,9 +793,9 @@ services:
         sync: false
       # decided by z (see the table)
       - key: POINTS_LP_SCHEDULE
-        value: "20809:daily=111.11,create=0,cap=0.003"
+        value: "20809:daily=333,create=0,cap=0.005;20839:daily=166,create=0,cap=0.005"
       - key: POINTS_LP_POCKET_WEI
-        value: "10000000000000000000000"
+        value: "19950000000000000000000"
       # the program's end (1805673600) plus 6 hours: this campaign asks its end of the time a day is paid, and its last day is paid about 30 minutes after it ends (see the table)
       - key: POINTS_LP_END_SEC
         value: "1805695200"

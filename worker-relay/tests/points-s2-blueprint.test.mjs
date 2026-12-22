@@ -48,9 +48,9 @@ const END = '1805673600', LP_END = '1805695200';
 const DECIDED = {
   POINTS_MINE_SCHEDULE: '20809:daily=133.33,cap=0.004', POINTS_MINE_POCKET_WEI: '12000000000000000000000', POINTS_MINE_END_SEC: END,
   POINTS_CEREMONY_SCHEDULE: '20809:daily=17.22,cap=0.0333', POINTS_CEREMONY_POCKET_WEI: '1550000000000000000000', POINTS_CEREMONY_END_SEC: END,
-  POINTS_LP_SCHEDULE: '20809:daily=111.11,create=0,cap=0.003', POINTS_LP_POCKET_WEI: '10000000000000000000000', POINTS_LP_END_SEC: LP_END,
+  POINTS_LP_SCHEDULE: '20809:daily=333,create=0,cap=0.005;20839:daily=166,create=0,cap=0.005', POINTS_LP_POCKET_WEI: '19950000000000000000000', POINTS_LP_END_SEC: LP_END,
 };
-test('the three bonus pockets are the ones z decided on 2026-12-22 (V1 pool pockets cut): proof mining 12,000, ceremony 1,550, TAC/ETH pool liquidity 10,000 TAC, each paid over 90 days from day 20809, none able to overspend', () => {
+test('the three bonus pockets are the ones z decided on 2026-12-22 (V1 pool pockets cut): proof mining 12,000, ceremony 1,550, TAC/ETH pool liquidity 19,950 TAC (front-loaded: 333 a day for 30 days, then 166), each paid over 90 days from day 20809, none able to overspend', () => {
   for (const [k, v] of Object.entries(DECIDED)) assert.equal(S2.env[k], v, k);
   const pocketKeys = S2.keys.filter((k) => /^POINTS_(MINE|CEREMONY|TETHBTC|TETHBTC_LP|TOKPOOL|LP)_(POCKET_WEI|END_SEC|SCHEDULE)$/.test(k));
   assert.deepEqual(pocketKeys.sort(), Object.keys(DECIDED).sort(), 'no other pocket setting: the tETH and token-pool pockets are gone');
@@ -58,14 +58,16 @@ test('the three bonus pockets are the ones z decided on 2026-12-22 (V1 pool pock
   for (const prefix of ['MINE', 'CEREMONY', 'LP']) {
     const wei = BigInt(S2.env[`POINTS_${prefix}_POCKET_WEI`]), warn = [], sched = parseLpSchedule(S2.env[`POINTS_${prefix}_SCHEDULE`], (m) => warn.push(m));
     assert.deepEqual(warn, [], prefix);
-    assert.equal(sched.length, 1, `${prefix}: one entry`);
+    assert.equal(sched.length, prefix === 'LP' ? 2 : 1, `${prefix}: one entry, the liquidity campaign two (333 TAC a day for 30 days, then 166)`);
     assert.equal(sched[0].fromDay, FIRST_DAY, `${prefix}: keyed from the program's first day`);
-    assert.ok(sched[0].dailyWei * 90n <= wei, `${prefix}: 90 days of its daily amount never pass the pocket`);
-    assert.ok(wei - sched[0].dailyWei * 90n < 90n * 10n ** 16n, `${prefix}: and fall short of it by under a cent a day`);
+    if (prefix === 'LP') assert.equal(sched[1].fromDay, FIRST_DAY + 30, 'LP: the second step starts 30 days in');
+    const paid90 = sched.reduce((sum, e, i) => sum + e.dailyWei * BigInt((i + 1 < sched.length ? sched[i + 1].fromDay : FIRST_DAY + 90) - e.fromDay), 0n);
+    assert.ok(paid90 <= wei, `${prefix}: 90 days of its daily amounts never pass the pocket`);
+    assert.ok(wei - paid90 < 90n * 10n ** 16n, `${prefix}: and fall short of it by under a cent a day`);
     total += wei; dailies += sched[0].dailyWei;
   }
-  assert.equal(total, 23_550n * WAD);
-  assert.equal(dailies, 26166n * 10n ** 16n, 'the three dailies add up to 261.66 TAC');
+  assert.equal(total, 33_500n * WAD);
+  assert.equal(dailies, 48355n * 10n ** 16n, 'the three first-day dailies add up to 483.55 TAC');
   assert.equal(parseLpSchedule(S2.env.POINTS_LP_SCHEDULE)[0].createWei, 0n, 'the liquidity campaign pays no opening bonus');
   // every end is the program's, the start of the day after its last day (2027-03-22T00:00:00Z), but the liquidity campaign's: six hours later
   assert.equal(Number(END), (FIRST_DAY + 90) * 86400);
@@ -336,12 +338,12 @@ test('the liquidity campaign\'s end, 1805695200: its last day, 20898, is paid (e
   assert.equal(end, Number(S2.env.POINTS_MINE_END_SEC) + 6 * HOUR, 'the blueprint\'s end is the others\' plus six hours');
   const asBlueprint = await run(end);
   assert.ok(asBlueprint.lastDay && BigInt(asBlueprint.lastDay) > 0n, `the program's last day is paid at the blueprint's end (${asBlueprint.lastDay}): ${asBlueprint.said.join(' | ')}`);
-  assert.equal(BigInt(asBlueprint.lastDay), 5999999999999999988n, 'it pays the holder what the cap allows: 0.003 TAC per dollar of the 2,000 dollar pool, a day (6 TAC less rounding), well under the schedule\'s 111.11');
+  assert.equal(BigInt(asBlueprint.lastDay), 9999999999999999981n, 'it pays the holder what the cap allows: 0.005 TAC per dollar of the 2,000 dollar pool, a day (10 TAC less rounding), well under the schedule\'s 166');
   assert.equal(asBlueprint.after, undefined, 'the day after it is not paid');
   assert.ok(asBlueprint.said.some((m) => /lp credits wait: ended \(day 20899/.test(m)), `day 20899 is held for the campaign having ended: ${asBlueprint.said.join(' | ')}`);
   // the margin: settled five and a half hours after the day ended it is still paid; one second after the end it is held
   const late = await run(end, T(LAST + 1) + 5.5 * HOUR);
-  assert.equal(BigInt(late.lastDay ?? 0), 5999999999999999988n, `day 20898, first settled 5.5 hours after it ended, is paid: ${late.said.join(' | ')}`);
+  assert.equal(BigInt(late.lastDay ?? 0), 9999999999999999981n, `day 20898, first settled 5.5 hours after it ended, is paid: ${late.said.join(' | ')}`);
   const tooLate = await run(end, end + 1);
   assert.equal(tooLate.lastDay, undefined, 'settled one second after the campaign\'s end it is not');
   assert.ok(tooLate.said.some((m) => /lp credits wait: ended \(day 20898/.test(m)), `it is held for the campaign having ended: ${tooLate.said.join(' | ')}`);
