@@ -308,7 +308,7 @@ const word = (pv, i) => pv.subarray(32 * i, 32 * i + 32);
 /// state it leads to does not hash to the digest in its public values: after a refusal the replay is spent, and a new one starts again.
 export class Replay {
   constructor({ chainId, landing }) {
-    this.height = 0;
+    this.height = 0; this.refused = false;
     this.chain = chainBinding(chainId, landing);
     this.notes = new Notes();
     this.nf = new NfTree();
@@ -332,7 +332,9 @@ export class Replay {
   digest() { return stateDigest(this.stateBytes()); }
   apply({ height, pv, leaves, nullifiers }) {
     const fail = (what) => Object.assign(new Error(`Block ${height}'s record does not rebuild to the state Ethereum holds for it (${what}).`), { code: 'EXODUS_REPLAY_MISMATCH', height, what });
+    if (this.refused) throw new Error('This replay refused a block and cannot go on: a new one has to start again.');
     if (height !== this.height + 1) throw new Error(`The rebuild expected block ${this.height + 1}, not ${height}.`);
+    this.refused = true;   // until the block is through: a refusal anywhere below leaves the trees half changed, and the replay spent
     if (pv.length !== 32 * BLOCK_WORDS || leaves.length % 32 || nullifiers.length % 32) throw fail('malformed record');
     if (!same(word(pv, 0), this.last)) throw fail('the state before it');
     this.notes.append(Array.from({ length: leaves.length / 32 }, (_, i) => elements(leaves, 32 * i)));
@@ -344,7 +346,7 @@ export class Replay {
     this.pools = pv.slice(32 * 13, 32 * 15);
     const next = this.digest();
     if (!same(word(pv, 1), next)) throw fail('state');
-    this.last = next; this.height = height;
+    this.last = next; this.height = height; this.refused = false;
   }
   /// Whether `nullifier` is already spent: in the tree.
   spent(nullifier) { return this.nf.has(nullifier); }
@@ -372,25 +374,26 @@ const num = (d, at) => {
 const inside = (d, at, len) => { if (at < 0 || len < 0 || at + len > d.length) throw new Error('a Published log is shorter than it says'); };
 const bytesAt = (d, at) => { inside(d, at, 32); const n = num(d, at); inside(d, at + 32, n); return d.subarray(at + 32, at + 32 + n); };
 const wordsAt = (d, at) => { inside(d, at, 32); const n = num(d, at); inside(d, at + 32, n * 32); return d.subarray(at + 32, at + 32 + n * 32); };
-/// One `Published(uint256 indexed height, bytes publicValues, Lists lists)` log -> what a replay applies: its height, public values, the
-/// leaves of its new notes and its nullifiers.
+/// One `Published(uint256 indexed height, bytes publicValues, Lists lists)` log -> what a replay applies (its height, public values, the
+/// leaves of its new notes and its nullifiers) and what a wallet scans for its own notes (the notes' memos and the deposit records).
 export function decodePublished(log) {
   const d = typeof log.data === 'string' ? unhex(log.data) : log.data;
   const height = Number(BigInt(log.topics[1]));
   const lists = num(d, 32), member = (i) => num(d, lists + 32 * i) + lists;   // offsets in the Lists tuple are from its start
-  return { height, pv: bytesAt(d, num(d, 0)).slice(), leaves: bytesAt(d, member(0)).slice(), nullifiers: wordsAt(d, member(2)).slice() };
+  return { height, pv: bytesAt(d, num(d, 0)).slice(), leaves: bytesAt(d, member(0)).slice(), memos: bytesAt(d, member(1)).slice(), nullifiers: wordsAt(d, member(2)).slice(), deposits: bytesAt(d, member(4)).slice() };
 }
 
 const tick = () => new Promise((ok) => setTimeout(ok, 0));
 /// Replays blocks 1 to `height` of the landing contract from its logs. `getLogs` takes `{ address, topics, fromBlock, toBlock }` as
 /// `eth_getLogs` does (the page's own reader of logs); `chunk` heights are asked at a time. `onProgress({ done, of })` is called after each
-/// chunk, and the event loop is given back every few tens of milliseconds, so the page stays usable. -> the Replay, at `height`.
-export async function replayFromEthereum({ landing, chainId, height, getLogs, fromBlock = '0x0', chunk = 100, onProgress, signal }) {
+/// chunk, and the event loop is given back every few tens of milliseconds, so the page stays usable. A `replay` already made goes on from its
+/// own height. -> the Replay, at `height`.
+export async function replayFromEthereum({ landing, chainId, height, getLogs, fromBlock = '0x0', chunk = 100, onProgress, signal, replay = null }) {
   if (typeof getLogs !== 'function') throw new Error('This page cannot read Ethereum logs.');
-  const rp = new Replay({ chainId, landing });
+  const rp = replay || new Replay({ chainId, landing });
   const aborted = () => { if (signal?.aborted) throw new DOMException('The rebuild was cancelled.', 'AbortError'); };
   let rested = Date.now();
-  for (let from = 1; from <= height; from += chunk) {
+  for (let from = rp.height + 1; from <= height; from += chunk) {
     aborted();
     const to = Math.min(from + chunk - 1, height), heights = [];
     for (let h = from; h <= to; h++) heights.push(h);
