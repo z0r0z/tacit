@@ -11041,8 +11041,38 @@ const FEED = {
   pmbet: (r) => ({ icons: ['tk-eth'], what: 'A prediction-market bet', amt: `${twoFig(r.amount)} ETH` }),
   pmcreate: () => ({ icons: ['tk-eth'], what: 'A prediction market opened' }),
 };
+// Two more sources for the tape, both public and with a time the chain or the shop gave: what the Starfish (V2) pool took in and paid out in its newest landed blocks (an
+// asset and an amount, never who), and the NFT shop's newest sales. A listing carries no time of its own and there is no bid feed, so neither is drawn.
+const SFT = { p: null, at: 0 }, SF_UNITS = { 1: ['ETH', 'tk-eth'], 2: ['TAC', 'tk-tac'], 3: ['DAI', 'tk-dai'], 4: ['wstETH', 'tk-wsteth'] };
+async function readStarfishTape() {
+  let h = 0;
+  try { h = Number(SF.state?.height) || 0; } catch { h = 0; }
+  if (!h) h = Number((await fetch(`${API}/v2-beta/state`, { signal: within(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null))?.height) || 0;
+  if (!h) return [];
+  const j = await fetch(`${API}/v2-beta/blocks?from=${Math.max(1, h - 11)}&limit=12`, { signal: within(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const word = (hex, i) => BigInt('0x' + (String(hex).replace(/^0x/, '').slice(i * 64, i * 64 + 64) || '0'));
+  const ev = [];
+  for (const b of Array.isArray(j?.blocks) ? j.blocks : []) {
+    const at = Number(b.time);
+    if (!at) continue;
+    for (const [list, what] of [[b.deposits, 'into Starfish'], [b.exits, 'out of Starfish']]) for (const x of Array.isArray(list) ? list : []) {
+      const a = SF_UNITS[Number(word(x, 0))], n = word(x, 1);
+      if (a && n > 0n) ev.push({ t: at, icons: [a[1]], what: `${a[0]} ${what}`, amt: `${twoFig(n * 10n ** 10n)} ${a[0]}` });      // the pool counts in 8 places
+    }
+  }
+  return ev;
+}
+async function readSalesTape() {
+  const j = await fetch(`${API}/shop/sales`, { signal: within(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return (Array.isArray(j?.sales) ? j.sales : []).slice(0, 6).filter((s) => s?.at && s.price).map((s) => ({ t: Number(s.at), icons: [s.eth ? 'tk-eth' : 'tk-tac'], what: 'An NFT sold', amt: `${twoFig(s.price)} ${s.eth ? 'ETH' : 'TAC'}` }));
+}
+function readTapeExtra() {
+  if (SFT.p && Date.now() - SFT.at < 60e3) return SFT.p;
+  SFT.at = Date.now();
+  return (SFT.p = Promise.all([readStarfishTape().catch(() => []), readSalesTape().catch(() => [])]).then((a) => a.flat()));
+}
 const twoFig = (wei) => nfmt({ maximumSignificantDigits: 2 }).format(Number(BigInt(wei) / 10n ** 12n) / 1e6);
-function tapeEvents(d, rec) {
+function tapeEvents(d, rec, extra = []) {
   const latest = (xs, n) => xs.filter((t) => t).sort((a, b) => b - a).slice(0, n);
   const latestIn = (xs, n) => xs.filter(([t]) => t).sort((a, b) => b[0] - a[0]).slice(0, n);
   const ev = [];
@@ -11052,14 +11082,15 @@ function tapeEvents(d, rec) {
     for (const [t, v] of latestIn(d.eth?.series?.ins || [], 6)) ev.push({ t, ...FEED.wrap({ amount: v }) });
     for (const x of d.dev || []) for (const [t, v] of latestIn(x.series?.ins || [], 4)) ev.push({ t, ...FEED.evmpooldeposit({ amount: v, chain: x.chain }) });
   }
+  ev.push(...extra);
   for (const t of latest(d?.link?.times?.settles || [], 6)) ev.push({ t, icons: ['tk-tac'], what: 'A private transaction settled' });
   for (const t of latest(d?.link?.times?.attests || [], 4)) ev.push({ t, icons: ['tk-btc', 'tk-eth'], what: 'Bitcoin proven on Ethereum' });
   const out = [];
   for (const e of ev.sort((a, b) => b.t - a.t)) { const same = out.find((o) => o.what === e.what && o.amt === e.amt && o.chain === e.chain && o.t - e.t < 6 * 3600); if (same) same.n++; else out.push({ ...e, n: 1 }); }
   return out.slice(0, 18);
 }
-function paintTape(d, rec) {
-  const box = $('#tape'), run = $('#tape-run'), ev = tapeEvents(d, rec);
+function paintTape(d, rec, extra = []) {
+  const box = $('#tape'), run = $('#tape-run'), ev = tapeEvents(d, rec, extra);
   if (!ev.length) { box.hidden = true; return; }
   const key = ev.map((e) => `${e.t}${e.what}${e.n}${e.chain || ''}`).join();
   if (key === TAPE.key) { for (const el of $$('time[data-t]', run)) el.textContent = ago(Number(el.dataset.t) * 1000); return; }
@@ -11072,7 +11103,7 @@ function paintTape(d, rec) {
   if (half > 0 && half < strip) fill(Math.ceil(strip / half));
   run.style.setProperty('--tape-s', `${Math.max(60, Math.round(run.scrollWidth / 2 / 24))}s`);
 }
-const refreshTape = () => Promise.all([readStats().catch(() => null), readRecent()]).then(([d, rec]) => paintTape(d, rec)).catch(() => {});
+const refreshTape = () => Promise.all([readStats().catch(() => null), readRecent(), readTapeExtra().catch(() => [])]).then(([d, rec, extra]) => paintTape(d, rec, extra)).catch(() => {});
 
 // Shield opens on Starfish beta, the new pool, for the coins it holds: ETH, TAC, wstETH and DAI, and dollars zapped into DAI in the same transaction.
 // The card here picks the coin and the amount; the Starfish page signs, proves and shows the node's fee. The V1 pool's shield stays a press away
