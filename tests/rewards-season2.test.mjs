@@ -244,8 +244,8 @@ test('the earn list\'s Points row: season 1\'s program line until it is over, se
   const s1Live = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 88, programDays: 90 }, s1Over = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 91, programDays: 90 };
   assert.equal(line(s1Live, '2026-12-20T12:00:00Z'), '1,111|[on]Day 88 of 90 · split by points', 'season 1 running: its own line, as before');
   assert.equal(line(s1Over, '2026-12-21T23:59:59Z'), '|[off]The program has ended', 'season 1 over, season 2 not yet started: as before');
-  assert.equal(line(s1Over, '2026-12-22T00:00:00Z'), '706|[on]Season 2 · Day 1 of 90 · Starfish, proving and liquidity', 'season 2\'s first day');
-  assert.equal(line(s1Over, '2027-03-21T23:59:59Z'), '706|[on]Season 2 · Day 90 of 90 · Starfish, proving and liquidity', 'season 2\'s last day');
+  assert.equal(line(s1Over, '2026-12-22T00:00:00Z'), '706|[on]Season 2 · Day 1 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s first day');
+  assert.equal(line(s1Over, '2027-03-21T23:59:59Z'), '706|[on]Season 2 · Day 90 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s last day');
   assert.equal(line(s1Over, '2027-03-22T00:00:00Z'), '|[off]The program has ended', 'after season 2\'s last day');
   assert.equal(line({ program: null }, '2026-12-23T00:00:00Z'), 'undefined|undefined', 'no program from the service: nothing is touched');
 });

@@ -519,7 +519,7 @@ function notePoints(c) {
   const day2 = Math.floor((Date.now() - START2) / 86400e3) + 1;
   if (over && day2 >= 1 && day2 <= DAYS2) {
     $('#pts-f').textContent = tac(POT2 / BigInt(DAYS2), 0);
-    $('#pts-s').innerHTML = `${dot(true)}Season 2 · Day ${day2} of ${DAYS2} · Starfish, proving and liquidity`;
+    $('#pts-s').innerHTML = `${dot(true)}Season 2 · Day ${day2} of ${DAYS2} · Starfish, proving, liquidity and .wei names`;
     return;
   }
   $('#pts-f').textContent = over ? '' : tac(BigInt(c.program.dayBudgetWei || 0), 0);
@@ -678,14 +678,15 @@ async function paintEarn() {
   const perPoint = (w) => `${(Number(BigInt(w) / 10n ** 12n) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 4 })} TAC a point`;
   const reserved = [live, upcoming].filter((e) => e?.groups?.length).map((entry) => `<p class="st mute">${entry.fromDay > day ? `From ${dayName(entry.fromDay)}, part` : 'Part'} of each day’s ${pot} TAC is set aside: ${entry.groups.map((g) => `${Math.round(g.share * 100)}%${g.capped ? ' at most' : ''} for ${andList(g.activities.map((a) => WORDS[a] || a))}${g.maxWeiPerPoint ? ` (up to ${perPoint(g.maxWeiPerPoint)}${g.topWeiPerPoint && BigInt(g.topWeiPerPoint) > BigInt(g.maxWeiPerPoint) ? `, and ${perPoint(g.topWeiPerPoint).replace(' TAC a point', '')} when the day has TAC left over` : ''})` : ''}`).join(' and ')}. ${entry.groups.some((g) => g.capped) ? 'A share that is not used is not paid out.' : 'A share that is not used goes back to everyone else.'}</p>`).join('');
   if (seasonTwoLive()) {
-    // season 2 pays four pockets, not a points race on a base pot: what each pays for and where to do it
+    // season 2 pays four pockets and the .wei names' pot, not a points race on a base pot: what each pays for and where to do it
     const row = (to, lead, label, what) => `<li><a href="${to}">${lead}${esc(label)}</a><span class="m">${esc(what)}</span></li>`;
     el.innerHTML = `<ul class="rows ways">`
       + row('/starfish/', mark('eth'), 'Deposit in Starfish (V2 beta)', 'TAC every day for the Starfish points your deposit unlocks, the longer the lock the more')
       + row('/prove/', mark('tac'), 'Run a prover or mine salts', 'TAC for Bitcoin block proofs, mining proofs and salts, and keeping a machine attached')
       + row('/farm/', mark('tac'), 'Add liquidity to the TAC/ETH pool', 'TAC every day by the value you hold in the pool: nothing to stake')
       + row('/ceremony/', mark('tac'), 'Join the setup ceremony', 'TAC for contributions to the proving-key ceremony')
-      + `</ul><p class="st mute">Each is paid daily from its own fixed pocket for 90 days from 22 Dec 2026. Season 1 points, and everything already earned in it, stay claimable.</p>`;
+      + row('https://wei.is/', mark('eth'), 'Register a .wei name', 'TAC for each .wei name registered, the earlier the more: a name is an ID that points at your Tacit ID')
+      + `</ul><p class="st mute">Each is paid daily from its own fixed pot for 90 days from 22 Dec 2026. Season 1 points, and everything already earned in it, stay claimable.</p>`;
     el.dataset.done = '1';
     return;
   }

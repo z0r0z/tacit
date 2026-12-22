@@ -9,7 +9,7 @@ export const FIRST_DAY = 20809;            // 2026-12-22T00:00:00Z
 export const DAYS = 90;                    // the program's days, 20809 to 20898
 export const LAST_DAY = FIRST_DAY + DAYS - 1;
 export const END_SEC = (LAST_DAY + 1) * 86400;   // 1805673600 = 2027-03-22T00:00:00Z, the start of day 20899: the program's end, and the end of every pocket that has no offset (endSecOf)
-export const BASE_POT_TAC = 90n;   // 2026-12-22: z cut every base-pot activity (weights 0 from day 20809); the pot is a token 90 TAC so the program has a total
+export const BASE_POT_TAC = 9_000n;   // 2026-12-22: z cut every base-pot activity but `.wei` names (weights 0 from day 20809 for the rest): a pot of 9,000 TAC, 100 TAC a day, for names
 export const WAD = 10n ** 18n;
 
 // size in whole TAC, `cap`: the most one unit (a point, a dollar of liquidity a day) may earn, tacit-points' latest. `create` only for the liquidity campaign (0: no opening bonus).

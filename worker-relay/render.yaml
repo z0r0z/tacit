@@ -431,7 +431,7 @@ services:
         value: "1790121600"
       - key: POINTS_PROGRAM_DAYS
         value: "90"
-      - key: POINTS_PROGRAM_TOTAL_WEI       # 100,000 TAC
+      - key: POINTS_PROGRAM_TOTAL_WEI       # 9,000 TAC: the .wei names' pot (the only base activity still weighted), 100 TAC a day
         value: "100000000000000000000000"
       # From UTC day 20729 (2026-10-03) a day's pot is the lesser of its budget and 0.03 TAC per point earned
       # that day, so a quiet day cannot pay far more per point than a busy one. Applies forward only: days
@@ -561,15 +561,15 @@ services:
         value: "1797897600"
       - key: POINTS_PROGRAM_DAYS            # the last day is 20898
         value: "90"
-      - key: POINTS_PROGRAM_TOTAL_WEI       # 100,000 TAC
-        value: "90000000000000000000"
+      - key: POINTS_PROGRAM_TOTAL_WEI       # 9,000 TAC: the .wei names' pot (the only base activity still weighted), 100 TAC a day
+        value: "9000000000000000000000"
       # The day-keyed rules tacit-points has in its blueprint block, as they are there (more come from tacit-points' dashboard, below). Each entry names a UTC day from which
       # it holds; these are keyed before 2026-12-22, so they hold from this program's first day. Left out, a rule is not applied: with POINTS_CBTC_HOLD_RATE 0 or
       # POINTS_CBTC_HOLD_FROM_DAY unset nothing is paid for a cBTC bond that stays posted, and with POINTS_BOND_HOLD_FROM_DAY unset a bond counts even if its escrow is taken back.
       - key: POINTS_RATE_CAP_SCHEDULE
         value: "20729:0.03"
       - key: POINTS_CATEGORY_WEIGHTS
-        value: "20730:off;20809:wrap=0,evmpooldeposit=0,btcpool=0,holding=0,zswapeth=0,cbtcmint=0,cbtchold=0,cusdmint=0,weiname=0,pmbet=0,pmcreate=0"
+        value: "20730:off;20809:wrap=0,evmpooldeposit=0,btcpool=0,holding=0,zswapeth=0,cbtcmint=0,cbtchold=0,cusdmint=0,pmbet=0,pmcreate=0"
       - key: POINTS_ENGAGEMENT
         value: "20730:0.25,0.25,2,25"
       - key: POINTS_BOND_HOLD_FROM_DAY

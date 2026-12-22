@@ -115,12 +115,12 @@ test('the Starfish bucket: 40,000 TAC over the 90 days, 444.44 TAC a day, ends w
   for (const k of ['POINTS_SFBUCKET_SCHEDULE', 'POINTS_SFBUCKET_POCKET_WEI', 'POINTS_SFBUCKET_END_SEC']) assert.ok(!(k in S1.env) && !S1.keys.includes(k), `${k} is not set on tacit-points: season 1 has no bucket`);
 });
 
-test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a token base pot of 90 TAC (every base activity is weighted 0), the second distributor', () => {
+test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot of 9,000 TAC for the `.wei` names (every other base activity is weighted 0), the second distributor', () => {
   assert.equal(S2.env.POINTS_PROGRAM_START_SEC, '1797897600');
   assert.equal(Number(S2.env.POINTS_PROGRAM_START_SEC) % 86400, 0);
   assert.equal(Number(S2.env.POINTS_PROGRAM_START_SEC) / 86400, FIRST_DAY);
   assert.equal(S2.env.POINTS_PROGRAM_DAYS, '90');
-  assert.equal(S2.env.POINTS_PROGRAM_TOTAL_WEI, String(90n * WAD));
+  assert.equal(S2.env.POINTS_PROGRAM_TOTAL_WEI, String(9_000n * WAD));
   assert.equal(S2.env.POINTS_DISTRIBUTOR_ADDR, '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0');
   assert.notEqual(S1.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase(), S2.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase());
   assert.equal(S2.env.POINTS_START_BLOCK, '26039038', 'the early-adopter count carries on from tacit-points\' start block (the default; z has not decided otherwise)');
