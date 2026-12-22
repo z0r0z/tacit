@@ -89,13 +89,13 @@ function rig({ chain, headEth = null, cache = null, failAt = null, TACPon = fals
 {
   const r = rig({ chain: mkChain(10) }), chip = (yld) => { r.env.TACP.yld = yld; return r.chainChip(); };
   const c = chip({ young: false, apy: 0.0212 });
-  ok(c.s.includes('<b class="num">2.1%</b>') && c.s.includes('APY · Tacit chain') && c.s.includes('href="/tac/#private"') && c.s.includes('<ico tk-tac>'), 'the chip says 2.1% APY, Tacit chain, and goes to TAC’s Stake tab');
+  ok(c.s.includes('<b class="num">2.1%</b>') && c.s.includes('APY · TAC rollup v1') && c.s.includes('href="/tac/#private"') && c.s.includes('<ico tk-tac>'), 'the chip says 2.1% APY, Tacit chain, and goes to TAC’s Stake tab');
   ok(/not a promise/.test(c.s) && /past 7 days/.test(c.s), 'its hover says what the figure is, and that it is not a promise');
   ok(chip({ young: false, apy: 0.0004 }).s.includes('<0.1%') && chip({ young: false, apy: 0.37 }).s.includes('>37%<'), 'a very small figure is under 0.1%, a large one is rounded');
   ok(chip(null) === '' && chip({ young: true, apy: null, ppm: 5000 }) === '' && chip({ young: false, apy: 0 }) === '', 'no figure, a young chain, or a zero one: no chip');
 }
 ok(/<span class="fms-k" aria-hidden="true">Earn<\/span>\$\{chainChip\(\)\}\$\{shown\.map\(/.test(src), 'the row is headed Earn and the chain’s chip comes first, before the farms');
-ok(/el\.classList\.toggle\('on', shown\.length > 0 \|\| !!chainChip\(\)\)/.test(src), 'the row shows for the chip alone');
+ok(/el\.classList\.toggle\('on', shown\.length > 0 \|\| !!chainChip\(\) \|\| !!view\.s\.includes\('fms-g'\)\)/.test(src), 'the row shows for the chip alone, or for the Starfish chips alone');
 ok(/FMS_SHOWN = chips\.filter\(\(c\) => !c\.off\);[\s\S]{0,200}fmsPaint\(\);/.test(src), 'the farms draw through the same function, so the chip is not lost when they load');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

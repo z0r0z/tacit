@@ -74,7 +74,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     const a = W.account ? W.account.toLowerCase() : null;
     if (!rewards || a === owedFor) return;
     owedFor = a; markOwed(false);
-    if (a) (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => import('/trade/rewards-dot.js?cb=31450ff3').then((m) => m.owedDot(a, (on) => { if (owedFor === a) markOwed(on); })).catch(() => {}));
+    if (a) (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => import('/trade/rewards-dot.js?cb=f63f88ea').then((m) => m.owedDot(a, (on) => { if (owedFor === a) markOwed(on); })).catch(() => {}));
   }
   wallet.onChange(() => { renderChip(); onChange(); checkOwed(); });
   const restoreLast = () => wallet.restore().catch(() => {});
