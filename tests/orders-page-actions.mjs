@@ -316,18 +316,23 @@ try {
     ok(at >= 0 && at < before.length - 1, `the order that is about to go is on the page, with cards after it (${at + 1} of ${before.length})`);
     const hoverKey = before[at + 1];
     await p.hover(`#cards .oc[data-key="${hoverKey}"]`);
-    await p.evaluate((k) => { document.querySelector(`.oc[data-key="${k}"]`).__same = true; }, hoverKey);
+    const topOf = () => p.evaluate((k) => { const e = document.querySelector(`.oc[data-key="${k}"]`); return e ? Math.round(e.getBoundingClientRect().top + scrollY) : null; }, hoverKey), top0 = await topOf();
     await sendFrom(maker.account, buildCancel({ id: vId.id, order: vId }));      // the order goes, on the chain
+    const hb = await (await p.$(`#cards .oc[data-key="${hoverKey}"]`)).boundingBox(), hx = hb.x + hb.width / 2, hy = hb.y + Math.min(30, hb.height / 2);
     const r0 = reads;
-    for (let i = 0; i < 480 && reads === r0; i++) await sleep(100);      // the page reads the boards again within half a minute
+    // (a hand on the cards moves a little now and then: a pointer that has not moved for 15 seconds no longer holds them, which is checked below)
+    for (let i = 0; i < 480 && reads === r0; i++) { await sleep(100); if (i % 30 === 0) await p.mouse.move(hx + (i % 60 ? 3 : -3), hy); }      // the page reads the boards again within half a minute
     await sleep(2500);
     const during = await order();
     ok(reads > r0 && during.join() === before.join(), 'with the pointer over the cards, the boards are read again and no card is added, taken away or moved');
-    ok(await p.evaluate((k) => !!document.querySelector(`.oc[data-key="${k}"]`)?.__same, hoverKey), 'the card under the pointer is the same card it was');
-    await p.mouse.move(3, 3);      // away from the cards
-    await until(p, (k) => !document.querySelector(`.oc[data-key="${k}"]`), vKey, 20000).catch(() => {});
-    const after = await order();
-    ok(!after.includes(vKey) && after.length === before.length - 1, `once the pointer has left, the order that is gone goes (${before.length} cards → ${after.length})`);
+    const top1 = await topOf();      // (its text can change under the pointer, a clock in it ticking over: it is replaced in place, so the place is what is kept)
+    ok(top0 != null && top1 === top0, `the card under the pointer has not moved (${top0} → ${top1})`);
+    // the pointer is left where it is: 15 seconds after its last movement the hold ends, and the next pass takes the order that is gone away (the card under the pointer stays)
+    const rest0 = Date.now();
+    await until(p, (k) => !document.querySelector(`.oc[data-key="${k}"]`), vKey, 60000).catch(() => {});
+    const after = await order(), rested = Math.round((Date.now() - rest0) / 1000);
+    ok(!after.includes(vKey) && after.length === before.length - 1, `with the pointer resting on the cards, the list catches up and the order that is gone goes (${before.length} cards → ${after.length}, ${rested} s after the check above)`);
+    ok(after.includes(hoverKey), 'the card under the pointer is still there');
     clean(w, 'the cards under the pointer');
     await w.browser.close();
   }

@@ -247,22 +247,28 @@ function cardHtml(r, t) {
 // The cards on the page, by key. A pass makes new only the cards whose markup changed (a sliding order's price, a fill, the filter): the others keep their
 // drawing, their focus and the press that is landing on them. While a press is down no card is replaced (it would never land), and a card the keyboard is in is left as
 // it is until the keyboard leaves it. A pass the clock starts (`auto`) adds, takes away and moves none under a hand that is on the cards (the pointer over them, or the
-// keyboard in one), so a press lands on the order it was aimed at; what a person does themselves, or a send, changes the cards at once.
+// keyboard in one, and it has moved or pressed a key in the last HOLD_MS: a pointer left resting, or a tap's leftover hover and focus, holds them no longer), so a press
+// lands on the order it was aimed at; what a person does themselves, or a send, changes the cards at once (a card the keyboard was in is made new with the focus put back).
+const HOLD_MS = 15000;
+let touchedAt = -Infinity, restoring = false;      // (`restoring`: the page's own focus, put back on a card it made new, is not a hand)
 const cardEls = new Map();
 let pressing = false, pressTimer = 0;
 const press = (on) => { clearTimeout(pressTimer); pressing = on; if (on) pressTimer = setTimeout(() => { pressing = false; }, 3000); };
 const cardTpl = document.createElement('template');
 const cardFrom = (html) => { cardTpl.innerHTML = html.trim(); return cardTpl.content.firstElementChild; };
 function syncCards(host, order, t, auto = false) {
-  const holding = auto && (host.matches(':hover') || host.contains(document.activeElement));
+  const hand = performance.now() - touchedAt < HOLD_MS && (host.matches(':hover') || host.contains(document.activeElement));
+  const holding = auto && cardEls.size > 0 && hand;      // (with a note on show there are no cards to hold: the ones that arrive are added)
   if (host.__note !== null) { host.replaceChildren(); host.__note = null; }      // what was there is a note (or the page's own first line), not cards
   const rowOf = new Map(order.map((r) => [r.key, r])), made = [];
   if (!holding) for (const [key, c] of cardEls) if (!rowOf.has(key)) { c.el.remove(); cardEls.delete(key); }
   for (const r of order) {
     const html = cardHtml(r, t), c = cardEls.get(r.key);
-    if (c ? c.html === html || pressing || c.el.contains(document.activeElement) : holding) continue;
-    const el = cardFrom(html);
+    if (c ? c.html === html || pressing || (auto && hand && c.el.contains(document.activeElement)) : holding) continue;
+    const el = cardFrom(html), inside = c && c.el.contains(document.activeElement) ? document.activeElement : null;
+    const stops = (x) => [...x.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')], at = inside ? stops(c.el).indexOf(inside) : -1;
     if (c) c.el.replaceWith(el);
+    if (inside) { const to = at >= 0 ? stops(el)[at] : null; restoring = true; try { (to && !to.disabled ? to : el).focus({ preventScroll: true }); } finally { restoring = false; } }
     cardEls.set(r.key, { el, html }); made.push(r.key);
   }
   if (!holding) { let at = host.firstElementChild; for (const r of order) { const el = cardEls.get(r.key).el; if (el === at) at = at.nextElementSibling; else host.insertBefore(el, at); } }
@@ -580,15 +586,19 @@ async function allowanceOk(token, spender, amount, from) {
   if ((await have()) >= amount) return;
   say('Approve your TAC in your wallet.');
   const h = await wallet.sendTx({ to: token, data: '0x095ea7b3' + word(BigInt(spender)) + word(amount), from });
-  approved = true;
   say(`Waiting for the approval ${txLink(h)}`);
   if ((await wallet.receipt(h)).status !== '0x1') throw new Error('The approval did not go through.');
+  approved = true;      // (only now: a receipt that failed, or never came, must not be followed by a line that says the approval went through)
   // the node that answers next can be a block behind the one that showed the approval: wait (eight seconds at most, whatever the nodes' own timeouts) until the
   // allowance is there to be seen, so the check that follows is not refused for want of it
-  for (const until = Date.now() + 8000; Date.now() < until && (await have().catch(() => 0n)) < amount;) await new Promise((r) => setTimeout(r, 750));
+  for (const until = Date.now() + 8000; Date.now() < until;) {
+    const seen = await Promise.race([have().catch(() => 0n), new Promise((r) => setTimeout(() => r(0n), Math.max(0, until - Date.now())))]);      // (a slow read cannot run past the eight seconds)
+    if (seen >= amount) break;
+    await new Promise((r) => setTimeout(r, 750));
+  }
 }
 const NO_NET = 'Could not reach the network, so nothing was sent. Try again.';
-const BUSY_NODE = /rate.?limit|quota|capacity|too many|request units|\b429\b|timed? ?out|unavailable|overload/i;      // a node that is busy has said nothing about the order
+const BUSY_NODE = /rate.?limit|quota|capacity|too many|request units|\b429\b|timed? ?out|unavailable|overload|header not found|missing trie node|limit exceeded|not synced|syncing|bad gateway/i;      // a node that is busy has said nothing about the order
 // A node that answered with a refusal (a revert, an error) and a network that did not answer are different things to tell a person.
 async function dryRun(b, from) {
   try { await rpc('eth_call', [{ to: b.to, data: b.data, from, value: b.value ? '0x' + b.value.toString(16) : undefined }, 'latest']); }
@@ -606,7 +616,8 @@ async function sendAndWait(b, from, what) {
   return hash;
 }
 // A send that stops after its approval went through must not say that nothing was sent: the approval was, and it stays.
-const afterApproval = (m) => (approved ? `${m.replace(/\b(n)othing was sent/i, (_, n) => `${n === 'N' ? 'The' : 'the'} order was not sent`)} Your approval went through.` : m);
+const notSent = (m, what) => m.replace(/\b(n)othing was sent/i, (_, n) => `${n === 'N' ? 'The' : 'the'} ${what} was not sent`);
+const afterApproval = (m) => (approved ? `${notSent(m, 'order')} Your approval went through.` : m);
 const work = async (fn) => {
   if (S.busy) return;
   S.busy = true; approved = false;
@@ -648,16 +659,21 @@ async function place() {
     say(`<span class="ok">Order placed.</span> ${what}${P.type === 'curve' ? `, ${P.side === 'sell' ? 'falling' : 'climbing'} over ${durText(Number(P.dur))}` : ''}${P.type === 'otc' ? `, for ${esc(P.rec.name || short(P.rec.address, 6))}` : ''} · ${txLink(hash)}`);
     paintTicket();
   });
-  if (placed && P.type === 'otc') shareLast(had).catch(() => {});
+  if (placed && P.type === 'otc') {
+    const sellTac = P.side === 'sell', wantTac = sellTac ? v.legs.sell : v.legs.want, wantEth = sellTac ? v.legs.want : v.legs.sell;
+    shareLast(had, (r) => r.kind === (sellTac ? 'sell' : 'buy') && lc(r.counterparty) === lc(P.rec.address) && r.tac === wantTac && r.eth === wantEth).catch(() => {});
+  }
 }
-// A private order is for one person to find: its link opens the page on it. It is the link of the order just placed (the private order that was not there before),
-// looked for again for a few seconds if the boards have not shown it yet; with none to be found no link is offered, rather than the link of an older order.
-async function shareLast(had) {
-  const fresh = () => mineRows().filter((r) => r.private && r.board === 'swap' && !had.has(r.key)).sort((a, b) => (a.id < b.id ? 1 : -1))[0];
+// A private order is for one person to find: its link opens the page on it. It is the link of the order just placed (a private order that was not there before and
+// that has this ticket's side, recipient and amounts), looked for again for a few seconds if the boards have not shown it yet; with none to be found no link is
+// offered, rather than the link of another order, and the line says the board has not listed it yet.
+async function shareLast(had, same) {
+  const fresh = () => mineRows().filter((r) => r.private && r.board === 'swap' && !had.has(r.key) && same(r)).sort((a, b) => (a.id < b.id ? 1 : -1))[0];
   const line = $('#status').innerHTML;
   let mine = fresh();
-  for (let i = 0; !mine && i < 4 && !S.busy && $('#status').innerHTML === line; i++) { await new Promise((r) => setTimeout(r, 2000)); await readBook(); mine = fresh(); if (mine) repaintAll(true); }
-  if (!mine || S.busy || $('#status').innerHTML !== line) return;      // (a status line that has moved on is not this order's any more)
+  for (let i = 0; !mine && i < 6 && !S.busy && $('#status').innerHTML === line; i++) { await new Promise((r) => setTimeout(r, 2500)); await readBook(); mine = fresh(); if (mine) repaintAll(true); }
+  if (S.busy || $('#status').innerHTML !== line) return;      // (a status line that has moved on is not this order's any more)
+  if (!mine) { say(`${line}<br>The board has not listed it yet: reload in a moment and it will be under Mine.`); return; }
   const url = `${location.origin}/trade/tac/orders/?o=${mine.key}`;
   say(`${line}<br>Send them <button class="linkbtn" type="button" data-copy="${esc(url)}">this link</button>: it opens on the order.`);
 }
@@ -698,7 +714,7 @@ async function take() {
       // The orders before this one went through: say what they did, and take it off the amount so pressing again does not spend it twice.
       if (sameSide()) T.amt = plain(budget > spent ? budget - spent : 0n, 18);      // (a person who has gone to the other side meanwhile has another unit in that field)
       paintTicket();
-      const why = e.gone ? 'An order was taken or closed.' : e.userStopped ? 'The next one was cancelled in your wallet.' : String(e?.message || e);
+      const why = e.gone ? 'An order was taken or closed.' : e.userStopped ? 'The next one was cancelled in your wallet.' : notSent(String(e?.message || e), 'next order');
       throw Object.assign(new Error(`${buy ? `Bought ${tacTxt(got)} TAC for ${ethTxt(spent)} ETH` : `Sold ${tacTxt(spent)} TAC for ${ethTxt(got)} ETH`}. Stopped after ${n} of ${plan.legs.length} orders. ${why}`), { userStopped: !!e.userStopped && !e.quick });
     }
     if (sameSide()) T.amt = '';
@@ -709,7 +725,9 @@ async function take() {
 
 async function cancel(key) {
   const r = S.rows.find((x) => x.key === key), from = me();
-  if (!r || !from || lc(r.maker) !== lc(from)) return;
+  if (!from) return;
+  if (!r) { if (!S.busy) say('That order is no longer open.'); paintCards(); return; }      // (a card that stayed under a resting hand after its order went)
+  if (lc(r.maker) !== lc(from)) return;
   await work(async () => {
     const b = r.board === 'dutch' ? buildDutchCancel({ id: r.id, row: r }) : buildCancel({ id: r.id, order: r.raw });
     say('Checking it first…');
@@ -822,7 +840,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('#weth [data-act="unwrap"]')) { unwrap(); return; }      // (the unwrap line sits under the ticket, not in it)
   if (act) {
     const a = act.dataset.act, key = act.dataset.key;
-    if (a === 'take') { const r = S.rows.find((x) => x.key === key); if (!r) return; S.tab = 'take'; S.T.pin = key; S.T.side = r.kind === 'sell' ? 'buy' : 'sell'; S.T.amt = plain(S.T.side === 'buy' ? r.eth : r.tac, 18); S.T.pool = null; S.T.poolKey = ''; venuesModule().catch(() => {}); paintTicket(); paintCards(); toTicket(); }
+    if (a === 'take') { const r = S.rows.find((x) => x.key === key); if (!r) { if (!S.busy) say('That order is no longer open.'); paintCards(); return; } S.tab = 'take'; S.T.pin = key; S.T.side = r.kind === 'sell' ? 'buy' : 'sell'; S.T.amt = plain(S.T.side === 'buy' ? r.eth : r.tac, 18); S.T.pool = null; S.T.poolKey = ''; venuesModule().catch(() => {}); paintTicket(); paintCards(); toTicket(); }
     else if (a === 'cancel') cancel(key);
     else if (a === 'reload') { S.failed = false; paintCards(); readBook().then(repaintAll); }
   }
@@ -831,6 +849,7 @@ document.addEventListener('pointerup', () => press(false));
 document.addEventListener('pointercancel', () => press(false));
 const cardsEl = $('#cards');
 cardsEl.addEventListener('pointerdown', () => press(true));
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'focusin', 'wheel', 'touchmove']) cardsEl.addEventListener(ev, () => { if (!restoring) touchedAt = performance.now(); }, { passive: true });
 cardsEl.addEventListener('pointerover', (e) => { const c = e.target.closest('.oc'); setHover(c ? c.dataset.key : null); });
 cardsEl.addEventListener('pointerleave', () => setHover(null));
 cardsEl.addEventListener('focusin', (e) => { const c = e.target.closest('.oc'); setHover(c ? c.dataset.key : null); });
