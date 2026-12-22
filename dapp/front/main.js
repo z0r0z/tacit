@@ -3412,14 +3412,14 @@ const ASSETS = {
     lede: ['cUSD in public.', 'The ERC-20 minted when a cUSD note is withdrawn to an Ethereum address and burned when it is wrapped back, one for one. Only the Tacit pool mints it.'],
     links: [['tacUSD on Etherscan', ETHERSCAN(ADDR.tacusd, 'token')], ['The token list', 'https://token.list.wei.limo'], ['Borrow on Bitcoin', '#borrow']] },
   tacd: { name: 'TACD', icon: 'tacd',
-    lede: ['A dollar borrowed against TAC.'],
+    lede: ['TAC Dollar: a dollar issued as debt against the TAC held in the dollar vault. Repaying the debt burns it.'],
     links: [['TACD on Etherscan', ETHERSCAN(ADDR.tacd, 'token')], ['The dollar vault', ETHERSCAN(ADDR.tacdVault)]] },
   tace: { name: 'TACE', icon: 'tace',
-    lede: ['Ether borrowed against TAC.'],
+    lede: ['TAC Ether: an ether issued as debt against the TAC held in the ether vault. Repaying the debt burns it.'],
     links: [['TACE on Etherscan', ETHERSCAN(ADDR.tace, 'token')], ['The ether vault', ETHERSCAN(ADDR.taceVault)]] },
 };
 const ASSET_ACTS = { teth: [['Shield ETH', 'private']], tac: [['Buy TAC', 'buy'], ['Bridge from Bitcoin', 'bridge']], cbtc: [['Lock BTC for cBTC', 'lock']], cusd: [['Borrow cUSD', 'borrow']],
-  tacd: [['Borrow more', '/vault/#v=usd'], ['Repay', '/vault/#v=usd&t=repay']], tace: [['Borrow more', '/vault/#v=eth'], ['Repay', '/vault/#v=eth&t=repay']] };
+  tacd: [['Repay', '/vault/#v=usd&t=repay']], tace: [['Repay', '/vault/#v=eth&t=repay']] };
 function openAsset(key) {
   const a = Object.hasOwn(ASSETS, key) ? ASSETS[key] : null;
   if (!a) return;
@@ -16295,7 +16295,7 @@ function hxBwList() {
     }
     const x = r.x, vf = x.ratio != null && x.s ? fallToLiq(Number(x.ratio) / 100, Number(x.s.liq) / 100) : null, vnear = vf != null && vf < NEAR_FALL;
     const z = x.ratio != null ? html` · <span class="${x.zone === 'liquidation' || vnear ? 'err' : x.zone === 'redemption' ? 'warn' : ''}">${Math.floor(Number(x.ratio) / 100)}%</span>${vnear ? html` · ${vf > 0 ? html`TAC ${fallText(vf)} from an auction` : 'can be auctioned now'}` : ''}` : '';
-    return html`<div class="hx-pr">${ico('tk-tac', r.vault === 'eth' ? 'tk-tace' : 'tk-tacd')}<span class="rt"><b>${fmt(x.me.debt, 18, x.k.dp)} ${x.sym} owed</b><small>${fmt(x.me.collateral, 18, 2)} TAC in the vault${z}</small></span><span class="hx-pa">${[['repay', 'Repay'], ['deposit', 'Add TAC'], ['withdraw', 'Withdraw']].map(([k, t]) => html`<button class="link" type="button" data-bva="${r.vault}:${k}"${off}>${t}</button>`)}</span></div>`;
+    return html`<div class="hx-pr">${ico('tk-tac', r.vault === 'eth' ? 'tk-tace' : 'tk-tacd')}<span class="rt"><b>${fmt(x.me.debt, 18, x.k.dp)} ${x.sym} owed</b><small>${fmt(x.me.collateral, 18, 2)} TAC in the vault${z}</small></span><span class="hx-pa">${[['repay', 'Repay'], ['withdraw', 'Withdraw']].map(([k, t]) => html`<button class="link" type="button" data-bva="${r.vault}:${k}"${off}>${t}</button>`)}</span></div>`;
   };
   const view = html`${rows.map(row)}`;
   if (list.__h !== view.s) { list.__h = view.s; mount(list, view); }
@@ -16384,8 +16384,10 @@ function hxRdPaint() {
     if (k === 'send') return go((run) => redeemSend(run, where()), () => { loadBonds(true).catch(() => {}); return redeemRefresh(); });
   };
 }
-const HX_VA = [['borrow', 'Borrow'], ['repay', 'Repay'], ['deposit', 'Add TAC'], ['withdraw', 'Withdraw']];
+// A TAC vault already held can be repaid and withdrawn from here; borrowing and adding TAC are paused, so they are not offered.
+const HX_VA = [['repay', 'Repay'], ['withdraw', 'Withdraw']];
 function hxVaOpen(key, kind) {
+  if (!HX_VA.some(([k]) => k === kind)) return;
   HX.va = { key, kind }; HX.vaAmt = ''; VE.say = '';
   paintHx(); $('#hx')?.scrollIntoView({ block: 'nearest' }); $('#hx-va-amt')?.focus({ preventScroll: true });
   vaultLoad(true).then(() => hxVaPaint(), () => {});
@@ -16396,17 +16398,17 @@ function hxVaPaint() {
   const E = VE.E, V = veVault(HX.va.key), x = E && V && E.derive(V, true), kind = HX.va.kind;
   if (!x) { if (box.__h !== 'wait') { box.__h = 'wait'; mount(box, html`<p class="hx-bw-d">Reading the vault…</p><p class="hx-bw-f"><button class="link" type="button" data-va-close>Back</button></p>`); } return; }
   if (S.wallet && !VE.S.busy) E.maybePrepare(V, kind);
-  const P = E.planOf(V, kind, HX.vaAmt || ''), isTac = kind === 'deposit' || kind === 'withdraw', unit = isTac ? 'TAC' : x.sym, busy = VE.S.busy, me = x.me;
+  const P = E.planOf(V, kind, HX.vaAmt || ''), isTac = kind === 'withdraw', unit = isTac ? 'TAC' : x.sym, busy = VE.S.busy, me = x.me;
   const zone = x.zone === 'liquidation' ? 'err' : x.zone === 'redemption' ? 'warn' : '';
   const go = !S.wallet ? 'Connect a wallet' : busy ? 'Working…' : P.cta;
   const view = html`<div class="hx-bw-h"><span class="hx-lbl">${x.k.name} vault</span><span class="hx-bw-l"><b>${fmt(me.debt, 18, x.k.dp)} ${x.sym}</b> owed · ${fmt(me.collateral, 18, 2)} TAC${x.ratio != null ? html` · <span class="${zone}">${Math.floor(Number(x.ratio) / 100)}%</span>` : ''}</span></div>
     <div class="seg sub" role="tablist" aria-label="Vault action">${HX_VA.map(([k, t]) => html`<button type="button" role="tab" data-va-k="${k}" aria-selected="${String(k === kind)}"${busy ? ' disabled' : ''}>${t}</button>`)}</div>
-    <div class="f"><div class="fh"><span>${isTac ? `TAC to ${kind === 'deposit' ? 'add' : 'withdraw'}` : `${x.sym} to ${kind}`}</span>${P.maxText && S.wallet ? html`<button class="link" type="button" data-va-max${busy || !(P.max > 0n) ? ' disabled' : ''}>${P.maxText}</button>` : ''}</div>
+    <div class="f"><div class="fh"><span>${isTac ? 'TAC to withdraw' : `${x.sym} to ${kind}`}</span>${P.maxText && S.wallet ? html`<button class="link" type="button" data-va-max${busy || !(P.max > 0n) ? ' disabled' : ''}>${P.maxText}</button>` : ''}</div>
       <div class="fm"><input class="amt" id="hx-va-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${unit} to ${kind}" value="${HX.vaAmt || ''}"${busy ? ' disabled' : ''}><span class="coin one">${hxIco(isTac ? 'tac' : HX.va.key === 'eth' ? 'tace' : 'tacd')}${unit}</span></div></div>
     <dl class="rcpt"${P.rows.length ? '' : ' hidden'}>${P.rows.map(([k, v]) => html`<div><dt>${k}</dt><dd>${new Raw(v)}</dd></div>`)}</dl>
     <p class="hx-q${P.err ? ' warn' : ''}">${new Raw(P.hint || '')}</p>
     <div class="act"><button class="go" type="button" id="hx-va-go"${!S.wallet || (P.ok || P.record) ? '' : ' disabled'}${busy ? html` disabled aria-busy="true"` : ''}>${go}</button><p class="q" id="hx-va-s" aria-live="polite">${new Raw(VE.say)}</p></div>
-    <p class="hx-bw-f"><button class="link" type="button" data-va-close${busy ? ' disabled' : ''}>Back</button><a class="link" href="/vault/#v=${HX.va.key}${kind === 'borrow' ? '' : `&t=${kind}`}">On the Borrow page</a></p>`;
+    <p class="hx-bw-f"><button class="link" type="button" data-va-close${busy ? ' disabled' : ''}>Back</button><a class="link" href="/vault/#v=${HX.va.key}&t=${kind}">On the Borrow page</a></p>`;
   if (box.__h === view.s) return;
   const a = document.activeElement, typing = a?.id === 'hx-va-amt' ? [a.selectionStart, a.selectionEnd] : null;
   box.__h = view.s; mount(box, view);
