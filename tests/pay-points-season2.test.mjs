@@ -48,14 +48,14 @@ test('what the card says is shared out is true of the day it is read on, and pro
   const through = m.ptsLede(day('2026-12-21T23:59:59.999Z')), starts = m.ptsLede(day('2026-12-22T00:00:00Z')), end = m.ptsLede(day('2027-03-21T23:59:59.999Z')), over = m.ptsLede(day('2027-03-22T00:00:00Z'));
   assert.equal(through, 'Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points, through December 21. Season 2 starts December 22.');
   assert.equal(m.ptsLede(day('2026-12-19T12:00:00Z')), through, 'the days before it too');
-  assert.equal(starts, 'Deposit ETH into the pool and earn TAC: in season 2, 100,000 TAC over 90 days from December 22 (up to 1,111.11 a day) is shared by points.');
+  assert.equal(starts, 'Season 2 (90 days from December 22) pays TAC for V2 deposits, proving and TAC/ETH liquidity. Depositing ETH into this pool no longer earns points.');
   assert.equal(end, starts, 'to the last second of its last day');
   assert.equal(over, 'Deposit ETH into the pool and earn points.', 'after it, no daily share is promised');
   assert.ok(!/TAC a day|shared/.test(over));
   for (const t of [through, starts, end, over]) assert.doesNotMatch(t, /forever|never|ends|expire|until|March|2027|ten|Starfish/i, 'no promise past the season, nothing said of a season\'s end, nothing of Starfish');
   assert.equal(m.ptsLede(), m.ptsLede(Date.now()), 'it reads the clock when no day is given');
   assert.ok(!/TAC a day/.test(m.ptsLede(day('2027-06-01T00:00:00Z'))));
-  assert.match(m.ptsLede(day('2026-12-22T00:00:00Z')), /1,111\.11/); assert.ok(!/1,111 TAC/.test(starts), 'season 2\'s share is not written as season 1\'s');
+  assert.match(m.ptsLede(day('2026-12-22T00:00:00Z')), /V2 deposits, proving and TAC\/ETH liquidity/); assert.ok(!/1,111 TAC/.test(starts), 'season 2\'s share is not written as season 1\'s');
 });
 
 test('season 2\'s TAC to claim: nothing from a service with nothing to say, nothing from another distributor\'s answer, and what its own distributor owes under the proof', async () => {

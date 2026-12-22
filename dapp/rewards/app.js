@@ -16,7 +16,7 @@ const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937
 // Two seasons, each paid by its own distributor (fixed here: a claim is sent to it and to nothing a service names) and read from its own points service. Season 1's is
 // the service at the root of the API, as it always was; season 2's is a second one behind /s2/. Their numbers are never mixed.
 const SEASON1 = { n: 1, distributor: DISTRIBUTOR, path: '' }, SEASON2 = { n: 2, distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', path: 's2/', named: true };   // (named: its service must name that distributor, or its numbers are not used)
-const START2 = Date.UTC(2026, 11, 22), DAYS2 = 90, POT2 = 100000n * 10n ** 18n;   // season 2: first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days, a 100,000 TAC base pot
+const START2 = Date.UTC(2026, 11, 22), DAYS2 = 90, POT2 = 706n * 10n ** 18n * 90n;   // season 2: first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days. No base pot: four pockets paid daily, about 706 TAC a day in all (Starfish 444.44, proof mining 133.33, TAC/ETH pool liquidity 111.11, ceremony 17.22)
 const SOON2 = 'Season 2 starts December 22', COUNTING2 = 'Points are still being counted.';   // the lines shown while season 2 has no reward to show yet
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
@@ -519,7 +519,7 @@ function notePoints(c) {
   const day2 = Math.floor((Date.now() - START2) / 86400e3) + 1;
   if (over && day2 >= 1 && day2 <= DAYS2) {
     $('#pts-f').textContent = tac(POT2 / BigInt(DAYS2), 0);
-    $('#pts-s').innerHTML = `${dot(true)}Season 2 · Day ${day2} of ${DAYS2} · split by points`;
+    $('#pts-s').innerHTML = `${dot(true)}Season 2 · Day ${day2} of ${DAYS2} · Starfish, proving and liquidity`;
     return;
   }
   $('#pts-f').textContent = over ? '' : tac(BigInt(c.program.dayBudgetWei || 0), 0);
@@ -647,6 +647,7 @@ async function paintBoard() {
   el.innerHTML = `<ol class="board">${b.slice(0, 10).map((e, k) => row(e, k + 1)).join('')}${i >= 10 ? `<li class="gap" aria-hidden="true">⋯</li>${row(b[i], i + 1)}` : ''}</ol>`;
   el.dataset.done = '1';
 }
+const seasonTwoLive = () => { const d = Math.floor((Date.now() - START2) / 86400e3) + 1; return d >= 1 && d <= DAYS2; };
 const inForce = (list, day) => (list || []).filter((e) => e.fromDay <= day).sort((a, b) => b.fromDay - a.fromDay)[0];
 async function paintEarn() {
   const el = $('#earn-b');
@@ -676,6 +677,18 @@ async function paintEarn() {
   const entry = live?.groups?.length ? live : upcoming?.groups?.length ? upcoming : null;
   const perPoint = (w) => `${(Number(BigInt(w) / 10n ** 12n) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 4 })} TAC a point`;
   const reserved = [live, upcoming].filter((e) => e?.groups?.length).map((entry) => `<p class="st mute">${entry.fromDay > day ? `From ${dayName(entry.fromDay)}, part` : 'Part'} of each day’s ${pot} TAC is set aside: ${entry.groups.map((g) => `${Math.round(g.share * 100)}%${g.capped ? ' at most' : ''} for ${andList(g.activities.map((a) => WORDS[a] || a))}${g.maxWeiPerPoint ? ` (up to ${perPoint(g.maxWeiPerPoint)}${g.topWeiPerPoint && BigInt(g.topWeiPerPoint) > BigInt(g.maxWeiPerPoint) ? `, and ${perPoint(g.topWeiPerPoint).replace(' TAC a point', '')} when the day has TAC left over` : ''})` : ''}`).join(' and ')}. ${entry.groups.some((g) => g.capped) ? 'A share that is not used is not paid out.' : 'A share that is not used goes back to everyone else.'}</p>`).join('');
+  if (seasonTwoLive()) {
+    // season 2 pays four pockets, not a points race on a base pot: what each pays for and where to do it
+    const row = (to, lead, label, what) => `<li><a href="${to}">${lead}${esc(label)}</a><span class="m">${esc(what)}</span></li>`;
+    el.innerHTML = `<ul class="rows ways">`
+      + row('/starfish/', mark('eth'), 'Deposit in Starfish (V2 beta)', 'TAC every day for the Starfish points your deposit unlocks, the longer the lock the more')
+      + row('/prove/', mark('tac'), 'Run a prover or mine salts', 'TAC for Bitcoin block proofs, mining proofs and salts, and keeping a machine attached')
+      + row('/farm/', mark('tac'), 'Add liquidity to the TAC/ETH pool', 'TAC every day by the value you hold in the pool: nothing to stake')
+      + row('/ceremony/', mark('tac'), 'Join the setup ceremony', 'TAC for contributions to the proving-key ceremony')
+      + `</ul><p class="st mute">Each is paid daily from its own fixed pocket for 90 days from 22 Dec 2026. Season 1 points, and everything already earned in it, stay claimable.</p>`;
+    el.dataset.done = '1';
+    return;
+  }
   const tiers = P.holder?.tiers || [];
   el.innerHTML = `<ul class="rows ways">${ways.map(([k, label, to, f, lead, tail = '']) => `<li><a href="${to}">${lead}${esc(label)}${tail}</a><span class="m">${f(P.rates[k] * (wts[k] ?? 1))}${esc(note(k))}</span></li>`).join('')}</ul>`
     + reserved
