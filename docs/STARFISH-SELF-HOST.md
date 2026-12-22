@@ -60,8 +60,13 @@ network, unless you mean to share it.
 
 ### (c) Pin it on IPFS, or serve it from your own host
 
-    ipfs add --cid-version 1 --raw-leaves tacit-v2.html      # prints the CID; the same bytes always give the same CID
-    ipfs pin add <cid>
+    ipfs add --only-hash tacit-v2.html      # prints the file's CID with default settings; the same bytes always give the same CID
+    ipfs add tacit-v2.html                  # the same, and adds it to your node (then `ipfs pin add <cid>` keeps it)
+
+The maintainers' pin of each build is recorded on its download page (<https://tacit.finance/starfish/app/>) and in `build/tacit-v2-dapp/dist/IPFS`: the
+CID, the gateway address, and the SHA-256 of the file it holds. `ipfs add --only-hash` on your copy prints the same CID when the bytes are the same. (With
+`--cid-version 1 --raw-leaves` the same bytes get a different CID, so compare the SHA-256 when in doubt.) A subdomain gateway needs the base32 form, which
+`ipfs cid base32 <CID>` prints.
 
 Open it through a **subdomain gateway**, where the CID is part of the host name: `https://<cid>.ipfs.<gateway>/` (for a local Kubo node,
 `http://<cid>.ipfs.localhost:8080/`). The page recognises that host as belonging to this file alone and keeps its records in this browser. A path

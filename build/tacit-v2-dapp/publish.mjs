@@ -17,7 +17,7 @@ export const DIST = join(HERE, 'dist');
 export const OUT = join(ROOT, 'dapp', 'starfish', 'app');
 const NAME = 'tacit-v2.html';
 
-const README = `# Tacit V2 (Starfish beta) wallet, one file
+const readme = (ipfs) => `# Tacit V2 (Starfish beta) wallet, one file
 
 \`${NAME}\` is the whole wallet in one page: its code, its proof program and its fonts are inside it, and it loads no other script.
 
@@ -35,12 +35,17 @@ and open http://localhost:8000/${NAME}.
 Rebuild it from source: the file names the git commit it was built from (the box "Verify this file" in the page). In a clone of
 https://github.com/z0r0z/tacit: \`git checkout <that commit> && npm ci && node build/tacit-v2-dapp/build.mjs\`, then compare \`build/tacit-v2-dapp/dist/SHA256SUMS\`.
 
+${ipfs ? `
+The same file is pinned on IPFS: CID ${ipfs.cid} (${ipfs.url}). Fetch it from any gateway, or add it yourself and compare:
+
+    ipfs add --only-hash ${NAME}      # prints that CID, with the default settings
+` : ''}
 Guides: docs/STARFISH-SELF-HOST.md and build/tacit-v2-dapp/README.md in the repository.
 `;
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-function page({ sha, bytes, commit }) {
+function page({ sha, bytes, commit, ipfs }) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -90,11 +95,27 @@ cd tacit &amp;&amp; git checkout ${esc(commit)}
 npm ci &amp;&amp; node build/tacit-v2-dapp/build.mjs
 cat build/tacit-v2-dapp/dist/SHA256SUMS</pre>
 <p>The same sources, the same esbuild version and the same Node version give the same bytes. Step by step, with every address the file contacts and how to replace it: <a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md">the self-host guide</a> and <a href="/starfish/docs/#run-it-yourself">the docs page</a>.</p>
-<p>This is a beta. What it covers, and what it leaves out, is in the docs under <a href="/starfish/docs/#researchers">For researchers</a>.</p>
+${ipfs ? `<h2>In IPFS</h2>
+<p>The same file is pinned on IPFS. Its CID is <code class="hash">${esc(ipfs.cid)}</code> (as a subdomain-safe CID: <code class="hash">${esc(ipfs['cid-base32'] || '')}</code>). Fetch it from <a href="${esc(ipfs.url)}">a gateway</a> and hash it, or work the CID out from the file yourself:</p>
+<pre>ipfs add --only-hash ${NAME}
+# prints ${esc(ipfs.cid)}</pre>
+<p>A gateway is one more host to trust for the bytes: the hash above is what tells you they are the right ones.</p>
+` : ''}<p>This is a beta. What it covers, and what it leaves out, is in the docs under <a href="/starfish/docs/#researchers">For researchers</a>.</p>
 </main>
 </body>
 </html>
 `;
+}
+
+// The record of this build's pin (dist/IPFS, written by pin.sh): lines of `name value`. It is used only when it is for this very file: a record of another
+// build is an error, not something to show next to the wrong bytes.
+export function ipfsRecord(text, sha) {
+  if (!text) return null;
+  const rec = Object.fromEntries(String(text).split('\n').filter(Boolean).map((l) => { const i = l.indexOf(' '); return [l.slice(0, i), l.slice(i + 1).trim()]; }));
+  if (rec.sha256 !== sha) throw new Error('publish: dist/IPFS is the pin of another build: run build/tacit-v2-dapp/pin.sh again');
+  if (!/^Qm[1-9A-HJ-NP-Za-km-z]{44}$/.test(rec.cid || '')) throw new Error('publish: dist/IPFS has no CID');
+  if (!/^https:\/\/[a-z0-9.-]+\/ipfs\/Qm[1-9A-HJ-NP-Za-km-z]{44}$/.test(rec.url || '') || !rec.url.endsWith(rec.cid)) throw new Error('publish: dist/IPFS has no gateway link for its CID');
+  return rec;
 }
 
 // what the folder must hold, from dist/ (throws when dist/ is missing or its hash file does not match the file)
@@ -107,7 +128,8 @@ export function expected() {
   if (!line || line.split('  ')[0] !== sha) throw new Error(`publish: dist/SHA256SUMS does not match dist/${NAME}: build again`);
   const commit = /git checkout ([0-9a-f]{40})/.exec(html.toString('latin1'))?.[1];
   if (!commit) throw new Error('publish: the file names no commit');
-  return { [NAME]: html, SHA256SUMS: `${sha}  ${NAME}\n`, 'README.md': README, 'index.html': page({ sha, bytes: html.length, commit }) };
+  const ipfs = ipfsRecord(existsSync(join(DIST, 'IPFS')) ? readFileSync(join(DIST, 'IPFS'), 'utf8') : '', sha);
+  return { [NAME]: html, SHA256SUMS: `${sha}  ${NAME}\n`, 'README.md': readme(ipfs), 'index.html': page({ sha, bytes: html.length, commit, ipfs }) };
 }
 
 export function differs(want = expected()) {

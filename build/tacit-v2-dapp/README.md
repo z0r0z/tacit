@@ -28,7 +28,7 @@ Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). Th
 * **The hash file.** `dist/SHA256SUMS` lists the file's SHA-256 under both names. The build also prints the hash, the size and the script's hash (the
   CSP hash, below). Read the values there; they change with every build, so none is written in this README.
 * **The commit is inside the file.** The page's "Verify this file" box shows the git commit the file was built from (`git rev-parse HEAD` at build
-  time). To get the same bytes, check out that commit, run `npm ci` and the build. Another commit gives another file, even when no wallet code changed.
+  time). To get the same bytes, check out that commit, run `npm ci` and the build (checked: the same SHA-256 on Node 20.10, 22.22 and 24.24, in two different directories, with esbuild 0.28.2 from `package-lock.json`). Another commit gives another file, even when no wallet code changed.
 * **Same bytes from the same inputs.** The build bundles this repository's own modules (`dapp/starfish/wallet/*`, `dapp/evm-wallet.js`,
   `dapp/vendor/tacit-deps.min.js`) and the wallet's WebAssembly, and stores the WebAssembly deflated. The output depends on the sources, the esbuild
   version in `package-lock.json` and the Node version (its zlib deflates the WebAssembly). If your hash differs, use the Node version of whoever
@@ -37,7 +37,11 @@ Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). Th
   the one script in the file. The build prints that hash ("the CSP hash"), and the page shows the hash of the script that is running under "Verify this
   file". `connect-src` allows `https:` (the endpoints below), `http://localhost`, `http://127.0.0.1` and `wss://relay.walletconnect.org` / `.com`.
   Nothing else may load: no image, font or frame from a host.
-* **IPFS.** The content address of the file is `ipfs add --cid-version 1 --raw-leaves dist/tacit-v2.html`.
+* **IPFS.** `pin.sh` pins the built file on Filebase, reads it back through the public gateway, checks its SHA-256 against `dist/SHA256SUMS`, and writes the
+  CID and gateway address to `dist/IPFS` (the record of this build's pin: the download page shows it, and a test holds the docs page to it). The CID is the file's
+  content address under `ipfs add --only-hash dist/tacit-v2.html` with default settings (CIDv0, `Qm…`), so anyone can work it out from their own copy. With
+  `--cid-version 1 --raw-leaves` the same bytes give a different CID, because the blocks are laid out differently; either is fine, and the SHA-256 is what says the
+  bytes are the right ones. For a subdomain gateway, `ipfs cid base32 <Qm… CID>` gives the `bafy…` form. Credentials for Filebase are the maintainers' (keychain); the check needs none.
 * **Download on the site.** `npm run build` copies the built file to `dapp/starfish/app/` with its own `SHA256SUMS`
   ([how](../../dapp/starfish/app/README.md)), served at <https://tacit.finance/starfish/app/>.
 

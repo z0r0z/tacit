@@ -3,13 +3,13 @@
   "title": "Tacit V2 docs: Starfish (snapshot)",
   "description": "The Starfish beta docs page with its For researchers section, how it works and privacy, as one self-contained HTML document.",
   "page": "starfish-docs.html",
-  "bytes": 78701,
-  "sha256": "58ab8492eeac86ff2689da128e5e662d37cc1c3266ba001237077f9eda04f4e1",
-  "keccak256": "0xd475c0ddd81eca63613c2322f8c2bfaf41a3ec062b73ec07d9eb31dc1b1f8314",
+  "bytes": 80523,
+  "sha256": "a79f3ad45839140fed07b2ecf8d617a19b4a4fca599274ef63de7a4a8dd1e00a",
+  "keccak256": "0xe9ab071cd2fba060f7e2f373c26dca2d6e1f5868b5f9794eb425f138b64dd109",
   "sources": [
     {
       "path": "dapp/starfish/docs/index.html",
-      "sha256": "568bc7eb387d39c026b7d1f243dd9dc367f93e5fc15e4c27d2da1963bacc4394"
+      "sha256": "43f7d7f82f82bc4dfa42368dffb1d2b62618306ce3434f2b8ab2fef2ef8666d4"
     },
     {
       "path": "dapp/starfish/docs/how-it-works/index.html",
@@ -30,9 +30,9 @@
         "n": 1,
         "payloadBytes": 24575,
         "runtimeBytes": 24576,
-        "payloadSha256": "499f88a2e7e79313884ddb16fb3460af65f7a4149e8f21a26d0742abd24aa1b5",
-        "runtimeCodehash": "0xbb526def9d1c9e3cd7d1bd33e299a706594064e6460f8e98757a2edf2cfcf95c",
-        "initcodeKeccak256": "0xc084ede36fa9d87be4d180ae4a09a7600b0b7bf1d3c2fe19dd2b794ebd83a48d"
+        "payloadSha256": "767699343bd35fb8a63b83fe32fc2017c8722d9f662a8bbd8ca8c8c909681e0a",
+        "runtimeCodehash": "0x5e8595aa01593420e0c5255289718222d7a7873c0a7290b9d8b5135381a22dbc",
+        "initcodeKeccak256": "0x5cb0d80b9912a7da87bd774f9443b31f5b47f7d66f7f4e967f21aed9d020ac45"
       },
       {
         "n": 2,
@@ -46,17 +46,17 @@
         "n": 3,
         "payloadBytes": 24575,
         "runtimeBytes": 24576,
-        "payloadSha256": "6268c8764c40f452a41cdd915589880e9a5bd0a5cbaedfafd23b0c0978d5b60f",
-        "runtimeCodehash": "0xfd8c8c80f84db97e2e88655bfdf8bf71fdd8df827c2a39b28a32567930508561",
-        "initcodeKeccak256": "0x7ffe9ab18e6aeb7afe1014bf5beea5133e129f1dd3e38867bc0d2e1bcb9e4c42"
+        "payloadSha256": "63dd67f648a19f5ae42dd693d33cd2bd627e3fd465bef4135954a3a4e357c4da",
+        "runtimeCodehash": "0x5e78f779bd3c5ee113bb714d274085807dac66fce1bd2865b0b7ae147eea27b8",
+        "initcodeKeccak256": "0xf3b2f9e19222f621ce709b3ca9dcfec92d242ab201aa95da2b6da026bb75c295"
       },
       {
         "n": 4,
-        "payloadBytes": 4976,
-        "runtimeBytes": 4977,
-        "payloadSha256": "dc0bdb65a6dabb0507f7b6bb8b36cd8f51240ac0e30fcbb3cc6ca1daed80cf98",
-        "runtimeCodehash": "0x4fd63cc15423007298fd7dbd53e575f92ebfab3814d57601eecfa6402bba0177",
-        "initcodeKeccak256": "0xff38a1b755c077a07a3c1ba56ec4d23d3d7435a2709a10b78549eb2c32b84ff7"
+        "payloadBytes": 6798,
+        "runtimeBytes": 6799,
+        "payloadSha256": "9f33440ee0e5b9f910c0f1b345bf0f99b9a8ef3c92ba8f1c0b24b84909f63b41",
+        "runtimeCodehash": "0xe359f8b639c8afa224ee479c45678433e6047533917355329e16d3d22d86ce7b",
+        "initcodeKeccak256": "0xf378a42797c52f00de2b575ae977decdd22f89f5549e781c9818052639b07e14"
       }
     ]
   },

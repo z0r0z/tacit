@@ -7,7 +7,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expected, differs, DIST, OUT } from '../build/tacit-v2-dapp/publish.mjs';
+import { expected, differs, ipfsRecord, DIST, OUT } from '../build/tacit-v2-dapp/publish.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -31,6 +31,7 @@ test('the download page states the file\'s hash and commit, loads nothing and li
   for (const m of page.matchAll(/href="([^"]+)"/g)) {
     const h = m[1];
     if (/^https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)(\/|$)/.test(h)) continue;
+    if (h === ipfsRecord(readFileSync(join(DIST, 'IPFS'), 'utf8'), hash).url) continue;   // the pin's gateway link: the record is held to this file below
     if (h.startsWith('/')) { assert.ok(existsSync(join(ROOT, 'dapp', h.split('#')[0])), `${h} is a folder or file of the site`); continue; }
     assert.ok(existsSync(join(OUT, h)), `${h} is in the folder`);
   }
@@ -51,4 +52,19 @@ test('the docs page links the download and the guides it names exist', () => {
 test('the bare address of the folder redirects to its page', () => {
   assert.match(read('dapp/_redirects'), /^\/starfish\/app\s+\/starfish\/app\/\s+301$/m);
   assert.ok(read('dapp/front-route.js').includes("'starfish/app'"));
+});
+
+test('the pin record is for this very file, and the download page and the docs page name the same hash, commit and CID', () => {
+  const file = readFileSync(join(DIST, 'tacit-v2.html')), hash = sha(file), text = readFileSync(join(DIST, 'IPFS'), 'utf8');
+  const rec = ipfsRecord(text, hash);
+  assert.match(rec.cid, /^Qm[1-9A-HJ-NP-Za-km-z]{44}$/);
+  assert.equal(rec.url, `https://ipfs.filebase.io/ipfs/${rec.cid}`);
+  assert.throws(() => ipfsRecord(text, '0'.repeat(64)), /pin of another build/, 'a record of another build is refused, not shown');
+  assert.throws(() => ipfsRecord(`sha256 ${hash}\ncid nope\nurl x`, hash), /no CID/);
+  assert.equal(ipfsRecord('', hash), null, 'no record: the pages say nothing of IPFS');
+  const commit = /git checkout ([0-9a-f]{40})/.exec(file.toString('latin1'))[1];
+  const page = readFileSync(join(OUT, 'index.html'), 'utf8'), docs = read('dapp/starfish/docs/index.html');
+  for (const x of [rec.cid, rec.url]) assert.ok(page.includes(x), `the download page names ${x}`);
+  // the docs page is written by hand: this holds it to the build it describes (a new build means new lines there, in the same commit)
+  for (const x of [rec.cid, rec.url, hash, commit]) assert.ok(docs.includes(x), `the docs page names ${x}: update it with the build`);
 });
