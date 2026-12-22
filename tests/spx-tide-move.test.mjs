@@ -212,6 +212,84 @@ await check('a record that is not this module\'s is not read as a move', async (
   M.writeJob('abcdefabcdefabcdff', null, s);
   assert.equal(M.readJob('abcdefabcdefabcdff', s), null);
 });
+// old boxes: a chain holding several boxes at once, and a wallet whose box n is at address boxAddr(n)
+const boxAddr = (k) => '0x' + (0x5000 + k).toString(16).padStart(40, '0');
+function chainOfBoxes(boxes) {
+  const at = (a) => boxes[a] || { eth: 0n, spx: 0n, lp: 0n, wrapped: 0n };
+  return {
+    rpc: async (method, params) => (method === 'eth_getCode' ? (at(params[0]).created ? '0x60' : '0x') : method === 'eth_getBalance' ? '0x' + at(params[0]).eth.toString(16) : '0x'),
+    read: async (to, data) => {
+      if (data.startsWith('0x70a08231')) { const b = at('0x' + data.slice(34, 74)); return '0x' + word(to === SPX ? b.spx : to === PAIR ? b.lp : to === WRAP ? b.wrapped : 0n); }
+      if (data.startsWith('0xf69efc19')) return '0x' + word(BigInt('0x' + data.slice(10, 74)) + BigInt('0x' + data.slice(74, 138)));   // the zap: one LP per wei and per SPX unit
+      if (data.startsWith('0x0902f1ac')) return '0x' + word(4_000n * 10n ** 18n) + word(8n * 10n ** 17n);                                  // WETH is token0
+      if (data.startsWith('0x18160ddd')) return '0x' + word(10n ** 18n);
+      throw new Error(`unexpected read ${data.slice(0, 10)}`);
+    },
+  };
+}
+const boxWallet = (extra = {}) => ({ boxAt: async (index) => boxAddr(index - M.MOVE_BASE), ...extra });
+await check('old boxes: every used box that still holds something, but the move in progress, with what it makes and is worth', async () => {
+  const boxes = {
+    [boxAddr(0)]: { created: true, eth: 0n, spx: 0n, lp: 0n, wrapped: 0n },                  // used and emptied
+    [boxAddr(1)]: { created: true, eth: 0n, spx: 0n, lp: 3n, wrapped: 0n },                  // the sliver a completion left
+    [boxAddr(2)]: { created: true, eth: 0n, spx: 0n, lp: 0n, wrapped: 7n * M.TIDE.scale },   // a deposit that came back
+    [boxAddr(3)]: { created: false, eth: 5n, spx: 9n, lp: 0n, wrapped: 0n },                  // the move in progress
+  };
+  const held = await M.boxesHeld(boxWallet(), chainOfBoxes(boxes), [boxAddr(3)]);
+  assert.deepEqual(held.map((b) => b.n), [1, 2]);
+  assert.equal(held[0].made, 3n * M.TIDE.scale);
+  assert.equal(held[1].made, 7n * M.TIDE.scale);
+  assert.equal(held[0].worth.eth, 3n * 4_000n * 10n ** 18n / 10n ** 18n, 'the pair\'s WETH share of the LP');
+  assert.equal(held[0].worth.spx, 3n * 8n * 10n ** 17n / 10n ** 18n);
+});
+await check('a deposit no block took in shows from the wallet\'s records: how much, its box, and when it may go back', async () => {
+  const day = 24 * 3600, t = 1_900_000_000;
+  const rows = [
+    { id: 'a', kind: 'deposit', asset: 1, reclaim: { amount: '40', refund: BOX.toUpperCase() }, onChain: true, reclaimAt: t + day },
+    { id: 'b', kind: 'deposit', asset: 1, reclaim: { amount: '9', refund: BOX }, onChain: true, reclaimAt: t - 5 },
+    { id: 'c', kind: 'deposit', asset: 1, reclaim: { amount: '9', refund: BOX }, onChain: true, reclaimAt: t + day, reclaimNow: true },
+    { id: 'd', kind: 'deposit', asset: 1, reclaim: { amount: '9', refund: BOX }, onChain: false, reclaimAt: 0 },
+    { id: 'e', kind: 'deposit', asset: 2, reclaim: { amount: '9', refund: BOX }, onChain: true, reclaimAt: t },
+    { id: 'f', kind: 'send', asset: 1 },
+  ];
+  const got = await M.refundsOf({ pending: async () => rows }, t);
+  assert.deepEqual(got.map((r) => [r.id, r.now]), [['a', false], ['b', true], ['c', true]]);
+  assert.equal(got[0].units, 40n); assert.equal(got[0].refund, BOX); assert.equal(got[0].madeAt, t + day - 7 * day);
+  assert.deepEqual(await M.refundsOf({ pending: async () => { throw new Error('node down'); } }, t), []);
+});
+await check('taking a box out reclaims each thing it holds to the reader\'s account, one signed reclaim each, ETH last', async () => {
+  const calls = [];
+  const w = { reclaimBox: async (...a) => { calls.push(a); return { txHash: '0x' + String(calls.length).repeat(64) }; } };
+  const to = '0x' + '99'.repeat(20);
+  // each reclaim is mined before the next is signed: the box's epoch, which the next one signs for, moves with it
+  const mined = new Set(), asks = [];
+  const c = { rpc: async (m, [h]) => { asks.push([m, h, calls.length]); if (mined.has(h)) return { status: '0x1' }; mined.add(h); return null; } };
+  const out = await M.takeOutBox({ wallet: w, b: { n: 4, eth: 2n, spx: 0n, lp: 3n, wrapped: 5n }, to, c, pollMs: 0 });
+  assert.equal(out.length, 3);
+  assert.deepEqual(calls.map((c) => [c[0], c[1], c[2], c[3].token ?? null]), [[M.MOVE_BASE + 4, 1, to, WRAP], [M.MOVE_BASE + 4, 1, to, PAIR], [M.MOVE_BASE + 4, 1, to, null]]);
+  for (const h of out) assert.ok(asks.filter((x) => x[1] === h).every((x) => x[2] === out.indexOf(h) + 1), 'nothing more signed while one is waited for');
+  await assert.rejects(M.takeOutBox({ wallet: w, b: { n: 4, eth: 1n, spx: 0n, lp: 0n, wrapped: 0n }, to: null, c, pollMs: 0 }), /Connect an Ethereum wallet/);
+  assert.equal(calls.length, 3, 'nothing signed with no account to send it to');
+  // one Ethereum refuses stops the rest
+  const refused = { rpc: async () => ({ status: '0x0' }) };
+  await assert.rejects(M.takeOutBox({ wallet: w, b: { n: 4, eth: 1n, spx: 0n, lp: 3n, wrapped: 0n }, to, c: refused, pollMs: 0 }), /refused taking out the SPX\/ETH LP/);
+  assert.equal(calls.length, 4, 'the ETH was not signed for after the LP was refused');
+});
+await check('moving an old box in completes that box, its own refund, through the relay with the tip taken out', async () => {
+  const R = await load(deployment);
+  globalThis.__tacitTide.relayFetch = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/quote') ? { ready: true, relay: '0x' + '66'.repeat(20), tip: String(R.UNIT) } : { state: 'mined', txHash: '0x' + 'ab'.repeat(32) }) });
+  const b = { n: 6, address: boxAddr(6), eth: 0n, spx: 0n, lp: 0n, wrapped: 10n ** 14n };
+  const signed = [];
+  const units = await R.completeInto({ host: v1(), wallet: { completeBox: async (...a) => { signed.push(a); return a[3].submit('0x1234'); } }, n: b.n, box: b.address, b, c: chainOfBoxes({}),
+    confirm: async () => { throw new Error('a relayed move with a small tip asks nothing'); } });
+  assert.equal(signed[0][0], R.MOVE_BASE + 6);
+  assert.equal(signed[0][3].refund, boxAddr(6));
+  assert.equal(signed[0][3].tip, R.UNIT);
+  assert.equal(units, R.unitsFor(10n ** 14n, R.UNIT));
+  const tiny = { ...b, wrapped: R.UNIT };
+  await assert.rejects(R.completeInto({ host: v1(), wallet: { completeBox: async () => { throw new Error('signed'); } }, n: 6, box: b.address, b: tiny, c: chainOfBoxes({}) }), /less than the completion costs/);
+  globalThis.__tacitTide = undefined;
+});
 await check('amounts read as their decimals say', async () => {
   assert.equal(M.amountText(123_456_789n, 8, 2), '1.23');
   assert.equal(M.amountText(10n ** 22n * 3n, 22, 4), '3');

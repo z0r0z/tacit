@@ -17018,7 +17018,7 @@ if (poolV2Enabled()) {
 // with its SPX/ETH and SPX/TAC liquidity and farm positions, moved in one press into the Tide Pool's SPX/ETH slot. The V1 steps are this page's own
 // (exitPosition, stepTakeOut, and a whole-note withdrawal through proveOr), each paid to a deposit box of the sign-in's Tide Pool keys (its v2 root,
 // as pool v2 takes it); the module holds the Tide Pool side. Drawn again when the sign-in changes.
-if (SPXP) import('/spx/tide.js?cb=5e8e78ab').then(async (m) => {
+if (SPXP) import('/spx/tide.js?cb=602920e3').then(async (m) => {
   if (!m.tideOpen()) return;
   const [r, cr] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js')]);
   const sec = document.createElement('section'), panel = document.createElement('div'), st = document.createElement('div');

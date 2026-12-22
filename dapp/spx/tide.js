@@ -57,6 +57,7 @@ const lc = (x) => String(x).toLowerCase();
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const shortAddr = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
 const sum = (xs, f = (x) => x) => xs.reduce((a, x) => a + BigInt(f(x) ?? 0), 0n);
 
 // ---- the plan: what moves, in what order --------------------------------------------------------------------------------------------------
@@ -209,6 +210,7 @@ async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, waitMs = 12
 // ---- the Tide Pool wallet: the Starfish wallet module, set up for this deployment ----------------------------------------------------------
 let lib = null;
 export function loadWallet(host) {
+  if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
   return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b68d2099')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
@@ -299,26 +301,80 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
       say('Waiting for your withdrawals to land in your box…');
       let b = await boxHolds(job.box, c);
       for (const until = Date.now() + waitMs; !(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n) && Date.now() < until;) { await pause(pollMs); b = await boxHolds(job.box, c); }
-      const made = await boxMakes(b, c);
-      if (!made) throw said('Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.');
-      // the relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, and is told what that shows
-      const q = TIDE.relay ? await relayQuote().catch(() => null) : null;
-      const tip = q?.tip ?? 0n, units = unitsFor(made, tip);
-      if (units <= 0n) throw said('What is in your box comes to less than the completion costs. Add a little more and press again.');
-      if (!q && !(await confirm({ kind: 'self', box: job.box, from: host.address(), relayDown: !!TIDE.relay }))) throw said('Your funds wait in your box. Press again whenever you like.');
-      // a tip over a twentieth of the move is signed only once the reader has seen it
-      if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
-      say('Proving the deposit on this device…');
-      await wallet.completeBox(MOVE_BASE + job.n, TIDE.asset, units, {
-        refund: job.box, tip, tipTo: q?.relay ?? null, read: c.read, timeoutMs: 1,
-        onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); },
-        ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
-      });
-      job.units = String(units);
+      if (!(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n)) throw said('Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.');
+      job.units = String(await completeInto({ host, wallet, n: job.n, box: job.box, b, say, confirm, c }));
       finish(s.id);
     }
   }
   return job;
+}
+
+/// Completes box MOVE_BASE + n (address `box`, holding `b`) into a deposit of what it makes, less ROOM_BPS and the relay's tip; its refund is the box
+/// itself. The relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, once told what that shows. -> units
+export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf() }) {
+  const made = await boxMakes(b, c);
+  if (!made) throw said('This box holds nothing to move.');
+  const q = TIDE.relay ? await relayQuote().catch(() => null) : null;
+  const tip = q?.tip ?? 0n, units = unitsFor(made, tip);
+  if (units <= 0n) throw said('What is in this box comes to less than the completion costs. Add a little more, or take it out.');
+  if (!q && !(await confirm({ kind: 'self', box, from: host.address(), relayDown: !!TIDE.relay }))) throw said('Your funds wait in your box. Press again whenever you like.');
+  // a tip over a twentieth of the move is signed only once the reader has seen it
+  if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
+  say('Proving the deposit on this device…');
+  await wallet.completeBox(MOVE_BASE + n, TIDE.asset, units, {
+    refund: box, tip, tipTo: q?.relay ?? null, read: c.read, timeoutMs: 1,
+    onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); },
+    ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
+  });
+  return units;
+}
+
+// ---- what is left in old boxes ---------------------------------------------------------------------------------------------------------------
+//
+// A completion leaves ROOM_BPS of what the box made in the box, as LP, and a deposit no block takes in comes back to its refund address, which is
+// the box. Both wait there, still the reader's alone (only the box's owner key signs anything for it), until they are moved in again or taken out.
+
+/// Every used box of this move that still holds something, but those in `skip` (the move in progress): what it holds, what it makes as the slot's
+/// token, and what that is worth.
+export async function boxesHeld(w, c = chainOf(), skip = []) {
+  const { used } = await scanBoxes(w, c), out = [];
+  for (const b of used) {
+    if (skip.includes(b.address) || !(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n)) continue;
+    const made = await boxMakes(b, c).catch(() => b.wrapped + b.lp * TIDE.scale);
+    out.push({ ...b, made, worth: await lpWorth(made / TIDE.scale, c) });
+  }
+  return out;
+}
+/// The reader's deposits into the slot that no block has taken in yet, from the wallet's own records: how much (value units), the box they go back
+/// to, and from when they may be sent back (`now`: now).
+const RECLAIM_AFTER = 7 * 24 * 3600;   // the chain's wait before a deposit no block took in may be sent back (the wallet's RECLAIM_AFTER_SECONDS)
+export async function refundsOf(w, nowSecs = Math.floor(Date.now() / 1000)) {
+  const rows = await w.pending().catch(() => []);
+  return (rows || []).filter((r) => r?.kind === 'deposit' && Number(r.asset) === Number(TIDE.asset) && r.reclaim && r.onChain !== false).map((r) => {
+    const at = Number(r.reclaimAt || 0);
+    return { id: String(r.id), units: BigInt(r.reclaim.amount || r.amount || 0), refund: lc(r.reclaim.refund), at, madeAt: at ? at - RECLAIM_AFTER : 0, now: !!r.reclaimNow || (r.onChain === true && at > 0 && nowSecs >= at) };
+  });
+}
+/// Takes everything box MOVE_BASE + n holds out to `to`: the slot's token, the LP, SPX, then ETH, one signed reclaim each, sent from the reader's
+/// wallet. Each is public and shows `to` with the box. Every reclaim moves the box's epoch, which the next one signs for, so each is waited for
+/// before the next is signed. -> the transaction hashes
+export async function takeOutBox({ wallet, b, to, say = () => {}, c = chainOf(), pollMs = 4000, waitMs = 10 * 60e3 }) {
+  if (!/^0x[0-9a-f]{40}$/i.test(String(to || ''))) throw said('Connect an Ethereum wallet to take it out.');
+  const out = [];
+  for (const [amount, token, name] of [[b.wrapped, TIDE.wrapper, 'Tide Pool LP token'], [b.lp, TIDE.pair, 'SPX/ETH LP'], [b.spx, TIDE.spx, 'SPX'], [b.eth, null, 'ETH']]) {
+    if (!(amount > 0n)) continue;
+    say(`Taking out the ${name}: confirm it in your wallet…`);
+    const hash = (await wallet.reclaimBox(MOVE_BASE + b.n, TIDE.asset, to, token ? { token } : {})).txHash;
+    out.push(hash);
+    say(`Waiting for Ethereum to confirm the ${name}…`);
+    for (const until = Date.now() + waitMs; ; await pause(pollMs)) {
+      const r = await c.rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+      if (r?.status === '0x1') break;
+      if (r?.status === '0x0') throw said(`Ethereum refused taking out the ${name}; it is still in the box. Only the gas was spent.`);
+      if (Date.now() >= until) throw said(`Taking out the ${name} has not confirmed yet. Press again in a few minutes: what is already out stays out.`);
+    }
+  }
+  return out;
 }
 
 // ---- the panel -----------------------------------------------------------------------------------------------------------------------------
@@ -364,6 +420,16 @@ html[data-page="spx"] .tide[hidden] { display: none; }
 .tide .td-say:empty { display: none; }
 .tide .td-small { font-size: 11.5px; }
 .tide .td-done { padding: 14px; background: var(--lime); border: 2px solid var(--black); font-weight: 700; }
+.tide .td-boxes { display: grid; gap: 10px; padding: 12px; background: var(--soft); border: 2px dashed var(--black); }
+.tide .td-boxes > small { font: 700 10px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
+.tide .td-boxes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.tide .td-boxes li { display: grid; gap: 8px; padding: 10px 12px; background: var(--card); border: 2px solid var(--black); }
+.tide .td-boxes li em { display: block; font-style: normal; font-size: 11px; color: var(--mute); }
+.tide .td-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.tide .td-btn { padding: 9px 12px; font: 700 12px/1 var(--disp); letter-spacing: .08em; color: #fff; background: var(--black); border: 2px solid var(--black); box-shadow: 3px 3px 0 var(--magenta); cursor: pointer; }
+.tide .td-btn.alt { color: var(--ink); background: var(--card); box-shadow: 3px 3px 0 var(--black); }
+.tide .td-btn:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--black); }
+.tide .td-btn:disabled { opacity: .5; cursor: default; }
 @media (max-width: 520px) { .tide .td-flow { grid-template-columns: minmax(0, 1fr); } .tide .td-arrow { justify-self: center; transform: rotate(90deg); } }
 `;
 const WAVE = '<svg class="td-wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 C100 6 200 38 300 22 S500 6 600 22 S800 38 900 22 S1100 6 1200 22 V46 H0 Z" fill="#fff" stroke="#0a0a0a" stroke-width="2"/></svg>';
@@ -395,7 +461,7 @@ export function mountTide(root, host) {
   let m = mounted.get(root);
   if (m) { m.host = host; m.look(); return m; }
   if (!document.getElementById('tide-css')) document.head.append(el('style', { id: 'tide-css' }, STYLE));
-  const S = { plan: null, holdings: null, worth: null, busy: false, msg: '', marks: {}, job: null, off: new Set(), done: null, painted: null };
+  const S = { plan: null, holdings: null, worth: null, busy: false, msg: '', marks: {}, job: null, off: new Set(), done: null, painted: null, boxes: null, refunds: [], boxesAt: 0, tip: null };
   root.classList.add('tide');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.td-say'); if (p) p.textContent = S.msg; };
   const pick = (id) => !S.off.has(id);
@@ -407,6 +473,17 @@ export function mountTide(root, host) {
       S.holdings = h.pub() ? await h.holdings() : null;
       S.plan = S.holdings ? planMove(S.holdings, undefined, pick) : null;
       S.worth = S.plan ? await estimate(S.plan.spx * h.scale('spx'), S.plan.eth * h.scale('eth')).catch(() => null) : null;
+      if (!h.pub()) { S.boxes = null; S.refunds = []; }
+      else if (deployed() && h.root() && Date.now() - S.boxesAt > 60e3) {
+        // the old boxes of these keys, read through the private route: what is left in them and what came back to them
+        S.boxesAt = Date.now();
+        try {
+          const w = (await loadWallet(h)).forRoot(h.root());
+          S.boxes = await boxesHeld(w, chainOf(), [S.job?.box].filter(Boolean));
+          S.refunds = await refundsOf(w);
+          S.tip = S.boxes.length && TIDE.relay ? (await relayQuote().catch(() => null))?.tip ?? null : null;
+        } catch { S.boxesAt = 0; }
+      }
     } catch { if (!S.msg) S.msg = 'Having trouble reading your V1 balance right now. Nothing has moved; this keeps trying.'; }
     paint();
   }
@@ -432,18 +509,73 @@ export function mountTide(root, host) {
         host: h, wallet: w, job, say,
         mark: (id, st) => { S.marks[id] = st; const li = [...root.querySelectorAll('li[data-id]')].find((x) => x.dataset.id === id); if (li) li.dataset.s = st; },
         save: (j) => writeJob(pub, j),
-        confirm: (x) => globalThis.confirm(x.kind === 'tip'
-          ? `The relay takes ${sigText(x.tip, 22)} of the ${sigText(x.made, 22)} SPX/ETH LP in your box to pay the gas, more than a twentieth of it. Continue?`
-          : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the last step and pay its gas.\n\nThat transaction is public: it shows ${x.from || 'your account'} with this box (${x.box}). For a move nobody can tie to you, wait for the relay${x.relayDown ? ' (press again later)' : ''}, or send it from an account of its own. Continue?`),
+        confirm: askMove,
       });
       S.done = job; writeJob(pub, null); S.job = null;
       say('');
     } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e)); }
     S.busy = false; look();
   };
+  const askMove = (x) => globalThis.confirm(x.kind === 'tip'
+    ? `The relay takes ${sigText(x.tip, 22)} of the ${sigText(x.made, 22)} SPX/ETH LP in your box to pay the gas, more than a twentieth of it. Continue?`
+    : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the last step and pay its gas.\n\nThat transaction is public: it shows ${x.from || 'your account'} with this box (${x.box}). For a move nobody can tie to you, wait for the relay${x.relayDown ? ' (press again later)' : ''}, or send it from an account of its own. Continue?`);
+  // a box action: one at a time, with the panel's own status line, and the boxes read again after it
+  const act = async (fn) => {
+    if (S.busy) return;
+    S.busy = true; say(''); paint();
+    try { await fn(); } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e)); }
+    S.busy = false; S.boxesAt = 0; look();
+  };
+  const walletNow = async () => {
+    const h = m.host;
+    let r = h.root();
+    if (!r && h.canResign()) { say('Sign once to open your Tide Pool keys.'); await h.resign({ onStep: say }); r = h.root(); }
+    if (!r) throw said('This sign-in gives no Tide Pool keys. Sign in with an Ethereum wallet or a passkey.');
+    return (await loadWallet(h)).forRoot(r);
+  };
+  const moveIn = (b) => act(async () => {
+    const units = await completeInto({ host: m.host, wallet: await walletNow(), n: b.n, box: b.address, b, say, confirm: askMove });
+    say(`Moved in: ${sigText(units * UNIT, 22)} SPX/ETH LP, private once the next block lands.`);
+  });
+  const takeOut = (b) => act(async () => {
+    const to = m.host.address(), count = [b.wrapped, b.lp, b.spx, b.eth].filter((x) => x > 0n).length;
+    if (!to) throw said('Connect an Ethereum wallet to take it out.');
+    if (!globalThis.confirm(`This sends what box ${b.address} holds to your connected account ${to}: ${count} transaction${count === 1 ? '' : 's'} from your wallet, each paying its own gas.\n\nThey are public: they show your account with this box. Continue?`)) throw said('Nothing was sent.');
+    await takeOutBox({ wallet: await walletNow(), b, to, say });
+    say(`Taken out to ${shortAddr(to)}.${b.wrapped > 0n ? ' The Tide Pool LP token unwraps to SPX/ETH LP on its own contract.' : ''}`);
+  });
+  const sendBack = (r) => act(async () => {
+    if (!m.host.address()) throw said('Connect an Ethereum wallet to send it back.');
+    if (!globalThis.confirm(`Your connected wallet sends the deposit back to its box (${r.refund}) and pays the gas.\n\nThat transaction is public: it shows your account with this deposit and its box. Continue?`)) throw said('Nothing was sent.');
+    const out = await (await walletNow()).reclaim(r.id);
+    say(out?.outcome === 'mined' ? 'Back in its box: move it in again below.' : 'Sent. It shows in its box once Ethereum confirms it.');
+  });
+  function boxesPart() {
+    const nowSecs = Math.floor(Date.now() / 1000), rows = [];
+    for (const b of S.boxes || []) {
+      const small = S.tip != null && unitsFor(b.made, S.tip) <= 0n;
+      rows.push(el('li', {},
+        el('div', {}, el('b', {}, `≈ ${sigText(b.made, 22)} LP`), b.worth.eth < 10n ** 14n ? ' worth under 0.0001 ETH' : ` worth ≈ ${amountText(b.worth.spx, 8, 0)} SPX + ${sigText(b.worth.eth, 18, 3)} ETH`, el('em', {}, `box ${shortAddr(b.address)}`)),
+        small ? el('p', { class: 'td-small' }, 'Less than the relay\'s fee to move it in: take it out, or leave it for later.') : null,
+        el('div', { class: 'td-acts' },
+          el('button', { type: 'button', class: 'td-btn', disabled: S.busy || small, onclick: () => moveIn(b) }, 'MOVE IT IN'),
+          el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => takeOut(b) }, 'TAKE IT OUT'))));
+    }
+    // a deposit is shown once it is an hour old: before then it is simply on its way into a block
+    for (const r of S.refunds) {
+      if (!r.now && !(r.madeAt && nowSecs - r.madeAt > 3600)) continue;
+      rows.push(el('li', {},
+        el('div', {}, el('b', {}, `≈ ${sigText(r.units * UNIT, 22)} LP`), r.now ? ' was not taken in by a block. Send it back to its box, then move it in again.'
+          : ` is waiting for a block. If none takes it, it can go back to its box from ${new Date(r.at * 1000).toLocaleDateString()}.`, el('em', {}, `box ${shortAddr(r.refund)}`)),
+        r.now ? el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => sendBack(r) }, 'SEND IT BACK TO ITS BOX')) : null));
+    }
+    if (!rows.length) return [];
+    return [el('div', { class: 'td-boxes' }, el('small', {}, 'LEFT IN YOUR BOXES'), el('ul', {}, ...rows),
+      el('p', { class: 'td-small' }, 'A move leaves a sliver in its box so a price move cannot break it, and a deposit no block takes in comes back to its box. Only your Tide Pool keys sign for a box. Moving it in goes through the relay; taking it out is public and shows your account.'))];
+  }
   function paint() {
     const h = m.host, p = S.plan, job = S.job;
-    const key = JSON.stringify([!!h.pub(), S.busy, S.done && 1, job && job.done, p && [String(p.spx), String(p.eth), String(p.tac), p.steps.length, p.kept.length], S.worth && [String(S.worth.lp), String(S.worth.spx), String(S.worth.eth)], [...S.off], S.marks]);
+    const key = JSON.stringify([!!h.pub(), S.busy, S.done && 1, job && job.done, p && [String(p.spx), String(p.eth), String(p.tac), p.steps.length, p.kept.length], S.worth && [String(S.worth.lp), String(S.worth.spx), String(S.worth.eth)], [...S.off], S.marks, !!h.root?.(), S.boxes && S.boxes.map((b) => [b.address, String(b.made)]), S.refunds.map((r) => [r.id, r.now, r.madeAt]), S.tip != null && String(S.tip)]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
     const sea = el('div', { class: 'td-sea' });
@@ -476,6 +608,10 @@ export function mountTide(root, host) {
       body.push(el('button', { type: 'button', class: 'td-go', disabled: S.busy || !ready || (!steps.length && !job) }, !ready ? 'OPENS WHEN THE TIDE POOL IS LIVE' : S.busy ? 'MOVING…' : job ? 'GO ON WITH THE MOVE' : 'MOVE IT ALL TO THE TIDE POOL'));
       body.at(-1).addEventListener('click', go);
       body.push(el('p', { class: 'td-small' }, `Each V1 step pays V1's relay fee, shown as it goes. The withdrawals into your box are public, as every V1 withdrawal is; what you hold in the Tide Pool, and every send and exit after, is private.${ready ? '' : ' The Tide Pool is not on mainnet yet; this is what the move would be.'}`));
+    }
+    if (h.pub() && deployed()) {
+      body.push(...boxesPart());
+      if (S.boxes == null && !h.root() && h.canResign()) body.push(el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(walletNow) }, 'CHECK MY OLD BOXES'));
     }
     body.push(el('p', { class: 'td-say', role: 'status' }, S.msg));
     root.replaceChildren(sea, el('div', { class: 'td-in' }, ...body));
