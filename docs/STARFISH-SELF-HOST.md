@@ -120,16 +120,39 @@ The first section of Settings, "If Tacit goes away", gathers the ways out and sh
    spends in order.
 3. **Emergency exit.** If a posted spend is still not taken 30 days after it was due, anyone may freeze the chain. The page then commits your payout
    address (one transaction), waits one hour (the contract's rule), binds your balance to that address (one transaction) and, one day later, pays it
-   out. It publishes two of your keys and links your payout address to your account; the page says so before you start.
+   out. It publishes two of your keys and links your payout address to your account; the page says so before you start. None of it needs a leader:
+   see "With no leader at all" below.
 4. **Your own Ethereum node.** Settings, Ethereum endpoints: add your own, and switch on "Trust only my own node" to rely on it alone.
 
-This was rehearsed on a fork of the beta, with the file opened from disk, Tacit's servers blocked and one leader running on the same computer: a
-withdrawal through that leader, that leader switched off, the page offering "Send it yourself" and posting the spend, the chain frozen (the fork's clock
-moved forward 31 days), then the commit, the one-hour wait, the bind and the payout to the account owner. The block proofs were not real on the fork (its
-verifier contracts accept anything), so this tests the app and the contract's timing rules, not the prover.
+This was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked. First with one leader running on the same
+computer: a withdrawal through that leader, that leader switched off, the page offering "Send it yourself" and posting the spend. Then with no leader
+running at all: the page read all 357 blocks of the fork from Ethereum and froze the chain (the fork's clock moved forward 31 days), then the commit,
+the one-hour wait, the bind and the payout to the account owner, with "Ask no leader" ticked. Every request to the stopped leader failed and the page
+went on without it. The block proofs were not real on the fork (its verifier contracts accept anything), so this tests the app and the contract's
+timing rules, not the prover.
 
-Not built yet: an exit with no leader at all. The exit asks a leader, any one, for the frozen state and the proofs that a note is unspent; Ethereum checks
-what it gets and refuses anything else.
+**With no leader at all.** The freeze and the exit need two things from outside the contract: the chain's frozen state (2,264 bytes) and, for each
+note, a proof that it was never spent. The page asks leaders for them first and holds every answer to the contract's own `state()`. If none answers, or
+you tick "Ask no leader: read every block from Ethereum myself (slower)", it reads every block's record (the contract's `Published` events) from your
+Ethereum endpoints and rebuilds the state, the spent-note tree and each proof on your device. The rebuilt state must hash to the contract's `state()`
+before anything is sent; a wrong record stops it with nothing sent. The same records give the page your own notes, so a new device or a cleared browser
+still finds its balance. It says "Reading every block from Ethereum, N of M" while it works, and keeps what it has read for the next try while the page
+stays open. The contract's waits are unchanged.
+
+* *What it needs.* An Ethereum endpoint that serves `eth_getLogs` back to the beta's first block: your own node (Settings, "Trust only my own node")
+  or a provider's archive plan. Free public endpoints often refuse it. When we tried on 23 December 2026, publicnode's asked for an archive token, one
+  gateway sent an error page and one had reached its plan limit. Tacit's node answered.
+* *What it costs.* At 358 blocks the read took four `eth_getLogs` calls (100 blocks each) and about 30 seconds through Tacit's node, and the rebuild 2
+  to 4 seconds on a laptop. It grows with the chain. We have not timed it in a browser on a slow connection. To try the read without the page, run
+  `node tools/starfish-rebuild-state.mjs` (it only reads, and checks every block against the contract's own record of it).
+* *What an endpoint can and cannot do.* It cannot make the contract pay anything that is not in the chain: the contract checks every note and proof
+  against the frozen chain. It can refuse or answer wrongly, and the page then stops with nothing sent. It can also garble a memo, so that one of your
+  notes is not found and the payout is short: if it is, try another endpoint before you pay out.
+* *What the payout is.* Each note's full worth at the frozen rate, with no exit fee. The account line shows what a normal exit would pay, which keeps
+  0.1% back, so the payout can be 0.1% more than the line showed (in the rehearsal, 0.399327 ETH paid and 0.398927 shown).
+* *Not built yet.* The escrow of a spend you posted with `force` that no block took is not in the payout. After the freeze the contract credits it back
+  to you when anyone calls `refundForced(index)` on the core contract (the index is in the `Forced` event of your posting transaction), and `withdraw`
+  then pays it. The page does not make that call for you yet.
 
 The limits of the emergency exit are also in the [build README](../build/tacit-v2-dapp/README.md#limits) and in the site docs.
 

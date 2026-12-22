@@ -108,10 +108,13 @@ rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../.
 * **Emergency exit.** If a posted spend is still not taken 30 days after it was due, anyone may freeze the chain (an idle chain never freezes). Each
   holder then commits a payout address, binds it an hour later, and a day after that the contract pays the balance out (`exit`, then `withdraw`).
 * **If Tacit goes away.** Settings opens with "If Tacit goes away": send to a leader of your own, post a spend yourself when none answers (the card offers it
-  after about five minutes), the emergency exit, and your own Ethereum node. All of it was rehearsed on a fork of the beta, with the file opened from disk,
-  Tacit's servers blocked and one leader on the same computer (block proofs stubbed there; see the
-  [self-host guide](../../docs/STARFISH-SELF-HOST.md#if-no-leader-answers-or-every-leader-is-gone)). Not built yet: an exit with no leader at all. It asks a
-  leader, any one, for the frozen state and the proofs that a note is unspent, and Ethereum checks what it gets.
+  after about five minutes), the emergency exit, and your own Ethereum node. The emergency exit needs no leader: when none answers, or when you tick "Ask no
+  leader", the page reads every block's record from your Ethereum endpoints, rebuilds the frozen state and each note's proof on your device, and sends
+  nothing until the rebuilt state hashes to the contract's `state()`. That read needs an endpoint that serves old logs (your own node, or a provider's
+  archive plan; free public endpoints often refuse), and at 358 blocks it took four requests and about 30 seconds through Tacit's node. We have not timed it
+  in a browser on a slow connection. All of it was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked (block proofs
+  stubbed there; see the [self-host guide](../../docs/STARFISH-SELF-HOST.md#if-no-leader-answers-or-every-leader-is-gone)). Not built yet: the escrow of a
+  spend you posted with `force` that no block took comes back through the contract's `refundForced` and `withdraw`, which the page does not call for you.
 * **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days.
 * **A beta.** What the reviews cover and what they leave out is under "For researchers" at <https://tacit.finance/starfish/docs/#researchers>. Not
   everything here is post-quantum: the page's "Post-quantum protection" box says which parts are and which are not.
