@@ -452,7 +452,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
     let landed, dropped, stale = false;
-    const onStage = (stage, { id, receipt, uncertain, message }) => {
+    const onStage = (stage, { id, receipt, uncertain, message, scannedDeposit }) => {
+      // The wallet verified this deposit body independently of the leader.
+      if (scannedDeposit && (receipt?.status !== 'landed' || receipt.id !== id || receipt.matched === 'effects')) receipt = { id, status: 'landed' };
       if (stage === 'dropped') dropped = { id: String(id), message };
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
       // the wallet reports a landing once, then its row is gone: remembered, in case this read is out of date when it ends
@@ -471,7 +473,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (!landed && ui.progress?.id && !['sending', 'landed'].includes(ui.progress.stage)) landed = ui.landed.get(String(ui.progress.id));
       const showLanded = () => {
         ui.progress = { ...ui.progress, id: landed.id, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
-        ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
+        ui.status = 'info:' + (landed.matched === 'effects' ? effectsText(landed) : 'Landed on Ethereum.');
       };
       const landedCard = landed && !ui.busy && wallet === binding() && (ui.progress === card || ui.progress?.id === landed.id);
       ui.pending = ui.pending.filter((x) => !ui.landed.has(String(x.id)));
@@ -496,8 +498,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
             ui.progress = { ...next, stage: 'uncertain' };
             ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
           } else {
-            ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : WAITING}`;
+            ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? effectsText(next.receipt) : 'Landed.') : WAITING}`;
           }
         } else if (landedCard && !next) showLanded();
       }

@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=8c42ba8a';
+} from '/starfish/wallet/starfish-v2.js?cb=bb98f2df';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -843,7 +843,13 @@ async function reconcilePending(wallet, options = {}) {
     if (options.startup && row.uncertain) { out.push(row); continue; }
     const record = { ...row, short };
     // only the wallet's own scan of checked blocks lets a row go: a leader saying "landed" (or dropping the receipt) cannot delete the copy a forced send needs
-    if (seen(record)) { pendingDrop(short, record.id); options.onStage?.('landed', { ...record }); continue; }
+    if (seen(record)) {
+      // A spent input alone does not identify the deposit that landed.
+      const scannedDeposit = record.kind === 'deposit' && scannedDepositBody(wallet, bytes(record.payload));
+      pendingDrop(short, record.id);
+      options.onStage?.('landed', { ...record, scannedDeposit });
+      continue;
+    }
     if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
     const receipt = await readReceipt(record.id);
     const exact = exactLanding(receipt, record.id);
@@ -1054,6 +1060,9 @@ async function verifyBlocks(blocks) {
 // Positive evidence only. Remember inputs from blocks checked against Published
 // logs, scoped to this wallet instance. An incomplete scan cannot rule out a spend.
 const scannedInputs = new WeakMap();
+function scannedDepositBody(wallet, p) {
+  return !!(p[64] & 1) && p.length >= 113 + 10 * 32 && scannedInputs.get(wallet)?.has('deposit:' + hex(p.subarray(81, 113)));
+}
 function scannedSpend(wallet, p) {
   const seen = scannedInputs.get(wallet);
   if (!seen) return false;
@@ -1061,7 +1070,7 @@ function scannedSpend(wallet, p) {
   // then public words 3 and 4 hold the two input nullifiers.
   const deposit = p[64] & 1, at = 65 + (deposit ? 48 : 0);
   if (p.length < at + 10 * 32) return false;
-  if (deposit && seen.has('deposit:' + hex(p.subarray(81, 113)))) return true;
+  if (scannedDepositBody(wallet, p)) return true;
   return [3, 4].some(i => {
     const nf = p.subarray(at + i * 32, at + (i + 1) * 32);
     return nf.some(Boolean) && seen.has(hex(nf));

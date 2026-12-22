@@ -353,3 +353,25 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   assert.match(m.html(), /data-v2-reclaim="old"/);
   m.end();
 }
+
+for (const status of ['unsent', 'effects']) {
+  const row = { id: 'send', kind: 'send', status: 'queued', payload: '0x01', acceptedAt: Date.now() };
+  let first = true;
+  const binding = { pending: async ({ onStage }) => {
+    if (first) { first = false; return [row]; }
+    if (status === 'unsent') return [{ ...row, status }];
+    onStage('landed', { ...row, receipt: { id: row.id, status: 'landed', matched: 'effects', height: 28 } });
+    return [];
+  } };
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  try {
+    await m.ui.refresh();
+    m.ui.state.readAt = 0;
+    await m.ui.refresh();
+    if (status === 'unsent') {
+      assert.match(m.html(), /Submission refused/);
+      assert.match(m.html(), /data-v2-force/);
+      assert.doesNotMatch(m.html(), /Accepted,/);
+    } else assert.match(m.html(), /Landed in block 28 \(a block by another Starfish leader\)/);
+  } finally { m.end(); }
+}

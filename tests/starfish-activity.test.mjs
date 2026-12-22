@@ -215,6 +215,27 @@ test('wallet: a pending deposit is arriving until its block is scanned, then in 
   assert.ok(BigInt(v.earned[1]) > 0n, 'the rate rose after the note was made');
   assert.equal(v.earned[2], undefined);
 });
+test('wallet: a verified deposit clears a lost-reply warning without a leader receipt', async () => {
+  const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  globalThis.localStorage = memStorage();
+  const w = stubWallet(), short = w.shortAddress();
+  const payload = '0x' + '00'.repeat(64) + '01' + '00'.repeat(16) + body + '00'.repeat(320);
+  W.pendingPut(short, { id: 'abcd', asset: 1, kind: 'deposit', uncertain: true, payload,
+    amount: '300000', acceptedAt: Date.now(), reclaim: {} });
+  const binding = { pending: options => W.reconcilePending(w, options) };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  const root = { innerHTML: '', querySelector: () => null, addEventListener() {} };
+  ui.render({ root });
+  await ui.refresh();
+  assert.match(root.innerHTML, /Deposit unconfirmed/);
+  height = 1;
+  await W.scanWallet(w);
+  ui.state.readAt = 0;
+  await ui.refresh();
+  assert.deepEqual(W.pendingRead(short), []);
+  assert.doesNotMatch(root.innerHTML, /Deposit unconfirmed|may have been sent/);
+  assert.match(root.innerHTML, /Final on Ethereum/);
+});
 test('wallet: concurrent reads scan each block once', async () => {
   const w = stubWallet();
   height = 2;
