@@ -375,13 +375,17 @@ function progressPanel(label, progress) {
     detail = [why && !/[.!?]$/.test(why) ? `${why}.` : why, REFUSAL].filter(Boolean).join(' ');
     if (progress.kind === 'deposit' && progress.reclaim && progress.onChain === true) detail += progress.reclaimNow || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)) ? ' Your deposit is safe on Ethereum, and you can take it back now.' : Number(progress.reclaimAt) > 0 ? ` Your deposit is safe on Ethereum. If it isn't picked up, you can take it back from ${new Date(Number(progress.reclaimAt) * 1000).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} UTC.` : '';
     force = forceButtons(progress);
+  } else if (progress.stage === 'paused') {
+    title = 'Withdrawal unconfirmed';
+    detail = 'Automatic retries paused. Check both withdrawals in wallet activity before sending again. Both could go through.';
+    if (progress.forceReady) force = forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
     detail = progress.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Resending the same signed spend to the leader…';
   } else if (progress.stage === 'restarting') {
     title = 'Waiting for the leader';
-    detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. Your spend is kept here and will be resent automatically.';
-    if (progress.payload) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
+    detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'Waiting for the leader to confirm the status of this spend.';
+    if (progress.payload && !progress.repeatSwap) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
     detail = POSTED;
@@ -555,6 +559,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
           if (unsure(next)) {
             ui.progress = { ...next, stage: 'uncertain' };
             ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
+          } else if (next.repeatSwap && next.status !== 'landed' && (next.leader === 'paused' || next.status === 'unsent')) {
+            ui.progress = { ...next, stage: 'paused' };
+            ui.status = 'info:Check wallet activity before sending again.';
           } else {
             ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
             ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? CONFIRMING : WAITING}`;
@@ -772,9 +779,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         ui.progress = { ...base, proofAttempt: info.attempt, proofBytes: info.bytes };
         ui.status = info.fits === false ? `info:Proof ${info.attempt} of ${info.of} came out ${info.bytes} bytes, over the ${info.limit} that can be forced on Ethereum. Proving again…` : `info:Proof ${info.attempt}${info.attempt > 1 ? ` of ${info.of}` : ''} is ${info.bytes} bytes. Sending…`;
       } else if (stage === 'restarting' && info.before) {
-        // nothing is sent yet: the same bytes go to the leader again once it has started (a deposit's Ethereum transaction waits for that)
+        // A lost response does not rule out acceptance.
         ui.progress = { ...base, stage: 'sending', wallet: false };
-        ui.status = 'info:The leader is restarting. Nothing has been sent yet: this waits for it and tries again.';
+        ui.status = 'info:The leader has not confirmed receipt. Waiting to retry the same proof.';
       } else if (stage === 'retrying') {
         ui.progress = { ...base, stage };
         ui.status = 'info:Checking the same signed spend again.';

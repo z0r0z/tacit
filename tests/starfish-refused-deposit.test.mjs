@@ -74,3 +74,12 @@ test('4: a spend another leader\'s block took in reads as landed in that block, 
   assert.match(html, /Landed in block 412 \(a block by another Starfish leader\)/);
   assert.doesNotMatch(html, /could not confirm/);
 });
+
+test('an unconfirmed repeat withdrawal offers review before direct recovery, never an automatic resend', () => {
+  const row = { stage: 'paused', kind: 'send', repeatSwap: true, payload: '0x01' };
+  const panel = U.progressPanel('Withdrawal', row);
+  assert.match(panel, /Check both withdrawals/);
+  assert.doesNotMatch(panel, /data-v2-resend|data-v2-force|deposit is safe|Nothing has been sent/);
+  assert.match(U.progressPanel('Withdrawal', { ...row, forceReady: true }), /data-v2-force/);
+  assert.doesNotMatch(U.progressPanel('Withdrawal', { ...row, stage: 'restarting' }), /data-v2-resend|resent automatically/);
+});

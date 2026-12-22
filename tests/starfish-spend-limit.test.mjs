@@ -450,46 +450,149 @@ for (const when of ['prompt', 'proof', 'prepare', 'receipt', 'status', 'payload'
   });
 }
 
+// Forced header and ten public words. Vary both input positions.
+const spendBytes = (first, second) => '0x' + '00'.repeat(65) + word(0).repeat(3) + word(first) + word(second) + word(0).repeat(5);
+
+function verifiedInput(wallet, nf, available) {
+  const block = { height: 1, noteRoot: '0x' + word(0), nullifiers: ['0x' + nf] };
+  const list = (tag, items = '') => createHash('sha256').update('tacit-v2-list')
+    .update(Buffer.from([tag])).update(word(items.length / 64).slice(-16) + items, 'hex').digest('hex');
+  const pv = Array(17).fill(word(0));
+  pv[4] = list(1);
+  pv[5] = list(2, nf);
+  pv[7] = list(4);
+  W.configure({ getLogs: async () => [{ topics: ['', '0x1'],
+    data: '0x' + word(64) + word(0) + word(32 * pv.length) + pv.join('') }] });
+  let scanned = 0;
+  wallet.height = () => BigInt(scanned);
+  wallet.scan = () => { scanned++; };
+  const route = globalThis.__tacitV2.routeFetch;
+  globalThis.__tacitV2.routeFetch = async url => {
+    const path = new URL(url, 'https://offline.invalid').pathname;
+    if (path.endsWith('/state')) return { ok: true, json: async () => ({ height: Number(available()) }) };
+    if (path.endsWith('/blocks')) return { ok: true, json: async () => ({ blocks: [block] }) };
+    return route(url);
+  };
+  return () => scanned;
+}
+
 // A verified block can arrive before the next pending-record reconciliation.
 for (const when of ['before prompt', 'during prompt', 'unrelated']) {
   test('repeat swap uses verified inputs without a storage update: ' + when, async () => {
     const { wallet, calls, rows, swap } = swapFixture();
     await assert.rejects(swap(), /stop before posting/);
     const short = wallet.shortAddress();
-    // Forced header followed by ten public words, with input 73 in word 3.
-    const payload = '0x' + '00'.repeat(65) + word(0).repeat(3) + word(73) + word(0).repeat(6);
+    const payload = spendBytes(73, 0);
     W.pendingPut(short, { id: 'old', kind: 'send', status: 'unsent', asset: 3,
       amount: '1000000000', recipient: rows()[0].escrow, payload });
+    W.pendingPut(short, { ...W.pendingRead(short)[0], id: 'second', payload: spendBytes(71, 72) });
     const saved = W.pendingRead(short);
-    const nf = word(when === 'unrelated' ? 74 : 73);
-    const block = { height: 1, noteRoot: '0x' + word(0), nullifiers: ['0x' + nf] };
-    const list = (tag, items = '') => createHash('sha256').update('tacit-v2-list')
-      .update(Buffer.from([tag])).update(word(items.length / 64).slice(-16) + items, 'hex').digest('hex');
-    const pv = Array(17).fill(word(0));
-    pv[4] = list(1);
-    pv[5] = list(2, nf);
-    pv[7] = list(4);
-    W.configure({ getLogs: async () => [{ topics: ['', '0x1'],
-      data: '0x' + word(64) + word(0) + word(32 * pv.length) + pv.join('') }] });
-    let available = when === 'before prompt', scanned = 0, prompts = 0;
-    wallet.height = () => BigInt(scanned);
-    wallet.scan = () => { scanned++; };
-    const route = globalThis.__tacitV2.routeFetch;
-    globalThis.__tacitV2.routeFetch = async url => {
-      const path = new URL(url, 'https://offline.invalid').pathname;
-      if (path.endsWith('/state')) return { ok: true, json: async () => ({ height: Number(available) }) };
-      if (path.endsWith('/blocks')) return { ok: true, json: async () => ({ blocks: [block] }) };
-      return route(url);
-    };
+    let available = when === 'before prompt', prompts = 0;
+    const scanned = verifiedInput(wallet, word(when === 'unrelated' ? 74 : when === 'before prompt' ? 73 : 72), () => available);
     calls.length = 0;
     const attempt = swap({ confirmNewSwap() { prompts++; available = true; return true; } }, undefined, eth, 2n);
     const allowed = when === 'unrelated';
     await assert.rejects(attempt, allowed ? /stop before posting/ : /Previous withdrawal changed/);
-    assert.equal(scanned, 1);
+    assert.equal(scanned(), 1);
     assert.equal(prompts, Number(when !== 'before prompt'));
     assert.deepEqual(W.pendingRead(short), saved);
     assert.equal(calls.includes('publish'), allowed);
     assert.equal(calls.some(x => x[0] === 'exit'), allowed);
     assert.equal(rows().length, allowed ? 2 : 1);
+  });
+}
+
+test('damaged original withdrawal gives a readable refusal before consent', async () => {
+  const { wallet, calls, rows, swap } = swapFixture();
+  await assert.rejects(swap(), /stop before posting/);
+  W.pendingPut(wallet.shortAddress(), { id: 'local:old', kind: 'send', status: 'unsent', asset: 3,
+    amount: '1000000000', recipient: rows()[0].escrow, payload: '0xzz' });
+  calls.length = 0;
+  await assert.rejects(swap({ confirmNewSwap: () => assert.fail('stale prompt') }, undefined, eth, 2n),
+    /Cannot read the previous withdrawal/);
+  assert.ok(!calls.includes('publish'));
+});
+
+for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replacement spent', 'late acceptance',
+  'missing', 'evicted', 'valid missing', 'reload', 'refusal', 'no id', 'timeout', 'late receipt']) {
+  test('repeat swap after submission: ' + mode, async () => {
+    const { wallet, calls, rows, swap } = swapFixture();
+    await assert.rejects(swap(), /stop before posting/);
+    const short = wallet.shortAddress(), bodies = [];
+    W.pendingPut(short, { id: 'local:old', kind: 'send', status: 'unsent', asset: 3,
+      amount: '1000000000', recipient: rows()[0].escrow, payload: spendBytes(73, 0) });
+    const replacement = spendBytes(75, 0);
+    wallet.exit = () => {
+      calls.push('build');
+      return { payload: () => Buffer.from(replacement.slice(2), 'hex'), body: () => new Uint8Array(32) };
+    };
+    const retired = ['replacement spent', 'late acceptance', 'late receipt'].includes(mode);
+    let current = true, available = false, reload = false, landed = false;
+    verifiedInput(wallet, word(retired ? 75 : mode === 'unrelated' ? 74 : 73), () => available);
+    const route = globalThis.__tacitV2.routeFetch;
+    const reply = (status, data) => ({ status, ok: status === 200, json: async () => data });
+    const queued = () => reply(200, { id: 'new1', status: 'queued' });
+    async function observe() {
+      available = true;
+      await W.scanWallet(wallet);
+      if (mode !== '503') await W.reconcilePending(wallet);
+    }
+    globalThis.__tacitV2.routeFetch = async (url, init) => {
+      if (url.includes('/receipt/')) {
+        if (landed) return reply(200, { id: 'new1', status: 'landed' });
+        if (reload || mode === 'valid missing') return reply(404, {});
+        if (!available && ['missing', 'evicted', 'late receipt'].includes(mode)) {
+          await observe();
+          if (mode === 'late receipt') return reply(200, { id: 'new1', status: 'landed' });
+          if (mode === 'evicted') return reply(200, { status: 'refused', error: 'mempool is full' });
+          return reply(404, {});
+        }
+        return queued();
+      }
+      if (!url.endsWith('/spend')) return route(url, init);
+      bodies.push(init.body);
+      if (bodies.length > 1) return queued();
+      if (mode === 'refusal') return reply(400, { error: 'invalid' });
+      if (mode === 'no id') return reply(200, {});
+      if (mode === 'timeout') throw Error('lost response');
+      if (mode === 'session') current = false;
+      else if (mode === 'history') {
+        const key = 'tacit-v2-intents:' + short, history = JSON.parse(localStorage.getItem(key));
+        history[0].status = 'done';
+        localStorage.setItem(key, JSON.stringify(history));
+      }
+      else if (['503', 'lost', 'unrelated', 'replacement spent', 'late acceptance'].includes(mode)) await observe();
+      else return queued();
+      if (mode === 'lost') throw Error('lost response');
+      return mode === 'late acceptance' ? queued() : reply(503, { error: 'starting' });
+    };
+    calls.length = 0;
+    const attempt = swap({ current: () => current, confirmNewSwap: () => true,
+      postDelayMs: 0, postTries: mode === 'timeout' ? 0 : 1, timeoutMs: 0 }, undefined, eth, 2n);
+    if (mode === 'refusal') await assert.rejects(attempt, /400/);
+    else if (['503', 'lost', 'session', 'history', 'replacement spent', 'late acceptance', 'timeout', 'no id'].includes(mode))
+      await assert.rejects(attempt, /may already have reached/);
+    else {
+      const result = await attempt;
+      if (['missing', 'evicted'].includes(mode)) assert.equal(result.receipt.retryPaused, true);
+    }
+    if (mode === 'reload') {
+      reload = true;
+      const reopened = { shortAddress: () => short };
+      const refreshed = await W.reconcilePending(reopened);
+      assert.equal(refreshed.find(r => r.id === 'new1').leader, 'paused');
+      await assert.rejects(W.resendNow(reopened, 'new1'), /may already have reached/);
+      landed = true;
+      await W.reconcilePending(reopened);
+      assert.equal(W.pendingRead(short).find(r => r.id === 'new1').status, 'landed');
+    }
+    assert.equal(bodies.length, ['unrelated', 'valid missing'].includes(mode) ? 2 : 1);
+    assert.ok(bodies.every(body => body === JSON.stringify({ payload: replacement })));
+    assert.equal(calls.filter(x => x === 'build').length, 1);
+    assert.equal(calls.filter(x => x === 'publish').length, 1);
+    assert.equal(rows().at(-1).status, 'announced');
+    const kept = W.pendingRead(short).filter(r => r.payload === replacement);
+    assert.equal(kept.length, retired ? 0 : 1);
+    if (!retired) assert.equal(kept[0].repeatSwap, true);
   });
 }

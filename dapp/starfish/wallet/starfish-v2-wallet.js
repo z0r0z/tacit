@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=cc4af1ef';
+} from '/starfish/wallet/starfish-v2.js?cb=273a6437';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -730,6 +730,14 @@ const STALLED_MS = 15 * 60_000;
 // Serialize retries for a wallet row in this page. Re-read after receipt and
 // transaction lookups: another refresh may already have sent or settled it.
 const posting = new Set();
+// A repeat swap keeps only a flag on disk. Its original consent and the
+// matched withdrawals stay in the initiating call, never in a node request.
+const repeatPaused = 'This withdrawal may already have reached the leader. Automatic retries stopped. Check both withdrawals in wallet activity before sending again.';
+function repeatLive(short, record) {
+  const live = pendingRead(short).find(row => row.id === record.id);
+  return live?.repeatSwap === true && live.kind === 'send' && live.payload === record.payload &&
+    live.status !== 'landed' && live.status !== 'refused';
+}
 function canRetry(short, record, at = Date.now(), unsaved = false) {
   if (!short) return true;
   const live = pendingRead(short).find(r => r.id === record.id);
@@ -820,6 +828,8 @@ async function waitReceipt(recordOrId, options = {}) {
   const tell = (stage, info) => { if (told === stage) return; told = stage; options.onStage?.(stage, info); };
   for (;;) {
     const r = await readReceipt(id);
+    // A concurrent verified scan may have retired the replacement itself.
+    if (record.repeatSwap && !repeatLive(short, record)) return { status: 'waiting', id, retryPaused: true };
     if (r?.status === 'unreachable') tell('restarting', { ...record, receipt: r });
     const retry = needsRepost(r) && record.payload && Date.now() >= nextRetry;
     if (short && record.kind === 'deposit') {
@@ -838,15 +848,21 @@ async function waitReceipt(recordOrId, options = {}) {
       nextRetry = Date.now() + resendDelay(1);
       try {
         tell('retrying', { ...record, receipt: r });
+        if (record.repeatSwap && (!repeatLive(short, record) || !options.repeatCurrent?.(record.payload))) {
+          if (repeatLive(short, record)) pendingPut(short, { id, leader: 'paused' });
+          return { status: 'waiting', id, retryPaused: true };
+        }
         let reposted;
         try { reposted = await postV2Spend(record.payload, record.announce); waitTries = 0; }
         catch (e) {
+          if (record.repeatSwap && !repeatLive(short, record)) return { status: 'waiting', id };
           if (!transientError(e)) throw e;
           nextRetry = Date.now() + askedWait(e, resendDelay(++waitTries));
           if (short) pendingPut(short, { id, tries: waitTries, retryAt: nextRetry, leader: 'restarting' });
           tell('restarting', { ...record, receipt: r });
           continue;
         }
+        if (record.repeatSwap && !repeatLive(short, record)) return { status: 'waiting', id };
         nextRetry = Date.now() + resendDelay(1);
         Object.assign(record, { tries: 0, retryAt: nextRetry, leader: null });
         if (reposted?.status === 'landed') {
@@ -932,6 +948,18 @@ async function reconcilePending(wallet, options = {}) {
     }
     if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
     const receipt = await readReceipt(record.id);
+    // Background refresh (including a reload) can observe a replacement but
+    // cannot reconstruct consent to send it again. Keep the recovery bytes.
+    if (record.kind === 'send' && record.repeatSwap) {
+      const live = pendingRead(short).find(r => r.id === record.id);
+      if (!live?.repeatSwap || live.payload !== record.payload || seen(live)) continue;
+      if (live.status === 'landed' || (live.status === 'refused' && receipt?.status !== 'landed')) { out.push(live); continue; }
+      if (!receipt || needsRepost(receipt) || receipt.status === 'unreachable') {
+        pendingPut(short, { id: live.id, leader: 'paused' });
+        out.push({ ...live, leader: 'paused' });
+        continue;
+      }
+    }
     const exact = exactLanding(receipt, record.id);
     if (!exact) {
       const failed = await revertedDeposit(short, row);
@@ -1007,6 +1035,7 @@ async function resendNow(wallet, id) {
   const short = wallet.shortAddress();
   let row = pendingRead(short).find((x) => String(x.id) === String(id));
   if (!row?.payload) throw new Error('This browser does not hold that spend any more.');
+  if (row.kind === 'send' && row.repeatSwap) throw said(repeatPaused);
   if (row.uncertain || row.revertedTx || await revertedDeposit(short, row)) throw new Error('Check this deposit in your wallet before trying again.');
   if (row.kind === 'deposit' && exactLanding(row.receipt, row.id)) row = await reopenHeld(short, row);
   if (!row || !canRetry(short, row, Infinity)) throw new Error('This spend changed or is already being resent. Check its status first.');
@@ -1074,15 +1103,20 @@ async function announce(spent, options = {}, wait = true) {
   // The proven spend is kept BEFORE any leader is asked: if every leader refuses or none answers, its bytes are what "Force this spend" sends.
   // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
-  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent' }));
-  let posted;
+  const draft = { id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent' };
+  const kept = early && pendingPut(short, pendingInfo(draft));
+  if (draft.repeatSwap && !kept) throw said('Could not save the repeat withdrawal. No new withdrawal was posted. Check browser storage and wallet activity.');
+  const active = () => !draft.repeatSwap || repeatLive(short, draft);
+  let posted, lostReply = false;
   try {
     // a leader that is starting (503 "starting") or briefly unreachable gets the same bytes again after the wait it asks for (10 s by default),
     // for up to about 5 minutes; a deposit's Ethereum transaction is sent only after a leader has taken its spend
     const started = Date.now(), windowMs = Number(options.postWindowMs ?? POST_WINDOW_MS);
     for (let tries = 0; ; tries++) {
+      if (tries && draft.repeatSwap && (!active() || !options.repeatCurrent?.(payload))) throw said(repeatPaused);
       try { posted = await postV2Spend(payload, options.announce); break; }
       catch (e) {
+        if (transientError(e)) lostReply = true;
         const wait = Number(options.postDelayMs ?? askedWait(e, 10_000));
         if (!transientError(e) || (options.postTries != null && tries >= Number(options.postTries)) || Date.now() - started + wait > windowMs) throw e;
         options.onStage?.('restarting', { before: true, tries: tries + 1, waitMs: wait });
@@ -1092,12 +1126,21 @@ async function announce(spent, options = {}, wait = true) {
   }
   catch (e) {
     if (transientError(e) && options.pending?.kind === 'deposit') e = said('The leader is restarting and did not answer in time. Nothing was sent and nothing was taken: try again in a minute.', { cause: e, status: e?.status });
-    if (early) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240) });
+    if (draft.repeatSwap && (!active() || e?.status !== 400 || lostReply)) {
+      if (active()) pendingPut(short, { id: localId, leader: 'paused', error: repeatPaused });
+      throw said(repeatPaused, { cause: e });
+    }
+    if (early && active()) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240) });
     throw e;
   }
+  if (!active()) throw said(repeatPaused);
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
   // a leader that answers without an id has not taken the spend: the copy kept above stays (for a resend or "Force this spend")
   if (!record.id) {
+    if (draft.repeatSwap) {
+      pendingPut(short, { id: localId, leader: 'paused', error: repeatPaused });
+      throw said(repeatPaused);
+    }
     if (early) pendingPut(short, { id: localId, status: 'unsent', error: 'The leader answered without taking the spend.' });
     throw said(options.pending?.kind === 'deposit' ? 'The leader answered without taking the deposit. Nothing was sent and nothing was taken: try again in a minute.' : 'The leader answered without taking the spend. It is kept here: send it again, or force it on Ethereum.', { status: 502 });
   }
@@ -1106,6 +1149,7 @@ async function announce(spent, options = {}, wait = true) {
     throw said('Could not save the deposit recovery details. No Ethereum transaction was requested. Check browser storage before trying again.');
   }
   if (early && saved) pendingDrop(short, localId);
+  if (draft.repeatSwap && !saved) throw said(repeatPaused);
   if (record.id && short && !saved) options.onStage?.('warning', { message: 'This browser could not save the spend for later: if the node drops it, "Send it yourself" will not be available after you leave this page. Keep this tab open until it lands.' });
   // what the card shows until the block is scanned; a deposit's row is made only once its Ethereum transaction is out
   if (short && options.activity) addRow(activityStore(), short, { ...options.activity, id: record.id, at: record.acceptedAt, marks: marksOf(bytes(payload)) });
@@ -1630,6 +1674,7 @@ async function send(wallet, asset, amount, recipient, options = {}) {
     ...(typed ? { exitProceeds: String(terms.paidOut(shares)) } : {}),
   });
   const pending = { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' };
+  if (options.repeatCurrent) pending.repeatSwap = true;
   const build = typed ? () => wallet.exit(terms, bytes(raw, 20), shares, fee) : () => wallet.send(terms, resolved || raw, shares, fee);
   const { spent, posted, attempts } = await proveFitting(build, options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
@@ -1806,6 +1851,7 @@ function standing(r, p, now = Date.now()) {
   }
   const live = !['missing', 'unreachable'].includes(p.receipt?.status) && !p.leader;
   if (deposit && r.mined && !live && now - Number(r.at || p.acceptedAt || now) > STALLED_MS) return { ...r, state: 'stalled' };
+  if (p.leader === 'paused') return { ...r, state: 'paused' };
   if (p.leader === 'restarting' || p.receipt?.status === 'unreachable') return { ...r, state: 'restarting' };
   if (p.leader === 'resending' || p.receipt?.status === 'missing') return { ...r, state: 'resending' };
   return r;
@@ -2097,9 +2143,12 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     const pending = pendingRead(short);
     for (const old of previous) {
       const live = pending.find(p => p.id === old.id);
+      let input;
+      try { input = bytes(old.payload); }
+      catch { throw said('Cannot read the previous withdrawal. Check wallet activity before trying again. No new withdrawal was sent.'); }
       if (!live || live.status !== 'unsent' || live.kind !== old.kind || live.asset !== old.asset ||
           live.amount !== old.amount || live.recipient !== old.recipient || live.payload !== old.payload ||
-          scannedSpend(wallet, bytes(old.payload))) {
+          scannedSpend(wallet, input)) {
         throw said('Previous withdrawal changed. Check wallet activity before trying again. No new withdrawal was sent.');
       }
     }
@@ -2151,7 +2200,17 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     checkSpend();
     announced = true;
   };
-  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: () => current(), beforePost });
+  // After the first request we cannot promise cancellation or non-delivery.
+  const repeatCurrent = previous.length ? payload => {
+    try {
+      if (!current()) return false;
+      checkOriginals();
+      const matched = row => originals.has(row.escrow.toLowerCase());
+      return encodeIntents(intentsReadWhole(short).filter(matched)) === encodeIntents(rows.filter(matched)) &&
+        !scannedSpend(wallet, bytes(payload));
+    } catch { return false; }
+  } : undefined;
+  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: () => current(), beforePost, repeatCurrent });
   return { ...posted, intent, escrow, published: publish === true };
 }
 // An announcement is not a swap attempt. Only a matching successful receipt
