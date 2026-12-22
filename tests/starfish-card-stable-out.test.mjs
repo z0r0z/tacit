@@ -110,6 +110,26 @@ t('leaving Withdraw clears the choice', () => {
   assert.equal(document.querySelector('[data-out=""]').getAttribute('aria-pressed'), 'true');
 });
 
+t('wstETH offers Receive ETH on Withdraw: priced by the Uniswap quoter, public, and gone again on DAI', async () => {
+  quotes.length = 0;
+  click(document.querySelector('[data-asset="wsteth"]'));
+  assert.equal($('sfc-out').hidden, true, 'the stablecoin row is for DAI only');
+  assert.equal($('sfc-out-eth').hidden, false, 'shown on Withdraw of wstETH');
+  assert.equal($('sfc-out-eth').querySelector('[data-out=""]').getAttribute('aria-pressed'), 'true', 'wstETH as it is, by default');
+  click(document.querySelector('[data-out="eth"]'));
+  assert.equal(document.querySelector('[data-out="eth"]').getAttribute('aria-pressed'), 'true');
+  type('2');
+  await settle();
+  const text = document.body.textContent;
+  assert.match(text, /≈ 1\.9\d+ ETH to that address/);
+  assert.match(text, /keeps at least 1\.9\d+/);
+  assert.match(text, /The swap is public/);
+  assert.ok(quotes.length > 0, 'the quoter was asked');
+  click(document.querySelector('[data-asset="dai"]'));
+  assert.equal($('sfc-out-eth').hidden, true);
+  assert.equal($('sfc-out').querySelector('[data-out=""]').getAttribute('aria-pressed'), 'true', 'switching coin clears the choice');
+});
+
 // ---- the wallet's calldata, against `cast calldata`
 import { execFileSync } from 'node:child_process';
 const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
@@ -145,6 +165,22 @@ t('the USDS leg: exactInputSingle pays the typed address itself, nothing is swep
   assert.equal(plan.calls[0].data, cast('calldata', 'exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))', `(${DAI},0xdC035D45d973E3EC169d2276DDab16f1e407384F,3000,${TO},${dx},${floor},0)`));
   assert.equal(plan.outTokens.length, 0);
   assert.equal(plan.minOuts.length, 0);
+});
+
+t('the wstETH to ETH leg: one multicall, swap kept by SwapRouter02 then unwrapped to the typed address, floor on both', async () => {
+  if (!hasCast) return;
+  const WST = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
+  const dx = 2n * 10n ** 18n, plan = await wm.stableExitPlan('eth', TO, dx), floor = plan.swap.floor;
+  assert.equal(plan.calls.length, 1);
+  assert.equal(plan.calls[0].target, '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45');
+  assert.equal(plan.calls[0].token, WST);
+  assert.equal(plan.calls[0].amount, dx);
+  const swap = cast('calldata', 'exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))', `(${WST},${WETH},100,0x0000000000000000000000000000000000000002,${dx},${floor},0)`);
+  const unwrap = cast('calldata', 'unwrapWETH9(uint256,address)', String(floor), TO);
+  assert.equal(plan.calls[0].data, cast('calldata', 'multicall(bytes[])', `[${swap},${unwrap}]`));
+  assert.equal(plan.outTokens.length, 0);
+  assert.ok(floor > 0n && floor < plan.swap.quoted && floor >= plan.swap.quoted * 995n / 1000n, 'the floor is the quote less 0.5%');
+  await assert.rejects(() => wm.stableExitPlan('eth', TO, 60n * 10n ** 18n), /wstETH pool is too thin/);
 });
 
 t('a coin this page does not route is refused before anything is built', async () => {
