@@ -394,7 +394,7 @@ async function fromKept(state) {
   return { ...state, now, rows, totals: totals(rows), syncing: true, live: liveness({ now, lastLanded: state.lastLanded, window: state.window || 3600, height: state.height }) };
 }
 
-let timer = null, last = null;
+let timer = null, last = null, armed = false;
 const CATCH_UP_MS = 2000;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(go, document.hidden ? Math.max(ms * 5, 60000) : ms); }
 async function go() {
@@ -405,7 +405,7 @@ async function go() {
     schedule(TRACKER.pollMs * 2);
   }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(500); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && armed) schedule(500); });
 // ages ("12m ago") count on between reads: every element carrying the time it counts from (`data-since`, unix seconds) is redrawn each second
 function ages(scope) { const now = Math.floor(Date.now() / 1000); for (const e of scope.querySelectorAll('[data-since]')) e.textContent = ageText(now - Number(e.dataset.since)) + ' ago'; }
 function tick() { if (!document.hidden && root) ages(root); }
@@ -416,6 +416,9 @@ if (root) {
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
-    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).finally(go);      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
+    // the reads start when the tracker is near the screen (a visitor who never scrolls to it costs the private route nothing, and the wallet card above gets its
+    // forwarders first); a browser without IntersectionObserver reads at once
+    const near = new Promise((ok) => { if (typeof IntersectionObserver !== 'function') return ok(); const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '600px 0px' }); io.observe(root); });
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).then(() => near).finally(() => { armed = true; go(); });      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
   }
 }
