@@ -719,6 +719,9 @@ export const CFG = {
   // an hour). 40 blocks (~15s at that rate) comfortably outpaces mainnet's own ~5 blocks/min production.
   zrouterBlockScanChunk: num('ZROUTER_BLOCK_SCAN_CHUNK', 40),
   zrouterLogScanChunk: num('ZROUTER_LOG_SCAN_CHUNK', 0),   // blocks a log-only chain's zRouter scan reads in a cycle; 0 = POINTS_SCAN_CHUNK
+  // First block each chain's zRouter scan reads on its very first run (0 = start at the chain head, as before). A service that starts after its program's first day sets it to a block
+  // at or before that day's start, so the swaps in between are read and not lost: the cursor is stored the first time only, a later start of the same database ignores it.
+  zrouterStartBlocks: { 1: num('ZROUTER_START_BLOCK_1', 0), 8453: num('ZROUTER_START_BLOCK_8453', 0), 4663: num('ZROUTER_START_BLOCK_4663', 0) },
   zrouterLogMaxChunks: num('ZROUTER_LOG_MAX_CHUNKS', 20),   // chunks a log-only chain's zRouter scan reads in one cycle while its cursor moves
   zrouterLogBudgetSecs: num('ZROUTER_LOG_BUDGET_SECS', 90),  // and the most time it takes over them
   // Wait this many blocks behind head before scanning, so a reorg can't hand out points for a wrap that

@@ -1082,6 +1082,8 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
   // design (no backfill). Without this, a from = confirmedTip + 1 would keep being 1 block ahead of the
   // tip forever, since the cursor would never actually get saved to seed the next cycle.
   if (cursorBlock == null) {
+    const seed = CFG.zrouterStartBlocks?.[chainId] || 0;
+    if (seed > 0 && BigInt(seed) <= confirmedTip) { store.saveZrouterCursor(BigInt(seed) - 1n, chainId); return; }
     store.saveZrouterCursor(confirmedTip, chainId);
     return;
   }

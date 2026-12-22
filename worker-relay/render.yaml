@@ -715,6 +715,14 @@ services:
       # TODO(z): the head of Robinhood Chain at the first deploy (tacit-points: 74046345)
       - key: EVM_POOL_POINTS_START_BLOCK_4663
         sync: false
+      # The first block each chain's zRouter (swap) scan reads. This service starts after the program's first day, and without these the scan starts at the chain head
+      # and the swaps since 2026-12-22T00:00Z are lost. Set each to a block at or before that instant (the same blocks as the three above will do).
+      - key: ZROUTER_START_BLOCK_1
+        sync: false
+      - key: ZROUTER_START_BLOCK_8453
+        sync: false
+      - key: ZROUTER_START_BLOCK_4663
+        sync: false
       # Holding (proven notes)
       - key: HOLDING_ENABLED
         value: "1"
