@@ -5,13 +5,14 @@ import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=8f742556';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=501c80ae';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=28505497';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=cc0df3bc';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
+import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
-const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
+const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const routed = walletRpcFetch(1);
 const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the page's other reads
 const rpc = jsonRpc(URLS, routed);
@@ -22,6 +23,7 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 (globalThis.__tacitV2 ||= {}).routeFetch = apiFetch({ fetchImpl: no, ask: () => false });
 
 const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
+try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
 const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
@@ -50,10 +52,10 @@ configureV2Wallet({
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
   getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
   getLogs: async (filter) => {
-    // public events since the deployment, in windows of 9,500 blocks (the nodes differ in the range they take; the route's gateway takes 20,000), read through the route like every other read
+    // public events since the deployment, in windows of 9,500 blocks (our gateway takes 50,000 and mevblocker takes the rest), read through the route like every other read
     const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
     const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-    const node = jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+    const node = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
     for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
     return (await Promise.all(asks)).flat();
   },
@@ -97,7 +99,7 @@ function paint() {
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=a9a6e888')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=9aa5b9ba')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));

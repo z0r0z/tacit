@@ -31,7 +31,7 @@ const server = http.createServer((req, res) => {
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const TILE = '#hx-swap #amt', LINE = '.hx-say';
+const TILE = '#hx-swap #amt:visible, #sf-amt', LINE = '.hx-say';   // the swap card's amount, or Starfish beta's on Shield, the card a newcomer without the promo opens on
 const GUARD = existsSync(join(DAPP, 'front-guard.js')) ? readFileSync(join(DAPP, 'front-guard.js'), 'utf8') : '';
 const BOOT_FILE = /\/activity\.js(\?|$)/;      // a file the page's module imports (and the head preloads)
 

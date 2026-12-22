@@ -47,7 +47,7 @@ try {
     await page.addInitScript(() => { try { localStorage.setItem('tacit-hx-promo-off-v1', '1'); } catch { } });
     await page.addInitScript(() => { window.__held = 0; new MutationObserver(() => { const e = document.querySelector('#hx'); if (e && !window.__held) window.__held = Math.round(e.getBoundingClientRect().height); }).observe(document, { childList: true, subtree: true }); });
     await openCard(page); await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'commit' });
-    await page.waitForSelector('#hx-swap #amt', { timeout: 60000 });
+    await page.waitForSelector('#hx-swap #amt, #sf-amt', { state: 'visible', timeout: 60000 });   // Shield opens on Starfish beta's panel; the swap card is the other tabs'
     await sleep(1500);
     const m = await page.evaluate(() => ({ held: window.__held, settled: Math.round(document.querySelector('#hx').getBoundingClientRect().height) }));
     ok(m.held > 0 && Math.abs(m.settled - m.held) <= 2, `${w} px${phone ? ' (phone)' : ''}: the tile holds ${m.held} px from the first paint and settles at ${m.settled}`);

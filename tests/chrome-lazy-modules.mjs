@@ -11,7 +11,7 @@ const read = (p) => readFileSync(join(here, '..', 'dapp', p), 'utf8');
 let fails = 0;
 const ok = (c, m) => { console.log(`${c ? 'ok' : 'FAIL'} - ${m}`); if (!c) fails++; };
 const KEY = 'tacit-lite-activity-v1';
-const html = '<!doctype html><html><head><meta charset="utf-8"><script src="/chrome.js" defer></script></head><body><nav class="sn"><span class="sm"></span></nav><p>page</p></body></html>';
+const html = '<!doctype html><html><head><meta charset="utf-8"><script type="module" src="/chrome.js"></script></head><body><nav class="sn"><span class="sm"></span></nav><p>page</p></body></html>';
 
 const browser = await chromium.launch();
 async function open(path, { store = null } = {}) {

@@ -1,0 +1,140 @@
+@font-face{font-family:NavSerif;src:url(/fonts/instrument-serif-400i-latin.woff2) format("woff2");font-style:italic}
+@font-face{font-family:NavSans;src:url(/fonts/schibsted-grotesk-latin.woff2) format("woff2");font-weight:400 600}
+/* Shared row states for navigation and the swap token picker. */
+#tacit-sidebar, .swc {
+  --row-fill: var(--soft, color-mix(in srgb, var(--ink) 4.5%, var(--card)));
+  --row-selected-border: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+/* Desktop navigation. The link in the shared head sets the minimum width. */
+:root { --ts-rest:408px; --ts-expanded:220px; --ts-width:var(--ts-expanded); --ts-ease:cubic-bezier(.23,1,.32,1); }
+:root[data-sidebar=icon] { --ts-width:64px }
+:root[data-sidebar]:not([data-menu=top]) header.top .sn > :not(.sa) { display:none!important }
+:root[data-sidebar]:not([data-menu=top]) header.top .sn { flex:none; min-width:0; width:auto; margin-left:auto }
+:root[data-sidebar]:not([data-menu=top]) header.top .top-r { flex:1; min-width:0 }
+:root[data-sidebar]:not([data-menu=top]) header.top { width:100%; margin-inline:auto }
+:root[data-sidebar]:not([data-menu=top]) header.top .brand { display:none }
+:root[data-sidebar]:not([data-menu=top]) { padding-left:var(--ts-width) }
+#tacit-sidebar {
+  position:fixed; inset:0 auto 0 0; width:var(--ts-width); box-sizing:border-box;
+  display:flex; flex-direction:column; z-index:40;
+  background:color-mix(in srgb, var(--paper, var(--card)) 78%, transparent);      /* the page's own ground, its glyphs just showing */
+  color:var(--ink);
+  font:14px/1.4 NavSans,sans-serif; text-align:left;
+}
+#tacit-sidebar .ts-head { display:flex; align-items:center; justify-content:space-between; padding:0 14px 0 22px; min-height:76px }
+#tacit-sidebar .brand { display:flex; gap:8px; align-items:center; color:inherit; text-decoration:none }
+#tacit-sidebar .brand b { font:italic 30px/1 NavSerif,serif }
+#tacit-sidebar .brand svg { width:29px; height:29px }
+#tacit-sidebar nav { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--hair) transparent }
+#tacit-sidebar .ts-group { display:grid; gap:2px; margin:0 12px 12px }
+#tacit-sidebar .ts-label { color:var(--mute); font:italic 19px/30px NavSerif,serif; padding-left:12px }
+#tacit-sidebar .ts-group a, #tacit-sidebar button {
+  display:flex; align-items:center; gap:12px; height:clamp(27px,calc((100dvh - var(--ts-rest)) / 14),39px); padding:0 12px;
+  color:var(--mute); border:0; background:none;
+  font:inherit; text-decoration:none; border-radius:9px; cursor:pointer; box-sizing:border-box;
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  #tacit-sidebar .ts-group a.ts-enter:hover, #tacit-sidebar button {
+    transition:background-color 120ms var(--ts-ease), color 120ms var(--ts-ease);
+  }
+}
+#tacit-sidebar button { width:36px; height:36px; padding:0; justify-content:center }
+#tacit-sidebar :is(.ts-group,button) svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round }
+@media (hover:hover) and (pointer:fine) {
+  #tacit-sidebar .ts-group a:hover, #tacit-sidebar button:hover { color:var(--ink) }
+}
+#tacit-sidebar .ts-group a[aria-current] { color:var(--ink) }
+#tacit-sidebar .ts-group a[aria-current] svg { color:var(--orange) }
+#tacit-sidebar .ts-group a:focus-visible, #tacit-sidebar button:focus-visible { outline:2px solid var(--orange); outline-offset:-2px }
+#tacit-sidebar .ts-trail { position:absolute; inset:0 auto auto 0; z-index:-1; pointer-events:none }      /* side-glyphs.js: where you are, and what is under the pointer */
+#tacit-sidebar .ts-dot:after { content:""; width:6px; height:6px; border-radius:50%; background:var(--orange); margin-left:auto }
+/* Both glyphs occupy the same slot. Hover and keyboard focus win immediately. */
+#tacit-sidebar .ts-head button { display:grid; place-items:center; gap:0 }
+#tacit-sidebar .ts-head button > svg { grid-area:1 / 1 }
+#tacit-sidebar .ts-head button .ts-mark { opacity:0; width:27px; height:27px; stroke:none; fill:currentColor }
+:root[data-sidebar=icon] #tacit-sidebar .ts-head button:has(.ts-mark):not(:focus-visible) {
+  & > svg:first-child { opacity:0 }
+  & > .ts-mark { opacity:1 }
+  & > svg { transition:opacity 140ms var(--ts-ease) 600ms }
+}
+@media (hover:hover) and (pointer:fine) {
+  :root[data-sidebar=icon] #tacit-sidebar .ts-head button:has(.ts-mark):hover {
+    & > svg:first-child { opacity:1 }
+    & > .ts-mark { opacity:0 }
+    & > svg { transition:none }
+  }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes ts-tip-in { from { opacity:0; transform:translate(-4px,-50%) } }
+  #ts-tip[data-enter] { animation:ts-tip-in 120ms var(--ts-ease) }
+}
+
+/* Starfish: the star itself, and its words under it. No card. */
+#tacit-sidebar .ts-starfish {
+  position:relative; flex:none; display:flex; flex-direction:column; justify-content:flex-end; box-sizing:border-box;
+  height:172px; margin:4px 12px max(18px,env(safe-area-inset-bottom)); padding:0 12px; border-radius:12px;
+  color:var(--ink); text-decoration:none; font:14px/1.35 NavSans,sans-serif;
+}
+#tacit-sidebar .ts-starfish canvas { position:absolute; top:0; left:0; width:112px; height:112px; pointer-events:none; opacity:0; transition:opacity .5s, transform .6s var(--ts-ease) }
+#tacit-sidebar .ts-starfish canvas.on { opacity:1 }
+#tacit-sidebar .ts-starfish svg { position:absolute; top:34px; left:12px; width:40px; height:40px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linejoin:round }
+#tacit-sidebar .ts-starfish canvas.on ~ svg { display:none }
+#tacit-sidebar .ts-starfish b { font:italic 24px/1.1 NavSerif,serif }
+#tacit-sidebar .ts-starfish span { margin-top:3px; font-size:12.5px; color:var(--mute) }
+#tacit-sidebar .ts-starfish:focus-visible { outline:2px solid var(--orange); outline-offset:-2px }
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) { #tacit-sidebar .ts-starfish:hover canvas { transform:scale(1.07) } }
+@media (prefers-color-scheme:light) { #tacit-sidebar .ts-starfish canvas { filter:invert(1) hue-rotate(180deg) brightness(.8) } }
+:root[data-page=spx] #tacit-sidebar .ts-starfish canvas { filter:invert(1) hue-rotate(180deg) brightness(.8) }      /* light whatever the system says */
+:root:not([data-sidebar=icon]) #tacit-sidebar nav a[href$="/starfish/"] { display:none }
+@media (max-height:820px) {
+  :root { --ts-rest:348px }
+  #tacit-sidebar .ts-starfish { height:112px }
+  #tacit-sidebar .ts-starfish canvas { width:64px; height:64px }
+  #tacit-sidebar .ts-starfish svg { top:12px }
+}
+
+/* Slide the shell and counter-slide the contents to keep the icons anchored. */
+#tacit-sidebar {
+  --offset:0px;
+  --slide:220ms cubic-bezier(.22,.8,.24,1);
+  --reveal:150ms var(--ts-ease) 50ms;
+  width:var(--ts-expanded); overflow:clip;
+  transform:translateX(var(--offset));
+  & nav, & .brand, & .ts-starfish { transform:translateX(calc(-1 * var(--offset))) }
+  & nav { overflow-x:hidden }
+  & .ts-head button { margin-left:auto }
+  & .ts-group a { padding-inline:11px; position:relative }
+  & .ts-group svg { flex:none }
+  & .ts-group span { white-space:nowrap }
+}
+:root[data-sidebar=icon] #tacit-sidebar {
+  --offset:calc(var(--ts-width) - var(--ts-expanded));
+  --slide:180ms cubic-bezier(.22,.8,.24,1);
+  --reveal:90ms var(--ts-ease);
+  & :is(.brand,.ts-label,.ts-group span,.ts-starfish) { opacity:0; visibility:hidden }
+  & .ts-starfish { position:absolute; bottom:0; width:calc(100% - 24px) }
+  & .ts-group a { width:40px }
+  & .ts-dot:after { position:absolute; right:4px; top:4px }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-sidebar-motion] #tacit-sidebar {
+    &, & nav { transition:transform var(--slide) }
+    & :is(.brand,.ts-label,.ts-group span,.ts-starfish) {
+      transition:opacity var(--reveal), visibility var(--reveal), transform var(--slide);
+    }
+  }
+}
+
+#ts-tip {
+  position:fixed; z-index:41; left:calc(var(--ts-width) + 8px); transform:translateY(-50%);
+  pointer-events:none; white-space:nowrap; padding:6px 10px; border-radius:8px;
+  background:var(--ink); color:var(--paper); font:500 12px/16px NavSans,sans-serif;
+  box-shadow:0 2px 8px #0002;
+}
+#ts-tip[hidden] { display:none }
+
+/* The front page at its top wears the top menu, and this one is out of sight (front/menu.js fades one into the other). */
+:root[data-menu=top] { --ts-width:0px }
+:root[data-menu=top] #tacit-sidebar { --ts-width:var(--ts-expanded); transform:translateX(calc(-1 * var(--ts-expanded))); visibility:hidden }
+:root[data-menu=top][data-sidebar=icon] #tacit-sidebar { --ts-width:64px }

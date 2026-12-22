@@ -1,8 +1,8 @@
 // lander.js: the story under the front page's card. The scroll is its clock (scene.js draws it, player.js plays it),
 // and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
-import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=4c9a1bc3';
+import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=5e06db60';
 
-const WORKER = '/lander/worker.js?cb=ab8584e3', PLAYER = '/lander/player.js?cb=cabe7fe2';
+const WORKER = '/lander/worker.js?cb=5c4af456', PLAYER = '/lander/player.js?cb=836f02ac';
 const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
@@ -27,6 +27,7 @@ if (note) { note.textContent = MOVES.note; note.hidden = !MOVES.note; }
 
 /* ---- the picture ---- */
 const root = document.documentElement, hero = document.querySelector('.hero');
+const CARD_LINK = /^#(?:card=|(?:shield|earn)\/)/;      // the links that open the card, as front-route.js has them
 const opened = () => root.classList.contains('hx-on');
 let send = null, started = false, near = false, at = -1, on = -1;
 const size = () => ({ width: canvas.clientWidth, height: canvas.clientHeight, ratio: devicePixelRatio || 1, narrow: canvas.clientWidth <= 820 });
@@ -99,12 +100,12 @@ if (band && canvas && steps.length) {
   });
   document.getElementById('hero-x')?.addEventListener('click', () => {
     root.classList.remove('hx-on');
-    if (/^#card=/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search);
+    if (CARD_LINK.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search);
     hero.querySelector('.hero-go .btn')?.focus({ preventScroll: true });
   });
   // coming home from one of the app's sections is coming back to the first screen
   let sec = root.dataset.sec || '';
-  document.addEventListener('tacit:sec', () => { const now = root.dataset.sec || ''; if (sec && !now && !/^#card=/.test(location.hash)) root.classList.remove('hx-on'); sec = now; });
+  document.addEventListener('tacit:sec', () => { const now = root.dataset.sec || ''; if (sec && !now && !CARD_LINK.test(location.hash)) root.classList.remove('hx-on'); sec = now; });
   addEventListener('scroll', onScroll, { passive: true });
   addEventListener('resize', onScroll);
   new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); }).observe(canvas);

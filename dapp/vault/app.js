@@ -3,10 +3,11 @@ import { addrView } from '/address-view.js?cb=58dd4914';
 import * as M from '/vault/math.js?cb=57814eee';
 import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=e51c515b';
 import { makeFeed } from '/vault/feed.js?cb=9faa9631';
-import { makePools } from '/vault/pools.js?cb=ebb74631';
+import { makePools } from '/vault/pools.js?cb=6419708c';
 import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=e67d8fd7';
 import { makeCloser } from '/vault/close.js?cb=d84422e0';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
+import { TAC_PAUSED, PAUSED_ACTS, PAUSE_LINE, NEW_DEPOSIT_LINE } from '/vault/pause.js';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=19feee56';
 import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
 import * as WP from '/wallet-prompts.js';   // a namespace, and `?.` below: wallet-prompts.js has no cache token, so a visit can hold it older than this file
 
@@ -18,7 +19,10 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const icon = (key) => `<svg class="tk" aria-hidden="true"><use href="#tk-${key === 'usd' ? 'tacd' : 'tace'}"/></svg>`;
 const mk = (id) => `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-${id}"/></svg>`;
 const synMk = (x) => mk(x.V.key === 'usd' ? 'tacd' : 'tace');
-const ACTS = [['deposit', 'Deposit'], ['borrow', 'Borrow'], ['repay', 'Repay'], ['withdraw', 'Withdraw'], ['close', 'Close']];   // Close (vault/close.js) is offered while the account owes something
+const ACTS_ALL = [['deposit', 'Deposit'], ['borrow', 'Borrow'], ['repay', 'Repay'], ['withdraw', 'Withdraw'], ['close', 'Close']];   // Close (vault/close.js) is offered while the account owes something
+// while the vaults are paused (vault/pause.js) only what keeps a vault safe or takes value out is offered (Deposit becomes Add TAC, for a vault that exists), and the ticket opens on Repay
+const ACTS = TAC_PAUSED ? PAUSED_ACTS.map((k) => ACTS_ALL.find(([a]) => a === k)).map(([k, l]) => [k, k === 'deposit' ? 'Add TAC' : l]) : ACTS_ALL;
+const FIRST = TAC_PAUSED ? 'repay' : 'borrow';
 
 const params = () => new URLSearchParams(location.hash.replace(/^#/, ''));
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
@@ -34,7 +38,7 @@ const VS = (() => {
 
 const ROUTER = (() => { const a = LOCAL && ADDR.test(params().get('router') || '') ? params().get('router') : DEPLOYMENTS.router; return ADDR.test(a || '') ? a : null; })();
 
-const S = { v: VS[0]?.key, t: 'borrow', pre: true, batchOk: false, batchFor: null, routerFor: null, routerOff: false, routerSettled: false, batchBusy: false, amt: '', view: null, busy: false, seq: 0, chainT: 0, chainAt: 0, loaded: false, failed: false, more: false, toPools: false };
+const S = { v: VS[0]?.key, t: FIRST, pre: true, batchOk: false, batchFor: null, routerFor: null, routerOff: false, routerSettled: false, batchBusy: false, amt: '', view: null, busy: false, seq: 0, chainT: 0, chainAt: 0, loaded: false, failed: false, more: false, toPools: false };
 const BOOT = now();
 // A new key resets the old always-expanded preference for the redesigned compact board. The detail choice is
 // still remembered after someone opens it again.
@@ -53,7 +57,7 @@ const cur = () => VS.find((v) => v.key === S.v) || null;
 
 let connectSaid = '';
 const connect = makeConnect({
-  describe: 'Borrow against TAC', name: 'tacit borrow', rpc,
+  describe: TAC_PAUSED ? 'Repay, add TAC or withdraw from the TAC vaults' : 'Borrow against TAC', name: 'tacit borrow', rpc,
   busy: () => S.busy,
   say: (t) => { connectSaid = t || ''; say(t); },
   onChange: () => { detectBatch(); if (side === 'tac') pools.read(); if (S.busy || side !== 'tac') return; if (!S.view) { if (S.seq) refresh(); } else renderAll(); },   // the first read waits for a remembered wallet (`restored`, below): an account that arrives before it is read by it
@@ -79,12 +83,13 @@ const POOLS = (() => {
 })();
 const pools = makePools({
   el: $('#pools'), cfg: POOLS, esc, rpc, ethCall, batch, wallet, W, connect: connectWallet, txLink, onChange: () => { renderBoard(); renderPromo(); toPools(); if (side === 'tac' && !S.busy) renderTicket(); },
-  synthOf: (key) => VS.find((v) => v.key === key)?.synth || null, symOf: (key) => KIND[key].sym,
+  synthOf: (key) => VS.find((v) => v.key === key)?.synth || null, symOf: (key) => KIND[key].sym, paused: TAC_PAUSED,
 });
 
 function renderPromo() {
   const el = $('#promo');
   if (!el) return;
+  if (TAC_PAUSED) { el.hidden = true; el.classList.remove('hold'); return; }
   const t = pools.promo(), due = !t && pools.campaignDue();      // its line's room is held until the points service answers, so nothing below moves
   el.classList.toggle('hold', due);
   el.hidden = !t && !due;
@@ -142,12 +147,13 @@ function boardRows(xs) {
   const cell = (fn) => xs.map((x) => `<td class="num">${fn(x)}</td>`).join('');
   const dash = '—';
   const rows = [
-    ['Borrowing', (x) => { const st = x.status; return `<span class="st s-${st.state}"><i class="sd"></i>${st.state === 'open' ? 'Open' : st.state === 'wait' ? 'Checking' : 'Not open'}</span>${st.short && !x.hideShort ? `<small>${esc(st.short)}</small>` : ''}`; }],
-    ['Room to borrow', (x) => {
-      if (x.room != null) return `<b>${esc(syn(x, x.room))}</b> ${esc(x.sym)}`;
-      const p = postOf(x.V)?.d;
-      return p && p.debtCeiling != null && p.depthCeiling != null && p.totalDebt != null ? `<b>${esc(syn(x, M.sharedRoom({ debtCeiling: p.debtCeiling, depthCeiling: p.depthCeiling, totalDebt: p.totalDebt })))}</b> ${esc(x.sym)}` : dash;
-    }],
+    ...(TAC_PAUSED ? [['Borrowing', () => '<span class="st s-paused"><i class="sd"></i>Paused</span>']] : [
+      ['Borrowing', (x) => { const st = x.status; return `<span class="st s-${st.state}"><i class="sd"></i>${st.state === 'open' ? 'Open' : st.state === 'wait' ? 'Checking' : 'Not open'}</span>${st.short && !x.hideShort ? `<small>${esc(st.short)}</small>` : ''}`; }],
+      ['Room to borrow', (x) => {
+        if (x.room != null) return `<b>${esc(syn(x, x.room))}</b> ${esc(x.sym)}`;
+        const p = postOf(x.V)?.d;
+        return p && p.debtCeiling != null && p.depthCeiling != null && p.totalDebt != null ? `<b>${esc(syn(x, M.sharedRoom({ debtCeiling: p.debtCeiling, depthCeiling: p.depthCeiling, totalDebt: p.totalDebt })))}</b> ${esc(x.sym)}` : dash;
+      }]]),
     ['Smallest debt', (x) => `${esc(syn(x, x.s.minDebt))} ${esc(x.sym)}`],
     ['Fee', (x) => (x.d.feeBps != null ? esc(feeText(x.d.feeBps)) : dash)],
     ...(xs.some((x) => pools.cell(x.V.key) != null) ? [['Trades at', (x) => pools.cell(x.V.key) ?? dash]] : []),
@@ -174,16 +180,16 @@ function renderBoard() {
   if (!xs.length) { setHtml(el, `${head}<p class="verdict off">${S.failed ? 'Could not read the vaults.' : 'Reading the vaults…'}</p>${S.failed ? '<p class="note">Try again in a moment.</p>' : '<div class="sk" aria-hidden="true">' + '<i></i>'.repeat(9) + '</div>'}`); return; }
   for (const x of xs) x.status = statusOf(x);
   const open = xs.filter((x) => x.status.state === 'open'), waiting = xs.some((x) => x.status.state === 'wait');
-  const verdict = waiting ? 'Checking borrowing capacity…' : open.length === xs.length ? (xs.length > 1 ? 'New borrowing is available' : `New borrowing is available on ${xs[0].k.name}`) : open.length ? `New borrowing is available on ${open.map((x) => x.k.name).join(' and ')}` : 'New borrowing is unavailable';
+  const verdict = TAC_PAUSED ? 'New borrowing is paused' : waiting ? 'Checking borrowing capacity…' : open.length === xs.length ? (xs.length > 1 ? 'New borrowing is available' : `New borrowing is available on ${xs[0].k.name}`) : open.length ? `New borrowing is available on ${open.map((x) => x.k.name).join(' and ')}` : 'New borrowing is unavailable';
   const need = GROUP(xs.filter((x) => x.status.state !== 'open').map((x) => [x, { why: x.status.why, next: x.status.next }]));
   const shared = need.length === 1 && need[0].names.length === xs.length;
   for (const x of xs) x.hideShort = shared;
-  const needs = need.map((g) => `<li>${g.names.length === xs.length ? '' : `<b>${esc(g.names.join(' and '))}:</b> `}${g.t.why}${g.t.next ? ` ${g.t.next}` : ''}</li>`).join('');
-  const carry = Math.max(0, ...xs.map((x) => x.status.carry || 0));
+  const needs = TAC_PAUSED ? '' : need.map((g) => `<li>${g.names.length === xs.length ? '' : `<b>${esc(g.names.join(' and '))}:</b> `}${g.t.why}${g.t.next ? ` ${g.t.next}` : ''}</li>`).join('');
+  const carry = TAC_PAUSED ? 0 : Math.max(0, ...xs.map((x) => x.status.carry || 0));
   const cost = carry && gasEth(carry) ? `, for about ${gasEth(carry)} ETH` : '';
   const carryLine = carry ? `<li>The last ${carry} price${carry === 1 ? '' : 's'} ${carry === 1 ? 'is' : 'are'} recorded with your transaction${cost}.</li>` : '';
   const notices = xs.filter((x) => x.auctionsPaused).map((x) => pauseBox(x, xs.length > 1)).join('') + changesNotice(xs);
-  setHtml(el, `${head}<p class="verdict ${waiting ? 'wait' : open.length ? 'on' : 'off'}"><i class="sd"></i><span>${esc(verdict)}</span></p>
+  setHtml(el, `${head}<p class="verdict ${TAC_PAUSED ? 'off' : waiting ? 'wait' : open.length ? 'on' : 'off'}"><i class="sd"></i><span>${esc(verdict)}</span></p>
     ${needs || carryLine ? `<ul class="needs${waiting ? ' wait' : ''}">${needs}${carryLine}</ul>` : ''}
     <div class="bt-wrap"><table class="bt"><thead><tr><td></td>${xs.map((x) => `<th scope="col"${x.V.key === S.v ? ' class="cur" aria-current="true"' : ''}>${icon(x.V.key)}${esc(x.k.name)}<small>${esc(x.sym)}</small></th>`).join('')}</tr></thead><tbody>${boardRows(xs)}</tbody></table></div>
     <button class="linkbtn more" type="button" data-more aria-expanded="${!!S.more}">${S.more ? 'Fewer figures' : 'More figures'}</button>
@@ -198,7 +204,7 @@ function renderHow() {
   if (!x) return;
   const sym = esc(x.sym), fee = x.d.feeBps != null ? `${feeText(x.d.feeBps)} fee to borrow` : 'One fee to borrow', redeem = `${feeText(x.s.redemptionFee)} to ${feeText(x.s.redemptionFee * 4n)}`;
   setHtml($('#how-body'), `<ol>
-    <li><b>Deposit TAC, borrow ${sym}.</b> Up to your TAC’s value over ${pctOf(x.s.mint)}. ${fee}, no interest.</li>
+    ${TAC_PAUSED ? '<li><b>New borrowing is paused.</b> V2 is coming. Repaying, adding TAC and withdrawing stay open.</li>' : `<li><b>Deposit TAC, borrow ${sym}.</b> Up to your TAC’s value over ${pctOf(x.s.mint)}. ${fee}, no interest.</li>`}
     <li><b>Prices move slowly.</b> They come from the TAC pools over hours, so a brief dip does not liquidate you.</li>
     <li><b>Under ${pctOf(x.s.liq)}, a vault can be auctioned.</b> Bids repay its debt for its TAC at a bonus that grows over ${esc(M.span(x.s.auctionDuration))}; only the vault’s owner can bid for the first ${esc(M.span(x.s.ownerWindow))}. Repaying or adding TAC ends it.</li>
     <li><b>${pctOf(x.s.liq)} to ${pctOf(x.safe)}, it can be redeemed against.</b> A ${sym} holder swaps it for the vault’s TAC at its price (${redeem} fee), which lowers the debt.</li>
@@ -262,7 +268,7 @@ function auctionBox(x) {
   const left = x.me.auctionStart + x.s.ownerWindow - auctionNow(x.d);
   const owner = x.auctionsPaused ? `Bids from others are paused for <b data-cd="${x.pauseEnd}">${M.clock(x.pauseEnd - chainNow())}</b>; the vault’s owner can still bid.` : left > 0 ? `Only the vault’s owner can bid for <b data-cd="${chainNow() + left}">${M.clock(left)}</b>, then anyone.` : 'Anyone can bid now.';
   const offer = x.d.pO != null ? `<span class="sub">The offer is ${esc(priceText(x, x.d.pO, 'down'))} per TAC${x.d.onOffer != null ? `; a bid for all the debt takes ${esc(tac(x.d.onOffer))} TAC` : ''}.</span>` : '';
-  const way = x.d.recovered ? 'The vault has recovered: ending the auction restores borrowing and withdrawing.' : 'Repay, or add TAC, to end it. It ends once the vault is back above ' + pctOf(x.s.liq) + '.';
+  const way = x.d.recovered ? 'The vault has recovered: ending the auction restores borrowing and withdrawing.' : `Repay, or add TAC, to end it. It ends once the vault is back above ` + pctOf(x.s.liq) + '.';
   return `<div class="callout red"><span class="t"><b>An auction is running.</b> ${owner}${offer}<span class="sub">${way}</span></span>${x.d.recovered && canAct() ? '<button class="pillbtn" type="button" data-cancel>End the auction</button>' : lapsedCure(x) ? `<button class="pillbtn" type="button" data-cancel>Record ${lapsedCure(x)} price${lapsedCure(x) === 1 ? '' : 's'} and end the auction</button>` : ''}</div>`;
 }
 function renderPos() {
@@ -274,14 +280,14 @@ function renderPos() {
   const m = x.me;
   el.classList.toggle('first', !!x.auction || x.zone === 'liquidation');
   if (m.collateral === 0n && m.debt === 0n) {
-    setHtml(el, `${head}<p class="empty">${S.view ? 'This account has nothing in the vault.' : `Nothing deposited yet. Deposit TAC to borrow ${esc(x.sym)} against it.`}</p>${S.view ? '<p class="note"><a href="#" data-mine>Use my wallet</a></p>' : ''}`);
+    setHtml(el, `${head}<p class="empty">${S.view || TAC_PAUSED ? 'This account has nothing in the vault.' : `Nothing deposited yet. Deposit TAC to borrow ${esc(x.sym)} against it.`}</p>${S.view ? '<p class="note"><a href="#" data-mine>Use my wallet</a></p>' : ''}`);
     return;
   }
   const rows = [];
   rows.push(`<div class="kv"><span>Collateral</span><b class="num">${mk('tac')}${esc(tac(m.collateral))} TAC${x.value != null ? `<small>${esc(syn(x, x.value))} ${esc(x.sym)}</small>` : ''}</b></div>`);
   rows.push(`<div class="kv"><span>Debt</span><b class="num">${synMk(x)}${esc(syn(x, m.debt))} ${esc(x.sym)}</b></div>`);
   if (x.ratio != null) rows.push(`<div class="kv"><span>Ratio</span><b class="num z-${x.zone}">${esc(pctOf(x.ratio))}</b></div>`);
-  if (x.borrow) rows.push(`<div class="kv"><span>You can borrow</span><b class="num">${synMk(x)}${esc(syn(x, x.borrow.amount))} ${esc(x.sym)}${x.borrow.binding === 'room' ? '<small>limited by the room left to borrow</small>' : ''}</b></div>`);
+  if (x.borrow && !TAC_PAUSED) rows.push(`<div class="kv"><span>You can borrow</span><b class="num">${synMk(x)}${esc(syn(x, x.borrow.amount))} ${esc(x.sym)}${x.borrow.binding === 'room' ? '<small>limited by the room left to borrow</small>' : ''}</b></div>`);
   if (x.liqPrice != null && x.d.pL != null) {
     const below = Math.floor((1 - Number(x.liqPrice) / Number(x.d.pL)) * 100);
     rows.push(`<div class="kv"><span>Liquidation price</span><b class="num">${esc(priceText(x, x.liqPrice, 'up'))}<small>${below > 0 ? `${below}% below TAC’s price` : 'TAC is at or below it'}</small></b></div>`);
@@ -290,10 +296,10 @@ function renderPos() {
   if (x.ratio == null && m.debt > 0n) body += '<p class="zline">The ratio shows once prices are recorded.</p>';
   if (x.ratio != null) {
     body += healthBar(x) + `<p class="zline">${zoneLine(x)}</p>`;
-    if (x.zone !== 'safe' && x.top > 0n && !x.auction && canAct()) body += `<div class="callout"><span class="t">Add <b class="num">${esc(tac(x.top))} TAC</b> to reach ${esc(pctOf(x.safe))}</span><button class="pillbtn" type="button" data-fill="${M.plain(x.top)}">Add it</button></div>`;
+    if (x.zone !== 'safe' && x.top > 0n && !x.auction && canAct()) body +=`<div class="callout"><span class="t">Add <b class="num">${esc(tac(x.top))} TAC</b> to reach ${esc(pctOf(x.safe))}</span><button class="pillbtn" type="button" data-fill="${M.plain(x.top)}">Add it</button></div>`;
   }
   if (x.auction) body += auctionBox(x);
-  if (x.auction && x.top > 0n && canAct()) body += `<div class="callout"><span class="t">Add <b class="num">${esc(tac(x.top))} TAC</b> to reach ${esc(pctOf(x.safe))}</span><button class="pillbtn" type="button" data-fill="${M.plain(x.top)}">Add it</button></div>`;
+  if (x.auction && x.top > 0n && canAct()) body +=`<div class="callout"><span class="t">Add <b class="num">${esc(tac(x.top))} TAC</b> to reach ${esc(pctOf(x.safe))}</span><button class="pillbtn" type="button" data-fill="${M.plain(x.top)}">Add it</button></div>`;
   setHtml(el, head + body + (S.view ? '<p class="note"><a href="#" data-mine>Use my wallet</a></p>' : ''));
 }
 
@@ -316,10 +322,11 @@ function renderTicket() {
   const closing = t === 'close';
   $('#amt-row').hidden = closing; $('#amt-box').hidden = closing; $('#chips').hidden = closing;
   const st = V && derive(V) ? statusOf(derive(V)) : null;
-  setHtml($('#tk-h'), `<span>${esc(x ? `${x.k.name} vault` : 'Vault')}</span>${st ? `<span class="st s-${st.state}"><i class="sd"></i>${st.state === 'open' ? 'Borrowing open' : st.state === 'wait' ? 'Checking' : 'Borrowing not open'}</span>` : ''}`);
-  $('#amt-lbl').textContent = isTac ? `TAC to ${t}` : `${sym} to ${t}`;
+  setHtml($('#tk-h'), `<span>${esc(x ? `${x.k.name} vault` : 'Vault')}</span>${TAC_PAUSED ? '<span class="st s-paused"><i class="sd"></i>New vaults and borrowing paused</span>' : st ? `<span class="st s-${st.state}"><i class="sd"></i>${st.state === 'open' ? 'Borrowing open' : st.state === 'wait' ? 'Checking' : 'Borrowing not open'}</span>` : ''}`);
+  const verb = TAC_PAUSED && t === 'deposit' ? 'add' : t;
+  $('#amt-lbl').textContent = isTac ? `TAC to ${verb}` : `${sym} to ${verb}`;
   $('#unit').innerHTML = `${isTac ? '<svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>' : icon(S.v)}${esc(isTac ? 'TAC' : sym)}`;
-  $('#amt').setAttribute('aria-label', isTac ? `TAC to ${t}` : `${sym} to ${t}`);
+  $('#amt').setAttribute('aria-label', isTac ? `TAC to ${verb}` : `${sym} to ${verb}`);
   const bal = $('#bal'); bal.hidden = !P.maxText || !x; bal.textContent = P.maxText; bal.disabled = S.busy;
   setHtml($('#chips'), [25, 50, 75, 100].map((p) => `<button type="button" data-pct="${p}"${S.busy || !(P.max > 0n) ? ' disabled' : ''}>${p === 100 ? 'Max' : `${p}%`}</button>`).join(''));
   setHtml($('#info'), P.rows.map(([l, v]) => `<div class="kv"><span>${esc(l)}</span><b class="num">${v}</b></div>`).join(''));
@@ -354,7 +361,7 @@ function watchToken(key) {
 function renderAll() {
   if (side !== 'tac') return;
   const live = VS.length > 0;
-  $('#soon').hidden = live; $('#app').hidden = !live; $('#wallet-chip').hidden = !live;
+  $('#soon').hidden = live; $('#app').hidden = !live; $('#wallet-chip').hidden = !live; $('#paused').hidden = !(TAC_PAUSED && live);
   $('#sub').hidden = !live;
   if (!live) return;
   renderChip(); renderPick(); renderBoard(); renderPos(); renderFeed(); renderTicket(); renderHow();
@@ -390,9 +397,25 @@ const E = makeVaultEngine({
 const { load, derive, readable, postOf, lapsed, needs, lapsedCure, loadFeed, prepare, checkRouter, detectBatch, feedOf, oracleOf, viaOf, viaPending, F, PREP, VENUE,
   recordHint, gasEth, tac, syn, pctOf, feeText, priceText, chainNow, chainDeadline, setFeed } = E;
 const closer = makeCloser({ E, S, W, wallet, rpc, canAct, UserStopped, StopWaiting, pools, ui: { esc, mk, synMk, txLink, market: marketLink },
-  hooks: { say, busy: busyHook, connect: () => connectWallet(), sent: () => { S.amt = ''; $('#amt').value = ''; }, closed: () => { S.t = 'deposit'; keepInHash(); } } });
-const planOf = () => (S.t === 'close' ? closer.plan(cur()) : E.planOf(cur(), S.t, S.amt));
-const run = (kind) => (S.t === 'close' && !kind ? closer.run(cur()) : E.run(cur(), S.t, S.amt, () => S.amt, kind));
+  hooks: { say, busy: busyHook, connect: () => connectWallet(), sent: () => { S.amt = ''; $('#amt').value = ''; }, closed: () => { S.t = TAC_PAUSED ? FIRST : 'deposit'; keepInHash(); } } });
+// While the vaults are paused, TAC can be added to a vault the account already has (it keeps that vault above its liquidation line) but a first deposit
+// is not taken: with no vault the plan says so and the button stays off.
+const newVault = (x) => TAC_PAUSED && S.t === 'deposit' && !!x && !!who() && x.me.collateral === 0n && x.me.debt === 0n;
+const planOf = () => {
+  if (S.t === 'close') return closer.plan(cur());
+  const P = E.planOf(cur(), S.t, S.amt);
+  if (!TAC_PAUSED || S.t !== 'deposit') return P;
+  if (newVault(P.x)) return { ...P, ok: false, record: false, cta: 'New vaults are paused', hint: NEW_DEPOSIT_LINE, err: false, rows: [], after: null, max: 0n, maxText: '' };
+  return { ...P, cta: P.ok ? 'Add TAC' : P.cta, hint: /borrow/i.test(P.hint) ? '' : P.hint };
+};
+// (while the vaults are paused a borrow, or a first deposit, is not sent, whatever state the page was left in; ending an auction (`kind`) is not one)
+const run = (kind) => {
+  if (TAC_PAUSED && !kind) {
+    if (!PAUSED_ACTS.includes(S.t)) return say(PAUSE_LINE);
+    if (newVault(derive(cur(), true))) return say(NEW_DEPOSIT_LINE);
+  }
+  return S.t === 'close' && !kind ? closer.run(cur()) : E.run(cur(), S.t, S.amt, () => S.amt, kind);
+};
 const pokeFeed = (leave = 0, what = '') => E.pokeFeed(cur(), leave, what);
 const maybePrepare = () => E.maybePrepare(cur(), S.t);
 function renderFeed() { drawFeed(); renderTicket(); }
@@ -417,7 +440,7 @@ function readHash() {
   if (ACTS.some(([k]) => k === t)) S.t = t;
   if (p.has('pools')) S.toPools = true;
   S.view = ADDR.test(a || '') ? a : null;
-  if (amt != null && amt > 0n && !S.busy) { S.t = 'borrow'; S.pre = false; S.amt = M.plain(amt); $('#amt').value = S.amt; say('', ''); }
+  if (amt != null && amt > 0n && !S.busy && !TAC_PAUSED) { S.t = 'borrow'; S.pre = false; S.amt = M.plain(amt); $('#amt').value = S.amt; say('', ''); }
   if (p.has('amt')) keepInHash();
 }
 // A link ending in &pools opens on the markets, once they are drawn, and the page's address then drops it
@@ -433,7 +456,7 @@ function keepInHash() {
   const p = params();
   p.delete('amt');
   if (VS.length > 1 && S.v !== VS[0].key) p.set('v', S.v); else p.delete('v');
-  if (S.t !== 'borrow') p.set('t', S.t); else p.delete('t');
+  if (S.t !== FIRST) p.set('t', S.t); else p.delete('t');
   const h = p.toString() ? `#${p}` : '';
   if (h !== location.hash) history.replaceState(null, '', location.pathname + location.search + h);
 }
@@ -479,7 +502,7 @@ let mineP = null;
 function openMine(press, btn = null) {
   if (mineP) return;
   if (btn) { btn.textContent = 'Opening…'; btn.disabled = true; }
-  mineP = import('/vault/mine.js?cb=6f2b7d0f').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
+  mineP = import('/vault/mine.js?cb=ea144333').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
     .catch((err) => { mineP = null; if (btn) { btn.textContent = 'Could not load. Try again'; btn.disabled = false; } console.warn('your position:', err?.message || err); });
 }
 $('#btc').addEventListener('click', (e) => {

@@ -3,7 +3,7 @@
 //
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
-import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=8f742556';
+import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=28505497';
 import { findGifts, giftAt, giftContents, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=d89674b9';
 
 const CSS = `
@@ -421,7 +421,7 @@ export function mountClaimGift(root, env, hash) {
     if (!t) return null;
     const c = classifyRecipient(t);
     if (c.kind === 'v2-short' || c.kind === 'v2-whole') return { kind: 'private', to: t };
-    if (c.kind === 'name' && /\.wei$/i.test(t)) return { kind: 'private', to: t };
+    if (c.kind === 'name' && /\.(g?wei|eth)$/i.test(t)) return { kind: 'private', to: t };
     if (c.kind === 'ethereum') return { kind: 'ethereum', to: t };
     return { kind: 'bad', text: c.label };
   };

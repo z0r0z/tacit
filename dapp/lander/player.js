@@ -2,7 +2,7 @@
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and at a third of the
 // frames, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
 import { createStage } from "/starfish/glyph/engine.js?cb=e3684813";
-import { lander, STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/scene.js?cb=2a0196df";
+import { lander, STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/scene.js?cb=8a426b1a";
 
 const ACCENT = "155,208,176", MOST = 2000;           // MOST: the most device pixels across that are drawn
 const EASE = 11;                                     // how quickly the picture catches up with the scroll, per second: in two steps, so it starts and stops softly too

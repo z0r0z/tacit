@@ -1,0 +1,162 @@
+# Run the Starfish beta app yourself
+
+The Starfish beta app is one HTML file. You can keep a copy, check it, and open it from your own disk or your own server, with your own Ethereum node
+and your own leader, instead of trusting a website to hand you the code each time. This guide is for users and for researchers who want to verify what
+they run. It covers the beta only (see [what the file leaves out](../build/tacit-v2-dapp/README.md#not-in-this-file)).
+
+A copy of the file on Ethereum, as an ERC-8244 page of the tacit.wei line, is being prepared. Nothing is stored on chain yet; this guide says
+"when it is deployed" where that would matter.
+
+## 1. Get the file and check it
+
+Either way you end with a file called `tacit-v2.html`.
+
+**Download.** <https://tacit.finance/starfish/app/> has the file, its `SHA256SUMS` and the commit it was built from. Check it next to the file:
+
+    shasum -a 256 -c SHA256SUMS
+
+**Build it.** The file names the git commit it was built from (the box "Verify this file" in the page, or `grep -o 'git checkout [0-9a-f]*' tacit-v2.html`).
+In a clone of <https://github.com/z0r0z/tacit>:
+
+    git checkout <that commit>
+    npm ci
+    node build/tacit-v2-dapp/build.mjs
+    cat build/tacit-v2-dapp/dist/SHA256SUMS
+
+The same sources, the same esbuild version (`package-lock.json`) and the same Node version give the same bytes; the commit is inside the file, so a
+different commit gives a different file. If the hashes differ, use the Node version of whoever published the file.
+
+**Compare against a second place.** A hash served next to a file by the same host shows only that the download was whole. Compare yours with your
+own rebuild, with the release notes, or with the bytes on IPFS (below). When the on-chain copy is deployed, `html()` on the page contract gives a
+third place to compare.
+
+## 2. Three ways to open it
+
+The page uses the browser's crypto, which a browser gives only to `https://`, `http://localhost` and files. A plain `http://` address on a network
+does not work.
+
+### (a) From disk
+
+Double-click `tacit-v2.html`, or open it with your browser's Open File. Nothing to install.
+
+* A file is a shared origin: every file you open from disk shares one storage with it. The page therefore keeps its records in memory and, once your
+  wallet is open, seals them (AES-GCM, key made from your wallet's root) into one entry of that shared storage so a reload finds them. It does not
+  read endpoints or leaders back from shared storage; set them under Settings each visit, or load your saved settings file.
+* Browsers differ in what a file page may do. Wallet extensions inject into pages opened from a file in some browsers and not in others (a Chrome
+  extension needs "Allow access to file URLs"). If your wallet does not show up, use (b) or sign in with the 24-word phrase.
+* Your Ethereum node must answer requests from a file page. A file's origin is `null`, so the node must allow any origin (CORS `*`), which a node on
+  your own computer can do and a public endpoint usually does.
+
+### (b) Serve it on localhost
+
+    mkdir starfish && cp tacit-v2.html SHA256SUMS starfish/ && cd starfish
+    python3 -m http.server 8000 --bind 127.0.0.1
+
+Open `http://localhost:8000/tacit-v2.html`. Any static server does the same (`npx serve`, `caddy file-server`, `nginx`). Bind to `127.0.0.1`, not to the
+network, unless you mean to share it.
+
+* `localhost` is a private origin for this file's purposes: records and settings stay in this browser's storage, and blocks the page has already
+  checked are kept in IndexedDB so the next visit is quick.
+
+### (c) Pin it on IPFS, or serve it from your own host
+
+    ipfs add --only-hash tacit-v2.html      # prints the file's CID with default settings; the same bytes always give the same CID
+    ipfs add tacit-v2.html                  # the same, and adds it to your node (then `ipfs pin add <cid>` keeps it)
+
+The maintainers' pin of each build is recorded on its download page (<https://tacit.finance/starfish/app/>) and in `build/tacit-v2-dapp/dist/IPFS`: the
+CID, the gateway address, and the SHA-256 of the file it holds. `ipfs add --only-hash` on your copy prints the same CID when the bytes are the same. (With
+`--cid-version 1 --raw-leaves` the same bytes get a different CID, so compare the SHA-256 when in doubt.) A subdomain gateway needs the base32 form, which
+`ipfs cid base32 <CID>` prints.
+
+Open it through a **subdomain gateway**, where the CID is part of the host name: `https://<cid>.ipfs.<gateway>/` (for a local Kubo node,
+`http://<cid>.ipfs.localhost:8080/`). The page recognises that host as belonging to this file alone and keeps its records in this browser. A path
+gateway (`https://<gateway>/ipfs/<cid>`) shares its origin with every other page on that gateway, so the page treats it as a shared origin: records in
+memory plus a sealed copy.
+
+Your own web host works the same way, with these cautions:
+
+* Serve it over `https://`, and treat the host as part of the trust. Whoever controls the host can swap the file, and a swapped file can take your
+  key at sign-in. The page asks before signing in on a host it does not know (known: tacit.wei.limo, tacit.gwei.limo, tacit.finance, a file, localhost,
+  and a w4eth.io or wei.limo address whose contract belongs to the tacit.wei line). Check the hash of what your host serves
+  (`curl -s https://your.host/tacit-v2.html | shasum -a 256`) against yours.
+* Give it its own host name. A host that also serves other pages makes the file a shared origin: the same sealed-copy rule applies.
+* Do not add scripts, analytics or a wrapper page around it. The file's content security policy allows exactly one script and the page refuses to run
+  inside a frame; a proxy that rewrites the file breaks the hash.
+* Sign in (wallet signature or the 24 words) only on a copy whose hash you have checked, on a host you know.
+
+## 3. Point it at your own Ethereum node
+
+Settings, "Your Ethereum endpoints": add your node first. The page accepts `https://` addresses, and `http://localhost` and `http://127.0.0.1` (its
+policy allows no other plain-`http` address, so a node elsewhere on your network needs `https://`, or a tunnel to localhost).
+
+What the page needs from the node:
+
+* `eth_call` and `eth_getLogs` over the landing contract's `Published` logs, from the contract's deployment block (the docs page names the contract and
+  block). Some providers refuse wide log ranges; a node of your own does not.
+* Browser access: CORS must allow the page's origin (for a file, any origin). For a node you run, for example `--http.corsdomain '*'` on geth or reth.
+* How the badge counts: with only endpoints you typed, one is enough and the badge reads "Verified by your node". With two or more it needs two to
+  agree. For a cross-check add a second node you trust. Under Settings, "Trust only my own node" stops the page asking the on-chain registry's
+  endpoints.
+* To stop asking Tacit's node gateway and the public endpoints, remove them from the list once yours is in. Save a settings file so the list survives
+  a new copy of the page.
+
+## 4. Point it at your own leader
+
+A leader takes your spends and puts them in blocks, and quotes fees. Reading the chain needs no leader.
+
+Settings, Leaders: add an address (`https://…/v2-beta`, or `http://localhost:…`), switch it on, press Check. The house leader
+(`https://api.tacit.finance/v2-beta`) is on by default; switch it off to send to your own alone. A spend goes to every leader that is on, and any one of
+them can put it in a block. The leaders of the on-chain registry are suggestions only and are never switched on for you.
+
+If no leader takes a spend within an hour, post it to Ethereum yourself (Settings, Post a spend); blocks must then take it. The emergency exit that
+follows a spend still unread after 30 days is in the [build README](../build/tacit-v2-dapp/README.md#limits) and in the site docs.
+
+### Run your own leader
+
+Landing blocks is open to the holder of a seat in `TacitSeatsV2` (a staked seat; see [V2-README](V2-README.md), "TacitSeatsV2") and, when a turn passes
+unused, to anyone once the window has run (20 minutes after the last block). A leader runs two proof legs (Ziren and SP1) and pays Ethereum gas for each
+block, so it needs provers on large machines and a funded landing wallet. Read these before you start, in this order:
+
+1. [V2-DEPLOY-RUNBOOK.md](V2-DEPLOY-RUNBOOK.md): the leader and node, client identity and the settings that matter.
+2. [V2-LAUNCH-SETTINGS.md](V2-LAUNCH-SETTINGS.md): the leader's and node's settings (tip floors, batching, balances, per-client limits).
+3. [REPRODUCE-BETA.md](REPRODUCE-BETA.md): rebuild the two block programs and check their keys against the pins.
+4. The code: `starfish-leader/` (the leader; `start.sh` and `Dockerfile` start it with its node) and `contracts/starfish/node/` (the node). The leader
+   serves `GET /state`, `GET /fee`, `POST /spend`, `POST /forced` and `GET /receipt/<id>`, which is what the app calls.
+
+This guide does not promise that a seat is available to you; the seat terms are on the contract.
+
+## 5. What you are trusting, and what you are not
+
+| You trust | Why |
+|---|---|
+| The file you checked (its hash, or your own rebuild) | it holds all the code the page runs |
+| The Ethereum endpoints you set | blocks are rebuilt from their logs and compared with the contract's root; two must agree unless you set one of your own |
+| Your wallet, or your 24 words | they are the key to the account |
+| The Starfish contracts and their verifiers | they hold the funds and check every block's proofs |
+| The DEX pools a zap swaps through | only when you pay with, or withdraw as, another coin |
+
+| You do not need to trust | Why |
+|---|---|
+| A leader, for what your page reads | it cannot hide, add or change a block the page rebuilds from Ethereum |
+| A leader, for your funds | every block is checked on chain; a leader can delay or decline a spend, and you can post one yourself |
+| A website, for the code | you run your own copy of the file |
+
+It is a beta, with deposit caps. What the five independent reviews cover and what they leave out, and the formal-verification results, are under "For
+researchers" at <https://tacit.finance/starfish/docs/#researchers>. The page's "Post-quantum protection" box says which parts are hash-based and which
+are classical; the file as a whole is not described as post-quantum here.
+
+## 6. Check what the file does
+
+* **It contacts only what you set.** Open the browser's network panel: requests go to your Ethereum endpoints, to leaders you switched on, and, if you
+  connect a phone wallet, to WalletConnect. The page's own policy forbids any other load.
+* **One script.** The policy names the script by its hash (`script-src 'sha256-…'`), and "Verify this file" shows the hash of the script that is
+  running. Extract the policy from the file and compare with the build's printed "CSP hash".
+* **Tests.** The built file is tested in a real browser, opened from disk (one script, named by the policy; nothing sent anywhere; a sign-in and a
+  full scan with no block request to the leader) and against a mainnet fork. The commands are in the
+  [build README](../build/tacit-v2-dapp/README.md#tests).
+
+## 7. A copy on Ethereum (being prepared)
+
+The docs page and its "For researchers" section can be built into a self-contained snapshot for storing on chain as an ERC-8244 page; the tooling is in
+[build/starfish-docs-onchain](../build/starfish-docs-onchain/README.md). A page of the tacit.wei line that serves this app file is also being prepared.
+Neither is deployed. When one is, `html()` on its contract returns the exact bytes, and its hash is in the page's manifest.

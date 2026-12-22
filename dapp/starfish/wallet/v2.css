@@ -27,7 +27,10 @@
 .v2-field small { color: var(--mute); font-size: 11px; line-height: 1.45; }
 .v2-fee { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 10px 0 2px; color: var(--mute); font-size: 12px; }
 .v2-fee b { color: var(--ink); font-weight: 500; }
+.v2-fee b .v2-fee-on { color: var(--mute); font-weight: 400; }
 .v2-fee small { grid-column: 1 / -1; color: var(--mute); font-size: 11px; }
+.v2-avail { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+.v2-fee .v2-fee-more { grid-column: 1 / -1; margin: 6px 0 0; color: var(--ink); font-size: 12px; line-height: 1.45; }
 .v2-info { position: relative; display: inline-block; width: 18px; height: 18px; margin: -3px 0 -3px 6px; padding: 0; vertical-align: middle; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); background: transparent; font-size: 0; line-height: 0; cursor: pointer; }
 .v2-info::before, .v2-info::after { content: ""; position: absolute; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: currentColor; }
 .v2-info::before { top: 4px; height: 2px; }
@@ -100,3 +103,15 @@
   .v2-info:hover { color: var(--ink); border-color: var(--kem); }
 }
 .v2-mode button:focus-visible, .v2-assets button:focus-visible, .v2-go:focus-visible, .v2-link:focus-visible, .v2-info:focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
+.v2-pay-field > span { color: var(--mute); }
+.v2-pay { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px 18px 1px 1px; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.v2-pay::-webkit-scrollbar { display: none; }
+.v2-pay button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 11px 6px 7px; border: 1px solid var(--hair); border-radius: 999px; color: var(--mute); background: transparent; font: 12px/1 var(--mono); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color .15s ease, background-color .15s ease, border-color .15s ease; }
+.v2-pay button:hover { border-color: var(--hair-2); color: var(--ink); }
+.v2-pay button[aria-pressed="true"] { border-color: var(--hair-2); color: var(--ink); background: color-mix(in srgb, var(--kem, #3f6b5a) 9%, transparent); }
+.v2-pay button:focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
+.v2-pay svg { width: 20px; height: 20px; border-radius: 50%; flex: none; }
+.v2-pay-field small { overflow-wrap: anywhere; }
+.v2-fee > * { min-width: 0; } .v2-fee b { text-align: right; }
+@media (max-width: 520px) { .v2-pay button { min-height: 40px; } }
+.v2-form > .v2-pay-field { grid-column: 1 / -1; min-width: 0; }

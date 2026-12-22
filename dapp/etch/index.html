@@ -25,7 +25,7 @@
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <!-- preload-roots: /etch/app.js | | /trade/btc.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/etch/app.js?cb=9cff719b">
+<link rel="modulepreload" href="/etch/app.js?cb=69154c2b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -147,6 +147,8 @@ img.tk { object-fit: cover; background: var(--field); }
 .mode { display: inline-flex; gap: 2px; margin: 0 0 12px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 12.5px; }
 .mode button { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 2px 14px 2px 10px; border: 0; border-radius: 999px; background: none; color: var(--mute); cursor: pointer; transition: background .15s, color .15s; }
 .mode .tk { width: 16px; height: 16px; }
+.mode button:disabled { opacity: .5; cursor: not-allowed; }
+.mode .soon { font-size: 9px; font-weight: 700; letter-spacing: .08em; padding: 0 5px; line-height: 14px; border: 1px solid currentColor; border-radius: 7px; }
 .mode button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 @media (pointer: coarse) { .mode button { min-height: 38px; } }
 .more { margin: 12px 2px 0; }
@@ -407,13 +409,14 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
   .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
 }
-/* seven tabs need about 720px in one row: below that, four and three */
-@media (max-width: 719px) {
+/* eight tabs need about 820px in one row: below that, four and four */
+@media (max-width: 839px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
 .sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
 .sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
@@ -544,7 +547,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=6480c283" defer></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=a1417e45">
+<script type="module" src="/chrome.js?cb=d224fc45"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -587,6 +591,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/etch/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/taxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
             <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -620,7 +625,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
               <div id="edit">
                 <div class="mode" id="chain" role="radiogroup" aria-label="Chain">
                   <button type="button" role="radio" aria-checked="true" data-chain="btc"><svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</button>
-                  <button type="button" role="radio" aria-checked="false" data-chain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum</button>
+                  <button type="button" role="radio" aria-checked="false" aria-disabled="true" disabled title="Ethereum returns with V2" data-chain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum<small class="soon">V2</small></button>
                 </div>
                 <div class="f">
                   <div class="fh"><label for="tk">Ticker</label><span class="where" id="tk-note"></span></div>
@@ -663,7 +668,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div id="p-find" role="tabpanel" aria-labelledby="t-find" hidden>
             <div class="mode" id="fchain" role="radiogroup" aria-label="Chain">
               <button type="button" role="radio" aria-checked="true" data-fchain="btc"><svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</button>
-              <button type="button" role="radio" aria-checked="false" data-fchain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum</button>
+              <button type="button" role="radio" aria-checked="false" aria-disabled="true" disabled title="Ethereum returns with V2" data-fchain="eth"><svg class="tk" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum<small class="soon">V2</small></button>
             </div>
             <div class="srch"><input id="find" type="search" placeholder="Ticker, name or asset ID" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Search assets"></div>
             <div class="cnt num" id="cnt" role="status"></div>
@@ -705,8 +710,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </div>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/trade/btc.js?cb=cfab08ab">
-<link rel="modulepreload" href="/trade/btc-session.js?cb=6dcd18e0">
+<link rel="modulepreload" href="/trade/btc.js?cb=9fed2529">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=a5fd266c">
 <link rel="modulepreload" href="/evm-account.js">
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
@@ -717,6 +722,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </template>
 <!-- warm:end -->
 <div class="sr" id="live" role="status" aria-live="polite"></div>
-<script type="module" src="/etch/app.js?cb=9cff719b"></script>
+<script type="module" src="/etch/app.js?cb=69154c2b"></script>
 </body>
 </html>

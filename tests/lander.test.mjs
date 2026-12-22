@@ -17,6 +17,12 @@ test('an address turns the label into a link: to its page, else to the contract'
   assert.deepEqual(labelOf({ name: 'x', address, page: '/x/', word: 'Beta' }), { live: true, text: 'Beta', href: '/x/' });
   assert.equal(labelOf({ name: 'x', address, page: null, word: 'Live' }).href, `https://etherscan.io/address/${address}`);
 });
+test('Taxis is no contract of ours: its label is the link to its demos', () => {
+  assert.deepEqual(labelOf(PARTS.taxis), { live: true, text: 'Demos', href: '/taxis/' });
+});
+test('the story has as many parts as the page has words for', () => {
+  assert.equal(page.split('<div class="ld-step">').length - 1, Number(/PARTS = (\d+)/.exec(read('lander/scene.js'))[1]));
+});
 test('the page shows every part, and says without a script what the script will say', () => {
   const drawn = [...page.matchAll(/<(a|span) class="ld-chip( live)?" data-part="(\w+)"(?: href="([^"]+)")?>([^<]+)<i>([^<]+)<\/i>/g)];
   assert.deepEqual([...new Set(drawn.map((m) => m[3]))].sort(), Object.keys(PARTS).sort());

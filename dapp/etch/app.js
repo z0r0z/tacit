@@ -7,7 +7,8 @@ import { day } from '/trade/fmt.js?cb=172824e5';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { loadAssets, readNames, search, ipfs } from '/etch/find.js?cb=846266c3';
 
-const BTC_MODULE = '/trade/btc.js?cb=cfab08ab', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=497e124b', SHEET_MODULE = '/trade/sheet.js?cb=dc9667e1', UTIL_MODULE = '/trade/util.js?cb=9c8b4133';
+const BTC_MODULE = '/trade/btc.js?cb=9fed2529', ETH_MODULE = '/etch/eth.js?cb=ef223ab6', WALLET_MODULE = '/trade/wallet.js?cb=497e124b', SHEET_MODULE = '/trade/sheet.js?cb=dc9667e1', UTIL_MODULE = '/trade/util.js?cb=9c8b4133';
+const ETH_LIVE = false;                                // Ethereum etching waits for V2: its radios are greyed and nothing routes to it
 const DECIMALS_OF = { btc: [0, 2, 6, 8], eth: [0, 6, 8, 18] };
 // What the pool can hold of an asset, in its base units (2^64 − 1 in-system units); on Bitcoin, the etch's own limit.
 const maxFor = (dec) => (S.chain === 'eth' ? ((1n << 64n) - 1n) * 10n ** BigInt(dec - Math.min(dec, 8)) : MAX_BASE);
@@ -449,6 +450,7 @@ function showDoneEth() {
 }
 // The switch between the two sides: the form is the same, the decimals offered and what is chosen under "more" are not.
 function setChain(c) {
+  if (c === 'eth' && !ETH_LIVE) c = 'btc';
   if (S.chain === c) return;
   // the quote is the Bitcoin side's: it is asked again on the way back
   S.chain = c; S.dec = c === 'eth' ? 18 : 8; S.quote = null; quoteKey = '';
@@ -556,6 +558,7 @@ ui.list.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.tar
 function setTab(t, term = null, side = null) {
   S.tab = t;
   if (t === 'find') S.fchain = side || (/^0x[0-9a-f]{40}$/i.test(term || '') ? 'eth' : S.fchain);
+  if (!ETH_LIVE) S.fchain = 'btc';
   for (const [k, id] of [['create', 't-create'], ['find', 't-find']]) { const b = $(`#${id}`); b.setAttribute('aria-selected', String(k === t)); b.tabIndex = k === t ? 0 : -1; }
   $('.sw-h').style.setProperty('--i', t === 'find' ? 1 : 0);
   $('#p-create').hidden = t !== 'create'; $('#p-find').hidden = t !== 'find';

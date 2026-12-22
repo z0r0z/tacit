@@ -536,7 +536,7 @@ const pics = (list, size) => list.map((f) => `<img src="${f.src}" alt="" width="
 put('faces', `<div class="faces" aria-hidden="true">${pics([...avatars, ...zorgs, ...zombis], 52)}</div>`);
 
 const FRONT = join(ROOT, 'dapp', 'index.html');
-const front = `<a href="/crowd/">${num(crowd)} in the crowd</a>`;
+const front = `<a href="/crowd/">Crowd <small>${num(crowd)}</small></a>`;      // a line in the front page's foot
 const home = readFileSync(FRONT, 'utf8');
 const mark = blockRe('crowd-preview');
 if (!mark.test(home)) throw new Error('the front page has no crowd-preview markers');

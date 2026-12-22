@@ -36,7 +36,7 @@ const inside = (p, sel) => p.evaluate((sel) => { const r = document.querySelecto
 try {
   await Promise.all([['desktop', 1280, 900], ['phone', 390, 844]].map(async ([name, w, h]) => {
     const { ctx, page, errors } = await open(w, h);
-    await page.goto(BASE + '/'); await page.waitForSelector('#hx-swap #amt', { state: 'attached', timeout: 30000 });
+    await page.goto(BASE + '/'); await page.waitForSelector('#hx-body [data-hxm]', { state: 'attached', timeout: 30000 });
     ok(!(await page.isVisible('#hx')) && await inside(page, '.hero-go [data-hx="shield"]'), `${name}: the first screen has its button and no card`);
     await page.click('.hero-go [data-hx="shield"]');
     ok(await on(page, 'shield') && await page.isVisible('#hx') && new URL(page.url()).pathname === '/', `${name}: Get started opens the card on Shield, on the same page`);
@@ -67,6 +67,12 @@ try {
       await ctx.close();
     })(),
     (async () => {
+      const { ctx, page } = await open(1280, 900);
+      await page.goto(`${BASE}/#shield/eth/imd?amt=0.001`, { waitUntil: 'commit' });
+      ok(await page.waitForSelector('#hx', { state: 'visible', timeout: 15000 }).then(() => true, () => false), 'and so does a link written in words, #shield/eth/imd');
+      await ctx.close();
+    })(),
+    (async () => {
       // the module is slow: the press still opens the card, and the tab asked for is there when the module is
       const { ctx, page } = await open(1280, 900);
       let go; const held = new Promise((r) => { go = r; });
@@ -76,6 +82,27 @@ try {
       ok(await page.isVisible('#hx'), 'pressed before the module has loaded, the card opens all the same');
       go();
       ok(await on(page, 'shield'), 'and it is on Shield once the module is there');
+      await ctx.close();
+    })(),
+    (async () => {
+      // the menu: across the top at first, at the side once the page is scrolled, and back; on the app's own views at the side from the start
+      const { ctx, page, errors } = await open(1280, 900);
+      await page.goto(BASE + '/'); await page.waitForSelector('#tacit-sidebar', { state: 'attached', timeout: 30000 });
+      const at = () => page.evaluate(() => { const r = document.getElementById('tacit-sidebar').getBoundingClientRect(), a = document.querySelector('header.top .sn > a[href="/vault/"]'), h = document.querySelector('.hero h1').getBoundingClientRect(); return { side: getComputedStyle(document.getElementById('tacit-sidebar')).visibility === 'visible' && r.left >= 0, top: a.offsetWidth > 0, lines: [h.width, h.height].map(Math.round).join('x') }; });
+      const still = () => page.waitForFunction(() => !document.querySelector('main').getAnimations().length, null, { timeout: 5000 });
+      await page.waitForTimeout(600);
+      const first = await at();
+      ok(first.top && !first.side, 'the menu is across the top at first');
+      await page.mouse.move(640, 500); await page.mouse.wheel(0, 200); await page.waitForFunction(() => scrollY > 100); await page.waitForTimeout(100); await still();
+      const down = await at();
+      ok(down.side && !down.top && down.lines === first.lines, `scrolled, it is at the side, and the headline has the same shape (${first.lines}, ${down.lines})`);
+      await page.mouse.wheel(0, -400); await page.waitForFunction(() => scrollY === 0); await page.waitForTimeout(100); await still();
+      const back = await at();
+      ok(back.top && !back.side, 'and back across the top at the top');
+      await page.click('header.top .sn > a[href="/#/defi"]'); await page.waitForFunction(() => document.documentElement.dataset.sec);
+      const view = await at();
+      ok(view.side && !view.top, 'a view of the app has it at the side at once');
+      ok(!errors.length, `menu: no page errors ${errors[0] || ''}`);
       await ctx.close();
     })(),
   ]));
