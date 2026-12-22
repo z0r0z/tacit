@@ -2,7 +2,7 @@
 // the wallet's own `announce` calldata is sent from the connected account (what `exitAndCall` sends before the spend), the escrow is funded with DAI
 // as the exit would fund it, every browser record is wiped, `recoverIntents` rebuilds the intent from the router's `Announced` event, and the
 // refund after the deadline pays the DAI to the refund address. A backup file exported before the wipe restores it too. No exit is proved here.
-//   FORK_RPC=https://ethereum-rpc.publicnode.com node tests/starfish-intent-recover-fork.mjs
+//   FORK_RPC=https://tacit-node-gw.onrender.com/eth node tests/starfish-intent-recover-fork.mjs
 import { spawn, execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -13,7 +13,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   const r = await next(s, c);
   return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
 }`));
-const FORK = process.env.FORK_RPC || 'https://ethereum-rpc.publicnode.com', PORT = Number(process.env.PORT || 18651), RPC_URL = `http://127.0.0.1:${PORT}`;
+const FORK = process.env.FORK_RPC || 'https://tacit-node-gw.onrender.com/eth', PORT = Number(process.env.PORT || 18651), RPC_URL = `http://127.0.0.1:${PORT}`;
 const anvil = spawn('anvil', ['--fork-url', FORK, '--port', String(PORT), '--silent'], { stdio: 'ignore' });
 const done = (code) => { anvil.kill(); process.exit(code); };
 process.on('SIGINT', () => done(1));
