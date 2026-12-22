@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=28d04393">
+<link rel="modulepreload" href="/front/main.js?cb=57afe476">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -457,6 +457,24 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hero h1 { font: 400 clamp(40px, 12.4vw, 54px)/1.02 var(--serif); letter-spacing: -.03em; margin: 0 auto 18px; text-wrap: balance; }
 .hero h1 em { font-style: italic; }
 /* The two coins the headline names, round and side by side: as tall as its capitals and a hair more (a circle reads smaller than a letter of its height), centred on them. */
+/* the hero coin: the TAC mark in ascii that flips to Bitcoin, back to TAC, then Ethereum; it spins on hover too */
+.hero h1 .hc { display: block; width: 230px; height: 180px; margin: 14px auto 0; perspective: 700px; cursor: pointer; font-size: 0; }
+.hc-c { display: block; position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+.hc-f { position: absolute; inset: 0; display: grid; place-items: center; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.hc-b { transform: rotateY(180deg); }
+.hc-x { grid-area: 1 / 1; display: grid; place-items: center; }
+.hc pre { grid-area: 1 / 1; margin: 0; font: 500 7.7px/1 var(--mono); letter-spacing: 0; white-space: pre; color: var(--ink); opacity: .42; user-select: none; }
+.hc .a-g { opacity: .95; font-weight: 700; color: #f7931a; }
+.hc-eth .a-g { color: #8ea0f5; }
+.hc-eth { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .hc-c { animation: hc-flip 12s infinite; }
+  .hc-btc { animation: hc-a 12s infinite; }
+  .hc-eth { animation: hc-b 12s infinite; }
+}
+@keyframes hc-flip { 0%, 14% { transform: rotateY(0); } 25%, 39% { transform: rotateY(180deg); } 50%, 64% { transform: rotateY(360deg); } 75%, 89% { transform: rotateY(540deg); } 100% { transform: rotateY(720deg); } }
+@keyframes hc-a { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes hc-b { 0%, 49.9% { opacity: 0; } 50%, 100% { opacity: 1; } }
 .hero h1 .hero-pair { display: inline-flex; gap: .09em; vertical-align: -.02em; margin-left: .19em; }
 .hero h1 .hero-pair .tk { width: .73em; height: .73em; }
 /* the line under a headline is a statement, so it is set in the headline's serif; a name that is code (tacit1) keeps the mono */
@@ -802,7 +820,9 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .fsh h2 em, .sb h2 em { font-style: italic; }
 .fs-sub { margin: 0 0 18px; max-width: 54ch; color: var(--mute); font-size: 14px; line-height: 1.65; }
 .fs-go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 4px; }
-.fs-go .btn { display: inline-flex; align-items: center; justify-content: center; width: auto; padding: 0 26px; }
+.fs-go .btn { display: inline-flex; align-items: center; justify-content: center; width: auto; min-height: 46px; margin-top: 0; padding: 10px 26px; }
+#how .wd { margin-top: 56px; }
+.sb { padding-bottom: 44px; }
 .fs-go .tl { color: var(--ink); }
 .txb .fs-go .btn { background: #eef1ed; color: #0c0d0f; border-color: #eef1ed; }
 @media (prefers-reduced-motion: no-preference) { .fs-dot { animation: fs-pulse 2.4s ease-out infinite; } }
@@ -855,7 +875,8 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .v2-coin, .v2-note { opacity: 0; }
 #v2-ce, #v2-cb { opacity: 1; }
 .tx-svg { color: var(--fs-or); }
-.tx-end circle { fill: #15171a; stroke: rgba(238, 241, 237, .2); stroke-width: 1.5; }
+.tx-end circle { fill: #15171a; stroke: #0c0d0f; stroke-width: 7; paint-order: stroke; }
+.tx-end .rim { fill: none; stroke: rgba(238, 241, 237, .22); stroke-width: 1.5; }
 .tx-proof { fill: var(--mute); font: 500 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; opacity: 0; }
 #tx-open { opacity: 0; }
 @media (max-width: 899px) {
@@ -944,8 +965,12 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 /* the row is the stage's height: the coin's box is 200px whatever its scale, and a row of that size would hang it from the stage's top, over the line below */
 /* the TAC logo in characters, large and faint behind the coin: its ring in ink, its t in the logo's orange, drawn in from the top once and then breathing */
 .tc-ascii { position: absolute; inset: -50px 0 -34px; z-index: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity .45s; }
-.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-ascii { opacity: 1; }
-.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-shadow { opacity: 0; pointer-events: none; }
+.tc-ascii-x { opacity: 0 !important; }
+.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-ascii:not(.tc-ascii-x), .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-ascii-x { opacity: 1 !important; }
+.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-shadow, .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-shadow { opacity: 0; pointer-events: none; }
+.tc-as .tc-v2 { font: 500 9px/1 var(--mono); letter-spacing: .08em; padding: 3px 5px; border: 1px solid var(--hair); border-radius: 5px; color: var(--mute); align-self: center; }
+.tc-as button:disabled { opacity: .4; cursor: not-allowed; }
+.tc-as button:disabled .tk { filter: grayscale(1); }
 .tc-hand, .tc-shadow { transition: opacity .35s; }
 .tc-ascii pre { grid-area: 1 / 1; margin: 0; font: 500 clamp(9px, 1vw, 12px)/1 var(--mono); letter-spacing: 0; white-space: pre; color: var(--ink); opacity: .42; user-select: none; }
 .tc-ascii .a-t { color: #f7931a; opacity: .95; font-weight: 700; }
@@ -1032,6 +1057,22 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .pi { display: block; }
 .ig-p { margin: 18px 0 0; font-size: 13px; line-height: 1.5; color: var(--mute); }
 .ig-p a { color: var(--ink); text-underline-offset: 3px; }
+/* quiet: small logos, small names; the press rows carry a thumbnail of each article's art */
+.ig-l a { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 14px; padding: 14px 0; }
+.ig-lg { width: 28px; height: 28px; border-radius: 8px; filter: grayscale(1); opacity: .78; transition: transform .3s var(--spring), filter .2s, opacity .2s; }
+.ig-l .ig-n b { font-size: 20px; }
+.ig-l .ig-d { font-size: 13px; }
+.ig-l a:hover .ig-lg { filter: none; opacity: 1; }
+.ig-pr { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; }
+.ig-pr a { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 10px 0; color: inherit; text-decoration: none; }
+.ig-pr img { width: 112px; height: 58px; object-fit: cover; border-radius: 7px; display: block; filter: grayscale(.55); opacity: .8; transition: filter .2s, opacity .2s; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); }
+.ig-pr .ig-n b { font: 400 16px/1.25 var(--serif); letter-spacing: -.005em; }
+.ig-pr .ig-d { font: 400 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+.ig-pr a:hover img, .ig-pr a:focus-visible img { filter: none; opacity: 1; }
+.ig-pr a:hover .ig-go { transform: translate(2px, -2px); color: var(--ink); }
+.ig-pr a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 900px) { .ig-pr { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+
 .pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 40px; }
 @media (max-width: 900px) {
   .pi { grid-template-columns: minmax(0, 1fr); gap: 56px; }
@@ -1051,7 +1092,7 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .ig-n b { font: 400 26px/1.1 var(--serif); letter-spacing: -.01em; }
 .ig-n small { font: 400 12px var(--mono); color: var(--mute); transition: color .15s; }
 .ig-d { font-size: 14px; line-height: 1.4; color: var(--mute); text-wrap: balance; }
-@media (prefers-color-scheme: dark) { .ig-lg { filter: brightness(.88); } }
+@media (prefers-color-scheme: dark) { .ig-lg { filter: grayscale(1) brightness(.88); } }
 .ig-go { font-size: 16px; color: var(--mute); transition: transform .3s var(--spring), color .15s; }
 @media (hover: hover) { .ig-l a:hover .ig-go { transform: translate(2px, -2px); color: var(--ink); } .ig-l a:hover .ig-n small { color: var(--ink); } .ig-l a:hover .ig-lg { transform: translateY(-2px); } }
 .ig-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -2513,16 +2554,16 @@ html:not([data-page="spx"]) {
   /* integrations and community: cards that lift, as the crowd's do */
   & .ig-l { gap: 14px; border: 0; }
   & .pi .ig-l { gap: 14px; }
-  @media (min-width: 700px) { & .pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); } & .pi .ig-l li:last-child:nth-child(odd) { grid-column: auto; } }
+  @media (min-width: 700px) { & .pi .ig-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } & .pi .ig-l li:last-child:nth-child(odd) { grid-column: auto; } }
   & .ig-l li { display: flex; border: 0; }
-  & .ig-l a { flex: 1; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; padding: 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; transition: border-color .15s, transform .2s, box-shadow .2s; }
-  & .ig-lg { width: 52px; height: 52px; border-radius: 13px; }
+  & .ig-l a { flex: 1; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 14px; padding: 10px 0; background: none; border: 0; border-radius: 0; }
+  & .ig-lg { width: 30px; height: 30px; border-radius: 8px; }
   & .ig-go { align-self: start; }
   & .ig-p { margin-top: 14px; }
   & .cw-l a { background: var(--card); border-radius: 18px; transition: border-color .15s, transform .2s, box-shadow .2s; }
   & .cw-art img { box-shadow: 0 0 0 2px var(--card); }
   & .cw-l b { font-size: 40px; }
-  @media (hover: hover) { & :is(.ig-l, .cw-l) a:hover { border-color: var(--hair-2); transform: translateY(-3px); box-shadow: 0 10px 24px -14px rgba(0,0,0,.35); } & .ig-l a:hover .ig-lg { transform: none; } }
+  @media (hover: hover) { & .cw-l a:hover { border-color: var(--hair-2); transform: translateY(-3px); box-shadow: 0 10px 24px -14px rgba(0,0,0,.35); } & .ig-l a:hover .ig-lg { transform: none; } }
   @media (max-width: 1100px) { & .tc-links .btn { flex: 1 0 100%; margin: 0 0 2px; } & .tc-links .tl { flex: 1 1 auto; text-align: center; } }
   @media (min-width: 761px) and (max-width: 900px) { & .tc-facts dd { font-size: 27px; } }
   @media (max-width: 760px) {
@@ -3062,6 +3103,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-txbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M7 10.4 C 11.5 10.4, 12.5 16, 16 16 C 19.5 16, 20.5 21.6, 25 21.6" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 16.0 C 11.5 16.0, 12.5 16, 16 16 C 19.5 16, 20.5 16.0, 25 16.0" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 21.6 C 11.5 21.6, 12.5 16, 16 16 C 19.5 16, 20.5 10.4, 25 10.4" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="tk-teth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#627eea" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#627eea" stroke-width="2.4" stroke-linecap="round"/><path d="M14.8 17L19 17" stroke="#627eea" stroke-width="2.2" stroke-linecap="round"/></symbol>
     <symbol id="tk-cbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5" stroke-dasharray="2.4 1.4"/><g fill="none" stroke="#f7931a" stroke-linecap="round" stroke-linejoin="round"><path d="M16.4 8 L12.9 23 C 18.6 24 21 21.5 21 18.7 C 21 16 17.6 15.2 14.7 15.6" stroke-width="2.8"/><path d="M11.9 13.2 L18.4 11.5" stroke-width="2.4"/></g></symbol>
     <symbol id="tk-tacbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="none" stroke="#f7931a" stroke-linecap="round" stroke-linejoin="round"><path d="M16.4 8 L12.9 23 C 18.6 24 21 21.5 21 18.7 C 21 16 17.6 15.2 14.7 15.6" stroke-width="2.8"/><path d="M11.9 13.2 L18.4 11.5" stroke-width="2.4"/></g></symbol>
@@ -3082,7 +3124,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="c-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="#8ea2f0" transform="translate(16 16) scale(1.05) translate(-16.3 -16)"><path fill-opacity=".7" d="M16.3 7v6.6l5.6 2.5z"/><path d="M16.3 7L10.7 16.1l5.6-2.5z"/><path fill-opacity=".7" d="M16.3 20.4v4.5l5.6-7.8z"/><path d="M16.3 24.9v-4.5l-5.6-3.3z"/><path fill-opacity=".35" d="M16.3 19.4l5.6-3.3-5.6-2.5z"/><path fill-opacity=".7" d="M10.7 16.1l5.6 3.3v-5.8z"/></g></symbol>
     <symbol id="c-base" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><circle cx="16" cy="16" r="6.6" fill="#3c78ff"/></symbol>
     <symbol id="c-rh" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M21.6 8.6C15.2 8.9 11 13 10.3 22.2L12.6 20.4C13.4 17.6 15.4 15.2 18.4 13.6C16.4 15.4 15 17.4 14.4 19.8C18.6 19.2 21.2 15.6 21.6 8.6Z" fill="#c8f23a"/></symbol>
-    <symbol id="lg-zfi" viewBox="0 0 400 400"><rect width="400" height="400" fill="#000"/><path fill="#fff" d="M-60-20H460V90L80 310H460V420H-60V310L320 90H-60Z"/></symbol>
     <symbol id="lg-wns" viewBox="0 0 64 64"><rect width="64" height="64" fill="#0A0A0A"/><defs><path id="wns-t" d="M4,4H60"/><path id="wns-r" d="M60,4V60"/><path id="wns-b" d="M60,60H4"/><path id="wns-l" d="M4,60V4"/></defs><g font-family="'Courier New',monospace" font-size="4.2" fill="#2D5FE8" fill-opacity=".6" letter-spacing="-.3"><text><textPath href="#wns-t">//////////////////////////////</textPath></text><text><textPath href="#wns-r">//////////////////////////////</textPath></text><text><textPath href="#wns-b">//////////////////////////////</textPath></text><text><textPath href="#wns-l">//////////////////////////////</textPath></text></g><path d="M16,16V48H22L32,32L42,48H48V16H42V38L32,22L22,38V16Z" fill="#2D5FE8"/></symbol>
     <symbol id="lg-nani" viewBox="0 0 128 128"><rect width="128" height="128" fill="#000"/><image width="128" height="128" href="data:image/webp;base64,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"/></symbol>
     <!-- chrome:home-glyphs:begin -->
@@ -3290,7 +3331,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
     </section>
     <div class="hero-t">
-      <h1 id="hero-h">Private <span class="hero-w2">DeFi</span><span class="sr"> on BTC and ETH</span><span class="hero-pair" aria-hidden="true"><svg class="tk"><use href="#tk-btc"/></svg><svg class="tk"><use href="#tk-eth"/></svg></span></h1>
+      <h1 id="hero-h">Your keys. Your coins. <span class="hero-w2">Your privacy.</span><span class="hc" aria-hidden="true"><span class="hc-c"><span class="hc-f hc-t"><pre class="a-r">                                              &#10;               .:oo00000000oo:.               &#10;            :0000oo:......:o00000:            &#10;         :000o:                :o000:         &#10;       .000:                      :000.       &#10;      o00o                          o00o      &#10;     000.                            .000     &#10;    000                                000    &#10;   :00:                                :00:   &#10;   000                                  000   &#10;   000                                  000   &#10;   000                                  000   &#10;   000                                  000   &#10;   :00:                                :00:   &#10;    000                                000    &#10;     000.                            .000     &#10;      o00o                          o00o      &#10;       .000:                      :000.       &#10;         :0000:                :0000:         &#10;            :00000o::....::o00000:            &#10;               .:o0000000000o:.               &#10;                                              </pre><pre class="a-g">                                              &#10;                                              &#10;                                              &#10;                                              &#10;                       @@@@                   &#10;                      +@@@@                   &#10;              :::::::+@@@@#::::               &#10;             @@@@@@@@@@@@@@@@@@#              &#10;             :++++++#@@@@++++++               &#10;                    @@@@+                     &#10;                   +@@@@                      &#10;                   @@@@:                      &#10;                  #@@@@                       &#10;                  @@@@                        &#10;                 @@@@#                        &#10;                 @@@@+::+++                   &#10;                 #@@@@@@@@@@                  &#10;                   +#####++                   &#10;                                              &#10;                                              &#10;                                              &#10;                                              </pre></span><span class="hc-f hc-b"><span class="hc-x hc-btc"><pre class="a-r">                                              &#10;               .:oo00000000oo:.               &#10;            :0000oo:......:o00000:            &#10;         :000o:                :o000:         &#10;       .000:                      :000.       &#10;      o00o                          o00o      &#10;     000.                            .000     &#10;    000                                000    &#10;   :00:                                :00:   &#10;   000                                  000   &#10;   000                                  000   &#10;   000                                  000   &#10;   000                                  000   &#10;   :00:                                :00:   &#10;    000                                000    &#10;     000.                            .000     &#10;      o00o                          o00o      &#10;       .000:                      :000.       &#10;         :0000:                :0000:         &#10;            :00000o::....::o00000:            &#10;               .:o0000000000o:.               &#10;                                              </pre><pre class="a-g">                                              &#10;                                              &#10;                                              &#10;                                              &#10;                      @@# ::                  &#10;                ++:  +@@+ @@@                 &#10;                @@@@@@@@@#@@#                 &#10;                  +@@@@@@@@@@@#:              &#10;                  @@@@@   :#@@@@#             &#10;                 :@@@@#     @@@@@             &#10;                 @@@@@@@###@@@@@+             &#10;                :@@@@#+#@@@@@@@:              &#10;                @@@@@     :@@@@@:             &#10;            :@@@@@@@#      @@@@@#             &#10;            +#@@@@@@@@@@@@@@@@@@              &#10;                #@@##@@@@@@@@@+               &#10;                @@@ +@@#                      &#10;                 :: #@@                       &#10;                                              &#10;                                              &#10;                                              &#10;                                              </pre></span><span class="hc-x hc-eth"><pre class="a-r">                                              &#10;               .:oo00000000oo:.               &#10;            :0000oo:... ..:o00000:            &#10;         :000o:                :o000:         &#10;       .000:                      :000.       &#10;      o00o                          o00o      &#10;     000.                            .000     &#10;    000                                000    &#10;   :00:                                :00:   &#10;   000                                  000   &#10;   000                                  000   &#10;   000                                  000   &#10;   000                                  000   &#10;   :00:                                :00:   &#10;    000                                000    &#10;     000.                            .000     &#10;      o00o                          o00o      &#10;       .000:                      :000.       &#10;         :0000:                :0000:         &#10;            :00000o::.. .::o00000:            &#10;               .:o0000000000o:.               &#10;                                              </pre><pre class="a-g">                                              &#10;                                              &#10;                       :                      &#10;                      +@#                     &#10;                     #@@@@                    &#10;                    @@@@@@@:                  &#10;                   @@@@@@@@@+                 &#10;                 :@@@@@@@@@@@#                &#10;                +@@@@@@@@@@@@@@               &#10;               #@@@@@@@@@@@@@@@@              &#10;              @@@@@@@@@@@@@@@@@@@+            &#10;             :+@@@@@@@@@@@@@@@@@#:            &#10;             :#::+#@@@@@@@@@@+::++            &#10;               #@@+::+@@@#:::#@@:             &#10;                +@@@@#:::+@@@@#               &#10;                  @@@@@@@@@@@:                &#10;                   +@@@@@@@#                  &#10;                     @@@@@+                   &#10;                      +@@                     &#10;                       :                      &#10;                                              &#10;                                              </pre></span></span></span></span></h1>
       <p class="sub">One <b>tacit1</b>&nbsp;ID for both chains. Private inside the pool.</p>
     </div>
     <div class="newsl qdn"><a class="news" id="sfb-news" href="/starfish/"><b><svg viewBox="0 0 24 24" aria-hidden="true" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" style="vertical-align:-2.5px;margin-right:6px;color:#8fc7ae"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg>Starfish beta</b><span>Private ETH, TAC, DAI and wstETH</span><span class="go">→</span></a></div>
@@ -3402,9 +3443,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
       <div class="sb-stage" aria-hidden="true">
         <svg class="tx-svg" viewBox="0 0 600 440" focusable="false">
-          <g id="tx-lock" class="tx-end"><circle cx="34" cy="226" r="27"/><use href="#tk-btc" x="14" y="206" width="40" height="40"/></g>
-          <g id="tx-open" class="tx-end"><circle cx="566" cy="216" r="27"/><use href="#tk-btc" x="546" y="196" width="40" height="40"/></g>
           <g id="tx-mark" transform="translate(34 -22) scale(14.4)" fill="none" stroke="currentColor" stroke-linecap="round" style="stroke-width: 2px"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g>
+          <g id="tx-lock" class="tx-end"><circle cx="34" cy="226" r="30"/><circle class="rim" cx="34" cy="226" r="36"/><use href="#tk-btc" x="12" y="204" width="44" height="44"/></g>
+          <g id="tx-open" class="tx-end"><circle cx="566" cy="216" r="30"/><circle class="rim" cx="566" cy="216" r="36"/><use href="#tk-btc" x="544" y="194" width="44" height="44"/></g>
           <text id="tx-proof" class="tx-proof" x="300" y="420" text-anchor="middle">a proof about Ethereum or Bitcoin opens it</text>
         </svg>
       </div>
@@ -3422,7 +3463,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="tc-card">
     <div class="tc-as" role="tablist" aria-label="Tacit’s assets">
       <button type="button" role="tab" id="tc-t-tac" aria-controls="tc-tac" aria-selected="true" data-tc="tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button>
-      <button type="button" role="tab" id="tc-t-teth" aria-controls="tc-teth" aria-selected="false" tabindex="-1" data-tc="teth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</button>
+      <button type="button" role="tab" id="tc-t-txbtc" aria-controls="tc-txbtc" aria-selected="false" tabindex="-1" data-tc="txbtc"><svg class="tk" aria-hidden="true"><use href="#tk-txbtc"/></svg>txBTC<small class="tc-v2">V2</small></button>
+      <button type="button" disabled role="tab" id="tc-t-teth" aria-controls="tc-teth" aria-selected="false" data-tc="teth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH<small class="tc-v2">V2</small></button>
       <button type="button" role="tab" id="tc-t-cbtc" aria-controls="tc-cbtc" aria-selected="false" tabindex="-1" data-tc="cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</button>
       <button type="button" role="tab" id="tc-t-cusd" aria-controls="tc-cusd" aria-selected="false" tabindex="-1" data-tc="cusd"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</button>
     </div>
@@ -3470,6 +3512,49 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                                               
                                               
                                               </pre></div>
+      <div class="tc-ascii tc-ascii-x" aria-hidden="true"><pre class="a-r">                                              
+               .:oo00000000oo:.               
+            :0000oo:......:o00000:            
+         :000o:                :o000:         
+       .000:                      :000.       
+      o                                o      
+     00                                00     
+    000                                000    
+   :00:                                :00:   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   :00:                                :00:   
+    000                                000    
+     00                                00     
+      o                                o      
+       .000:                      :000.       
+         :0000:                :0000:         
+            :00000o::....::o00000:            
+               .:o0000000000o:.               
+                                              </pre><pre class="a-t">                                              
+                                              
+                                              
+                                              
+                                              
+       :###+:                    :+###:       
+        ++#@@@#:              :#@@@#++        
+             +@@#            @@@+             
+               #@@+        +@@#               
+                :@@@:    :@@@:                
+       :##########@@@@##@@@@##########:       
+       :##########@@@@##@@@@##########:       
+                :@@@:    :@@@:                
+               #@@+        +@@#               
+             +@@@            @@@+             
+        ++#@@@#:              :#@@@#++        
+       :###+:                    :+###:       
+                                              
+                                              
+                                              
+                                              
+                                              </pre></div>
       <div class="tc-hand"><div class="tc-tilt"><div class="tc-coin">
         <div class="tc-edge"><i style="transform:translateZ(-7.00px);background:hsl(38 8% 14%)"></i><i style="transform:translateZ(-6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(-5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(-5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(-4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(-3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(-3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(-2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(-1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(-1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(-0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(7.00px);background:hsl(38 8% 14%)"></i></div>
         <div class="tc-face tc-front"><svg><use id="tc-ic" href="#tk-tac"/></svg></div>
@@ -3487,6 +3572,15 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </dl>
       <div class="tc-links"><button class="btn" type="button" data-hx="swap:ether:tac">Buy TAC</button><a class="tl" href="/starfish/?asset=tac">Shield and earn →</a><a class="tl" href="/trade/tac/?src=lander">Trade and chart →</a><a class="tl" href="/shop/?src=lander">Spend it on NFTs →</a></div>
       <p class="tc-more"><button type="button" data-asset="tac">About TAC</button><span class="tc-ix">Bitcoin-side supply and holders on <a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan</a> and <a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan</a></span></p>
+    </div>
+    <div class="tc-set" id="tc-txbtc" role="tabpanel" aria-labelledby="tc-t-txbtc">
+      <div class="sx-h"><h2 id="tc-h-txbtc">txBTC is bitcoin <em>that Ethereum programs can hold</em>.</h2><p>Bitcoin as a token on Ethereum, backed by Taxis locks. Upcoming with V2.</p></div>
+      <dl class="tc-facts">
+        <div><dt>backed by</dt><dd>Taxis locks</dd></div>
+        <div><dt>mainnet</dt><dd>Upcoming · V2</dd></div>
+        <div><dt>try it today</dt><dd>Signet demo</dd></div>
+      </dl>
+      <div class="tc-links"><a class="btn" href="/praxis/signet/">Try the signet demo</a><a class="tl" href="/taxis/">How Taxis works →</a></div>
     </div>
     <div class="tc-set" id="tc-teth" role="tabpanel" aria-labelledby="tc-t-teth">
       <div class="sx-h"><h2 id="tc-h-teth">tETH is ETH that <em>earns privately, on either chain</em>.</h2></div>
@@ -3526,11 +3620,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <section class="ig" aria-labelledby="ig-h">
     <div class="sech"><h2 class="ig-k" id="ig-h">Integrations</h2><a class="sec-a" href="/build/">Build <span aria-hidden="true">→</span></a></div>
     <ul class="ig-l">
-      <li><a href="https://zswap.wei.limo" rel="noopener">
-        <svg class="ig-lg" aria-hidden="true"><use href="#lg-zfi"/></svg>
-        <span class="ig-t"><span class="ig-n"><b>zFi</b></span><span class="ig-d">DeFi extensions</span></span>
-        <span class="ig-go" aria-hidden="true">↗</span>
-      </a></li>
       <li><a href="https://wei.domains" rel="noopener">
         <svg class="ig-lg" aria-hidden="true"><use href="#lg-wns"/></svg>
         <span class="ig-t"><span class="ig-n"><b>WNS</b></span><span class="ig-d">a .wei name for your tacit1&nbsp;ID</span></span>
@@ -3542,7 +3631,18 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <span class="ig-go" aria-hidden="true">↗</span>
       </a></li>
     </ul>
-    <p class="ig-p">In the press: <a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">Bankless, “Tacit: A New Take on Confidential Bitcoin DeFi” ↗</a></p>
+    <ul class="ig-pr" aria-label="In the press">
+      <li><a href="https://www.bankless.com/read/news/tacit-opens-its-starfish-privacy-pool-on-ethereum" rel="noopener noreferrer">
+        <img src="/press/bankless-starfish.webp" width="840" height="417" alt="" loading="lazy" decoding="async">
+        <span class="ig-t"><span class="ig-d">Bankless</span><span class="ig-n"><b>Tacit Opens Its Starfish Privacy Pool on Ethereum</b></span></span>
+        <span class="ig-go" aria-hidden="true">↗</span>
+      </a></li>
+      <li><a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">
+        <img src="/press/bankless.webp" width="840" height="420" alt="" loading="lazy" decoding="async">
+        <span class="ig-t"><span class="ig-d">Bankless</span><span class="ig-n"><b>Tacit: A New Take on Confidential Bitcoin DeFi</b></span></span>
+        <span class="ig-go" aria-hidden="true">↗</span>
+      </a></li>
+    </ul>
   </section>
   <!-- crowd-preview:begin -->
   <section class="cw" aria-labelledby="cw-h">
@@ -3747,6 +3847,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=28d04393"></script>
+<script type="module" src="/front/main.js?cb=57afe476"></script>
 </body>
 </html>

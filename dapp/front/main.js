@@ -16777,7 +16777,11 @@ document.addEventListener('pointerover', hxActionIntent, { passive: true });
 document.addEventListener('pointerdown', hxActionIntent, { passive: true });
 document.addEventListener('focusin', hxActionIntent);
 {
-  const stage = $('.tc-stage'), hand = $('.tc-hand'), ic = $('#tc-ic'), tabs = $$('[data-tc]'), TC = { k: 'tac', half: null, back: null, out: null };
+  { // the hero coin spins once more when it is hovered, tapped or focused with a pointer
+    const hc = $('.hc'); let spin = null;
+    if (hc && hc.animate) hc.addEventListener('pointerenter', () => { if (spin && spin.playState === 'running') return; spin = hc.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(360deg)' }], { duration: 1100, easing: 'cubic-bezier(.3, .7, .2, 1)' }); });
+  }
+  const stage = $('.tc-stage'), hand = $('.tc-hand'), ic = $('#tc-ic'), tabs = $$('[data-tc]:not(:disabled)'), TC = { k: 'tac', half: null, back: null, out: null };
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cycle = () => stage.getAnimations({ subtree: true }).filter((a) => a.animationName && a.animationName !== 'tc-bob');
   const RESTS = [[0, .14], [.25, .39], [.5, .64], [.75, .89]];
