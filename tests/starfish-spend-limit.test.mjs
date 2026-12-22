@@ -403,3 +403,48 @@ for (const when of ['unrelated in prompt', 'original in prompt', 'original in pr
     assert.equal(W.pendingRead(short)[0].id, 'local:original');
   });
 }
+
+// A scan retires a pending spend independently of its saved swap history.
+for (const when of ['prompt', 'proof', 'prepare', 'receipt', 'status', 'payload', 'unrelated']) {
+  test('repeat consent rechecks every matched pending withdrawal: ' + when, async () => {
+    const { calls, rows, swap, receipt } = swapFixture();
+    const short = 'tacit2:test', key = 'tacit-v2-pending:' + short;
+    await assert.rejects(swap(), /stop before posting/);
+    const original = { kind: 'send', status: 'unsent', asset: 3, amount: '1000000000',
+      recipient: rows()[0].escrow, payload: '0x01' };
+    W.pendingPut(short, { ...original, id: 'first' });
+    W.pendingPut(short, { ...original, id: 'second', payload: '0x02' });
+    W.pendingPut(short, { ...original, id: 'other', amount: '42' });
+    const retire = id => localStorage.setItem(key, JSON.stringify(W.pendingRead(short).filter(p => p.id !== id)));
+    calls.length = 0;
+    if (when === 'prepare') W.configure({ sendTx: async ({ onWalletPhase }) => {
+      onWalletPhase('prepare');
+      retire('second');
+      onWalletPhase('submit');
+      calls.push('publish');
+      return receipt.transactionHash;
+    } });
+    if (when === 'receipt') W.configure({ intentReceipt: async () => { retire('second'); return receipt; } });
+    let prompts = 0;
+    const attempt = swap({
+      confirmNewSwap() {
+        prompts++;
+        if (when === 'prompt') retire('second');
+        if (when === 'unrelated') retire('other');
+        if (when === 'status') W.pendingPut(short, { id: 'second', status: 'landed' });
+        if (when === 'payload') W.pendingPut(short, { id: 'second', payload: '0x03' });
+        return true;
+      },
+      onStage(stage) { if (stage === 'proof' && when === 'proof') retire('second'); },
+    }, undefined, eth, 2n);
+    const allowed = when === 'unrelated', published = allowed || when === 'receipt';
+    await assert.rejects(attempt, allowed ? /stop before posting/ : /Previous withdrawal changed/);
+    assert.equal(prompts, 1);
+    assert.equal(calls.includes('prove'), published || when === 'proof' || when === 'prepare');
+    assert.equal(calls.filter(x => x === 'publish').length, Number(published));
+    assert.equal(calls.some(x => x[0] === 'exit'), allowed);
+    assert.equal(rows().length, published ? 2 : 1);
+    assert.equal(rows().at(-1).status, 'announced');
+    assert.equal(W.pendingRead(short)[0].id, 'first');
+  });
+}

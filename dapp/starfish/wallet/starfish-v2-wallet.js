@@ -2091,6 +2091,18 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
       r.intent.to.toLowerCase() === intent.to.toLowerCase()));
   // Consent refers to these unsent withdrawals. If one finishes, the prompt is stale.
   const originals = new Set(previous.map(p => String(p.recipient).toLowerCase()));
+  // A scan can retire the original spend without changing the saved swap.
+  const checkOriginals = () => {
+    if (!previous.length) return;
+    const pending = pendingRead(short);
+    for (const old of previous) {
+      const live = pending.find(p => p.id === old.id);
+      if (!live || live.status !== 'unsent' || live.kind !== old.kind || live.asset !== old.asset ||
+          live.amount !== old.amount || live.recipient !== old.recipient || live.payload !== old.payload) {
+        throw said('Previous withdrawal changed. Check wallet activity before trying again. No new withdrawal was sent.');
+      }
+    }
+  };
   let snapshot = storageGet(intentKey(short));
   const checkHistory = () => {
     // A background receipt check can finish older swaps during the repeat prompt or proving.
@@ -2116,10 +2128,12 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   if (originals.size) {
     if (await options.confirmNewSwap?.() !== true) throw said('Check the unsent withdrawal in the Starfish wallet first. No new withdrawal was sent.');
     if (!current()) throw new Error('Wallet changed before the withdrawal.');
+    checkOriginals();
     checkHistory();
   }
   const checkSpend = () => {
     if (!current()) throw new Error('Wallet changed before the withdrawal.');
+    checkOriginals();
     if (sendLocked(wallet)) throw new Error('An earlier spend is still landing. No new withdrawal was sent.');
   };
   let announced = false;
@@ -2130,7 +2144,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
     const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
     if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');
-    if (publish === true) await publishSwap(short, rows.at(-1), c.calls, current);
+    if (publish === true) await publishSwap(short, rows.at(-1), c.calls, current, checkOriginals);
     else options.backupIntent?.(exportIntents(wallet));
     checkSpend();
     announced = true;
@@ -2140,24 +2154,29 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
 }
 // An announcement is not a swap attempt. Only a matching successful receipt
 // establishes that the details are available on Ethereum before the exit.
-async function publishSwap(short, row, router, current = () => true) {
+async function publishSwap(short, row, router, current = () => true, beforeSubmit) {
   const unknown = () => said('Swap publication is unconfirmed. No withdrawal was sent. Check your Ethereum wallet before trying again.');
   if (!current() || typeof cfg.intentReceipt !== 'function') throw unknown();
   const forget = () => { try { replaceIntent(short, row, null); } catch {} };
   // Without phase reports the outcome is ambiguous. Once the wallet starts
   // submission, a lost reply must never discard recovery information.
-  let hash, phase;
+  let hash, phase, stopped;
   try {
     hash = sentHash(await sendTx({
       to: router, data: intentCall('announce', row.intent), value: 0n,
       label: 'Publish the swap details on Ethereum, so they can be recovered',
       onWalletPhase: step => {
         if (!current()) throw new Error('Wallet changed before publication.');
+        // Chain selection can yield to a scan before the provider prompt.
+        if (step === 'submit') {
+          try { beforeSubmit?.(); } catch (e) { stopped = e; throw e; }
+        }
         phase = step;
       },
     }));
   }
   catch (e) {
+    if (stopped && e === stopped) { forget(); throw stopped; }
     if (phase === 'prepare') {
       forget();
       const message = e?.code === -32002 || /already pending/i.test(String(e?.message || ''))
