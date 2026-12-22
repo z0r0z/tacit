@@ -580,7 +580,7 @@ let farmUi = null, farmFor = null, farmSeq = 0, ethUsd = 0, hasStake = false;
 const eth4 = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumSignificantDigits: 3 });
 const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=a9799094'), import('/trade/util.js?cb=9c8b4133'), import('/evm-trade-venues.js?cb=e517972e'),
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=54edf445'), import('/trade/util.js?cb=9c8b4133'), import('/evm-trade-venues.js?cb=e517972e'),
     call({ to: ETH_USD, data: '0xfeaf968c' }).then((r) => { ethUsd = Number(BigInt(`0x${r.slice(66, 130)}`)) / 1e8; }, () => {})])
     .then(([{ mountFarm }, U, E]) => {
       const ethCall = (to, data, block = 'latest', o = {}) => U.rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
@@ -607,7 +607,7 @@ async function openFarm() {
     if (!W.account) return;
     const r = await f.pairWith(want, { settle: want != null });
     if (!r) farmNote.textContent = want != null ? 'Your TAC has not arrived yet. Close this and open it again in a moment.' : '';
-    else if (r.mode === 'tac') farmNote.textContent = 'This wallet has no spare ETH, so the TAC is added alone. The pool first swaps half of it to ETH.';
+    else if (r.mode === 'tac') farmNote.textContent = 'This wallet has no spare ETH to pair with the TAC. Liquidity takes both, so add ETH first.';
     else if (r.left > 0n) farmNote.textContent = `Your ETH covers ${tac(r.tac)} of the ${tac(r.all)} TAC. All of it needs ${eth4(r.need)} ETH.`;
   } catch { $('#farm-host').innerHTML = '<p class="note err">Could not load the farm. <a href="/#farm/public">Open it on the front page</a>.</p>'; }
 }

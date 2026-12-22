@@ -12,6 +12,7 @@ import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { day as dayFmt } from '/trade/fmt.js?cb=172824e5';
 import { aprText, readPrecision, readSpot, readStake, privateFarms, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
+import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=a37af5f0';
 import { exitSaid, walletSettle, ownWhy } from '/farm-ops.js?cb=c5192cc4';
 import { quoteEthToToken } from '/swap/route.js?cb=5238ddec';
 import { zapPlanExt, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
@@ -106,9 +107,6 @@ const S = { ext: new Map(), pub: null, prog: null, priv: [], px: {}, stake: null
 // the farms a deposit of ETH goes into from here, in the menu's order: known before anything is read, filled in as it is
 const BASE = [
   { id: 'tac-eth', kind: 'public', name: 'TAC / ETH', icons: ['tac', 'eth'] },
-  { id: 'teth-tac', kind: 'private', name: 'tETH / TAC', icons: ['teth', 'tac'] },
-  { id: 'teth-cusd', kind: 'private', name: 'tETH / cUSD', icons: ['teth', 'cusd'] },
-  { id: 'teth-cbtc', kind: 'private', name: 'tETH / cBTC', icons: ['teth', 'cbtc'] },
 ];
 const tacEth = () => S.pub?.tacEth || 0;
 // A coin the page has no price of its own for (SPX) is priced from the public pools (readMarket), with the pool's unit for it: kept in S.mk by the coin's id in the pool.
@@ -192,7 +190,12 @@ const readMarkets = () => { for (const x of S.prog?.pools || []) if (x.reserves 
 function farms() {
   const list = BASE.map((b) => ({ ...b, live: false, apr: null, perDay: 0, pool: null, finish: 0 }));
   const pub = list[0];
-  if (S.pub) Object.assign(pub, { read: true, live: S.pub.live, apr: S.pub.live ? S.pub.apr : null, perDay: Number(S.pub.perDay) / 1e18, finish: S.pub.finish });
+  // The pool pays its providers in points for holding its shares (season 2's program), not through the staking farm: the APR is the program's.
+  if (S.pub) {
+    const lp = S.lp2, on = !!lp?.enabled && Date.now() / 1000 < (Number(lp.endSec) || Infinity), eth = S.px?.ethUsd;
+    const usdPool = eth ? (Number(S.pub.r0) + Number(S.pub.r1) * S.pub.tacEth) / 1e18 * eth : null;
+    Object.assign(pub, { read: true, live: on, apr: on && usdPool ? lpAprOf(lp, usdPool, S.pub.tacEth * eth, Date.now() / 1000) : null, perDay: on ? Number(lp.terms?.dailyWei || 0) / 1e18 : 0, finish: Number(lp?.endSec) || 0 });
+  }
   const pools = S.prog?.pools || [];
   for (const x of S.priv) {
     const id = slug(x.name), pool = pools.find((p) => Number(p.pid) === x.pid);
@@ -232,7 +235,8 @@ async function readAll() {
   readTimer = setTimeout(tick, 120e3);
   const facts = readPrecision(call).catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
-  const prog = api('/farm/program?network=mainnet');
+  const prog = Promise.resolve(null);
+  readLpS2().then((l) => { if (l) { S.lp2 = l; paint(); } });
   facts.then((f) => { if (f) { S.pub = f; paint(); readStakeNow(); } });
   Promise.all([facts, prog, spot]).then(([f, p, px]) => {
     S.px = { ethUsd: px?.ethUsd ?? S.px.ethUsd ?? null, btcUsd: px?.btcUsd ?? S.px.btcUsd ?? null };            // a price that cannot be read now keeps the last good one: the market check is what a deposit's loss is held to
@@ -312,7 +316,7 @@ function paint() {
 let VIEW = null, menuY = 0, shown = false;
 const farmOf = (id) => FARMS.find((f) => f.id === id) || null;
 function route({ first = false } = {}) {
-  const id = decodeURIComponent(location.hash.slice(1)), f = id ? farmOf(id) : null;
+  const id = decodeURIComponent(location.hash.slice(1)), f = (id ? farmOf(id) : null) || farmOf('tac-eth');                    // this page is the one pool: it opens on it
   if (id && !f && !S.read && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) return;         // a farm the page does not know yet (tETH / SPX, SPX / TAC): decided once the program is read
   if (id && !f) { history.replaceState(null, '', location.pathname + location.search); }
   show(f, { first });
@@ -365,7 +369,7 @@ function paintStation() {
   const plate = f.icons.map(tk).join('');
   if ($('#k-plate').dataset.for !== f.id) { $('#k-plate').dataset.for = f.id; $('#k-plate').innerHTML = plate; }
   $('#k-name').textContent = f.name;
-  $('#k-kind').textContent = f.read && !f.live ? 'Between reward periods' : f.kind === 'public' ? 'Public pool' : 'Private pool';
+  $('#k-kind').textContent = f.read && !f.live ? 'Between reward periods' : 'Hold the shares, earn points';
   $('#k-apr').textContent = f.apr == null ? (f.read ? '—' : '') : aprText(f.apr);
   const others = FARMS.filter((x) => x.id !== f.id), sw = others.map((x) => `<a href="#${esc(x.id)}" title="${esc(x.name)}">${pairIcons(x.icons)}<b class="num">${x.apr == null ? '' : aprText(x.apr)}</b></a>`).join('');
   if ($('#sw').__h !== sw) { $('#sw').__h = sw; $('#sw').innerHTML = sw; }
@@ -373,7 +377,7 @@ function paintStation() {
     ? (hasEth(f) ? 'With ETH as liquidity with no farm: <a href="/spx/#card=earn:ether:spx&amp;lp=1">the SPX page’s Earn card</a>.' : '')
     : f.kind === 'private' && f.pid != null
     ? `With one private coin alone, or as liquidity with no farm: <a href="/#card=earn:ether:p${f.pid}">the front page’s Earn card</a>.`
-    : 'The stake, what it earns and its exit are public, at your wallet’s address. <a href="#teth-tac">A private farm</a> keeps them to you.';
+    : 'Your shares stay in your wallet: the points program reads them from there, so there is nothing to stake and nothing to claim.';
   if (f.kind === 'private') paintPrivate();
   pubUi?.paint();
 }
@@ -382,7 +386,7 @@ function paintStation() {
 let pubP = null, pubUi = null;
 function mountPublic() {
   if (pubUi && !pubUi.busy() && pubUi.stale()) pubUi.refresh();                  // a read that failed, a balance since funded, a pool since moved
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=a9799094'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=54edf445'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');
@@ -742,7 +746,6 @@ function farmed(f, hash) {
   clearForm();
   cheer('In the farm');
   mineUi?.read(); readLoose();
-  api('/farm/program?network=mainnet').then((p) => { if (p?.pools) { S.prog = p; S.priv = privateFarms(p, tacEth(), S.px); paint(); } });
 }
 // a deposit that went in (or was sent) leaves the form empty: the next press is a new deposit, not that one again
 const clearForm = () => { amtIn.value = ''; Z.q = null; Z.ready = null; Z.ack = null; rcpt.hidden = true; rcpt.innerHTML = ''; };
