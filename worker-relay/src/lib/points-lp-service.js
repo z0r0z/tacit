@@ -128,7 +128,17 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
   async function scan() {
     const head = Number(await client.getBlockNumber()), safe = head - confirmations;
     if (getMeta('start_block') === null) setMeta('start_block', cfg.fromBlock ?? safe);
-    else if (cfg.fromBlock && Number(getMeta('start_block')) !== cfg.fromBlock) noteOnce('fromblock', `lp: POINTS_LP_FROM_BLOCK is ${cfg.fromBlock} but the scan began at ${getMeta('start_block')}, which is kept`);
+    else if (cfg.fromBlock && Number(getMeta('start_block')) !== cfg.fromBlock) {
+      // A scan that began after a pool was opened can never add up to its supply (the pool is then "not counted"). While it has paid nothing, has no pool whose replay agrees with
+      // the chain, and the new start is EARLIER, it is started again from the new block: the samples (the chain's own readings) are kept, the transfers read are not. Once a day or
+      // an opening bonus has been paid, or a pool's replay agrees, the start is kept, as before.
+      const paid = q('SELECT 1 FROM lp_days LIMIT 1').get() || q(`SELECT 1 FROM reward_adjustments WHERE id LIKE ? ESCAPE '\\' LIMIT 1`).get(`${prefix.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
+      const agreed = q('SELECT 1 FROM lp_cursor WHERE verified = 1 LIMIT 1').get();
+      if (!paid && !agreed && cfg.fromBlock < Number(getMeta('start_block'))) {
+        db.transaction(() => { for (const t of ['lp_events', 'lp_cursor', 'lp_openers', 'lp_bal']) q(`DELETE FROM ${t}`).run(); setMeta('start_block', cfg.fromBlock); })();
+        noteOnce('fromblock-restart', `lp: the scan began at a block after its pool was opened and agrees with nothing, and nothing is paid: it starts again from POINTS_LP_FROM_BLOCK ${cfg.fromBlock}`);
+      } else noteOnce('fromblock', `lp: POINTS_LP_FROM_BLOCK is ${cfg.fromBlock} but the scan began at ${getMeta('start_block')}, which is kept`);
+    }
     if (Number(getMeta('start_block')) > safe) noteOnce('ahead', `lp: the scan starts at block ${getMeta('start_block')}, ahead of the chain's final head ${safe}; nothing is read until then`);
     const times = new Map(), began = Date.now();
     for (const { pool } of pools) {
