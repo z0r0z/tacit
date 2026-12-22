@@ -268,7 +268,7 @@ function minutesFor(seconds) {
 
 function progressPercent(progress) {
   if (progress.stage === 'sending') return 14;
-  if (progress.stage === 'landed') return 100;
+  if (progress.stage === 'landed') return progress.seen ? 100 : 96;
   const elapsed = Math.max(0, Date.now() - Number(progress.acceptedAt || Date.now())) / 1000;
   return Math.min(94, Math.max(18, Math.round(18 + (elapsed / Math.max(30, Number(progress.estimateSeconds || V2_DEFAULT_BLOCK_SECONDS))) * 76)));
 }
@@ -349,6 +349,11 @@ function progressPanel(label, progress) {
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
     detail = 'Posted to Ethereum. It is waiting for a block to take it.';
+  } else if (progress.stage === 'landed' && !progress.seen) {
+    // a leader's word that the block took it: final once this wallet's own scan of the checked blocks sees the spend
+    title = 'Landing';
+    detail = `The leader says ${progress.height != null || progress.receipt?.height != null ? `block ${progress.height ?? progress.receipt?.height}` : 'a block'} took it. Confirming on Ethereum…`;
+    if (progress.payload && Date.now() >= Number(progress.acceptedAt || Date.now()) + 3600_000) force = forceButtons(progress);
   } else if (progress.stage === 'landed') {
     if (progress.receipt?.matched === 'effects') {
       title = 'Landed';
@@ -424,8 +429,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding();
-    let landed, dropped;
-    const onStage = (stage, { id, receipt, message }) => {
+    let landed, dropped, seenIt = false;
+    const onStage = (stage, { id, receipt, message, seen }) => {
+      if (stage === 'landed' && seen && card?.id != null && String(id) === String(card.id)) seenIt = true;   // this wallet's own scan saw the spend: final
       if (stage === 'landed' && card?.stage === 'accepted' && id && id === card.id &&
           receipt?.status === 'landed' && receipt.id === id) landed = receipt;
       if (stage === 'dropped') dropped = { id: String(id), message };
@@ -446,12 +452,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         // the newest row is what the visitor just did: an old one (kept for a forced send) must not take the card
         const newest = ui.pending.reduce((a, b) => (Number(b.acceptedAt || 0) >= Number(a?.acceptedAt || 0) ? b : a), null);
         const next = current || (!ui.busy && newest);
-        if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
+        if (seenIt && !current && ui.progress === card && wallet === binding()) {
+          ui.progress = { ...card, stage: 'landed', seen: true };
+          ui.status = 'info:Landed. Final on Ethereum.';
+        } else if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
           ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? effectsText(next.receipt) : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
           ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
-          ui.status = 'info:' + (landed.matched === 'effects' ? effectsText(landed) : 'Landed on Ethereum.');
+          ui.status = 'info:The leader says it landed. Confirming on Ethereum…';
         }
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
@@ -650,7 +659,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         ui.status = 'info:Checking the same signed spend again.';
       } else if (stage === 'landed') {
         ui.progress = { ...base, stage, receipt: info.receipt || info, txHash: txHashOf(info.receipt || info), height: info.receipt?.height ?? info.height };
-        ui.status = ui.progress.receipt.matched === 'effects' ? 'info:' + effectsText(ui.progress.receipt) : 'info:Landed on Ethereum.';
+        ui.status = 'info:The leader says it landed. Confirming on Ethereum…';
       } else if (stage === 'forced') {
         ui.progress = { ...base, stage, txHash: txHashOf(info.result || info) };
         ui.status = 'info:Posted to Ethereum. It is waiting for a block to take it.';

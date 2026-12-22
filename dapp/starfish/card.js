@@ -57,7 +57,12 @@ function load() {
         for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
         return (await Promise.all(asks)).flat();
       },
-      txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
+      // a receipt read from every endpoint: "reverted" only when two say so and none says it was mined (one endpoint's wrong answer would drop a real deposit's record)
+      txStatus: async (hash) => {
+        const got = (await Promise.allSettled(each.map((r) => r('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' && x.value ? (x.value.status === '0x1' ? 'mined' : 'reverted') : null));
+        if (got.includes('mined')) return 'mined';
+        return got.filter((x) => x === 'reverted').length >= 2 ? 'reverted' : null;
+      },
       sendTx: async ({ to, data, value = 0n }) => {
         const p = provider();
         if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
@@ -623,13 +628,16 @@ function swapsFetch() {
   if (!w || typeof w.intents !== 'function' || swapsBusy || Date.now() - swapsAt < 15_000) return;
   swapsBusy = true; swapsAt = Date.now();
   (async () => {
+    // every kept swap is read (a row marked done whose escrow still holds DAI is not done), and the ones that need a press come first: an old swap is the likeliest to need its refund
     const out = [];
-    for (const r of (await w.intents()).filter((x) => x.status !== 'done').slice(-6)) {
+    for (const r of await w.intents()) {
       let st = null;
       try { st = await w.intentStatus(r); } catch { /* unread: shown as waiting */ }
-      out.push({ escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting' });
+      if (st?.state === 'done') continue;
+      out.push({ escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting', at: Number(r.createdAt || 0) });
     }
-    S.swaps = out;
+    const rank = (x) => (x.state === 'refundable' ? 0 : x.state === 'ready' ? 1 : 2);
+    S.swaps = out.sort((a, b) => rank(a) - rank(b) || a.at - b.at);
   })().catch(() => {}).finally(() => { swapsBusy = false; renderSwaps(); });
 }
 function renderSwaps() {
@@ -686,9 +694,10 @@ async function runSwap(escrow, act) {
     const row = (await w.intents()).find((x) => x.escrow === escrow);
     if (!row) throw new Error('This swap is not kept in this browser. Nothing was sent.');
     say(act === 'refund' ? 'Confirm the refund in your wallet.' : 'Confirm the swap in your wallet.');
-    if (act === 'refund') await w.refundIntent(row.intent, DAI_ADDR); else await w.executeIntent(row.intent);
-    await w.intentMark(escrow, 'done');
-    say(act === 'refund' ? 'Refund sent. The DAI goes back to the address you named.' : 'Swap sent. Your coin arrives once it confirms.');
+    const r = act === 'refund' ? await w.refundIntent(row.intent, DAI_ADDR) : await w.executeIntent(row.intent);
+    // done only once Ethereum has run it: a swap still out is read again from its escrow's balance
+    if (r?.outcome === 'mined') await w.intentMark(escrow, 'done');
+    say(r?.outcome === 'mined' ? (act === 'refund' ? 'Refunded. The DAI went back to the address you named.' : 'Swapped. Your coin is at the address you named.') : (act === 'refund' ? 'Refund sent. The DAI goes back to the address you named once it confirms.' : 'Swap sent. Your coin arrives once it confirms.'));
     swapsAt = 0;
   } catch (e) { say(plain(e), { bad: true }); }
   finally { S.busy = false; paint(); }
