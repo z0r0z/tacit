@@ -6,7 +6,7 @@
 // The front page's Earn card has more ways in (a proof kept ready, a swap split with the Precision pool, your own prover, LP only);
 // this is the one path a page with a wallet and a key needs. Everything it calls is the pool module's (confidential-pool-ux.js).
 import { zapPlan, zapPlanFor, zapPlanExt, zapPlanExtFor, addRoute, zapSettleCalldata, offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
-import { relayedOrOwn } from '/farm-ops.js?cb=c5192cc4';
+import { relayedOrOwn } from '/farm-ops.js?cb=233275a4';
 
 export const PUBLIC_AMM = '0x00000000E36C7EC997CC59DCda9E03673B448119';
 export const CETH = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
@@ -21,8 +21,9 @@ const said = (m, extra = {}) => Object.assign(new Error(m), { said: true, ...ext
 export const declined = (e) => e?.code === 4001 || !!e?.userStopped || /user (rejected|denied)|rejected the request|denied transaction/i.test(String(e?.shortMessage || e?.message || e || ''));
 
 // The pool's reserves, read from the pool contract with one call (pools(bytes32)): what a quote needs before the pool module is loaded.
-export async function readReserves(call, pool, poolId) {
+export async function readReserves(call, pool, poolId, strict = false) {
   const h = strip(await call({ to: pool, data: '0xb5217bb4' + strip(poolId).padStart(64, '0') }));
+  if (strict && (!/^[0-9a-f]{448}$/i.test(h) || wordAt(h, 0) > 1n)) throw Error('Could not verify pool availability.');
   if (h.length < 64 * 7 || wordAt(h, 0) === 0n) return null;
   return { assetA: '0x' + h.slice(64, 128), assetB: '0x' + h.slice(128, 192), reserveA: wordAt(h, 3), reserveB: wordAt(h, 4), feeBps: Number(wordAt(h, 5)), totalShares: wordAt(h, 6) };
 }

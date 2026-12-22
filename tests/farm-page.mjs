@@ -137,8 +137,10 @@ function chain(st) {
       return '0x' + W(3) + W(30) + W(arg(4)) + W(out) + W(7 * 32) + W(out * 99n / 100n) + W(arg(4)) + W(0);
     }
     if (to === ROUTER && sel === '0xc4294fac') { if (st.routerRevert) throw Object.assign(new Error('execution reverted'), { code: 3 }); return '0x' + W(arg(4)); }      // the zap run as a call: it mints the share count it names
+    if (to === LENS && sel === '0xe03ec807') return '0x' + W(1) + W(arg(1) * 1000n * E18 / R0) + W(arg(1)) + W(arg(2));
+    if (to === TAC && (sel === '0x70a08231' || sel === '0xdd62ed3e')) return '0x' + W(st.tacBalance ?? 10000n * E18);
     if (to === LENS && sel === '0xe7cddab0') return '0x' + W(1) + W(0) + W(arg(2) * 1000n * E18 / (6n * E18) * 99n / 100n);       // previewZap: the shares of a deposit, 1% under the pool's price
-    if (to === PRECISION_FARM && sel === '0x8703a0d8') return '0x' + W(1);             // zapETH run as a call
+    if (to === PRECISION_FARM && sel === '0x6d15c09b') return '0x' + W(1);             // addAndStake run as a call
     if (to === PRECISION_FARM && (sel === '0x98807d84' || sel === '0x008cc262')) return '0x' + W(sel === '0x98807d84' ? st.staked || 0n : st.earned || 0n);
     if ((to === TAC || to === PRECISION_POOL) && (sel === '0x70a08231' || sel === '0xdd62ed3e')) return '0x' + W(0);
     const hit = table[`${to}:${sel}`];
@@ -399,22 +401,22 @@ try {
     ok(await page.evaluate(() => getComputedStyle(document.querySelector('#farm-host .fm-stats > div')).display === 'none' && document.querySelectorAll('#farm-host .fm-stats > div').length === 4), 'the farm’s APR is said once, in the card’s head');
     await page.click('#farm-host .quick [data-q="0.1"]');
     ok(await until(page, () => document.querySelector('#fm-amt').value === '0.1' && /Earns about/.test(document.querySelector('#fm-rcpt')?.textContent || '')), `a press fills the amount and the form prices it (${await text(page, '#fm-rcpt')})`);
-    ok(await until(page, () => document.querySelector('#fm-go').textContent === 'Farm with ETH' && !document.querySelector('#fm-go').disabled), 'the button is ready');
+    ok(await until(page, () => document.querySelector('#fm-go').textContent === 'Farm with ETH + TAC' && !document.querySelector('#fm-go').disabled), 'the button is ready');
     await shot(page, 'public-quote');
     await page.click('#fm-go');
     ok(await until(page, () => /Farming\./.test(document.querySelector('#fm-status')?.textContent || '')), `the deposit goes through (${await text(page, '#fm-status')})`);
     const tx = st.sent[0];
-    ok(st.sent.length === 1 && lc(tx.to) === PRECISION_FARM && tx.data.startsWith('0x8703a0d8') && BigInt(tx.value) === 10n ** 17n, `one transaction: 0.1 ETH into the farm’s zap (${tx?.data?.slice(0, 10)})`);
+    ok(st.sent.length === 1 && lc(tx.to) === PRECISION_FARM && tx.data.startsWith('0x6d15c09b') && BigInt(tx.value) === 10n ** 17n, `one transaction: 0.1 ETH and TAC into addAndStake (${tx?.data?.slice(0, 10)})`);
     ok(await until(page, () => document.querySelector('#chef').dataset.mood === 'up' || !!document.querySelector('#fx')), 'and the chef cheers');
     clean(r, 'the public farm');
     await r.browser.close();
 
     {
-      // with no TAC in the wallet, ETH + TAC offers to buy some on the front page, and that link says which farm to come back to
-      const b = await openPage({ hash: '#tac-eth', wallet: true }), q = b.page;
-      await until(q, () => !!document.querySelector('#fm-mode [data-fm="pair"]'));
-      await q.click('#fm-mode [data-fm="pair"]');
-      ok(await until(q, () => document.querySelector('#fm-how a')?.getAttribute('href') === '/#card=swap:ether:tac&back=tac-eth'), `buying TAC leads to the front page's swap and says the way back (${await q.evaluate(() => document.querySelector('#fm-how a')?.getAttribute('href'))})`);
+      const b = await openPage({ hash: '#tac-eth', wallet: true, st: { tacBalance: 0n } }), q = b.page;
+      await q.waitForSelector('#fm-tacamt');
+      ok(await q.isHidden('#fm-mode') && await q.isVisible('#fm-amt'), 'the pool offers only a paired deposit');
+      await q.fill('#fm-amt', '0.1');
+      ok(await until(q, () => document.querySelector('#fm-go').disabled && !document.querySelector('#fm-how [data-fm]')), 'no ETH-only fallback without TAC');
       await b.browser.close();
     }
     {

@@ -1,3 +1,4 @@
+import { nativeEvmAssetId } from '../confidential-deployments.js';
 import { POOL as precision, poolWorthEth } from '../trade/farm-read.js?cb=fb6ec72f';
 import { batchReads } from '../trade/batch.js';
 import { POINTS } from '../trade/lp-campaign.js?cb=8da1c942';
@@ -24,7 +25,7 @@ export function privateStats(now, then, tvl) {
   return { apr: growth * 36500, volume: tvl && now.feeBps ? growth * tvl * 10000 / now.feeBps : null };
 }
 
-async function symbol(call, to) {
+export async function symbol(call, to) {
   if (/^0x0{40}$/.test(to)) return 'ETH';
   try {
     const data = (await call({ to, data: '0x95d89b41' })).slice(2);
@@ -48,12 +49,26 @@ async function publicRow(call, to, sampled, state) {
     .then(v => Number(BigInt(v.slice(0, 66))) / 100).catch(() => null);
   return { id: to, tokens: main ? [tokens[1], tokens[0]] : tokens, name: main ? 'TAC / ETH' : names.join(' / '), kind: 'Public', fee,
     tvl: Number.isFinite(tvl) && tvl > 0 ? tvl : null, units: x + y / price,
-    href: main ? '#tac-eth' : 'https://etherscan.io/address/' + to };
+    href: main ? '#tac-eth' : '/vault/#v=' + (tokens.includes('0xa0f6b02561c8ef08335b69ad25e022c0b342147c') ? 'usd' : 'eth') + '&pools=' + to };
 }
 
 export async function discover(t, call, program, failed, readReserves) {
-  const registered = await t.registeredTokens().catch(() => { failed(); return t.knownRegistrations(); });
-  const assets = new Map([...registered, ...t.assets].map(a => [a.assetId.toLowerCase(), a]));
+  // Don't block known pairs behind a slow log provider. A later refresh picks up the completed registry.
+  let timer;
+  const registered = await Promise.race([
+    t.registeredTokens().catch(() => null),
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), 5000); }),
+  ]).finally(() => clearTimeout(timer));
+  if (!registered) failed();
+  const assets = new Map([...(registered || t.knownRegistrations()), ...t.assets].map(a => [a.assetId.toLowerCase(), a]));
+  // These markets were added after the bundled registry snapshot. Probe their
+  // canonical IDs too when the registration log is offline. Reserves decide inclusion.
+  if (!registered && Number(t.cfg.chainId) === 1) {
+    for (const underlying of ['0x514910771af9ca656af840dff83e8264ecf986ca', '0x6982508145454ce325ddbe47a25d4ec3d2311933']) {
+      const assetId = nativeEvmAssetId(1, underlying);
+      if (!assets.has(assetId)) assets.set(assetId, { assetId, underlying });
+    }
+  }
   const ids = [...assets.keys()], pools = new Map();
   for (const [i, a] of ids.entries()) for (const b of ids.slice(i + 1)) {
     for (const fee of [1, 5, 30, 100]) pools.set(t.routePoolId(a, b, fee).toLowerCase(), null);
@@ -69,7 +84,7 @@ export async function discover(t, call, program, failed, readReserves) {
   };
   const label = async id => {
     const a = assets.get(id);
-    return a?.ticker?.replace(/^cETH$/, 'tETH').replace(/^cTAC$/, 'TAC') || (a?.underlying ? symbol(call, a.underlying) : id.slice(0, 8));
+    return a?.symbol || a?.ticker?.replace(/^cETH$/, 'tETH').replace(/^cTAC$/, 'TAC') || (a?.underlying ? symbol(call, a.underlying) : id.slice(0, 8));
   };
   const keys = [...pools.keys()];
   for (let i = 0; i < keys.length; i += 72) {
@@ -82,7 +97,7 @@ export async function discover(t, call, program, failed, readReserves) {
       const tokens = [r.assetA, r.assetB].map(id => assets.get(id)?.underlying);
       if (pair.split('/')[0].replace(/^cETH$/, 'tETH') === names[1]) tokens.reverse();
       rows.push({ id, tokens, name: pair.replace('cETH', 'tETH').replace('/', ' / '), kind: 'Private',
-        fee: r.feeBps, reserves: r, pair, usdSide: usdValue(r.assetA, r.reserveA) ?? usdValue(r.assetB, r.reserveB), href: p ? '/#card=earn:ether:p' + Number(p.pid) : null });
+        fee: r.feeBps, reserves: r, pair, usdSide: usdValue(r.assetA, r.reserveA) ?? usdValue(r.assetB, r.reserveB), href: '#pool-' + id });
     }));
   }
   return rows;

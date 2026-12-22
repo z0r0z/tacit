@@ -240,7 +240,7 @@ const ETCH_CB_FILES = ['etch/minter.js', 'etch/eth.js', 'etch/find.js', 'etch/ap
 const REWARDS_CB_FILES = ['rewards/farms.js', 'rewards/app.js', 'rewards/index.html'];
 // dapp/farm/ is the farms' menu and the deposit into the one picked: the private deposit's steps, then app.js (which also takes the rewards page's
 // positions panel, stamped above), then the page.
-const FARM_CB_FILES = ['farm/zap.js', 'farm/pools.js', 'farm/app.js', 'farm/index.html'];
+const FARM_CB_FILES = ['farm/create.js', 'farm/zap.js', 'farm/pools.js', 'farm/position.js', 'farm/app.js', 'farm/index.html'];
 // The large pools' modules, which the Pay page's Deposit tab loads when ?fixed=1 is on: the notes' module first, then the flow over it, then the Pay cards (each one's imports are tokened).
 const LARGE_POOL_CB_FILES = ['fixed-pool-notes.js', 'fixed-pool-flow.js', 'fixed-pool-box.js', 'fixed-pool-pay.js'];
 // dapp/bridge/ follows this browser's bridges and shows how each way is proven: its reading of the journals first, then app.js, then the page.

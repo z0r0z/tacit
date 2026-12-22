@@ -36,3 +36,4 @@ try {
   assert.equal(result[0].apr, 5.475);
 } finally { globalThis.fetch = saved; }
 console.log('Pool discovery, sorting, TVL, volume and APR checks passed');
+assert.ok(found.every(r => r.href === "#pool-" + r.id));

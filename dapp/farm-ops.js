@@ -36,15 +36,16 @@ export async function openProofMoved(t, open) {
 }
 // → selfSettle for the pool module's steps: the proof sent to the pool from `from` (an address, or a function giving it), after the node
 // has estimated it (a step that would not go through is not sent). null without a wallet that sends.
-export function walletSettle(t, wallet, from, { confirm = () => {} } = {}) {
+export function walletSettle(t, wallet, from, { confirm = () => {}, create = false } = {}) {
   if (!wallet?.sendTx || !wallet?.receipt) return null;
-  return async ({ publicValues, proof, memos }) => {
+  return async ({ publicValues, proof, memos, pair }) => {
     const who = typeof from === 'function' ? await from() : from;
     if (!who) throw new Error('The relay proved this step for your wallet to send: connect a wallet and press again.');
-    const to = t.cfg.pool, data = t.settleCalldata({ publicValues, proof, memos });
+    const to = t.cfg.pool, data = t.settleCalldata({ publicValues, proof, memos, ...(create ? { pair } : {}) });
     let gas = null;
     try { gas = (BigInt(await t.rpc('eth_estimateGas', [{ from: who, to, data }])) * 13n) / 10n; }
     catch (e) {
+      if (create) throw Error('Could not simulate pool creation. Nothing was sent. Check the pair and try again.');
       if (e?.revert || /revert/i.test(String(e?.message || e))) throw Object.assign(new Error('This step would not go through as the pool stands now, so nothing was sent. Press again.'), poolMoved(e) ? { moved: true } : {});
     }
     confirm();

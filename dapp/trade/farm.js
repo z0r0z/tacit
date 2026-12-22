@@ -23,8 +23,8 @@ const wordAt = (hex, i) => BigInt('0x' + (strip(hex).slice(i * 64, (i + 1) * 64)
 const now = () => Math.floor(Date.now() / 1000);
 
 export function mountFarm(host, ctx) {
-  const { ethCall, batch, api, wallet, W, connect, fmtUnits: fmt, parseUnits, esc, usd, ethUsd, txLink, onDone, refarm = false, eager = true, gasPrice = () => null, buyTac = '/#card=swap:ether:tac' } = ctx;
-  const F = { wdOpen: false, rseq: 0, ackKey: null, x: null, prog: null, mode: 'eth', outPct: '100', outAmt: '', outAs: 'both', q: null, seq: 0, w: null, wseq: 0, busy: false, tick: 0, err: false };
+  const { ethCall, batch, api, wallet, W, connect, fmtUnits: fmt, parseUnits, esc, usd, ethUsd, txLink, onDone, refarm = false, pairOnly = false, eager = true, gasPrice = () => null, buyTac = '/#card=swap:ether:tac' } = ctx;
+  const F = { wdOpen: false, rseq: 0, ackKey: null, x: null, prog: null, mode: pairOnly ? 'pair' : 'eth', outPct: '100', outAmt: '', outAs: 'both', q: null, seq: 0, w: null, wseq: 0, busy: false, tick: 0, err: false };
   const $ = (s) => host.querySelector(s);
   const plain = (v) => { const n = BigInt(v), b = 10n ** 18n, f = (n % b).toString().padStart(18, '0').replace(/0+$/, ''); return `${n / b}${f ? `.${f}` : ''}`; };
   const amt = (v, dp) => { let d = dp; const n = BigInt(v); while (n > 0n && d < 12 && fmt(n, 18, d).replace(/[^1-9]/g, '').length < 2) d++; return fmt(n, 18, d); };
@@ -65,6 +65,7 @@ export function mountFarm(host, ctx) {
         <div class="status" id="fm-status" role="status"></div>
     </div>
     <div class="fm-prog" id="fm-prog"></div>`;
+  if (pairOnly) $('#fm-mode').hidden = true;
   const ethIn = $('#fm-amt'), tacIn = $('#fm-tacamt'), go = $('#fm-go'), rc = $('#fm-rcpt'), status = $('#fm-status');
 
   async function read() {
@@ -139,7 +140,7 @@ export function mountFarm(host, ctx) {
       <p class="note">Counted in ETH at the pool’s price. Your stake is worth about ${amt(stakeWorthOf(x), 5)} ETH.</p>` : ''}
       <div class="fm-rcpt" id="fm-out-rcpt" hidden></div>
       <button class="btn ghost" type="button" id="fm-exit" disabled>Withdraw</button></details>` : '')
-      + (x.lp > 0n ? `<div class="kv"><span>LP shares not staked</span><b>${fmt(x.lp, 18, 6)}</b></div>${feeRow(GAS.stake, x)}<button class="btn ghost" type="button" id="fm-stake">Stake them</button>` : '');
+      + (x.lp > 0n ? `<div class="kv"><span>LP shares not staked</span><b>${fmt(x.lp, 18, 6)}</b></div>${feeRow(GAS.stake, x)}<button class="btn ghost" type="button" id="fm-stake">Stake them</button>${pairOnly && x.supply ? `<details class="wd"><summary>Remove unstaked liquidity</summary><p class="note">Redeem all unstaked LP for approximately ${amt(x.lp * x.r0 / x.supply, 6)} ETH and ${amt(x.lp * x.r1 / x.supply, 4)} TAC. Minimum outputs are 99% of these amounts.</p><button type="button" class="btn ghost" id="fm-remove">Remove unstaked LP</button></details>` : ''}` : '');
     if (typing) { const i = $('#fm-wamt'); if (i) { i.focus(); try { i.setSelectionRange(...typing); } catch {} } }
     if (has && x.live) F.tick = setInterval(() => {
       const e = $('#fm-earned'), c = $('#fm-claim'), cur = F.x;                      // the latest read, so a block that is not drawn again keeps its figure true
@@ -158,7 +159,7 @@ export function mountFarm(host, ctx) {
     $('#fm-mode').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fm === m)));
     $('#fm-eth').hidden = m === 'tac'; $('#fm-tac').hidden = m === 'eth';
     const em = $('#fm-emax'), tm = $('#fm-tmax'), mine = x && W.account && x.who === W.account;
-    $('#fm-how').innerHTML = m === 'pair' ? (mine && x.tac === 0n ? 'You hold no TAC in this wallet, and ETH + TAC takes both. <button class="linkbtn" type="button" data-fm="eth">Farm with ETH alone</button>, or <a href="' + buyTac + '">buy TAC</a> first.' : 'Both go in at the pool’s ratio, then are staked.')
+    $('#fm-how').innerHTML = pairOnly ? 'Deposit ETH and TAC at the pool ratio. The farm stakes the resulting LP shares. Connect a wallet with staked LP to see Withdraw under Your stake.' : m === 'pair' ? (mine && x.tac === 0n ? 'You hold no TAC in this wallet, and ETH + TAC takes both. <button class="linkbtn" type="button" data-fm="eth">Farm with ETH alone</button>, or <a href="' + buyTac + '">buy TAC</a> first.' : 'Both go in at the pool’s ratio, then are staked.')
       : `Half is swapped to ${m === 'eth' ? 'TAC' : 'ETH'} inside the pool, then both are staked: one transaction.`;
     em.hidden = !(mine && x.bal != null); tm.hidden = !mine;
     if (mine && x.bal != null) em.textContent = `Balance ${fmt(x.bal, 18, 4)} · Max`;
@@ -252,11 +253,11 @@ export function mountFarm(host, ctx) {
     }
   }
 
-  async function send(tx, label, at, from) {
+  async function send(tx, label, at, from, to = FARM) {
     say(at, 'Checking it first…');
-    await ethCall(FARM, tx.data, 'latest', { from, value: tx.value ? '0x' + tx.value.toString(16) : undefined }).catch((e) => { throw new Error(e?.revert ? 'This would fail, so nothing was sent. Try a smaller amount or try again.' : 'Could not reach the farm to check this. Nothing was sent.'); });
+    await ethCall(to, tx.data, 'latest', { from, value: tx.value ? '0x' + tx.value.toString(16) : undefined }).catch((e) => { throw new Error(e?.revert ? 'This would fail, so nothing was sent. Try a smaller amount or try again.' : 'Could not reach the farm to check this. Nothing was sent.'); });
     say(at, 'Confirm in your wallet…');
-    const hash = await wallet.sendTx({ to: FARM, data: tx.data, value: tx.value || 0n, from });
+    const hash = await wallet.sendTx({ to, data: tx.data, value: tx.value || 0n, from });
     say(at, `${label}… ${txLink(hash)}`);
     const r = await wallet.receipt(hash).catch((e) => { throw e?.replaced ? e : Object.assign(e, { sentHash: hash }); });
     if (r.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`);
@@ -326,6 +327,7 @@ export function mountFarm(host, ctx) {
     const b = e.target.closest('button');
     if (!b || F.busy) return;
     if (b.dataset.fm) {
+      if (pairOnly) return;
       const prev = F.mode, next = b.dataset.fm;
       F.mode = next; F.q = null; F.ackKey = null;
       // An amount stays only where it means the same: ETH between ETH and ETH + TAC, TAC between TAC and ETH + TAC. The other tab's figure is not carried back in as a deposit.
@@ -357,6 +359,15 @@ export function mountFarm(host, ctx) {
     }
     const ps = () => $('#fm-pos-status'), from = W.account;
     if (['fm-claim', 'fm-stake', 'fm-exit'].includes(b.id) && (!from || x?.who !== from)) return;
+    if (pairOnly && b.id === 'fm-remove' && from && x?.who === from && x.lp && x.supply) {
+      return run(b, ps(), async () => {
+        const min = reserve => word(x.lp * reserve / x.supply * 99n / 100n);
+        const data = '0xe39b0eb5' + word(x.lp) + min(x.r0) + min(x.r1) + addr(from);
+        const { hash } = await send({ data }, 'Removing liquidity', ps(), from, POOL);
+        say(ps(), 'Liquidity removed. ' + txLink(hash));
+        onDone();
+      });
+    }
     if (b.id === 'fm-claim') {
       let rewarded = 0n;
       run(b, ps(), async () => {
@@ -433,7 +444,7 @@ export function mountFarm(host, ctx) {
     const room = x.bal != null ? cut(spendEth(x), 6) : wei;
     if (wei > room) { wei = room; use = wei > 0n ? capTac(up(tacFor(wei, x), 2), x) : use; }
     const pair = wei > 0n;
-    F.mode = pair ? 'pair' : 'tac'; F.q = null; F.ackKey = null;
+    F.mode = pairOnly || pair ? 'pair' : 'tac'; F.q = null; F.ackKey = null;
     ethIn.value = pair ? plain(wei) : ''; tacIn.value = plain(use);
     renderForm();
     await requote();
@@ -462,6 +473,7 @@ export function mountFarm(host, ctx) {
     const x = F.x;
     if (!mineX(x) || !(x.tac > 0n)) return false;
     const v = tac && tac < x.tac ? tac : x.tac;
+    if (pairOnly) return false;
     F.mode = 'tac'; F.q = null; F.ackKey = null; ethIn.value = ''; tacIn.value = plain(cut(v, 2)); unsay();
     renderStats(); renderPos(); renderForm();
     requote();
