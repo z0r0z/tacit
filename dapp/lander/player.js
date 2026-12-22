@@ -2,14 +2,15 @@
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and at a third of the
 // frames, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
 import { createStage } from "/starfish/glyph/engine.js?cb=e3684813";
-import { lander, STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/scene.js?cb=5fe2a0e6";
+import { lander, STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/scene.js?cb=2a0196df";
 
 const ACCENT = "155,208,176", MOST = 2000;           // MOST: the most device pixels across that are drawn
-const EASE = 8;                                      // how quickly the picture catches up with the scroll, per second
+const EASE = 11;                                     // how quickly the picture catches up with the scroll, per second: in two steps, so it starts and stops softly too
 const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : (fn) => setTimeout(() => fn(performance.now()), 16);
 
 let canvas = null, width = 0, height = 0, ratio = 1, narrow = false, still = false, near = false, drift = false;
-let stage = null, scene = null, phase = -LEAD, to = -LEAD, shown = NaN, last = 0, cost = 0, drawn = 0, pending = false, snap = true;
+let away = 0, open = false;                          // the first screen's coins: 0 there, 1 turned away for the card
+let stage = null, scene = null, phase = -LEAD, to = -LEAD, mid = -LEAD, shown = NaN, last = 0, cost = 0, drawn = 0, pending = false, snap = true;
 
 export function handle(msg) {
   if (msg.type === "add") { canvas = msg.canvas; still = !!msg.still; drift = !!msg.drift && !still; }
@@ -17,6 +18,7 @@ export function handle(msg) {
     if (msg.width !== width || msg.height !== height || msg.ratio !== ratio || !!msg.narrow !== narrow) { ({ width, height, ratio } = msg); narrow = !!msg.narrow; stage = null; }
   }
   if ("near" in msg) { if (msg.near && !near) snap = true; near = !!msg.near; }
+  if ("open" in msg) { open = !!msg.open; if (msg.type === "add" || still) away = open ? 1 : 0; shown = NaN; }
   if ("at" in msg) { const v = +msg.at || 0; to = v < 0 ? LEAD * Math.max(-1, v) : v > 1 ? T + TAIL * Math.min(1, v - 1) : clockAt(v); }
   wake();
 }
@@ -41,8 +43,12 @@ function frame(ms) {
   if (!stage) build();
   const end = goal(), dt = Math.min(0.1, last ? (ms - last) / 1000 : 0.016), was = phase;
   last = ms;
-  if (snap || still || Math.abs(end - phase) < 0.002) { phase = end; snap = false; } else phase += (end - phase) * (1 - Math.exp(-dt * EASE));
-  const moving = phase !== end, drifts = drift && cost < 12;
+  if (snap || still || (Math.abs(end - phase) < 0.001 && Math.abs(end - mid) < 0.001)) { phase = mid = end; snap = false; }
+  else { const k = 1 - Math.exp(-dt * EASE); mid += (end - mid) * k; phase += (mid - phase) * k; }
+  const turning = away !== (open ? 1 : 0);
+  if (turning) away = open ? Math.min(1, away + dt / 0.42) : Math.max(0, away - dt / 0.55);
+  scene.live.away = away;
+  const moving = phase !== end || turning, drifts = drift && cost < 12;
   scene.live.v += ((phase - was) / dt - scene.live.v) * 0.25;
   if (drifts) scene.live.s += dt;
   // a machine that needs nearly all of a frame's time draws every other one, evenly

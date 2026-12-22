@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -69,7 +70,7 @@ const settled = async (page, want, ms = 15000) => { const t0 = Date.now(); let s
 try {
   // 1. a provider is online
   {
-    const s = await open('yes'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    const s = await open('yes'); await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     let v = await settled(s.page, (x) => x.lane && x.tab === 'Swap');
     ok(v.tab === 'Swap' && v.lane && !v.tile, `a newcomer's card is on the Bitcoin and ETH swap (${v.tab}, lane ${v.lane})`);
     ok(/Bitcoin and ETH/.test(v.lead), `with its own line over it (${v.lead})`);
@@ -77,7 +78,7 @@ try {
     for (const w of [1440, 641, 640, 414, 390, 340, 320]) {
       const t = await open('yes'); await t.page.setViewportSize({ width: w, height: 900 });
       await t.page.addInitScript(() => { window.__h = []; const iv = setInterval(() => { const e = document.querySelector('#hx'); if (e && document.documentElement.dataset.hxFirst) window.__h.push(Math.round(e.getBoundingClientRect().height)); }, 100); setTimeout(() => clearInterval(iv), 8000); });
-      await t.page.goto(BASE + '/', { waitUntil: 'load' });
+      await openCard(t.page); await t.page.goto(BASE + '/', { waitUntil: 'load' });
       // the lane filled in (its rows of the market are drawn), and still held: the height is let go by a press, not by itself
       await t.page.waitForFunction(() => { const r = document.querySelector('#hx-swap #a-rcpt'); return r && !r.hidden && r.offsetHeight > 60; }, null, { timeout: 12000 }).catch(() => {});
       await t.page.waitForTimeout(400);
@@ -107,14 +108,14 @@ try {
     await s.ctx.close();
   }
   {
-    const s = await open('yes'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    const s = await open('yes'); await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     await settled(s.page, (x) => x.lane);
     await s.page.click('#hx-swap .mode [data-mode="wallet"]'); const v = await settled(s.page, (x) => !x.lane && x.off === '1');
     ok(v.tab === 'Swap' && !v.lane && v.tile && v.off === '1', 'taking the card off the lane by its own switch ends it too');
     await s.ctx.close();
   }
   {
-    const s = await open('yes'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    const s = await open('yes'); await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     await settled(s.page, (x) => x.lane && /No BTC/.test(x.lead));
     await s.page.click('#hx-lead .link'); const v = await settled(s.page, (x) => !x.lane && x.off === '1' && !/No BTC/.test(x.lead));
     ok(v.tab === 'Swap' && !v.lane && v.tile && v.off === '1' && !/No BTC/.test(v.lead), `a visitor with no BTC has a way off the lane in its own line (${v.lead})`);
@@ -122,7 +123,7 @@ try {
   }
   // 3. no provider is online
   {
-    const s = await open('no'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    const s = await open('no'); await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     const v = await settled(s.page, (x) => x.tile && !x.lane);
     ok(v.tab === 'Shield' && v.tile && !v.lane && !v.sw, `with no provider the card is the one it would have been (${v.tab}, lane ${v.lane})`);
     ok(v.off == null, 'and the promo is not used up');
@@ -137,7 +138,7 @@ try {
   // 3a. scrolled a little before the boards answer, the card still on screen: it comes down all the same
   // 3a'. scrolled right past it: the height stays while it is out of sight, and goes once it is seen again
   for (const [y, past] of [[300, false], [2400, true]]) {
-    const s = await open('never'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    const s = await open('never'); await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     await s.page.waitForSelector('#hx-body .hx-h'); await s.page.evaluate((y) => scrollTo(0, y), y);
     await settled(s.page, (x) => x.tile && !x.lane, 12000); await s.page.waitForTimeout(1200);
     const high = () => s.page.evaluate(() => Math.round(document.querySelector('#hx').getBoundingClientRect().height));
@@ -153,7 +154,7 @@ try {
   }
   // 3b. a link followed before the boards answer is not undone when they do
   for (const probe of ['no', 'never']) {
-    const s = await open(probe); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    const s = await open(probe); await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     await s.page.waitForSelector('#hx-body .hx-h');
     await s.page.evaluate(() => { location.hash = 'card=bridge:btc'; });
     await s.page.waitForTimeout(6000);
@@ -163,7 +164,7 @@ try {
   }
   // 4. boards that never answer
   {
-    const s = await open('never'); const t0 = Date.now(); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    const s = await open('never'); const t0 = Date.now(); await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     const v = await settled(s.page, (x) => x.tile && !x.lane, 12000);
     ok(v.tab === 'Shield' && v.tile && !v.lane, `boards that never answer leave the usual card, ${((Date.now() - t0) / 1000).toFixed(1)} s in (${v.tab}, lane ${v.lane})`);
     await s.ctx.close();
@@ -177,7 +178,7 @@ try {
   }
   {
     const s = await open('yes', { cookies: [], origins: [{ origin: BASE, localStorage: [{ name: 'tacit-hx-card-v1', value: JSON.stringify({ tab: 'send', flow: null, send: 'eth' }) }] }] });
-    await s.page.goto(BASE + '/', { waitUntil: 'load' }); await s.page.waitForTimeout(2500); const v = await see(s.page);
+    await openCard(s.page); await s.page.goto(BASE + '/', { waitUntil: 'load' }); await s.page.waitForTimeout(2500); const v = await see(s.page);
     ok(v.tab === 'Send' && !v.lane, `a card left on another tab opens there (${v.tab})`);
     await s.ctx.close();
   }

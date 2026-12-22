@@ -12611,6 +12611,11 @@ function hxPayAsk(a, b, amt) {
   return p;
 }
 const HX_MEET = new Set();
+// on the front page the card opens on the first screen, with the way back beside it: the top of the page is where all of it shows
+const hxInView = (card, calm) => {
+  const d = document.documentElement.dataset, behavior = calm ? 'auto' : 'smooth';
+  if (card.closest('.hero') && !d.page && !d.view && !d.sec) window.scrollTo({ top: 0, behavior }); else card.scrollIntoView({ behavior, block: 'center' });
+};
 function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   const [tab, a, b, r] = spec.split(':');
   if (SPXP && (tab === 'borrow' || (tab === 'swap' && !spxPooled()))) return;
@@ -12625,6 +12630,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
     }, () => {});
     return;
   }
+  document.documentElement.classList.add('hx-on'); window.__hxAsk = null;      // the front page's card is shut until something asks for it
   HX.via = false; HX.flowAsked = true;
   route ||= r === 'private' || r === 'public' ? r : null;
   if (tab === 'swap' && (a === 'sats' || b === 'sats')) { location.href = a === 'sats' ? '/trade/tac/#btc=buy' : TAC_BOOK; return; }
@@ -12648,16 +12654,17 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   if (inCard) { if (HX.tab === 'swap') SWC.card?.focus(); else $('#hx-amt')?.focus(); return; }
   if (hxHomeRequest()) return;
   const card = $('#hx'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
+  hxInView(card, calm);
   if (!calm) card.animate([{ outline: '2px solid var(--orange)', outlineOffset: '2px' }, { outline: '2px solid transparent', outlineOffset: '12px' }], { duration: 1100, easing: 'ease-out' });
 }
 function hxBtcPool() {
+  document.documentElement.classList.add('hx-on');
   if (PFP.on) { pfPageSet(false); if (location.hash === '#portfolio') history.replaceState(null, '', location.pathname + location.search); }
   for (const o of $$('dialog.sheet[open]')) o.close();
   hxKeepAmt(() => { HX.q = null; HX.tab = 'swap'; HX.flow = null; SWC.ask = new URLSearchParams({ from: 'tETH', to: 'TAC', 'from-at': 'btc', 'to-at': 'btc', pool: '1' }); });
   paintHx();
   const card = $('#hx'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
+  hxInView(card, calm);
 }
 const hxLocal = () => !hxUnits() || (HX.mode === 'send' && (hxSendBtc() || HX.ask || !!hxSendFit())) || (HX.mode === 'btc' && HX.dir === 'in') || (HX.mode !== 'unwrap' && !!hxHandoff(HX.mode, null));
 const hxQuoteSoon = (() => { let h; return (now) => { clearTimeout(h); h = setTimeout(() => hxQuote(), now || hxLocal() ? 0 : HX.mode === 'private' && hxTipFresh() ? 120 : 350); }; })();
@@ -16559,6 +16566,8 @@ const hxActionIntent = (e) => {
   const b = e.target.closest?.('[data-hx]'), spec = b?.dataset.hx || '';
   if (spec.startsWith('shield:') || spec.startsWith('swap:')) hxActionWarm();
 };
+// a button of the first screen pressed before this file was here (front-route.js opened the card and kept what was asked)
+if (window.__hxAsk) setTimeout(() => { if (window.__hxAsk) hxPreset(window.__hxAsk, ''); });
 document.addEventListener('pointerover', hxActionIntent, { passive: true });
 document.addEventListener('pointerdown', hxActionIntent, { passive: true });
 document.addEventListener('focusin', hxActionIntent);

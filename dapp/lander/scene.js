@@ -57,7 +57,7 @@ function coinSolid(G, kind) {
 export function lander(G, accent, { wide = 960, narrow = false } = {}) {
   const btc = coinSolid(G, "btc"), eth = coinSolid(G, "eth"), star = createStarfish(G, accent);
   const CX = narrow ? 480 : 480 + wide * 0.225, CY = narrow ? 172 : 270, Z = narrow ? 0.62 : 1;
-  const live = { s: 0, v: 0 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
+  const live = { s: 0, v: 0, away: 0 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
 
   const dust = Array.from({ length: 240 }, (_, i) => { const a = rnd(i, 1) * TAU, r = 60 + 620 * Math.sqrt(rnd(i, 2)); return { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.75, z: rnd(i, 3) * 1500 }; });
   const crowd = Array.from({ length: 120 }, (_, i) => { const a = i * 2.39996, r = 90 + 430 * Math.sqrt(rnd(i, 4)); return { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.72, z: rnd(i, 5) * 1700, kind: KINDS[i % KINDS.length], turn: rnd(i, 6) * TAU, seal: r / 520 }; });
@@ -162,6 +162,8 @@ export function lander(G, accent, { wide = 960, narrow = false } = {}) {
       }
 
       /* 1. the bitcoin, and the block that closes on it; 2. both go by as the camera dives, and stay behind */
+      // before it, on the first screen: an ether and the bitcoin. The ether goes by as the story starts; for the card both turn edge on and are gone
+      const gone = easeIn(live.away) * (1 - span(t, -1.0, -0.2)), first = 1 - span(t, -LEAD, -0.25), hide = gone > 0.97 ? 0 : 1;
       if (t < 5.3) {
         const down = span(t, -0.8, 1.9), join = span(t, 2.85, 3.9), pass = easeIn(lin(t, 4.0, 5.2)), fade = 1 - span(t, 4.85, 5.25);
         const grow = (1 - 0.3 * join) * (1 + 2.6 * pass), x = CX - pass * (narrow ? 190 : 330), y = CY + pass * 420 + join * 12 * Z;
@@ -173,10 +175,15 @@ export function lander(G, accent, { wide = 960, narrow = false } = {}) {
           block(F, CX + dx * (1 - pass) + (1 - in1) * 240, CY + dy * (1 - pass), 84 * f * Z * (1 + pass * 1.5), box, tilt, 0, BTC, 0.85 * in1 * (1 - span(t, 4.4, 4.9)), c);
         }
         block(F, x, y, 124 * Z * grow, box, tilt, shut, BTC, clamp01((t - 1.1) * 3) * fade);
-        solidCoin(F, btc, x, y, mix(1.4, 1.0, down) * Z * grow, yaw + join * 0.3, -0.14, fade);
+        const lead = (t < -0.2 && gone <= 0.97) || t >= -0.2 ? 1 : 0;
+        solidCoin(F, btc, x + first * (narrow ? 44 : 92), y - first * (narrow ? 98 : 74), mix(mix(1.4, 1.0, down), narrow ? 0.7 : 0.86, first) * Z * grow, yaw + join * 0.3 + first * 0.5 + gone * TAU * 0.67, -0.14, fade * lead);
         [2.0, 2.32, 2.64].forEach((at) => burst(F, x, y, t, at, 130 * Z, BTC, 1.2 * Z));
         shock(F, CX, CY, t, 2.64, 120 * Z, 420, BTC);
         say("your BTC, locked on Bitcoin", CX, CY + (narrow ? 146 : 208), span(t, 2.75, 3.1) * (1 - span(t, 3.95, 4.25)), BTC);
+      }
+      if (t < -0.2) {
+        const by = easeIn(lin(t, -LEAD, -0.25));
+        solidCoin(F, eth, CX - (narrow ? 32 : 62) - by * 260, CY + (narrow ? -50 : 40) + by * 330, (narrow ? 0.86 : 1.06) * Z * (1 + 1.8 * by), -0.42 + sway * 1.4 + (t + LEAD) * 2 + gone * TAU * 0.82, -0.12, hide);
       }
       blocks(F, t, span(t, 4.1, 4.9) * (1 - span(t, 6.7, 7.2)), BTC, ETH);
       if (t > 4 && t < 7.1) {

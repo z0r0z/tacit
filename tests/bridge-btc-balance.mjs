@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -82,7 +83,7 @@ try {
   const errors = []; page.on('pageerror', (e) => errors.push(String(e.message || e)));
   const text = (sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
   const shot = async (name) => { if (process.env.SHOT) await page.locator('#hx').screenshot({ path: process.env.SHOT.replace(/\.png$/, `-${name}.png`) }); };
-  await page.goto(BASE + '/', { waitUntil: 'commit' });
+  await openCard(page); await page.goto(BASE + '/', { waitUntil: 'commit' });
   await page.waitForSelector('#hx [data-hxm="more"]', { timeout: 30000 });
 
   // no Tacit wallet open yet
@@ -156,7 +157,7 @@ try {
     const p2 = await c2.newPage();
     const errs2 = []; p2.on('pageerror', (e) => errs2.push(String(e.message || e)));
     const t2 = (sel) => p2.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
-    await p2.goto(BASE + '/', { waitUntil: 'commit' });
+    await openCard(p2); await p2.goto(BASE + '/', { waitUntil: 'commit' });
     await p2.waitForSelector('#wallet', { timeout: 30000 });
     await p2.click('#wallet'); if (await p2.$('#acct-pop:not([hidden])')) await p2.click('#acct-pop [data-acct="wallet"]');
     await p2.waitForSelector('#ws-in', { timeout: 15000 });
@@ -195,7 +196,7 @@ try {
     const p3 = await c3.newPage();
     const errs3 = []; p3.on('pageerror', (e) => errs3.push(String(e.message || e)));
     const t3 = (sel) => p3.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '');
-    await p3.goto(BASE + '/', { waitUntil: 'commit' });
+    await openCard(p3); await p3.goto(BASE + '/', { waitUntil: 'commit' });
     await p3.waitForSelector('#wallet', { timeout: 30000 });
     await p3.click('#wallet'); if (await p3.$('#acct-pop:not([hidden])')) await p3.click('#acct-pop [data-acct="wallet"]');
     await p3.waitForSelector('#ws-in', { timeout: 15000 });

@@ -59,6 +59,13 @@
       root.setAttribute('data-hx-first', 'earn');
       ['pointerdown', 'keydown'].forEach(function (ev) { document.addEventListener(ev, free, { once: true, capture: true }); });
     }
+    // the front page keeps its card shut behind its buttons; a link to the card, or with a swap in it, opens it before the first paint
+    if (loc.pathname === '/' && (/^#card=/.test(loc.hash) || /[?&](?:from|to|amt|amount)=/.test(loc.search))) document.documentElement.classList.add('hx-on');
+    // its buttons open it at once, whatever has loaded; the page's module takes up what was asked when it is there
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('.hero-go [data-hx]');
+      if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
+    }, true);
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {
       var pre = document.createElement('link');

@@ -211,6 +211,7 @@ import { depositIdOf } from '../worker-relay/src/lib/spent-precheck.js';
 import { makeConfidentialPool as makePoolForStubs } from '../dapp/confidential-pool.js';
 import { btcAddressOf } from '../dapp/pub-address.js';
 import { sha256 } from '@noble/hashes/sha256';
+import { openCard } from '../tests/open-card.mjs';
 
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 const require = createRequire(import.meta.url);
@@ -344,6 +345,7 @@ const json = (route, body) => route.fulfill({ status: 200, contentType: 'applica
 async function openPage({ account, key = null, host = '127.0.0.1', init = null, viewport = { width: 1280, height: 900 }, colorScheme = 'light', locked = false }) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport, colorScheme });
+  await openCard(ctx);      // the checks are about the card; tests/front-open.mjs is about its being shut
   // A fork slow to fetch upstream state answers as an RPC that failed, which the page handles, instead of ending the run.
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
     const t0 = Date.now(), what = () => { try { const b = JSON.parse(route.request().postData() || '{}'); return (Array.isArray(b) ? b : [b]).map((x) => x.method).join(','); } catch { return '?'; } };

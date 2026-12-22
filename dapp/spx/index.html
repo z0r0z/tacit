@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=2edd5b0f"></script>
+<script src="/front-route.js?cb=af3d4c79"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=822a0ac0">
+<link rel="modulepreload" href="/front/main.js?cb=0dda0293">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1350,10 +1350,46 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .tp-pin { width: 7em; font: 400 13px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair); padding: 2px 6px; }
 .tp-pin.wide { width: 100%; padding: 12px; font-size: 14px; }
 .tp-out { width: 100%; margin-top: 8px; font: 400 12px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair); padding: 10px; }
+/* ── the first screen: a line, two buttons and the story's coins; the card is there, shut, until a button (or a link to it) opens it in the coins' place.
+   `hx-on` on <html> is "open" (front-route.js for a link, hxPreset for everything else). Every other view, the SPX page, the phone's home and a wallet with something due have the card as it was ── */
+.hero-go { display: none; }
+html:not([data-page], [data-view], [data-sec], .mobile-home, :has(#dash:not([hidden]))) {
+  & .hero { position: relative; z-index: 2; box-sizing: border-box; display: grid; grid-template: "words card" calc(50svh - 50px) "go card" auto / minmax(0, 40%) minmax(0, 1fr); align-content: start; column-gap: 40px; min-height: calc(100svh - 84px); padding: 0 0 40px; pointer-events: none; }
+  & .hero > * { pointer-events: auto; }
+  & .hero-t { grid-area: words; align-self: end; margin: 0; text-align: left; }
+  & .hero h1 { margin: 0; font-size: clamp(54px, 6.4vw, 92px); line-height: .98; }
+  & .hero-t > .sub { margin: 20px 0 0; max-width: 25em; font-size: 18px; text-wrap: pretty; }
+  & .hero-go { grid-area: go; align-self: start; display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  & .hero-go .btn { width: auto; min-width: 150px; margin: 0; border-radius: 14px; font: 500 16px var(--sans); }
+  & .hero-go .btn:not(.ghost) { color: var(--card); background: var(--ink); border-color: var(--ink); }
+  & .hero-x { display: none; min-height: 44px; padding: 0; font: 500 15px var(--sans); color: var(--mute); background: none; border: 0; cursor: pointer; }
+  & .hero-x:hover { color: var(--ink); }
+  & .hero > #hx { grid-area: card; justify-self: end; align-self: start; margin-top: clamp(12px, 9svh, 96px); }      /* held by its top: a tab of another height must not move the tabs */
+  & .hero > #hx-fback { grid-area: card; align-self: end; }
+  &:not(.hx-on) .hero > :is(#hx, #hx-fback) { display: none; }
+  &.hx-on .hero-go .btn { display: none; } &.hx-on .hero-x { display: block; }
+  &.hx-turn .hero > #hx { animation: hx-turn .62s var(--ease) .38s backwards; }
+  & .ld { height: calc(720vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
+  @media (max-width: 820px) {
+    & .hero { grid-template: "words" auto "go" auto / minmax(0, 1fr); align-content: end; min-height: calc(100svh - 84px); padding-bottom: 152px; }
+    & .hero h1 { font-size: clamp(46px, 13.4vw, 68px); } & .hero-t > .sub { margin-top: 12px; font-size: 16px; }
+    & .hero-go { margin-top: 20px; } & .hero-go .btn { flex: 1; }
+    &.hx-on .hero { grid-template: "go" auto "card" auto / minmax(0, 1fr); align-content: start; }
+    &.hx-on .hero-t { display: none; } &.hx-on .hero-go { margin: 0 0 6px; } & .hero > #hx { justify-self: center; margin-top: 0; }
+    & .ld { height: calc(640vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
+  }
+  @media (max-width: 820px) and (max-height: 760px) {
+    & .hero { padding-bottom: 134px; } & .hero h1 { font-size: 38px; } & .hero-t > .sub { margin-top: 8px; font-size: 15px; line-height: 1.4; } & .hero-go { margin-top: 14px; }
+  }
+}
+@keyframes hx-turn { from { opacity: 0; transform: perspective(1400px) rotateY(-86deg) scale(.94); } 30% { opacity: 1; } to { opacity: 1; transform: perspective(1400px); } }
+@media (prefers-reduced-motion: reduce) { html.hx-turn .hero > #hx { animation: none !important; } }
+
 /* ── the story under the card (/lander/): one picture filling the screen while the page scrolls past it, its parts' words changing over it ── */
 .ld { position: relative; height: 720vh; margin-top: 40px; }
 .ld-in { position: sticky; top: 0; display: flex; align-items: center; height: 100vh; height: 100svh; }
-.ld-c { position: absolute; top: 0; left: calc(50% - 50vw); width: 100vw; height: 100%; -webkit-mask: linear-gradient(90deg, rgb(0 0 0 / .07) 43%, #000 57%); mask: linear-gradient(90deg, rgb(0 0 0 / .07) 43%, #000 57%); }
+.ld-c.wait { opacity: 0; }
+.ld-c { transition: opacity .7s; position: absolute; top: 0; left: calc(50% - 50vw); width: 100vw; height: 100%; -webkit-mask: linear-gradient(90deg, rgb(0 0 0 / .07) 43%, #000 57%); mask: linear-gradient(90deg, rgb(0 0 0 / .07) 43%, #000 57%); }
 .ld-steps { position: relative; display: grid; align-items: center; width: min(40%, 460px); }
 .ld-step { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: flex-start; opacity: 0; transform: translateY(56px); transition: opacity .28s, transform .6s var(--ease); pointer-events: none; }
 .ld-step.past { transform: translateY(-56px); }
@@ -3253,6 +3289,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <figcaption><span>LUMINA // SIGNAL</span><small>Stop trading, believe in something.</small></figcaption>
       </figure>
     </div>
+    <div class="hero-go">
+      <button type="button" class="btn" data-hx="shield">Get started</button><button type="button" class="btn ghost" id="hero-how">How it works</button>
+      <button type="button" class="hero-x" id="hero-x">← Back</button>
+    </div>
     <section class="hx" id="hx" aria-label="Shield, swap, send, earn, withdraw, bridge or borrow"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
     <p class="fback" id="hx-fback" hidden></p>
   </section>
@@ -3304,9 +3344,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <section class="ld" id="how" aria-labelledby="ld-h">
     <div class="ld-in">
       <h2 class="sr" id="ld-h">How Tacit works</h2>
-      <canvas class="ld-c" id="ld-c" aria-hidden="true"></canvas>
+      <canvas class="ld-c wait" id="ld-c" aria-hidden="true"></canvas>
       <div class="ld-steps">
-        <div class="ld-step on"><h3>Lock your bitcoin</h3><p>Your BTC never leaves Bitcoin. It sits in a lock there, and you get txBTC, which stands for it inside Tacit.</p><dl><div><dt>Your BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>You hold</dt><dd>txBTC</dd></div><div><dt>Each lock</dt><dd>has its own fresh key</dd></div></dl><span class="ld-chip" data-part="txbtc">txBTC<i>Soon</i></span></div>
+        <div class="ld-step"><h3>Lock your bitcoin</h3><p>Your BTC never leaves Bitcoin. It sits in a lock there, and you get txBTC, which stands for it inside Tacit.</p><dl><div><dt>Your BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>You hold</dt><dd>txBTC</dd></div><div><dt>Each lock</dt><dd>has its own fresh key</dd></div></dl><span class="ld-chip" data-part="txbtc">txBTC<i>Soon</i></span></div>
         <div class="ld-step"><h3>A proof crosses, not your coins</h3><p>The proof reads Bitcoin’s own blocks and shows Ethereum that your BTC is locked. Ethereum checks it for itself.</p><dl><div><dt>Custodian</dt><dd>none</dd></div><div><dt>Signers to trust</dt><dd>none</dd></div><div><dt>What crosses</dt><dd>a proof</dd></div></dl><span class="ld-chip" data-part="bridge">V2 bridge<i>Soon</i></span></div>
         <div class="ld-step"><h3>Every note looks the same</h3><p>All assets share one pool. Your txBTC becomes a sealed note in the crowd, and only you can open it.</p><dl><div><dt>Hidden</dt><dd>how much a note holds, and whose it is</dd></div><div><dt>Public</dt><dd>what enters or leaves the pool</dd></div><div><dt>Who can change the rules</dt><dd>nobody</dd></div></dl><span class="ld-chip" data-part="pool">V2 pool<i>Soon</i></span></div>
         <div class="ld-step"><h3>Private money that earns</h3><p>Starfish is private DeFi on Ethereum. Each spend and each exit leaves a fee in the pool, so the notes that stay are worth more.</p><dl><div><dt>Holds today</dt><dd>ETH, TAC, DAI and wstETH</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-chip live" data-part="starfish" href="/starfish/">Starfish<i>Beta</i></a></div>
@@ -3522,7 +3562,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=822a0ac0"></script>
-<script type="module" src="/lander/lander.js?cb=08f3db35"></script>
+<script type="module" src="/front/main.js?cb=0dda0293"></script>
+<script type="module" src="/lander/lander.js?cb=ccc9db83"></script>
 </body>
 </html>
