@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=e6a36063';
+} from '/starfish/wallet/starfish-v2.js?cb=6bb6a5be';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -919,18 +919,30 @@ function canRetry(short, record, at = Date.now(), unsaved = false) {
   const live = pendingRead(short).find(r => r.id === record.id);
   if (!live && unsaved && record.kind === 'send') return !posting.has(short + ':' + record.id);
   return !!live && live.payload === record.payload && live.depositTx === record.depositTx && !live.uncertain && !live.revertedTx &&
+    !(live.forced && live.forcedOutcome !== 'reverted') &&
     !(live.kind === 'deposit' && exactLanding(live.receipt, live.id)) &&
     !posting.has(short + ':' + record.id) && at >= Number(live.retryAt || 0);
 }
-// A scan, reclaim or another tab can retire or replace a row while the leader
-// answers. Only apply a reply to the exact saved attempt that started the POST.
-function resendGuard(short, id) {
+// Ignore only refresh bookkeeping. A paused withdrawal, a changed receipt or
+// refund, and any new fields remain part of the attempt under review.
+function attemptKey(row) {
+  if (!row) return null;
+  const { tries, retryAt, onChain, reclaimAt, ...attempt } = row;
+  if (attempt.leader == null || ['resending', 'restarting'].includes(attempt.leader)) delete attempt.leader;
+  if (attempt.reclaimNow === false) delete attempt.reclaimNow;
+  return JSON.stringify(attempt);
+}
+// Return the latest row so a late POST cannot roll back a fresh chain read.
+function resendGuard(short, record, unsaved = false) {
+  const id = record.id;
   const snapshot = short && pendingRead(short).find(row => row.id === id);
   return (next = id) => {
-    if (!short) return true;
+    if (!short) return record;
     const rows = pendingRead(short);
-    return (next === id || !rows.some(row => row.id === next)) &&
-      JSON.stringify(rows.find(row => row.id === id)) === JSON.stringify(snapshot);
+    if (next !== id && rows.some(row => row.id === next)) return null;
+    const live = rows.find(row => row.id === id);
+    if (attemptKey(live) !== attemptKey(snapshot)) return null;
+    return live || (unsaved && record.kind === 'send' ? record : null);
   };
 }
 /// Sends a kept spend again. -> the leader's answer, or null after a failure that passes (the row records it, with when to try next); a refusal throws.
@@ -940,9 +952,10 @@ async function resendRow(short, record, current) {
   try {
     return await postV2Spend(record.payload, record.announce);
   } catch (e) {
-    if (!current()) throw said('This spend changed. Refresh to check its status.');
+    const live = current();
+    if (!live) throw said('This spend changed. Refresh to check its status.');
     if (!transientError(e)) throw e;
-    const tries = Number(record.tries || 0) + 1;
+    const tries = Number(live.tries || 0) + 1;
     pendingPut(short, { id: record.id, tries, retryAt: Date.now() + askedWait(e, resendDelay(tries)), leader: 'restarting' });
     return null;
   } finally { posting.delete(key); }
@@ -1045,7 +1058,7 @@ async function waitReceipt(recordOrId, options = {}) {
           if (repeatLive(short, record)) pendingPut(short, { id, leader: 'paused' });
           return { status: 'waiting', id, retryPaused: true };
         }
-        const current = resendGuard(short, id);
+        const current = resendGuard(short, record, options.unsaved);
         let reposted;
         try { reposted = await postV2Spend(record.payload, record.announce); waitTries = 0; }
         catch (e) {
@@ -1056,9 +1069,10 @@ async function waitReceipt(recordOrId, options = {}) {
           tell('restarting', { ...record, receipt: r });
           continue;
         }
-        if (!current(statusId(reposted?.id) || id) || (record.repeatSwap && !repeatLive(short, record))) return { status: 'waiting', id };
+        const live = current(statusId(reposted?.id) || id);
+        if (!live || (record.repeatSwap && !repeatLive(short, record))) return { status: 'waiting', id };
         nextRetry = Date.now() + resendDelay(1);
-        Object.assign(record, { tries: 0, retryAt: nextRetry, leader: null });
+        Object.assign(record, live, { tries: 0, retryAt: nextRetry, leader: null });
         if (reposted?.status === 'landed') {
           if (short) pendingPut(short, pendingInfo({ ...record, id }, reposted));   // kept until a scan sees it: see reconcilePending
           tell('landed', { ...record, receipt: reposted });
@@ -1228,27 +1242,29 @@ async function reconcilePending(wallet, options = {}) {
     if (!frozen && needsRepost(receipt) && record.payload && canRetry(short, record, options.now || Date.now())) {
       options.onStage?.('retrying', record);
       pendingPut(short, { id: record.id, leader: 'resending' });
-      const unchanged = resendGuard(short, record.id);
+      const unchanged = resendGuard(short, record);
       try {
         const reposted = await resendRow(short, record, unchanged);
-        if (reposted && !unchanged(statusId(reposted.id) || record.id)) {
+        const saved = unchanged(statusId(reposted?.id) || record.id);
+        if (reposted && !saved) {
           const live = pendingRead(short).find(x => x.id === record.id);
           if (live) out.push(recoveryInfo(short, live));
           continue;
         }
         if (!reposted) { options.onStage?.('restarting', record); const cur = pendingRead(short).find((x) => String(x.id) === String(record.id)); if (cur) out.push(pendingInfo(cur)); continue; }
         if (reposted?.status === 'landed') {
-          pendingPut(short, pendingInfo({ ...record, leader: null, tries: 0, retryAt: 0 }, reposted));
+          pendingPut(short, pendingInfo({ ...saved, leader: null, tries: 0, retryAt: 0 }, reposted));
           options.onStage?.('landed', { ...record, receipt: reposted });
           continue;
         }
         const nextId = statusId(reposted?.id) || record.id;
         if (nextId !== record.id) { pendingDrop(short, record.id); renameRow(activityStore(), short, record.id, nextId); }
-        pendingPut(short, pendingInfo({ ...record, id: nextId, leader: null, tries: 0, retryAt: Date.now() + resendDelay(1) }, reposted));
+        pendingPut(short, pendingInfo({ ...saved, id: nextId, leader: null, tries: 0, retryAt: Date.now() + resendDelay(1) }, reposted));
         options.onStage?.('accepted', { ...record, receipt: reposted });
       } catch (e) {
-        if (e?.status === 400 && unchanged()) {
-          pendingPut(short, pendingInfo({ ...record, leader: null }, { status: 'refused', id: record.id, error: String(e.nodeReason || '').slice(0, 240) }));
+        const saved = unchanged();
+        if (e?.status === 400 && saved) {
+          pendingPut(short, pendingInfo({ ...saved, leader: null }, { status: 'refused', id: record.id, error: String(e.nodeReason || '').slice(0, 240) }));
         }
       }
     }
@@ -1268,13 +1284,14 @@ async function resendNow(wallet, id) {
   if (row.kind === 'deposit' && exactLanding(row.receipt, row.id)) row = await reopenHeld(short, row);
   if (!row || !canRetry(short, row, Infinity)) throw new Error('This spend changed or is already being resent. Check its status first.');
   pendingPut(short, { id: row.id, retryAt: 0 });
-  const unchanged = resendGuard(short, row.id);
+  const unchanged = resendGuard(short, row);
   const reposted = await resendRow(short, row, unchanged);
-  if (reposted && !unchanged(statusId(reposted.id) || row.id)) throw said('This spend changed. Refresh to check its status.');
   if (!reposted) return { status: 'restarting' };
   const nextId = statusId(reposted?.id) || row.id;
+  const saved = unchanged(nextId);
+  if (!saved) throw said('This spend changed. Refresh to check its status.');
   if (nextId !== row.id) { pendingDrop(short, row.id); renameRow(activityStore(), short, row.id, nextId); }
-  pendingPut(short, pendingInfo({ ...row, id: nextId, leader: null, tries: 0, retryAt: 0 }, reposted));
+  pendingPut(short, pendingInfo({ ...saved, id: nextId, leader: null, tries: 0, retryAt: 0 }, reposted));
   return reposted;
 }
 // The contract refuses a forced entry above MAX_FORCED_LEN (and the node refuses to queue one), so a proven spend over it could never be forced
@@ -2085,7 +2102,11 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal } = 
   if (typeof confirmPost === 'function' && (await confirmPost({ fee, bytes: p.length })) !== true) throw said('Cancelled. Nothing was posted.');
   // A scan or another tab may have changed this attempt during the fee read or review.
   checkInputs();
-  if (wallet.shortAddress() !== short || JSON.stringify(checkRow()) !== JSON.stringify(before)) throw said('This spend changed. Refresh before posting it. No transaction was sent.');
+  const latest = checkRow();
+  if (wallet.shortAddress() !== short || attemptKey(latest) !== attemptKey(before) ||
+      (latest?.kind === 'deposit' && latest.onChain === false)) {
+    throw said('This spend changed. Refresh before posting it. No transaction was sent.');
+  }
   const txHash = sentHash(await sendTx({ to: c.chain, data: forcedData(p), value: fee, label: fee ? `Post forced Starfish spend (fee ${formatUnits(fee, 18, 6)} ETH)` : 'Post forced Starfish spend' }));
   if (before) pendingPut(short, { id: before.id, forced: true, forcedTx: txHash, forcedAt: Date.now(), forcedOutcome: null });
   const outcome = await txOutcome(txHash);

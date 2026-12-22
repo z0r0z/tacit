@@ -205,12 +205,15 @@ async function fundingWallet() {
   S.provider = evm.provider();
   paint();
 }
-async function sendTx({ to, data, value = 0n }) {
+async function sendTx({ to, data, value = 0n, onWalletPhase }) {
+  onWalletPhase?.('prepare');
   await fundingWallet();
   const p = provider();
   if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
   if (!(await ensureMainnet())) throw new Error(WRONG_NETWORK);
-  return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+  const params = [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }];
+  onWalletPhase?.('submit');
+  return p.request({ method: 'eth_sendTransaction', params });
 }
 // A receipt asked of every endpoint: mined if any shows it mined; refused only when two show it refused and none mined (one endpoint alone is not believed).
 async function receiptVote(hash) {

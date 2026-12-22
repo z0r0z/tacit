@@ -578,6 +578,29 @@ for (const failure of [new Error('Request was rejected'), new TypeError('Failed 
   const page = readFileSync(new URL('../dapp/starfish/wallet/page.js', import.meta.url), 'utf8');
   const at = page.indexOf('async function sendTx(');
   const pageSend = runInNewContext(page.slice(at, page.indexOf('async function waitTx(', at)) + '; sendTx', ctx);
+  // The downloadable app must mark the boundary before asking the provider,
+  // including a funding wallet opened from a recovery-phrase account.
+  const entry = readFileSync(new URL('../build/tacit-v2-dapp/src/entry.js', import.meta.url), 'utf8');
+  for (const failure of ['funding', 'network', 'submit']) {
+    reset();
+    const events = [];
+    const appSend = runInNewContext(entry.slice(entry.indexOf('async function sendTx('), entry.indexOf('async function receiptVote(')) + '; sendTx', {
+      S: { address: OWNER }, WRONG_NETWORK: 'Switch your wallet to Ethereum mainnet. Nothing was sent.',
+      fundingWallet: async () => { events.push('funding'); if (failure === 'funding') throw Error('offline'); },
+      ensureMainnet: async () => { events.push('network'); return failure !== 'network'; },
+      provider: () => ({ request: async ({ method }) => { events.push(method); throw Error('Request was rejected'); } }),
+    });
+    T.configure({ sendTx: tx => appSend({ ...tx, onWalletPhase: step => { events.push(step); tx.onWalletPhase(step); } }) });
+    if (failure === 'submit') {
+      await assert.rejects(run(300_000n), /may have been sent/);
+      assert.deepEqual(events, ['prepare', 'funding', 'network', 'submit', 'eth_sendTransaction']);
+      assert.equal(T.pendingRead(SHORT)[0].uncertain, true);
+    } else {
+      await assert.rejects(run(300_000n), e => e.dropped && /Nothing was sent/.test(e.message));
+      assert.deepEqual(events, failure === 'funding' ? ['prepare', 'funding'] : ['prepare', 'funding', 'network']);
+      assert.deepEqual(T.pendingRead(SHORT), []);
+    }
+  }
   // Cancelling a queued send or a refused prompt's retry never leaves a lost-reply row.
   const { guardProvider } = await import('../dapp/wallet-prompts.js');
   for (const retry of [false, true]) {

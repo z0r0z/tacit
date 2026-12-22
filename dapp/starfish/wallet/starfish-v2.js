@@ -313,6 +313,8 @@ function forceButtons(progress) {
   const canReclaim = held && (progress.reclaimNow || frozen || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)));
   const reclaim = canReclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Take it back</button>' : '';
   if (frozen) return `${reclaim}<small class="v2-force-copy">${held ? 'The chain is frozen, so no block will take this deposit. It is safe on Ethereum, and taking it back returns it to your refund address.' : isDeposit ? 'The chain is frozen, so this spend can no longer land. Press Refresh to see whether your deposit can be taken back.' : 'The chain is frozen, so this spend can no longer land. The emergency exit under Private balances pays out your balance.'}</small>`;
+  // A posted spend can still be reclaimed, but must not be submitted twice.
+  if (progress.stage === 'forced' || (progress.forced && progress.forcedOutcome !== 'reverted')) return reclaim;
   // a leader that could not take a held deposit yet ("not takeable now") can take it later: offer the same bytes again
   const again = held && /no longer takeable|not takeable now/i.test(String(progress.receipt?.error || progress.error || '')) ? '<button type="button" class="v2-link" data-v2-resend>Resend now</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
@@ -411,15 +413,17 @@ function progressPanel(label, progress) {
     title = 'Withdrawal unconfirmed';
     detail = progress.legacySwap ? 'This older swap may already have been sent. Check its status before sending again.' :
       'Check both withdrawals before sending again. Both could go through.';
+    if (progress.frozen) detail = 'Check wallet activity for earlier payments.';
     if (progress.recipient) detail = withdrawalLabel(progress) + '. ' + detail;
-    if (progress.released) detail += ' Sending is unlocked. This withdrawal can still settle.';
+    if (progress.released) detail += progress.frozen ? ' Sending is unlocked.' : ' Sending is unlocked. This withdrawal can still settle.';
     else if (progress.leader === 'paused' && progress.status !== 'unsent') {
       detail += ' Unlocking allows new payments without cancelling or resending this one.';
       force = '<button type="button" class="v2-link" data-v2-unlock>Unlock sending</button>';
     }
     if (posted(progress)) {
       title = 'Sent it yourself';
-      detail = POSTED + ' ' + detail;
+      if (!progress.frozen) detail = POSTED + ' ' + detail;
+      else force += forceButtons(progress);
     } else if (progress.forceReady || progress.frozen) force += forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
@@ -430,7 +434,8 @@ function progressPanel(label, progress) {
     if (progress.payload && !progress.repeatSwap) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
-    detail = POSTED;
+    detail = progress.frozen ? 'Posted to Ethereum.' : POSTED;
+    force = forceButtons(progress);
   } else if (progress.stage === 'superseded') {
     title = 'Input already spent';
     detail = 'The wallet found a spent input but could not verify this payment. Check activity before trying again.';
@@ -616,12 +621,13 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
         }
         if (landedCard && landed.seen) showLanded();
         else if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
+          if (next.frozen && ui.status === 'info:' + POSTED) ui.status = '';
           if (unsure(next)) {
             ui.progress = { ...next, stage: 'uncertain' };
             if (!keeping()) ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
           } else if (posted(next) && !reviewableWithdrawal(next, ui.pending)) {
             ui.progress = { ...next, stage: 'forced', txHash: next.forcedTx };
-            if (!keeping()) ui.status = 'info:' + POSTED;
+            if (!keeping()) ui.status = next.frozen ? '' : 'info:' + POSTED;
           } else if (next.retryActive && next.status !== 'landed') {
             ui.progress = { ...next, stage: 'restarting' };
             if (!keeping()) ui.status = 'info:Waiting for the current submission.';
@@ -798,7 +804,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : noteLimit ? 'Above payment limit' : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     const blocked = signed && !ui.busy && (zeroHeld || short || typed === 0n || !!ui.amountError);
     // the progress card says these itself
-    const echoed = ui.progress && (ui.status === 'info:' + WAITING || /^error:The node refused this submission/.test(ui.status));
+    const echoed = ui.progress && (ui.status === 'info:' + POSTED || ui.status === 'info:' + WAITING || /^error:The node refused this submission/.test(ui.status));
     const recoveries = ui.pending.filter(row => row.revertedTx || unsure(row));
     if (ui.progress?.stage === 'uncertain' && !recoveries.some(row => row.id === ui.progress.id)) recoveries.push(ui.progress);
     // Keep the active card and its recovery controls. A different send may have been superseded.
@@ -993,7 +999,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
   const forcePending = async (review = false) => {
     if (ui.busy) return;
     const p = ui.progress, w = binding();
-    if (p && posted(p)) return setStatus(POSTED);
+    if (p?.frozen) return setStatus('The chain is frozen.');
+    if (p && (posted(p) || p.stage === 'forced')) return setStatus(POSTED);
     if (!p?.payload || !w?.force) return setStatus('This spend is still being prepared. Try again in a moment.', true);
     // A replacement can already have landed and disappeared from pending.
     // An explicit false marks the original swap. Older escrows use legacySwap.

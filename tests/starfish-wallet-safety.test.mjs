@@ -128,7 +128,8 @@ test('a forced post asks the page for a review first, and a "no" posts nothing',
 test('a changed or already forced row cannot pay escrow after review', async () => {
   const wallet = { shortAddress: () => 'cafe' }, before = sent;
   const payload = '0x' + '00'.repeat(65) + 'cd'.repeat(600);
-  for (const patch of [{ forcedTx: '0x' + word(1), forcedOutcome: 'mined' }, { payload: '0x12' }, { status: 'landed' }]) {
+  for (const patch of [{ forcedTx: '0x' + word(1), forcedOutcome: 'mined' }, { payload: '0x12' }, { status: 'landed' },
+    { receipt: { status: 'refused' } }, { uncertain: true }, { reclaim: { refund: '0x01' } }, { leader: 'paused' }]) {
     store = new Map();
     T.pendingPut('cafe', { id: 'old', payload, kind: 'send', status: 'queued' });
     receipts = ['mined'];
@@ -138,6 +139,20 @@ test('a changed or already forced row cannot pay escrow after review', async () 
     } }), patch.forcedTx ? /already forced/ : /spend changed/);
     assert.equal(sent, before);
   }
+});
+
+test('force accepts refresh bookkeeping without undoing the new chain read', async () => {
+  store = new Map();
+  const payload = '0x' + '00'.repeat(400), id = 'old', before = sent;
+  T.pendingPut('cafe', { id, payload, kind: 'deposit', status: 'queued' });
+  receipts = ['mined'];
+  await T.force({ shortAddress: () => 'cafe' }, payload, { confirmPost: async () => {
+    T.pendingPut('cafe', { id, tries: 2, retryAt: 500, leader: 'restarting', onChain: true, reclaimAt: 123 });
+    return true;
+  } });
+  assert.equal(sent, before + 1);
+  assert.equal(rows()[0].forcedOutcome, 'mined');
+  assert.equal(rows()[0].reclaimAt, 123);
 });
 
 test('a reclaim the contract would refuse (DepositQueued) is not sent', async () => {
