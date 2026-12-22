@@ -37,7 +37,7 @@ function load() {
     const each = URLS.map((u) => jr.jsonRpc([u], routed));
     const callData = (to, data) => [{ to, data }, 'latest'];
     const read = (to, data) => rpc('eth_call', callData(to, data));
-    wc.startWalletConnect(URLS[1]);   // a wallet app paired through WalletConnect, for a phone with no wallet extension
+    try { wc.startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
     const evm = ew.makeEvmWallet({ secp: d.secp, sha256: d.sha256, hmac: d.hmac, keccak256: d.keccak_256, bytesToHex: d.bytesToHex, hexToBytes: d.hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
     const provider = () => S.provider || evm.provider();
     wm.configureV2Wallet({
