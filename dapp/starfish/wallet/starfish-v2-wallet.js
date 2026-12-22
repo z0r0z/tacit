@@ -2001,7 +2001,8 @@ const intentBack = (o) => ({ ...o, canceller: o.canceller || `0x${'00'.repeat(20
 function intentsRead(short) { try { const rows = JSON.parse(storageGet(intentKey(short)) || '[]'); return Array.isArray(rows) ? rows.filter((r) => r?.escrow && r.intent).map((r) => ({ ...r, intent: intentBack(r.intent) })) : []; } catch { return []; } }
 // No cap on the rows: an intent whose escrow has not been refunded or paid is the only preimage a refund can be built from, and nothing here knows an escrow is empty, so none is evicted
 // (a cap of 32 dropped the oldest in silence). A full browser storage makes the write fail as a whole (the rows already kept stay) and `exitAndCall` then sends nothing.
-function intentsWrite(short, rows) { return storageSet(intentKey(short), JSON.stringify(rows.map((r) => ({ ...r, intent: JSON.parse(intentJson(r.intent)) })))); }
+const encodeIntents = rows => JSON.stringify(rows.map(r => ({ ...r, intent: JSON.parse(intentJson(r.intent)) })));
+function intentsWrite(short, rows) { return storageSet(intentKey(short), encodeIntents(rows)); }
 /// The stored rows, or a throw when the stored text is not a list this page reads whole: a write over unreadable rows would destroy intents that may still be refunded.
 function intentsReadWhole(short) {
   const raw = storageGet(intentKey(short)), rows = intentsRead(short);
@@ -2103,7 +2104,23 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   const beforePost = async () => {
     checkSpend();
     if (announced) return;
-    if (storageGet(intentKey(short)) !== beforeProof) throw said('Saved swaps changed. Review them before trying again.');
+    // A background receipt check can finish older swaps while this proof is made.
+    // Accept only those status transitions. Preserve every other field and row order.
+    const latest = storageGet(intentKey(short));
+    if (latest !== beforeProof) {
+      let updated;
+      try { updated = JSON.parse(latest); } catch { /* reject unreadable history below */ }
+      let completed = false;
+      if (Array.isArray(updated)) {
+        for (const [i, row] of rows.entries()) {
+          if (row.status === 'pending' && row.txHash && updated[i]?.status === 'done') {
+            row.status = 'done';
+            completed = true;
+          }
+        }
+      }
+      if (!completed || encodeIntents(rows) !== latest) throw said('Saved swaps changed. Review them before trying again.');
+    }
     rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
     const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
     if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');

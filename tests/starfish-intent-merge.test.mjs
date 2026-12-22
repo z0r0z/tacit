@@ -139,7 +139,7 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
   const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
   const { readFileSync } = await import('node:fs');
   glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
-  for (const mode of ['self', 'publish', 'local', 'stale', 'empty', 'three', 'short', 'expired', 'retry', 'interrupted', 'failedProof', 'locked', 'changed']) {
+  for (const mode of ['self', 'publish', 'local', 'stale', 'empty', 'three', 'short', 'expired', 'retry', 'interrupted', 'failedProof', 'locked', 'changed', 'completed', 'replaced', 'removed', 'added', 'edited']) {
     const events = [], store = new Map();
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
       getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
@@ -200,6 +200,44 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
       publishIntent() { events.push('consent'); active = mode !== 'stale'; return mode !== 'local'; },
       backupIntent(text) { assert.equal(JSON.parse(text).intents[0].escrow, escrow); events.push('backup'); },
     });
+    if (['completed', 'replaced', 'removed', 'added', 'edited'].includes(mode)) {
+      const key = 'tacit-v2-intents:synthetic';
+      const old = { ...pending, escrow: other, txHash: '0x' + 'cc'.repeat(32) };
+      store.set(key, JSON.stringify([old]));
+      let afterRefresh;
+      T.configure({ intentReads: async () => Array(3).fill(word('0x0')),
+        intentReceipt: async h => ({ ...receipt, transactionHash: h }) });
+      T.setSpender((w, asset, value, dest, options) => T.send(w, asset, value, dest, {
+        ...options, async beforePost() {
+          assert.equal(events.at(-1), 'prove');
+          assert.equal((await T.refreshIntent('synthetic', rows()[0], () => true)).state, 'done');
+          const latest = JSON.parse(store.get(key));
+          if (mode === 'replaced') latest[0].attempt = 'another attempt';
+          if (mode === 'removed') latest.pop();
+          if (mode === 'added') latest.push(saved);
+          if (mode === 'edited') latest[0].intent.to = other;
+          afterRefresh = JSON.stringify(latest);
+          store.set(key, afterRefresh);
+          await options.beforePost();
+        },
+      }));
+      try {
+        if (mode === 'completed') {
+          await assert.rejects(exit(), /stop before posting/);
+          assert.deepEqual(events, ['consent','prove','publish','exit']);
+          const kept = JSON.parse(store.get(key));
+          assert.deepEqual(kept[0], { ...old, status: 'done' });
+          assert.equal(kept.length, 2);
+          assert.equal(kept[1].escrow, escrow);
+          assert.equal(kept[1].status, 'announced');
+        } else {
+          await assert.rejects(exit(), /Saved swaps changed/);
+          assert.deepEqual(events, ['consent','prove']);
+          assert.equal(store.get(key), afterRefresh);
+        }
+      } finally { T.setSpender(T.send); }
+      continue;
+    }
     if (['empty','three','short'].includes(mode)) {
       await assert.rejects(exit(), /Not enough in two notes/);
       assert.deepEqual(events, ['consent']);
