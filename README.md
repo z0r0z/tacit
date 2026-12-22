@@ -327,8 +327,8 @@ A time-limited launch program, not a protocol feature.
   for the week's multiplier). zSwap
   activity counts from launch only, with no retroactive credit. Season 1 claims run through
   [`PointsDistributor`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9).
-  Season 2 runs for another 90 days, 2026-12-22 through 2027-03-21 (UTC), with a 100,000 TAC base pot and the
-  same scoring settings. Its claims run through a second
+  Season 2 runs for another 90 days, 2026-12-22 through 2027-03-21 (UTC), paying TAC daily from fixed pockets for Starfish deposits, proving (Bitcoin block proofs and
+  salts), TAC/ETH pool liquidity and the setup ceremony, with no base pot. Its claims run through a second
   [`PointsDistributor`](https://etherscan.io/address/0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0), the same verified source, with TAC as its token and a
   root-update deadline of 2027-04-05.
 - **Farms.** LP positions in the confidential pool earn wTAC from
