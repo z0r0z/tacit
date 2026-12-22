@@ -835,6 +835,11 @@ async function main() {
     console.log(`• pq page cache-bust: ${pqDrift.length ? `${pqDrift.length} token(s) updated` : 'unchanged'}`);
     const starfishDrift = pageCacheBust(STARFISH_CB_FILES, true);
     console.log(`• starfish page cache-bust: ${starfishDrift.length ? `${starfishDrift.length} token(s) updated` : 'unchanged'}`);
+    // the one-file Starfish wallet's download folder (dapp/starfish/app/), copied from build/tacit-v2-dapp/dist/ (made by `node build/tacit-v2-dapp/build.mjs`)
+    if (existsSync(join(ROOT, 'build', 'tacit-v2-dapp', 'dist', 'tacit-v2.html'))) {
+      try { const pub = await import('./tacit-v2-dapp/publish.mjs'); const want = pub.expected(); const bad = pub.differs(want); mkdirSync(pub.OUT, { recursive: true }); for (const [n, v] of Object.entries(want)) writeFileSync(join(pub.OUT, n), v); console.log(`• starfish app download: ${bad.length ? `${bad.join(', ')} written` : 'unchanged'}`); }
+      catch (e) { console.log(`• starfish app download: NOT updated (${e.message})`); }
+    }
     const payDrift = pageCacheBust(PAY_CB_FILES, true);
     console.log(`• pay page cache-bust: ${payDrift.length ? `${payDrift.length} token(s) updated` : 'unchanged'}`);
     const mapDrift = pageImportMaps(true);

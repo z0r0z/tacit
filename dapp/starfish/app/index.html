@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Run Starfish yourself</title>
+<link rel="canonical" href="https://tacit.finance/starfish/app/">
+<style>
+:root { --paper: #E6E6E4; --card: #F1F1EF; --ink: #17181B; --mute: #55565B; --hair: rgba(23,24,27,.18); --kem: #3F6B5A; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --paper: #131417; --card: #1b1c20; --ink: #E8E8E6; --mute: #9a9ba1; --hair: rgba(232,232,230,.2); --kem: #7fb59f; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+main { max-width: 44rem; margin: 0 auto; padding: 32px 16px 56px; }
+h1 { font: 400 2rem/1.15 Georgia, serif; margin: 0 0 8px; }
+h2 { font-size: 1rem; margin: 28px 0 6px; }
+p, li { color: var(--mute); }
+a { color: var(--kem); }
+code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+pre { background: var(--card); border: 1px solid var(--hair); border-radius: 8px; padding: 10px 12px; overflow-x: auto; }
+.dl { display: inline-block; margin: 8px 0; padding: 10px 16px; border-radius: 8px; background: var(--ink); color: var(--paper); text-decoration: none; font-weight: 600; }
+.hash { word-break: break-all; color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+<p><a href="/starfish/docs/">Starfish docs</a></p>
+<h1>Run Starfish yourself.</h1>
+<p>The Starfish beta wallet is one file. Download it, check its hash, and open it from your own disk or your own server instead of trusting a site to serve it each time.</p>
+<p><a class="dl" href="tacit-v2.html" download>Download tacit-v2.html</a><br><span>883 KB. <a href="SHA256SUMS">SHA256SUMS</a></span></p>
+<h2>Check it</h2>
+<p>SHA-256 of this file as built:</p>
+<p class="hash"><code>4caad160937c2d81a470e1dd8a94e158171f21fe0256167b6d548c4a8f48fd2e</code></p>
+<pre>shasum -a 256 tacit-v2.html
+shasum -a 256 -c SHA256SUMS</pre>
+<p>Compare the result with a second source: a rebuild (below), or the release notes. A hash served beside a file by the same host only shows the download was complete.</p>
+<h2>Open it</h2>
+<p>Double-click the file, or serve its folder on your computer and open it on <code>localhost</code>:</p>
+<pre>python3 -m http.server 8000 --bind 127.0.0.1
+# then open http://localhost:8000/tacit-v2.html</pre>
+<p>The file asks Ethereum endpoints for blocks and a leader to take your spends; both lists are under Settings, and you can use your own node and your own leader.</p>
+<h2>Rebuild it</h2>
+<p>The file was built from git commit <code>fd1875a09ea0e9250bb253e05597f28f7117d7f5</code> of <a href="https://github.com/z0r0z/tacit">z0r0z/tacit</a>:</p>
+<pre>git clone https://github.com/z0r0z/tacit
+cd tacit &amp;&amp; git checkout fd1875a09ea0e9250bb253e05597f28f7117d7f5
+npm ci &amp;&amp; node build/tacit-v2-dapp/build.mjs
+cat build/tacit-v2-dapp/dist/SHA256SUMS</pre>
+<p>The same sources, the same esbuild version and the same Node version give the same bytes. Step by step, with every address the file contacts and how to replace it: <a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md">the self-host guide</a> and <a href="/starfish/docs/#run-it-yourself">the docs page</a>.</p>
+<p>This is a beta. What it covers, and what it leaves out, is in the docs under <a href="/starfish/docs/#researchers">For researchers</a>.</p>
+</main>
+</body>
+</html>
