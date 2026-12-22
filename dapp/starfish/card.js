@@ -81,7 +81,7 @@ async function sendMainnet(p, tx, beforeSend) {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2714b142'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=0c4d7e5d'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -689,7 +689,10 @@ function stableLine(n, v, f) {
   }
   return `You pay at most ${payText(q.pay, p)} ${p.symbol} + gas\n${fmt(n)} DAI lands private\nNode fee ${feeText(v)} DAI, added on top${AFTER}\n${rateLine}\n${back}`;
 }
-const stableOutPick = () => (S.tab === 'withdraw' && S.asset.id === 3 && V2_CONTRACTS.calls && STABLE_PAY.find((p) => p.key === S.outStable)) || null;
+// Withdraw as: a stablecoin for DAI, plain ETH for wstETH (Uniswap's wstETH/WETH pool, unwrapped on the way out).
+// The wallet's route keys: 'eth' takes DAI to ETH, 'wsteth-eth' wstETH to ETH; `from` names the coin a thin pool leaves you with.
+const ETH_FROM_DAI = Object.freeze({ key: 'eth', symbol: 'ETH', decimals: 18, from: 'DAI' }), ETH_FROM_WSTETH = Object.freeze({ key: 'wsteth-eth', symbol: 'ETH', decimals: 18, from: 'wstETH' });
+const stableOutPick = () => (S.tab === 'withdraw' && V2_CONTRACTS.calls && (S.asset.id === 3 ? (S.outStable === 'eth' ? ETH_FROM_DAI : STABLE_PAY.find((p) => p.key === S.outStable)) : S.asset.id === 4 && S.outStable === 'eth' ? ETH_FROM_WSTETH : null)) || null;
 const outKey = () => { const p = stableOutPick(); return p ? `${p.key}:${typed()}` : ''; };
 let outTimer = null;
 // What the typed DAI buys of the chosen coin (the DAI that lands is the typed amount less the 0.1% exit fee), read from the venue the wallet will use.
@@ -710,13 +713,13 @@ function outLine(n, v, a) {
   const p = stableOutPick();
   if (S.outQ?.key !== outKey()) return 'Getting the swap price…';
   const q = S.outQ.q;
-  if (S.outQ.thin) return `The ${p.symbol} pool is too thin for that much right now.\nTry less, or receive ${p.key === 'usds' ? 'USDC or USDT' : p.key === 'usde' || p.key === 'bold' ? 'USDC, USDT or DAI' : 'DAI'}.`;
+  if (S.outQ.thin) return `The ${p.symbol} pool is too thin for that much right now.\nTry less, or receive ${p.from ? p.from : p.key === 'usds' ? 'USDC or USDT' : p.key === 'usde' || p.key === 'bold' ? 'USDC, USDT or DAI' : 'DAI'}.`;
   if (!q) return `No ${p.symbol} price for this amount right now`;
   const got = (Number(q) / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
   return `≈ ${got} ${p.symbol} to that address, after a 0.5% price cushion it keeps at least ${(Number(q) * 0.995 / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 })}\nFee ${feeText(v)} ${a.symbol} + 0.1%${AFTER}\nThe swap is public. When the block lands, press Finish swap below to run it.`;
 }
 
-// Swaps to finish: a Withdraw as a stablecoin leaves an intent that anyone can run once its block has landed. They are kept in this browser (the wallet writes them BEFORE the exit is sent),
+// Swaps to finish: a withdrawal with a swap leaves an intent that anyone can run once its block has landed. They are kept in this browser (the wallet writes them BEFORE the exit is sent),
 // and run from the connected wallet, which pays the gas. After the deadline, whatever the escrow still holds can be taken back to the address the withdrawal named.
 // Keep each refresh bounded, but allow access to older intents including legacy done rows.
 let swapsAt = 0, swapsBusy = false, swapsPage = 0, swapsOlder = false, swapsOrder = new Map();
@@ -771,7 +774,7 @@ function swapsFetch() {
       try { st = await w.intentStatus(r, current); } catch { /* unread: no action */ }
       if (!current()) return;
       swapChecks.set(r.escrow, { order: ++swapSequence, action: st ? st.state === 'ready' || st.state === 'refundable' : swapChecks.get(r.escrow)?.action });
-      if (st?.state !== 'done') out.push({ row: r, escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'unknown', review: st?.review });
+      if (st?.state !== 'done') out.push({ row: r, escrow: r.escrow, note: r.note || 'Swap', sym: Number(r.intent.asset) === 4 ? 'wstETH' : 'DAI', amount: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'unknown', review: st?.review });
     }
     swapsOlder = rows.length > start + 6;
     S.swaps = out;
@@ -789,14 +792,14 @@ function renderSwaps() {
     const action = r.state === 'ready' || r.state === 'refundable';
     const label = {
       ready: 'its block has landed',
-      refundable: 'time ran out, take the DAI back',
+      refundable: `time ran out, take the ${r.sym} back`,
       short: 'the escrow holds less than the swap needs',
       changed: 'swap status changed in this browser. Refresh to check it again',
       unsaved: 'local swap record could not be updated. Check browser storage and refresh',
       waiting: 'escrow empty. The withdrawal may be waiting for its block to land, already finished or never sent',
       empty: 'escrow empty. Check wallet activity for the outcome',
     }[r.state] || 'status unavailable. Check the private route and try again later';
-    what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${label}${action && r.review ? '. A previous transaction may still confirm. Check wallet activity.' : ''}`;
+    what.textContent = `${r.note}, ${fmt(r.amount)} ${r.sym}: ${label}${action && r.review ? '. A previous transaction may still confirm. Check wallet activity.' : ''}`;
     row.append(what);
     if (action) {
       const b = document.createElement('button');
@@ -1151,6 +1154,7 @@ function paint() {
   $('sfc-to').placeholder = t === 'withdraw' ? '0x…' : 'name.wei or tacit2:…';
   $('sfc-self').hidden = t !== 'withdraw';
   $('sfc-out').hidden = !(t === 'withdraw' && S.asset.id === 3 && V2_CONTRACTS.calls);
+  $('sfc-out-eth').hidden = !(t === 'withdraw' && S.asset.id === 4 && V2_CONTRACTS.calls);
   card.querySelectorAll('[data-out]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.out || null) === S.outStable)));
   priceOut();
   paintSwaps();
@@ -1247,8 +1251,9 @@ function tokenMenu() {
 function confirmSpend(info) {
   const v = (units) => `${formatValue(BigInt(units))} ${info.asset}`;
   if (info.kind === 'exit-and-call' && info.swap) {
-    const p = STABLE_PAY.find((x) => x.key === info.swap.key), c = (raw) => (Number(raw) / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
-    return globalThis.confirm([`Withdraw ${v(info.amount)} and swap it to ${p.symbol}`, `About ${v(info.exitProceeds)} exits to a swap escrow, after the 0.1% exit fee.`, `The swap pays at least ${c(info.swap.floor)} ${p.symbol} (quoted ${c(info.swap.quoted)}) to ${info.to}.`, `Any DAI left over, or all of it if the swap is never run, goes to ${info.refund} as DAI.`, '', 'This swap is public on Ethereum. The ordinary withdrawal is the one that stays private.', 'After the block lands, press Finish swap to run it from your wallet.', '', 'Continue?'].join('\n'));
+    const p = info.swap.key === 'eth' ? ETH_FROM_DAI : info.swap.key === 'wsteth-eth' ? ETH_FROM_WSTETH : STABLE_PAY.find(x => x.key === info.swap.key);
+    const c = (raw) => (Number(raw) / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
+    return globalThis.confirm([`Withdraw ${v(info.amount)} and swap it to ${p.symbol}`, `About ${v(info.exitProceeds)} exits to a swap escrow, after the 0.1% exit fee.`, `The swap pays at least ${c(info.swap.floor)} ${p.symbol} (quoted ${c(info.swap.quoted)}) to ${info.to}.`, `Any ${info.asset} left over, or all of it if the swap is never run, goes to ${info.refund} as ${info.asset}.`, '', 'This swap is public on Ethereum. The ordinary withdrawal is the one that stays private.', 'After the block lands, press Finish swap to run it from your wallet.', '', 'Continue?'].join('\n'));
   }
   if ((info.kind === 'deposit' || info.kind === 'complete-box') && !info.note && !info.uncertain) {
     const shown = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === landing().id), 'deposit');
@@ -1444,7 +1449,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (toolBtn && !S.lock) swapTool(toolBtn.dataset.swapTool);
     const smode = e.target.closest('[data-smode]');
     if (smode && !S.lock) { S.stableIn = smode.dataset.smode === 'in'; S.stable = null; $('sfc-amt').value = ''; paint(); }
-    if (chip) { const sc = STABLE_PAY.find((p) => p.key === chip.dataset.asset); S.payStable = sc ? sc.key : null; if (sc) { S.payEth = false; S.swap = null; } S.stable = null; S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(sc ? 'dai' : S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
+    if (chip) { const sc = STABLE_PAY.find((p) => p.key === chip.dataset.asset); S.payStable = sc ? sc.key : null; if (sc) { S.payEth = false; S.swap = null; } S.stable = null; S.outStable = null; S.outQ = null; S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(sc ? 'dai' : S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
     if (e.target.closest('#sfc-v1')) { e.preventDefault(); if (S.lock) return; S.tab = 'deposit'; S.move = true; S.asset = assetOf('tac'); say(''); paint(); }
   });
   let t = null;

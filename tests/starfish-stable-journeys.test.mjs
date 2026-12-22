@@ -22,8 +22,8 @@ const noop = () => {};
 const terms = { bought: n => n, paidOut: n => n };
 class Wallet {
   shortAddress() { return 'offline'; }
-  balance(id) { return id === 3 ? 9999999999n : 0n; }
-  notes() { return JSON.stringify([{asset:3, value:'9999999999'}]); }
+  balance(id) { return [3, 4].includes(id) ? 9999999999n : 0n; }
+  notes() { return JSON.stringify([3, 4].map(asset => ({asset, value:'9999999999'}))); }
   counters() { return [0, 0]; }
   restoreCounters() {}
   deposit(_, shares, amount) {
@@ -51,13 +51,14 @@ function part(a, b) {
 }
 const cardCode = [
   part('const amtText =', 'const fmt ='), part('const zapOf =', 'async function stableOut('),
-  part('const stableOutPick =', 'const outKey ='), part('let swapsAt =', 'function paintSwaps()'),
+  part('const ETH_FROM_DAI =', 'const outKey ='), part('let swapsAt =', 'function paintSwaps()'),
   part('const publishIntent =', 'let swapTimer ='), part('function confirmSpend(', 'async function ethToWsteth'),
   part('let displayedDeposit =', 'function sessionProvider(').replace('displayedDeposit = deposit;', 'displayedDeposit = deposit; messages.push(text);'), 'let flow = 0;', part('function amountError()', 'if (!V2_ALPHA &&'),
   '({go, runSwap, swapsFetch, busy: () => swapsBusy})',
 ].join('\n');
 
 function journey(key) {
+  const sourceId = key === 'wsteth-eth' ? 4 : 3;
   const { window } = new JSDOM(html, { url: 'https://offline.invalid/' });
   const { document, localStorage } = window;
   const $ = id => document.getElementById(id);
@@ -78,6 +79,7 @@ function journey(key) {
       case '0x5e0d443f':
         if (arg(data, 0) === 0n) return arg(data, 2) / 10n ** 12n;
         return arg(data, 2) * (key === 'bold' ? 10n ** 12n : 1n);
+      case '0xcdca1753': return arg(data, 1);
       case '0xc6a5026a': return arg(data, 2);
       case '0x0aea3f4f': return 1n;
       case '0x67561b06': return 4096;
@@ -101,7 +103,10 @@ function journey(key) {
         chain.checks++;
         return chain.outcome ? { transactionHash, blockHash: hash, status: chain.outcome === 'mined' ? '0x1' : '0x0' } : null;
       },
-      intentReads: (to, data) => config.readEach(to, data),
+      intentReads: (to, data) => {
+        assert.equal(to.toLowerCase(), sourceId === 4 ? '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' : dai);
+        return config.readEach(to, data);
+      },
       intentReceipt: async transactionHash => chain.outcome ? { transactionHash, blockHash: hash, status: chain.outcome === 'mined' ? '0x1' : '0x0' } : null,
       txStatus: chain.outcome ? () => { chain.checks++; return chain.outcome; } : null,
     };
@@ -110,11 +115,11 @@ function journey(key) {
       Uint8Array, TextEncoder, setTimeout, config, Wallet, terms,
       Date: { now: () => chain.time }, crypto: { getRandomValues: b => b.fill(1) },
       seedFromRoot: noop, makeScanCache: async () => null, AssetTerms: class { constructor() { return terms; } },
-      readV2Fee: async () => ({ assets: [{ asset: 3, depositFee: '1000', fee: '1000' }] }), readV2State: async () => ({}),
+      readV2Fee: async () => ({ assets: [{ asset: sourceId, depositFee: '1000', fee: '1000' }] }), readV2State: async () => ({}),
       readV2Receipt: async () => ({ status: 'refused', error: 'This deposit may be reclaimed now' }),
       postV2Spend: async () => { chain.posts++; return { id: hash, status: 'queued' }; },
       spend: async (_, asset, amount, dest, options) => {
-        assert.equal(asset, 3);
+        assert.equal(asset, sourceId);
         assert.equal(amount, 2500000000n);
         assert.equal(dest, escrow);
         await options.beforePost();
@@ -123,9 +128,10 @@ function journey(key) {
         throw Error('exit reply lost');
       },
     });
-    const S = { root: {}, asset: v2.V2_ASSETS.find(a => a.id === 3), tab, stableIn: !chain.target, swaps: [],
-      payStable: document.querySelector('[data-stable][data-asset="' + key + '"]').dataset.asset,
-      outStable: document.querySelector('[data-out="' + key + '"]').dataset.out };
+    const S = { root: {}, asset: v2.V2_ASSETS.find(a => a.id === sourceId), tab, stableIn: !chain.target, swaps: [],
+      payStable: tab === 'withdraw' ? null : document.querySelector('[data-stable][data-asset="' + key + '"]').dataset.asset,
+      outStable: sourceId === 4 ? $('sfc-out-eth').querySelector('[data-out="eth"]').dataset.out :
+        $('sfc-out').querySelector('[data-out="' + key + '"]').dataset.out };
     $('sfc-amt').value = '25';
     $('sfc-to').value = owner;
     const view = runInNewContext(cardCode, {
@@ -139,7 +145,7 @@ function journey(key) {
       assert.equal(view.busy(), false);
       return $('sfc-swaps').querySelector('[data-swap]')?.dataset;
     }
-    return { ...view, w, api, action };
+    return { ...view, w, api, action, panel: $('sfc-swaps') };
   }
   return { reload, chain, pay, zap, txs, prompts, permits, messages, localStorage };
 }
@@ -197,7 +203,11 @@ for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold']) {
     assert.ok(kept[0].reclaim);
   });
 
-  test(key + ' interrupted exit, restore and DAI refund', async () => {
+}
+for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold', 'eth', 'wsteth-eth']) {
+  const symbol = key === 'wsteth-eth' ? 'wstETH' : 'DAI';
+  const token = symbol === 'DAI' ? dai : '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0';
+  test(key + ' interrupted exit, restore and ' + symbol + ' refund', async () => {
     const { reload, chain, txs, prompts, messages, localStorage } = journey(key);
     await reload('withdraw').go();
     assert.equal(messages.at(-1), 'exit reply lost');
@@ -209,8 +219,12 @@ for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold']) {
     assert.equal(intent.refund, owner);
     assert.equal(intent.calls.length, key === 'bold' ? 2 : 1);
     assert.equal(intent.calls[0].amount, intent.amount);
-    assert.equal(intent.calls[0].token.toLowerCase(), dai);
-    if (key === 'usds') {
+    assert.equal(intent.calls[0].token.toLowerCase(), token);
+    if (key === 'eth' || key === 'wsteth-eth') {
+      assert.match(prompts[0], /swap it to ETH/);
+      assert.ok(prompts[0].includes('as ' + symbol + '.'));
+      assert.ok(intent.calls[0].data.startsWith('0xac9650d8'));
+    } else if (key === 'usds') {
       assert.ok(intent.calls[0].data.startsWith('0x04e45aaf'));
       assert.equal(arg(intent.calls[0].data, 1), BigInt(C.usds));
       assert.equal(arg(intent.calls[0].data, 3), BigInt(owner));
@@ -253,8 +267,9 @@ for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold']) {
     const late = reload('withdraw');
     const refund = await late.action();
     assert.equal(refund.act, 'refund');
+    assert.ok(late.panel.textContent.includes('take the ' + symbol + ' back'));
     await late.runSwap(refund.swap, refund.act);
-    assert.equal(txs[2].data, late.api.refundCall(intent, dai));
+    assert.equal(txs[2].data, late.api.refundCall(intent, token));
     assert.equal((await late.w.intents())[0].status, 'pending');
     assert.equal((await reload('withdraw').action()).act, 'refund');
     chain.have = 0n;
