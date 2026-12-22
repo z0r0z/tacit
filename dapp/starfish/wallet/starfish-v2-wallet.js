@@ -683,6 +683,22 @@ function checkExodusPayout(stored, to) {
   const was = String(stored || '').toLowerCase(), now = String(to).toLowerCase();
   if (was && was !== now) throw new Error(`This Starfish key already committed its recovery to ${was}. The chain pays the earliest commitment, so a new commitment to ${now} cannot replace it. Recover to ${was}, or use a different Starfish key. Nothing was sent.`);
 }
+// Waits until the chain's time has passed `target` (the commit's time and the contract's REVEAL_DELAY), then returns readings taken at a settled block that is itself
+// past it. The wallet builds the bind from the readings it is handed and refuses ones from before the delay ("not REVEAL_DELAY old yet"), so the readings taken right
+// after the commit (`first`) are not the ones to bind with: the page that waited an hour in its tab would otherwise fail at the last step and ask to start again.
+async function exodusReadsPast(wallet, calls, minimumByChain, options, target, first) {
+  const chainId = first[0].deployment.chainId;
+  for (;;) {
+    checkAbort(options.signal);
+    const timestamp = blockTime(await blockAt('latest', chainId));
+    if (timestamp >= target) {
+      const reads = await exodusReads(wallet, calls, minimumByChain, options);
+      if (reads[0].now >= target) return reads;
+      options.onStage?.('settling', { reads });   // the latest block is past it but the settled one (a couple of blocks back) is not yet
+    } else options.onStage?.('waiting', { reads: first, target, timestamp });
+    await pause(Number(options.pollMs ?? 10_000));
+  }
+}
 async function exodus(wallet, payout, options = {}) {
   const to = bytes(payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentAddresses(deployments.slice(1));
   await assertPayable(hex(to));
@@ -702,15 +718,9 @@ async function exodus(wallet, payout, options = {}) {
     if (n) minimumByChain.set(Number(call.chainId), n > (minimumByChain.get(Number(call.chainId)) || 0n) ? n : minimumByChain.get(Number(call.chainId)));
   }
   options.onStage?.('reading', { commits: sent });
-  const reads = await exodusReads(wallet, calls, minimumByChain, options);
-  const target = reads[0].committed + BigInt(EXODUS_REVEAL_DELAY);
-  for (;;) {
-    checkAbort(options.signal);
-    const block = await blockAt('latest', reads[0].deployment.chainId), timestamp = blockTime(block);
-    if (timestamp >= target) break;
-    options.onStage?.('waiting', { reads, target, timestamp });
-    await pause(Number(options.pollMs ?? 10_000));
-  }
+  const committed = await exodusReads(wallet, calls, minimumByChain, options);
+  const target = committed[0].committed + BigInt(EXODUS_REVEAL_DELAY);
+  const reads = await exodusReadsPast(wallet, calls, minimumByChain, options, target, committed);
   options.onStage?.('binding', { reads });
   const bind = hex(wallet.exodusBindCall(to, elsewhere, exodusReadings(reads)));
   const binding = await sendExodusTx({ chainId: calls[0].chainId, to: calls[0].to, data: bind }, { label: 'Bind Starfish recovery' });
@@ -2489,7 +2499,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodus, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { exodus, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another
