@@ -87,6 +87,18 @@ test('the consent shows the payout address, says every leader is asked, and a re
   refuse = false;
 });
 
+test('what the exit says when it is done is kept for a minute: the card\'s own refresh (a spend still pending) does not take it away', async () => {
+  const TO = '0x' + 'ab'.repeat(20);
+  const wallet = { shortAddress: () => 'cafe', exodusStatus: async () => ({ stage: 'frozen', payout: null }), exodus: async () => ({ payout: TO }), exodusPayoutTo: () => TO, exodusAsksAllLeaders: () => false };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => wallet, getAddress: async () => TO });
+  const { root, accountRoot } = fresh();
+  ui.render({ root, accountRoot }); ui.state.recoverOpen = true; ui.render({ root, accountRoot }); await tick(); await tick();
+  accountRoot.querySelector('[data-v2-exodus]').click(); await tick();
+  accountRoot.querySelector('[data-v2-exodus-confirm]').click(); await tick(); await tick(); await tick();
+  assert.match(ui.state.status, /Done\. Your balance is bound/);
+  assert.ok(Number(ui.state.keepStatus) > Date.now(), 'the result is kept, as a refusal or a reclaim result is');
+});
+
 test('Escape closes the fee details', async () => {
   const ui = createV2Ui({ getWallet: () => null });
   const { root, accountRoot } = fresh();

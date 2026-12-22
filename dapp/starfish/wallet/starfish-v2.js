@@ -700,7 +700,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       ui.status = 'info:Freeze sent. Once it confirms, you can start the emergency exit.'; ui.exodusSt = null;
       seekFrozen(w);
     } catch (e) { ui.status = `error:${e?.message || 'Nothing was sent.'}`; }
-    finally { ui.busy = false; render(); }
+    finally { ui.busy = false; keepStatus(); render(); }
   };
   const startExodus = async () => {
     if (!hasRoot()) return setStatus(NO_ROOT, true);
@@ -713,7 +713,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       const result = await w.exodus(payout, { onStage: (stage) => { ui.status = `info:${stage === 'waiting' ? 'Waiting one hour (required by the contract)…' : stage === 'binding' ? 'Step 2 of 2: binding your balance to the payout address…' : stage === 'reading' || stage === 'settling' ? 'Checking the commit on Ethereum…' : 'Step 1 of 2: committing your payout address…'}`; render(); } });
       ui.status = `info:Done. Your balance is bound to ${shortAddr(result.payout)}. It can be paid out from one day after now.`; ui.exodusSt = null;
     } catch (e) { ui.exodusNote = cancelled(e) ? 'Cancelled in your wallet. Nothing was committed.' : (e?.message || 'Stopped. Nothing was sent.'); ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
-    finally { ui.busy = false; ui.exodusSt = null; render(); }   // read again: the wallet that was connected for the payout changes what the status says
+    finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }   // read again: the wallet that was connected for the payout changes what the status says
   };
   const startPayout = async () => {
     const w = binding();
@@ -723,7 +723,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       const r = await w.exodusPayout({ onStage: (stage, x) => { ui.status = `info:${stage === 'exiting' ? `Paying out (${x.at} of ${x.of}). Confirm in your wallet.` : 'Withdrawing your payout. Confirm in your wallet.'}`; render(); } });
       ui.status = `info:${r.withdrawals.length ? `Done. Your payout went to ${shortAddr(r.payout)}.` : `Nothing is owed to ${shortAddr(r.payout)} right now.`}`;
     } catch (e) { ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
-    finally { ui.busy = false; ui.exodusSt = null; render(); }
+    finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }
   };
   // (the card's click handler sends a signed-out click here too, which opens the sign-in)
   const go = async () => {
