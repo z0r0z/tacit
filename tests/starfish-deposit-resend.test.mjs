@@ -83,6 +83,8 @@ test('a mined deposit with no live receipt after 15 minutes: safe, with Resend n
   leader = { receipt: () => reply(404, {}), spend: () => reply(200, { id: 's1', status: 'queued' }) };
   await T.resendNow(wallet, 's1');
   assert.equal(posts, 1, 'Resend now does not wait for the backoff');
+  assert.equal(rows()[0].tries, 0);
+  assert.equal(rows()[0].retryAt, 0);
   assert.equal(rows()[0].leader, null);
 });
 test('Take it back: only from reclaimAt, and never for a deposit that never mined', () => {
@@ -93,4 +95,83 @@ test('Take it back: only from reclaimAt, and never for a deposit that never mine
   assert.equal(T.standing(refused, { onChain: true, reclaimAt: now / 1000 + 3600, reclaimNow: true }).state, 'reclaimable', 'the node says it may be reclaimed now');
   assert.equal(T.standing(refused, { onChain: false }).state, 'notmade');
   assert.equal(T.standing(refused, {}).state, 'held', 'not yet read: no offer');
+});
+
+test('manual resend checks for a mined revert and rechecks the row after the read', async () => {
+  const hash = '0x' + 'ab'.repeat(32), key = 'tacit-v2-pending:d00d';
+  for (const removed of [false, true]) {
+    store = new Map(); posts = 0;
+    store.set(key, JSON.stringify([row('dead', { depositTx: hash })]));
+    T.configure({ depositReceipt: async () => {
+      if (removed) store.delete(key);
+      return { transactionHash: hash, status: '0x0', blockHash: '0x' + '12'.repeat(32) };
+    } });
+    await assert.rejects(T.resendNow(wallet, 'dead'), removed ? /changed/ : /Check this deposit/);
+    assert.equal(posts, 0);
+    if (removed) assert.deepEqual(rows(), []);
+    else assert.equal(rows()[0].revertedTx, hash);
+  }
+});
+
+test('two refreshes and a poll share one resend while the receipt stays missing', async () => {
+  store = new Map(); posts = 0;
+  const saved = row('abcd');
+  store.set('tacit-v2-pending:d00d', JSON.stringify([saved]));
+  leader = { receipt: () => reply(404, {}), spend: () => reply(200, { id: saved.id, status: 'queued' }) };
+  await Promise.all([T.reconcilePending(wallet), T.reconcilePending(wallet)]);
+  assert.equal(posts, 1);
+  await T.waitReceipt(saved, { short: 'd00d', timeoutMs: 0 });
+  assert.equal(posts, 1);
+  await T.reconcilePending(wallet, { now: Date.now() + 16_000 });
+  assert.equal(posts, 2);
+});
+
+test('a queued reply followed by repeated 404s does not post every second', async () => {
+  store = new Map(); posts = 0;
+  const saved = row('abcd'), clock = Date.now;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([saved]));
+  let now = clock();
+  Date.now = () => now;
+  leader = { receipt: () => { now += 3000; return reply(404, {}); }, spend: () => reply(200, { id: saved.id, status: 'queued' }) };
+  try { await T.waitReceipt(saved, { short: 'd00d', timeoutMs: 6000 }); }
+  finally { Date.now = clock; }
+  assert.equal(posts, 1);
+});
+
+test('a contradicted landing only reopens when the contract still holds the deposit', async () => {
+  const word = value => BigInt(value).toString(16).padStart(64, '0');
+  const reclaim = { asset: word(1), shares: '123', amount: '123', body: word(2), refund: '11'.repeat(20) };
+  for (const action of ['missing', 'refused', 'manual', 'absent', 'offline']) {
+    store = new Map(); posts = 0;
+    const receipt = { id: 'aa11', status: 'landed' };
+    T.pendingPut('d00d', row('aa11', { reclaim, receipt, status: 'landed' }));
+    T.configure({ read: async (_, data) => {
+      if (action === 'offline') throw Error('offline');
+      return '0x' + (data.startsWith('0x1808eeb8') ? word(action === 'absent' ? 0 : 1) + word(1) + word(0) : word(2));
+    } });
+    leader = { receipt: () => action === 'refused' ? reply(200, { id: 'aa11', status: 'refused', error: 'not takeable now' }) : reply(404, {}),
+      spend: () => reply(200, { id: 'aa11', status: 'queued' }) };
+    const stages = [];
+    if (action === 'manual') await T.resendNow(wallet, 'aa11');
+    else await T.reconcilePending(wallet, { onStage: stage => stages.push(stage) });
+    assert.equal(posts, ['missing', 'manual'].includes(action) ? 1 : 0, action);
+    assert.equal(rows()[0].status, posts ? 'queued' : action === 'refused' ? 'refused' : 'landed', action);
+    assert.equal(stages.includes('held'), ['missing', 'refused'].includes(action));
+    assert.deepEqual(rows()[0].reclaim, reclaim);
+  }
+});
+
+test('a matching failed receipt needs two agreeing readers and no successful one', async () => {
+  const hash = '0x' + 'ab'.repeat(32);
+  const failed = { transactionHash: hash, blockHash: '0x' + 'cd'.repeat(32), status: '0x0' };
+  const success = { ...failed, status: '0x1' };
+  const read = (...rows) => wm.depositReceiptFrom(rows.map(row => async () => {
+    if (!row) throw Error('offline');
+    return row;
+  }), hash);
+  assert.equal(await read(failed, null), null);
+  assert.equal(await read(failed, { ...failed, blockHash: hash }), null);
+  assert.equal(await read(failed, { ...failed, transactionHash: failed.blockHash }), null);
+  assert.equal(await read(failed, failed, null), failed);
+  assert.equal(await read(failed, failed, success), success);
 });

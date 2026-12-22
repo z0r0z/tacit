@@ -1,0 +1,314 @@
+// Offline adapter with synthetic notes and the shipped WASM pricing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
+
+const DAPP = new URL('../dapp/', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  const r = await next(s, c);
+  return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
+}`));
+const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+const { __test: W } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const { sweepGift } = await import('../dapp/starfish/wallet/gift.js');
+
+const word = n => BigInt(n).toString(16).padStart(64, '0');
+const priv = 'tacit2:' + 'a'.repeat(100), eth = '0x' + 'bb'.repeat(20);
+function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
+  const calls = [], notes = [400000000, 600000000, 500000000, 0].map(value => ({ asset: 3, value }));
+  notes.push({ asset: 3, value: 900000000, spent: 0 }, { asset: 1, value: 900000000 });
+  const wallet = {
+    shortAddress: () => 'tacit2:test', height: () => 0n,
+    notes() { calls.push('notes'); return JSON.stringify(notes); },
+    send(...args) { calls.push(['send', ...args.slice(2)]); throw Error('stop at build'); },
+    exit(...args) { calls.push(['exit', ...args.slice(2)]); throw Error('stop at build'); },
+  };
+  globalThis.__tacitV2 = { routeFetch: async url => {
+    const path = new URL(url, 'https://offline.invalid').pathname.split('/').pop();
+    calls.push(path);
+    const data = { state: { height: 0 }, fee: { assets: [{ asset, fee: String(fee) }] },
+      deposits: { deposits: [] }, 'pending-notes': { leaves: [], memos: [] } };
+    assert.ok(path in data, path);
+    return { ok: true, json: async () => data[path] };
+  } };
+  W.configure({
+    maxTip: undefined,
+    keccak: () => '0x' + word(1),
+    read: async (_, data) => {
+      if (data === '0xa7c7a872') return '0x' + word(126976);
+      if (data.startsWith('0xf4c04d8f')) {
+        // The fixture router returns distinct escrows for distinct intent nonces.
+        const nonce = data.slice(10 + 10 * 64, 10 + 11 * 64);
+        return '0x' + (nonce === word(2) ? '35' : '34').repeat(20).padStart(64, '0');
+      }
+      if (!data.startsWith('0xb5217bb4')) return '0x' + word(1);
+      calls.push('pool');
+      return '0x' + word(pool) + word(100000000);
+    },
+  });
+  return { wallet, calls, notes };
+}
+
+for (const to of [priv, eth]) {
+  const exit = to === eth;
+  test((exit ? 'Exit' : 'Send') + ' checks the same two notes and fee before consent', async () => {
+    const { wallet, calls } = fixture();
+    const confirm = info => { calls.push('confirm'); return true; };
+    await assert.rejects(W.send(wallet, 3, 1098000001n, to, { confirm }), /Not enough in two notes.*10\.98 DAI/);
+    assert.deepEqual(calls.filter(x => ['state', 'fee', 'pool', 'notes', 'confirm'].includes(x) || Array.isArray(x)), ['state', 'pool', 'fee', 'notes']);
+    await assert.rejects(W.send(wallet, 3, 1098000000n, to, { confirm(info) {
+      assert.match(info.note, /10\.98 DAI/);
+      assert.equal(info.exit, exit);
+      assert.equal(info.exitProceeds, exit ? '1096902000' : undefined);
+      return confirm(info);
+    } }), /stop at build/);
+    assert.deepEqual(calls.slice(-2), ['confirm', [exit ? 'exit' : 'send', 1098000000n, 2000000n]]);
+    await assert.rejects(W.send(wallet, 3, 500000000n, to, { confirm: () => false }), /Cancelled/);
+  });
+}
+
+test('at 1.5 units per share the last rounded unit fits, the next does not', async () => {
+  const { wallet } = fixture(200000000n, 5000000n);
+  const { send, gross, partial } = await W.sendable(wallet, 3);
+  assert.deepEqual([send, gross, partial], [1642500001n, 2250000001n, true]);
+  await assert.rejects(W.send(wallet, 3, send + 1n, priv), /16\.42500001 DAI/);
+  await assert.rejects(W.send(wallet, 3, send, priv, { confirm: () => true }), /stop at build/);
+});
+
+test('Gift still retries a smaller amount when the quoted fee rises', async () => {
+  const { wallet, calls } = fixture();
+  const adapter = {
+    balances: async () => ({}), sendable: async () => ({ send: 1098000001n }),
+    send: (...args) => W.send(wallet, ...args),
+  };
+  await assert.rejects(sweepGift(adapter, { asset: 3, to: priv, feeUnits: 2000000n }), /stop at build/);
+  assert.equal(calls.filter(x => x === 'fee').length, 2);
+});
+
+test('card and wallet show the limit separately from the net exit quote', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const { formatValue } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  const load = (file, name) => {
+    const src = readFileSync(new URL('../dapp/starfish/' + file, import.meta.url), 'utf8');
+    const start = src.indexOf('function ' + name + '(');
+    return runInNewContext('(' + src.slice(start, src.indexOf('\n}', start) + 2) + ')', { formatValue, confirm: text => text, reloadAdvice: name === 'plain' ? load(file, 'reloadAdvice') : undefined });
+  };
+  const card = load('card.js', 'confirmSpend'), plain = load('card.js', 'plain');
+  const walletConfirm = load('wallet/starfish-v2.js', 'confirmV2Spend');
+  const { wallet } = fixture();
+  await assert.rejects(W.send(wallet, 3, 1000000000n, eth, { confirm(info) {
+    for (const text of [card(info), walletConfirm(info)]) {
+      assert.match(text, /9\.99 DAI/);
+      assert.match(text, /Maximum amount for one spend after the node fee: 10\.98 DAI/);
+    }
+    return false;
+  } }), /Cancelled/);
+  await assert.rejects(W.send(wallet, 3, 1100000000n, eth), e => {
+    assert.match(plain(e), /10\.98 DAI/);
+    assert.equal(plain(e), e.message);
+    return true;
+  });
+});
+
+test('no usable notes beyond the fee means zero available', async () => {
+  const { wallet, notes } = fixture();
+  notes.splice(0, 3, { asset: 3, value: 2000000 });
+  assert.equal((await W.sendable(wallet, 3)).send, 0n);
+  await assert.rejects(W.send(wallet, 3, 100000000n, priv), /maximum .* 0 DAI/i);
+});
+
+test('high rates do not truncate the limit at four units per share', async () => {
+  const { wallet } = fixture(900000000n);
+  const max = 1098000000n * 5n + 4n;
+  assert.equal((await W.sendable(wallet, 3)).send, 1098000000n * 4n + 1000n, 'Gift keeps its original ceiling');
+  await assert.rejects(W.send(wallet, 3, max, priv, { confirm: () => false }), /Cancelled/);
+  await assert.rejects(W.send(wallet, 3, max + 1n, priv), /54\.90000004 DAI/);
+});
+
+test('checked price overflow cannot make an oversized amount look affordable', async () => {
+  const top = (1n << 64n) - 1n;
+  const { wallet, notes } = fixture(top);
+  notes.splice(0, notes.length, { asset: 3, value: String(top) });
+  W.configure({ read: async (_, data) => data.startsWith('0xb5217bb4') ? '0x' + word(top) + word(top) : '0x' + word(1) });
+  const last = ((1n << 128n) - 1n) / (top + 100000000n);
+  assert.equal((await W.sendable(wallet, 3)).send, 10n ** 16n);
+  await assert.rejects(W.send(wallet, 3, last, priv, { confirm: () => false }), /Cancelled/);
+  await assert.rejects(W.send(wallet, 3, last + 1n, priv), /Not enough in two notes/);
+});
+
+function tacFixture(total = 1000000000n) {
+  const f = fixture(100000000n, 100000000n, 2);
+  f.notes.splice(0, f.notes.length, { asset: 2, value: 400000000 }, { asset: 2, value: Number(total - 400000000n) });
+  return f;
+}
+
+for (const to of [priv, eth]) {
+  test((to === eth ? 'Exit' : 'Send') + ' never suggests a two-note maximum below the fee threshold', async () => {
+    const { wallet, calls } = tacFixture();
+    const stages = [];
+    await assert.rejects(W.send(wallet, 2, 10000000000n, to, {
+      confirm: () => assert.fail('unexpected confirmation'), onStage: stage => stages.push(stage),
+    }), e => {
+      assert.equal(e.said, true);
+      assert.match(e.message, /fee.*too high/i);
+      assert.doesNotMatch(e.message, /9 TAC|maximum/i);
+      return true;
+    });
+    assert.equal(stages.filter(s => s === 'fee').length, 1);
+    assert.equal(calls.filter(c => c === 'fee').length, 1);
+    assert.ok(!calls.some(Array.isArray));
+    await assert.rejects(W.send(wallet, 2, 900000000n, to), /more than this page pays/);
+  });
+}
+
+test('use the fee in value units and include the exact 5% boundary', async () => {
+  // One TAC in fee shares pays out 0.999 TAC. 19.98 TAC is the first amount that fits.
+  for (const delta of [-1n, 0n]) {
+    const { wallet } = tacFixture(2098000000n + delta);
+    await assert.rejects(W.send(wallet, 2, 10000000000n, priv), delta ? /fee.*too high/i : /19\.98 TAC/);
+    if (!delta) await assert.rejects(W.send(wallet, 2, 1998000000n, priv, { confirm: () => false }), /Cancelled/);
+  }
+});
+
+test('fixed overrides allow the maximum, dynamic policies are evaluated only for the requested amount', async () => {
+  const { wallet } = tacFixture();
+  const seen = [];
+  W.configure({ maxTip: (_, amount) => { seen.push(amount); return amount / 20n; } });
+  await assert.rejects(W.send(wallet, 2, 10000000000n, priv), e => {
+    assert.match(e.message, /not enough in two notes/i);
+    assert.doesNotMatch(e.message, /9 TAC|maximum/i);
+    return true;
+  });
+  await assert.rejects(W.send(wallet, 2, 10000000000n, priv, { maxTip: 100000000n }), /9 TAC/);
+  assert.deepEqual(seen, [10000000000n]);
+  W.configure({ maxTip: { 2: 100000000n } });
+  await assert.rejects(W.send(wallet, 2, 10000000000n, priv), /9 TAC/);
+});
+
+// Exercise the actual exit path, using a synthetic proof and stopping before posting.
+function swapFixture() {
+  const { wallet, calls } = fixture();
+  wallet.exit = () => {
+    calls.push('prove');
+    let sized = false;
+    return { payload() {
+      if (sized) { calls.push(['exit']); throw Error('stop before posting'); }
+      sized = true;
+      return new Uint8Array(400);
+    } };
+  };
+  const store = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
+  } });
+  const hash = '0x' + word(10), receipt = { transactionHash: hash, blockHash: '0x' + word(11), status: '0x1' };
+  const rows = () => W.intentsRead(wallet.shortAddress());
+  W.configure({ owner: eth, exitAndCall: true, pollMs: 0,
+    sendTx: async () => { calls.push('publish'); return hash; },
+    intentReceipt: async () => receipt });
+  function swap(options = {}, amount = 1000000000n, to = eth, nonce = 1n) {
+    return W.exitAndCall(wallet, 3, amount, { nonce, to, refund: eth, deadline: Math.floor(Date.now()/1000) + 3600 }, options);
+  }
+  return { calls, rows, swap, receipt };
+}
+
+test('publication needs a matching mined receipt before the withdrawal', async () => {
+  for (const outcome of ['success', 'mismatch', 'revert', 'lost']) {
+    const { calls, rows, swap, receipt } = swapFixture();
+    let reads = 0;
+    W.configure({ intentReceipt: async () => {
+      if (!reads++) throw Error('temporary failure');
+      if (outcome === 'mismatch') return { ...receipt, transactionHash: '0x' + word(99) };
+      if (outcome === 'revert') return { ...receipt, status: '0x0' };
+      if (outcome === 'lost') return {};
+      return receipt;
+    } });
+    await assert.rejects(swap(), outcome === 'success' ? /stop before posting/ : outcome === 'revert' ? /refused/ : /unconfirmed/);
+    assert.equal(reads, 2);
+    assert.equal(calls.filter(x => x === 'publish').length, 1);
+    assert.ok(calls.indexOf('prove') >= 0 && calls.indexOf('prove') < calls.indexOf('publish'));
+    assert.equal(calls.some(Array.isArray), outcome === 'success');
+    assert.equal(rows()[0]?.status, outcome === 'success' ? 'announced' : outcome === 'revert' ? undefined : 'saved');
+  }
+});
+
+test('local-only backup precedes withdrawal and a stale decision leaves no draft', async () => {
+  const { calls, rows, swap } = swapFixture();
+  const to = '0x' + '33'.repeat(20);
+  let active = true;
+  await assert.rejects(swap({ current: () => active, publishIntent() { active = false; return true; } }, undefined, to), /Wallet changed/);
+  assert.deepEqual(rows(), []);
+  await assert.rejects(swap({ publishIntent: () => false, backupIntent(text) {
+    const [item] = JSON.parse(text).intents;
+    assert.equal(item.escrow, rows()[0].escrow);
+    assert.equal(item.intent.to, to);
+    calls.push('backup');
+  } }, undefined, to), /stop before posting/);
+  assert.deepEqual(calls.filter(x => x === 'publish' || x === 'backup' || Array.isArray(x)).map(x => Array.isArray(x) ? x[0] : x), ['backup', 'exit']);
+});
+
+test('two-note refusal comes before any publication or draft', async () => {
+  const { calls, rows, swap } = swapFixture();
+  await assert.rejects(swap({}, 1098000001n), /Not enough in two notes/);
+  assert.deepEqual(rows(), []);
+  assert.ok(!calls.includes('publish'));
+});
+
+for (const source of ['recover', 'restore']) {
+  test(source + ' preserves a local withdrawal saved during escrow validation', async () => {
+    const { swap, rows } = swapFixture();
+    const wallet = { shortAddress: () => 'tacit2:test' };
+    const escrow = '0x' + '56'.repeat(20);
+    const intent = { asset: '0x' + word(3), amount: '1000', bounty: '0', nonce: '7', deadline: '9999999999',
+      calls: [], outTokens: [], minOuts: [], to: eth, refund: eth, canceller: eth };
+    let resume;
+    const result = new Promise(resolve => { resume = resolve; });
+    let entered;
+    const validating = new Promise(resolve => { entered = resolve; });
+    const logs = [{ topics: ['', '0x' + word(escrow)], data: '0x' + word(32) + W.encodeIntent(intent) }];
+    W.configure({ getLogs: async () => logs, readEach: async () => { entered(); return result; } });
+    const lookup = source === 'recover' ? W.recoverIntents(wallet) : W.importIntents(wallet, JSON.stringify([{ escrow, intent }]));
+    await validating;
+    W.configure({ readEach: undefined });
+    await assert.rejects(swap({ announce: false }), /stop before posting/);
+    const first = rows()[0].escrow;
+    resume(Array(3).fill('0x' + word(escrow)));
+    await lookup;
+    assert.deepEqual(JSON.parse(W.exportIntents(wallet)).intents.map(r => r.escrow), [first, escrow]);
+  });
+}
+
+test('publication removes only a known unsent draft and preserves an ambiguous submission', async () => {
+  for (const phase of ['prepare', 'submit', 'unknown']) {
+    const { rows, swap, calls } = swapFixture();
+    const error = Object.assign(new Error('request already pending'), { code: -32002 });
+    W.configure({ sendTx: async ({ onWalletPhase }) => {
+      if (phase !== 'unknown') onWalletPhase('prepare');
+      if (phase === 'submit') onWalletPhase('submit');
+      throw error;
+    } });
+    await assert.rejects(swap(), e => phase === 'prepare'
+      ? e.cause === error && /request open/.test(e.message)
+      : /unconfirmed/.test(e.message));
+    assert.deepEqual(rows().map(r => r.status), phase === 'prepare' ? [] : ['saved']);
+    assert.equal(calls.some(Array.isArray), false);
+  }
+});
+
+test('a new nonce cannot silently republish a saved unsent withdrawal', async () => {
+  const { calls, rows, swap } = swapFixture();
+  await assert.rejects(swap(), /stop before posting/);
+  W.pendingPut('tacit2:test', { id: 'local:old', status: 'unsent', kind: 'send', asset: 3,
+    amount: '1000000000', recipient: rows()[0].escrow, payload: '0x01' });
+  for (const options of [{}, { confirmNewSwap: () => false }, { confirmNewSwap: async () => false }]) {
+    await assert.rejects(swap(options, undefined, eth, 2n), /unsent withdrawal/);
+  }
+  assert.equal(calls.filter(x => x === 'publish').length, 1);
+  assert.equal(rows().length, 1);
+  await assert.rejects(swap({ confirmNewSwap: () => true }, undefined, eth, 2n), /stop before posting/);
+  assert.equal(calls.filter(x => x === 'publish').length, 2);
+  assert.equal(rows().length, 2);
+});

@@ -18,7 +18,7 @@ if (!globalThis.crypto) globalThis.crypto = dom.window.crypto;
 
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { prfBytesToScalar } from '../dapp/prf-wallet.js';
-import { guardProvider, declinedWords, stillWaiting, promptOpen, QUIET_MS, RETRY_QUIET_MS, QUICK_MS, SLOW_MS } from '../dapp/wallet-prompts.js';
+import { checkedPrompt, guardProvider, declinedWords, stillWaiting, promptOpen, QUIET_MS, RETRY_QUIET_MS, QUICK_MS, SLOW_MS } from '../dapp/wallet-prompts.js';
 import { makeEvmWallet } from '../dapp/evm-wallet.js';
 import { UserStopped } from '../dapp/trade/wallet.js';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -331,6 +331,20 @@ console.log('\n— a wallet that is a Proxy (MetaMask\'s window.ethereum) and do
   ok('guarding it again and again does not throw', threw === null);
   ok('and it still answers', accts?.[0] === '0x1');
   ok('the guard leaves nothing fixed on the wallet', Object.getOwnPropertySymbols(target).every((k) => Object.getOwnPropertyDescriptor(target, k).configurable));
+}
+
+// A stale wrapper and a replaced request method must both fail before dispatch.
+for (const scenario of ['older wrapper', 'replaced request']) {
+  let calls = 0, attempts = 0;
+  const provider = { request: async () => { calls++; } };
+  if (scenario === 'older wrapper') globalThis[Symbol.for('tacit.promptGuarded')].add(provider);
+  else {
+    guardProvider(provider);
+    provider.request = async () => { calls++; };
+  }
+  const error = await checkedPrompt(provider, { method: 'eth_sendTransaction', params: [{}] }, () => attempts++).catch(e => e);
+  ok(scenario + ' requires reload', error?.code === 4100 && error.reloadWallet && /Reload this page/.test(error.message));
+  ok(scenario + ' blocks the attempt and wallet call', attempts === 0 && calls === 0);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
