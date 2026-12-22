@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=28505497';
+} from '/starfish/wallet/starfish-v2.js?cb=1c45b861';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -47,7 +47,7 @@ const concat = (...xs) => {
   return out;
 };
 const assetWord = (id) => word(id);
-const tokenName = (id) => V2_ASSETS.find((x) => x.id === id)?.symbol || `asset ${id}`;
+const tokenName = (id) => (cfg.assets || V2_ASSETS).find((x) => x.id === id)?.symbol || `asset ${id}`;
 const now = () => Math.floor(Date.now() / 1000);
 const json = (x) => { try { return JSON.parse(x); } catch { return []; } };
 
@@ -131,6 +131,16 @@ async function readBytes32(to, selector, fallback = null) {
 }
 async function chainInfo() {
   const c = configuredContracts();
+  // TidePool (four ERC-20 slots, no TAC switch): its tokens are read by tokenOf and fill the wallet's four never-pay-this fields
+  if (Array.isArray(c.tokens)) {
+    const [t1, t2, t3, t4] = await Promise.all([1, 2, 3, 4].map(async (i) => {
+      const a = `0x${(await readWordQuorum(c.chain, `${SEL.tokenOf}${assetWord(i)}`)).slice(24)}`;
+      if (String(c.tokens[i - 1] || '').toLowerCase() !== a) throw new Error(`The chain names ${a} for asset ${i} where this page was configured with ${c.tokens[i - 1]}. Nothing was prepared.`);
+      return a;
+    }));
+    const boxHash = await readBytes32(c.boxes, SEL.boxHash, c.boxHash || null);
+    return { chain: c.chain, zap: c.zap, boxes: c.boxes, registry: c.registry, tac: t2, switchedTac: t1, dai: t3, wsteth: t4, boxHash };
+  }
   const fallback = {
     chain: c.chain,
     zap: c.zap,
@@ -154,10 +164,19 @@ async function initWallet() {
   const [, info] = await Promise.all([wasmReady, chainInfo()]);
   return info;
 }
-function storageGet(k) { try { return globalThis.localStorage?.getItem(k) || null; } catch { return null; } }
+// A second deployment on this site (the SPX page's TidePool) keeps its records apart: `cfg.storeTag` prefixes every key this wallet writes,
+// so its pending deposits, counters, boxes and activity never show in Starfish beta's wallet, which shares the origin's storage. Unset: the keys as ever.
+function tagged(s) {
+  const t = cfg.storeTag;
+  if (!t || !s) return s;
+  const k = (x) => `${t}|${x}`;
+  return { getItem: (x) => s.getItem(k(x)), setItem: (x, v) => s.setItem(k(x), v), removeItem: (x) => s.removeItem(k(x)) };
+}
+const store = () => { try { return tagged(globalThis.localStorage || null); } catch { return null; } };
+function storageGet(k) { try { return store()?.getItem(k) || null; } catch { return null; } }
 let storageFailed = false;
-const activityStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
-function storageSet(k, v) { try { globalThis.localStorage?.setItem(k, v); return true; } catch { storageFailed = true; return false; } }
+const activityStore = store;
+function storageSet(k, v) { try { store()?.setItem(k, v); return true; } catch { storageFailed = true; return false; } }
 function countersKey(short) { return `tacit-v2-counters:${short}`; }
 function restoreCounters(wallet, short) {
   try {
@@ -211,6 +230,7 @@ const POOL_AGREE_BPS = 50n;
 const poolWorth = (asset, r) => { const t = new AssetTerms(Number(asset), readWord(r), readWord(r, 1)); try { return BigInt(t.paidOut(1_000_000_000n)); } finally { t.free?.(); } };
 async function chainPool(asset, direction = 'deposit', withCap = true) {
   const c = configuredContracts(), key = assetWord(asset), data = `0x${SEL.pools}${key}`;
+  withCap &&= !c.noCaps;   // a deployment with no caps (TidePool) has no capOf to read
   const capAsk = withCap ? read(c.chain, `0x${SEL.capOf}${key}`) : null;
   capAsk?.catch(() => {});   // awaited below; a pool read that fails first is the error that shows
   let poolResult;
@@ -2392,7 +2412,7 @@ function adapter(root) {
       const unavailable = () => new Error('This browser could not save the migration address. No new address was provided. Enable browser storage and try again.');
       const put = (k, value) => { storage.setItem(k, value); if (storage.getItem(k) !== value) throw unavailable(); };
       try {
-        storage = globalThis.localStorage;
+        storage = store();
         if (!storage?.getItem || !storage?.setItem) throw unavailable();
         // Recover the shared box counter from every asset record, including a prior interrupted write.
         const cached = new Map();

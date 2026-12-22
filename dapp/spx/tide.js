@@ -1,0 +1,475 @@
+// The Tide Pool on the SPX page: SPX held in the V1 DeFi pool, as notes, as SPX/ETH or SPX/TAC liquidity, or farming, moves in one press into
+// the Tide Pool's SPX/WETH LP slot, where it earns the pair's swap fees and a share of every private spend's fee.
+//
+// The V1 side is the ordinary V1 operations the page already runs (farm exit, liquidity out, private withdrawal), each paying one deposit box of
+// the reader's Tide Pool keys. TideBoxes (contracts/starfish/src/TideBoxes.sol) then turns the box's ETH and SPX into SPX/WETH LP, wraps it into
+// the slot's token and makes the deposit, all in one call signed by the box's owner. No new V1 operation, and no V1 key ever signs for the Tide Pool.
+//
+// What leaves V1 is public: each withdrawal shows the box and the amount, as any V1 withdrawal does. What is private is what follows: the deposit's
+// note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
+//
+// The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
+import { jsonRpc } from '/json-rpc.js?cb=03f17406';
+
+// The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
+// fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
+const MAINNET = {
+  chainId: 1,
+  asset: 1,
+  chain: null,
+  boxes: null,
+  zap: null,
+  wrapper: null,
+  tokens: null,
+  registry: null,
+  born: null,
+  node: 'https://api.tacit.finance/tide',
+  // the relay that sends completions and is paid from the box (as server/starfish-move.mjs for Starfish beta); null: the reader's wallet sends it
+  relay: null,
+  spx: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c',
+  pair: '0x52c77b0cb827afbad022e6d6caf2c44452edbc39',
+  weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+  // the slot's token is the pair's LP held at 10^4 (ScaledToken): one LP base unit is SCALE of it
+  scale: 10_000n,
+};
+export const TIDE = Object.freeze({ ...MAINNET, ...(globalThis.__tacitTide?.deployment || {}) });
+export const TIDE_ASSETS = Object.freeze([
+  { id: 1, key: 'spxlp', symbol: 'SPX/ETH LP', name: 'SPX/WETH liquidity', decimals: 22 },
+  { id: 2, key: 'pepelp', symbol: 'PEPE/ETH LP', name: 'PEPE/WETH liquidity', decimals: 18 },
+  { id: 3, key: 'bold', symbol: 'BOLD', name: 'BOLD', decimals: 18 },
+  { id: 4, key: 'taclp', symbol: 'TAC/ETH LP', name: 'TAC/ETH Precision liquidity', decimals: 17 },
+]);
+export const MOVE_BASE = 0x54500000;
+export const UNIT = 10n ** 10n;
+// what a completion asks for is this much under what the box makes, so a price that moves between the quote and the block still covers it;
+// the rest goes back into the box as LP, and the next move takes it first
+export const ROOM_BPS = 30n;
+const FLAG = 'tacit-tide';
+export const deployed = () => !!TIDE.chain && !!TIDE.boxes && !!TIDE.zap && Array.isArray(TIDE.tokens);
+/// Shown on the SPX page: always once deployed; before then only to a browser with localStorage['tacit-tide'] = '1' (the plan, no button).
+export function tideOpen(storage = globalThis.localStorage) {
+  if (deployed()) return true;
+  try { return storage?.getItem(FLAG) === '1'; } catch { return false; }
+}
+
+const lc = (x) => String(x).toLowerCase();
+const word = (x) => BigInt(x).toString(16).padStart(64, '0');
+const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const sum = (xs, f = (x) => x) => xs.reduce((a, x) => a + BigInt(f(x) ?? 0), 0n);
+
+// ---- the plan: what moves, in what order --------------------------------------------------------------------------------------------------
+//
+// holdings (from the host, values in V1 units: SPX in its unit, ETH in 1e-8 ETH, TAC in 1e-8 TAC):
+//   spx:   [{ key, units }]                                       SPX notes not held by another action
+//   lps:   [{ key, pid, pair, units, spx, other, otherKind }]     liquidity notes, with what taking them out gives (otherKind 'eth' or 'tac')
+//   farms: [{ key, pid, pair, shares, spx, other, otherKind, unlockAt }]   farm positions on those pools
+// Liquidity and farms that hold no SPX are not this move's.
+export function planMove(h, now = Math.floor(Date.now() / 1000), pick = () => true) {
+  const steps = [], kept = [];
+  const farms = (h.farms || []).filter((f) => BigInt(f.spx || 0) > 0n && pick(`farm:${f.key}`));
+  const lps = (h.lps || []).filter((l) => BigInt(l.spx || 0) > 0n && pick(`lp:${l.key}`));
+  const notes = pick('spx') ? (h.spx || []) : [];
+  const open = farms.filter((f) => !(Number(f.unlockAt || 0) > now));
+  for (const f of farms) if (!open.includes(f)) kept.push({ id: `farm:${f.key}`, why: 'locked', until: Number(f.unlockAt) });
+  for (const f of open) steps.push({ id: `farm:${f.key}`, kind: 'farm', key: f.key, pid: f.pid, pair: f.pair });
+  for (const l of lps) steps.push({ id: `lp:${l.key}`, kind: 'lp', key: l.key, pid: l.pid, pair: l.pair });
+  const out = [...open, ...lps];
+  const spx = sum(notes, (n) => n.units) + sum(out, (x) => x.spx);
+  const eth = sum(out.filter((x) => x.otherKind === 'eth'), (x) => x.other);
+  const tac = sum(out.filter((x) => x.otherKind === 'tac'), (x) => x.other);
+  if (spx > 0n) steps.push({ id: 'spx', kind: 'spx' });
+  if (eth > 0n) steps.push({ id: 'eth', kind: 'eth' });
+  if (spx > 0n || eth > 0n) steps.push({ id: 'box', kind: 'box' });
+  return { steps, spx, eth, tac, kept };
+}
+const PAIR_WORD = (pair) => String(pair || '').replace(/cETH/g, 'ETH');
+export function stepLabel(s) {
+  if (s.kind === 'farm') return `Out of your ${PAIR_WORD(s.pair)} farm`;
+  if (s.kind === 'lp') return `Your ${PAIR_WORD(s.pair)} liquidity out`;
+  if (s.kind === 'spx') return 'SPX to your Tide Pool box';
+  if (s.kind === 'eth') return 'The ETH beside it, to the same box';
+  return 'Into the Tide Pool, private';
+}
+
+/// The units a completion asks for, from what the box makes of the slot's token (`made`, base units) less the tip, ROOM_BPS under it.
+export function unitsFor(made, tip = 0n) {
+  const usable = BigInt(made) * (10_000n - ROOM_BPS) / 10_000n;
+  return usable > BigInt(tip) ? (usable - BigInt(tip)) / UNIT : 0n;
+}
+
+// ---- the move's record, per V1 sign-in: which box, and which steps are done. The keys alone find the box again; this only resumes. --------
+const jobKey = (pub) => `tacit-tide-move-v1:${String(pub).slice(0, 16)}`;
+export function readJob(pub, storage = globalThis.localStorage) {
+  try {
+    const j = JSON.parse(storage.getItem(jobKey(pub)) || 'null');
+    return j && j.v === 1 && Number.isSafeInteger(j.n) && /^0x[0-9a-f]{40}$/.test(j.box) && Array.isArray(j.steps) ? j : null;
+  } catch { return null; }
+}
+export function writeJob(pub, job, storage = globalThis.localStorage) {
+  try { if (job) storage.setItem(jobKey(pub), JSON.stringify(job)); else storage.removeItem(jobKey(pub)); } catch { /* the keys still find the box */ }
+}
+/// A new move into box `n` (at `box`), with the steps of `plan` and the ETH notes held now: only ETH that arrives after this is the move's.
+/// SPX notes held now are kept out too when the reader left "Private SPX" out (`spxKeys`): then only the SPX the liquidity steps free is sent.
+export const newJob = (n, box, plan, ethKeys, spxKeys = []) => ({ v: 1, n, box: lc(box), steps: plan.steps, done: [], sent: [], eth0: [...ethKeys], spx0: [...spxKeys], at: Date.now() });
+
+// ---- chain reads: every read that names a box goes through the private route or not at all -----------------------------------------------
+const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
+const SEL = { balanceOf: '70a08231', quoteMint: 'f69efc19', getReserves: '0902f1ac', totalSupply: '18160ddd' };
+let node = null;
+export function chainOf() {
+  if (globalThis.__tacitTide?.chain) return globalThis.__tacitTide.chain;
+  if (!node) {
+    const rpc = jsonRpc(URLS, walletRpcFetch(1, { sensitive: () => true }));
+    node = { rpc, read: (to, data) => rpc('eth_call', [{ to, data }, 'latest']) };
+  }
+  return node;
+}
+const asWord = (x, i = 0) => { const s = String(x || '').replace(/^0x/, ''); if (s.length < 64 * (i + 1)) throw said('Ethereum could not be read just now. Try again in a moment.'); return BigInt('0x' + s.slice(64 * i, 64 * i + 64)); };
+/// What box `address` holds of what a completion uses: ETH, SPX, the pair's LP and the slot's token (base units), and whether it was ever used.
+export async function boxHolds(address, c = chainOf()) {
+  const bal = (t) => c.read(t, `0x${SEL.balanceOf}${word(address)}`).then(asWord);
+  const [code, eth, spx, lp, wrapped] = await Promise.all([
+    c.rpc('eth_getCode', [address, 'latest']), c.rpc('eth_getBalance', [address, 'latest']).then(BigInt),
+    bal(TIDE.spx), bal(TIDE.pair), TIDE.wrapper ? bal(TIDE.wrapper) : 0n,
+  ]);
+  return { address: lc(address), eth, spx, lp, wrapped, created: code !== '0x', used: code !== '0x' || eth > 0n || spx > 0n || lp > 0n || wrapped > 0n };
+}
+/// The slot's token box `b` makes, by LpZap's own quote of the LP its ETH and SPX mint (base units).
+export async function boxMakes(b, c = chainOf()) {
+  const minted = b.eth > 0n || b.spx > 0n ? asWord(await c.read(TIDE.zap, `0x${SEL.quoteMint}${word(b.eth)}${word(b.spx)}`)) : 0n;
+  return b.wrapped + (b.lp + minted) * TIDE.scale;
+}
+/// What `lp` base units of the pair are worth: { spx (base units), eth (wei) }. A public read of the pair: it names no one.
+export async function lpWorth(lp, c = chainOf()) {
+  const [r, s] = await Promise.all([c.read(TIDE.pair, `0x${SEL.getReserves}`), c.read(TIDE.pair, `0x${SEL.totalSupply}`)]);
+  const r0 = asWord(r, 0), r1 = asWord(r, 1), ts = asWord(s);
+  if (!ts) return { spx: 0n, eth: 0n };
+  const spxFirst = lc(TIDE.spx) < lc(TIDE.weth);
+  return { spx: BigInt(lp) * (spxFirst ? r0 : r1) / ts, eth: BigInt(lp) * (spxFirst ? r1 : r0) / ts };
+}
+/// About the LP that `spx` (base units) and `eth` (wei) make: LpZap's own quote once deployed, before then the pair's value share less its
+/// fee on the half that is swapped. With what that LP is worth. For the panel's figure only: a completion asks the zap again.
+export async function estimate(spx, eth, c = chainOf()) {
+  if (spx <= 0n && eth <= 0n) return { lp: 0n, spx: 0n, eth: 0n };
+  let lp;
+  if (deployed()) lp = asWord(await c.read(TIDE.zap, `0x${SEL.quoteMint}${word(eth)}${word(spx)}`));
+  else {
+    const [r, s] = await Promise.all([c.read(TIDE.pair, `0x${SEL.getReserves}`), c.read(TIDE.pair, `0x${SEL.totalSupply}`)]);
+    const spxFirst = lc(TIDE.spx) < lc(TIDE.weth), rS = asWord(r, spxFirst ? 0 : 1), rE = asWord(r, spxFirst ? 1 : 0), ts = asWord(s);
+    if (!rS || !rE || !ts) return null;
+    const value = spx * rE / rS + eth;   // in wei
+    lp = value * ts / (2n * rE) * 9_985n / 10_000n;
+  }
+  return { lp, ...await lpWorth(lp, c) };
+}
+/// Every box of this move these keys have used, oldest first, and the first never used.
+export async function scanBoxes(w, c = chainOf(), { misses = 3, max = 256 } = {}) {
+  const used = [];
+  let next = null;
+  for (let n = 0, miss = 0; miss < misses && n < max; n += 3) {
+    const got = await Promise.all([n, n + 1, n + 2].map(async (k) => ({ n: k, ...await boxHolds(lc(await w.boxAt(MOVE_BASE + k, TIDE.asset)), c) })));
+    for (const b of got) { if (b.used) { used.push(b); miss = 0; } else { if (next == null) next = b; miss++; } }
+  }
+  if (next == null) throw said('No unused deposit box was found. Try again in a moment.');
+  return { used, next };
+}
+
+// ---- the relay (when there is one): it sends the completion and takes its tip in the slot's token ------------------------------------------
+let routed = null;
+const relayFetch = (path, init) => {
+  const url = `https://api.tacit.finance${TIDE.relay}${path}`;
+  if (globalThis.__tacitTide?.relayFetch) return globalThis.__tacitTide.relayFetch(url, init);
+  routed ||= apiFetch({ fetchImpl: () => Promise.reject(said('The private route is not answering. Try again in a minute.', { routeDown: true })), ask: () => false });
+  return routed(url, init);
+};
+async function relayQuote() {
+  let r, j;
+  try { r = await relayFetch('/quote'); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
+  if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.tip))) throw said('The relay is not taking moves right now. Try again in a little while.');
+  return { relay: lc(j.relay), tip: BigInt(j.tip) };
+}
+async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, waitMs = 12 * 60e3 } = {}) {
+  let job = null;
+  const r = await relayFetch('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data }) }).catch(() => null);
+  const j = await r?.json().catch(() => null);
+  if (r?.ok && j?.state) job = j;
+  else if (r && [400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) throw said(`The relay answered: ${j.error}. Your funds are in your box; press again in a minute.`);
+  const until = Date.now() + waitMs;
+  for (let told = false; ; await pause(pollMs)) {
+    if (job?.txHash && !told) { told = true; onSent(job.txHash); }
+    if (job?.state === 'mined') return job.txHash;
+    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your funds are in your box; press again.');
+    if (Date.now() >= until) throw said('The completion has not confirmed yet. Come back in a few minutes: this picks up where it left off.', { ambiguous: true });
+    if (job?.id) { try { const s = await relayFetch(`/status/${job.id}`); if (s.ok) job = await s.json(); } catch { /* asked again */ } }
+  }
+}
+
+// ---- the Tide Pool wallet: the Starfish wallet module, set up for this deployment ----------------------------------------------------------
+let lib = null;
+export function loadWallet(host) {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b68d2099')]).then(([d, wm]) => {
+    const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
+    const v2 = (globalThis.__tacitV2 ||= {});
+    v2.nodeUrl = TIDE.node;
+    v2.routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(said('The private route is not answering. Try again in a minute.')), ask: () => false });
+    wm.configureV2Wallet({
+      chainId: TIDE.chainId,
+      storeTag: 'tide',
+      assets: TIDE_ASSETS,
+      contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true },
+      keccak: d.keccak_256,
+      owner: () => host.address(),
+      read: c.read,
+      readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', [{ to, data }, 'latest'])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+      readAt: (to, data, block = 'latest') => c.rpc('eth_call', [{ to, data }, block]),
+      getBlock: (block = 'latest') => c.rpc('eth_getBlockByNumber', [block, false]),
+      getLogs: async (filter) => {
+        const born = BigInt(TIDE.born || 0), head = BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
+        const from = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
+        for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+        return (await Promise.all(asks)).flat();
+      },
+      txStatus: async (hash) => {
+        const got = (await Promise.allSettled(each.map((r) => r('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' && x.value ? (x.value.status === '0x1' ? 'mined' : 'reverted') : null));
+        if (got.includes('mined')) return 'mined';
+        return got.filter((x) => x === 'reverted').length >= 2 ? 'reverted' : null;
+      },
+      sendTx: async ({ to, data, value = 0n }) => {
+        const p = host.provider(), from = host.address();
+        if (!p || !from) throw said('Connect an Ethereum wallet to send this.');
+        if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+        return p.request({ method: 'eth_sendTransaction', params: [{ from, to, data, value: '0x' + BigInt(value).toString(16) }] });
+      },
+      signTypedData: (typed, who) => host.provider().request({ method: 'eth_signTypedData_v4', params: [who || host.address(), JSON.stringify(typed)] }),
+    });
+    return wm.default;
+  }).catch((e) => { lib = null; throw e; }));
+}
+
+// ---- the move ------------------------------------------------------------------------------------------------------------------------------
+//
+// host (front/main.js on /spx/):
+//   holdings()                 -> the holdings planMove takes, read fresh
+//   ethNotes()                 -> [{ key, units, note }] the free private ETH notes
+//   spxNotes()                 -> [{ key, units, note }] the free private SPX notes
+//   feeOf(note)                -> the V1 relay fee, in the note's units, to withdraw it whole
+//   exitFarm(step, tell)       -> harvest if worth it, unbond, take the liquidity out (the page's farm exit)
+//   takeOut(step, tell)        -> take one liquidity note out
+//   withdraw(note, to, tell)   -> a private withdrawal of the whole note to `to`
+//   rescan()                   -> read the V1 notes again
+//   scale(kind)                -> V1 units to token base units: 'spx' or 'eth'
+//   provider(), address()      -> the connected Ethereum wallet, for a completion it sends itself
+//
+// say(text) narrates; mark(id, state) moves the step list ('now' | 'done' | 'skipped'); save(job) keeps the record. Each step is done once:
+// pressed again after a reload, the move goes on from the first step not done.
+export async function runMove({ host, wallet, job, say = () => {}, mark = () => {}, save = () => {}, confirm = () => true, c = chainOf(), waitMs = 180e3, pollMs = 5000 }) {
+  const done = new Set(job.done), sent = new Set(job.sent);
+  const finish = (id) => { done.add(id); job.done = [...done]; save(job); mark(id, 'done'); };
+  const sendAll = async (notes, what) => {
+    let left = 0;
+    for (const n of notes) {
+      if (sent.has(n.key)) continue;
+      const fee = BigInt(await host.feeOf(n.note));
+      if (BigInt(n.units) <= fee) { left++; continue; }
+      await host.withdraw(n.note, job.box, (t) => say(`${what}: ${t}`));
+      sent.add(n.key); job.sent = [...sent]; save(job);
+    }
+    return left;
+  };
+  for (const s of job.steps) {
+    if (done.has(s.id)) { mark(s.id, 'done'); continue; }
+    mark(s.id, 'now');
+    if (s.kind === 'farm') {
+      const out = await host.exitFarm(s, say);
+      if (out !== 'out') throw said(out === 'unseen' ? 'Out of the farm. Its liquidity note is still being found: press again in a minute and this goes on.' : 'This step waits on you above. Press again once it is done.');
+      finish(s.id);
+    } else if (s.kind === 'lp') {
+      if (!(await host.takeOut(s, say))) throw said('This step waits on you above. Press again once it is done.');
+      finish(s.id);
+    } else if (s.kind === 'spx' || s.kind === 'eth') {
+      await host.rescan();
+      const notes = s.kind === 'spx' ? (await host.spxNotes()).filter((n) => !(job.spx0 || []).includes(n.key)) : (await host.ethNotes()).filter((n) => !job.eth0.includes(n.key));
+      const left = await sendAll(notes, s.kind === 'spx' ? 'SPX' : 'ETH');
+      if (left) say(`${left} ${s.kind === 'spx' ? 'SPX' : 'ETH'} note${left === 1 ? ' is' : 's are'} under the V1 relay fee to withdraw, so ${left === 1 ? 'it stays' : 'they stay'} in V1.`);
+      finish(s.id);
+    } else if (s.kind === 'box') {
+      if (!deployed()) throw said('The Tide Pool is not on mainnet yet. Everything is in your box; this finishes once it is.');
+      say('Waiting for your withdrawals to land in your box…');
+      let b = await boxHolds(job.box, c);
+      for (const until = Date.now() + waitMs; !(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n) && Date.now() < until;) { await pause(pollMs); b = await boxHolds(job.box, c); }
+      const made = await boxMakes(b, c);
+      if (!made) throw said('Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.');
+      const q = TIDE.relay ? await relayQuote() : { relay: null, tip: 0n };
+      const units = unitsFor(made, q.tip);
+      if (units <= 0n) throw said('What is in your box comes to less than the completion costs. Add a little more and press again.');
+      if (!q.relay && !(await confirm({ kind: 'self', box: job.box, from: host.address() }))) throw said('Your funds wait in your box. Press again whenever you like.');
+      say('Proving the deposit on this device…');
+      await wallet.completeBox(MOVE_BASE + job.n, TIDE.asset, units, {
+        refund: job.box, tip: q.tip, tipTo: q.relay, read: c.read, timeoutMs: 1,
+        onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') say(q.relay ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); },
+        ...(q.relay ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
+      });
+      job.units = String(units);
+      finish(s.id);
+    }
+  }
+  return job;
+}
+
+// ---- the panel -----------------------------------------------------------------------------------------------------------------------------
+const STYLE = `
+html[data-page="spx"] .tide { position: relative; margin: 34px 0 0; padding: 0; background: var(--card); border: 2px solid var(--black); box-shadow: 8px 8px 0 var(--black); overflow: hidden; font: 400 13px/1.55 var(--mono); color: var(--ink); }
+html[data-page="spx"] .tide[hidden] { display: none; }
+.tide .td-sea { position: relative; height: 92px; overflow: hidden; background: linear-gradient(180deg, var(--cyan), #7ff3ff 70%, #c9fbff); border-bottom: 2px solid var(--black); }
+.tide .td-sea .td-wave { position: absolute; left: 0; bottom: -2px; width: 200%; height: 46px; animation: td-roll 9s linear infinite; }
+.tide .td-sea .td-wave + .td-wave { bottom: -8px; height: 40px; opacity: .55; animation-duration: 14s; animation-direction: reverse; }
+.tide .td-sea h2 { position: absolute; left: 18px; top: 14px; margin: 0; font: 900 clamp(20px, 3.6vw, 30px)/1 var(--disp); letter-spacing: .04em; color: var(--black); }
+.tide .td-sea h2 span { display: block; margin-top: 7px; font: 700 11px/1.2 var(--mono); letter-spacing: .16em; }
+.tide .td-star { position: absolute; right: 18px; top: 12px; width: 46px; height: 46px; animation: td-bob 4.5s ease-in-out infinite; }
+@keyframes td-roll { to { transform: translateX(-50%); } }
+@keyframes td-bob { 50% { transform: translateY(5px) rotate(8deg); } }
+@media (prefers-reduced-motion: reduce) { .tide .td-sea .td-wave, .tide .td-star { animation: none; } }
+.tide .td-in { display: grid; gap: 14px; padding: 18px; }
+.tide p { margin: 0; color: var(--mute); text-wrap: pretty; }
+.tide b { font-weight: 700; color: var(--ink); }
+.tide .td-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: stretch; }
+.tide .td-side { display: grid; align-content: start; gap: 4px; padding: 12px; background: var(--soft); border: 2px solid var(--black); min-width: 0; }
+.tide .td-side.to { background: var(--lime); }
+.tide .td-side small { font: 700 10px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
+.tide .td-side.to small { color: var(--black); }
+.tide .td-side strong { font: 900 18px/1.2 var(--disp); letter-spacing: .02em; overflow-wrap: anywhere; }
+.tide .td-side em { font-style: normal; color: var(--mute); font-size: 12px; }
+.tide .td-arrow { align-self: center; font: 900 22px/1 var(--disp); color: var(--magenta); }
+.tide ul.td-what { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.tide ul.td-what label { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+.tide ul.td-what input { accent-color: var(--magenta); margin: 0; }
+.tide ol.td-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; counter-reset: td; }
+.tide ol.td-steps li { display: flex; gap: 10px; align-items: baseline; color: var(--mute); counter-increment: td; }
+.tide ol.td-steps li::before { content: counter(td); flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 2px solid var(--black); font: 700 11px/1 var(--mono); background: var(--card); }
+.tide ol.td-steps li[data-s="now"] { color: var(--ink); font-weight: 700; }
+.tide ol.td-steps li[data-s="now"]::before { background: var(--magenta); color: #fff; animation: td-pulse 1.4s ease-in-out infinite; }
+.tide ol.td-steps li[data-s="done"]::before { content: '✓'; background: var(--black); color: var(--lime); }
+@keyframes td-pulse { 50% { transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .tide ol.td-steps li[data-s="now"]::before { animation: none; } }
+.tide .td-go { width: 100%; min-height: 54px; padding: 12px 16px; font: 900 15px/1.2 var(--disp); letter-spacing: .08em; color: #fff; background: var(--black); border: 2px solid var(--black); box-shadow: 4px 4px 0 var(--magenta); cursor: pointer; transition: transform .12s, box-shadow .12s, background .12s; }
+@media (hover: hover) { .tide .td-go:hover:not(:disabled) { background: var(--magenta); transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--black); } }
+.tide .td-go:active:not(:disabled) { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--black); }
+.tide .td-go:disabled { opacity: .55; cursor: default; }
+.tide .td-say { padding: 10px 12px; color: var(--ink); background: var(--soft); border-left: 4px solid var(--magenta); overflow-wrap: anywhere; }
+.tide .td-say:empty { display: none; }
+.tide .td-small { font-size: 11.5px; }
+.tide .td-done { padding: 14px; background: var(--lime); border: 2px solid var(--black); font-weight: 700; }
+@media (max-width: 520px) { .tide .td-flow { grid-template-columns: minmax(0, 1fr); } .tide .td-arrow { justify-self: center; transform: rotate(90deg); } }
+`;
+const WAVE = '<svg class="td-wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 C100 6 200 38 300 22 S500 6 600 22 S800 38 900 22 S1100 6 1200 22 V46 H0 Z" fill="#fff" stroke="#0a0a0a" stroke-width="2"/></svg>';
+const STAR = '<svg class="td-star" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3l5.6 13.1 14.2 1.3-10.8 9.4 3.2 13.9L24 33.4 11.8 40.7 15 26.8 4.2 17.4l14.2-1.3z" fill="#ff1a66" stroke="#0a0a0a" stroke-width="2.5" stroke-linejoin="round"/><circle cx="20" cy="20" r="1.6" fill="#0a0a0a"/><circle cx="28" cy="20" r="1.6" fill="#0a0a0a"/></svg>';
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) { if (v == null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className = v; else e.setAttribute(k, v === true ? '' : v); }
+  e.append(...kids.filter((x) => x != null && x !== false));
+  return e;
+};
+/// A base-unit amount as text with up to `places` decimals, grouped.
+export function amountText(base, decimals, places = 4) {
+  const b = BigInt(base), d = 10n ** BigInt(decimals), whole = b / d;
+  const frac = places ? String((b % d) * 10n ** BigInt(places) / d).padStart(places, '0').replace(/0+$/, '') : '';
+  return `${whole.toLocaleString('en-US')}${frac ? `.${frac}` : ''}`;
+}
+
+const mounted = new WeakMap();
+/// Draws the Tide Pool panel into `root`. Called again it repaints with the page's current holdings.
+export function mountTide(root, host) {
+  let m = mounted.get(root);
+  if (m) { m.host = host; m.look(); return m; }
+  if (!document.getElementById('tide-css')) document.head.append(el('style', { id: 'tide-css' }, STYLE));
+  const S = { plan: null, holdings: null, worth: null, busy: false, msg: '', marks: {}, job: null, off: new Set(), done: null, painted: null };
+  root.classList.add('tide');
+  const say = (t) => { S.msg = t || ''; const p = root.querySelector('.td-say'); if (p) p.textContent = S.msg; };
+  const pick = (id) => !S.off.has(id);
+  async function look() {
+    if (S.busy) return paint();
+    try {
+      const h = m.host;
+      S.job = h.pub() ? readJob(h.pub()) : null;
+      S.holdings = h.pub() ? await h.holdings() : null;
+      S.plan = S.holdings ? planMove(S.holdings, undefined, pick) : null;
+      S.worth = S.plan ? await estimate(S.plan.spx * h.scale('spx'), S.plan.eth * h.scale('eth')).catch(() => null) : null;
+    } catch { if (!S.msg) S.msg = 'Having trouble reading your V1 balance right now. Nothing has moved; this keeps trying.'; }
+    paint();
+  }
+  const go = async () => {
+    if (S.busy) return;
+    S.busy = true; say(''); paint();
+    const h = m.host;
+    try {
+      let root2 = h.root();
+      if (!root2 && h.canResign()) { say('Sign once to open your Tide Pool keys.'); await h.resign({ onStep: say }); root2 = h.root(); }
+      if (!root2) throw said('This sign-in gives no Tide Pool keys. Sign in with an Ethereum wallet or a passkey.');
+      const factory = await loadWallet(h), w = factory.forRoot(root2), pub = h.pub();
+      let job = readJob(pub);
+      if (!job) {
+        const plan = planMove(await h.holdings(), undefined, pick);
+        if (!plan.steps.length) throw said('There is no SPX in your V1 pool to move.');
+        const { next } = await scanBoxes(w);
+        job = newJob(next.n, next.address, plan, (await h.ethNotes()).map((n) => n.key), pick('spx') ? [] : (await h.spxNotes()).map((n) => n.key));
+        writeJob(pub, job);
+      }
+      S.job = job; paint();
+      await runMove({
+        host: h, wallet: w, job, say,
+        mark: (id, st) => { S.marks[id] = st; const li = [...root.querySelectorAll('li[data-id]')].find((x) => x.dataset.id === id); if (li) li.dataset.s = st; },
+        save: (j) => writeJob(pub, j),
+        confirm: (x) => globalThis.confirm(`Your connected wallet sends the last step and pays its gas.\n\nThat transaction is public: it shows ${x.from || 'your account'} with this box (${x.box}). For a move nobody can tie to you, wait for the relay, or send it from an account of its own. Continue?`),
+      });
+      S.done = job; writeJob(pub, null); S.job = null;
+      say('');
+    } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e)); }
+    S.busy = false; look();
+  };
+  function paint() {
+    const h = m.host, p = S.plan, job = S.job;
+    const key = JSON.stringify([!!h.pub(), S.busy, S.done && 1, job && job.done, p && [String(p.spx), String(p.eth), String(p.tac), p.steps.length, p.kept.length], S.worth && [String(S.worth.lp), String(S.worth.spx), String(S.worth.eth)], [...S.off], S.marks]);
+    if (key === S.painted && root.childElementCount) { say(S.msg); return; }
+    S.painted = key;
+    const sea = el('div', { class: 'td-sea' });
+    sea.innerHTML = `${WAVE}${WAVE}${STAR}`;
+    sea.prepend(el('h2', {}, 'TIDE POOL', el('span', {}, 'SPX THAT EARNS WHILE IT HIDES')));
+    const body = [];
+    body.push(el('p', {}, 'Your SPX becomes SPX/ETH liquidity in a private pool. It earns the pair\'s trading fees and a share of every private send\'s fee. One press moves it all; your V1 pool does the first steps, the Tide Pool the last.'));
+    if (!h.pub()) {
+      body.push(el('button', { type: 'button', class: 'td-go', onclick: () => h.signIn() }, 'SIGN IN TO SEE YOUR SPX'));
+    } else if (S.done) {
+      body.push(el('div', { class: 'td-done' }, `In the Tide Pool: ${amountText(BigInt(S.done.units || 0), 12, 4)} SPX/ETH LP, private. It shows in your balance once the next block lands, usually 5 to 20 minutes.`));
+    } else if (!p) {
+      body.push(el('p', {}, 'Reading your V1 balance…'));
+    } else {
+      const spxBase = p.spx * h.scale('spx'), ethBase = p.eth * h.scale('eth');
+      const from = el('div', { class: 'td-side' }, el('small', {}, 'IN YOUR V1 POOL'), el('strong', {}, `${amountText(spxBase, 8, 2)} SPX`),
+        p.eth > 0n ? el('em', {}, `+ ${amountText(ethBase, 18, 4)} ETH beside it`) : null, p.tac > 0n ? el('em', {}, `${amountText(p.tac, 8, 2)} TAC stays in V1, private`) : null);
+      const to = el('div', { class: 'td-side to' }, el('small', {}, 'IN THE TIDE POOL'),
+        el('strong', {}, S.worth?.lp ? `≈ ${amountText(S.worth.lp, 18, 6)} LP` : 'SPX/ETH LP'),
+        S.worth?.lp ? el('em', {}, `worth ≈ ${amountText(S.worth.spx, 8, 0)} SPX + ${amountText(S.worth.eth, 18, 4)} ETH, earning`) : el('em', {}, 'earning fees, private'));
+      body.push(el('div', { class: 'td-flow' }, from, el('span', { class: 'td-arrow', 'aria-hidden': 'true' }, '→'), to));
+      const groups = [...(S.holdings?.farms || []).filter((f) => BigInt(f.spx || 0) > 0n).map((f) => [`farm:${f.key}`, `${PAIR_WORD(f.pair)} farm position`]),
+        ...(S.holdings?.lps || []).filter((l) => BigInt(l.spx || 0) > 0n).map((l) => [`lp:${l.key}`, `${PAIR_WORD(l.pair)} liquidity`]), ...((S.holdings?.spx || []).length ? [['spx', 'Private SPX']] : [])];
+      if (groups.length > 1 && !job) body.push(el('details', {}, el('summary', {}, 'Choose what moves'), el('ul', { class: 'td-what' }, ...groups.map(([id, t]) => el('li', {}, el('label', {},
+        el('input', { type: 'checkbox', checked: !S.off.has(id), disabled: S.busy, onchange: (e) => { if (e.target.checked) S.off.delete(id); else S.off.add(id); look(); } }), el('span', {}, t)))))));
+      const steps = job ? job.steps : p.steps;
+      if (steps.length) body.push(el('ol', { class: 'td-steps' }, ...steps.map((s) => el('li', { 'data-id': s.id, 'data-s': job?.done.includes(s.id) ? 'done' : S.marks[s.id] || null }, stepLabel(s)))));
+      for (const k of p.kept) body.push(el('p', { class: 'td-small' }, `A farm position is bonded until ${new Date(k.until * 1000).toLocaleString()}; it moves once it is free.`));
+      const ready = deployed();
+      body.push(el('button', { type: 'button', class: 'td-go', disabled: S.busy || !ready || (!steps.length && !job) }, !ready ? 'OPENS WHEN THE TIDE POOL IS LIVE' : S.busy ? 'MOVING…' : job ? 'GO ON WITH THE MOVE' : 'MOVE IT ALL TO THE TIDE POOL'));
+      body.at(-1).addEventListener('click', go);
+      body.push(el('p', { class: 'td-small' }, `Each V1 step pays V1's relay fee, shown as it goes. The withdrawals into your box are public, as every V1 withdrawal is; what you hold in the Tide Pool, and every send and exit after, is private.${ready ? '' : ' The Tide Pool is not on mainnet yet; this is what the move would be.'}`));
+    }
+    body.push(el('p', { class: 'td-say', role: 'status' }, S.msg));
+    root.replaceChildren(sea, el('div', { class: 'td-in' }, ...body));
+  }
+  m = { host, look, paint, state: S };
+  mounted.set(root, m);
+  paint();
+  look();
+  return m;
+}

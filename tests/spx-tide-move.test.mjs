@@ -1,0 +1,192 @@
+// The SPX page's move into the Tide Pool (dapp/spx/tide.js): what it plans from a V1 balance, the order it runs the V1 steps in, what it sends to
+// the box, that a move pressed again goes on where it stopped, and what the completion signs for.
+//   node tests/spx-tide-move.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const BOX = '0x' + '22'.repeat(20), ZAP = '0x' + '2a'.repeat(20), SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', PAIR = '0x52c77b0cb827afbad022e6d6caf2c44452edbc39';
+const WRAP = '0x' + '77'.repeat(20);
+const sensitive = [];
+globalThis.__tideStubs = {
+  walletRpcFetch: (id, opts = {}) => { sensitive.push(opts.sensitive?.()); return 'routed'; },
+  apiFetch: () => () => Promise.reject(new Error('unused')),
+  jsonRpc: () => async () => { throw new Error('the test gives its own chain'); },
+};
+const deployment = { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20), zap: ZAP, wrapper: WRAP, tokens: [WRAP, '0x' + '02'.repeat(20), '0x' + '03'.repeat(20), '0x' + '04'.repeat(20)] };
+const load = async (dep) => {
+  globalThis.__tacitTide = dep ? { deployment: dep } : undefined;
+  const src = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
+  return import('data:text/javascript;base64,' + Buffer.from(`const { ${Object.keys(globalThis.__tideStubs).join(', ')} } = globalThis.__tideStubs;\n// ${Math.random()}\n` + src).toString('base64'));
+};
+const M = await load(deployment);
+const Off = await load(null);
+let n = 0;
+const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
+const word = (x) => BigInt(x).toString(16).padStart(64, '0');
+
+// a chain that answers the box's balances and the zap's quote
+function chainWith(box) {
+  const reads = [];
+  return {
+    reads,
+    rpc: async (method) => (method === 'eth_getCode' ? (box.created ? '0x60' : '0x') : method === 'eth_getBalance' ? '0x' + box.eth.toString(16) : '0x'),
+    read: async (to, data) => {
+      reads.push([to, data.slice(0, 10)]);
+      if (data.startsWith('0x70a08231')) return '0x' + word(to === SPX ? box.spx : to === PAIR ? box.lp : to === WRAP ? box.wrapped : 0n);
+      if (data.startsWith('0xf69efc19')) { const e = BigInt('0x' + data.slice(10, 74)), s = BigInt('0x' + data.slice(74, 138)); return '0x' + word(box.mint(e, s)); }
+      throw new Error(`unexpected read ${data.slice(0, 10)}`);
+    },
+  };
+}
+// the V1 side, as front/main.js gives it: notes, and each step recorded in the order it ran
+function v1({ spx = [], eth = [], fee = 100n, farmOut = 'out' } = {}) {
+  const ran = [], st = { spx: [...spx], eth: [...eth] };
+  return {
+    ran, st,
+    address: () => '0x' + '99'.repeat(20),
+    feeOf: async (note) => (note.fee ?? fee),
+    exitFarm: async (s) => { ran.push(['farm', s.key]); if (farmOut === 'out') st.eth.push({ key: `eth-from-${s.key}`, units: 5_000n, note: { v: 5_000n } }); st.spx.push({ key: `spx-from-${s.key}`, units: 7_000n, note: { v: 7_000n } }); return farmOut; },
+    takeOut: async (s) => { ran.push(['lp', s.key]); st.eth.push({ key: `eth-from-${s.key}`, units: 3_000n, note: { v: 3_000n } }); st.spx.push({ key: `spx-from-${s.key}`, units: 4_000n, note: { v: 4_000n } }); return true; },
+    withdraw: async (note, to) => { ran.push(['withdraw', note.v, to]); for (const k of ['spx', 'eth']) st[k] = st[k].filter((x) => x.note !== note); },
+    rescan: async () => { ran.push(['rescan']); },
+    spxNotes: async () => st.spx, ethNotes: async () => st.eth,
+  };
+}
+const holdings = {
+  spx: [{ key: 's1', units: 100_000n }],
+  lps: [{ key: 'l1', pid: 7, pair: 'SPX/cETH', units: 10n, spx: 4_000n, other: 3_000n, otherKind: 'eth' }, { key: 'l2', pid: 8, pair: 'cETH/TAC', units: 10n, spx: 0n, other: 1n, otherKind: 'eth' }],
+  farms: [
+    { key: 'f1', pid: 7, pair: 'SPX/cETH', shares: 9n, unlockAt: 0, spx: 7_000n, other: 5_000n, otherKind: 'eth' },
+    { key: 'f2', pid: 9, pair: 'SPX/TAC', shares: 9n, unlockAt: 0, spx: 2_000n, other: 900n, otherKind: 'tac' },
+    { key: 'f3', pid: 7, pair: 'SPX/cETH', shares: 9n, unlockAt: 2_000_000_000, spx: 1n, other: 1n, otherKind: 'eth' },
+  ],
+};
+
+await check('the plan takes every SPX holding, farms first, then liquidity, then the withdrawals and the box; locked farms wait', async () => {
+  const p = M.planMove(holdings, 1_800_000_000);
+  assert.deepEqual(p.steps.map((s) => s.id), ['farm:f1', 'farm:f2', 'lp:l1', 'spx', 'eth', 'box']);
+  assert.equal(p.spx, 100_000n + 7_000n + 2_000n + 4_000n);
+  assert.equal(p.eth, 5_000n + 3_000n, 'only ETH that sits beside SPX moves');
+  assert.equal(p.tac, 900n, 'the TAC half of SPX/TAC stays in V1');
+  assert.deepEqual(p.kept, [{ id: 'farm:f3', why: 'locked', until: 2_000_000_000 }]);
+});
+await check('what is left out is left out: a farm, the plain SPX notes', async () => {
+  const p = M.planMove(holdings, 1_800_000_000, (id) => id !== 'farm:f1' && id !== 'spx');
+  assert.deepEqual(p.steps.map((s) => s.id), ['farm:f2', 'lp:l1', 'spx', 'eth', 'box']);
+  assert.equal(p.spx, 2_000n + 4_000n);
+  assert.equal(M.planMove({ spx: [], lps: [], farms: [] }).steps.length, 0, 'nothing to move, no steps');
+  assert.deepEqual(M.planMove({ spx: [{ key: 's', units: 5n }] }).steps.map((s) => s.id), ['spx', 'box'], 'SPX alone: no ETH step');
+});
+await check('a completion asks for ROOM_BPS under what the box makes, less the tip, in whole units', async () => {
+  const made = 1_000_000n * M.UNIT;
+  assert.equal(M.unitsFor(made), 997_000n);
+  assert.equal(M.unitsFor(made, 1_000n * M.UNIT), 996_000n);
+  assert.equal(M.unitsFor(10n, 100n), 0n);
+});
+
+const runOnce = async (over = {}) => {
+  const plan = M.planMove(holdings, 1_800_000_000, over.pick);
+  const side = v1(over.v1);
+  const job = M.newJob(3, BOX, plan, ['e-old'], over.spx0 || []);
+  side.st.spx.push({ key: 's1', units: 100_000n, note: { v: 100_000n } }, { key: 'dust', units: 50n, note: { v: 50n } });
+  side.st.eth.push({ key: 'e-old', units: 9_999n, note: { v: 9_999n } });
+  const box = { created: false, eth: 0n, spx: 0n, lp: 0n, wrapped: 0n, mint: (e, s) => (e + s) * 10n ** 9n };
+  const c = chainWith(box);
+  side.withdraw = ((w) => async (note, to) => { await w(note, to); box.eth += 1n; box.spx += 1n; })(side.withdraw);
+  const signed = [], saved = [];
+  const wallet = { completeBox: async (...a) => { signed.push(a); if (over.failBox) throw new Error('proof failed'); return {}; } };
+  const args = { host: side, wallet, job, c, save: (j) => saved.push(JSON.parse(JSON.stringify(j))), confirm: over.confirm || (async () => true), waitMs: 0, pollMs: 0 };
+  return { side, job, box, c, signed, saved, args, plan };
+};
+
+await check('the move runs the V1 steps in order, sends every SPX note and only the ETH it freed, and completes box MOVE_BASE + n', async () => {
+  const r = await runOnce();
+  await M.runMove(r.args);
+  const kinds = r.side.ran.map((x) => x[0]);
+  assert.deepEqual(kinds.slice(0, 3), ['farm', 'farm', 'lp']);
+  const sent = r.side.ran.filter((x) => x[0] === 'withdraw');
+  assert.ok(sent.every((x) => x[2] === BOX), 'every withdrawal pays the box');
+  assert.deepEqual(sent.map((x) => x[1]), [100_000n, 7_000n, 7_000n, 4_000n, 5_000n, 5_000n, 3_000n], 'SPX notes first, then the ETH the farms and liquidity freed');
+  assert.ok(!sent.some((x) => x[1] === 50n), 'a note under the relay fee stays in V1');
+  assert.ok(!sent.some((x) => x[1] === 9_999n), 'ETH held before the move is not sent');
+  assert.equal(r.signed.length, 1);
+  const [index, asset, units, opts] = r.signed[0];
+  assert.equal(index, M.MOVE_BASE + 3);
+  assert.equal(asset, 1);
+  assert.equal(opts.refund, BOX, 'the box is its own refund address');
+  assert.equal(opts.tip, 0n); assert.equal(opts.tipTo, null); assert.equal(opts.submit, undefined, 'no relay: the reader\'s wallet sends it');
+  const made = (r.box.eth + r.box.spx) * 10n ** 9n * M.TIDE.scale;
+  assert.equal(units, M.unitsFor(made));
+  assert.deepEqual(r.job.done, r.job.steps.map((s) => s.id));
+  assert.equal(r.c.reads.filter((x) => x[1] === '0xf69efc19').length, 1, 'the zap is asked what the box mints');
+});
+await check('a step that stops leaves the record where it was: pressed again, the move goes on from there and sends nothing twice', async () => {
+  const r = await runOnce({ failBox: true });
+  await assert.rejects(M.runMove(r.args), /proof failed/);
+  const kept = r.saved.at(-1);
+  assert.deepEqual(kept.done, ['farm:f1', 'farm:f2', 'lp:l1', 'spx', 'eth']);
+  const before = r.side.ran.length;
+  r.signed.length = 0;
+  const again = { ...r.args, job: kept, wallet: { completeBox: async (...a) => { r.signed.push(a); return {}; } } };
+  await M.runMove(again);
+  assert.equal(r.side.ran.length, before, 'no V1 step ran again');
+  assert.equal(r.signed.length, 1);
+});
+await check('a farm exit that waits on the reader stops the move before anything is sent', async () => {
+  const r = await runOnce({ v1: { farmOut: 'offered' } });
+  await assert.rejects(M.runMove(r.args), /waits on you/);
+  assert.ok(!r.side.ran.some((x) => x[0] === 'withdraw'));
+  assert.deepEqual(r.saved, [], 'nothing is marked done');
+});
+await check('with "Private SPX" left out, only the SPX the liquidity steps freed is sent', async () => {
+  const r = await runOnce({ pick: (id) => id !== 'spx', spx0: ['s1', 'dust'] });
+  await M.runMove(r.args);
+  assert.ok(!r.side.ran.some((x) => x[0] === 'withdraw' && x[1] === 100_000n), 'the note held before the move stays');
+});
+await check('the reader turning down the self-sent completion signs nothing', async () => {
+  const r = await runOnce({ confirm: async () => false });
+  await assert.rejects(M.runMove(r.args), /wait in your box/);
+  assert.equal(r.signed.length, 0);
+});
+await check('with a relay, its tip is taken out of the units and the signed completion goes to it', async () => {
+  const dep = { ...deployment, relay: '/tide-move' };
+  const R = await load(dep);
+  globalThis.__tacitTide.relayFetch = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/quote') ? { ready: true, relay: '0x' + '66'.repeat(20), tip: String(5n * R.UNIT) } : { state: 'mined', txHash: '0x' + 'ab'.repeat(32) }) });
+  const plan = R.planMove({ spx: [{ key: 's', units: 10n }] });
+  const job = R.newJob(0, BOX, plan, []);
+  const box = { created: true, eth: 0n, spx: 10n ** 12n, lp: 0n, wrapped: 0n, mint: (e, s) => s };
+  const signed = [];
+  const side = v1(); side.st.spx.push({ key: 's', units: 10n, note: { v: 10n } }); side.feeOf = async () => 0n;
+  await R.runMove({ host: side, job, c: chainWith(box), waitMs: 0, pollMs: 0, confirm: async () => { throw new Error('a relayed move asks no wallet'); },
+    wallet: { completeBox: async (...a) => { signed.push(a); return a[3].submit('0x1234'); } } });
+  const [, , units, opts] = signed[0];
+  assert.equal(opts.tipTo, '0x' + '66'.repeat(20)); assert.equal(opts.tip, 5n * R.UNIT);
+  assert.equal(units, R.unitsFor(10n ** 12n * R.TIDE.scale, 5n * R.UNIT));
+  assert.equal(typeof opts.submit, 'function');
+});
+await check('before the Tide Pool is on mainnet the box step holds, and the panel stays hidden without the flag', async () => {
+  assert.equal(Off.deployed(), false);
+  assert.equal(Off.tideOpen({ getItem: () => null }), false);
+  assert.equal(Off.tideOpen({ getItem: (k) => (k === 'tacit-tide' ? '1' : null) }), true);
+  const job = Off.newJob(0, BOX, { steps: [{ id: 'box', kind: 'box' }] }, []);
+  await assert.rejects(Off.runMove({ host: v1(), wallet: {}, job, c: chainWith({ eth: 0n, spx: 0n, lp: 0n, wrapped: 0n }) }), /not on mainnet yet/);
+});
+await check('the box is read through the private route (its reads are marked sensitive)', async () => {
+  M.chainOf();
+  assert.ok(sensitive.length >= 1 && sensitive.every((x) => x === true));
+});
+await check('a record that is not this module\'s is not read as a move', async () => {
+  const store = new Map([['tacit-tide-move-v1:abcdefabcdefabcd', JSON.stringify({ v: 1, n: 'x', box: BOX, steps: [] })]]);
+  const s = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  assert.equal(M.readJob('abcdefabcdefabcdff', s), null);
+  M.writeJob('abcdefabcdefabcdff', M.newJob(1, BOX, { steps: [] }, []), s);
+  assert.equal(M.readJob('abcdefabcdefabcdff', s).n, 1);
+  M.writeJob('abcdefabcdefabcdff', null, s);
+  assert.equal(M.readJob('abcdefabcdefabcdff', s), null);
+});
+await check('amounts read as their decimals say', async () => {
+  assert.equal(M.amountText(123_456_789n, 8, 2), '1.23');
+  assert.equal(M.amountText(10n ** 22n * 3n, 22, 4), '3');
+  assert.equal(M.amountText(143_902n * 10n ** 8n, 8, 0), '143,902');
+});
+console.log(`\n${n} passed`);
