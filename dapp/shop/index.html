@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=ecdc5745">
+<link rel="modulepreload" href="/shop/app.js?cb=e5e7b7e3">
 <link rel="modulepreload" href="/trade/connect.js?cb=c15e8f94">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -41,14 +41,14 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=0e46d89b">
-<link rel="modulepreload" href="/shop/cards.js?cb=6223144b">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=a9e798c3">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=bcb3c20c">
+<link rel="modulepreload" href="/shop/cards.js?cb=84e2a065">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=71775431">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/shop/offers.js?cb=3c93be10">
-<link rel="modulepreload" href="/shop/market.js?cb=139f6e6e">
-<link rel="modulepreload" href="/shop/market-core.js?cb=40676cda">
+<link rel="modulepreload" href="/shop/market.js?cb=dbd9b8cb">
+<link rel="modulepreload" href="/shop/market-core.js?cb=50746fec">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -229,6 +229,10 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .kcs .kc[aria-pressed="true"] small { opacity: .8; }
 #cards .kcs { gap: 6px; } .kcs .kc.sellgo { margin-left: auto; color: var(--ink); border-color: color-mix(in srgb, var(--orange) 55%, transparent); } #cards .kcs + .kcs { margin-top: 8px; }
 .kcthumb { display: block; width: 20px; height: 20px; border-radius: 999px; overflow: hidden; flex: none; }
+/* A chip drawn in the page itself, in the chip's own colour: a ring with the mark inside, so it reads at 20 px, follows the theme, and inverts with a picked chip. */
+.kcthumb.mark { display: grid; place-items: center; border: 1px solid currentColor; opacity: .75; }
+.kcs .kc[aria-pressed="true"] .kcthumb.mark { opacity: 1; }
+.kcthumb.mark.letter { font: 600 11px/1 var(--mono, ui-monospace, monospace); letter-spacing: 0; text-transform: lowercase; }
 .kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
 .kcthumb .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
 .kcthumb img.art.fade { opacity: 0; transition: opacity .25s ease; }
@@ -258,6 +262,16 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .cname .rank { color: var(--ink); font-variant-numeric: tabular-nums; }
 .cname .transmuted { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .filters .kcs + .kcs { margin-top: 2px; }
+/* The collection filters are one line to scroll where the page is narrow: eleven chips wrapped into six rows pushed every card below the fold. They still wrap on a wide
+   screen, where there is room for them. The fade on the right says there is more to the side without taking a row for an arrow. */
+@media (max-width: 760px) {
+  .filters .kcs.kinds { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; padding-bottom: 2px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .filters .kcs.kinds::-webkit-scrollbar { display: none; }
+  .filters .kcs.kinds .kc { flex: none; scroll-snap-align: start; }
+  .filters .kcs.kinds:not(:hover) { scrollbar-color: transparent transparent; }
+  .kcs .kc.sellgo { margin-left: 0; }   /* narrow: it wraps below the sorts, so it reads as the next thing on the row, not a pill adrift on the right */
+}
 .cbuy { display: grid; gap: 6px; }
 .cbuy .btn.ghost { width: 100%; min-height: 40px; padding: 6px 10px; gap: 6px; font-size: 13px; justify-content: space-between; }
 .cbuy .btn.ghost .usd { display: inline; margin-left: auto; }
@@ -421,12 +435,18 @@ html.cm-open { overflow: hidden; }
 .ofbadge { padding: 2px 9px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 11.5px; letter-spacing: .02em; }
 .ofcard.rising .ofbadge { background: var(--orange); color: #1a1205; }
 .ofwhat { color: var(--ink); font-weight: 500; } .ofwho { margin-left: auto; font-size: 12px; } .ofwho a { color: var(--ink); }
-.ofbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 8px 22px; align-items: center; }
+.ofbody { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 1.15fr); gap: 8px 20px; align-items: center; }
 .ofbody:not(:has(.ofsvg)) { grid-template-columns: 1fr; }
+/* in a card's panel the column is half a page wide: the climb drawn beside the price would be too small to read, so it goes under it at full width */
+.cm-offers .ofbody, .ofcard.narrow .ofbody { grid-template-columns: 1fr; }
+.cm-offers .ofsvg, .ofcard.narrow .ofsvg { justify-self: stretch; max-width: none; }
+@media (max-width: 720px) { .ofbody { grid-template-columns: 1fr; } .ofsvg { justify-self: stretch; max-width: none; } }
 .offerhint { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--orange) 60%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 6%, transparent); font-size: 13.5px; }
 .offerhint span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; } .offerhint .tk { margin-right: 2px; } .offerhint .usd { font-style: normal; color: var(--mute); margin-left: 4px; } .offerhint .linkbtn { margin-left: auto; font-weight: 500; }
 .ofexplain { margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12.5px; line-height: 1.55; color: var(--mute); } .ofexplain b { color: var(--ink); font-weight: 500; }
 .ofnow { display: grid; gap: 2px; } .ofnow small { color: var(--mute); font-size: 12px; }
+.ofnone { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; font-size: 12.5px; color: var(--mute); }
+.ofnone .btn { min-height: 34px; padding: 5px 14px; font-size: 12.5px; }
 .ofp { display: block; white-space: nowrap; font-size: 24px; line-height: 1.2; letter-spacing: -.01em; font-weight: 500; font-variant-numeric: tabular-nums; }
 .ofp .tk { width: 22px; height: 22px; vertical-align: -4px; } .ofp .usd { display: block; font-style: normal; font-size: 13px; font-weight: 400; color: var(--mute); }
 .ofsvg { width: 100%; max-width: 380px; height: auto; justify-self: end; overflow: visible; }
@@ -674,6 +694,7 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
 .sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
 .sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
@@ -805,7 +826,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
-<script type="module" src="/chrome.js?cb=feb65427"></script>
+<script type="module" src="/chrome.js?cb=ce0bd501"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -909,7 +930,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=ecdc5745"></script>
+<script type="module" src="/shop/app.js?cb=e5e7b7e3"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">

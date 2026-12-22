@@ -3,16 +3,19 @@
 // is not done). The cron keeps the folded logs; a request reads a copy that is checked again at most every `checkEvery` ms. Only events the shop emitted are kept (a listing
 // is posted only after the shop checked its signature), and nothing about a buyer is in any of them.
 //
-//   KV: shop:listings = { block, logs: [{ topics, data, blockNumber, logIndex }] }   (the last block taken in; the live Listed logs, and each seller's highest CalledBelow)
-import { foldCards, CARD_TOPICS, CARDS_SCAN_VERSION, validCardsScan, ownerOfData, isApprovedForAllData, doneData, decodeAddress, decodeBool, sameAddress } from '../../dapp/shop/cards.js';
+//   KV: shop:listings = { block, shop, logs: [{ topics, data, blockNumber, logIndex }] }   (the last block taken in, the shops it covers, the live Listed logs, and each seller's highest
+//                       CalledBelow). A copy of other shops than the ones read now is dropped rather than carried on from: a shop added later opened at a block the copy is already past,
+//                       so resuming would skip every event of its between.
+import { foldCards, CARD_TOPICS, CARD_TOPICS_ALL, CARDS_SCAN_VERSION, validCardsScan, ownerOfData, isApprovedForAllData, doneData, decodeAddress, decodeBool, sameAddress,
+  listingVersion, shopOf, isListedTopic, scanShops } from '../../dapp/shop/cards.js';
 import { encodeBatch, decodeBatch, MULTICALL3 } from '../../dapp/trade/batch.js';
 
 const hex = (n) => '0x' + n.toString(16);
 const num = (x) => Number(BigInt(x));
-const TOPICS = Object.values(CARD_TOPICS);
+const TOPICS = CARD_TOPICS_ALL;          // both shops': each log says by its own topic which shop's listing layout it holds
 
 // A log kept as little as the fold needs.
-const slim = (l) => ({ topics: l.topics, data: l.data, blockNumber: l.blockNumber, logIndex: l.logIndex });
+const slim = (l) => ({ address: l.address, topics: l.topics, data: l.data, blockNumber: l.blockNumber, logIndex: l.logIndex });
 
 // The logs worth keeping after `all` (everything so far): each live listing's Listed log and each seller's highest floor. A sold, called back, expired or floored listing is
 // dropped for good (the shop never lets a done listing be posted again), so the state stays the size of the shelf.
@@ -22,12 +25,13 @@ export function prune(logs, now = Math.floor(Date.now() / 1000)) {
   const floors = new Map();
   for (const l of logs) {
     if (l.topics?.[0] !== CARD_TOPICS.calledBelow || !l.topics[1]) continue;
-    const who = '0x' + l.topics[1].replace(/^0x/, '').slice(-40), n = BigInt(l.data);
+    // a nonce called back at one shop is that shop's own: keyed by the shop as well as the seller
+    const who = `${String(l.address || '').toLowerCase()}|0x${l.topics[1].replace(/^0x/, '').slice(-40)}`, n = BigInt(l.data);
     if (!floors.has(who) || n > floors.get(who).n) floors.set(who, { n, l });
   }
   const out = [];
   for (const l of logs) {
-    if (l.topics?.[0] === CARD_TOPICS.listed && keepIds.has('0x' + l.topics[1].replace(/^0x/, '').padStart(64, '0'))) out.push(slim(l));
+    if (isListedTopic(l.topics?.[0]) && keepIds.has('0x' + l.topics[1].replace(/^0x/, '').padStart(64, '0'))) out.push(slim(l));
   }
   for (const { l } of floors.values()) out.push(slim(l));
   return out;
@@ -36,17 +40,24 @@ export function prune(logs, now = Math.floor(Date.now() / 1000)) {
 const row = (x) => {
   const L = x.listing;
   return { id: x.id, collection: L.collection.toLowerCase(), tokenId: L.tokenId.toString(), seller: L.seller.toLowerCase(), priceTac: L.priceTac.toString(), priceEth: L.priceEth.toString(),
-    tacCommit: L.tacCommit, ethCommit: L.ethCommit, payTo: L.payTo.toLowerCase(), expiry: L.expiry.toString(), nonce: L.nonce.toString(), sig: x.sig, block: x.block };
+    tacCommit: L.tacCommit, ethCommit: L.ethCommit, payTo: L.payTo.toLowerCase(), expiry: L.expiry.toString(), nonce: L.nonce.toString(), sig: x.sig, block: x.block,
+    // a royalty listing says so, with the shop it is for and the two rates it signed: the page holds a row to them and drops one that does not agree
+    ...(listingVersion(L) === '2' ? { version: '2', shop: (x.shop || shopOf('2')).toLowerCase(), feeBps: Number(L.feeBps), royaltyBps: Number(L.royaltyBps) } : {}) };
 };
 
-// rpc(method, params) -> result; shop = TacitShop; fromBlock = its deploy block
+// rpc(method, params) -> result; `shop` = the shop, or a list of them when more than one is open (both are read in one filter and folded onto one shelf, exactly as the page
+// does it); fromBlock = the earliest of their deploy blocks.
 export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm = 3, logSpan = 20000, checkEvery = 30000, persistLag = 300, now = () => Date.now(), log = () => {} }) {
+  const shops = (Array.isArray(shop) ? shop : [shop]).filter(Boolean).map((a) => String(a).toLowerCase());
+  const address = shops.length > 1 ? shops : shops[0];
   let st = null, running = null, checked = null, checking = null, loadedAt = -Infinity, savedBlock = -1;
   // The state is read from the KV at most every `checkEvery`, and only taken over when another isolate's pass is ahead of this one's.
   const load = async (force = false) => {
     if (st && !force && now() - loadedAt < checkEvery) return st;
     let k = null;
     try { k = JSON.parse((await kv.get('shop:listings')) || 'null'); } catch { k = null; }
+    // a copy says which shops it covers; one from before that field (one shop was read then) is taken only while one shop is read now
+    if (k && String(k.shop || (shops.length === 1 ? scanShops(shops) : '?')) !== scanShops(shops)) k = null;   // other shops than these: read them again from the first of their blocks
     if (k && (!st || k.block > st.block)) { st = k; savedBlock = k.block; }
     loadedAt = now();
     return st;
@@ -59,10 +70,10 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
     while (s.block < head) {
       const from = s.block + 1, to = Math.min(head, s.block + logSpan);
       let got;
-      try { got = await r('eth_getLogs', [{ address: shop, fromBlock: hex(from), toBlock: hex(to), topics: [TOPICS] }]); }
+      try { got = await r('eth_getLogs', [{ address, fromBlock: hex(from), toBlock: hex(to), topics: [TOPICS] }]); }
       catch (e) { log(`shop listings: logs ${from}-${to} not given (${String(e.message || e).slice(0, 100)}); next tick`); break; }
       if (!Array.isArray(got)) { log('shop listings: logs not a list; next tick'); break; }
-      const fresh = got.filter((l) => l && !l.removed && String(l.address).toLowerCase() === shop && TOPICS.includes(l.topics?.[0]));
+      const fresh = got.filter((l) => l && !l.removed && shops.includes(String(l.address).toLowerCase()) && TOPICS.includes(l.topics?.[0]));
       const seen = new Set(s.logs.map((l) => `${num(l.blockNumber)}:${num(l.logIndex)}`));
       const added = fresh.filter((l) => !seen.has(`${num(l.blockNumber)}:${num(l.logIndex)}`)).map(slim);
       const merged = [...s.logs, ...added];
@@ -70,7 +81,7 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
       // the shelf is written when it changed, or when the block it was read to is `persistLag` blocks behind (the blocks in between are read again after a restart: cheap, and the
       // logs are de-duplicated); not on every tick
       const changed = added.length > 0 || kept.length !== s.logs.length;
-      s = { block: to, logs: kept };
+      s = { block: to, shop: scanShops(shops), logs: kept };
       st = s;
       if (changed || to - savedBlock >= persistLag || savedBlock < 0) { await kv.put('shop:listings', JSON.stringify(s)); savedBlock = to; }
     }
@@ -84,10 +95,11 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
     // one approval question per (collection, seller), however many cards that seller has listed
     const calls = [], appr = new Map(), at = [];
     for (const x of folded) {
-      const k = `${x.listing.collection.toLowerCase()}:${x.listing.seller.toLowerCase()}`;
-      if (!appr.has(k)) { appr.set(k, calls.length); calls.push({ to: x.listing.collection, data: isApprovedForAllData(x.listing.seller, shop) }); }
+      // the approval a listing needs is for ITS shop, and whether it is done is that shop's own state
+      const at2 = (x.shop || shops[0]).toLowerCase(), k = `${x.listing.collection.toLowerCase()}:${x.listing.seller.toLowerCase()}:${at2}`;
+      if (!appr.has(k)) { appr.set(k, calls.length); calls.push({ to: x.listing.collection, data: isApprovedForAllData(x.listing.seller, at2) }); }
       at.push([calls.length, appr.get(k)]);
-      calls.push({ to: x.listing.collection, data: ownerOfData(x.listing.tokenId) }, { to: shop, data: doneData(x.id) });
+      calls.push({ to: x.listing.collection, data: ownerOfData(x.listing.tokenId) }, { to: at2, data: doneData(x.id) });
     }
     const out = [];
     for (let i = 0; i < calls.length; i += 300) {
@@ -115,8 +127,8 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
     async scan() {
       const s = await load();
       if (!s) return null;
-      const out = { v: CARDS_SCAN_VERSION, shop: String(shop).toLowerCase(), from: fromBlock, to: s.block, logs: s.logs.map(slim) };
-      return validCardsScan(out, shop, fromBlock, { rewind: 0 }) ? out : null;
+      const out = { v: CARDS_SCAN_VERSION, shop: scanShops(shops), from: fromBlock, to: s.block, logs: s.logs.map(slim) };
+      return validCardsScan(out, shops, fromBlock, { rewind: 0 }) ? out : null;
     },
     // The whole validated shelf as the last check made it (`{ at (ms), block, listings: [row] }`, rows carry the seller and the signature; callers must not change them), or null before the first pass.
     validated() { return fresh(); },

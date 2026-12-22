@@ -32,8 +32,8 @@ for (const asset of V2_ASSETS) {
   S.tab = 'deposit';
   ui.render({ root });
   const text = root.querySelector('.v2-fee').textContent;
-  assert.ok(text.includes(`refunds any unused ${asset.symbol} to your Ethereum address`));
-  assert.match(text, /If the transfer fails, the contract records a credit/);
+  // the row keeps one short line (the fee is added on top of what lands private); the full refund wording sits behind the fee's (i)
+  assert.ok(text.includes('added on top'), text);
 }
 const tac = fee.assets[1];
 // Round only the displayed fee, keeping the wait on a separate line.
