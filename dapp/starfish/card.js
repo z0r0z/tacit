@@ -1238,6 +1238,9 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
   }
   if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); }
+  // a link that is about one asset (TAC's Shield) opens the card on it; a name that is none of the four leaves the first
+  const want = V2_ASSETS.find((a) => a.key === String(asked.get('asset') || '').toLowerCase());
+  if (want && !S.move) S.asset = want;
   // a gift link: its secret is in the fragment, which a browser keeps to itself
   const opened = () => /^#gift=/.test(location.hash);
   if (opened()) S.gift = 'claim';
