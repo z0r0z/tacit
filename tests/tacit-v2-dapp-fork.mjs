@@ -17,7 +17,7 @@ import { register } from 'node:module';
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 const FILE = process.env.DAPP_FILE || fileURLToPath(new URL('../build/tacit-v2-dapp/dist/tacit-v2.html', import.meta.url));
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const ANVIL = process.env.ANVIL || '/Users/z/.foundry/bin/anvil';
+const ANVIL = process.env.ANVIL || 'anvil';
 const PORT = Number(process.env.FORK_PORT || 18950);
 const FORK_URL = process.env.FORK_URL || 'https://node.tacit.finance/eth';
 const LOCAL = `http://127.0.0.1:${PORT}`;
