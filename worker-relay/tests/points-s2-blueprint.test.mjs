@@ -104,7 +104,7 @@ test('the Starfish bucket: 40,000 TAC over the 90 days, 444.44 TAC a day, ends w
   assert.equal(sched.length, 2);
   assert.equal(sched[0].fromDay, FIRST_DAY);
   assert.equal(sched[0].dailyWei, 44444n * WAD / 100n, '444.44 TAC a day');
-  assert.equal(sched[0].capWeiPerUsdDay, 125n * WAD / 10000n, 'no point is paid more than 0.0125 TAC');
+  assert.equal(sched[0].capWeiPerUsdDay, 20n * WAD / 1000n, 'no point is paid more than 0.02 TAC');
   assert.equal(sched[0].createWei ?? 0n, 0n, 'create= pays nothing in the bucket');
   assert.ok(sched[1].off && sched[1].fromDay === FIRST_DAY + 90, 'off from the day after the last program day');
   const pocket = BigInt(S2.env.POINTS_SFBUCKET_POCKET_WEI);
