@@ -2255,6 +2255,9 @@ let _chainReadsRouted = false;   // set once a read has gone through the route: 
 let _chainReadFailures = 0;
 const _CHAIN_PASS_INCOMPLETE = 'Some of your Bitcoin history could not be read just now, so this check is not complete. Try again in a minute.';
 const _chainPassIncomplete = (since) => { if (_chainReadFailures !== since) throw new Error(_CHAIN_PASS_INCOMPLETE); };
+// A read of an address's history that the route could not carry is not read again from another explorer: that would name the address in the open. It is so once a read has gone through the
+// route, and also when the route's module never loaded (`_chainReadsRouted` is only set after it has), which `_apiRouted` reports as `_CHAIN_ROUTE_DOWN`.
+const _chainRouteFailed = (e) => _chainReadsRouted || e?.message === _CHAIN_ROUTE_DOWN;
 function _chainReadWantsRoute(path, opts) {
   return typeof path === 'string' && NET?.name === 'mainnet' && !_CHAIN_VIA_WORKER && String(opts.method || 'GET').toUpperCase() === 'GET' && !opts.body
     && _CHAIN_IDENT_READ.test(path) && !getCustomApiBase();
@@ -2700,7 +2703,7 @@ async function _getUtxosViaTxHistory(a, onProgress) {
     if (Array.isArray(mempoolTxs)) for (const tx of mempoolTxs) ingestTx(tx);
   } catch (e) {
     // a read the private route could not carry is not "no unconfirmed transactions": the walk fails, and is made again (the coins list is never built from half a history)
-    if (_chainReadsRouted) throw e;
+    if (_chainRouteFailed(e)) throw e;
   }
 
   let lastSeen = '';
@@ -2726,7 +2729,7 @@ async function _getUtxosViaTxHistory(a, onProgress) {
       const is400 = /^API 400/.test(primaryErr?.message || '');
       if (is400) break;
       // through the private route there is no other explorer to turn to from here (it would be a direct read of the address): the walk fails and is made again, never cut short as if complete
-      if (_chainReadsRouted) throw primaryErr;
+      if (_chainRouteFailed(primaryErr)) throw primaryErr;
       const bases = (typeof _apiBases === 'function') ? _apiBases() : [];
       for (const base of bases) {
         try {
@@ -35315,7 +35318,9 @@ const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TR
 // A vote or a proposal that carries a weight proof (and the Tacit key) goes through the relay API's private route (dapp/private-route.js apiFetch), so the API sees a forwarder, not the voter.
 const _govRoutedFetch = async (u, i) => {
   if (!globalThis.__tacitRelayFetch) await import('./private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
-  return (globalThis.__tacitRelayFetch || fetch)(u, i);
+  // a weight proof is never posted in the open: with the route's module not loaded the vote is not sent, and the voter is told so (not "it may still have gone through")
+  if (!globalThis.__tacitRelayFetch) throw Object.assign(new Error('the private route did not load, so nothing was sent. Try again in a minute.'), { notSent: true });
+  return globalThis.__tacitRelayFetch(u, i);
 };
 async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const until = now() + GOV_HISTORY_WAIT_MS, text = JSON.stringify(body);
@@ -35328,6 +35333,7 @@ async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl =
       r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text, signal: AbortSignal.timeout(GOV_POST_TIMEOUT_MS) });
       j = await r.json();
     } catch (e) {
+      if (e?.notSent) throw e;      // nothing left the page, so there is no outcome to be unsure of
       const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
       if (r && !timedOut && !r.ok) j = {};      // an error page that is not JSON: the status says what it is
       else { lost = timedOut ? `got no answer from the server in ${GOV_POST_TIMEOUT_MS / 1000} seconds` : r ? 'got an answer that could not be read' : 'could not reach the server'; unsure += timedOut ? 2 : 1; }
