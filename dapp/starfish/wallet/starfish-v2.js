@@ -383,6 +383,9 @@ function progressPanel(label, progress) {
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
     detail = 'Posted to Ethereum. It is waiting for a block to take it.';
+  } else if (progress.stage === 'superseded') {
+    title = 'Input already spent';
+    detail = 'The wallet found a spent input but could not verify this payment. Check activity before trying again.';
   } else if (progress.stage === 'landed' && !progress.seen) {
     // a leader's word that the block took it: final once this wallet's own scan of the checked blocks sees the spend
     title = 'Landing';
@@ -470,6 +473,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (ui.depositIndex !== 'ok' || made || ui.pending.some((row) => row.kind === 'deposit')) return '';
     return 'No pending deposits were saved in this browser at the last check. Newer deposits, or ones from another device or before a reset, may still be pending. Check your Ethereum wallet activity.';
   };
+  // Reconciliation reports a scan once. Keep its result across a pending prompt or late leader reply.
+  const scanResults = new WeakMap();
+  const rememberScan = (wallet, id, result) => {
+    if (!scanResults.has(wallet)) scanResults.set(wallet, new Map());
+    scanResults.get(wallet).set(String(id), result);
+  };
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
@@ -477,11 +486,17 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
     const priorLandings = new Map(ui.landed);
     let landed, dropped, stale = false;
-    const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit }) => {
+    const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit, scannedSend }) => {
       // A spent input alone cannot identify a deposit. Require its scanned body.
-      const verified = seen === true && (kind === 'send' || scannedDeposit === true);
+      const verified = seen === true && (kind === 'send' ? scannedSend === true : scannedDeposit === true);
+      if (stage === 'superseded' && wallet === binding()) {
+        rememberScan(wallet, id, { stage });
+        ui.landed.delete(String(id));
+        return;
+      }
       if (verified && (receipt?.status !== 'landed' || receipt.id !== id || (scannedDeposit && receipt.matched === 'effects'))) receipt = { id, status: 'landed' };
       if (receipt) receipt = { ...receipt, seen: verified };
+      if (stage === 'landed' && verified && wallet === binding()) rememberScan(wallet, id, { stage, receipt });
       if (stage === 'held') ui.landed.delete(String(id));
       if (stage === 'dropped') dropped = { id: String(id), message };
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
@@ -892,6 +907,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     ui.root = root || ui.root; ui.accountRoot = accountRoot || ui.accountRoot;
     if (!enabled()) { ui.root && (ui.root.innerHTML = ''); const host = ui.accountRoot?.querySelector('#v2-account'); if (host) host.hidden = true; return; }
     if (!styles()) return;
+    const result = ui.progress?.id && scanResults.get(binding())?.get(String(ui.progress.id));
+    if (result && ui.progress.stage !== 'sending' &&
+        !ui.progress.seen && ui.progress.stage !== 'superseded') {
+      const { stage, receipt } = result;
+      ui.progress = { ...ui.progress, stage, receipt, seen: stage === 'landed', height: receipt?.height };
+      if (!ui.busy || ui.status.includes('Confirming on Ethereum')) {
+        ui.status = receipt ? 'info:Final on Ethereum.' : 'info:Check activity before trying again.';
+      }
+    }
     renderMain(); renderAccount();
     if (ui.root && !ui.root.__v2Listeners) { ui.root.__v2Listeners = true; ui.root.addEventListener('click', onClick); ui.root.addEventListener('input', onInput); ui.root.addEventListener('change', onInput); }
     if (ui.accountRoot && !ui.accountRoot.__v2Listeners) { ui.accountRoot.__v2Listeners = true; ui.accountRoot.addEventListener('click', onClick); ui.accountRoot.addEventListener('input', onInput); }

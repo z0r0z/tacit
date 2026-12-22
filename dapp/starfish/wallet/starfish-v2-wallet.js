@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=f7def98e';
+} from '/starfish/wallet/starfish-v2.js?cb=1445a481';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -924,7 +924,10 @@ async function reconcilePending(wallet, options = {}) {
       // A spent input alone does not identify the deposit that landed.
       const scannedDeposit = record.kind === 'deposit' && scannedDepositBody(wallet, bytes(record.payload));
       pendingDrop(short, record.id);
-      options.onStage?.('landed', { ...record, scannedDeposit, seen: true });
+      // Another device may have spent the same input. Match an output as the activity card does.
+      const scannedSend = record.kind === 'send' && marksOf(bytes(record.payload))?.out.some(leaf => scanOf(wallet).leaves.has(leaf));
+      const stage = record.kind === 'send' && !scannedSend ? 'superseded' : 'landed';
+      options.onStage?.(stage, { ...record, scannedDeposit, scannedSend, seen: true });
       continue;
     }
     if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
@@ -1335,7 +1338,7 @@ const said = (message, extra = {}) => Object.assign(new Error(message), { said: 
 // `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
 function sendFailureText(e, asset, phase) {
   if (phase === 'submitted') return null;
-  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') return 'You cancelled the deposit in your wallet. Nothing was sent.';
+  if (e?.code === 4001 || e?.code === 5000 || e?.code === 'ACTION_REJECTED') return 'You cancelled the deposit in your wallet. Nothing was sent.';
   if (e?.code === 4100) return 'Reconnect your wallet to this site. Nothing was sent.';
   if (e?.code === 4200) return 'Your wallet does not support this request. Nothing was sent.';
   // Only the host knows whether it reached eth_sendTransaction. Never infer that from prose.

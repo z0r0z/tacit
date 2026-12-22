@@ -108,6 +108,7 @@ reset();
 
 // ---- 2. a definite refusal leaves nothing: no record, no polling, no second post, plain words
 const failures = [
+  [{ code: 5000 }, /You cancelled the deposit/],
   [{ code: 4100 }, /Reconnect/],
   [{ code: 4200 }, /does not support/],
   [new Error('Failed to fetch'), /could not prepare/],

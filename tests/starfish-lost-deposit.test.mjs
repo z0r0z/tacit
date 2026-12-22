@@ -133,12 +133,12 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
 {
   const base = { kind: 'deposit', asset: 1, amount: '300000', acceptedAt: 1700000000000, reclaim: {}, payload: '0x01', status: 'queued' };
   const first = { ...base, id: 'first', uncertain: false }, second = { ...base, id: 'second', uncertain: true };
-  let stored, gated, answers, proved, reply, deposits, next, land, accept, cancel;
+  let verified = false, stored, gated, answers, proved, reply, deposits, next, land, accept, cancel;
   const binding = {
     pending: ({ onStage }) => {
       // As the wallet does: a landed row is removed and reported once.
       const gone = stored.find(r => r.id === land);
-      if (gone) { stored = stored.filter(r => r !== gone); onStage('landed', { ...gone, receipt: { status: 'landed', id: land, height: 7 } }); }
+      if (gone) { stored = stored.filter(r => r !== gone); onStage('landed', { ...gone, seen: verified, scannedDeposit: verified, receipt: { status: 'landed', id: land, height: 7 } }); }
       const rows = stored.map(r => ({ ...r })); return gated ? new Promise(r => answers.push(() => r(rows))) : rows;
     },
     deposit: async (_, amount, options) => {
@@ -277,14 +277,14 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   }
 
   // Seen to land during its own prompt. The wallet reports that once, so whichever way the prompt then ends, the card says it landed.
-  for (const lost of [true, false]) {
+  for (verified of [true, false]) for (const lost of [true, false]) {
     m = await open([]);
     await m.go(); proved(); await tick();
     land = 'second'; await m.read();
     assert.match(m.html(), /Nothing moves until you do/);
     if (lost) reply(); else accept();
     await tick();
-    assert.match(m.html(), /block 7 took it. Confirming on Ethereum/, 'reply lost: ' + lost);
+    assert.match(m.html(), verified ? /Final on Ethereum/ : /block 7 took it. Confirming on Ethereum/, 'reply lost: ' + lost);
     assert.doesNotMatch(m.html(), /min so far|Deposit unconfirmed|data-v2-reclaim="second"/, 'reply lost: ' + lost);
     assert.ok(!m.goDisabled(), 'another deposit can be made');
     m.end();
@@ -388,7 +388,7 @@ for (const kind of ['deposit', 'send']) {
       if (phase === 'scan') {
         phase = 'done';
         if (stale) m.ui.state.rowsSeq++;
-        onStage('landed', { ...row, receipt, seen: true, scannedDeposit: kind === 'deposit' });
+        onStage('landed', { ...row, receipt, seen: true, scannedDeposit: kind === 'deposit', scannedSend: kind === 'send' });
         return [];
       }
       if (phase === 'done') return [];
@@ -412,9 +412,11 @@ for (const kind of ['deposit', 'send']) {
       phase = 'leader';
       await refresh();
       assert.equal(m.ui.state.progress.stage, 'landed');
+      m.ui.state.busy = stale;
       phase = 'scan';
       await refresh();
       await tick();
+      m.ui.state.busy = false; m.ui.render();
       assert.match(m.html(), /Final on Ethereum/);
       assert.doesNotMatch(m.html(), /Send it yourself|Take it back|Confirming on Ethereum/);
     } finally { m.end(); }

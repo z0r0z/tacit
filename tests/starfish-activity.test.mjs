@@ -397,6 +397,31 @@ test('wallet: a leader landing retains recovery until a matching deposit body is
   } finally { globalThis.__tacitV2.routeFetch = original; }
 });
 
+for (const matches of [false, true]) test('wallet: spent input with matching output = ' + matches, async () => {
+  const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  globalThis.localStorage = memStorage();
+  const w = stubWallet(), short = w.shortAddress();
+  const payload = '0x' + '00'.repeat(65 + 3 * 32) + h32(6) + h32(0) + h32(matches ? 4 : 8) + h32(9) + '00'.repeat(96);
+  W.pendingPut(short, { id: 'feed', kind: 'send', payload, asset: 1, amount: '300000', acceptedAt: Date.now() });
+  const binding = { pending: options => W.reconcilePending(w, options) };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  const root = { innerHTML: '', querySelector: () => null, addEventListener() {} };
+  height = 0;
+  ui.render({ root });
+  await ui.refresh();
+  assert.equal(ui.state.progress.id, 'feed');
+  height = 2;
+  await W.scanWallet(w);
+  ui.state.busy = true;
+  ui.state.readAt = 0;
+  await ui.refresh();
+  ui.state.busy = false;
+  ui.render();
+  assert.deepEqual(W.pendingRead(short), []);
+  assert.match(root.innerHTML, matches ? /Final on Ethereum/ : /Input already spent/);
+  if (!matches) assert.doesNotMatch(root.innerHTML, /Final on Ethereum|Send it yourself/);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try { await f(); console.log('  ok  ' + name); } catch (e) { failed++; console.log('FAIL  ' + name + '\n', e); }
