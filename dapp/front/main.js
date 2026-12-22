@@ -11050,12 +11050,10 @@ function sfV1Held() {
   if (!S.key || !P.scan) return null;
   return [['eth', 'tETH'], ['tac', 'TAC'], ['cusd', 'cUSD'], ['cbtc', 'cBTC']].map(([k, u]) => { try { return [k, u, spendable(k)]; } catch { return [k, u, 0n]; } }).filter(([, , v]) => v > 0n);
 }
-function sfBody({ field, mid }) {
+function sfBody({ field, mid, coin }) {
   const [k, sym, ic, lands, a] = sfCoin(), zap = a !== k;
-  const chip = ([k2, s2, ic2]) => html`<button type="button" role="radio" aria-checked="${String(k2 === k)}" tabindex="${k2 === k ? 0 : -1}" data-sfa="${k2}">${hxIco(ic2)}<span>${s2}</span></button>`;
   const input = html`<input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${sym} to shield" value="${HX.sfAmt}">`;
-  return html`<div class="hx-sfc" role="radiogroup" aria-label="Coin to shield">${SF_COINS.map(chip)}</div>
-    ${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, html`<span class="coin one">${hxIco(ic)}${sym}</span>`, false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
+  return html`${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, coin('sf-coin', zap ? 'You pay' : 'You shield', [['Shield from your wallet', SF_COINS.map(([k2, s2, ic2]) => [k2, s2, ic2, 8, s2]), 'wallet']], k), false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
     ${mid()}
     ${field('Into', html`<span class="where priv">Starfish beta</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
     <dl class="rcpt" id="sf-rc"></dl>
@@ -11096,10 +11094,8 @@ function sfRead() {
 function sfWire(el) {
   const p = $('#hx-panel', el);
   for (const ev of ['pointerdown', 'keydown']) p.addEventListener(ev, () => { HX.sfTouched = true; }, { once: true });
-  const pick = (k) => { if (!SF_KEYS.includes(k) || k === HX.sfa) return; HX.sfa = k; hxRemember(); paintHx(); $(`[data-sfa="${k}"]`)?.focus(); };
-  for (const b of $$('[data-sfa]', p)) b.onclick = () => pick(b.dataset.sfa);
-  const g = $('.hx-sfc', p);
-  if (g) g.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = SF_KEYS.indexOf(sfCoin()[0]); pick(SF_KEYS[(i + d + SF_KEYS.length) % SF_KEYS.length]); };
+  const pick = (k) => { if (!SF_KEYS.includes(k) || k === HX.sfa) return; HX.sfa = k; hxRemember(); paintHx(); $('.coin[data-pk="sf-coin"]')?.focus(); };
+  $('#sf-coin', p)?.addEventListener('change', (e) => pick(e.target.value));
   const inp = $('#sf-amt', p);
   if (inp) inp.oninput = () => {
     let dot = false;
@@ -13506,6 +13502,7 @@ function hxBalPaint() {
   };
 }
 function hxSubOf(id, k) {
+  if (id === 'sf-coin') return { eth: 'private ETH', tac: 'private TAC', wsteth: 'private wstETH', dai: 'private DAI', usdc: 'zapped into private DAI', usdt: 'zapped into private DAI' }[k] || '';
   if (id === 'hx-from' && HX.tab === 'bridge' && HX.via && hxViaKey() === 'shield' && hxPlaceOf('bridge', k) === 'wallet') return 'shield it from your wallet';
   if (id === 'hx-to') return k === 'wallet' ? 'public, in your wallet' : 'at your Bitcoin address';
   if (id === 'hx-from' && HX.tab === 'bridge') return k === 'ether' ? 'to Bitcoin, as tETH' : HX_BR[k] === 'btc' ? 'to Bitcoin' : 'to Ethereum, private';
@@ -13575,7 +13572,8 @@ function hxPick(sel, opener, animate = false) {
   card.__pkClose?.();
   const os = [...sel.options];
   if (os.length < 2 || !panel) return;
-  const held = (o) => (sel.id === 'hx-to' ? null : hxHeldOf(o.value));
+  const sfKey = (v) => (sel.id === 'sf-coin' ? ({ eth: 'ether', tac: 'wtac' }[v] || null) : v);   // the Starfish card pays from the wallet: only ETH and TAC have a balance read here
+  const held = (o) => { const hk = sfKey(o.value); return sel.id === 'hx-to' || !hk ? null : hxHeldOf(hk); };
   const many = sel.querySelectorAll('optgroup').length > 1;
   const placeOf = (o) => o.parentElement?.dataset?.place || '';
   const kinds = sel.id === 'hx-sa' && many ? Object.keys(HX_KIND).filter((p) => os.some((o) => placeOf(o) === p)) : [];
@@ -13643,12 +13641,14 @@ function hxPick(sel, opener, animate = false) {
   card.__pkBals = () => {
     if (sel.id === 'hx-to') return;
     for (const r of $$('.pk-r', box)) {
-      const h = hxHeldOf(r.dataset.v), em = $('em', r), v = html`${hxPkAmt(h, r.dataset.v)}`;
+      const hk = sfKey(r.dataset.v);
+      if (!hk) continue;
+      const h = hxHeldOf(hk), em = $('em', r), v = html`${hxPkAmt(h, hk)}`;
       if (em.innerHTML !== v.s) mount(em, v);
       r.classList.toggle('off', !!h && h[0] === 0n);
     }
   };
-  if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => o.value));
+  if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => sfKey(o.value)).filter(Boolean));
   document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', away, true);
   box.onclick = (e) => {
     if (drawer?.exiting) return;
@@ -16119,7 +16119,7 @@ function paintHx() {
     <p class="q" id="hx-alt" hidden></p>`;
   let body;
   if (m === 'starfish') {
-    body = sfBody({ field, mid });
+    body = sfBody({ field, mid, coin });
   } else if (m === 'swap') {
     body = html`${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}<div class="hx-swap" id="hx-swap"></div>`;
   } else if (m === 'bridge') {
