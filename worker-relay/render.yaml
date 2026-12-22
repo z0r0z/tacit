@@ -802,6 +802,9 @@ services:
       # The old TAC/ETH farm contract holds the shares staked in it: it is not paid as a holder.
       - key: POINTS_LP_EXCLUDE
         value: "0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0"
+      # ...but the people who staked in it are paid as if the shares were in their wallets: the farm's Staked and Withdrawn events are read beside the pool's transfers (<pool>=<farm>).
+      - key: POINTS_LP_STAKED_IN
+        value: "0x0155358241411dB868BA714aE7c83A27087e3D6E=0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0"
       # <<< generated settings
 
   # Always-on web service: Bitcoin-native shielded pool replay (src/btc-pool-indexer.js). Replays 0x6C/0x6D

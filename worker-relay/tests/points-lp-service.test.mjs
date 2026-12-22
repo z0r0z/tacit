@@ -16,6 +16,7 @@ import { hashRecord, checkDayRecord, verifyServiceDay } from '../src/lib/points-
 const ZERO = '0x0000000000000000000000000000000000000000', DEAD = '0x000000000000000000000000000000000000dEaD';
 const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
 const A = '0x1111111111111111111111111111111111111111', B = '0x2222222222222222222222222222222222222222', C = '0x3333333333333333333333333333333333333333';
+const FARM = '0xfa00000000000000000000000000000000000001';
 const J = '0x4444444444444444444444444444444444444444', BANK = '0x5555555555555555555555555555555555555555';
 const P1 = '0xaaaa000000000000000000000000000000000001', P2 = '0xbbbb000000000000000000000000000000000002', SYN = '0xcccc000000000000000000000000000000000003';
 const tac = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n;
@@ -36,6 +37,11 @@ function world(clock) {
     // A pool's reserves or price (a patch of p.r0, p.r1, p.sqrt), or the feed's answer, changes at a time: a read at an earlier block does not see it.
     setPool(pool, patch, ts) { w.patches.push({ pool, block: ts - EPOCH, patch }); },
     setFeed(answer, ts) { w.feedPatches.push({ block: ts - EPOCH, answer }); },
+    // A farm that holds a pool's shares for its stakers: stake and withdraw are a transfer to or from the farm and the farm's own event, in one block.
+    // `zap` is a stake whose shares were minted straight to the farm, with no transfer from the staker.
+    farmEvent(name, user, shares, ts) { w.events.push({ pool: FARM, block: ts - EPOCH, idx: w.events.length, ts, eventName: name, user, shares, kind: 'farm' }); },
+    stake(pool, user, shares, ts, zap = false) { if (zap) w.add(pool, ZERO, FARM, shares, ts, 'mint'); else w.add(pool, user, FARM, shares, ts, 'move'); w.farmEvent('Staked', user, shares, ts); },
+    unstake(pool, user, shares, ts) { w.add(pool, FARM, user, shares, ts, 'move'); w.farmEvent('Withdrawn', user, shares, ts); },
     mint(pool, to, value, ts) { w.add(pool, ZERO, to, value, ts, 'mint'); },
     move(pool, from, to, value, ts) { w.add(pool, from, to, value, ts, 'move'); },       // a transfer to the zero address is one of these
     burn(pool, from, value, ts) { w.add(pool, from, ZERO, value, ts, 'burn'); },
@@ -46,13 +52,14 @@ function world(clock) {
   w.client = {
     getBlockNumber: async () => BigInt(clock.t - EPOCH),
     getBlock: async ({ blockNumber }) => ({ timestamp: BigInt(Number(blockNumber) + EPOCH), hash: '0x' + Number(blockNumber).toString(16).padStart(64, '0') }),
-    getCode: async ({ address }) => (w.live(address.toLowerCase()) ? '0x6001' : '0x'),
+    getCode: async ({ address }) => (address.toLowerCase() === FARM ? '0x6001' : w.live(address.toLowerCase()) ? '0x6001' : '0x'),
     getLogs: async ({ address, fromBlock, toBlock }) => {
       w.logCalls++;
       if (w.failLogs > 0) { w.failLogs--; throw new Error('429 too many requests'); }
       if (Number(toBlock - fromBlock + 1n) > w.maxRange) throw new Error('block range is too large');
       let out = w.events.filter((e) => !w.hidden.has(e) && e.pool === address.toLowerCase() && e.ts <= clock.t && BigInt(e.block) >= fromBlock && BigInt(e.block) <= toBlock)
-        .map((e) => ({ address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, args: { from: e.from, to: e.to, value: e.value } }));
+        .map((e) => (e.kind === 'farm' ? { address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, eventName: e.eventName, args: { user: e.user, shares: e.shares } }
+          : { address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, args: { from: e.from, to: e.to, value: e.value } }));
       if (w.dupLogs) out = [...out, ...out];
       if (w.reverseLogs) out = out.reverse();
       return out;
@@ -63,6 +70,10 @@ function world(clock) {
       if (a === FEED.toLowerCase()) {
         const fp = w.feedPatches.filter((x) => x.block <= at), round = BigInt(1 + fp.length);
         return [round, fp.length ? fp[fp.length - 1].answer : w.feed, 0n, BigInt(at + EPOCH - w.feedAge), round];
+      }
+      if (a === FARM) {
+        if (functionName !== 'totalStaked') throw new Error(`unexpected ${functionName}`);
+        return w.events.filter((e) => e.kind === 'farm' && e.block <= at && e.ts <= clock.t).reduce((x, e) => x + (e.eventName === 'Staked' ? e.shares : -e.shares), 0n);
       }
       const p0 = w.pools[a];
       if (!p0) throw new Error('no such contract');
@@ -75,7 +86,10 @@ function world(clock) {
       if (functionName === 'sqrtPriceCurrent') return p.sqrt;
       // A pruned node keeps the recent blocks (where a reading is pinned) and has dropped the older state a replay is checked at.
       if (functionName === 'totalSupply') { if (w.failSupply && blockNumber != null && at < clock.t - EPOCH - 10) throw new Error('missing trie node'); return w.supplyAt(a, at); }
-      if (functionName === 'balanceOf') { if (args[0] !== ZERO) throw new Error('only the zero address is asked'); return w.zeroAt(a, at); }
+      if (functionName === 'balanceOf') {
+        if (args[0].toLowerCase() === FARM) return w.events.filter((e) => e.pool === a && e.kind !== 'farm' && e.block <= at && e.ts <= clock.t).reduce((x, e) => x + (e.to === FARM ? e.value : 0n) - (e.from === FARM ? e.value : 0n), 0n);
+        if (args[0] !== ZERO) throw new Error('only the zero address and the farm are asked'); return w.zeroAt(a, at);
+      }
       throw new Error(`unexpected ${functionName}`);
     },
   };
@@ -924,5 +938,69 @@ test('a farm\'s opening bonus is credited once, however many days follow', async
     assert.equal(s.store.db.prepare(`SELECT COUNT(*) AS n FROM reward_adjustments WHERE id LIKE 'vf:farm:open:%'`).get().n, 1);
     assert.equal(s.said.filter((m) => /opening bonus vf:farm:open/.test(m)).length, 1, 'and it was not offered again on the days after');
     assert.equal(s.farm.credited(), tac(150), 'three days and one bonus');
+  } finally { s.cleanup(); }
+});
+
+
+// ── a farm that holds the shares for those who staked them ──
+
+const STAKED_IN = (pool) => [{ pool: pool.toLowerCase(), farm: FARM }];
+
+test('a staker is paid as if its shares were in its wallet, whichever way they went into the farm, and the farm is paid nothing', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400);
+    s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);                // A keeps its shares in the wallet
+    s.w.mint(P1, B, 300n * WAD, T(D0) - 5200);                // B stakes the shares it holds
+    s.w.stake(P1, B, 300n * WAD, T(D0) - 4000);
+    s.w.stake(P1, C, 300n * WAD, T(D0) - 3000, true);         // C's shares are minted straight to the farm (a zap)
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    const [a, b, c] = [BigInt(credited(s.store, dayId(D0, A))), BigInt(credited(s.store, dayId(D0, B))), BigInt(credited(s.store, dayId(D0, C)))];
+    assert.ok(a > 0n && b === a && c === a, `the three are paid the same: ${a} ${b} ${c}`);
+    assert.equal(credited(s.store, dayId(D0, FARM)), undefined, 'the farm itself is paid nothing');
+    assert.equal(s.store.db.prepare('SELECT verified FROM lp_cursor WHERE pool = ?').get(P1.toLowerCase()).verified, 1, 'the replay agrees with the chain, farm included');
+  } finally { s.cleanup(); }
+});
+
+test('staking and withdrawing in a day do not cost a staker its day, but taking the shares away does', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400);
+    s.w.mint(P1, A, 200n * WAD, T(D0) - 5300); s.w.mint(P1, B, 200n * WAD, T(D0) - 5200); s.w.mint(P1, C, 200n * WAD, T(D0) - 5100);
+    s.w.stake(P1, A, 200n * WAD, T(D0, 5, 0));                // A stakes in the middle of the day
+    s.w.stake(P1, B, 200n * WAD, T(D0) - 4000); s.w.unstake(P1, B, 200n * WAD, T(D0, 7, 0));   // B withdraws in the middle of the day
+    s.w.move(P1, C, J, 200n * WAD, T(D0, 9, 0));              // C sends its shares away (no farm involved)
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    assert.ok(BigInt(credited(s.store, dayId(D0, A))) > 0n, 'a stake in the middle of the day does not show a dip');
+    assert.ok(BigInt(credited(s.store, dayId(D0, B))) > 0n, 'nor does a withdrawal');
+    assert.equal(credited(s.store, dayId(D0, C)), undefined, 'a transfer to somebody else is still a loss of the day');
+    assert.equal(credited(s.store, dayId(D0, J)), undefined);
+  } finally { s.cleanup(); }
+});
+
+test('a farm whose stake events are not all read is not counted, and the pool waits rather than pays a wrong split', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);
+    s.w.stake(P1, A, 300n * WAD, T(D0) - 4000);
+    s.w.hidden = new Set(s.w.events.filter((e) => e.kind === 'farm'));       // the node never shows the farm's event
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    assert.equal(s.store.db.prepare('SELECT verified FROM lp_cursor WHERE pool = ?').get(P1.toLowerCase()).verified, 0, 'the books left on the farm do not match what it holds');
+    assert.equal(credited(s.store, dayId(D0, A)), undefined, 'nothing is paid on a replay that does not agree');
+  } finally { s.cleanup(); }
+});
+
+test('adding a farm while nothing is paid reads the pool again from the start; without one, nothing changes', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);
+    s.w.stake(P1, A, 300n * WAD, T(D0) - 4000);
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 2));
+    assert.equal(s.store.db.prepare('SELECT verified FROM lp_cursor WHERE pool = ?').get(P1.toLowerCase()).verified, 1, 'without the farm the pool still adds up (the farm is just a holder)');
+    s.cfg.stakedIn = STAKED_IN(P1);
+    s.lp = s.rebuild();
+    await hours(s, T(D0, 2), T(D0 + 1)); await close(s, D0);
+    assert.ok(BigInt(credited(s.store, dayId(D0, A))) > 0n, 'A, whose shares are on the farm, is paid once the farm is read');
+    assert.ok(s.said.some((m) => m.includes('read again from block')), 'and the restart is said');
   } finally { s.cleanup(); }
 });
