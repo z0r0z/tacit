@@ -23,6 +23,7 @@ export const SCAN_FROM = BOARDS.length ? Math.min(...BOARDS.map((b) => b.fromBlo
 // CardZap (contracts/src/CardZap.sol, reviewed, CREATE3 through CreateX from the Tacit deployer, Sourcify-verified): pays a TAC price with ETH in one transaction, the
 // swap and the buy together. Unset (null), the page swaps through zRouter into the buyer's wallet and buys with the TAC instead.
 export const CARD_ZAP = '0x000000000001968e12a4669d9929d7f95103b096';   // tx 0x3bbe0643a5bf86660e34f27acb1fa6e1dfdf64db5158a7a2b95894c3bd058f51
+export const CARD_ZAP_V2 = '0x000000004d760092f71524c8a29b0659ba959170';   // the royalty shop's own zap: the same contract over its 12-field listing
 // who holds which card, kept by tacit-api from our own node (worker/src/nft-holdings.js): one read for a wallet's cards, the scan only if it does not answer
 export const ART_API = 'https://api.tacit.finance/nft/art';   // a card's metadata, read once from its contract by the server and cached for a day
 export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
@@ -589,13 +590,14 @@ export function pickPrivateNote(notes, need) {
 // An order deadline rounded up to ten minutes, so it does not carry the second the order was made.
 export const coarseDeadline = (now, ttl = ORDER_TTL) => BigInt(Math.ceil((now + ttl) / 600) * 600);
 
-// CardZap's buyWithEth(bytes swapData, Listing l, bytes sig, address to): the swap call, the listing inline, the signature, the card's recipient.
-// The zap was built for the FIRST shop and holds its address and its listing shape for good, so it can never pay for a royalty listing: `zapOf` gives null for one and the
-// page takes the two steps instead (swap the ETH into the buyer's own wallet, then buy with the TAC). A royalty listing passed here is refused rather than mis-encoded.
-export const zapOf = (l) => (listingVersion(l) === '2' ? null : CARD_ZAP);
+// A zap's buyWithEth(bytes swapData, Listing l, bytes sig, address to): the swap call, the listing inline, the signature, the card's recipient.
+// Each shop has its own: a zap holds its shop's address and its listing shape for good, so the royalty shop's listing goes to the royalty shop's zap and no other.
+// The head is one word for the swap's offset, the listing inline (10 words at the first shop, 12 at the royalty shop), then the signature's offset and the recipient.
+const ZAP_SEL = { '1': '3e2a9095', '2': 'b0524505' };
+export const zapOf = (l) => (listingVersion(l) === '2' ? CARD_ZAP_V2 : CARD_ZAP) || null;
 export const zapBuyData = (swapData, l, sig, to) => {
-  if (listingVersion(l) === '2') throw new Error('the zap cannot buy a royalty-shop listing');
-  return '0x3e2a9095' + word(13 * 32) + listingWords(l) + word(13 * 32 + (tail(swapData).length / 2)) + addrWord(to) + tail(swapData) + tail(sig);
+  const v = listingVersion(l), head = (fieldsOf(v).length + 3) * 32;
+  return '0x' + ZAP_SEL[v] + word(head) + listingWords(l) + word(head + (tail(swapData).length / 2)) + addrWord(to) + tail(swapData) + tail(sig);
 };
 
 // ── paying from the Tacit chain ──

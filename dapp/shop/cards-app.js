@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=4af7bb26';
+  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=8f3e212e';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=5476f6cf';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=43836eae';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
-import { mountMarket } from '/shop/market.js?cb=31fc2eff';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=c77392a4';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -20,6 +20,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // Two shops are open at once: the royalty shop, which every new listing is signed for, and the first shop, whose shelf keeps selling what it already holds. A listing
   // says which it is for; a call about one goes to its own shop, and only `SHOP` -- the selling board -- is written to.
   const W = conn.W, SHOPS = BOARDS.map((b) => b.shop), SHOP = SELL_BOARD?.shop || null;
+  const ZAPS = [CARD_ZAP, CARD_ZAP_V2].filter(Boolean);   // a card sent to a zap could never be moved on again, so no purchase may name one
   const shopFor = (x) => (x && x.shop) || SHOP;
   const atShop = (a) => SHOPS.some((x) => sameAddress(x, a));
   const hex = (n) => '0x' + BigInt(n).toString(16);
@@ -85,7 +86,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const keccak = () => (keccakP ||= import('/vendor/tacit-deps.min.js').then((m) => m.keccak_256));
   // a typed recipient: an address, and if written in mixed case, one whose checksum agrees (a typo is caught before the card is sent to nobody)
   async function badRecipientText(to, L) {
-    if (!isAddress(to) || atShop(to) || sameAddress(to, L.collection) || sameAddress(to, TAC) || (CARD_ZAP && sameAddress(to, CARD_ZAP))) return 'Name an address for the card: a wallet, not the shop, the collection or TAC.';
+    if (!isAddress(to) || atShop(to) || sameAddress(to, L.collection) || sameAddress(to, TAC) || ZAPS.some((z) => sameAddress(to, z))) return 'Name an address for the card: a wallet, not the shop, the collection or TAC.';
     if (!checksumOk(to, await keccak())) return 'That address has a typo: its capital letters do not match its checksum. Paste it again from your wallet.';
     return null;
   }
@@ -806,7 +807,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     </li>`;
   }
   // The ways a card can be paid for: privately from tETH when it has an ETH price (the default), ETH from the wallet, TAC from the wallet.
-  const zapOn = () => !!CARD_ZAP;
+  const zapOn = (l) => !!zapOf(l);        // the listing's OWN shop's zap: each shop has one, and a card only ever goes through its own
   // a card priced in both, when the swap path is clearly cheaper than its ETH price, offers it first (and so it is the default): the page asks the pool when the panel opens
   const LOCK = '<svg class="tk xs inl lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
   const amt = (wei, eth) => `${eth ? ETH_MARK : TAC_MARK}${esc(full(wei))} ${eth ? 'ETH' : 'TAC'}`;
@@ -831,7 +832,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         ['private', 'Pay privately with tETH', 'From your shielded balance, with a small relay fee. Nobody can tie the card to your balance; the proof takes a few minutes.', amt(L.priceEth, true), '']] : []),
       ...(L.priceTac > 0n ? [['tac', 'Pay with TAC', 'One transaction, a permit signed first.', amt(L.priceTac, false), badges.tac || '']] : []),
       // a card priced in TAC alone can still be paid with ETH: the ETH is swapped to the TAC that pays for the card
-      ...(L.priceTac > 0n && L.priceEth === 0n && quoteEthToTac ? [['ethswap', 'Pay with ETH', zapOn()
+      ...(L.priceTac > 0n && L.priceEth === 0n && quoteEthToTac ? [['ethswap', 'Pay with ETH', zapOn(L)
         ? 'Your ETH is swapped to TAC and spent on the card in one transaction.'
         : 'Your ETH is swapped to TAC, then spent on the card. A permit is signed first; one confirmation in a wallet that sends calls together, two otherwise.',
         c?.amountIn > 0n ? `~${esc(amountText(c.amountIn, 4))} ETH` : '', badges.ethswap || '']] : []),
@@ -898,7 +899,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // it saves enough, and only if nobody has chosen a way yet; a quote that fails or does not beat the ETH price changes nothing.
   async function compare(id) {
     const x = C.list.find((y) => y.id === id);
-    if (!x || !CARD_ZAP || !quoteEthToTac || !(x.listing.priceTac > 0n)) return;
+    if (!x || !zapOf(x.listing) || !quoteEthToTac || !(x.listing.priceTac > 0n)) return;
     const both = x.listing.priceEth > 0n;
     if (C.cmp[id] && Date.now() - C.cmp[id].at < 60e3) return;
     C.cmp[id] = { at: Date.now(), saves: null, amountIn: 0n };
@@ -1187,8 +1188,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     try {
       const [good] = await stillGood([x]);
       if (!good) { say('That one is gone: sold, taken off sale, or no longer in the seller\'s wallet. The shelf is updated.', true); C.list = C.list.filter((y) => y.id !== id); return; }
-      // The zap holds the first shop's address and its listing shape for good, so it cannot pay for a royalty-shop listing: that one swaps into the buyer's own wallet
-      // and buys with the TAC, two steps (or one, from a wallet that sends calls together), exactly as a wallet without the zap does today.
+      // Each shop has its own zap, holding that shop's address and listing shape for good; `zapOf` picks the listing's. Without one (a shop whose zap is not deployed)
+      // the page takes two steps instead: swap the ETH into the buyer's own wallet, then buy with the TAC -- one confirmation from a wallet that sends calls together.
       const deadline = Math.floor(Date.now() / 1000) + 20 * 60, shop = shopFor(x), zap = zapOf(L);
       // the swap first, as a read (with the zap: the whole purchase as a read): the pool the front page's swap would choose, the other if that one refuses
       let q = null, zapData = null;

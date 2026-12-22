@@ -8,7 +8,7 @@ import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWord
   setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn, NORMIES, WNS, GNS, sameAddress,
   CARD_TOPICS_V2, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, CARDS_SHOP, CARDS_SHOP_V2, listingVersion, LISTING_FIELDS_V2, shopOf, boardOf, feeOnListing, royaltyOnListing,
-  royaltyBpsFor, shareOn, pctText, feeBpsData, feeDueData, royaltyOnData, royaltyDueData, decodeRoyalty, zapOf, compactCards, cardsScan, validCardsScan,
+  royaltyBpsFor, shareOn, pctText, feeBpsData, feeDueData, royaltyOnData, royaltyDueData, decodeRoyalty, zapOf, CARD_ZAP, CARD_ZAP_V2, compactCards, cardsScan, validCardsScan,
   MAX_FEE_BPS, MAX_ROYALTY_BPS, FEE_BPS } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -524,10 +524,13 @@ test('royaltyOn\'s answer is read back, and a listing with no royalty receiver i
   assert.equal(decodeRoyalty('0x' + w32(0) + w32(0)).amount, 0n);
 });
 
-test('the zap cannot pay for a royalty listing, so that purchase takes the two steps', () => {
-  assert.equal(zapOf(L2), null);
-  assert.notEqual(zapOf(L), null);
-  assert.throws(() => zapBuyData('0x1234', L2, SIG, TO), /royalty/, 'rather than encode it for the wrong shop');
+test('each shop has its own zap, and a royalty listing is encoded for the royalty shop\'s', () => {
+  assert.equal(zapOf(L2), CARD_ZAP_V2);
+  assert.equal(zapOf(L), CARD_ZAP);
+  assert.notEqual(CARD_ZAP_V2, CARD_ZAP, 'a zap holds its shop for good, so they cannot be the same contract');
+  assert.equal(zapBuyData('0x1234', L2, SIG, TO), G.zapbuy2, 'byte for byte what cast builds for the 12-field listing');
+  assert.ok(G.zapbuy2.startsWith('0xb0524505'), 'its own selector, not the first zap\'s');
+  assert.ok(zapBuyData('0x1234', L, SIG, TO).startsWith('0x3e2a9095'), 'and the first shop\'s is untouched');
 });
 
 test('a listing from the API keeps its shop and rates, and one that does not add up is dropped', () => {

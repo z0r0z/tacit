@@ -39,12 +39,13 @@ interface IErc20Like {
 }
 
 /// The royalty shop's zap against the real thing: the deployed shop, the live zRouter and its quoter, live TAC, and a real card from a collection the shop allows.
-/// Nothing here is a mock but the seller, who has to be a key this test can sign with -- a real holder lends the card for the purchase.
+/// Nothing here is a mock but the seller, who has to be a key this test can sign with -- a real holder lends the card for the purchase. The zap is the DEPLOYED one.
 ///   forge test --match-path test/CardZapV2Live.t.sol --fork-url <mainnet>
 contract CardZapV2LiveTest is Test {
     address constant SHOP = 0x0000000049dB6f5269312ebD5f6c0eB7589fd1ef;
     address constant ZROUTER = 0x000000000000FB114709235f1ccBFfb925F600e4;
     address constant ZQUOTER = 0x000000bd2DB80567c23E353ca95a251c573cBf9B;
+    address constant ZAP = 0x000000004D760092F71524C8A29b0659bA959170; // the deployed zap: this test buys through it, not through a copy
     address constant ZOMBI = 0x000000000000765241E6295cd414DEaBd647A1a1;
     address constant AEON = 0xc374a204334d4Edd4C6a62f0867C752d65E9579c;
     address constant AEON_ROYALTY_TO = 0x457D955eF9b1E942AE3D7185E69a3EcfBcDD625D;
@@ -60,7 +61,9 @@ contract CardZapV2LiveTest is Test {
     function _live() internal returns (bool) {
         if (block.chainid != 1) return false;
         tac = IShopLive(SHOP).TAC();
-        zap = new CardZapV2{salt: bytes32(uint256(0x7a9))}(ZROUTER, tac, SHOP); // a fixed address across runs, so a route built for it stays valid
+        zap = CardZapV2(payable(ZAP));
+        require(ZAP.code.length > 0, "the zap is not deployed on this fork");
+        require(zap.SHOP() == SHOP && zap.TAC() == tac && zap.ZROUTER() == ZROUTER, "the deployed zap is wired to something else");
         (seller, sk) = makeAddrAndKey("zap live seller");
         vm.deal(buyer, 50 ether);
         return true;
