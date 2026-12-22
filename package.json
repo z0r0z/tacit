@@ -3,6 +3,7 @@
     "build": "node build/build.mjs",
     "build:vendor": "node build/build.mjs --vendor",
     "build:verify": "node build/build.mjs --verify-only",
+    "build:starfish-app": "node build/tacit-v2-dapp/build.mjs && node build/tacit-v2-dapp/publish.mjs",
     "strip": "node build/strip-comments.mjs",
     "serve": "node tools/serve-dapp.mjs",
     "test:reflection-modeb-indexer": "node tests/gen-reflection-modeb-indexer.mjs > /tmp/reflection_modeb_indexer.json"

@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=19d0c271"></script>
+<script src="/front-route.js?cb=a09bfd62"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=687c2211">
+<link rel="modulepreload" href="/front/main.js?cb=1f7dd873">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -69,13 +69,13 @@
 <link rel="modulepreload" href="/confidential-payout.js?cb=6360255f">
 <link rel="modulepreload" href="/bridge-all.js?cb=45f85325">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=a37af5f0">
+<link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/pool-hint.js?cb=a5413c70">
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=c816c39b">
+<link rel="modulepreload" href="/portfolio.js?cb=28207241">
 <link rel="modulepreload" href="/px-strip.js?cb=a9d5dc44">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
@@ -429,7 +429,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (min-width: 1000px) { html[data-sec="defi/stake"] .tpg-cta { display: none; } }
 /* The farms, the second row of the table under the card: a pair and its APR a chip, best first, each opening the card's Earn tab on that pool's ETH zap. The row's height is
    kept while empty, so nothing moves when the farms are read. */
-.fms { display: flex; align-items: center; gap: 4px; height: 30px; margin: 0; padding: 1px 0; overflow-x: auto; scrollbar-width: none; opacity: 0; transition: opacity .35s; }
+.fms { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 10px; margin: 0; padding: 1px 0; opacity: 0; transition: opacity .35s; }
 .fms::-webkit-scrollbar { display: none; }
 .fms.on { opacity: 1; }
 .fms a { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px 0 4px; color: var(--mute); text-decoration: none; white-space: nowrap; font-size: 12px; border: 1px solid color-mix(in srgb, var(--hair) 70%, transparent); border-radius: 15px; transition: background .15s, color .15s, transform .1s; }
@@ -439,17 +439,21 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .fms b { font-weight: 500; color: var(--ok); }
 .fms small { font: 500 11px var(--mono); letter-spacing: .06em; }
 .fms .fms-thin { font-style: normal; font-weight: 400; letter-spacing: 0; }
-.fms .fms-g { flex: none; margin: 0 2px 0 8px; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); white-space: nowrap; }
+.fms .fms-grp { display: inline-flex; flex-wrap: wrap; justify-content: center; max-width: 100%; align-items: center; gap: 4px; padding: 3px 4px 3px 13px; border-radius: 19px; background: color-mix(in srgb, var(--ink) 3.5%, transparent); }
+.fms .fms-g { flex: none; margin: 0 6px 0 0; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); white-space: nowrap; }
 .fms .fms-off { color: var(--err); font-weight: 500; }
 @media (hover: hover) { .fms a:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } .fms a:hover small { color: var(--ink); } }
 @media (hover: none) { .fms a { border-color: color-mix(in srgb, var(--hair) 40%, transparent); } }
 .fms a:active { transform: scale(.98); }
 .fms a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 /* where the quick starts can be wider than the page, a row fades at the edge it runs off (the fade lies over the row's own padding while the row still fits) */
-@media (max-width: 1100px) { .hints, .fms { padding-right: 28px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); } }
+@media (max-width: 1100px) { .hints { padding-right: 28px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); } }
 @media (max-width: 640px) {
   .starts { grid-template-columns: minmax(0, 1fr); margin: 18px -16px 0; }
-  .hints, .fms { padding: 1px 16px; scroll-padding: 0 16px; }
+  .hints { padding: 1px 16px; scroll-padding: 0 16px; }
+  .fms { padding: 1px 0; }
+  .fms .fms-grp { padding: 6px 6px 6px 6px; border-radius: 18px; }
+  .fms .fms-grp .fms-g { flex-basis: 100%; margin: 0 0 2px; text-align: center; }
 }
 .news b { font-weight: 500; color: var(--ink); }
 /* A dot says one thing: grey is nothing for you (and is not drawn), orange is something to claim, green is something you hold. Only the Live tape pulses. */
@@ -461,6 +465,24 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hero h1 { font: 400 clamp(40px, 12.4vw, 54px)/1.02 var(--serif); letter-spacing: -.03em; margin: 0 auto 18px; text-wrap: balance; }
 .hero h1 em { font-style: italic; }
 /* The two coins the headline names, round and side by side: as tall as its capitals and a hair more (a circle reads smaller than a letter of its height), centred on them. */
+/* the hero coin: the TAC mark in ascii that flips to Bitcoin, back to TAC, then Ethereum; it spins on hover too */
+.hero h1 .hc { display: block; width: 190px; height: 150px; margin: 0 auto -6px; perspective: 700px; cursor: pointer; font-size: 0; }
+.hc-c { display: block; position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+.hc-f { position: absolute; inset: 0; display: grid; place-items: center; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.hc-b { transform: rotateY(180deg); }
+.hc-x { grid-area: 1 / 1; display: grid; place-items: center; }
+.hc pre { grid-area: 1 / 1; margin: 0; font: 500 6.4px/1 var(--mono); letter-spacing: 0; white-space: pre; color: var(--ink); opacity: .42; user-select: none; }
+.hc .a-g { opacity: .95; font-weight: 700; color: #f7931a; }
+.hc-eth .a-g { color: #8ea0f5; }
+.hc-eth { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .hc-c { animation: hc-flip 12s infinite; }
+  .hc-btc { animation: hc-a 12s infinite; }
+  .hc-eth { animation: hc-b 12s infinite; }
+}
+@keyframes hc-flip { 0%, 14% { transform: rotateY(0); } 25%, 39% { transform: rotateY(180deg); } 50%, 64% { transform: rotateY(360deg); } 75%, 89% { transform: rotateY(540deg); } 100% { transform: rotateY(720deg); } }
+@keyframes hc-a { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes hc-b { 0%, 49.9% { opacity: 0; } 50%, 100% { opacity: 1; } }
 .hero h1 .hero-pair { display: inline-flex; gap: .09em; vertical-align: -.02em; margin-left: .19em; }
 .hero h1 .hero-pair .tk { width: .73em; height: .73em; }
 /* the line under a headline is a statement, so it is set in the headline's serif; a name that is code (tacit1) keeps the mono */
@@ -795,6 +817,68 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .wd-wire:hover span, .wd-lane:has(.wd-end:hover) .wd-wire span { color: var(--ink); }
 /* The picture of the two chains: what is passing between them now, and over the last day; the bridge card's last band. */
 .kept { padding: 16px 24px 12px; border-top: 1px solid var(--hair); }
+/* What is live and what is coming, told with the scroll: Starfish (the page's own story, drawn by /starfish/glyphs.js), the V2 bridge pool and Taxis (front/story.js).
+   Each is a tall box with a picture that stays put while its words pass. */
+#how { --fs-bg: #0c0d0f; --fs-fg: #eef1ed; --fs-dim: #a3aba6; --fs-or: #f7931a; --fs-blue: #7f8cf0; }
+.fsh { max-width: 64ch; padding: 6px 0 30px; }
+.fs-k { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.fs-dot { width: 8px; height: 8px; border-radius: 50%; background: #3aa66a; box-shadow: 0 0 0 0 rgba(58, 166, 106, .45); }
+.fs-tag { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid var(--hair-2); border-radius: 999px; }
+.fsh h2, .sb h2 { margin: 0 0 12px; font: 400 clamp(32px, 4.6vw, 50px)/1.02 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+.fsh h2 em, .sb h2 em { font-style: italic; }
+.fs-sub { margin: 0 0 18px; max-width: 54ch; color: var(--mute); font-size: 14px; line-height: 1.65; }
+.fs-go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 4px; }
+.fs-go .btn { display: inline-flex; align-items: center; justify-content: center; width: auto; min-height: 46px; margin-top: 0; padding: 10px 26px; }
+#how .wd { margin-top: 56px; }
+.sb { padding-bottom: 44px; }
+.fs-go .tl { color: var(--ink); }
+.sfb .fs-go .btn, .txb .fs-go .btn { background: #eef1ed; color: #0c0d0f; border-color: #eef1ed; }
+@media (prefers-reduced-motion: no-preference) { .fs-dot { animation: fs-pulse 2.4s ease-out infinite; } }
+@keyframes fs-pulse { 70% { box-shadow: 0 0 0 9px rgba(58, 166, 106, 0); } 100% { box-shadow: 0 0 0 0 rgba(58, 166, 106, 0); } }
+/* the V2 bridge pool and Taxis: words on the left that light in turn, one picture held on the right */
+.sb { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 0 36px; margin: 56px 0 0; padding: 0 clamp(18px, 3vw, 34px); border-radius: 24px; min-height: 190vh; }
+.v2b { background: var(--card); border: 1px solid var(--hair); }
+.sfb, .txb { background: var(--fs-bg); color: var(--fs-fg); color-scheme: dark; --mute: #a3aba6; --ink: #eef1ed; --hair: rgba(238, 241, 237, .16); --hair-2: rgba(238, 241, 237, .09); }
+.sb-parts { position: sticky; top: 14vh; align-self: start; padding: 8vh 0 0; }
+.sb-stage { position: sticky; top: 0; align-self: start; height: 100vh; height: 100svh; display: grid; place-items: center; }
+.sb-steps { list-style: none; margin: 8px 0 22px; padding: 0; counter-reset: st; }
+.sb-steps li { counter-increment: st; position: relative; padding: 14px 0 14px 40px; border-top: 1px solid var(--hair); opacity: .38; transition: opacity .35s; }
+.sb-steps li[data-on], [data-still] .sb-steps li { opacity: 1; }
+.sb-steps li::before { content: counter(st); position: absolute; left: 0; top: 14px; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--hair-2); border-radius: 50%; font: 500 11px/1 var(--mono); color: var(--mute); }
+.sb-steps li[data-on]::before { background: var(--ink); border-color: var(--ink); color: var(--card, #0c0d0f); }
+.sfb .sb-steps li[data-on]::before, .txb .sb-steps li[data-on]::before { color: #0c0d0f; }
+.sb-steps b { display: block; font: 400 21px/1.2 var(--serif); letter-spacing: -.005em; }
+.sb-steps span { display: block; margin-top: 6px; color: var(--mute); font-size: 13px; line-height: 1.65; }
+.sb-foot { margin: 0; color: var(--mute); font-size: 12.5px; }
+.v2-svg, .tx-svg { width: 100%; max-width: 640px; height: auto; max-height: 86vh; overflow: visible; }
+.sf-canvas { display: block; width: 100%; max-width: 560px; height: auto; }
+.v2-rail path { stroke: var(--hair-2); stroke-width: 1.5; stroke-dasharray: 3 7; fill: none; }
+.v2-rail text, .v2-layer text { fill: var(--mute); font: 500 15px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.v2-layer { opacity: .35; }
+.v2-layer rect { fill: color-mix(in srgb, var(--ink) 4%, transparent); stroke: var(--ink); stroke-opacity: .35; stroke-width: 1.4; stroke-dasharray: 5 6; }
+.v2-both { fill: var(--ink); font: italic 400 30px var(--serif); opacity: 0; }
+.v2-coin circle { fill: var(--card); stroke: var(--hair-2); stroke-width: 1.5; }
+.v2-note rect { stroke-width: 2; fill: var(--card); }
+.v2-note path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.v2-note.eth rect, .v2-note.eth path { stroke: var(--fs-blue); }
+.v2-note.btc rect, .v2-note.btc path { stroke: var(--fs-or); }
+.v2-coin, .v2-note { opacity: 0; }
+#v2-ce, #v2-cb { opacity: 1; }
+.tx-svg { color: var(--fs-or); }
+.tx-end circle { fill: #15171a; stroke: #0c0d0f; stroke-width: 7; paint-order: stroke; }
+.tx-end .rim { fill: none; stroke: rgba(238, 241, 237, .22); stroke-width: 1.5; }
+.tx-proof { fill: var(--mute); font: 500 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; opacity: 0; }
+#tx-open { opacity: 0; }
+@media (max-width: 899px) {
+  .sb { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 22px 18px 26px; margin-top: 40px; }
+  .sb-parts { position: static; padding: 0; order: 2; }
+  .sb-stage { position: sticky; top: 0; height: auto; z-index: 2; order: 1; padding: 6px 0 16px; background: linear-gradient(var(--card) 90%, transparent); }
+  .sfb .sb-stage, .txb .sb-stage { background: linear-gradient(var(--fs-bg) 90%, transparent); }
+  .v2-svg, .tx-svg { max-height: 40vh; }
+  .sf-canvas { max-width: 200px; margin: 0 auto; }
+  .sb-steps li { opacity: 1; }
+}
+
 .kept-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 6px; font: 400 17px/1.2 var(--serif); letter-spacing: -.01em; }
 .kept-h a { font: 500 12px var(--mono); letter-spacing: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
 #kept-v { min-height: 148px; }
@@ -864,6 +948,24 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .tc { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .tc .sx-h { margin-bottom: 26px; }
 /* the row is the stage's height: the coin's box is 200px whatever its scale, and a row of that size would hang it from the stage's top, over the line below */
+/* the TAC logo in characters, large and faint behind the coin: its ring in ink, its t in the logo's orange, drawn in from the top once and then breathing */
+.tc-ascii { position: absolute; inset: -50px 0 -34px; z-index: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity .45s; }
+.tc-ascii-x { opacity: 0 !important; }
+.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-ascii:not(.tc-ascii-x), .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-ascii-x { opacity: 1 !important; }
+.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-shadow, .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-shadow { opacity: 0; pointer-events: none; }
+.tc-as .tc-v2 { font: 500 9px/1 var(--mono); letter-spacing: .08em; padding: 3px 5px; border: 1px solid var(--hair); border-radius: 5px; color: var(--mute); align-self: center; }
+.tc-as button:disabled { opacity: .4; cursor: not-allowed; }
+.tc-as button:disabled .tk { filter: grayscale(1); }
+.tc-hand, .tc-shadow { transition: opacity .35s; }
+.tc-ascii pre { grid-area: 1 / 1; margin: 0; font: 500 clamp(9px, 1vw, 12px)/1 var(--mono); letter-spacing: 0; white-space: pre; color: var(--ink); opacity: .42; user-select: none; }
+.tc-ascii .a-t { color: #f7931a; opacity: .95; font-weight: 700; }
+.tc-hand, .tc-shadow { z-index: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .tc-ascii pre { animation: tc-scan 2.2s cubic-bezier(.3, .7, .2, 1) both; }
+  .tc-ascii .a-t { animation: tc-scan 2.2s cubic-bezier(.3, .7, .2, 1) .25s both, tc-breathe 5s ease-in-out 2.6s infinite; }
+}
+@keyframes tc-scan { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes tc-breathe { 50% { opacity: .62; text-shadow: 0 0 14px rgba(247, 147, 26, .55); } }
 .tc-stage { position: relative; width: 100%; height: 168px; margin-bottom: 14px; display: grid; grid-template-rows: 100%; place-items: center; perspective: 900px; }
 .tc-tilt { scale: .62; transform-style: preserve-3d; animation: tc-bob 7s ease-in-out infinite; }
 @keyframes tc-bob { 0%, 100% { transform: rotateX(8deg) rotateZ(-4deg) translateY(-3px); } 50% { transform: rotateX(8deg) rotateZ(-4deg) translateY(3px); } }
@@ -940,6 +1042,27 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .pi { display: block; }
 .ig-p { margin: 18px 0 0; font-size: 13px; line-height: 1.5; color: var(--mute); }
 .ig-p a { color: var(--ink); text-underline-offset: 3px; }
+/* quiet: small logos, small names; the press rows carry a thumbnail of each article's art */
+.ig-l a { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 14px; padding: 14px 0; }
+.ig-lg { width: 28px; height: 28px; border-radius: 8px; filter: grayscale(1); opacity: .78; transition: transform .3s var(--spring), filter .2s, opacity .2s; }
+.ig-l .ig-n b { font-size: 20px; }
+.ig-l .ig-d { font-size: 13px; }
+.ig-l a:hover .ig-lg { filter: none; opacity: 1; }
+.ig-pr { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; }
+.ig-pr a { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 10px 0; color: inherit; text-decoration: none; }
+.ig-pr img { width: 112px; height: 58px; object-fit: cover; border-radius: 7px; display: block; filter: grayscale(.55); opacity: .8; transition: filter .2s, opacity .2s; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); }
+.ig-pr .ig-n b { font: 400 16px/1.25 var(--serif); letter-spacing: -.005em; }
+.ig-pr .ig-d { font: 400 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+.ig-pr a:hover img, .ig-pr a:focus-visible img { filter: none; opacity: 1; }
+.ig-pr a:hover .ig-go { transform: translate(2px, -2px); color: var(--ink); }
+.ig-pr a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 900px) { .ig-pr { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+@media (max-width: 640px) {
+  .hero h1 .hc { margin: 4px 0 -4px; }
+  .tc-as .tc-v2 { display: none; }
+  .tc-ascii { inset: 0 0 -24px; }
+}
+
 .pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 40px; }
 @media (max-width: 900px) {
   .pi { grid-template-columns: minmax(0, 1fr); gap: 56px; }
@@ -959,7 +1082,7 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .ig-n b { font: 400 26px/1.1 var(--serif); letter-spacing: -.01em; }
 .ig-n small { font: 400 12px var(--mono); color: var(--mute); transition: color .15s; }
 .ig-d { font-size: 14px; line-height: 1.4; color: var(--mute); text-wrap: balance; }
-@media (prefers-color-scheme: dark) { .ig-lg { filter: brightness(.88); } }
+@media (prefers-color-scheme: dark) { .ig-lg { filter: grayscale(1) brightness(.88); } }
 .ig-go { font-size: 16px; color: var(--mute); transition: transform .3s var(--spring), color .15s; }
 @media (hover: hover) { .ig-l a:hover .ig-go { transform: translate(2px, -2px); color: var(--ink); } .ig-l a:hover .ig-n small { color: var(--ink); } .ig-l a:hover .ig-lg { transform: translateY(-2px); } }
 .ig-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -2284,9 +2407,9 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
   .tc-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; }
   .tc-facts dd { font-size: 24px; }
   .tc-facts dt { font-size: 11px; text-wrap: balance; }
-  .tc-as { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; width: 100%; max-width: 360px; margin-bottom: 26px; }
+  .tc-as { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; width: 100%; max-width: 400px; margin-bottom: 26px; }
   .tc-as button { flex-direction: column; gap: 5px; padding: 4px 0 5px; font-size: clamp(14px, 4.4vw, 16px); }
-  .tc-as .tk { width: 24px; height: 24px; }
+  .tc-as .tk { width: 22px; height: 22px; }
   .tc-links { margin-top: 28px; }
 }
 /* six tabs on the narrowest phones: a little smaller, so Withdraw keeps clear of its neighbours */
@@ -2421,16 +2544,16 @@ html:not([data-page="spx"]) {
   /* integrations and community: cards that lift, as the crowd's do */
   & .ig-l { gap: 14px; border: 0; }
   & .pi .ig-l { gap: 14px; }
-  @media (min-width: 700px) { & .pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); } & .pi .ig-l li:last-child:nth-child(odd) { grid-column: auto; } }
+  @media (min-width: 700px) { & .pi .ig-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } & .pi .ig-l li:last-child:nth-child(odd) { grid-column: auto; } }
   & .ig-l li { display: flex; border: 0; }
-  & .ig-l a { flex: 1; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; padding: 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; transition: border-color .15s, transform .2s, box-shadow .2s; }
-  & .ig-lg { width: 52px; height: 52px; border-radius: 13px; }
-  & .ig-go { align-self: start; }
+  & .ig-l a { flex: 1; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 14px; padding: 10px 0; background: none; border: 0; border-radius: 0; }
+  & .ig-lg { width: 30px; height: 30px; border-radius: 8px; }
+  & .ig-go { align-self: center; }
   & .ig-p { margin-top: 14px; }
   & .cw-l a { background: var(--card); border-radius: 18px; transition: border-color .15s, transform .2s, box-shadow .2s; }
   & .cw-art img { box-shadow: 0 0 0 2px var(--card); }
   & .cw-l b { font-size: 40px; }
-  @media (hover: hover) { & :is(.ig-l, .cw-l) a:hover { border-color: var(--hair-2); transform: translateY(-3px); box-shadow: 0 10px 24px -14px rgba(0,0,0,.35); } & .ig-l a:hover .ig-lg { transform: none; } }
+  @media (hover: hover) { & .cw-l a:hover { border-color: var(--hair-2); transform: translateY(-3px); box-shadow: 0 10px 24px -14px rgba(0,0,0,.35); } & .ig-l a:hover .ig-lg { transform: none; } }
   @media (max-width: 1100px) { & .tc-links .btn { flex: 1 0 100%; margin: 0 0 2px; } & .tc-links .tl { flex: 1 1 auto; text-align: center; } }
   @media (min-width: 761px) and (max-width: 900px) { & .tc-facts dd { font-size: 27px; } }
   @media (max-width: 760px) {
@@ -2961,7 +3084,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
-<script type="module" src="/chrome.js?cb=ce0bd501"></script>
+<script type="module" src="/chrome.js?cb=2461634b"></script>
 <!-- chrome:head:end -->
 <link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -2973,6 +3096,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-txbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M7 10.4 C 11.5 10.4, 12.5 16, 16 16 C 19.5 16, 20.5 21.6, 25 21.6" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 16.0 C 11.5 16.0, 12.5 16, 16 16 C 19.5 16, 20.5 16.0, 25 16.0" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 21.6 C 11.5 21.6, 12.5 16, 16 16 C 19.5 16, 20.5 10.4, 25 10.4" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="tk-teth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#627eea" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#627eea" stroke-width="2.4" stroke-linecap="round"/><path d="M14.8 17L19 17" stroke="#627eea" stroke-width="2.2" stroke-linecap="round"/></symbol>
     <symbol id="tk-cbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5" stroke-dasharray="2.4 1.4"/><g fill="none" stroke="#f7931a" stroke-linecap="round" stroke-linejoin="round"><path d="M16.4 8 L12.9 23 C 18.6 24 21 21.5 21 18.7 C 21 16 17.6 15.2 14.7 15.6" stroke-width="2.8"/><path d="M11.9 13.2 L18.4 11.5" stroke-width="2.4"/></g></symbol>
     <symbol id="tk-tacbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="none" stroke="#f7931a" stroke-linecap="round" stroke-linejoin="round"><path d="M16.4 8 L12.9 23 C 18.6 24 21 21.5 21 18.7 C 21 16 17.6 15.2 14.7 15.6" stroke-width="2.8"/><path d="M11.9 13.2 L18.4 11.5" stroke-width="2.4"/></g></symbol>
@@ -2993,7 +3117,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="c-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="#8ea2f0" transform="translate(16 16) scale(1.05) translate(-16.3 -16)"><path fill-opacity=".7" d="M16.3 7v6.6l5.6 2.5z"/><path d="M16.3 7L10.7 16.1l5.6-2.5z"/><path fill-opacity=".7" d="M16.3 20.4v4.5l5.6-7.8z"/><path d="M16.3 24.9v-4.5l-5.6-3.3z"/><path fill-opacity=".35" d="M16.3 19.4l5.6-3.3-5.6-2.5z"/><path fill-opacity=".7" d="M10.7 16.1l5.6 3.3v-5.8z"/></g></symbol>
     <symbol id="c-base" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><circle cx="16" cy="16" r="6.6" fill="#3c78ff"/></symbol>
     <symbol id="c-rh" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M21.6 8.6C15.2 8.9 11 13 10.3 22.2L12.6 20.4C13.4 17.6 15.4 15.2 18.4 13.6C16.4 15.4 15 17.4 14.4 19.8C18.6 19.2 21.2 15.6 21.6 8.6Z" fill="#c8f23a"/></symbol>
-    <symbol id="lg-zfi" viewBox="0 0 400 400"><rect width="400" height="400" fill="#000"/><path fill="#fff" d="M-60-20H460V90L80 310H460V420H-60V310L320 90H-60Z"/></symbol>
     <symbol id="lg-wns" viewBox="0 0 64 64"><rect width="64" height="64" fill="#0A0A0A"/><defs><path id="wns-t" d="M4,4H60"/><path id="wns-r" d="M60,4V60"/><path id="wns-b" d="M60,60H4"/><path id="wns-l" d="M4,60V4"/></defs><g font-family="'Courier New',monospace" font-size="4.2" fill="#2D5FE8" fill-opacity=".6" letter-spacing="-.3"><text><textPath href="#wns-t">//////////////////////////////</textPath></text><text><textPath href="#wns-r">//////////////////////////////</textPath></text><text><textPath href="#wns-b">//////////////////////////////</textPath></text><text><textPath href="#wns-l">//////////////////////////////</textPath></text></g><path d="M16,16V48H22L32,32L42,48H48V16H42V38L32,22L22,38V16Z" fill="#2D5FE8"/></symbol>
     <symbol id="lg-nani" viewBox="0 0 128 128"><rect width="128" height="128" fill="#000"/><image width="128" height="128" href="data:image/webp;base64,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"/></symbol>
     <!-- chrome:home-glyphs:begin -->
@@ -3043,6 +3166,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/taxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
             <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -3234,7 +3358,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <span data-nums><b class="num"><span data-num="tx"><span class="sk" style="--w:4ch"></span></span></b>private transactions</span>
       </a>
       <div class="proof-f">
-        <span class="trust">No custodian, no multisig, an immutable pool</span>
+        <span class="trust">Nobody holds your coins. Nobody can change the rules.</span>
       </div>
     </div>
     <div class="says">
@@ -3297,36 +3421,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <p class="spx-fine">$SPX has no intrinsic value or expectation of financial return. A community page on Tacit, not made or run by the SPX6900 team.</p>
   </section>
 
-  <section class="sx" id="how" aria-labelledby="wd-h">
-    <div class="sx-h"><h2 id="wd-h">One ID, <em>both chains</em>.</h2><a class="sec-a" href="/bridge/">Bridge <span aria-hidden="true">→</span></a><p><span>Sealed on Bitcoin.</span> <span>Proven across.</span> <span>Private on Ethereum.</span></p></div>
-    <div class="wd" role="group" aria-labelledby="wd-h">
-      <div class="wd-top">
-        <span class="wd-ch"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>Bitcoin</span>
-        <button class="wd-key" type="button" data-signin aria-label="Your tacit1 ID: sign in or make one"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><code id="wd-id">tacit1…</code><small>from your wallet or a passkey</small></button>
-        <span class="wd-ch r">Ethereum<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>
-      </div>
-      <ol class="wd-lanes">
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:btc:pool"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC</b><small>shielded, sells for sats</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:btc:eth" aria-label="Bridge TAC between Bitcoin and Ethereum, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="swap:eth:tac"><span><b>TAC</b><small>private, swaps and farms</small></span><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="borrow:cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><span><b>BTC</b><small>locked at your own address</small></span></button>
-          <button class="wd-wire one" type="button" data-hx="borrow:cbtc" aria-label="Lock BTC to mint cBTC on Ethereum"><i class="wd-wl"></i><span>mints</span></button>
-          <button class="wd-end r" type="button" data-hx="borrow:cusd"><span><b>cBTC, cUSD</b><small>private BTC, borrow dollars</small></span><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg></span></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:tb:back"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><span><b>tETH</b><small>your ETH, on Bitcoin</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:eth:btc" aria-label="Bridge tETH between Ethereum and Bitcoin, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="shield:ether:defi"><span><b>tETH</b><small>private ETH, one for one</small></span><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg></button>
-        </li>
-        <li class="wd-lane">
-          <button class="wd-end" type="button" data-hx="shield:ut:back"><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg><span><b>USDT</b><small>your dollars, on Bitcoin</small></span></button>
-          <button class="wd-wire" type="button" data-hx="shield:cusdt:btc" aria-label="Bridge USDT between Ethereum and Bitcoin, both ways"><i class="wd-wl"></i><span>bridge</span></button>
-          <button class="wd-end r" type="button" data-hx="shield:wusdt:pay"><span><b>USDT</b><small>private dollars, one for one</small></span><svg class="tk" aria-hidden="true"><use href="#tk-usdt"/></svg></button>
-        </li>
-      </ol>
+  <section class="sx" id="how" aria-label="Bitcoin, proven on Ethereum">
+    <div class="wd" role="group" aria-label="Bitcoin, proven on Ethereum">
+      <code id="wd-id" hidden>tacit1…</code>
       <div class="kept" id="kept"><h3 class="kept-h">Bitcoin, proven on Ethereum<a href="/weld/stats/">All stats <span aria-hidden="true">→</span></a></h3><div id="kept-v"></div></div>
     </div>
   </section>
@@ -3336,11 +3433,98 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="tc-card">
     <div class="tc-as" role="tablist" aria-label="Tacit’s assets">
       <button type="button" role="tab" id="tc-t-tac" aria-controls="tc-tac" aria-selected="true" data-tc="tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button>
-      <button type="button" role="tab" id="tc-t-teth" aria-controls="tc-teth" aria-selected="false" tabindex="-1" data-tc="teth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</button>
+      <button type="button" role="tab" id="tc-t-txbtc" aria-controls="tc-txbtc" aria-selected="false" tabindex="-1" data-tc="txbtc"><svg class="tk" aria-hidden="true"><use href="#tk-txbtc"/></svg>txBTC<small class="tc-v2">V2</small></button>
+      <button type="button" disabled role="tab" id="tc-t-teth" aria-controls="tc-teth" aria-selected="false" data-tc="teth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH<small class="tc-v2">V2</small></button>
       <button type="button" role="tab" id="tc-t-cbtc" aria-controls="tc-cbtc" aria-selected="false" tabindex="-1" data-tc="cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</button>
       <button type="button" role="tab" id="tc-t-cusd" aria-controls="tc-cusd" aria-selected="false" tabindex="-1" data-tc="cusd"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</button>
     </div>
     <div class="tc-stage" aria-hidden="true">
+      <div class="tc-ascii" aria-hidden="true"><pre class="a-r">                                              
+               .:oo00000000oo:.               
+            :0000oo:......:o00000:            
+         :000o:                :o000:         
+       .000:                      :000.       
+      o00o                          o00o      
+     000.                            .000     
+    000                                000    
+   :00:                                :00:   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   :00:                                :00:   
+    000                                000    
+     000.                            .000     
+      o00o                          o00o      
+       .000:                      :000.       
+         :0000:                :0000:         
+            :00000o::....::o00000:            
+               .:o0000000000o:.               
+                                              </pre><pre class="a-t">                                              
+                                              
+                                              
+                                              
+                       @@@@                   
+                      +@@@@                   
+              :::::::+@@@@#::::               
+             @@@@@@@@@@@@@@@@@@#              
+             :++++++#@@@@++++++               
+                    @@@@+                     
+                   +@@@@                      
+                   @@@@:                      
+                  #@@@@                       
+                  @@@@                        
+                 @@@@#                        
+                 @@@@+::+++                   
+                 #@@@@@@@@@@                  
+                   +#####++                   
+                                              
+                                              
+                                              
+                                              </pre></div>
+      <div class="tc-ascii tc-ascii-x" aria-hidden="true"><pre class="a-r">                                              
+               .:oo00000000oo:.               
+            :0000oo:......:o00000:            
+         :000o:                :o000:         
+       .000:                      :000.       
+      o                                o      
+     00                                00     
+    000                                000    
+   :00:                                :00:   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   000                                  000   
+   :00:                                :00:   
+    000                                000    
+     00                                00     
+      o                                o      
+       .000:                      :000.       
+         :0000:                :0000:         
+            :00000o::....::o00000:            
+               .:o0000000000o:.               
+                                              </pre><pre class="a-t">                                              
+                                              
+                                              
+                                              
+                                              
+       :###+:                    :+###:       
+        ++#@@@#:              :#@@@#++        
+             +@@#            @@@+             
+               #@@+        +@@#               
+                :@@@:    :@@@:                
+       :##########@@@@##@@@@##########:       
+       :##########@@@@##@@@@##########:       
+                :@@@:    :@@@:                
+               #@@+        +@@#               
+             +@@@            @@@+             
+        ++#@@@#:              :#@@@#++        
+       :###+:                    :+###:       
+                                              
+                                              
+                                              
+                                              
+                                              </pre></div>
       <div class="tc-hand"><div class="tc-tilt"><div class="tc-coin">
         <div class="tc-edge"><i style="transform:translateZ(-7.00px);background:hsl(38 8% 14%)"></i><i style="transform:translateZ(-6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(-5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(-5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(-4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(-3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(-3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(-2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(-1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(-1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(-0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(7.00px);background:hsl(38 8% 14%)"></i></div>
         <div class="tc-face tc-front"><svg><use id="tc-ic" href="#tk-tac"/></svg></div>
@@ -3358,6 +3542,15 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </dl>
       <div class="tc-links"><button class="btn" type="button" data-hx="swap:ether:tac">Buy TAC</button><a class="tl" href="/starfish/?asset=tac">Shield and earn →</a><a class="tl" href="/trade/tac/?src=lander">Trade and chart →</a><a class="tl" href="/shop/?src=lander">Spend it on NFTs →</a></div>
       <p class="tc-more"><button type="button" data-asset="tac">About TAC</button><span class="tc-ix">Bitcoin-side supply and holders on <a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan</a> and <a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan</a></span></p>
+    </div>
+    <div class="tc-set" id="tc-txbtc" role="tabpanel" aria-labelledby="tc-t-txbtc">
+      <div class="sx-h"><h2 id="tc-h-txbtc">txBTC is bitcoin <em>that Ethereum programs can hold</em>.</h2><p>Bitcoin as a token on Ethereum, backed by Taxis locks. Upcoming with V2.</p></div>
+      <dl class="tc-facts">
+        <div><dt>backed by</dt><dd>Taxis locks</dd></div>
+        <div><dt>mainnet</dt><dd>Upcoming · V2</dd></div>
+        <div><dt>try it today</dt><dd>Signet demo</dd></div>
+      </dl>
+      <div class="tc-links"><a class="btn" href="/praxis/signet/">Try the signet demo</a><a class="tl" href="/taxis/">How Taxis works →</a></div>
     </div>
     <div class="tc-set" id="tc-teth" role="tabpanel" aria-labelledby="tc-t-teth">
       <div class="sx-h"><h2 id="tc-h-teth">tETH is ETH that <em>earns privately, on either chain</em>.</h2></div>
@@ -3397,11 +3590,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <section class="ig" aria-labelledby="ig-h">
     <div class="sech"><h2 class="ig-k" id="ig-h">Integrations</h2><a class="sec-a" href="/build/">Build <span aria-hidden="true">→</span></a></div>
     <ul class="ig-l">
-      <li><a href="https://zswap.wei.limo" rel="noopener">
-        <svg class="ig-lg" aria-hidden="true"><use href="#lg-zfi"/></svg>
-        <span class="ig-t"><span class="ig-n"><b>zFi</b></span><span class="ig-d">DeFi extensions</span></span>
-        <span class="ig-go" aria-hidden="true">↗</span>
-      </a></li>
       <li><a href="https://wei.domains" rel="noopener">
         <svg class="ig-lg" aria-hidden="true"><use href="#lg-wns"/></svg>
         <span class="ig-t"><span class="ig-n"><b>WNS</b></span><span class="ig-d">a .wei name for your tacit1&nbsp;ID</span></span>
@@ -3413,7 +3601,18 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <span class="ig-go" aria-hidden="true">↗</span>
       </a></li>
     </ul>
-    <p class="ig-p">In the press: <a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">Bankless, “Tacit: A New Take on Confidential Bitcoin DeFi” ↗</a></p>
+    <ul class="ig-pr" aria-label="In the press">
+      <li><a href="https://www.bankless.com/read/news/tacit-opens-its-starfish-privacy-pool-on-ethereum" rel="noopener noreferrer">
+        <img src="/press/bankless-starfish.webp" width="840" height="417" alt="" loading="lazy" decoding="async">
+        <span class="ig-t"><span class="ig-d">Bankless</span><span class="ig-n"><b>Tacit Opens Its Starfish Privacy Pool on Ethereum</b></span></span>
+        <span class="ig-go" aria-hidden="true">↗</span>
+      </a></li>
+      <li><a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">
+        <img src="/press/bankless.webp" width="840" height="420" alt="" loading="lazy" decoding="async">
+        <span class="ig-t"><span class="ig-d">Bankless</span><span class="ig-n"><b>Tacit: A New Take on Confidential Bitcoin DeFi</b></span></span>
+        <span class="ig-go" aria-hidden="true">↗</span>
+      </a></li>
+    </ul>
   </section>
   <!-- crowd-preview:begin -->
   <section class="cw" aria-labelledby="cw-h">
@@ -3618,6 +3817,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=687c2211"></script>
+<script type="module" src="/front/main.js?cb=1f7dd873"></script>
 </body>
 </html>

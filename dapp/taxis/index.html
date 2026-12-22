@@ -20,7 +20,7 @@
 <meta name="twitter:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="/taxis/mark.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
 <link rel="modulepreload" href="/taxis/app.js?cb=9c4a787d">
@@ -80,10 +80,25 @@ main { max-width: 760px; }
 /* header (the site's chrome adds the rest) */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; flex: none; }
+.brand .mk { width: 34px; height: 30px; flex: none; color: var(--orange); }
 .brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 
 /* shared pieces: rules and type, no boxes */
+/* the community guide: the contributor's mark, what it is, and its three doors */
+.guide { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 18px 26px; align-items: start; padding: 26px 28px; border: 1px solid var(--hair); border-radius: 18px; background: var(--card); }
+.guide .gm { width: 96px; height: 86px; color: var(--orange); }
+.guide .gm path { stroke-dasharray: 1; stroke-dashoffset: 0; }
+.guide h3 { margin: 0 0 6px; font: 400 26px/1.1 var(--serif); letter-spacing: -.015em; }
+.guide p { margin: 0; color: var(--mute); font-size: 13.5px; line-height: 1.65; max-width: 62ch; }
+.guide .by { margin-top: 8px; font-size: 12px; }
+.guide .doors { display: flex; flex-wrap: wrap; gap: 8px 10px; margin-top: 16px; }
+.guide .doors a { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--hair-2); border-radius: 999px; color: var(--ink); text-decoration: none; font-size: 13px; transition: border-color .15s, background .15s; }
+.guide .doors a:hover, .guide .doors a:focus-visible { border-color: var(--ink); background: var(--field, transparent); }
+.guide .doors a.first { background: var(--ink); color: var(--card); border-color: var(--ink); }
+@media (max-width: 560px) { .guide { grid-template-columns: 1fr; padding: 22px 20px; } .guide .gm { width: 72px; height: 64px; } }
+@media (prefers-reduced-motion: no-preference) { .guide .gm path { animation: gm-draw 1.4s cubic-bezier(.2, .7, .2, 1) both; } .guide .gm path:nth-child(2) { animation-delay: .06s; } .guide .gm path:nth-child(3) { animation-delay: .12s; } .guide .gm path:nth-child(4) { animation-delay: .18s; } .guide .gm path:nth-child(5) { animation-delay: .24s; } .guide .gm path:nth-child(6) { animation-delay: .3s; } .guide .gm path:nth-child(7) { animation-delay: .36s; } }
+@keyframes gm-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .sec { margin: 88px 0 0; padding-top: 22px; border-top: 1px solid var(--hair-2); }
 .sec > h2 { font: 400 clamp(32px, 5vw, 42px)/1 var(--serif); letter-spacing: -.02em; margin: 0 0 12px; }
 .sec > .lead { margin: 0 0 30px; color: var(--mute); max-width: 58ch; font-size: 13.5px; }
@@ -665,7 +680,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
-<script type="module" src="/chrome.js?cb=ce0bd501"></script>
+<script type="module" src="/chrome.js?cb=2461634b"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -683,7 +698,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="shell">
 
   <header class="top">
-    <a class="brand" href="/" aria-label="tacit taxis"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>taxis</i></a>
+    <a class="brand" href="/" aria-label="tacit taxis"><svg class="mk" viewBox="0 0 38 34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 16 C10 -23, 28 58, 37 18"/><path d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path d="M1 17 C10 -11, 28 46, 37 17"/><path d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path d="M1 18 C10 1, 28 34, 37 16"/><path d="M1 18.5 C10 7, 28 28, 37 15.5"/><path d="M1 19 C10 13, 28 22, 37 15"/></svg><b>tacit</b><i>taxis</i></a>
     <div class="top-r">
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
@@ -695,7 +710,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
           <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
           <details class="sm">
-            <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
+            <summary aria-label="More pages" title="More" class="here"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
             <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
             <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
@@ -711,6 +726,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/taxis/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
             <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -752,6 +768,20 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
       <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
+    </section>
+
+    <section class="sec" id="guide" aria-labelledby="gd-h">
+      <h2 id="gd-h"><a class="self" href="#guide">Community guide</a></h2>
+      <p class="lead">Written by a community contributor, outside the Tacit team: read it beside the proofs it explains.</p>
+      <div class="guide">
+        <svg class="gm" viewBox="0 0 38 34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path pathLength="1" d="M1 16 C10 -23, 28 58, 37 18"/><path pathLength="1" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path pathLength="1" d="M1 17 C10 -11, 28 46, 37 17"/><path pathLength="1" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path pathLength="1" d="M1 18 C10 1, 28 34, 37 16"/><path pathLength="1" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path pathLength="1" d="M1 19 C10 13, 28 22, 37 15"/></svg>
+        <div>
+          <h3>Taxis Verification</h3>
+          <p>A plain-language guide to how a Taxis lock works, an interactive simulator you can set a goal in, and a replay of the published mainnet proofs and Bitcoin signatures, checked independently.</p>
+          <div class="doors"><a class="first" href="https://dialethia.github.io/taxis-verification/explainer.html" target="_blank" rel="noopener noreferrer">Read the guide <span aria-hidden="true">&#8599;</span></a><a href="https://dialethia.github.io/taxis-verification/simulator.html" target="_blank" rel="noopener noreferrer">Try the simulator <span aria-hidden="true">&#8599;</span></a><a href="https://dialethia.github.io/taxis-verification/verify.html" target="_blank" rel="noopener noreferrer">Replay the proofs <span aria-hidden="true">&#8599;</span></a></div>
+          <p class="by">By <a href="https://github.com/dialethia" target="_blank" rel="noopener noreferrer">dialethia</a>. Its mark is the one this page wears.</p>
+        </div>
+      </div>
     </section>
 
     <section class="sec" id="build" aria-labelledby="bd-h">
@@ -1140,6 +1170,7 @@ python3 check_lock_key.py &lt;lock file&gt;.key &lt;lock file&gt;.share &lt;btc-
 
     <section class="credits" aria-label="Credits">
       <p><b>Taxis</b> is our name for these locks, a pun on Tacit and Praxis. It applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template. Proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
+      <p>The braid mark and the <a href="https://dialethia.github.io/taxis-verification/" target="_blank" rel="noopener noreferrer">verification guide</a> are by dialethia, a community contributor.</p>
       <p>Every figure here is read from a chain or a run log, and each step says which. The demo data is one file: <a href="/taxis/demos.json">demos.json</a>.</p>
       <p data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></p>
     </section>
@@ -1167,7 +1198,7 @@ python3 check_lock_key.py &lt;lock file&gt;.key &lt;lock file&gt;.share &lt;btc-
     <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
     <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
     <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
-    <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg><span>More</span></a>
+    <a href="/#/menu" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
 </div>

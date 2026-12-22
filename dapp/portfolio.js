@@ -35,8 +35,8 @@ function noteOf(it, place) {
 const MARKET = {
   usd: { label: 'TACD / USDC', icons: ['tk-tacd', 'tk-usdc'], kind: 'usd', unit: 'USDC', dec: 6, max: 2 },
   eth: { label: 'TACE / ETH', icons: ['tk-tace', 'tk-eth'], kind: 'eth', unit: 'ETH', dec: 18, max: 4 },
-  // the TAC / ETH pool: worth twice its ether, and it opens the farm page, where the shares can be put to work
-  tac: { label: 'TAC / ETH', icons: ['tk-tac', 'tk-eth'], kind: 'eth', unit: 'ETH', dec: 18, max: 4, key: 'publ-tac', open: 'farm/public', meta: 'public, LP only', where: 'public, not farmed' },
+  // the TAC / ETH pool: worth twice its ether. Season 2 pays its holders points for being a liquidity provider (no staking), so the row says so; it opens the farm page
+  tac: { label: 'TAC / ETH', icons: ['tk-tac', 'tk-eth'], kind: 'eth', unit: 'ETH', dec: 18, max: 4, key: 'publ-tac', open: 'farm/public', meta: 'public, earning points', where: 'public, earning points' },
 };
 export function marketRows(pools) {
   const out = [];
