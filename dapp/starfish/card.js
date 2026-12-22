@@ -1246,6 +1246,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   });
   card.hidden = false;
   paint();
+  readPoints();   // the boost and the points list need nothing from the wallet or the pools: read beside them, not after them
   if (S.move || S.gift) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));   // a link that is about something here opens on it, not on the page above
   resume().catch(() => {});
   fee();
