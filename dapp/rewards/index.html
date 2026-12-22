@@ -32,7 +32,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /rewards/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/rewards/app.js?cb=502216b9">
+<link rel="modulepreload" href="/rewards/app.js?cb=8455cec0">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/confidential-names.js?cb=5a3ba07b">
 <link rel="modulepreload" href="/tacit-address.js">
@@ -275,6 +275,9 @@ button.act:disabled { opacity: .6; cursor: default; transform: none; }
 .kv dd { margin: 0; text-align: right; }
 .act { display: inline-flex; align-items: center; min-height: var(--tap); margin-top: 12px; padding: 0 18px; font-weight: 500; color: var(--paper); background: var(--ink); border-radius: 12px; text-decoration: none; transition: transform .15s; }
 .act:hover { transform: translateY(-1px); }
+.both { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0; padding: 0 24px 18px; }
+.both .act { margin-top: 0; }
+.both .mute { font-size: 13px; color: var(--mute); }
 .sk { display: inline-block; height: 1em; width: 10ch; background: var(--hair); vertical-align: middle; animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
 /* what pays TAC: the farms first, then the other ways to earn, one row each; a row with a body opens in place, the rest lead to their page */
@@ -812,6 +815,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/rewards/app.js?cb=502216b9"></script>
+<script type="module" src="/rewards/app.js?cb=8455cec0"></script>
 </body>
 </html>

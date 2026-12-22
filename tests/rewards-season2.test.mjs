@@ -255,8 +255,8 @@ test('what is owed is the sum over the seasons: the total and the dot count seas
   const body = cut('let tot = {', 'let farmNow', 'the total');
   const run = (t, account = USER) => {
     const told = [], painted = [];
-    const f = new Function('$', 'out', 'W', 'rememberOwed', 'paint', 'paintNext', 'esc', 'tac', `${body}\ntot = ${JSON.stringify(t, (k, v) => (typeof v === 'bigint' ? `${v}n` : v)).replace(/"(\d+)n"/g, '$1n')};\nreturn () => paintTotal();`);
-    f(() => ({}), { dataset: { address: USER } }, { account }, (a, on) => told.push([a, on]), (sel, html) => painted.push(html), () => {}, (s) => s, (v) => String(v / E18))();
+    const f = new Function('$', 'out', 'W', 'rememberOwed', 'paint', 'paintNext', 'esc', 'tac', 'paintBoth', `${body}\ntot = ${JSON.stringify(t, (k, v) => (typeof v === 'bigint' ? `${v}n` : v)).replace(/"(\d+)n"/g, '$1n')};\nreturn () => paintTotal();`);
+    f(() => ({}), { dataset: { address: USER } }, { account }, (a, on) => told.push([a, on]), (sel, html) => painted.push(html), () => {}, (s) => s, (v) => String(v / E18), () => {})();
     return { told, painted };
   };
   const dust = 10n ** 16n, none = { address: USER, bad: false };
@@ -354,4 +354,29 @@ test('the dot: a season\'s paid-out total is read from that season\'s own distri
   w.claimed[D2_LC] = { [USER]: 5n * E18 };                                                  // now both are paid
   await e.run();
   assert.deepEqual(e.set, [false]);
+});
+
+// ── claiming both seasons in one press ──
+test('both seasons: season 2 is sent only after season 1 confirmed, a failed season 1 stops it, and the sum is shown', async () => {
+  const body = cut('// both seasons in one press', 'const json = ', 'the both-seasons flow');
+  const run = async (results) => {
+    const calls = [], html = [], el = (k, wei) => ({ dataset: { addr: USER, wei: String(wei), claim: k }, isConnected: true });
+    const b1 = el('points', 3n * E18), b2 = el('points2', 4n * E18), host = { innerHTML: '' }, done = { querySelector: () => null, insertAdjacentHTML: (_, h) => html.push(h) };
+    const $ = (sel) => (sel === '#c-both' ? host : sel === '#done' ? done : sel.startsWith('#c-pts2') ? b2 : sel.startsWith('#c-pts') ? b1 : null);
+    const claim = async (kind) => { calls.push(kind); return results.shift(); };
+    const f = new Function('$', 'out', 'claim', 'esc', 'tac', `let claiming = false;\n${body}\nreturn { paintBoth, claimBoth };`)($, { dataset: { address: USER } }, claim, (s) => s, (v) => String(v / E18));
+    f.paintBoth();
+    const shown = host.innerHTML, btn = { textContent: 'x', disabled: false, isConnected: true };
+    await f.claimBoth(USER, btn);
+    return { calls, html, shown, btn };
+  };
+  const ok = await run([true, true]);
+  assert.deepEqual(ok.calls, ['points', 'points2']);
+  assert.match(ok.shown, /Claim both seasons · 7 TAC/);
+  const stopped = await run([false, true]);
+  assert.deepEqual(stopped.calls, ['points'], 'season 2 is not sent when season 1 did not confirm');
+  const half = await run([true, false]);
+  assert.deepEqual(half.calls, ['points', 'points2']);
+  assert.match(half.html.join(''), /Season 1 went through\. Season 2 did not/);
+  assert.equal(half.btn.textContent, 'x'); assert.equal(half.btn.disabled, false);
 });

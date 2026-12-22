@@ -317,6 +317,7 @@ function farmRow(address) {
 }
 let tot = { address: null, air: null, pts: null, pts2: 0n, farm: null, bad: false };
 function paintTotal() {
+  paintBoth();
   if (!$('#tot') || tot.address !== out.dataset.address || [tot.air, tot.pts, tot.farm].some((v) => v == null)) return;
   const sum = tot.air + tot.pts + tot.pts2 + tot.farm;
   if (!tot.bad && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts + tot.pts2 >= 10n ** 16n);
@@ -336,7 +337,7 @@ const whoLine = (who, q) => `<p class="who"><b>${who.name ? esc(who.name) : addr
   <p class="wl" id="wl"></p>
   <div id="done" aria-live="polite"></div>`;
 const SKEL = (t) => `<div class="rw ld"><h3>${t}</h3><p class="fig"><span class="sk"></span></p></div>`;
-const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-pts2"></div><div id="c-farm"></div><div id="c-next"></div></section>`;
+const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-pts2"></div><div id="c-both"></div><div id="c-farm"></div><div id="c-next"></div></section>`;
 const SKELETON = `<p class="who"><b><span class="sk"></span></b></p>${YOURS}`;
 
 function countUp(el) {
@@ -459,7 +460,7 @@ async function pointsTx(address, season = SEASON1) {
 }
 let claiming = false;
 async function claim(kind, address, btn, to = '') {
-  if (claiming) return;
+  if (claiming) return false;
   claiming = true;
   const label = btn.textContent, amt = btn.dataset.amt;
   let dest = null;
@@ -476,7 +477,7 @@ async function claim(kind, address, btn, to = '') {
         const before = btn.dataset.confirmed?.startsWith(`${to.trim().toLowerCase()}>`);
         btn.dataset.confirmed = seen; btn.textContent = label;
         say(`<p class="note-claim st ${before ? 'warn' : 'mute'}">${esc(to.trim())} ${before ? 'now points at' : 'is'} <b>${esc(dest)}</b>. Check it, then press again.</p>`);
-        return;
+        return false;
       }
     }
     await signedIn(address);
@@ -508,7 +509,7 @@ async function claim(kind, address, btn, to = '') {
         if (!(s2?.state === 'live' && s2.owed >= was)) break;
       }
       if (s2 && out.dataset.address === address) { paint('#c-pts2', season2Row(s2, address)); tot.pts2 = owed2(s2); paintTotal(); }
-      return;
+      return true;
     }
     let a, p;
     for (let i = 0; i < 5; i++) {
@@ -521,12 +522,40 @@ async function claim(kind, address, btn, to = '') {
       paint('#c-air', airdropRow(a, address)); paintPoints(address, p);
       tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || !!p.error || tot.bad; paintTotal();
     }
+    return true;
   } catch (e) {
     const soft = e instanceof UserStopped || e.still;
     react(soft ? 'idle' : 'shake');
     say(`<p class="note-claim st ${soft ? 'mute' : 'warn'}">${esc(e.message || 'The claim did not go through.')}${hash ? ` · ${txLink(hash)}` : ''}</p>`);
     btn.textContent = label;
+    return false;
   } finally { claiming = false; if (btn.isConnected) btn.disabled = false; }
+}
+
+// both seasons in one press: two separate distributors, so two transactions, one after the other. The second is sent only once the first has confirmed.
+const bothBtns = (address) => {
+  const a = $('#c-pts [data-claim="points"]'), b = $('#c-pts2 [data-claim="points2"]');
+  return a && b && a.dataset.addr === address && b.dataset.addr === address ? [a, b] : null;
+};
+function paintBoth() {
+  const el = $('#c-both'); if (!el) return;
+  const address = out.dataset.address, pair = address && bothBtns(address);
+  if (!pair) { if (!claiming) el.innerHTML = ''; return; }
+  const sum = pair.reduce((n, b) => n + BigInt(b.dataset.wei || 0), 0n);
+  el.innerHTML = `<p class="both"><button class="act" type="button" data-both data-addr="${esc(address)}">Claim both seasons · ${esc(tac(sum))} TAC</button><span class="mute">Two transactions, one after the other.</span></p>`;
+}
+async function claimBoth(address, btn) {
+  if (claiming) return;
+  const pair = bothBtns(address); if (!pair) return;
+  const label = btn.textContent, say = (html) => { const d = $('#done'); if (!d || out.dataset.address !== address) return; d.querySelector('.note-claim')?.remove(); d.insertAdjacentHTML('afterbegin', html); };
+  btn.disabled = true; btn.textContent = 'Season 1…';
+  try {
+    if (!(await claim('points', address, pair[0]))) return;   // its own message says why; season 2 is left for another press
+    const second = bothBtns(address)?.[1] ?? $('#c-pts2 [data-claim="points2"]');
+    if (!second || second.dataset.addr !== address) return;
+    btn.textContent = 'Season 2…';
+    if (!(await claim('points2', address, second))) say('<p class="note-claim st warn">Season 1 went through. Season 2 did not: press its Claim button to try it again.</p>');
+  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } paintBoth(); }
 }
 
 const json = (url) => fetch(url, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -889,6 +918,8 @@ document.addEventListener('input', (e) => { if (e.target.id === 'to-q') { const 
 document.addEventListener('click', async (e) => {
   const chip = e.target.closest('[data-q]'), cp = e.target.closest('[data-copy]'), cl = e.target.closest('[data-claim]');
   if (chip) { input.value = chip.dataset.q; run(chip.dataset.q); return; }
+  const both = e.target.closest('[data-both]');
+  if (both) { claimBoth(both.dataset.addr, both); return; }
   if (e.target.closest('[data-own]')) { connect.connect(); return; }
   if (e.target.closest('[data-open-farm]')) { openTheFarm(); return; }
   if (e.target.closest('[data-earn]')) { e.preventDefault(); openEarn(); return; }
