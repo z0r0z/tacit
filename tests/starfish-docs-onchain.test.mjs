@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { JSDOM } from 'jsdom';
+import { JSDOM } from './_jsdom.mjs';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { build, PARTS, MAX_PAYLOAD, EIP170, stub } from '../build/starfish-docs-onchain/build.mjs';
 
@@ -16,11 +16,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'build/starfish-docs-onchain/dist');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
-const first = build();
+const first = build(JSDOM);
 const doc = new JSDOM(first.html.toString('utf8')).window.document;
 
 test('building twice gives identical bytes and an identical manifest', () => {
-  const again = build();
+  const again = build(JSDOM);
   assert.ok(first.html.equals(again.html));
   assert.equal(JSON.stringify(first.manifest), JSON.stringify(again.manifest));
 });

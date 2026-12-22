@@ -12,7 +12,7 @@
 //
 // The same three source files and the same jsdom version (package-lock.json) give the same bytes: nothing here reads the clock, the git commit or
 // the network. The sources' SHA-256 are written into the page, so the snapshot says which version of the docs it is.
-import { JSDOM } from 'jsdom';
+import { createRequire } from 'node:module';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -56,7 +56,7 @@ function styles(sheets) {
 const ROUTES = Object.fromEntries(PARTS.map((p) => [p.route, `#part-${p.id}`]));
 
 // one page's <main> as a part of the snapshot
-function part(p, source) {
+function part(p, source, JSDOM) {
   const doc = new JSDOM(source).window.document;
   const main = doc.querySelector('main');
   if (!main) throw new Error(`${p.file}: no <main>`);
@@ -85,9 +85,11 @@ function part(p, source) {
   return { css: doc.querySelector('style').textContent, html: `<section class="part" id="part-${p.id}" aria-label="${esc(p.title)}">\n${inner}\n</section>` };
 }
 
-export function build() {
+// The CLI uses the root lockfile. Tests can supply their Node 20 compatible
+// parser without installing the root development dependencies.
+export function build(JSDOM = createRequire(import.meta.url)('jsdom').JSDOM) {
   const sources = PARTS.map((p) => { const b = readFileSync(join(ROOT, p.file)); return { ...p, sha256: sha256(b), text: b.toString('utf8') }; });
-  const parts = sources.map((s) => part(s, s.text));
+  const parts = sources.map((s) => part(s, s.text, JSDOM));
   const css = styles(parts.map((p) => p.css));
   const body = `<style>
 .snap { margin: 0 auto; max-width: 1180px; padding: 20px 20px 0; }
