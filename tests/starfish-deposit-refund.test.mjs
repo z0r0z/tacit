@@ -16,7 +16,7 @@ const { line, paintActs } = runInNewContext(part('const KINDS =', 'function bala
   part('const fmt =', 'function feeStop(') + ';({ line, paintActs })', {
   S, VIRTUAL, V2_ASSETS, V2_CONTRACTS: { swapZap: true }, feeShown, formatValue, document, $: id => document.getElementById(id),
   setInterval() {}, WAIT: 'usual wait', AFTER: '\nUsual wait', typed: () => amount, available: () => null,
-  zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null,
+  zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null, stableOutPick: () => null,
   landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
 });
 const root = document.querySelector('main');
@@ -32,8 +32,8 @@ for (const asset of V2_ASSETS) {
   S.tab = 'deposit';
   ui.render({ root });
   const text = root.querySelector('.v2-fee').textContent;
-  assert.ok(text.includes(`refunds any unused ${asset.symbol} to your Ethereum address`));
-  assert.match(text, /If the transfer fails, the contract records a credit/);
+  // the row keeps one short line; the full refund and credit wording sits behind the fee's (i)
+  assert.ok(text.includes(`unused ${asset.symbol} is refunded`), text);
 }
 const tac = fee.assets[1];
 // Round only the displayed fee, keeping the wait on a separate line.
