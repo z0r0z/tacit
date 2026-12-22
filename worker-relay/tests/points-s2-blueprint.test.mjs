@@ -99,16 +99,16 @@ test('Starfish: this service runs its own ledger with the rule tacit-points has 
   assert.ok(!S2.dashboard.includes('POINTS_STARFISH_PARAMS'), 'it is written in the blueprint, not left to the dashboard');
 });
 
-test('the Starfish bucket: 40,000 TAC over the 90 days, 444.44 TAC a day, ends with the program, read by the service\'s own parser', () => {
+test('the Starfish bucket: 59,940 TAC over the 90 days, 666 TAC a day, ends with the program, read by the service\'s own parser', () => {
   const sched = parseLpSchedule(S2.env.POINTS_SFBUCKET_SCHEDULE);
   assert.equal(sched.length, 2);
   assert.equal(sched[0].fromDay, FIRST_DAY);
-  assert.equal(sched[0].dailyWei, 44444n * WAD / 100n, '444.44 TAC a day');
-  assert.equal(sched[0].capWeiPerUsdDay, 20n * WAD / 1000n, 'no point is paid more than 0.02 TAC');
+  assert.equal(sched[0].dailyWei, 666n * WAD, '666 TAC a day');
+  assert.equal(sched[0].capWeiPerUsdDay, 30n * WAD / 1000n, 'no point is paid more than 0.03 TAC');
   assert.equal(sched[0].createWei ?? 0n, 0n, 'create= pays nothing in the bucket');
   assert.ok(sched[1].off && sched[1].fromDay === FIRST_DAY + 90, 'off from the day after the last program day');
   const pocket = BigInt(S2.env.POINTS_SFBUCKET_POCKET_WEI);
-  assert.equal(pocket, 40_000n * WAD);
+  assert.equal(pocket, 59_940n * WAD);
   assert.ok(90n * sched[0].dailyWei <= pocket, 'the 90 days cannot overdraw the pocket');
   assert.ok(pocket - 90n * sched[0].dailyWei < 1n * WAD, 'and the pocket is not left with more than a TAC over');
   assert.equal(S2.env.POINTS_SFBUCKET_END_SEC, String(Number(S2.env.POINTS_PROGRAM_START_SEC) + 90 * 86400), 'it ends with the program');

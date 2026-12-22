@@ -627,12 +627,12 @@ services:
       # <<< pocket table
       # The Starfish bucket (lib/points-sfbucket.js), decided by z on 2026-12-19: a pocket of 20,000 TAC for the Starfish depositors, on top of the 100,000 TAC base pot and the 27,500 TAC of the six pockets above
       # (so the distributor must in the end hold 147,500 TAC). 222.22 TAC a day for the 90 days (19,999.80 TAC), shared each UTC day by the points the Starfish ledger unlocks that day, and no point is paid more than
-      # cap TAC. z raised it from 0.0125 to 0.02 on 2026-12-22 to pull depositors in: at the day's 24,000 or so unlocking points 0.0125 left about a third of the day's 444.44 TAC unpaid, and 0.02 pays the whole day (up to 22,222 points; above that the pot is shared) while still stopping a shrinking book from paying a few addresses more per point than that. What is not paid stays in the pocket. Off if any of the three is
+      # cap TAC. z raised the pot from 444.44 to 666 TAC a day (pocket 59,940 TAC, +19,940 over the first 40,000) and the cap to 0.03 on 2026-12-22 to pull depositors in; before that he raised the cap from 0.0125 to 0.02 the same day to pull depositors in: at the day's 24,000 or so unlocking points 0.0125 left about a third of the day's 444.44 TAC unpaid, and 0.02 pays the whole day (up to 22,222 points; above that the pot is shared) while still stopping a shrinking book from paying a few addresses more per point than that. What is not paid stays in the pocket. Off if any of the three is
       # blank; it also needs POINTS_STARFISH=1 and the exclusion file.
       - key: POINTS_SFBUCKET_SCHEDULE
-        value: "20809:daily=444.44,cap=0.02;20899:off"
+        value: "20809:daily=666,cap=0.03;20899:off"
       - key: POINTS_SFBUCKET_POCKET_WEI
-        value: "40000000000000000000000"
+        value: "59940000000000000000000"
       - key: POINTS_SFBUCKET_END_SEC
         value: "1805673600"
       # >>> generated settings (written by tools/points-s2-env-from-settings.mjs: run it again, do not edit between these lines)
