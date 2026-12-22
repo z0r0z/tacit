@@ -46,6 +46,11 @@ function mount(options = {}, { nodeUp = true } = {}) {
   const n = open();
   await n.ui.refresh();
   assert.match(n.html(), /300 DAI deposit started at/);
+  assert.match(n.html(), /class="v2-fee-on">, added on top/);
+  assert.doesNotMatch(n.html(), /Room:/, 'a pool below 80% leaves room for recovery');
+  n.ui.state.amount = '9';
+  n.ui.render();
+  assert.match(n.html(), /Room:/, 'show available room when the typed deposit exceeds it');
   assert.ok(n.html().includes(new Date(row.acceptedAt).toLocaleString()));
   assert.match(n.html(), /Check your wallet activity/);
   assert.doesNotMatch(n.html(), /min so far|Send it yourself|Nothing was sent/);
@@ -413,10 +418,12 @@ for (const kind of ['deposit', 'send']) {
       await refresh();
       assert.equal(m.ui.state.progress.stage, 'landed');
       m.ui.state.busy = stale;
+      m.ui.state.keepStatus = Date.now() + 60000;
       phase = 'scan';
       await refresh();
       await tick();
       m.ui.state.busy = false; m.ui.render();
+      if (!stale) assert.equal(m.ui.state.keepStatus, 0, 'a verified landing clears the kept message');
       assert.match(m.html(), /Final on Ethereum/);
       assert.doesNotMatch(m.html(), /Send it yourself|Take it back|Confirming on Ethereum/);
     } finally { m.end(); }

@@ -125,6 +125,21 @@ test('a forced post asks the page for a review first, and a "no" posts nothing',
   assert.equal(sent, before + 1);
 });
 
+test('a changed or already forced row cannot pay escrow after review', async () => {
+  const wallet = { shortAddress: () => 'cafe' }, before = sent;
+  const payload = '0x' + '00'.repeat(65) + 'cd'.repeat(600);
+  for (const patch of [{ forcedTx: '0x' + word(1), forcedOutcome: 'mined' }, { payload: '0x12' }, { status: 'landed' }]) {
+    store = new Map();
+    T.pendingPut('cafe', { id: 'old', payload, kind: 'send', status: 'queued' });
+    receipts = ['mined'];
+    await assert.rejects(T.force(wallet, payload, { confirmPost: async () => {
+      T.pendingPut('cafe', { id: 'old', ...patch });
+      return true;
+    } }), patch.forcedTx ? /already forced/ : /spend changed/);
+    assert.equal(sent, before);
+  }
+});
+
 test('a reclaim the contract would refuse (DepositQueued) is not sent', async () => {
   store = new Map();
   const row = { id: 'local:r', kind: 'deposit', payload: '0x' + 'ab'.repeat(40), reclaim: { asset: '0x' + word(3), shares: 5n, amount: 5n, body: '0x' + '11'.repeat(40), refund: '0x' + 'ee'.repeat(20) } };

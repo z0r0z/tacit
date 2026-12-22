@@ -422,6 +422,20 @@ for (const matches of [false, true]) test('wallet: spent input with matching out
   if (!matches) assert.doesNotMatch(root.innerHTML, /Final on Ethereum|Send it yourself/);
 });
 
+test('force rechecks the verified scan after escrow review', async () => {
+  globalThis.localStorage = memStorage();
+  const wallet = stubWallet();
+  const payload = '0x' + '00'.repeat(65 + 3 * 32) + h32(6) + '00'.repeat(192);
+  let sends = 0;
+  W.configure({ read: async () => '0x' + w32(0), sendTx: async () => { sends++; throw Error('unexpected send'); } });
+  height = 2;
+  await assert.rejects(W.force(wallet, payload, { confirmPost: async () => {
+    await W.scanWallet(wallet);
+    return true;
+  } }), /already spent/);
+  assert.equal(sends, 0);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try { await f(); console.log('  ok  ' + name); } catch (e) { failed++; console.log('FAIL  ' + name + '\n', e); }

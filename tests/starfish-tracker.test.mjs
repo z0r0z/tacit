@@ -426,6 +426,9 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
+// The one-file app's pin (build/tacit-v2-dapp/dist/IPFS, written by pin.sh): the docs may link exactly that gateway address, and the download test holds the
+// docs page to the same record.
+const appPin = (() => { try { return /^url (https:\/\/\S+)$/m.exec(readFileSync(new URL('../build/tacit-v2-dapp/dist/IPFS', import.meta.url), 'utf8'))?.[1] || null; } catch { return null; } })();
 // Pin the beta source tags, independent review links and both manifests in docs/REPRODUCE-BETA.md.
 const betaSources = new Set([
   'https://github.com/z0r0z/Ziren/tree/starfish-beta',
@@ -436,6 +439,7 @@ const betaSources = new Set([
   'https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Beta-Pre-Deploy-Review.pdf',
   'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr',
   'https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682',
+  ...(appPin ? [appPin] : []),
 ]);
 
 function allowedDocsLink(href) {

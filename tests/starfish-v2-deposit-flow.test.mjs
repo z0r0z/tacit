@@ -126,8 +126,8 @@ reset();
 
 // ---- 2. a definite refusal leaves nothing: no record, no polling, no second post, plain words
 const failures = [
-  [new Error('Request was rejected'), /You cancelled the deposit/],
-  [{ code: 5000 }, /You cancelled the deposit/],
+  [new Error('Request was rejected'), /You cancelled the deposit in your wallet\. No funds moved\./],
+  [{ code: 5000 }, /You cancelled the deposit in your wallet\. No funds moved\./],
   [{ code: 4100 }, /Reconnect/],
   [{ code: 4200 }, /does not support/],
   [new Error('Failed to fetch'), /could not prepare/],

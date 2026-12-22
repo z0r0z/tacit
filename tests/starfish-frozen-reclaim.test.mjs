@@ -73,6 +73,10 @@ test('a frozen chain: the card says so, "Take it back" is offered at once, and "
   const s = { stage: 'accepted', kind: 'send', payload: '0x00', frozen: true, acceptedAt: Date.now() - 5000 };
   assert.doesNotMatch(U.forceButtons(s), /data-v2-force|data-v2-reclaim/);
   assert.match(U.progressPanel('Send', s), /emergency exit/);
+  const paused = U.progressPanel('Send', { ...s, stage: 'paused', leader: 'paused', forceReady: false });
+  assert.match(paused, /emergency exit/);
+  assert.match(paused, /data-v2-unlock/);
+  assert.doesNotMatch(paused, /data-v2-force/);
 });
 
 test('a reclaim waits for Ethereum: a refusal throws, a mined one drops the deposit\'s rows and says what came back', async () => {
@@ -103,13 +107,75 @@ test('the card: a refusal stays readable through the card\'s own refresh, and a 
   // the next action clears it: the reclaim now goes through
   reclaimResult = { txHash: '0x' + '9'.repeat(64), outcome: 'mined', asset: 1, amount: '1150000', refund: reclaim.refund };
   root.querySelector('[data-v2-reclaim]').click(); await tick(); await tick();
-  pendingNow = [{ ...row, id: 'other', uncertain: true }];
+  pendingNow = [{ ...row, id: 'other', uncertain: true, frozen: true }];
   assert.match(root.textContent, /Taken back: 0\.0115 ETH returned to 0xbbbb…bbbb/);
   assert.ok(!root.querySelector('[data-v2-reclaim]') && !root.querySelector('[data-v2-force]'), 'the card and its buttons are gone');
   u.state.readAt = 0; await u.refresh(); await tick();
   assert.match(root.textContent, /Taken back: 0\.0115 ETH/, 'the result stays alongside another recovery');
   assert.match(root.textContent, /Deposit unconfirmed/);
+  assert.match(root.textContent, /reclaim it now because the chain is frozen/);
+});
+
+test('a spend forced onto Ethereum stays "Sent it yourself" through the card\'s refresh; a forced entry that reverted offers the button again', async () => {
+  const row = { ...depositRow('d3'), onChain: true, status: 'queued', estimateSeconds: 300, forced: true, forcedTx: '0x' + '7'.repeat(64), forcedOutcome: null };
+  let now = [row];
+  const binding = { shortAddress: () => 'beef', balances: async () => ({}), pendingIncoming: async () => [], pending: async () => now };
+  const u = createUi(binding);
+  const root = document.getElementById('card'), accountRoot = document.getElementById('acct');
+  u.render({ root, accountRoot }); await u.refresh(); await tick();
+  assert.match(root.textContent, /Sent it yourself/);
+  assert.match(root.textContent, /A block must now take it/);
+  assert.ok(!root.querySelector('[data-v2-force]'), 'no second force button while the first is out');
+  u.state.readAt = 0; await u.refresh(); await tick();
+  assert.match(root.textContent, /Sent it yourself/, 'and the next refresh does not take it back to "Accepted"');
+  now = [{ ...row, kind: 'send', repeatSwap: true, leader: 'paused', forceReady: true }];
+  u.state.readAt = 0; await u.refresh();
+  assert.match(root.textContent, /Sent it yourself/);
+  assert.ok(root.querySelector('[data-v2-unlock]'));
+  assert.ok(!root.querySelector('[data-v2-force]'));
+  now = [{ ...row, forcedOutcome: 'reverted' }];
+  u.state.progress = null; u.state.readAt = 0; await u.refresh(); await tick();
+  assert.ok(root.querySelector('[data-v2-force]'), 'a reverted forced entry can be tried again');
 });
 
 function createUi(binding) { return ui.createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding }); }
 function tick() { return new Promise((r) => setTimeout(r, 0)); }
+
+test('a late resend can only update its original live deposit', async t => {
+  const route = globalThis.__tacitV2.routeFetch;
+  t.after(() => { globalThis.__tacitV2.routeFetch = route; });
+  for (const path of ['refresh', 'manual', 'poll']) {
+    for (const action of ['reclaim', 'replace', 'refused', 'offline', 'live']) {
+      const row = depositRow('aa11');
+      const other = { ...depositRow('local:other'), payload: '0x1234' };
+      store = new Map([['tacit-v2-pending:beef', JSON.stringify([row, other])]]);
+      let start, finish;
+      const started = new Promise(resolve => { start = resolve; });
+      const reply = new Promise(resolve => { finish = resolve; });
+      globalThis.__tacitV2.routeFetch = async url => {
+        if (!url.endsWith('/spend')) return route(url);
+        start();
+        return reply;
+      };
+      const task = path === 'refresh' ? T.reconcilePending(wallet) : path === 'manual' ? T.resendNow(wallet, row.id)
+        : T.waitReceipt(row, { short: 'beef', timeoutMs: 0 });
+      await started;
+      if (['reclaim', 'refused', 'offline'].includes(action)) {
+        receipts = ['mined'];
+        assert.equal((await T.reclaim(wallet, row.id)).outcome, 'mined');
+      } else if (action === 'replace') {
+        T.pendingPut('beef', { id: row.id, payload: '0x5678', uncertain: true });
+      }
+      const saved = rows();
+      const status = action === 'refused' ? 400 : action === 'offline' ? 503 : 200;
+      finish({ ok: status === 200, status, json: async () => ({ id: 'bb22', status: 'queued' }) });
+      if (path === 'manual' && action !== 'live') await assert.rejects(task, /spend changed/);
+      else await task;
+      if (action === 'live') {
+        assert.deepEqual(rows().map(x => x.id), [other.id, 'bb22']);
+        assert.deepEqual(rows()[1].reclaim, reclaim);
+      } else assert.deepEqual(rows(), saved, path + ' ' + action);
+      assert.deepEqual(rows().find(x => x.id === other.id), other);
+    }
+  }
+});
