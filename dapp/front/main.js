@@ -28,7 +28,7 @@ import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVen
 import { parseRecipient } from '/confidential-payout.js?cb=6360255f';
 import { planMerge, planAll, planPick, countAll, opsCompared } from '/bridge-all.js?cb=45f85325';
 import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
-import { readLpS2, lpAprOf, readSfPoints, sfPointsRate } from '/trade/lp-campaign.js?cb=22946704';
+import { readLpS2, lpAprOf, readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
@@ -3203,7 +3203,7 @@ function pfPageView() {
   }
   for (const g of groups) for (const r of g.rows) {
     const dust = r.key === 'farm' && dashPx()?.tac && Number(r.v ?? 0n) / 1e18 * dashPx().tac < 1;
-    if (r.live && !dust && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot"><span><b>${r.label}</b> · ${r.meta}</span>${go(r, 'Claim')}</div>`);
+    if (r.live && !dust && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot"><span><b>${r.label}</b> · ${r.meta}</span>${go(r.claimHref ? { ...r, href: r.claimHref } : r, r.claimHref ? 'Claim both' : 'Claim')}</div>`);
   }
   const moving = listed().filter((x) => !actDone(x)).length;
   if (moving) needs.push(html`<div class="ppg-need"><span>${moving} thing${moving === 1 ? '' : 's'} in motion</span><button class="ppg-go" type="button" data-pf-act>Follow</button></div>`);
@@ -8420,6 +8420,7 @@ async function readPoints(current) {
   paintPointsFoot();
   OUT.paint?.();
   loadSeason2(rows.map((r) => r.addr), true);
+  loadToday2(rows.map((r) => r.addr));
 }
 load.pts = () => { holdingRefresh(); return loadPoints(); };
 RETRY.points = () => loadPoints(true).then(() => rerender('pts')).catch(() => {});
@@ -8460,6 +8461,28 @@ function loadSeason2(addrs, force = false) {
 const paintSeason2 = () => { paintPointsFoot(); OUT.paint?.(); dashSoon(); rerender('pts'); };
 // What season 2 owes these rows' addresses, apart from season 1's `owed`, which it never touches: only a read that went through, with a proof, and the chain's own word on what is paid.
 const owed2Of = (rows) => rows.reduce((sum, r) => { const s = PTS2.get(r.addr)?.s; return sum + (s?.state === 'live' && !s.unread ? s.owed : 0n); }, 0n);
+// What season 2 is paying this address so far today, in TAC (wei): its Starfish points' day at today's pot and deposits, plus the `.wei` names' share. The pool's liquidity pay is on the farm page.
+// Season 1's base pot ended with day 20808, so its own "today" is nothing from day 20809; this is the figure the Points row shows then. Null when nothing could be read.
+const TODAY2 = new Map();   // address -> { at, p, wei }
+async function readToday2(addr) {
+  try {
+    const [v, p] = await Promise.all([readSfPoints(), season2Get(`points/${addr}`)]);
+    if (!v && !p) return null;
+    const a = v?.ledger?.accounts?.find((x) => String(x.address).toLowerCase() === addr.toLowerCase()), per = a ? sfWalletPerDay(v, a.unlocking) : null;
+    const names = /^\d+$/.test(String(p?.today?.tacWei ?? '')) ? BigInt(p.today.tacWei) : 0n;
+    return (per > 0 ? BigInt(Math.round(per * 1e6)) * 10n ** 12n : 0n) + names;
+  } catch { return null; }
+}
+function loadToday2(addrs) {
+  const reads = [];
+  for (const a of new Set(addrs)) {
+    const e = TODAY2.get(a) || TODAY2.set(a, { at: 0, p: null, wei: null }).get(a);
+    if (!e.p && Date.now() - e.at > 60e3) e.p = readToday2(a).then((w) => { if (w != null) e.wei = w; e.at = Date.now(); }).finally(() => { e.p = null; });
+    if (e.p) reads.push(e.p);
+  }
+  return Promise.all(reads).then(() => { if (reads.length) paintSeason2(); }).catch(() => {});
+}
+const today2Of = (rows) => rows.reduce((n, r) => n + (TODAY2.get(r.addr)?.wei ?? 0n), 0n);
 // ── end Points, season 2 ──
 function paintEarn() {
   const per = (n) => n.toLocaleString('en-US'), prog = FARM.program;
@@ -10720,9 +10743,11 @@ function dashItems() {
   }
   const pw = pointsWho(), rows = PTS.key && PTS.key === pw.map(([a]) => a).join() ? PTS.rows : null;
   if (pw.length) {
-    const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) + owed2Of(rows) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) : 0n;
+    const owed = rows ? rows.reduce((a, r) => a + r.owed, 0n) + owed2Of(rows) : 0n, share = rows ? rows.reduce((a, r) => a + (r.share || 0), 0) : 0, day = rows ? rows.reduce((a, r) => a + r.today, 0n) + today2Of(rows) : 0n;
     out.push({ key: 'pts', icon: 'i-pts', label: 'Points', num: true, v: rows ? rows.reduce((a, r) => a + r.points, 0) : null, err: !!rows && rows.every((r) => !r.read), live: owed > 0n, open: 'pts', core: true,
-      meta: !rows ? '' : owed > 0n ? `${tacShort(owed)} TAC to claim` : share > 0 ? `${sharePct(share)} of today · about ${fmt(day, 18, 2)} TAC` : 'none yet today' });
+      meta: !rows ? '' : owed > 0n ? `${tacShort(owed)} TAC to claim` : share > 0 ? `${sharePct(share)} of today · about ${fmt(day, 18, 2)} TAC` : day > 0n ? `about ${fmt(day, 18, 2)} TAC so far today` : 'none yet today',
+      // with both seasons owing the same address, Needs you sends the claim to the Rewards page, which sends the two claims one after the other
+      claimHref: rows && rows.filter((r) => r.owed > 0n && (PTS2.get(r.addr)?.s?.owed ?? 0n) > 0n).length === 1 ? `/rewards/?q=${rows.find((r) => r.owed > 0n && (PTS2.get(r.addr)?.s?.owed ?? 0n) > 0n).addr}` : null });
   }
   if (k && FARM.program?.pools) {
     for (const p of FARM.program.pools) {
