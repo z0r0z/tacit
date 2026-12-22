@@ -10,9 +10,10 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=0de21d7f';
+} from '/starfish/wallet/starfish-v2.js?cb=1ba21080';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
+import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
 const UNIT = 10n ** 10n;
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
@@ -807,15 +808,60 @@ async function exodusAskers() {
   const direct = (u) => (rel) => fetch(`${u}${rel}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   return [viaRoute, ...urls.map(direct)];
 }
-/// The frozen (or, before a freeze, the current) state's bytes from the first source whose bytes hash to the contract's `state`.
-async function exodusState(core, chainId, askers) {
-  let wrong = null;
-  for (const [i, ask] of askers.entries()) {
-    const got = await ask('/exodus');
-    if (!got?.stateBytes) continue;
-    try { const state = bytes(got.stateBytes); return { state, at: i, ...(await checkFrozenState(core, chainId, state)) }; } catch (e) { wrong = e; }
+/// Whether this page can read the chain's own block records to rebuild its state (exodus-local.js): it needs a reader of logs, and the
+/// deployment must be the beta's (the alpha's records are not the beta's).
+function canRebuild(chainId) {
+  return typeof cfg.getLogs === 'function' && !onAlpha('chain') && Number(chainId) === Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1);
+}
+// A rebuild kept for the next ask: reading every block takes a while, and a retry (after a cancel, a dropped connection, or a chain that moved
+// on while it was read) goes on from the block it reached instead of reading them all again.
+const rebuilds = new Map();
+/// The chain's state rebuilt from the landing contract's own `Published` logs, with no leader asked: the bytes a leader's `/exodus` gives, and
+/// the nullifier tree its witnesses are read from. The bytes are held to the contract's `state` as a leader's are, so a record an endpoint gets
+/// wrong cannot pass. The first read is every block of the chain (about a minute at a few hundred blocks), so `options.onStage('rebuilding',
+/// { done, of })` says where it is, and `options.signal` cancels it.
+async function exodusRebuild(core, chainId, options = {}) {
+  if (!canRebuild(chainId)) throw Object.assign(new Error('This page cannot rebuild the chain\'s state from Ethereum here.'), { code: 'EXODUS_REBUILD_UNAVAILABLE' });
+  const id = `${chainId}|${String(core).toLowerCase()}`, headOf = async () => Number(readWord(await readAt(core, `0x${SEL.height}`, 'latest', chainId)));
+  let rp = rebuilds.get(id);
+  if (!rp || rp.refused) rp = new Replay({ chainId, landing: core });
+  for (let attempt = 0; ; attempt++) {
+    const height = await headOf();
+    if (rp.height > height) rp = new Replay({ chainId, landing: core });   // a chain shorter than what was read: the old read was not this chain's
+    rebuilds.set(id, rp);
+    try {
+      options.onStage?.('rebuilding', { done: rp.height, of: height });
+      await replayFromEthereum({ landing: core, chainId, height, getLogs: cfg.getLogs, fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', signal: options.signal, replay: rp, onProgress: (p) => options.onStage?.('rebuilding', p) });
+    } catch (e) { if (rp.refused) rebuilds.delete(id); throw e; }
+    const state = rp.stateBytes();
+    try { return { state, replay: rp, ...(await checkFrozenState(core, chainId, state)) }; }
+    catch (e) {
+      if (!/does not match/.test(String(e?.message))) throw e;
+      // the chain may have landed a block while this was read: go on from where it stopped (twice at most) before calling the records wrong
+      if (attempt < 2 && (await headOf()) > rp.height) continue;
+      rebuilds.delete(id);
+      throw new Error('The state rebuilt from Ethereum\'s block records is not the one the contract holds: an endpoint gave a wrong record. Nothing was sent. Try again.');
+    }
   }
-  throw wrong || new Error('No leader gave the frozen state. Nothing was sent. Turn a leader on in Settings and try again.');
+}
+/// The frozen (or, before a freeze, the current) state's bytes from the first source whose bytes hash to the contract's `state`. With no
+/// leader giving them, or `options.fromEthereum`, the page rebuilds them from Ethereum's own block records (`exodusRebuild`); the answer then
+/// carries the `replay`, which has every witness.
+async function exodusState(core, chainId, askers, options = {}) {
+  let wrong = null;
+  if (!options.fromEthereum) {
+    for (const [i, ask] of askers.entries()) {
+      const got = await ask('/exodus');
+      if (!got?.stateBytes) continue;
+      try { const state = bytes(got.stateBytes); return { state, at: i, ...(await checkFrozenState(core, chainId, state)) }; } catch (e) { wrong = e; }
+    }
+  }
+  try { const r = await exodusRebuild(core, chainId, options); return { state: r.state, at: -1, nfRoot: r.nfRoot, nfSize: r.nfSize, hasher: r.hasher, replay: r.replay }; }
+  catch (e) {
+    if (options.fromEthereum || e?.name === 'AbortError') throw e;
+    if (e?.code === 'EXODUS_REBUILD_UNAVAILABLE') throw wrong || new Error('No leader gave the frozen state. Nothing was sent. Turn a leader on in Settings and try again.');
+    throw new Error(`${wrong ? wrong.message : 'No leader gave the frozen state.'} The page then tried to rebuild it from Ethereum's block records: ${e?.message || 'it could not.'}`);
+  }
 }
 async function exodusPayout(wallet, options = {}) {
   const st = await exodusStatus(wallet);
@@ -825,13 +871,25 @@ async function exodusPayout(wallet, options = {}) {
   if (!options.withdrawOnly) {
     // Any leader may give the frozen state and the witnesses: none is trusted. The state must hash to the contract's `state` (as `freeze`
     // checked it), and each witness must hash, through the contract's own HASHER, to that state's nullifier root, as `exit` will check it.
-    const askers = await exodusAskers();
-    const { state, at, nfRoot, nfSize, hasher } = await exodusState(st.core, st.chainId, askers);
+    // With no leader giving them, or `options.fromEthereum`, the state and every witness come from Ethereum's own block records (exodusRebuild).
+    // the notes the wallet has not taken yet (it was not scanned while a leader was up) are found from Ethereum's own block records
+    await scanFromEthereum(wallet, st.core, st.chainId, options);
+    const askers = options.fromEthereum ? [] : await exodusAskers();
+    const got = await exodusState(st.core, st.chainId, askers, options);
+    const { state, at, nfRoot, nfSize, hasher } = got;
+    let local = got.replay || null;
+    // a witness from the rebuilt chain: null when the note's nullifier is in the tree (it was spent), else held to the frozen root as a leader's is
+    const fromChain = async (nf) => {
+      const c = local.witness(nf);
+      if (c && !(await witnessHolds(c, nf, { nfRoot, nfSize, hasher, chainId: st.chainId }))) throw new Error('A witness rebuilt from Ethereum does not match the frozen chain. Nothing was sent.');
+      return c;
+    };
     // the source that gave the state is asked first for each witness, then the others; a witness that does not hold is passed over
-    const order = [askers[at], ...askers.filter((_, k) => k !== at)];
+    const order = [askers[at], ...askers.filter((_, k) => k !== at)].filter(Boolean);
     const nfs = wallet.exodusNullifiers(), parts = [];
     for (let i = 0; i < nfs.length; i += 32) {
       let w = null, wrong = false, answered = false;
+      if (local) { const c = await fromChain(nfs.slice(i, i + 32)); if (c) parts.push(c); continue; }
       for (const ask of order) {
         const got = await ask(`/exodus?nullifier=${hex(nfs.slice(i, i + 32))}`);
         // a leader that answered says "here is its witness" or "no witness: it is spent"; one that did not answer (down, an error) has said nothing
@@ -841,6 +899,16 @@ async function exodusPayout(wallet, options = {}) {
         const c = bytes(got.nullifier.witness);
         if (await witnessHolds(c, nfs.slice(i, i + 32), { nfRoot, nfSize, hasher, chainId: st.chainId })) { w = c; break; }
         wrong = true;
+      }
+      // no leader gave a witness that holds, or none answered: the chain's own block records can, when this page can read them. The state they make
+      // is held to the contract's `state`, and must be the state the witnesses so far were built on.
+      if (!w && (!answered || wrong) && canRebuild(st.chainId)) {
+        const r = await exodusRebuild(st.core, st.chainId, options);
+        if (hex(r.state) !== hex(state)) throw new Error('The state rebuilt from Ethereum is not the one a leader gave. Nothing was sent.');
+        local = r.replay;
+        const c = await fromChain(nfs.slice(i, i + 32));
+        if (c) parts.push(c);
+        continue;
       }
       // no answer at all is not "spent": an exit built without this note would leave it unpaid, and the page would call it done
       if (!w && !answered) throw new Error('No leader answered about one of your notes, so nothing was sent: an exit built without it would leave it unpaid. Turn a leader on in Settings, or try again when one is up.');
@@ -1156,12 +1224,16 @@ function publishedValues(log) {
 }
 // Holds node-served blocks to the chain's own record of each height: the note root, and the outputs, nullifiers and deposits it published.
 // A node that marks a note spent, hides one or invents one cannot make its lists hash to what the contract recorded.
-async function verifyBlocks(blocks) {
+async function verifyBlocks(blocks, given = null) {
   const pools = new Map();
   if (!blocks.length) return pools;
-  if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read the landing contract\'s block records, so it cannot check the node\'s blocks.');
-  const c = configuredContracts(), heights = blocks.map((b) => Number(b.height));
-  const logs = await cfg.getLogs({ address: c.chain, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', toBlock: 'latest' });
+  // `given`: the logs of these heights, when the caller has them already (the blocks were made from them)
+  let logs = given;
+  if (!logs) {
+    if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read the landing contract\'s block records, so it cannot check the node\'s blocks.');
+    const c = configuredContracts(), heights = blocks.map((b) => Number(b.height));
+    logs = await cfg.getLogs({ address: c.chain, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', toBlock: 'latest' });
+  }
   const byHeight = new Map();
   for (const l of logs || []) byHeight.set(Number(BigInt(l.topics[1])), publishedValues(l));
   for (const b of blocks) {
@@ -1278,6 +1350,44 @@ function scanWallet(wallet) {
   const mine = scanOf(wallet), run = mine.turn.then(() => scanOnce(wallet));
   mine.turn = run.then(() => {}, () => {});
   run.then((r) => scanned({ height: Number(wallet.height()), to: Number(r?.state?.height || 0), error: '' }), (e) => scanned({ height: Number(wallet.height()), error: String(e?.message || e).slice(0, 160) }));
+  return run;
+}
+// The wallet's own notes from Ethereum alone. A leader's feed is how the wallet normally learns its notes; with no leader answering, a wallet that
+// was not scanned up to the chain's head (a new device, a cleared browser) would find none, and an exit built from it would pay nothing. The blocks past
+// the ones the wallet has taken are read from the landing contract's own `Published` logs, in the shape a leader gives them, and held to those logs'
+// public values as a leader's blocks are (an endpoint that gives a list that does not hash to its public values is refused). A wrong memo can hide a
+// note from the wallet but cannot invent one: the exit's proofs are checked by the contract against the frozen chain.
+const chunksOf = (u, n) => { const out = []; for (let i = 0; i < u.length; i += n) out.push(hex(u.subarray(i, i + n))); return out; };
+function blockOfLog(log) {
+  const r = decodePublished(log);
+  return { height: r.height, noteRoot: hex(r.pv.subarray(96, 128)), leaves: chunksOf(r.leaves, 32), memos: chunksOf(r.memos, MEMO_LEN), nullifiers: chunksOf(r.nullifiers, 32), deposits: chunksOf(r.deposits, 128) };
+}
+function scanFromEthereum(wallet, core, chainId, options = {}) {
+  if (typeof wallet.height !== 'function' || !canRebuild(chainId)) return Promise.resolve(0);
+  const mine = scanOf(wallet);
+  const run = mine.turn.then(async () => {
+    const head = Number(readWord(await readAt(core, `0x${SEL.height}`, 'latest', chainId))), start = Number(wallet.height());
+    let taken = 0;
+    for (let from = start + 1; from <= head; from += 100) {
+      checkAbort(options.signal);
+      const to = Math.min(from + 99, head), heights = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+      options.onStage?.('scanning', { done: from - 1, of: head });
+      const logs = await cfg.getLogs({ address: core, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', toBlock: 'latest' });
+      const by = new Map();
+      for (const l of logs || []) {
+        const h = Number(BigInt(l.topics[1])), old = by.get(h);
+        if (old && String(old.data).toLowerCase() !== String(l.data).toLowerCase()) throw new Error(`Ethereum's endpoints gave two different records for block ${h}. Nothing was sent.`);
+        by.set(h, l);
+      }
+      const blocks = heights.map((h) => { const l = by.get(h); if (!l) throw new Error(`Ethereum gave no record of block ${h}, so the notes in it cannot be found yet. Nothing was sent.`); return blockOfLog(l); });
+      takeBlocks(wallet, blocks, await verifyBlocks(blocks, logs));
+      taken += blocks.length;
+    }
+    if (taken) { try { await mine.cache?.save(mine.blocks); } catch { /* kept for the next visit only */ } }
+    options.onStage?.('scanning', { done: head, of: head });
+    return taken;
+  });
+  mine.turn = run.then(() => {}, () => {});
   return run;
 }
 async function pendingIncoming(wallet) {
@@ -2360,9 +2470,16 @@ async function ownQueued(chain, who) {
 /// Freezes the chain for its exodus, on the state bytes the node serves (the contract checks them against its own `state`, so the node is not trusted for them). On the beta the call is
 /// tried (eth_call) on `options.entry` when given, otherwise on the oldest unreached entry and then on each of the connected account's own, and the first the chain takes is sent.
 async function freezeChain(options = {}) {
-  const chain = configuredContracts().chain, alpha = onAlpha('chain');
-  const stateBytes = options.stateBytes ?? (cfg.exodusSources && !alpha ? hex((await exodusState(chain, Number(cfg.chainId ?? 1), await exodusAskers())).state) : (await v2Fetch('/exodus'))?.stateBytes);
-  if (!/^0x([0-9a-f]{2})+$/i.test(String(stateBytes || ''))) throw new Error('The Starfish chain\'s state could not be read just now. Nothing was sent.');
+  const chain = configuredContracts().chain, alpha = onAlpha('chain'), chainId = Number(cfg.chainId ?? 1);
+  const valid = (x) => /^0x([0-9a-f]{2})+$/i.test(String(x || ''));
+  let stateBytes = options.stateBytes;
+  if (stateBytes == null) {
+    // the alpha's node gives the bytes as they are; on the beta each answer is held to the contract's `state` (a stale or wrong one is passed over),
+    // and with no leader giving them, or `options.fromEthereum`, the page rebuilds them from Ethereum's own block records
+    if (alpha) stateBytes = (await v2Fetch('/exodus'))?.stateBytes;
+    else stateBytes = hex((await exodusState(chain, chainId, options.fromEthereum ? [] : await exodusAskers(), options)).state);
+  }
+  if (!valid(stateBytes)) throw new Error('The Starfish chain\'s state could not be read just now. Nothing was sent.');
   let tries;
   if (alpha) tries = [null];
   else if (options.entry != null && String(options.entry).trim() !== '') {
@@ -2482,6 +2599,8 @@ function adapter(root) {
     exodusCoverage: () => exodusCoverage(),
     // for the consent: whether the exit asks every leader the page knows (switched off ones too), and the address the payout goes to when a wallet is connected
     exodusAsksAllLeaders: () => typeof cfg.exodusSources === 'function',
+    // whether the page can rebuild the chain's state from Ethereum's own block records, with no leader (the consent offers to skip the leaders)
+    exodusRebuildable: () => canRebuild(Number(cfg.chainId ?? 1)),
     exodusPayoutTo: () => { try { return owner(); } catch { return null; } },
     // a box by its index alone, with nothing kept: the Tacit V1 move finds its boxes this way (move.js)
     boxAt: async (index, asset) => hex((await use()).boxAt(boxIndexOf(index), Number(asset))),
@@ -2499,7 +2618,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodus, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

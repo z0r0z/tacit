@@ -542,15 +542,18 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     }[s.stage] || '';
     return line ? `<p class="v2-exodus-stage">${line}</p>` : '';
   };
+  // Whether the page can read the chain's block records itself, and the box that asks it to skip every leader for the freeze and the payout
+  const canRebuild = () => { try { return !!binding()?.exodusRebuildable?.(); } catch { return false; } };
+  const rebuildOption = () => (canRebuild() ? `<label class="v2-exodus-local"><input type="checkbox" data-v2-exodus-local${ui.exodusLocal ? ' checked' : ''}> Ask no leader: read every block from Ethereum myself (slower)</label>` : '');
   const exodusPanel = () => {
     let covered = null; try { covered = binding()?.exodusCoverage?.() || null; } catch {}
     const note = ui.exodusNote ? `<p class="v2-exodus-warning" role="status">${esc(ui.exodusNote)}</p>` : '';
     const n = (covered ? `<p class="v2-exodus-coverage">Deployments covered: ${covered.count}</p>${(covered.warnings || []).map((x) => `<p class="v2-exodus-warning">${esc(x)}</p>`).join('')}` : '') + note;
-    if (!ui.exodusAsk) return `${n}${exodusStage()}${ui.exodusSt?.stage === 'payable' ? `<button type="button" class="v2-link" data-v2-exodus-payout>Pay out to ${esc(shortAddr(ui.exodusSt.payout))}</button>` : /^(bound|elsewhere)$/.test(ui.exodusSt?.stage || '') ? '' : /^(frozen|committed)$/.test(ui.exodusSt?.stage || '') ? '<button type="button" class="v2-link" data-v2-exodus>Start the emergency exit</button>' : ''}`;
+    if (!ui.exodusAsk) return `${n}${exodusStage()}${ui.exodusSt?.stage === 'payable' ? `<button type="button" class="v2-link" data-v2-exodus-payout>Pay out to ${esc(shortAddr(ui.exodusSt.payout))}</button>${rebuildOption()}` : /^(bound|elsewhere)$/.test(ui.exodusSt?.stage || '') ? '' : /^(frozen|committed)$/.test(ui.exodusSt?.stage || '') ? '<button type="button" class="v2-link" data-v2-exodus>Start the emergency exit</button>' : ''}`;
     let payTo = null, everyLeader = false; try { payTo = binding()?.exodusPayoutTo?.() || null; everyLeader = !!binding()?.exodusAsksAllLeaders?.(); } catch {}
-    return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>This publishes two of your keys on Ethereum for good. They cannot spend your funds, but anyone can then link all your past spends. This cannot be undone.</li><li>It links your payout address to your tacit2: address in public.</li><li>${esc(exodusReveals(covered))}</li><li>The transactions are sent from your connected Ethereum address.</li>${everyLeader ? '<li>To pay out, it asks every leader this page knows for the proofs it needs, including leaders switched off in Settings.</li>' : ''}</ul><p>The payout goes to ${payTo ? `<b class="mono">${esc(payTo)}</b>, the Ethereum address you are connected with` : 'the Ethereum address you connect next'}. To use another address, switch to it in your wallet first: the first address committed cannot be changed.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand. Start</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
+    return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>This publishes two of your keys on Ethereum for good. They cannot spend your funds, but anyone can then link all your past spends. This cannot be undone.</li><li>It links your payout address to your tacit2: address in public.</li><li>${esc(exodusReveals(covered))}</li><li>The transactions are sent from your connected Ethereum address.</li>${everyLeader ? '<li>To pay out, it asks every leader this page knows for the proofs it needs, including leaders switched off in Settings.</li>' : ''}${canRebuild() ? '<li>If no leader answers, the page reads every block of the chain from Ethereum and works the proofs out itself. That takes a while, and you can ask no leader at all when you pay out.</li>' : ''}</ul><p>The payout goes to ${payTo ? `<b class="mono">${esc(payTo)}</b>, the Ethereum address you are connected with` : 'the Ethereum address you connect next'}. To use another address, switch to it in your wallet first: the first address committed cannot be changed.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand. Start</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
   };
-  const freezePanel = () => (binding()?.freeze ? `<details class="v2-freeze"><summary>Freeze a stopped chain</summary><p>If a spend posted to Ethereum is still not taken ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain so the emergency exit can run. A freeze is permanent. Leave the number empty to try the oldest one and any your address posted.</p><label>Posted spend number (optional) <input id="v2-freeze-entry" inputmode="numeric" value="${esc(ui.freezeEntry || '')}"></label> <button type="button" class="v2-link" data-v2-freeze>Freeze the chain</button></details>` : '');
+  const freezePanel = () => (binding()?.freeze ? `<details class="v2-freeze"><summary>Freeze a stopped chain</summary><p>If a spend posted to Ethereum is still not taken ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain so the emergency exit can run. A freeze is permanent. Leave the number empty to try the oldest one and any your address posted.</p><label>Posted spend number (optional) <input id="v2-freeze-entry" inputmode="numeric" value="${esc(ui.freezeEntry || '')}"></label> ${rebuildOption()} <button type="button" class="v2-link" data-v2-freeze>Freeze the chain</button></details>` : '');
   const renderAccount = () => {
     const host = accountHost();
     if (!host) return;
@@ -691,12 +694,15 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (st && st.stage !== 'open') { ui.exodusSt = st; render(); return; }
     }
   };
+  // "Reading every block from Ethereum, N of M", repainted at most four times a second
+  let rebuildPaint = 0;
+  const rebuilding = (x, stage = 'rebuilding') => { ui.status = `info:${stage === 'scanning' ? 'Finding your notes in Ethereum\'s block records' : 'Reading every block from Ethereum'}, ${x.done} of ${x.of}. Nothing is sent until it is done.`; if (Date.now() - rebuildPaint > 250 || x.done === x.of) { rebuildPaint = Date.now(); render(); } };
   const startFreeze = async () => {
     const w = binding();
     if (!w?.freeze) return setStatus('Your account is still opening. Try again in a moment.', true);
     ui.busy = true; ui.status = 'info:Checking whether the chain can be frozen…'; render();
     try {
-      await w.freeze({ entry: ui.freezeEntry });
+      await w.freeze({ entry: ui.freezeEntry, fromEthereum: !!ui.exodusLocal, onStage: (stage, x) => { if (stage === 'rebuilding' || stage === 'scanning') rebuilding(x, stage); } });
       ui.status = 'info:Freeze sent. Once it confirms, you can start the emergency exit.'; ui.exodusSt = null;
       seekFrozen(w);
     } catch (e) { ui.status = `error:${e?.message || 'Nothing was sent.'}`; }
@@ -720,7 +726,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (!w?.exodusPayout) return setStatus('Your account is still opening. Try again in a moment.', true);
     ui.busy = true; ui.status = 'info:Getting your payout ready…'; render();
     try {
-      const r = await w.exodusPayout({ onStage: (stage, x) => { ui.status = `info:${stage === 'exiting' ? `Paying out (${x.at} of ${x.of}). Confirm in your wallet.` : 'Withdrawing your payout. Confirm in your wallet.'}`; render(); } });
+      const r = await w.exodusPayout({ fromEthereum: !!ui.exodusLocal, onStage: (stage, x) => { if (stage === 'rebuilding' || stage === 'scanning') return rebuilding(x, stage); ui.status = `info:${stage === 'exiting' ? `Paying out (${x.at} of ${x.of}). Confirm in your wallet.` : 'Withdrawing your payout. Confirm in your wallet.'}`; render(); } });
       ui.status = `info:${r.withdrawals.length ? `Done. Your payout went to ${shortAddr(r.payout)}.` : `Nothing is owed to ${shortAddr(r.payout)} right now.`}`;
     } catch (e) { ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
     finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }
@@ -857,6 +863,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (e.target.closest?.('[data-v2-exodus]')) { ui.exodusAsk = true; render(); return; }
     if (e.target.closest?.('[data-v2-exodus-cancel]')) { ui.exodusAsk = false; render(); return; }
     if (e.target.closest?.('[data-v2-exodus-confirm]')) { ui.exodusAsk = false; startExodus(); return; }
+    const local = e.target.closest?.('[data-v2-exodus-local]');
+    if (local) { ui.exodusLocal = !!local.checked; render(); return; }
     if (e.target.closest?.('[data-v2-freeze]')) { startFreeze(); return; }
     if (e.target.closest?.('[data-v2-exodus-payout]')) { startPayout(); return; }
     const payChip = e.target.closest?.('[data-v2-pay]');
