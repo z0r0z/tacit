@@ -1494,6 +1494,11 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   // a link that is about one asset (TAC's Shield) opens the card on it; a name that is none of the four leaves the first
   const want = V2_ASSETS.find((a) => a.key === String(asked.get('asset') || '').toLowerCase());
   if (want && !S.move) S.asset = want;
+  // the landing's Shield hands over what was picked there: a stablecoin paid in (zapped into DAI) and an amount, to deposit
+  const pay = STABLE_PAY.find((p) => p.key === String(asked.get('pay') || '').toLowerCase());
+  if (pay && !S.move && zapOf(pay.key)) { S.payStable = pay.key; S.payEth = false; S.swap = null; S.stableIn = true; S.asset = assetOf('dai'); }
+  const handed = !S.move && /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
+  if (handed) { S.tab = 'deposit'; $('sfc-amt').value = handed; }
   // a gift link: its secret is in the fragment, which a browser keeps to itself
   const opened = () => /^#gift=/.test(location.hash);
   if (opened()) S.gift = 'claim';
