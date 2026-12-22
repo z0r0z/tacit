@@ -120,7 +120,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
 
   const V = (key) => P.by[key] || null;
   const list = (key) => V(key)?.markets || [];
-  const selected = (key) => { const l = list(key), id = P.sel[key]; return l.find((x) => x.pool === id) || l[0] || null; };
+  const selected = (key) => { const l = list(key), id = P.sel[key]; return id ? l.find(x => x.pool.toLowerCase() === id.toLowerCase()) || null : l[0] || null; };
   const seeded = (x) => !!x && x.exists && x.supply > 0n;
   // a pool holding only its locked minimum (what a pool keeps when everyone has taken their liquidity out) has nothing to trade against
   const drained = (x) => seeded(x) && x.supply <= EMPTY_LP;
@@ -276,6 +276,10 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     el.hidden = false;
     const sym = symOf(key), v = V(key), st = view(key);
     const head = `<p class="eyebrow" id="pl-h"><span>Where ${esc(sym)} sells</span><span class="who" id="pl-fee"></span></p>`;
+    if (v && !st && P.sel[key]) {
+      shapeSet('missing', head + '<p class="empty">The requested pool is unavailable. No other market was selected.</p>');
+      return;
+    }
     if (!v || !st) { shapeSet(P.failed ? 'failed' : 'loading', `${head}<p class="empty">${P.failed ? 'Could not read the markets. Try again in a moment.' : 'Reading the markets…'}</p>${statusBox()}`); return; }
     const m = st.m, qs = m.quote.sym, open = seeded(st), l = list(key);
     const pick = l.length > 1 ? `<div class="seg pick2" id="pl-pick" role="group" aria-label="Which market">${l.map((x) => `<button type="button" data-m="${x.pool}" aria-pressed="${x.pool === st.pool}"${P.busy ? ' disabled' : ''}>${pair(key, x.m.quote.sym)}<span class="mk"><b>${esc(symOf(key))} / ${esc(x.m.quote.sym)}</b><small>${esc(`${tierText(x.m)}${tierText(x.m) ? ' · ' : ''}${feeText(x.m)}`)}</small></span></button>`).join('')}</div>` : '';
@@ -583,5 +587,11 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const { x, q, bal } = found[0];
     return { ok: true, pool: x.pool, ...q, qsym: x.m.quote.sym, qdec: x.m.quote.dec, bal, allow: x.allowP ?? null, tier: tierText(x.m), fee: feeText(x.m) };
   }
-  return { show, busy: () => P.busy, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), readMissing: () => Promise.all(keys.filter((k) => !V(k)).map((k) => read(k))), campaignDue: () => !!cfg?.campaign && !P.campRead, draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
+  function selectMarket(key, address) {
+    if (P.busy || !keys.includes(key) || !/^0x[0-9a-f]{40}$/.test(address)) return;
+    P.sel[key] = address;
+    P.text = { s: '', q: '' };
+    P.shape = ''; P.rm = null; P.msg = '';
+  }
+  return { show, selectMarket, busy: () => P.busy, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), readMissing: () => Promise.all(keys.filter((k) => !V(k)).map((k) => read(k))), campaignDue: () => !!cfg?.campaign && !P.campRead, draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
 }

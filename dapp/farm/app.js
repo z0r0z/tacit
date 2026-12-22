@@ -5,7 +5,8 @@
 // sign-in with the deposits.
 // Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so a farm's APR is the same on each.
 import { LIST as swapTokens } from '/swap/tokens.js?cb=73f33d2c';
-import { loadPools, ranked } from '/farm/pools.js?cb=bf71f86a';
+import { poolRoute, mountPosition } from '/farm/position.js?cb=f865ff90';
+import { loadPools, ranked, symbol } from '/farm/pools.js?cb=e9ca1ffd';
 import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
@@ -39,7 +40,7 @@ const tacTxt = (n) => (n >= 99.5 ? Math.round(n).toLocaleString('en-US') : n >= 
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const panelBusy = () => !!mineUi?.busy?.();                                       // a step in the positions panel or the card's join is under way (minutes, through the relay)
 const busyNow = () => !!Z.busy || panelBusy();
-const held = () => !!Z.busy || !!mineUi?.joining?.();                            // a deposit or a join keeps its farm on screen
+const held = () => !!pubUi?.busy() || !!Z.busy || !!mineUi?.joining?.();                            // a deposit or a join keeps its farm on screen
 const note = $('#note'), said = (t) => { note.textContent = ''; setTimeout(() => { note.textContent = t; }, 30); };
 
 const connect = makeConnect({
@@ -310,9 +311,14 @@ function paint() {
 
 // ── one farm, open ──
 let VIEW = null, menuY = 0, shown = false;
-const farmOf = (id) => FARMS.find((f) => f.id === id) || null;
+let resetPosition = null;
+const farmOf = (id) => poolRoute(id) ? { id, kind: 'position', name: 'Private pool' } : FARMS.find((f) => f.id === id) || null;
 function route({ first = false } = {}) {
-  const id = decodeURIComponent(location.hash.slice(1)), f = id ? farmOf(id) : null;
+  const id = location.hash.slice(1).toLowerCase();
+  const known = !farmOf(id)?.live && S.prog?.pools?.find(p => p.poolId && p.pair && slug(pairName(p.pair)) === id);
+  const f = known ? farmOf('pool-' + known.poolId.toLowerCase()) : id ? farmOf(id) : null;
+  if (f?.kind === 'private' && !S.read) return;
+  if (known && !held()) history.replaceState(null, '', '#' + f.id);
   if (id && !f && !S.read && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) return;         // a farm the page does not know yet (tETH / SPX, SPX / TAC): decided once the program is read
   if (id && !f) { history.replaceState(null, '', location.pathname + location.search); }
   show(f, { first });
@@ -324,6 +330,7 @@ function show(f, { first = false } = {}) {
   if (held() && was && was.id !== f?.id) { history.replaceState(null, '', `#${was.id}`); return; }      // a deposit under way keeps its farm on screen
   const swap = () => {
     if (!was) menuY = scrollY;
+    resetPosition = null;
     VIEW = f;
     document.documentElement.dataset.view = f ? 'farm' : 'menu';
     $('#menu').hidden = !!f; $('#station').hidden = !f;
@@ -352,6 +359,41 @@ addEventListener('keydown', (e) => {
 });
 
 function openStation(f) {
+  const position = f.kind === 'position';
+  $('#pz-loose').hidden = position;
+  $('#k-position').hidden = !position;
+  $('.k-apr').hidden = $('#sw').hidden = $('#k-more').hidden = position;
+  if (position) {
+    $('#k-priv').hidden = $('#k-pub').hidden = true;
+    $('#k-mine').hidden = false;
+    $('#k-plate').innerHTML = '';
+    delete $('#k-plate').dataset.for;
+    $('#k-name').textContent = 'Private pool';
+    $('#k-kind').textContent = 'Reading reserves…';
+    const host = $('#position-host'), current = () => VIEW === f;
+    const load = () => {
+      host.textContent = 'Loading pool…';
+      mountPosition(host, poolRoute(f.id), {
+        getUx, wallet, W, connect, openKey, session, run, walletSettle, esc, plain, parseUnits, current,
+        read: () => readReserves(call, POOL, poolRoute(f.id)),
+        asset: id => assetRow(call, POOL, id), symbol: token => symbol(call, token),
+        contract: POOL, busy: busyNow, lock: on => { Z.busy = on; },
+        heading: row => {
+          document.title = 'tacit pools · ' + row.name;
+          $('#k-name').textContent = row.name;
+          $('#k-kind').textContent = 'Private pool · ' + row.fee / 100 + '% fee';
+          $('#k-plate').innerHTML = poolIcons(row);
+        },
+      }).then(reset => { if (current()) resetPosition = reset; }).catch(() => {
+        if (!current()) return;
+        $('#k-kind').textContent = 'Private pool';
+        host.innerHTML = '<p>Could not verify the pool or its tokens.</p><button class="btn" type="button">Retry</button>';
+        $('button', host).onclick = load;
+      });
+    };
+    load();
+    return;
+  }
   $('#k-pub').hidden = f.kind !== 'public'; $('#k-priv').hidden = f.kind !== 'private'; $('#k-mine').hidden = f.kind !== 'private';
   if (f.kind === 'public') mountPublic(); else openPrivate(f);
   paintStation();
@@ -359,6 +401,7 @@ function openStation(f) {
   said(`${f.name} farm`);
 }
 function paintStation() {
+  if (VIEW?.kind === 'position') return;
   const f = VIEW && farmOf(VIEW.id);
   if (!f) return;
   VIEW = f;
@@ -382,7 +425,7 @@ function paintStation() {
 let pubP = null, pubUi = null;
 function mountPublic() {
   if (pubUi && !pubUi.busy() && pubUi.stale()) pubUi.refresh();                  // a read that failed, a balance since funded, a pool since moved
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=a9799094'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=6005dcbe'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');
@@ -391,7 +434,7 @@ function mountPublic() {
       if (what === 'deposit') cheer('In the farm'); else { react('up', 2600); said('Farm updated'); }
       readPrecision(call).then((x) => { if (x) { S.pub = x; paint(); readStakeNow(); } }, () => {});
     };
-    pubUi = mountFarm(host, { ethCall, batch, rpc, api, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => S.px.ethUsd || 0, txLink, onDone: done, refarm: true, buyTac: '/#card=swap:ether:tac&amp;back=tac-eth' });
+    pubUi = mountFarm(host, { ethCall, batch, rpc, api, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => S.px.ethUsd || 0, txLink, onDone: done, pairOnly: true, refarm: false, buyTac: '/#card=swap:ether:tac&amp;back=tac-eth' });
     $('#fm-eth .amt', host)?.after(quickRow($('#fm-amt', host)));
     return pubUi;
   }).catch((e) => { pubP = null; $('#farm-host').innerHTML = '<p class="note err">The farm could not be loaded. <a href="/rewards/#farm">Open it on the rewards page</a>.</p>'; console.warn('farm:', e?.message || e); });
@@ -661,12 +704,13 @@ async function openKey() {
     try { await k.open.eth({ address: here.address }, async () => here.uuid); } finally { if (!Z.busy) cookHide(); }
     return;
   }
-  await K.signInSheet(k, { pick: pickProvider, here, why: 'Open your Tacit wallet to farm in private. It stays open in this tab only.' });
+  await K.signInSheet(k, { pick: pickProvider, here, why: 'Open your Tacit wallet to manage private liquidity. It stays open in this tab only.' });
 }
 let keyPub = null;
 function onKey() {
   const pub = key?.unlocked ? key.key.pubHex : null;
   if (pub === keyPub) return;
+  resetPosition?.();
   keyPub = pub; ownP = null; dropReady(true); S.mine = new Map(); if (Z.share && !Z.busy) cookHide(); Z.share = null;
   if (pub) readLoose(); else { $('#pz-loose').innerHTML = ''; import('/trade/poolux.js?cb=59d125e5').then((m) => m.forgetUx(), () => {}); }
   paint();
@@ -856,6 +900,7 @@ function mountMine() {
 }
 
 function onWallet() {
+  resetPosition?.();
   $('#menu-note').textContent = ''; $('#menu-note').classList.remove('err');
   S.stake = null;
   readStakeNow(); readBal();
@@ -866,6 +911,9 @@ function onWallet() {
 
 
 const poolLogos = new Map(swapTokens.map(t => [t.a.toLowerCase(), t.l]));
+for (const address of ['0x514910771af9ca656af840dff83e8264ecf986ca', '0x6982508145454ce325ddbe47a25d4ec3d2311933']) {
+  poolLogos.set(address, '/swap/logos/' + address + '.webp');
+}
 const poolMarks = new Map([
   ['0xa1313eb9f3a445606d9583bcac3ebeb56a858279', 'tac'],
   ['0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 'spx'],

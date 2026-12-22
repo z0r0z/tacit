@@ -34,17 +34,21 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=e2270ce3">
+<link rel="modulepreload" href="/farm/app.js?cb=f28c2f68">
 <link rel="modulepreload" href="/swap/tokens.js?cb=73f33d2c">
-<link rel="modulepreload" href="/farm/pools.js?cb=bf71f86a">
+<link rel="modulepreload" href="/farm/position.js?cb=f865ff90">
+<link rel="modulepreload" href="/farm/pools.js?cb=e9ca1ffd">
+<link rel="modulepreload" href="/confidential-deployments.js">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/eth-nodes.js">
+<link rel="modulepreload" href="/wallet-prompts.js">
+<link rel="modulepreload" href="/deposit-pause.js">
+<link rel="modulepreload" href="/confidential-deployments.generated.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
 <link rel="modulepreload" href="/trade/connect.js?cb=c15e8f94">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
-<link rel="modulepreload" href="/eth-nodes.js">
-<link rel="modulepreload" href="/wallet-prompts.js">
-<link rel="modulepreload" href="/deposit-pause.js">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
@@ -706,6 +710,14 @@ html[data-view="menu"] .hero { display:none }
 #explorer details { margin:14px 0 36px; line-height:1.6; }
 @media(max-width:600px) { #pool-search { order:3; width:100%; } #explorer :is(th,td) { padding:14px 10px; } }
 </style>
+<style>
+#position-host { overflow-wrap:anywhere; }
+#position-host .lp-fields label { display:block; margin:14px 0; }
+#position-host select { width:100%; background:var(--field); color:var(--ink); padding:12px; border:1px solid var(--hair); border-radius:10px; }
+#position-host details { margin-top:18px; font-size:13px; color:var(--mute); }
+#position-host summary { cursor:pointer; }
+#k-plate .initials { display:grid; place-items:center; background:var(--field); font-size:12px; }
+</style>
 </head>
 <body>
 <a class="skip" href="#main">Skip to pools</a>
@@ -814,7 +826,7 @@ html[data-view="menu"] .hero { display:none }
     </section>
 
     <section class="station" id="station" aria-labelledby="k-name" hidden>
-      <nav class="st-nav" aria-label="Farms"><a class="bk" href="#" id="bk">← All farms</a><div class="sw" id="sw"></div></nav>
+      <nav class="st-nav" aria-label="Farms"><a class="bk" href="#" id="bk">← All pools</a><div class="sw" id="sw"></div></nav>
       <article class="kitchen">
         <header class="k-h">
           <span class="plate" id="k-plate"></span>
@@ -822,6 +834,7 @@ html[data-view="menu"] .hero { display:none }
           <div class="k-apr"><b class="num" id="k-apr"></b><small>APR now</small></div>
         </header>
         <div class="k-b" id="k-pub" hidden><div class="farm-host" id="farm-host"></div></div>
+        <div class="k-b" id="k-position" hidden><div class="farm-host" id="position-host"></div></div>
         <div class="k-b" id="k-priv" hidden>
           <div class="farm-host" id="pz">
             <div class="fm-stats" id="pz-stats"></div>
@@ -881,6 +894,6 @@ html[data-view="menu"] .hero { display:none }
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=e2270ce3"></script>
+<script type="module" src="/farm/app.js?cb=f28c2f68"></script>
 </body>
 </html>

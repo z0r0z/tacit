@@ -3,7 +3,7 @@ import { addrView } from '/address-view.js?cb=58dd4914';
 import * as M from '/vault/math.js?cb=57814eee';
 import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=e51c515b';
 import { makeFeed } from '/vault/feed.js?cb=9faa9631';
-import { makePools } from '/vault/pools.js?cb=6419708c';
+import { makePools } from '/vault/pools.js?cb=ffa6c59b';
 import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=e67d8fd7';
 import { makeCloser } from '/vault/close.js?cb=d84422e0';
 import { TAC_PAUSED, PAUSED_ACTS, PAUSE_LINE, NEW_DEPOSIT_LINE } from '/vault/pause.js';
@@ -438,7 +438,11 @@ function readHash() {
   const p = params(), v = p.get('v'), t = p.get('t'), a = p.get('a'), amt = p.has('amt') ? M.parseUnits(p.get('amt'), 18) : null;
   if (v && VS.some((x) => x.key === v)) S.v = v;
   if (ACTS.some(([k]) => k === t)) S.t = t;
-  if (p.has('pools')) S.toPools = true;
+  if (p.has('pools')) {
+    S.toPools = true;
+    const address = p.get('pools');
+    if (ADDR.test(address)) pools.selectMarket(S.v, address.toLowerCase());
+  }
   S.view = ADDR.test(a || '') ? a : null;
   if (amt != null && amt > 0n && !S.busy && !TAC_PAUSED) { S.t = 'borrow'; S.pre = false; S.amt = M.plain(amt); $('#amt').value = S.amt; say('', ''); }
   if (p.has('amt')) keepInHash();
@@ -448,7 +452,7 @@ function toPools() {
   if (!S.toPools || $('#pools').hidden || !$('#pools #pl-rows')) return;
   S.toPools = false;
   const p = params();
-  p.delete('pools');
+  if (!ADDR.test(p.get('pools'))) p.delete('pools');
   history.replaceState(null, '', location.pathname + location.search + (p.toString() ? `#${p}` : ''));
   $('#pools').scrollIntoView?.({ block: 'start', behavior: 'smooth' });
 }
