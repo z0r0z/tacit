@@ -46,19 +46,16 @@ test('no secret has a value in the blueprint, and none of tacit-points\' own cor
 // the code that wrote it.
 const END = '1805673600', LP_END = '1805695200';
 const DECIDED = {
-  POINTS_MINE_SCHEDULE: '20809:daily=157.77,cap=0.004', POINTS_MINE_POCKET_WEI: '14200000000000000000000', POINTS_MINE_END_SEC: END,
+  POINTS_MINE_SCHEDULE: '20809:daily=133.33,cap=0.004', POINTS_MINE_POCKET_WEI: '12000000000000000000000', POINTS_MINE_END_SEC: END,
   POINTS_CEREMONY_SCHEDULE: '20809:daily=17.22,cap=0.0333', POINTS_CEREMONY_POCKET_WEI: '1550000000000000000000', POINTS_CEREMONY_END_SEC: END,
-  POINTS_TETHBTC_SCHEDULE: '20809:daily=13.88,cap=0.01', POINTS_TETHBTC_POCKET_WEI: '1250000000000000000000', POINTS_TETHBTC_END_SEC: END,
-  POINTS_TETHBTC_LP_SCHEDULE: '20809:daily=11.11,cap=0.015', POINTS_TETHBTC_LP_POCKET_WEI: '1000000000000000000000',
-  POINTS_TOKPOOL_SCHEDULE: '20809:daily=38.88,cap=0.006', POINTS_TOKPOOL_POCKET_WEI: '3500000000000000000000', POINTS_TOKPOOL_END_SEC: END,
-  POINTS_LP_SCHEDULE: '20809:daily=66.66,create=0,cap=0.05', POINTS_LP_POCKET_WEI: '6000000000000000000000', POINTS_LP_END_SEC: LP_END,
+  POINTS_LP_SCHEDULE: '20809:daily=111.11,create=0,cap=0.003', POINTS_LP_POCKET_WEI: '10000000000000000000000', POINTS_LP_END_SEC: LP_END,
 };
-test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, each paid over 90 days from day 20809, none able to overspend', () => {
+test('the three bonus pockets are the ones z decided on 2026-12-22 (V1 pool pockets cut): proof mining 12,000, ceremony 1,550, TAC/ETH pool liquidity 10,000 TAC, each paid over 90 days from day 20809, none able to overspend', () => {
   for (const [k, v] of Object.entries(DECIDED)) assert.equal(S2.env[k], v, k);
   const pocketKeys = S2.keys.filter((k) => /^POINTS_(MINE|CEREMONY|TETHBTC|TETHBTC_LP|TOKPOOL|LP)_(POCKET_WEI|END_SEC|SCHEDULE)$/.test(k));
-  assert.deepEqual(pocketKeys.sort(), Object.keys(DECIDED).sort(), 'no other pocket setting, and the tETH pool has no end of its own');
+  assert.deepEqual(pocketKeys.sort(), Object.keys(DECIDED).sort(), 'no other pocket setting: the tETH and token-pool pockets are gone');
   let total = 0n, dailies = 0n;
-  for (const prefix of ['MINE', 'CEREMONY', 'TETHBTC', 'TETHBTC_LP', 'TOKPOOL', 'LP']) {
+  for (const prefix of ['MINE', 'CEREMONY', 'LP']) {
     const wei = BigInt(S2.env[`POINTS_${prefix}_POCKET_WEI`]), warn = [], sched = parseLpSchedule(S2.env[`POINTS_${prefix}_SCHEDULE`], (m) => warn.push(m));
     assert.deepEqual(warn, [], prefix);
     assert.equal(sched.length, 1, `${prefix}: one entry`);
@@ -67,8 +64,8 @@ test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, 
     assert.ok(wei - sched[0].dailyWei * 90n < 90n * 10n ** 16n, `${prefix}: and fall short of it by under a cent a day`);
     total += wei; dailies += sched[0].dailyWei;
   }
-  assert.equal(total, 27_500n * WAD);
-  assert.equal(dailies, 30552n * 10n ** 16n, 'the six dailies add up to 305.52 TAC');
+  assert.equal(total, 23_550n * WAD);
+  assert.equal(dailies, 26166n * 10n ** 16n, 'the three dailies add up to 261.66 TAC');
   assert.equal(parseLpSchedule(S2.env.POINTS_LP_SCHEDULE)[0].createWei, 0n, 'the liquidity campaign pays no opening bonus');
   // every end is the program's, the start of the day after its last day (2027-03-22T00:00:00Z), but the liquidity campaign's: six hours later
   assert.equal(Number(END), (FIRST_DAY + 90) * 86400);
@@ -78,8 +75,8 @@ test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, 
   // tacit-points' own schedules keyed before the program are not here, and the pool and scan settings tacit-points keeps in its dashboard are asked for
   assert.ok(!/20751:|20781:|20789:|20754:|20782:daily|20799:daily/.test(Object.values(DECIDED).join(';')));
   for (const k of ['POINTS_LP_POOLS', 'POINTS_LP_FROM_BLOCK']) assert.ok(S2.dashboard.includes(k), `${k} is copied from tacit-points' dashboard`);
-  assert.equal(S2.env.POINTS_TOKPOOL_FROM_BLOCK, '26264000');
-  assert.ok(S2.env.POINTS_TOKPOOL_POOLS.split(',').length === 3 && S2.env.POINTS_MINE_FEED.split(',').length === 4 && S2.env.POINTS_CEREMONY_FEED.split(',').length === 3, 'the feeds and pools are carried');
+  assert.ok(S2.env.POINTS_MINE_FEED.split(',').length === 4 && S2.env.POINTS_CEREMONY_FEED.split(',').length === 3, 'the feeds are carried');
+  assert.equal(S2.env.POINTS_LP_EXCLUDE, '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0', 'the old farm contract holds staked shares and is not paid as a holder');
   // every TODO(z) marks a setting that has no value here
   const lines = block.split('\n');
   lines.forEach((l, i) => {
@@ -102,28 +99,28 @@ test('Starfish: this service runs its own ledger with the rule tacit-points has 
   assert.ok(!S2.dashboard.includes('POINTS_STARFISH_PARAMS'), 'it is written in the blueprint, not left to the dashboard');
 });
 
-test('the Starfish bucket: 20,000 TAC over the 90 days, 222.22 TAC a day, ends with the program, read by the service\'s own parser', () => {
+test('the Starfish bucket: 40,000 TAC over the 90 days, 444.44 TAC a day, ends with the program, read by the service\'s own parser', () => {
   const sched = parseLpSchedule(S2.env.POINTS_SFBUCKET_SCHEDULE);
   assert.equal(sched.length, 2);
   assert.equal(sched[0].fromDay, FIRST_DAY);
-  assert.equal(sched[0].dailyWei, 22222n * WAD / 100n, '222.22 TAC a day');
+  assert.equal(sched[0].dailyWei, 44444n * WAD / 100n, '444.44 TAC a day');
   assert.equal(sched[0].capWeiPerUsdDay, 125n * WAD / 10000n, 'no point is paid more than 0.0125 TAC');
   assert.equal(sched[0].createWei ?? 0n, 0n, 'create= pays nothing in the bucket');
   assert.ok(sched[1].off && sched[1].fromDay === FIRST_DAY + 90, 'off from the day after the last program day');
   const pocket = BigInt(S2.env.POINTS_SFBUCKET_POCKET_WEI);
-  assert.equal(pocket, 20_000n * WAD);
+  assert.equal(pocket, 40_000n * WAD);
   assert.ok(90n * sched[0].dailyWei <= pocket, 'the 90 days cannot overdraw the pocket');
   assert.ok(pocket - 90n * sched[0].dailyWei < 1n * WAD, 'and the pocket is not left with more than a TAC over');
   assert.equal(S2.env.POINTS_SFBUCKET_END_SEC, String(Number(S2.env.POINTS_PROGRAM_START_SEC) + 90 * 86400), 'it ends with the program');
   for (const k of ['POINTS_SFBUCKET_SCHEDULE', 'POINTS_SFBUCKET_POCKET_WEI', 'POINTS_SFBUCKET_END_SEC']) assert.ok(!(k in S1.env) && !S1.keys.includes(k), `${k} is not set on tacit-points: season 1 has no bucket`);
 });
 
-test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot of 100,000 TAC, the second distributor', () => {
+test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a token base pot of 90 TAC (every base activity is weighted 0), the second distributor', () => {
   assert.equal(S2.env.POINTS_PROGRAM_START_SEC, '1797897600');
   assert.equal(Number(S2.env.POINTS_PROGRAM_START_SEC) % 86400, 0);
   assert.equal(Number(S2.env.POINTS_PROGRAM_START_SEC) / 86400, FIRST_DAY);
   assert.equal(S2.env.POINTS_PROGRAM_DAYS, '90');
-  assert.equal(S2.env.POINTS_PROGRAM_TOTAL_WEI, String(100_000n * WAD));
+  assert.equal(S2.env.POINTS_PROGRAM_TOTAL_WEI, String(90n * WAD));
   assert.equal(S2.env.POINTS_DISTRIBUTOR_ADDR, '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0');
   assert.notEqual(S1.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase(), S2.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase());
   assert.equal(S2.env.POINTS_START_BLOCK, '26039038', 'the early-adopter count carries on from tacit-points\' start block (the default; z has not decided otherwise)');
@@ -131,7 +128,8 @@ test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot
 });
 
 test('what the blueprint gives tacit-points is given here unless it must differ, and what tacit-points leaves to the dashboard is left to it here too', () => {
-  const mustDiffer = new Set(['POINTS_DB_PATH', 'POINTS_PROGRAM_START_SEC', 'POINTS_DISTRIBUTOR_ADDR']);
+  // 2026-12-22: season 2 pays only Starfish, proving and TAC/ETH liquidity: the base pot is a token 90 TAC and every base activity is weighted 0 from day 20809
+  const mustDiffer = new Set(['POINTS_DB_PATH', 'POINTS_PROGRAM_START_SEC', 'POINTS_DISTRIBUTOR_ADDR', 'POINTS_PROGRAM_TOTAL_WEI', 'POINTS_CATEGORY_WEIGHTS', 'POINTS_MINE_SCHEDULE', 'POINTS_MINE_POCKET_WEI', 'POINTS_LP_SCHEDULE', 'POINTS_LP_POCKET_WEI']);
   for (const [k, v] of Object.entries(S1.env)) {
     if (mustDiffer.has(k)) { assert.notEqual(S2.env[k], v, `${k} must differ`); continue; }
     assert.equal(S2.env[k], v, `${k} is the same as tacit-points'`);
@@ -195,8 +193,8 @@ test('generator: a value cut short is never written, secrets and the exclusion l
   assert.ok(!out.includes('0x9cbd4bfa'), 'the exclusion list is not copied');
   assert.equal(env.env.TAC_BOOST_START_BLOCK, '26061220', 'the TAC boost start block stays tacit-points\'');
   assert.equal(env.env.POINTS_MINE_FEED, 'https://a.example/credits,https://b.example/credits', 'the feeds come from the public view');
-  assert.equal(env.env.POINTS_MINE_POCKET_WEI, '14200000000000000000000', 'a pocket\'s size and schedule are z\'s decision, whatever the list says');
-  assert.equal(env.env.POINTS_MINE_SCHEDULE, '20809:daily=157.77,cap=0.004');
+  assert.equal(env.env.POINTS_MINE_POCKET_WEI, '12000000000000000000000', 'a pocket\'s size and schedule are z\'s decision, whatever the list says');
+  assert.equal(env.env.POINTS_MINE_SCHEDULE, '20809:daily=133.33,cap=0.004');
   assert.ok(!out.includes('20751:daily=400'), 'tacit-points\' schedule is not carried');
   assert.ok(!/POINTS_PROGRAM_START_SEC|POINTS_LEDGER_ADJUSTMENTS|POINTS_VOID_TXS/.test(out), 'program settings and corrections are not this tool\'s');
   assert.equal(env.env.SOME_NEW_SETTING, '7', 'a setting nobody planned for is written, not dropped');
@@ -210,13 +208,14 @@ test('generator: a second list with the whole value completes a cut-off one, and
 });
 
 // ── the day-keyed rules, on the program's first day ──
-test('the blueprint\'s own day-keyed rules, read by the service\'s parsers: what is in force on day 20809 is what was in force on 20808, and none is keyed from 20809', async () => {
+test('the blueprint\'s own day-keyed rules, read by the service\'s parsers: what is in force on day 20809 is what was in force on 20808, and none is keyed from 20809 except the weights that cut the V1 activities', async () => {
   const { CFG } = await loadConfig({ ...S2.env });
   const warnings = [];
   const rows = resolveAll(await schedulesOf(CFG, (m) => warnings.push(m)), [20808, 20809, 20810]).filter((r) => r.set);
   assert.deepEqual(warnings, []);
   assert.ok(rows.length >= 7, `the rules that are set (${rows.map((r) => r.name)})`);
   for (const r of rows) {
+    if (r.name === 'POINTS_CATEGORY_WEIGHTS') { assert.deepEqual(r.keyedFromFirstDay, [20809], 'the weights that cut the V1 activities start on the first day, on purpose'); continue; }
     assert.equal(r.at[20809].value, r.at[20808].value, `${r.name}: the same on 20809 as on 20808`);
     assert.deepEqual(r.keyedFromFirstDay, [], `${r.name}: no entry keyed from 20809`);
   }
@@ -337,12 +336,12 @@ test('the liquidity campaign\'s end, 1805695200: its last day, 20898, is paid (e
   assert.equal(end, Number(S2.env.POINTS_MINE_END_SEC) + 6 * HOUR, 'the blueprint\'s end is the others\' plus six hours');
   const asBlueprint = await run(end);
   assert.ok(asBlueprint.lastDay && BigInt(asBlueprint.lastDay) > 0n, `the program's last day is paid at the blueprint's end (${asBlueprint.lastDay}): ${asBlueprint.said.join(' | ')}`);
-  assert.equal(BigInt(asBlueprint.lastDay), 6666n * 10n ** 16n, 'it pays the holder the schedule\'s whole 66.66 TAC (the pool is worth more than the cap needs)');
+  assert.equal(BigInt(asBlueprint.lastDay), 5999999999999999988n, 'it pays the holder what the cap allows: 0.003 TAC per dollar of the 2,000 dollar pool, a day (6 TAC less rounding), well under the schedule\'s 111.11');
   assert.equal(asBlueprint.after, undefined, 'the day after it is not paid');
   assert.ok(asBlueprint.said.some((m) => /lp credits wait: ended \(day 20899/.test(m)), `day 20899 is held for the campaign having ended: ${asBlueprint.said.join(' | ')}`);
   // the margin: settled five and a half hours after the day ended it is still paid; one second after the end it is held
   const late = await run(end, T(LAST + 1) + 5.5 * HOUR);
-  assert.equal(BigInt(late.lastDay ?? 0), 6666n * 10n ** 16n, `day 20898, first settled 5.5 hours after it ended, is paid: ${late.said.join(' | ')}`);
+  assert.equal(BigInt(late.lastDay ?? 0), 5999999999999999988n, `day 20898, first settled 5.5 hours after it ended, is paid: ${late.said.join(' | ')}`);
   const tooLate = await run(end, end + 1);
   assert.equal(tooLate.lastDay, undefined, 'settled one second after the campaign\'s end it is not');
   assert.ok(tooLate.said.some((m) => /lp credits wait: ended \(day 20898/.test(m)), `it is held for the campaign having ended: ${tooLate.said.join(' | ')}`);

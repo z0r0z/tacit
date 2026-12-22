@@ -1,4 +1,5 @@
-// The bonus pockets of the second points program, as z decided them (2026-12-19): the six pockets of tacit-points at their ORIGINAL sizes, each paying for the
+// The bonus pockets of the second points program. 2026-12-19 z decided six at tacit-points' original sizes; 2026-12-22 z cut the V1 confidential-pool ones (tETH, token pools)
+// and re-sized for the TAC price (about $1.28): proof mining 12,000, ceremony 1,550, TAC/ETH pool liquidity 10,000 (the Starfish bucket, 40,000, is written in the blueprint). Each pays for the
 // program's own 90 days. Everything that is written into worker-relay/render.yaml about a pocket's size, schedule and end comes from this file, and the tests
 // check the same strings against literals, so a change here is a change of the decision and shows in review.
 //
@@ -8,7 +9,7 @@ export const FIRST_DAY = 20809;            // 2026-12-22T00:00:00Z
 export const DAYS = 90;                    // the program's days, 20809 to 20898
 export const LAST_DAY = FIRST_DAY + DAYS - 1;
 export const END_SEC = (LAST_DAY + 1) * 86400;   // 1805673600 = 2027-03-22T00:00:00Z, the start of day 20899: the program's end, and the end of every pocket that has no offset (endSecOf)
-export const BASE_POT_TAC = 100_000n;
+export const BASE_POT_TAC = 90n;   // 2026-12-22: z cut every base-pot activity (weights 0 from day 20809); the pot is a token 90 TAC so the program has a total
 export const WAD = 10n ** 18n;
 
 // size in whole TAC, `cap`: the most one unit (a point, a dollar of liquidity a day) may earn, tacit-points' latest. `create` only for the liquidity campaign (0: no opening bonus).
@@ -18,12 +19,9 @@ export const WAD = 10n ** 18n;
 // it ends (the settle grace), which is after END_SEC: an end six hours later keeps that day inside it, with 5.5 hours to spare after the first moment it can be settled. The day after
 // is paid no sooner than 30 minutes after ITS end, a day later, so it stays outside for any offset under a day.
 export const POCKETS = [
-  { id: 'mine', name: 'proof mining', env: 'POINTS_MINE', sizeTac: 14_200n, cap: '0.004', endEnv: 'POINTS_MINE_END_SEC', prefix: 'pm', view: 'mine' },
+  { id: 'mine', name: 'proof mining', env: 'POINTS_MINE', sizeTac: 12_000n, cap: '0.004', endEnv: 'POINTS_MINE_END_SEC', prefix: 'pm', view: 'mine' },
   { id: 'ceremony', name: 'ceremony points', env: 'POINTS_CEREMONY', sizeTac: 1_550n, cap: '0.0333', endEnv: 'POINTS_CEREMONY_END_SEC', prefix: 'pc', view: 'ceremony' },
-  { id: 'tethbtc', name: 'tETH held on Bitcoin', env: 'POINTS_TETHBTC', sizeTac: 1_250n, cap: '0.01', endEnv: 'POINTS_TETHBTC_END_SEC', prefix: 'tb', view: 'tethbtc' },
-  { id: 'tethbtc_pool', name: 'tETH in the Bitcoin pool', env: 'POINTS_TETHBTC_LP', sizeTac: 1_000n, cap: '0.015', endEnv: 'POINTS_TETHBTC_END_SEC', prefix: 'tbl', view: 'tethbtc_pool' },
-  { id: 'tokpool', name: 'token pools', env: 'POINTS_TOKPOOL', sizeTac: 3_500n, cap: '0.006', endEnv: 'POINTS_TOKPOOL_END_SEC', prefix: 'tp', view: 'tokpool' },
-  { id: 'lp', name: 'liquidity campaign', env: 'POINTS_LP', sizeTac: 6_000n, cap: '0.05', create: '0', endEnv: 'POINTS_LP_END_SEC', endOffsetSec: 21600, prefix: 'lp', view: 'lp' },
+  { id: 'lp', name: 'liquidity campaign', env: 'POINTS_LP', sizeTac: 10_000n, cap: '0.003', create: '0', endEnv: 'POINTS_LP_END_SEC', endOffsetSec: 21600, prefix: 'lp', view: 'lp' },
 ];
 
 // size / days in TAC, cut (never rounded up) at cents: 6000 / 90 is 66.66, so 90 days of it is 5,999.40 and nothing can pass the pocket.

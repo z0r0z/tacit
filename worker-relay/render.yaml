@@ -562,14 +562,14 @@ services:
       - key: POINTS_PROGRAM_DAYS            # the last day is 20898
         value: "90"
       - key: POINTS_PROGRAM_TOTAL_WEI       # 100,000 TAC
-        value: "100000000000000000000000"
+        value: "90000000000000000000"
       # The day-keyed rules tacit-points has in its blueprint block, as they are there (more come from tacit-points' dashboard, below). Each entry names a UTC day from which
       # it holds; these are keyed before 2026-12-22, so they hold from this program's first day. Left out, a rule is not applied: with POINTS_CBTC_HOLD_RATE 0 or
       # POINTS_CBTC_HOLD_FROM_DAY unset nothing is paid for a cBTC bond that stays posted, and with POINTS_BOND_HOLD_FROM_DAY unset a bond counts even if its escrow is taken back.
       - key: POINTS_RATE_CAP_SCHEDULE
         value: "20729:0.03"
       - key: POINTS_CATEGORY_WEIGHTS
-        value: "20730:off"
+        value: "20730:off;20809:wrap=0,evmpooldeposit=0,btcpool=0,holding=0,zswapeth=0,cbtcmint=0,cbtchold=0,cusdmint=0,weiname=0,pmbet=0,pmcreate=0"
       - key: POINTS_ENGAGEMENT
         value: "20730:0.25,0.25,2,25"
       - key: POINTS_BOND_HOLD_FROM_DAY
@@ -630,9 +630,9 @@ services:
       # cap TAC (0.0125 pays the whole day at the points of 2026-12-19 and stops a shrinking book from paying a few addresses more per point than that). What is not paid stays in the pocket. Off if any of the three is
       # blank; it also needs POINTS_STARFISH=1 and the exclusion file.
       - key: POINTS_SFBUCKET_SCHEDULE
-        value: "20809:daily=222.22,cap=0.0125;20899:off"
+        value: "20809:daily=444.44,cap=0.0125;20899:off"
       - key: POINTS_SFBUCKET_POCKET_WEI
-        value: "20000000000000000000000"
+        value: "40000000000000000000000"
       - key: POINTS_SFBUCKET_END_SEC
         value: "1805673600"
       # >>> generated settings (written by tools/points-s2-env-from-settings.mjs: run it again, do not edit between these lines)
@@ -750,9 +750,9 @@ services:
         value: "https://api.tacit.finance/prover/pool/credits,https://api.tacit.finance/prover/board/credits,https://api.tacit.finance/prover/salt/credits,https://tacit-helpdesk.onrender.com/helpdesk/credits"
       # decided by z (see the table)
       - key: POINTS_MINE_SCHEDULE
-        value: "20809:daily=157.77,cap=0.004"
+        value: "20809:daily=133.33,cap=0.004"
       - key: POINTS_MINE_POCKET_WEI
-        value: "14200000000000000000000"
+        value: "12000000000000000000000"
       - key: POINTS_MINE_END_SEC
         value: "1805673600"
       # ceremony points
@@ -768,18 +768,8 @@ services:
         value: "1805673600"
       # tETH held on Bitcoin
       # decided by z (see the table)
-      - key: POINTS_TETHBTC_SCHEDULE
-        value: "20809:daily=13.88,cap=0.01"
-      - key: POINTS_TETHBTC_POCKET_WEI
-        value: "1250000000000000000000"
-      - key: POINTS_TETHBTC_END_SEC
-        value: "1805673600"
       # tETH in the Bitcoin pool
       # decided by z (see the table)
-      - key: POINTS_TETHBTC_LP_SCHEDULE
-        value: "20809:daily=11.11,cap=0.015"
-      - key: POINTS_TETHBTC_LP_POCKET_WEI
-        value: "1000000000000000000000"
       # token pools
       - key: POINTS_TOKPOOL_POOLS
         value: "0x6C0be904750Fe1b50cd7207cc94731642d99e908/0xe77D82b9A7B686ADc5F31F4cb83286981AC55FE4=usd,0x73872ceEaADd2C603BD057073D403f08DCB31EB9/0x5650c850872bc89FC6E22CBB7a51b0e0DAC97198=usd,0x0000007F401114398b8fa67b4Bf1e1CFEcd28ffe/0x000000fA029Eaf69840C1490Bf9AA6C094794D5a=tac"
@@ -792,12 +782,6 @@ services:
       - key: POINTS_TOKPOOL_FROM_BLOCK
         value: "26264000"
       # decided by z (see the table)
-      - key: POINTS_TOKPOOL_SCHEDULE
-        value: "20809:daily=38.88,cap=0.006"
-      - key: POINTS_TOKPOOL_POCKET_WEI
-        value: "3500000000000000000000"
-      - key: POINTS_TOKPOOL_END_SEC
-        value: "1805673600"
       # liquidity campaign
       # TODO(z): copy tacit-points' (pool, weight and /spot flag as it has them). Its public /lp lists four pools, with weights 1, 0.5, 1 and 0.5: this service's /lp must list the
       # same four
@@ -809,12 +793,15 @@ services:
         sync: false
       # decided by z (see the table)
       - key: POINTS_LP_SCHEDULE
-        value: "20809:daily=66.66,create=0,cap=0.05"
+        value: "20809:daily=111.11,create=0,cap=0.003"
       - key: POINTS_LP_POCKET_WEI
-        value: "6000000000000000000000"
+        value: "10000000000000000000000"
       # the program's end (1805673600) plus 6 hours: this campaign asks its end of the time a day is paid, and its last day is paid about 30 minutes after it ends (see the table)
       - key: POINTS_LP_END_SEC
         value: "1805695200"
+      # The old TAC/ETH farm contract holds the shares staked in it: it is not paid as a holder.
+      - key: POINTS_LP_EXCLUDE
+        value: "0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0"
       # <<< generated settings
 
   # Always-on web service: Bitcoin-native shielded pool replay (src/btc-pool-indexer.js). Replays 0x6C/0x6D
