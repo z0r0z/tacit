@@ -2091,14 +2091,15 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
       r.intent.to.toLowerCase() === intent.to.toLowerCase()));
   // Consent refers to these unsent withdrawals. If one finishes, the prompt is stale.
   const originals = new Set(previous.map(p => String(p.recipient).toLowerCase()));
-  // A scan can retire the original spend without changing the saved swap.
+  // A verified scan can see a spent input before reconciliation updates storage.
   const checkOriginals = () => {
     if (!previous.length) return;
     const pending = pendingRead(short);
     for (const old of previous) {
       const live = pending.find(p => p.id === old.id);
       if (!live || live.status !== 'unsent' || live.kind !== old.kind || live.asset !== old.asset ||
-          live.amount !== old.amount || live.recipient !== old.recipient || live.payload !== old.payload) {
+          live.amount !== old.amount || live.recipient !== old.recipient || live.payload !== old.payload ||
+          scannedSpend(wallet, bytes(old.payload))) {
         throw said('Previous withdrawal changed. Check wallet activity before trying again. No new withdrawal was sent.');
       }
     }
@@ -2126,6 +2127,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     }
   };
   if (originals.size) {
+    checkOriginals();
     if (await options.confirmNewSwap?.() !== true) throw said('Check the unsent withdrawal in the Starfish wallet first. No new withdrawal was sent.');
     if (!current()) throw new Error('Wallet changed before the withdrawal.');
     checkOriginals();

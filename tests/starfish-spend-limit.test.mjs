@@ -1,4 +1,5 @@
 // Offline adapter with synthetic notes and the shipped WASM pricing.
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -212,7 +213,7 @@ function swapFixture() {
   function swap(options = {}, amount = 1000000000n, to = eth, nonce = 1n) {
     return W.exitAndCall(wallet, 3, amount, { nonce, to, refund: eth, deadline: Math.floor(Date.now()/1000) + 3600 }, options);
   }
-  return { calls, rows, swap, receipt };
+  return { calls, rows, swap, receipt, wallet };
 }
 
 test('publication needs a matching mined receipt before the withdrawal', async () => {
@@ -446,5 +447,49 @@ for (const when of ['prompt', 'proof', 'prepare', 'receipt', 'status', 'payload'
     assert.equal(rows().length, published ? 2 : 1);
     assert.equal(rows().at(-1).status, 'announced');
     assert.equal(W.pendingRead(short)[0].id, 'first');
+  });
+}
+
+// A verified block can arrive before the next pending-record reconciliation.
+for (const when of ['before prompt', 'during prompt', 'unrelated']) {
+  test('repeat swap uses verified inputs without a storage update: ' + when, async () => {
+    const { wallet, calls, rows, swap } = swapFixture();
+    await assert.rejects(swap(), /stop before posting/);
+    const short = wallet.shortAddress();
+    // Forced header followed by ten public words, with input 73 in word 3.
+    const payload = '0x' + '00'.repeat(65) + word(0).repeat(3) + word(73) + word(0).repeat(6);
+    W.pendingPut(short, { id: 'old', kind: 'send', status: 'unsent', asset: 3,
+      amount: '1000000000', recipient: rows()[0].escrow, payload });
+    const saved = W.pendingRead(short);
+    const nf = word(when === 'unrelated' ? 74 : 73);
+    const block = { height: 1, noteRoot: '0x' + word(0), nullifiers: ['0x' + nf] };
+    const list = (tag, items = '') => createHash('sha256').update('tacit-v2-list')
+      .update(Buffer.from([tag])).update(word(items.length / 64).slice(-16) + items, 'hex').digest('hex');
+    const pv = Array(17).fill(word(0));
+    pv[4] = list(1);
+    pv[5] = list(2, nf);
+    pv[7] = list(4);
+    W.configure({ getLogs: async () => [{ topics: ['', '0x1'],
+      data: '0x' + word(64) + word(0) + word(32 * pv.length) + pv.join('') }] });
+    let available = when === 'before prompt', scanned = 0, prompts = 0;
+    wallet.height = () => BigInt(scanned);
+    wallet.scan = () => { scanned++; };
+    const route = globalThis.__tacitV2.routeFetch;
+    globalThis.__tacitV2.routeFetch = async url => {
+      const path = new URL(url, 'https://offline.invalid').pathname;
+      if (path.endsWith('/state')) return { ok: true, json: async () => ({ height: Number(available) }) };
+      if (path.endsWith('/blocks')) return { ok: true, json: async () => ({ blocks: [block] }) };
+      return route(url);
+    };
+    calls.length = 0;
+    const attempt = swap({ confirmNewSwap() { prompts++; available = true; return true; } }, undefined, eth, 2n);
+    const allowed = when === 'unrelated';
+    await assert.rejects(attempt, allowed ? /stop before posting/ : /Previous withdrawal changed/);
+    assert.equal(scanned, 1);
+    assert.equal(prompts, Number(when !== 'before prompt'));
+    assert.deepEqual(W.pendingRead(short), saved);
+    assert.equal(calls.includes('publish'), allowed);
+    assert.equal(calls.some(x => x[0] === 'exit'), allowed);
+    assert.equal(rows().length, allowed ? 2 : 1);
   });
 }
