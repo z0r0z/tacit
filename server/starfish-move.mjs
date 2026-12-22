@@ -221,7 +221,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         if (job.gone >= 3) { job.state = 'dropped'; job.error = 'the completion was not mined'; return; }
         if (!job.dead && !job.gone && job.hashes.length === 1 && now() - job.sentAt > STALL_MS) {
           try {
-            await call('eth_estimateGas', [{ from: relay, to: boxes, data: job.data }]);
+            await call('eth_estimateGas', [{ from: relay, to: job.to || boxes, data: job.data }]);
             if (now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
@@ -305,6 +305,42 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     return job;
   }
 
+  // The relay's own call (the Tide Pool relay turning its tips into ETH, server/tide-move.mjs): sent in the same turn and nonce order as completions,
+  // under the same day's gas reservation, watched the same way, and its nonce taken back with a transfer of nothing once `until` (seconds) has passed.
+  async function sendOwn({ to, data, until, label = 'own' }) {
+    to = String(to || '').toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(to) || to === boxes) throw new Error('not a call this relay makes of its own');
+    const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
+    if (open.length) throw new Refusal(409, 'the relay has sends in flight');
+    const id = idOf(data);
+    const job = { id, state: 'queued', owner: `own:${label}`, validUntil: BigInt(until), at: now(), hashes: [], to };
+    await inTurn(async () => {
+      today();
+      if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
+      let est;
+      try { est = BigInt(await call('eth_estimateGas', [{ from: relay, to, data }])); }
+      catch (e) { if (e.revert) throw new Refusal(400, 'the call would not go through now'); throw e; }
+      const gasLimit = est * 5n / 4n;
+      if (gasLimit > maxGas) throw new Refusal(400, 'the call takes more gas than this relay sends');
+      const g = await gasTerms();
+      const cost = gasLimit * g.most;
+      if (reserved + cost > dailyWei) throw new Refusal(503, 'the relay is not sending just now');
+      let [nonce, bal] = await Promise.all([call('eth_getTransactionCount', [relay, 'pending']), call('eth_getBalance', [relay, 'latest'])]);
+      nonce = BigInt(nonce);
+      for (const j of jobs.values()) if (j.state === 'sent' && j.nonce >= nonce) nonce = j.nonce + 1n;
+      if (BigInt(bal) < cost) throw new Refusal(503, 'the relay is out of ETH');
+      reserved += cost;
+      Object.assign(job, { nonce, maxFee: g.most, prio: g.prio, sentAt: now(), data: data.toLowerCase(), gasLimit });
+      const tx = signed({ nonce, maxPriorityFeePerGas: g.prio, maxFeePerGas: g.most, gasLimit, to, data: data.toLowerCase() });
+      Object.assign(job, { txHash: tx.txHash, raw: tx.raw, state: 'sent' });
+      job.hashes.push(tx.txHash);
+      jobs.set(id, job);
+      await sendQuietly(tx.raw).catch((e) => log(`send own ${label}: ${String(e?.message || e).slice(0, 200)}`));
+    });
+    watch(job);
+    return job;
+  }
+
   const shown = (j) => ({ id: j.id, state: j.state, ...(j.txHash ? { txHash: j.txHash } : {}), ...(j.error ? { error: j.error } : {}) });
   const json = (res, code, body) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
   const handler = async (nodeReq, nodeRes) => {
@@ -330,5 +366,14 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   };
   handler.relay = relay;
   handler.boxes = boxes;
+  // what server/tide-move.mjs's tip sweep uses: the key itself never leaves this closure, only signatures of a 32-byte digest it is handed
+  handler.own = {
+    send: sendOwn,
+    open: () => [...jobs.values()].filter((j) => OPEN.has(j.state)).length,
+    job: (id) => jobs.get(id),
+    call: chainCall,
+    gas: gasTerms,
+    sign: (digest) => { const sig = secp.sign(bytesOf(digest), bytesOf(key)); return { v: 27 + sig.recovery, r: sig.r, s: sig.s }; },
+  };
   return handler;
 }

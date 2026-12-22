@@ -84,7 +84,7 @@ const move = (await import('./starfish-move.mjs')).makeStarfishMove({ env: proce
 if (move) console.log(`[tacit-api] the Starfish move relay is served under /starfish-move/ from ${move.relay}`);
 // The relay that completes Tide Pool deposit boxes (the SPX page's move), under /tide-move/ (server/tide-move.mjs), off until TIDE_MOVE_RELAY_KEY and TIDE_MOVE_BOXES are set.
 const tide = (await import('./tide-move.mjs')).makeTideMove({ env: process.env });
-if (tide) console.log(`[tacit-api] the Tide Pool move relay is served under /tide-move/ from ${tide.relay} for ${tide.boxes}`);
+if (tide) console.log(`[tacit-api] the Tide Pool move relay is served under /tide-move/ from ${tide.relay} for ${tide.boxes}${tide.sweep ? ', turning its tips into ETH' : ''}`);
 const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta, move, tide });
 // The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
 if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
