@@ -10988,7 +10988,95 @@ function paintTape(d, rec) {
 }
 const refreshTape = () => Promise.all([readStats().catch(() => null), readRecent()]).then(([d, rec]) => paintTape(d, rec)).catch(() => {});
 
-const HX = { tab: 'swap', flow: DEPOSITS_PAUSED ? null : 'shield', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
+// Shield opens on Starfish beta, the new pool, for the coins it holds: ETH, TAC, wstETH and DAI, and dollars zapped into DAI in the same transaction.
+// The card here picks the coin and the amount; the Starfish page signs, proves and shows the node's fee. The V1 pool's shield stays a press away
+// ("Other ways in"), and anything held in the V1 pool is shown here with its way out, the Withdraw side, as before.
+const SF_COINS = [['eth', 'ETH', 'eth', 'ETH', 'eth'], ['tac', 'TAC', 'tac', 'TAC', 'tac'], ['wsteth', 'wstETH', 'wsteth', 'wstETH', 'wsteth'], ['dai', 'DAI', 'dai', 'DAI', 'dai'],
+  ['usdc', 'USDC', 'usdc', 'DAI', 'dai'], ['usdt', 'USDT', 'usdt', 'DAI', 'dai']];   // key, symbol, icon, what lands private, its Starfish asset
+const SF_KEYS = SF_COINS.map(([k]) => k), SF_FROM = { ether: 'eth', wtac: 'tac' }, SF_V1 = 'tacit-hx-v1', SF_ID = { eth: 1, tac: 2, dai: 3, wsteth: 4 };
+const sfCoin = () => SF_COINS.find(([k]) => k === HX.sfa) || SF_COINS[0];
+const sfAmtOk = (v) => /^\d{1,12}(\.\d{1,8})?$/.test(v) && Number(v) > 0;
+// "Other ways in" keeps the V1 pool's shield for this tab's visit; a new visit opens on Starfish again
+function hxSpxPage() { return document.documentElement.dataset.page === 'spx'; }   // SPXP, read before it is declared
+function hxV1Kept() { try { return sessionStorage.getItem('tacit-hx-v1') === '1'; } catch { return false; } }
+function hxV1Go() { HX.v1 = true; try { sessionStorage.setItem(SF_V1, '1'); } catch { } hxKeepAmt(() => { hxSetTab('shield'); HX.q = null; }); hxRemember(); paintHx(); }
+function hxV1Leave() { HX.v1 = false; try { sessionStorage.setItem(SF_V1, '0'); } catch { } hxSetTab('shield'); hxRemember(); paintHx(); }
+function sfLink() {
+  const [k, , , , a] = sfCoin(), q = new URLSearchParams(a === k ? { asset: a } : { pay: k });
+  if (sfAmtOk(HX.sfAmt)) q.set('amt', HX.sfAmt);
+  return `/starfish/?${q}`;
+}
+// what the V1 pool holds for this sign-in, once its notes are read: shown so nobody wonders where it went
+function sfV1Held() {
+  if (!S.key || !P.scan) return null;
+  return [['eth', 'tETH'], ['tac', 'TAC'], ['cusd', 'cUSD'], ['cbtc', 'cBTC']].map(([k, u]) => { try { return [k, u, spendable(k)]; } catch { return [k, u, 0n]; } }).filter(([, , v]) => v > 0n);
+}
+function sfBody({ field, mid }) {
+  const [k, sym, ic, lands, a] = sfCoin(), zap = a !== k;
+  const chip = ([k2, s2, ic2]) => html`<button type="button" role="radio" aria-checked="${String(k2 === k)}" tabindex="${k2 === k ? 0 : -1}" data-sfa="${k2}">${hxIco(ic2)}<span>${s2}</span></button>`;
+  const input = html`<input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${sym} to shield" value="${HX.sfAmt}">`;
+  return html`<div class="hx-sfc" role="radiogroup" aria-label="Coin to shield">${SF_COINS.map(chip)}</div>
+    ${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, html`<span class="coin one">${hxIco(ic)}${sym}</span>`, false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
+    ${mid()}
+    ${field('Into', html`<span class="where priv">Starfish beta</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
+    <dl class="rcpt" id="sf-rc"></dl>
+    <div class="act"><button class="go" type="button" id="sf-go">Shield ${sym} in Starfish</button><p class="q" id="sf-q">Opens Starfish with this filled in. You sign there, after its fee is shown.</p></div>
+    <div class="hx-sf1" id="sf-v1"></div>`;
+}
+function sfPaint() {
+  const el = $('#hx-panel');
+  if (HX.tab !== 'starfish' || !el) return;
+  const [k, sym, , lands, a] = sfCoin(), ok = sfAmtOk(HX.sfAmt), out = $('#sf-out', el);
+  if (out) { out.textContent = ok ? (a === k ? HX.sfAmt : `≈ ${HX.sfAmt}`) : '0'; out.classList.toggle('ph', !ok); }
+  const st = SF.state, pool = st?.pools?.find((p) => Number(p.asset) === SF_ID[a]);
+  const room = pool && BigInt(pool.cap) > BigInt(pool.pool) ? BigInt(pool.cap) - BigInt(pool.pool) : pool ? 0n : null;
+  const want = ok ? parseUnits(HX.sfAmt, 8) : 0n, over = room != null && a === k && want > room;
+  const rows = [['Arrives', a === k ? `private ${lands}` : `private DAI, zapped from ${sym}`],
+    room != null ? ['Room left in beta', `${fmt(room, 8, a === 'eth' || a === 'wsteth' ? 2 : 0)} of ${fmt(BigInt(pool.cap), 8, 0)} ${lands}`] : null].filter(Boolean);
+  const rc = $('#sf-rc', el);
+  if (rc) mount(rc, html`${rows.map(([t, v]) => html`<div><dt>${t}</dt><dd>${v}</dd></div>`)}`);
+  const q = $('#sf-q', el);
+  if (q) { q.classList.toggle('warn', over); q.textContent = over ? `Starfish beta has room for ${fmt(room, 8, 4)} more ${lands} for now. Try less.` : 'Opens Starfish with this filled in. You sign there, after its fee is shown.'; }
+  const bal = $('#sf-bal', el), h = k === 'eth' ? hxHeldOf('ether') : k === 'tac' ? hxHeldOf('wtac') : null;
+  if (bal) bal.textContent = h && h[0] > 0n ? `${fmt(h[0], h[1], 6)} ${sym} in your wallet` : '';
+  const v1 = $('#sf-v1', el), held = sfV1Held();
+  if (v1) {
+    const list = held?.length ? held.map(([, u, v], i) => html`${i ? (i === held.length - 1 ? ' and ' : ', ') : ''}<b>${fmt(v, 8, 6)} ${u}</b>`) : null;
+    const tac = held?.some(([x]) => x === 'tac');
+    const v = html`${list ? html`<p>You hold ${list} in the V1 pool. It stays yours: <button type="button" class="link" data-sfw>Withdraw</button>${tac ? html` · <a href="/starfish/?move=tac">Move TAC to Starfish</a>` : ''}</p>`
+      : html`<p>Holding coins in the V1 pool? <button type="button" class="link" data-sfw>Withdraw any time</button></p>`}<p>Other ways in: <button type="button" class="link" data-sfv1>the V1 pool, Pay pool, Tacit chain or Bitcoin</button></p>`;
+    if (v1.__h !== v.s) { v1.__h = v.s; mount(v1, v); }
+  }
+}
+const SF = { state: null, at: 0 };
+function sfRead() {
+  if (Date.now() - SF.at < 20e3) return;
+  SF.at = Date.now();
+  leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); } }, () => { SF.at = 0; });
+}
+function sfWire(el) {
+  const p = $('#hx-panel', el);
+  for (const ev of ['pointerdown', 'keydown']) p.addEventListener(ev, () => { HX.sfTouched = true; }, { once: true });
+  const pick = (k) => { if (!SF_KEYS.includes(k) || k === HX.sfa) return; HX.sfa = k; hxRemember(); paintHx(); $(`[data-sfa="${k}"]`)?.focus(); };
+  for (const b of $$('[data-sfa]', p)) b.onclick = () => pick(b.dataset.sfa);
+  const g = $('.hx-sfc', p);
+  if (g) g.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = SF_KEYS.indexOf(sfCoin()[0]); pick(SF_KEYS[(i + d + SF_KEYS.length) % SF_KEYS.length]); };
+  const inp = $('#sf-amt', p);
+  if (inp) inp.oninput = () => {
+    let dot = false;
+    const v = [...inp.value.replace(/,/g, '.')].filter((c) => (c === '.' ? !dot && (dot = true) : /\d/.test(c))).join('');
+    if (v !== inp.value) inp.value = v;
+    HX.sfAmt = v; sfPaint();
+  };
+  if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#sf-go', p)?.click(); } };
+  $('#sf-go', p).onclick = () => { location.assign(sfLink()); };
+  p.onclick = (e) => {
+    if (e.target.closest('[data-sfw]')) { e.preventDefault(); hxPickTab('withdraw'); }
+    else if (e.target.closest('[data-sfv1]')) { e.preventDefault(); hxV1Go(); }
+  };
+  sfPaint(); sfRead();
+}
+const HX = { tab: DEPOSITS_PAUSED || hxSpxPage() ? 'swap' : 'starfish', flow: DEPOSITS_PAUSED ? null : 'shield', v1: hxSpxPage() || hxV1Kept(), sfa: 'eth', sfAmt: '', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
   sf: 'ether', sd: 'defi', chain: 1, bm: 'cusd', bsrc: 'btc', bwr: '200', swq: 'to=USDC&private=to', ern: 'ether', br: 'btc' };
 const HX_SWQ0 = HX.swq;
 const HXM = { key: null, cb: null, amt: '', all: '' };
@@ -11014,12 +11102,13 @@ const POOL_NEWS = 'tacit-news-btc-pool-v1';
 const spxKey = (k) => String(k).includes(SPX_A);
 const spxPooled = () => xtOf(`xp${SPX_A}`)?.pooled === true;
 const hxViaKey = () => (hxBrTo(HX.br) === 'private' ? 'shield' : HX_SH[HX.br]?.priv ? 'withdraw' : null);
-const hxHeadKey = () => (HX.tab === 'swap' ? HX.flow || 'swap' : HX.tab === 'bridge' && HX.via && hxViaKey() ? hxViaKey() : HX.tab === 'bridge' || HX.tab === 'borrow' ? 'more' : HX.tab);
+const hxHeadKey = () => (HX.tab === 'starfish' ? 'shield' : HX.tab === 'swap' ? HX.flow || 'swap' : HX.tab === 'bridge' && HX.via && hxViaKey() ? hxViaKey() : HX.tab === 'bridge' || HX.tab === 'borrow' ? 'more' : HX.tab);
 const hxTabKey = () => (hxHeadKey() === 'withdraw' ? 'shield' : hxHeadKey());
 const hxTabWord = (k, word) => (k === 'shield' && (DEPOSITS_PAUSED || hxHeadKey() === 'withdraw') ? 'Withdraw' : SPXP && k === 'more' ? 'Bridge' : word);
 function hxSetTab(k) {
   if (DEPOSITS_PAUSED && k === 'shield') k = 'withdraw';
   HX.via = false;
+  if (k === 'shield' && !HX.v1) { HX.tab = 'starfish'; HX.flow = 'shield'; return; }
   if (k === 'shield' || k === 'withdraw' || k === 'swap') { HX.tab = 'swap'; HX.flow = k === 'swap' ? null : k; }
   else if (k === 'more') HX.tab = HX.more || 'bridge';
   else { HX.tab = k; HX.flow = null; }
@@ -11404,7 +11493,7 @@ function hxJoinSay(p, jq) {
     alt: other2 && !p.standalone ? { label: `Add your ${unit[kO]} too: no swap`, go: () => hxPair(true) } : gets.length ? gets : null };
 }
 const hxPair = (on) => { HX.pair = on; if (on && HX.from === 'tac') { HX.ern = 'eth'; HX.amt = ''; } HX.q = null; HX.jq = null; paintHx(); };
-const HX_GETS = { cbtc: [['Lock BTC for cBTC', 'borrow:cbtc'], ['Bridge cBTC from Bitcoin', 'bridge:kb']], cusd: [['Lock BTC and borrow cUSD', 'borrow:cusd']], tac: [['Buy TAC', 'swap:ether:tac:private']], eth: [['Shield ETH', 'shield:ether:defi']] };
+const HX_GETS = { cbtc: [['Lock BTC for cBTC', 'borrow:cbtc'], ['Bridge cBTC from Bitcoin', 'bridge:kb']], cusd: [['Lock BTC and borrow cUSD', 'borrow:cusd']], tac: [['Buy TAC', 'swap:ether:tac:private']], eth: [['Shield ETH', 'shield:ether:defi:v1']] };
 const hxGetAlts = (k) => (HX_GETS[String(k).toLowerCase()] || []).map(([label, spec]) => ({ label, go: () => hxPreset(spec, undefined, true) }));
 async function hxPubQuote(units) {
   const mode = HX.from === 'wtac' ? 'tac' : 'eth', who = S.address, amt = units * E10;
@@ -12058,7 +12147,7 @@ async function hxWalletSend(k, to, raw) {
     } catch (e) { txFail(run, status, e); }
   });
 }
-const HX_GET = { ctac: ['shield:wtac:chain', 'Shield TAC to it'], eth: ['shield:ether:defi', 'Shield ETH first'], pp: ['shield:ether:pay', 'Add ETH for payments'], tac: ['swap:ether:tac:private', 'Buy TAC'], wtac: ['swap:ether:tac', 'Buy TAC'], cusd: ['borrow:cusd', 'Borrow some'], cbtc: ['borrow:cbtc', 'Mint some'] };
+const HX_GET = { ctac: ['shield:wtac:chain', 'Shield TAC to it'], eth: ['shield:ether:defi:v1', 'Shield ETH first'], pp: ['shield:ether:pay', 'Add ETH for payments'], tac: ['swap:ether:tac:private', 'Buy TAC'], wtac: ['swap:ether:tac', 'Buy TAC'], cusd: ['borrow:cusd', 'Borrow some'], cbtc: ['borrow:cbtc', 'Mint some'] };
 const HXTP = { v: null, at: 0, p: null };
 function hxEarns(pool) {
   if (!HXTP.p && Date.now() - HXTP.at > 10 * 60e3) {
@@ -12071,7 +12160,7 @@ function hxEarns(pool) {
 const hxWayText = (w) => `${w?.say || ''}${w && HX.tab === 'send' && HX.q?.note && !HX.q.busy ? ` ${HX.q.note}` : ''}`;
 function hxHaveSend(el, pub) {
   if (pub) xtCrossedRead();
-  const k = HX.send, [, unit, ic] = hxSendOf(k), dp = hxDev(k), h = pub || hxSendWallet(k) ? hxHeldOf(k) : null, none = !!h && h[0] === 0n, get = dp ? [`device/${dp.slug}/deposit`, `Deposit ${dp.sym}`] : k === 'tac' && hxWalletTac() > 0n ? ['shield:wtac:defi', 'Make your TAC private'] : HX_GET[k], go = $('#hx-go');
+  const k = HX.send, [, unit, ic] = hxSendOf(k), dp = hxDev(k), h = pub || hxSendWallet(k) ? hxHeldOf(k) : null, none = !!h && h[0] === 0n, get = dp ? [`device/${dp.slug}/deposit`, `Deposit ${dp.sym}`] : k === 'tac' && hxWalletTac() > 0n ? ['shield:wtac:defi:v1', 'Make your TAC private'] : HX_GET[k], go = $('#hx-go');
   if (go && go.getAttribute('aria-busy') !== 'true') { go.disabled = (none && !hxSendBtc()) || !!hxSendFit() || !!HX.rcBad || hxSendSentNow(); go.textContent = hxSendLabel(); }
   const way = $('#hx-way'), w = HX.rcBad ? null : hxSendWay();
   if (way) { way.hidden = !w; way.textContent = hxWayText(w); way.dataset.k = w?.k || ''; }
@@ -12542,16 +12631,21 @@ const hxMoves = {
   chainLive: () => chainOn(),
 };
 function hxMoveAuto() {
-  if (!SWC.card || SWC.touched || SWC.autoDone || HX.flow !== 'shield' || HX.flowAsked) return;
+  // on Starfish's Shield the same reading picks for someone who has not touched it: private V1 ETH and no ETH opens the withdraw, wallet TAC
+  // and no ETH picks TAC in Starfish (the Tacit chain stays under "Other ways in")
+  const sf = HX.tab === 'starfish';
+  if ((sf ? HX.sfTouched : !SWC.card || SWC.touched) || SWC.autoDone || HX.flow !== 'shield' || HX.flowAsked) return;
   const eth = hxHeldOf('ether');
   if (!eth || eth[0] > 0n || (S.key && !P.scan)) return;
   const teth = S.key ? hxHeldOf('eth') : null;
   if (teth && teth[0] > 0n) {
     SWC.autoDone = true;
+    if (sf) { hxSetTab('withdraw'); paintHx(); return; }
     HX.flow = 'withdraw'; SWC.flow = 'withdraw'; SWC.card.setFlow('withdraw'); hxHeadSync();
     return;
   }
   const tac = hxHeldOf('wtac');
+  if (sf) { if (tac && tac[0] > 0n && HX.sfa === 'eth') { SWC.autoDone = true; HX.sfa = 'tac'; paintHx(); } return; }
   if (!S.key || !chainOn() || !tac || !(tac[0] > 0n) || !hxWays('wtac').includes('chain')) return;
   SWC.autoDone = true;
   hxPreset('shield:wtac:chain', undefined, true);
@@ -12618,7 +12712,8 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
     HX.q = null;
     if (bare) hxSetTab(tab);
     else if (cross) { HX.tab = 'bridge'; HX.more = 'bridge'; HX.br = a; HX.placePick = true; HX.placeAuto = null; }
-    else if (tab === 'shield') { HX.tab = 'swap'; SWC.ask = a === 'ether' && /^0x[0-9a-fA-F]{40}$/.test(b || '') ? new URLSearchParams({ from: 'ETH', to: b.toLowerCase(), private: 'to', ...(amt ? { amt } : {}) }) : xtLinked(a) ? xtShieldAsk(a, amt, b === 'wallet') : hxMoveAsk(a, b, amt); HX.flow = hxFlowOf(SWC.ask); }
+    else if (tab === 'shield' && SF_FROM[a] && (!b || b === 'defi') && r !== 'v1' && !SPXP) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; HX.sfa = SF_FROM[a]; if (amt) HX.sfAmt = String(amt); }
+    else if (tab === 'shield') { HX.v1 = true; HX.tab = 'swap'; SWC.ask = a === 'ether' && /^0x[0-9a-fA-F]{40}$/.test(b || '') ? new URLSearchParams({ from: 'ETH', to: b.toLowerCase(), private: 'to', ...(amt ? { amt } : {}) }) : xtLinked(a) ? xtShieldAsk(a, amt, b === 'wallet') : hxMoveAsk(a, b, amt); HX.flow = hxFlowOf(SWC.ask); }
     else if (tab === 'pay') { HX.tab = 'swap'; HX.flow = a === b ? 'withdraw' : null; SWC.ask = hxPayAsk(a, b, amt); }
     else if (tab === 'swap') { HX.tab = 'swap'; HX.flow = null; SWC.ask = hxSwapAsk(a, b, route, amt); }
     else if (tab === 'send') { HX.tab = 'send'; HX.flow = null; HX.send = a; HX.sendPick = true; HX.ask = false; }
@@ -13315,6 +13410,7 @@ function hxNotesGo() {
 function hxBalPaint() {
   if (hxWrapMode() && S.key) { const v = `${hxWrapVia()}|${!!S.wallet}`; if (HX.wv !== v) { const was = HX.wv; HX.wv = v; if (was) setTimeout(() => { HX.q = null; hxQuote(); }, 0); } }
   if (HX.tab === 'swap') { hxMoveAuto(); SWC.card?.refresh?.(); }
+  if (HX.tab === 'starfish') { hxMoveAuto(); sfPaint(); }
   const el = $('#hx-bal');
   if (!el) return;
   if (hxPlaceAuto()) { paintHx(); return; }
@@ -15272,7 +15368,7 @@ const hxNb = (t) => String(t ?? '').replace(/ · /g, '\u00a0· ');
 const HX_MEM = 'tacit-hx-card-v1', HX_AMT = 'tacit-hx-amt-v1';
 const hxSig = () => `${HX.tab}|${hxAmtKind()}`;
 const HX_PROMO = 'from=BTC&to=ETH', HX_PROMO_OFF = 'tacit-hx-promo-off-v1';
-const hxPromoOk = () => !SPXP && !TACP.on && !SWC.url && HX.tab === 'swap' && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
+const hxPromoOk = () => !SPXP && !TACP.on && !SWC.url && (HX.tab === 'swap' || HX.tab === 'starfish') && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
 function hxPromoStart() {
   if (!hxPromoOk()) { if (document.documentElement.dataset.hxFirst === 'lane') delete document.documentElement.dataset.hxFirst; return; }
   SWC.promo = 'shown'; SWC.promoWas = { tab: HX.tab, flow: HX.flow };
@@ -15312,7 +15408,7 @@ function hxPromoLeave() {
 function hxRemember() {
   if (!HX.recalled || SWC.promo === 'shown') return;
   const was = HX.placeAuto || HX;
-  try { localStorage.setItem(HX_MEM, JSON.stringify({ tab: HX.tab, flow: HX.flow, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick })); } catch { }
+  try { localStorage.setItem(HX_MEM, JSON.stringify({ tab: HX.tab, flow: HX.flow, sfa: HX.sfa, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick })); } catch { }
   hxUrl();
 }
 const HX_QK = ['from', 'to', 'amt', 'private', 'from-at', 'to-at', 'pool'];
@@ -15349,8 +15445,10 @@ function hxRecall() {
   try {
     const m = JSON.parse(localStorage.getItem(HX_MEM) || 'null');
     if (m && typeof m === 'object') {
-      if (HX_TABS.some(([k]) => k === m.tab)) HX.tab = m.tab;
-      HX.flow = HX.tab === 'swap' && ['shield', 'withdraw'].includes(m.flow) ? m.flow : null;
+      if (HX_TABS.some(([k]) => k === m.tab) || (m.tab === 'starfish' && !DEPOSITS_PAUSED && !SPXP)) HX.tab = m.tab;
+      HX.flow = HX.tab === 'starfish' ? 'shield' : HX.tab === 'swap' && ['shield', 'withdraw'].includes(m.flow) ? m.flow : null;
+      if (HX.tab === 'swap' && HX.flow === 'shield' && !HX.v1 && !DEPOSITS_PAUSED) HX.tab = 'starfish';
+      if (SF_KEYS.includes(m.sfa)) HX.sfa = m.sfa;
       if (HX.tab === 'bridge' || HX.tab === 'borrow') HX.more = HX.tab;
       if (typeof m.sf === 'string' && Object.hasOwn(HX_SH, m.sf)) HX.sf = m.sf;
       if (typeof m.sd === 'string' && /^[a-z]{1,8}$/.test(m.sd)) HX.sd = m.sd;
@@ -15485,23 +15583,25 @@ function hxLeadPaint() {
   if (!el) return;
   const hk = hxHeadKey(), br = HX.tab === 'bridge', mk = HX.tab === 'swap' && chainOn() ? HXM.key : null;
   let t;
-  if (hk === 'shield' && mk === 'wtac>chain') t = 'Fast private TAC, from your wallet.';
+  if (HX.tab === 'starfish') t = 'Starfish beta: the new private pool.';
+  else if (hk === 'shield' && mk === 'wtac>chain') t = 'Fast private TAC, from your wallet.';
   else if (hk === 'shield' && mk === 'tac>chain') t = 'Fast private TAC, from the pool.';
   else if (hk === 'withdraw' && mk === 'ctac>wallet') t = 'Off the Tacit chain to your wallet.';
   else if (hk === 'withdraw' && mk === 'ctac>defi') t = 'Off the Tacit chain into the pool.';
   else if (hk === 'send' && !HX.ask && HX.send === 'ctac') t = 'Fast private TAC to a tacit1 address.';
   else if (hk === 'shield' && /^w?tac>/.test(mk || '')) t = 'TAC: the DeFi pool to trade and farm, or the Tacit chain to stake and pay.';
-  else if (hk === 'shield') t = br ? 'From Bitcoin into the private pool.' : 'Into the pool. Then swap, send, earn.';
+  else if (hk === 'shield') t = br ? 'From Bitcoin into the private pool.' : SPXP ? 'Into the pool. Then swap, send, earn.' : 'Into the V1 pool.';
   else if (hk === 'withdraw') t = br ? 'Out of the pool to Bitcoin.' : 'Out of the pool to any address.';
   else if (hk === 'swap' && SWC.card?.params?.()?.get('from-at') === 'btc' && SWC.card?.params?.()?.get('to-at') === 'btc') t = 'tETH and TAC on Bitcoin, in one pool.';
   else if (hk === 'swap') t = SWC.card?.atomic ? 'Bitcoin and ETH, swapped directly, either way.' : SWC.card?.params?.()?.get('private') ? 'Private: nothing links the two sides.' : 'Best onchain price. Turn on Swap privately to hide where it goes.';
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'ether' ? 'ETH into a farm, privately. TAC every day.' : 'Private tETH into a farm. TAC every day.';
   else t = HX.tab === 'borrow' ? 'Lock BTC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
-  const way = hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '';
+  const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Starfish beta is the new default →' : '';
+  const way = back || (hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '');
   if (el.textContent === (way ? `${t} ${way}` : t)) return;
   el.textContent = way ? `${t} ` : t;
-  if (way) el.append(Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: way, onclick: hxEthSwap }));
+  if (way) el.append(Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: way, onclick: back ? hxV1Leave : hxEthSwap }));
 }
 // the card's own Ethereum swap: the pair it remembers, or its usual one when what it remembers is itself the Bitcoin lane
 function hxEthSwap() {
@@ -15535,7 +15635,7 @@ function hxSwap() {
         pace: (k) => swcBar(k),
         onDone: () => { HXW.clear(); HXWB.at = 0; hxBalPaint(); if (S.key) scanPrivate(true).catch(() => {}); dashSoon(); },
         onIdle: () => { if (SWC.el?.isConnected) { swcFlow(); swcAsk(); hxLeadPaint(); } },
-        onFlow: (f) => { HX.flow = f; SWC.flow = f; hxRemember(); hxHeadSync(); },
+        onFlow: (f) => { if (f === 'shield' && !HX.v1 && !DEPOSITS_PAUSED) { queueMicrotask(() => { hxSetTab('shield'); hxRemember(); paintHx(); }); return; } HX.flow = f; SWC.flow = f; hxRemember(); hxHeadSync(); },
         farmIt: (wei) => hxPreset('earn:wtac:public', wei ? plain(wei / E10, 8) : '', true),
         today: lbToday,
       });
@@ -15979,7 +16079,9 @@ function paintHx() {
     ${button(go0)}
     <p class="q" id="hx-alt" hidden></p>`;
   let body;
-  if (m === 'swap') {
+  if (m === 'starfish') {
+    body = sfBody({ field, mid });
+  } else if (m === 'swap') {
     body = html`${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}<div class="hx-swap" id="hx-swap"></div>`;
   } else if (m === 'bridge') {
     const viaK = HX.via && !SPXP ? hxViaKey() : null, all = hxGroups('bridge');
@@ -16048,6 +16150,7 @@ function paintHx() {
       `;
   }
   mount(el, html`${head}<div class="hx-b swc" id="hx-panel" role="tabpanel" aria-labelledby="hx-tab-${hk === 'more' ? HX.tab : tk}">${more}<p class="hx-lead" id="hx-lead"></p>${body}</div>`);
+  if (document.documentElement.dataset.hxFirst === 'starfish') delete document.documentElement.dataset.hxFirst;   // the card is drawn: its own height from here
   hxWhereSync(); hxLeadPaint();
   if (m === 'borrow' && HX.bsrc === 'btc') hxBwHold();
   for (const c of $$('.coin[data-pk]:not(.one)', el)) {
@@ -16067,6 +16170,7 @@ function paintHx() {
   };
   if (focus) { const f = (focus.id && document.getElementById(focus.id)) || (focus.pk && $(`.coin[data-pk="${focus.pk}"]`, el)) || (focus.hxd && $(`[data-hxd="${focus.hxd}"]`, el)) || (focus.hxm && $(`[data-hxm="${focus.hxm}"]`, el)); if (f && f !== document.activeElement) f.focus(); }
   if (m === 'swap') { el.onclick = (e) => { const g = e.target.closest?.('[data-hxin]'); if (g) hxPreset(g.dataset.hxin, undefined, true); }; hxSwap(); return; }
+  if (m === 'starfish') { el.onclick = null; sfWire(el); return; }
   if (m === 'borrow') hxBwList();
   if (m === 'borrow' && HX.va) { hxVaPaint(); return; }
   if (m === 'borrow' && hxRdOn()) { hxRdPaint(); return; }
