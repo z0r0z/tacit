@@ -2633,12 +2633,14 @@ function renderFarmNotes(el) {
   const lps = (prog?.pools || []).map((p) => ({ p, notes: (notes || []).filter((n) => String(n.asset).toLowerCase() === String(p.lpAsset).toLowerCase()) })).filter((x) => x.notes.length);
   const inNotes = wtac.reduce((a, n) => a + BigInt(n.value), 0n), inAccount = wtacHere();
   const tot = farmTotals(wtac), waiting = tot.pending + tot.harvested, owed = (FARM.positions || []).some(unharvested);
-  if (!tot.n && !inNotes && !inAccount && !lps.length) { mount(el, FLASH['fn-status'] ? html`<div class="status" role="status" id="fn-status">${FLASH['fn-status']}</div>` : html``); return; }
+  const pub = FARM.precision?.staked > 0n ? FARM.precision : null;   // the public TAC / ETH stake is read separately (loadPrecision) and is not in FARM.positions
+  if (!tot.n && !pub && !inNotes && !inAccount && !lps.length) { mount(el, FLASH['fn-status'] ? html`<div class="status" role="status" id="fn-status">${FLASH['fn-status']}</div>` : html``); return; }
   const day = (v) => (v >= 10 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2));
   mount(el, html`
     <div class="blk">
       <div class="lbl"><span>Your private farming</span></div>
-      ${tot.n ? html`<div class="kv"><span>In the farms</span><b>${tot.worth > 0n ? `${aboutEth(tot.worth)} · ` : ''}${tot.n} position${tot.n === 1 ? '' : 's'}</b></div>` : ''}
+      ${tot.n ? html`<div class="kv"><span>In the private farms</span><b>${tot.worth > 0n ? `${aboutEth(tot.worth)} · ` : ''}${tot.n} position${tot.n === 1 ? '' : 's'}</b></div>` : ''}
+      ${pub ? html`<div class="kv"><span>In the public pool</span><b>${fmt(pub.mine.eth, 18, 4)} ETH + ${fmt(pub.mine.tac, 18, 2)} TAC · 1 position</b></div>` : ''}
       ${tot.perDay ? html`<div class="kv"><span>Earning</span><b>about ${day(tot.perDay)} TAC a day</b></div>` : ''}
       ${waiting > 0n ? html`<div class="kv"><span>Rewards</span><b>${fmt(waiting, 18, 2)} TAC${tot.harvested > 0n && tot.pending > 0n ? ` · ${fmt(tot.harvested, 18, 2)} harvested` : ''}</b></div>` : ''}
       ${inNotes ? html`<div class="kv"><span>Harvested rewards</span><b>${fmt(inNotes, 8, 2)} wTAC</b></div>` : ''}

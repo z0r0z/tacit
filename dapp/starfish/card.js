@@ -81,14 +81,15 @@ async function sendMainnet(p, tx, beforeSend) {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=d5c6eb4e'),
-  ]).then(([d, ew, jr, wm]) => {
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=d5c6eb4e'), import('/starfish/wallet/wc.js?cb=ce260420'),
+  ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
     const rpc = jr.jsonRpc(URLS, routed);
     const each = URLS.map((u) => jr.jsonRpc([u], routed));
     const callData = (to, data) => [{ to, data }, 'latest'];
     const read = (to, data) => rpc('eth_call', callData(to, data));
+    wc.startWalletConnect(URLS[1]);   // a wallet app paired through WalletConnect, for a phone with no wallet extension
     const evm = ew.makeEvmWallet({ secp: d.secp, sha256: d.sha256, hmac: d.hmac, keccak256: d.keccak_256, bytesToHex: d.bytesToHex, hexToBytes: d.hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
     const provider = () => S.provider || evm.provider();
     wm.configureV2Wallet({

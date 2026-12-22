@@ -8,6 +8,7 @@ import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=7c3d01fc';
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=d5c6eb4e';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
+import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
@@ -22,6 +23,7 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 (globalThis.__tacitV2 ||= {}).routeFetch = apiFetch({ fetchImpl: no, ask: () => false });
 
 const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
+startWalletConnect(URLS[1]);   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
 const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
