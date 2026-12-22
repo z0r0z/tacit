@@ -95,13 +95,15 @@ export function mountFarm(host, ctx) {
   // TAC a day a wallet's liquidity earns now: the day's pot shared over the pool's dollars, capped per dollar.
   const perDayOf = (wei, x = F.x) => { const per = x && F.lp && poolUsd(x) ? lpPerUsd(F.lp, poolUsd(x), now()) : null; return per != null && ethUsd() ? per * (wei / 1e18) * ethUsd() : null; };
 
+  // The program's next step, when it has one: the pot is front-loaded, so the day it falls is said beside today's.
+  const stepTxt = (lp) => { const n = lp?.next; return n && !n.off && n.dailyWei && n.fromDay ? `Then ${group(Math.round(Number(n.dailyWei) / 1e18))} TAC a day from ${day(Number(n.fromDay) * 86400)}` : ''; };
   function renderStats() {
     const x = F.x, el = $('#fm-stats');
     if (!x) { el.innerHTML = `<p class="note">${F.err ? 'Could not read the pool. Try again in a moment.' : 'Reading the pool…'}</p>`; return; }
     const cell = (k, v, s = '') => `<div><span class="k">${k}</span><b class="num">${v}</b>${s ? `<span class="s">${s}</span>` : ''}</div>`;
     const lp = F.lp, on = lp?.enabled && now() < (Number(lp.endSec) || Infinity), daily = on && lp.terms?.dailyWei ? Number(lp.terms.dailyWei) / 1e18 : null;
     el.innerHTML = cell('APR now', aprTxt(aprNow()), 'paid in TAC points, swap fees on top')
-      + cell('Points a day', daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', daily != null && tacUsd(wad(daily)) ? `about ${tacUsd(wad(daily))} a day, shared by everyone providing` : '')
+      + cell('Points a day', daily != null ? `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${group(Math.round(daily))} TAC` : on === false ? 'between periods' : '—', [daily != null && tacUsd(wad(daily)) ? `about ${tacUsd(wad(daily))} a day, shared by everyone providing` : '', stepTxt(lp)].filter(Boolean).join('. '))
       + cell('Pool size', poolUsd(x) ? usd(poolUsd(x)) : `${(x.value / 1e18).toFixed(2)} ETH`, `${amt(x.r0, 2)} ETH + ${group(Math.round(Number(x.r1) / 1e18))} TAC`)
       + cell('Program ends', lp?.endSec ? day(Number(lp.endSec)) : '—');
   }
