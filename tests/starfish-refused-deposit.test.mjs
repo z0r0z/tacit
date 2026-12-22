@@ -67,8 +67,10 @@ test('3: Reclaim and "Send it yourself" show only for a deposit the contract hol
   assert.doesNotMatch(U.progressPanel('Deposit', { ...base, onChain: false }), /can reclaim|data-v2-reclaim/);
   assert.match(U.progressPanel('Deposit', { ...base, onChain: false }), /may be reclaimed now/, 'the reason is shown');
 });
-test('4: a spend another leader\'s block took in reads as landed in that block', () => {
-  const html = U.progressPanel('Send', { stage: 'landed', kind: 'send', receipt: { matched: 'effects', height: 412 } });
+test('4: a spend another leader\'s block took in reads as landed in that block, once this wallet\'s scan has seen it', () => {
+  const told = U.progressPanel('Send', { stage: 'landed', kind: 'send', receipt: { matched: 'effects', height: 412 } });
+  assert.match(told, /The leader says block 412 took it\. Confirming on Ethereum/, 'a leader\'s word alone is not shown as final');
+  const html = U.progressPanel('Send', { stage: 'landed', seen: true, kind: 'send', receipt: { matched: 'effects', height: 412 } });
   assert.match(html, /Landed in block 412 \(a block by another Starfish leader\)/);
   assert.doesNotMatch(html, /could not confirm/);
 });

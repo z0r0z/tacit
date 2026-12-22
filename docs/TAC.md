@@ -24,7 +24,7 @@ your browser and recomputes every check, with no Tacit server or indexer asked.
 - **Pays for proofs.** Anyone with a computer can prove for the network and earn TAC
   ([tacit prove](https://tacit.finance/prove/)).
 - **Collateral.** TAC is the collateral for the TACD (a dollar) and TACE (ether) vaults.
-  The TAC vaults are paused in the app. V2 is coming. You can still repay and withdraw
+  The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw
   at [tacit.finance/vault](https://tacit.finance/vault/).
 - **Cheaper exits.** The dapp lowers the relayed exit fee for holders from 0.30% to 0.25% / 0.20% / 0.15% at
   100 / 1,000 / 10,000 TAC, counting private TAC notes, the public TAC on the wallet's own Ethereum account and

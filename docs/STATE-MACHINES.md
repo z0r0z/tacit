@@ -159,7 +159,7 @@ Also: the mixer's pending records; the send tab's `_pendingSend`; the govern tab
 7. **How the wallet was opened** — `k.mode` eth, btc, ext, local, key, passkey; the same switch in /pay/, /pay/eth/ and /sats/.
 8. **cBTC lock** — `lockStep` in `cbtc/read.js` derives the step from the chain (one reducer); its values are display sentences that `vault/mine.js` compares against.
 9. **Transactions written from pages** — journal items pending, confirmed, failed, stale, settled; each page re-checks "the earlier pending one" its own way (`vault/mine.js`, `rewards/farms.js`, `farm/app.js`).
-10. **Vault views and market status** — `dataset.side` from `#btc`; `S.t` borrow, deposit, withdraw, repay; `status.state` open, wait, paused, thin; `vault/quote.js` works out "open" a second way.
+10. **Vault views and market status** — `dataset.side` from `#btc`; `S.t` borrow, deposit, withdraw, repay (while `TAC_PAUSED` in `vault/pause.js` the TAC side offers repay, add TAC to an existing vault, withdraw and close, and opens on repay); `status.state` open, wait, paused, thin; `vault/quote.js` works out "open" a second way.
 11. **Farm deposit steps** — `say()` in `farm/zap.js` emits prepare, proving, check, confirm, sent, landed, bonding, waiting, own, done; `onStep` in `farm/app.js`.
 12. **Prover node (/prove/)** — `localState` none, old, paused, proving, waiting (one reducer); `data-s` on `#state` and `#net-say`.
 13. **Proof job updates** — `{status, stage}`; `stage` means one thing in `device-prover.js` and another in `self-prover.js`.
