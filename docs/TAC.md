@@ -169,7 +169,8 @@ A checklist for listing it (quoting, routing, prices, metadata) is in the
 | TacBuyback | [`0x6919cbEf0e70AFFA02Ae02c86c532A137154f250`](https://etherscan.io/address/0x6919cbEf0e70AFFA02Ae02c86c532A137154f250) |
 | TacBuyback keeper | [`0x1eeb713E6EAfbcFADb217664d53CF8DBDEc45fda`](https://etherscan.io/address/0x1eeb713E6EAfbcFADb217664d53CF8DBDEc45fda) |
 | Reserve (ops multisig) | [`0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2`](https://etherscan.io/address/0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2) |
-| PointsDistributor | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (season 1) | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (season 2) | [`0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0`](https://etherscan.io/address/0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0) |
 
 Source: [`TacBuyback.sol`](../contracts/src/TacBuyback.sol), the keeper
 [`buyback-keeper.js`](../worker-relay/src/buyback-keeper.js), the points boost

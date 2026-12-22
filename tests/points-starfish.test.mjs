@@ -468,16 +468,28 @@ try {
     assert.equal(seed.countByActivity('starfish'), 0);
   });
 
-  await test('season 1: the points service touches Starfish points only to mount their read routes', () => {
+  await test('season 1: the points service touches Starfish points only to mount their read routes (and, when the bucket is switched on, to feed it)', () => {
     const src = readFileSync(new URL('../worker-relay/src/points-indexer.js', import.meta.url), 'utf8');
     const lines = src.split('\n').filter((l) => /starfish/i.test(l) && !l.trimStart().startsWith('//')).map((l) => l.trim());
-    assert.deepEqual(lines, [
+    // The Starfish bucket (lib/points-sfbucket.js) is set up once in main(), only when POINTS_SFBUCKET_SCHEDULE, _POCKET_WEI and _END_SEC are all set, and then reads the ledger's service.
+    const bucket = (l) => /sfbucket|SfBucket|SFBUCKET|Starfish bucket/.test(l);
+    assert.deepEqual(lines.filter((l) => !bucket(l)), [
       "import { startStarfishPoints } from './lib/points-starfish-service.js';",
       'let starfishPoints = null;',
       'if (starfishPoints?.handle(url, res, req)) return;',
       'starfishPoints = startStarfishPoints({',
       'client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,',
     ]);
+    assert.deepEqual(lines.filter(bucket), [
+      "if (!starfishPoints) { log('Starfish bucket not started: it pays from the Starfish points, which are off (POINTS_STARFISH=1 and a private exclusion list)'); return null; }",
+      "if (schedule.some((e) => e.createWei > 0n)) log('Starfish bucket: create= in POINTS_SFBUCKET_SCHEDULE pays nothing, only daily= and cap= are used');",
+      'const b = createSfBucket({ ...lpDeps(store), ledger: starfishPoints.service, cfg: { schedule, pocketWei: set.pocketWei, endSec: set.endSec, minDay: Math.floor(CFG.pointsProgramStartSec / 86400) } });',
+      'log(`Starfish bucket on: pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);',
+      "try { sfbucket = setupSfBucket(store); } catch (err) { log('Starfish bucket not started:', err?.message || err); sfbucket = null; }",
+    ]);
+    // the bucket's set-up leaves before it reads or creates anything unless all three settings are there
+    const setup = src.slice(src.indexOf('function setupSfBucket('), src.indexOf('\n}\n', src.indexOf('function setupSfBucket(')));
+    assert.match(setup, /if \(!set \|\| !CFG\.pointsProgramStartSec \|\| !schedule\.length\) return null;[\s\S]*createSfBucket\(/);
     const svc = readFileSync(new URL('../worker-relay/src/lib/points-starfish-service.js', import.meta.url), 'utf8');
     assert.doesNotMatch(svc, /points-store|recordDeposit|points-merkle|DISTRIBUTOR|writeContract|sendTransaction/);
   });

@@ -96,7 +96,7 @@ function service(over = {}) {
     store, client: w.client, cfg, budgetFor: over.budgetFor ?? (() => 1111n * WAD), graceSecs: 1800, nowSec: () => clock.t, log: (...m) => said.push(m.join(' ')),
     fundingInputs: over.fundingInputs ?? (async () => ({ heldWei: 100_000n * WAD, claimedWei: 0n, nextDay: D0 })),
   });
-  return { lp: make(), rebuild: make, w, store, clock, said, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  return { lp: make(), rebuild: make, cfg, w, store, clock, said, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 // One cycle for each hour from `from` seconds to `to`.
 async function hours(s, from, to) { for (let t = from; t < to; t += HOUR) { s.clock.t = t; await s.lp.cycle(); } }
@@ -180,6 +180,35 @@ test('a pool opened before the scan began is not counted, and nobody is made its
   } finally { s.cleanup(); }
 });
 
+test('a scan that began after its pool opened starts again from an earlier POINTS_LP_FROM_BLOCK while nothing is paid, and is then counted', async () => {
+  const early = T(D0) - 3 * HOUR - EPOCH;
+  const s = service({ cfg: { pools: parseLpPools(P1), fromBlock: T(D0) - 3600 - EPOCH } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    s.w.mint(P1, B, 400n * WAD, T(D0) - 1800);
+    await hours(s, T(D0) - 2 * HOUR, T(D0) + HOUR);
+    assert.ok(s.said.some((m) => /do not add up to the pool's supply/.test(m)), 'first it does not add up');
+    s.cfg.fromBlock = early; s.lp = s.rebuild();                      // the operator sets the right start and the service restarts
+    await hours(s, T(D0) + HOUR, T(D0 + 1)); await close(s, D0);
+    assert.ok(s.said.some((m) => /starts again from POINTS_LP_FROM_BLOCK/.test(m)), s.said.join('\n'));
+    assert.equal(s.store.db.prepare('SELECT address FROM lp_openers WHERE pool = ?').get(P1)?.address, A.toLowerCase(), 'A, who opened it, is the opener now');
+    assert.ok(total(s.store) > 0n, 'and the holders are paid');
+  } finally { s.cleanup(); }
+});
+test('once a day is paid, or a pool\'s replay agrees, a changed POINTS_LP_FROM_BLOCK is kept as it was', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1) } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    const was = total(s.store), events = s.store.db.prepare('SELECT COUNT(*) AS n FROM lp_events').get().n;
+    assert.ok(was > 0n && events > 0);
+    s.cfg.fromBlock = T(D0) - 4 * HOUR - EPOCH; s.lp = s.rebuild();
+    s.clock.t = T(D0 + 1) + 7200; await s.lp.cycle();
+    assert.equal(s.store.db.prepare('SELECT COUNT(*) AS n FROM lp_events').get().n, events, 'what was read is kept');
+    assert.equal(total(s.store), was, 'and nothing is paid twice or lost');
+    assert.ok(s.said.some((m) => /which is kept/.test(m)) && !s.said.some((m) => /starts again/.test(m)), s.said.join('\n'));
+  } finally { s.cleanup(); }
+});
 test('a scan that is behind holds the day, and the holders it had not seen are paid when it catches up', async () => {
   const s = service({ cfg: { pools: parseLpPools(P1) } });
   try {
