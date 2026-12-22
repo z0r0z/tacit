@@ -914,12 +914,15 @@ function repeatLive(short, record) {
   return live?.repeatSwap === true && !live.released && live.kind === 'send' && live.payload === record.payload &&
     live.status !== 'landed' && live.status !== 'refused';
 }
-function canRetry(short, record, at = Date.now(), unsaved = false) {
+const forceOutstanding = row => row.forced && row.forcedOutcome !== 'reverted';
+function canRetry(short, record, at = Date.now(), { unsaved = false, manual = false } = {}) {
   if (!short) return true;
   const live = pendingRead(short).find(r => r.id === record.id);
   if (!live && unsaved && record.kind === 'send') return !posting.has(short + ':' + record.id);
   return !!live && live.payload === record.payload && live.depositTx === record.depositTx && !live.uncertain && !live.revertedTx &&
-    !(live.forced && live.forcedOutcome !== 'reverted') &&
+    // A lost wallet reply is not proof of a queued entry. Background recovery
+    // can replay the saved proof to the leader without paying another escrow.
+    !(forceOutstanding(live) && (manual || live.forcedOutcome === 'mined' || live.status === 'landed')) &&
     !(live.kind === 'deposit' && exactLanding(live.receipt, live.id)) &&
     !posting.has(short + ':' + record.id) && at >= Number(live.retryAt || 0);
 }
@@ -927,7 +930,7 @@ function canRetry(short, record, at = Date.now(), unsaved = false) {
 // refund, and any new fields remain part of the attempt under review.
 function attemptKey(row) {
   if (!row) return null;
-  const { tries, retryAt, onChain, reclaimAt, ...attempt } = row;
+  const { tries, retryAt, forceReady, onChain, reclaimAt, ...attempt } = row;
   if (attempt.leader == null || ['resending', 'restarting'].includes(attempt.leader)) delete attempt.leader;
   if (attempt.reclaimNow === false) delete attempt.reclaimNow;
   return JSON.stringify(attempt);
@@ -1048,7 +1051,13 @@ async function waitReceipt(recordOrId, options = {}) {
         if (retry && (!saved || saved.payload !== record.payload || saved.uncertain || exactLanding(saved.receipt, id))) return { status: 'waiting', id };
       }
     }
-    if (retry && canRetry(short, record, Date.now(), options.unsaved)) {
+    // The poll may have started before the wallet posted the force. Check the
+    // saved attempt, then recheck its eligibility after the chain read.
+    if (retry && short) {
+      const saved = pendingRead(short).find(row => row.id === id);
+      if (saved?.forced && saved.forcedOutcome !== 'mined' && await chainFrozen()) return { status: 'waiting', id };
+    }
+    if (retry && canRetry(short, record, Date.now(), { unsaved: options.unsaved })) {
       const key = short + ':' + id;
       posting.add(key);
       nextRetry = Date.now() + resendDelay(1);
@@ -1282,7 +1291,7 @@ async function resendNow(wallet, id) {
   if (needsReview(short, row)) throw said(repeatPaused);
   if (row.uncertain || row.revertedTx || await revertedDeposit(short, row)) throw new Error('Check this deposit in your wallet before trying again.');
   if (row.kind === 'deposit' && exactLanding(row.receipt, row.id)) row = await reopenHeld(short, row);
-  if (!row || !canRetry(short, row, Infinity)) throw new Error('This spend changed or is already being resent. Check its status first.');
+  if (!row || !canRetry(short, row, Infinity, { manual: true })) throw new Error('This spend changed or is already being resent. Check its status first.');
   pendingPut(short, { id: row.id, retryAt: 0 });
   const unchanged = resendGuard(short, row);
   const reposted = await resendRow(short, row, unchanged);
@@ -2108,9 +2117,15 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal } = 
     throw said('This spend changed. Refresh before posting it. No transaction was sent.');
   }
   const txHash = sentHash(await sendTx({ to: c.chain, data: forcedData(p), value: fee, label: fee ? `Post forced Starfish spend (fee ${formatUnits(fee, 18, 6)} ETH)` : 'Post forced Starfish spend' }));
-  if (before) pendingPut(short, { id: before.id, forced: true, forcedTx: txHash, forcedAt: Date.now(), forcedOutcome: null });
+  // Follow the proof if the leader assigned a new id during the wallet prompt.
+  const submitted = before && rowOf();
+  if (submitted && submitted.forcedTx === before.forcedTx) {
+    pendingPut(short, { id: submitted.id, forced: true, forcedTx: txHash, forcedAt: Date.now(), forcedOutcome: null });
+  }
   const outcome = await txOutcome(txHash);
-  if (before) pendingPut(short, { id: before.id, forcedOutcome: outcome });
+  // A leader retry may have renamed the attempt while Ethereum was answering.
+  const live = before && rowOf();
+  if (live && live.forcedTx === txHash && live.forcedOutcome == null) pendingPut(short, { id: live.id, forcedOutcome: outcome });
   if (outcome === 'reverted') throw said('Ethereum refused it, so the spend was not posted. Only the gas was spent. You can try again.', { txHash });
   return { ...checked, txHash, outcome, ...(fee ? { forceFee: String(fee) } : {}) };
 }
@@ -2181,6 +2196,10 @@ async function sendable(wallet, asset) {
 function standing(r, p, now = Date.now()) {
   if (!p || ['landed', 'failed', 'superseded', 'notmade'].includes(r.state)) return r;
   const deposit = r.kind === 'deposit';
+  if (forceOutstanding(p) && p.leader !== 'paused') {
+    const due = deposit && p.onChain === true && (p.reclaimNow || lastFrozen || (Number(p.reclaimAt) > 0 && now / 1000 >= Number(p.reclaimAt)));
+    return { ...r, state: due ? 'reclaimable' : 'waiting', forced: true, forcedOutcome: p.forcedOutcome, frozen: lastFrozen };
+  }
   if (r.state === 'reclaimable' || r.state === 'refused') {
     if (!deposit) return r;
     if (p.onChain === false) return { ...r, state: 'notmade' };

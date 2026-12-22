@@ -189,13 +189,14 @@ test('forced deposits keep eligible refunds through real refresh and preflight',
   t.after(() => { frozen = queued = false; globalThis.__tacitV2.routeFetch = route; });
   let posts = 0;
   for (const [i, mode] of ['early', 'due', 'explicit', 'frozen', 'reverted'].entries()) {
+    posts = 0;
     frozen = mode === 'frozen';
     madeAt = Math.floor(Date.now() / 1000) - (mode === 'due' ? 8 * 86400 : 60);
     const row = { ...depositRow('aa44'), reclaim: { ...reclaim, body: '0x' + w(String(i + 1)) },
       forced: true, forcedTx: '0x' + '7'.repeat(64), forcedOutcome: mode === 'reverted' ? 'reverted' : mode === 'early' ? null : 'mined' };
     store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
     globalThis.__tacitV2.routeFetch = async url => {
-      if (url.endsWith('/spend')) posts++;
+      if (url.endsWith('/spend')) { posts++; return { ok: true, json: async () => ({ id: row.id, status: 'queued' }) }; }
       if (url.endsWith('/receipt/aa44') && mode !== 'early') return { ok: true, json: async () =>
         mode === 'explicit' ? { status: 'refused', error: 'may be reclaimed now' } : { status: 'queued' } };
       return route(url);
@@ -207,7 +208,7 @@ test('forced deposits keep eligible refunds through real refresh and preflight',
       assert.ok(root.querySelector('[data-v2-force]'));
       continue;
     }
-    assert.equal(posts, 0);
+    assert.equal(posts, mode === 'early' ? 1 : 0, 'an unresolved force still allows automatic leader recovery');
     assert.match(root.textContent, /Sent it yourself/);
     assert.ok(!root.querySelector('[data-v2-force],[data-v2-resend]'));
     assert.equal(u.state.progress.onChain, true);
@@ -298,4 +299,81 @@ test('manual resend refuses changed attempt details even with the same payload',
     await assert.rejects(T.resendNow(wallet, row.id), /spend changed/);
     assert.deepEqual(rows(), saved);
   }
+});
+
+test('refresh and receipt polling replay only the saved proof after an unresolved or failed force', async t => {
+  const route = globalThis.__tacitV2.routeFetch;
+  t.after(() => { frozen = false; globalThis.__tacitV2.routeFetch = route; });
+  const before = sent, posted = [];
+  globalThis.__tacitV2.routeFetch = async (url, init) => {
+    if (!url.endsWith('/spend')) return route(url, init);
+    posted.push(JSON.parse(init.body));
+    return { ok: true, json: async () => ({ id: 'face', status: 'queued' }) };
+  };
+  for (const kind of ['send', 'deposit']) for (const path of ['refresh', 'poll']) {
+    for (const outcome of [null, 'reverted', 'mined', 'frozen', 'changed']) {
+      frozen = outcome === 'frozen';
+      const row = { ...depositRow('face'), kind, announce: { tag: 'original' }, forced: true,
+        forcedTx: '0x' + w('7'), forcedOutcome: frozen || outcome === 'changed' ? null : outcome };
+      if (kind === 'send') delete row.reclaim;
+      store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
+      posted.length = 0;
+      const refresh = now => path === 'refresh' ? T.reconcilePending(wallet, { now })
+        : T.waitReceipt({ ...row }, { short: 'beef', timeoutMs: 0 });
+      const allowed = outcome === null || outcome === 'reverted';
+      if (outcome === 'changed') T.pendingPut('beef', { id: row.id, uncertain: true });
+      await refresh();
+      await refresh();
+      assert.deepEqual(posted, allowed ? [{ payload: row.payload, announce: row.announce }] : [], kind + ' ' + path + ' ' + outcome);
+      if (allowed && path === 'refresh') {
+        for (let i = 1; i < 10; i++) await refresh(Date.now() + i * 16000);
+        assert.equal(posted.length, 10);
+      }
+      assert.equal(rows()[0].forcedTx, row.forcedTx);
+      assert.equal(rows()[0].forcedOutcome, row.forcedOutcome);
+      assert.equal(sent, before, 'a leader retry never asks Ethereum for another escrow');
+    }
+  }
+});
+
+test('a force confirmation follows the same proof after the leader changes its id', async t => {
+  const route = globalThis.__tacitV2.routeFetch;
+  t.after(() => { globalThis.__tacitV2.routeFetch = route; T.configure({ txStatus: async () => receipts.shift() ?? null }); });
+  const row = { ...depositRow('aa11'), kind: 'send' };
+  globalThis.__tacitV2.routeFetch = async url => url.endsWith('/spend')
+    ? { ok: true, json: async () => ({ id: 'bb22', status: 'queued' }) } : route(url);
+  for (const replaced of [false, true]) {
+    store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
+    let resolve, started;
+    const mined = new Promise(ok => { resolve = ok; });
+    const reading = new Promise(ok => { started = ok; });
+    T.configure({ txStatus: async () => { started(); return mined; } });
+    const force = T.force(wallet, row.payload);
+    await reading;
+    await T.reconcilePending(wallet);
+    assert.equal(rows()[0].id, 'bb22');
+    if (replaced) T.pendingPut('beef', { id: 'bb22', forcedTx: '0x' + w('ffff') });
+    resolve('mined');
+    await force;
+    assert.deepEqual(rows().map(x => x.id), ['bb22']);
+    assert.equal(rows()[0].forcedOutcome, replaced ? null : 'mined');
+    await assert.rejects(T.force(wallet, row.payload), /already forced/);
+  }
+});
+
+test('a retry during the wallet prompt cannot detach the escrow from the proof', async t => {
+  const route = globalThis.__tacitV2.routeFetch;
+  t.after(() => {
+    globalThis.__tacitV2.routeFetch = route;
+    T.configure({ sendTx: async () => '0x' + w(String(++sent)) });
+  });
+  globalThis.__tacitV2.routeFetch = async url => url.endsWith('/spend')
+    ? { ok: true, json: async () => ({ id: 'bb22', status: 'queued' }) } : route(url);
+  const row = depositRow('aa11'), hash = '0x' + w('abcd');
+  store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
+  T.configure({ sendTx: async () => { await T.reconcilePending(wallet); return hash; } });
+  receipts = ['mined'];
+  await T.force(wallet, row.payload);
+  assert.deepEqual(rows().map(x => [x.id, x.forcedTx, x.forcedOutcome]), [['bb22', hash, 'mined']]);
+  await assert.rejects(T.force(wallet, row.payload), /already forced/);
 });

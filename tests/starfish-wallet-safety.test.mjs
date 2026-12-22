@@ -181,3 +181,27 @@ test('a refused wallet prompt on the emergency exit does not lock the payout add
   assert.equal(store.get('tacit-v2-exodus-payout:beef'), undefined, 'a refused prompt locks nothing');
   sendFails = null;
 });
+
+test('a refused spend crossing the one-hour threshold during review still posts once', async t => {
+  const clock = Date.now, route = globalThis.__tacitV2.routeFetch;
+  let now = clock();
+  Date.now = () => now;
+  t.after(() => { Date.now = clock; globalThis.__tacitV2.routeFetch = route; });
+  const wallet = { shortAddress: () => 'cafe' }, id = 'aa55', payload = '0x' + '00'.repeat(400);
+  const receipt = { id, status: 'refused', error: 'invalid fee' };
+  globalThis.__tacitV2.routeFetch = async url => url.endsWith('/receipt/' + id) ? reply(200, receipt) : route(url);
+  store = new Map();
+  T.pendingPut('cafe', T.pendingInfo({ id, kind: 'send', payload, short: 'cafe', acceptedAt: now - 3599000 }, receipt));
+  assert.equal(rows()[0].forceReady, false);
+  const before = sent;
+  receipts = ['mined'];
+  await T.force(wallet, payload, { refusal: receipt.error, confirmAnyway: () => true, confirmPost: async () => {
+    now += 5000;
+    await T.reconcilePending(wallet);
+    assert.equal(rows()[0].forceReady, true);
+    return true;
+  } });
+  assert.equal(sent, before + 1);
+  await assert.rejects(T.force(wallet, payload), /already forced/);
+  assert.equal(sent, before + 1);
+});

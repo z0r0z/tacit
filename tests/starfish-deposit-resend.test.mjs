@@ -178,3 +178,22 @@ test('a matching failed receipt needs two agreeing readers and no successful one
   assert.equal(await read(failed, failed, null), failed);
   assert.equal(await read(failed, failed, success), success);
 });
+
+test('home activity explains a forced entry without offering a blocked manual resend', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const calmLine = runInNewContext(source.slice(source.indexOf('const utcDate ='), source.indexOf('function paintActs(')) + '; calmLine');
+  const activity = { kind: 'deposit', id: 'ab12', state: 'waiting', at: Date.now() - 20 * 60_000, mined: true };
+  const pending = { leader: 'restarting', forced: true, onChain: true };
+  for (const forcedOutcome of [null, 'mined']) {
+    const saved = { ...pending, forcedOutcome };
+    const html = calmLine(T.standing(activity, saved));
+    assert.doesNotMatch(html, /data-resend|will be resent/);
+    assert.match(html, forcedOutcome ? /confirmed the forced entry/ : /unconfirmed/);
+    const due = T.standing({ ...activity, state: 'reclaimable' }, { ...saved, reclaimNow: true, error: 'not takeable now' });
+    assert.match(calmLine(due), /data-reclaim/);
+    assert.doesNotMatch(calmLine(due), /data-resend/);
+  }
+  assert.match(calmLine(T.standing(activity, { ...pending, forcedOutcome: 'reverted' })), /data-resend/);
+});

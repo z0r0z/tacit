@@ -82,7 +82,7 @@ async function sendMainnet(p, tx, beforeSend) {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=c9d3973f'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=f0c9c621'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -284,6 +284,12 @@ const ENDED = {
 const utcDate = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' UTC';
 function calmLine(r) {
   const id = String(r.id).replace(/[^\w:-]/g, '');
+  if (r.forced && r.state !== 'reclaimable') {
+    const status = r.frozen ? 'The chain is frozen. Check recovery in the wallet.'
+      : r.forcedOutcome === 'mined' ? 'Ethereum confirmed the forced entry.'
+      : 'The forced entry is unconfirmed. The wallet can retry the same proof with the leader.';
+    return `<p data-calm>${status} <a href="/starfish/wallet/">Open wallet</a></p>`;
+  }
   if (r.state === 'paused') return '<p data-calm>Automatic retries paused. Check both withdrawals in the wallet before sending again.</p>';
   if (r.kind !== 'deposit' && r.state === 'restarting') return '<p data-calm>Waiting for the leader to confirm this spend.</p>';
   if (r.kind !== 'deposit' && r.state === 'resending') return '<p data-calm>Resending the same spend…</p>';
