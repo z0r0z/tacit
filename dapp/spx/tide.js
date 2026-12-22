@@ -25,8 +25,8 @@ const MAINNET = {
   registry: null,
   born: null,
   node: 'https://api.tacit.finance/tide',
-  // the relay that sends completions and is paid from the box (as server/starfish-move.mjs for Starfish beta); null: the reader's wallet sends it
-  relay: null,
+  // the relay that sends completions and is paid from the box (server/tide-move.mjs, through the private route); null: the reader's wallet sends it
+  relay: '/tide-move',
   spx: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c',
   pair: '0x52c77b0cb827afbad022e6d6caf2c44452edbc39',
   weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
@@ -301,15 +301,18 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
       for (const until = Date.now() + waitMs; !(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n) && Date.now() < until;) { await pause(pollMs); b = await boxHolds(job.box, c); }
       const made = await boxMakes(b, c);
       if (!made) throw said('Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.');
-      const q = TIDE.relay ? await relayQuote() : { relay: null, tip: 0n };
-      const units = unitsFor(made, q.tip);
+      // the relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, and is told what that shows
+      const q = TIDE.relay ? await relayQuote().catch(() => null) : null;
+      const tip = q?.tip ?? 0n, units = unitsFor(made, tip);
       if (units <= 0n) throw said('What is in your box comes to less than the completion costs. Add a little more and press again.');
-      if (!q.relay && !(await confirm({ kind: 'self', box: job.box, from: host.address() }))) throw said('Your funds wait in your box. Press again whenever you like.');
+      if (!q && !(await confirm({ kind: 'self', box: job.box, from: host.address(), relayDown: !!TIDE.relay }))) throw said('Your funds wait in your box. Press again whenever you like.');
+      // a tip over a twentieth of the move is signed only once the reader has seen it
+      if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
       say('Proving the deposit on this device…');
       await wallet.completeBox(MOVE_BASE + job.n, TIDE.asset, units, {
-        refund: job.box, tip: q.tip, tipTo: q.relay, read: c.read, timeoutMs: 1,
-        onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') say(q.relay ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); },
-        ...(q.relay ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
+        refund: job.box, tip, tipTo: q?.relay ?? null, read: c.read, timeoutMs: 1,
+        onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); },
+        ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
       });
       job.units = String(units);
       finish(s.id);
@@ -378,6 +381,14 @@ export function amountText(base, decimals, places = 4) {
   return `${whole.toLocaleString('en-US')}${frac ? `.${frac}` : ''}`;
 }
 
+/// A base-unit amount shown to `digits` significant digits: one SPX/WETH LP is worth thousands of ETH, so a holder's share is a small fraction of one.
+export function sigText(base, decimals, digits = 4) {
+  const b = BigInt(base);
+  if (b <= 0n) return '0';
+  const lead = decimals - String(b).length;   // zeros after the point before the first digit, when below one
+  return amountText(b, decimals, Math.min(decimals, Math.max(2, lead + digits)));
+}
+
 const mounted = new WeakMap();
 /// Draws the Tide Pool panel into `root`. Called again it repaints with the page's current holdings.
 export function mountTide(root, host) {
@@ -421,7 +432,9 @@ export function mountTide(root, host) {
         host: h, wallet: w, job, say,
         mark: (id, st) => { S.marks[id] = st; const li = [...root.querySelectorAll('li[data-id]')].find((x) => x.dataset.id === id); if (li) li.dataset.s = st; },
         save: (j) => writeJob(pub, j),
-        confirm: (x) => globalThis.confirm(`Your connected wallet sends the last step and pays its gas.\n\nThat transaction is public: it shows ${x.from || 'your account'} with this box (${x.box}). For a move nobody can tie to you, wait for the relay, or send it from an account of its own. Continue?`),
+        confirm: (x) => globalThis.confirm(x.kind === 'tip'
+          ? `The relay takes ${sigText(x.tip, 22)} of the ${sigText(x.made, 22)} SPX/ETH LP in your box to pay the gas, more than a twentieth of it. Continue?`
+          : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the last step and pay its gas.\n\nThat transaction is public: it shows ${x.from || 'your account'} with this box (${x.box}). For a move nobody can tie to you, wait for the relay${x.relayDown ? ' (press again later)' : ''}, or send it from an account of its own. Continue?`),
       });
       S.done = job; writeJob(pub, null); S.job = null;
       say('');
@@ -441,7 +454,7 @@ export function mountTide(root, host) {
     if (!h.pub()) {
       body.push(el('button', { type: 'button', class: 'td-go', onclick: () => h.signIn() }, 'SIGN IN TO SEE YOUR SPX'));
     } else if (S.done) {
-      body.push(el('div', { class: 'td-done' }, `In the Tide Pool: ${amountText(BigInt(S.done.units || 0), 12, 4)} SPX/ETH LP, private. It shows in your balance once the next block lands, usually 5 to 20 minutes.`));
+      body.push(el('div', { class: 'td-done' }, `In the Tide Pool: ${sigText(BigInt(S.done.units || 0), 12)} SPX/ETH LP, private. It shows in your balance once the next block lands, usually 5 to 20 minutes.`));
     } else if (!p) {
       body.push(el('p', {}, 'Reading your V1 balance…'));
     } else {
@@ -449,7 +462,7 @@ export function mountTide(root, host) {
       const from = el('div', { class: 'td-side' }, el('small', {}, 'IN YOUR V1 POOL'), el('strong', {}, `${amountText(spxBase, 8, 2)} SPX`),
         p.eth > 0n ? el('em', {}, `+ ${amountText(ethBase, 18, 4)} ETH beside it`) : null, p.tac > 0n ? el('em', {}, `${amountText(p.tac, 8, 2)} TAC stays in V1, private`) : null);
       const to = el('div', { class: 'td-side to' }, el('small', {}, 'IN THE TIDE POOL'),
-        el('strong', {}, S.worth?.lp ? `≈ ${amountText(S.worth.lp, 18, 6)} LP` : 'SPX/ETH LP'),
+        el('strong', {}, S.worth?.lp ? `≈ ${sigText(S.worth.lp, 18)} LP` : 'SPX/ETH LP'),
         S.worth?.lp ? el('em', {}, `worth ≈ ${amountText(S.worth.spx, 8, 0)} SPX + ${amountText(S.worth.eth, 18, 4)} ETH, earning`) : el('em', {}, 'earning fees, private'));
       body.push(el('div', { class: 'td-flow' }, from, el('span', { class: 'td-arrow', 'aria-hidden': 'true' }, '→'), to));
       const groups = [...(S.holdings?.farms || []).filter((f) => BigInt(f.spx || 0) > 0n).map((f) => [`farm:${f.key}`, `${PAIR_WORD(f.pair)} farm position`]),

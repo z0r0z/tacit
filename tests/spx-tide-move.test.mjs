@@ -164,6 +164,34 @@ await check('with a relay, its tip is taken out of the units and the signed comp
   assert.equal(units, R.unitsFor(10n ** 12n * R.TIDE.scale, 5n * R.UNIT));
   assert.equal(typeof opts.submit, 'function');
 });
+await check('with the relay not answering, the reader is asked before their own wallet sends it, and told the relay is down', async () => {
+  globalThis.__tacitTide = undefined;   // no relay answers
+  const asked = [];
+  const r = await runOnce({ confirm: async (x) => { asked.push(x); return true; } });
+  await M.runMove(r.args);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].kind, 'self'); assert.equal(asked[0].relayDown, true); assert.equal(asked[0].box, BOX);
+  assert.equal(r.signed[0][3].tip, 0n);
+});
+await check('a relay tip over a twentieth of the move is signed only once the reader has seen it', async () => {
+  const R = await load(deployment);
+  const made = 10n ** 12n * R.TIDE.scale, tip = made / 10n / R.UNIT * R.UNIT;
+  globalThis.__tacitTide.relayFetch = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/quote') ? { ready: true, relay: '0x' + '66'.repeat(20), tip: String(tip) } : { state: 'mined', txHash: '0x' + 'ab'.repeat(32) }) });
+  const run = async (yes) => {
+    const asked = [], signed = [];
+    const side = v1(); side.st.spx.push({ key: 's', units: 10n, note: { v: 10n } }); side.feeOf = async () => 0n;
+    const job = R.newJob(0, BOX, R.planMove({ spx: [{ key: 's', units: 10n }] }), []);
+    const box = { created: true, eth: 0n, spx: 10n ** 12n, lp: 0n, wrapped: 0n, mint: (e, s) => s };
+    const p = R.runMove({ host: side, job, c: chainWith(box), waitMs: 0, pollMs: 0, confirm: async (x) => { asked.push(x); return yes; }, wallet: { completeBox: async (...a) => { signed.push(a); return a[3].submit('0x1234'); } } });
+    return { p, asked, signed };
+  };
+  const no = await run(false);
+  await assert.rejects(no.p, /wait in your box/);
+  assert.equal(no.asked[0].kind, 'tip'); assert.equal(no.asked[0].tip, tip); assert.equal(no.signed.length, 0);
+  const yes = await run(true);
+  await yes.p;
+  assert.equal(yes.signed[0][3].tip, tip);
+});
 await check('before the Tide Pool is on mainnet the box step holds, and the panel stays hidden without the flag', async () => {
   assert.equal(Off.deployed(), false);
   assert.equal(Off.tideOpen({ getItem: () => null }), false);
@@ -188,5 +216,8 @@ await check('amounts read as their decimals say', async () => {
   assert.equal(M.amountText(123_456_789n, 8, 2), '1.23');
   assert.equal(M.amountText(10n ** 22n * 3n, 22, 4), '3');
   assert.equal(M.amountText(143_902n * 10n ** 8n, 8, 0), '143,902');
+  assert.equal(M.sigText(23_456_789_000_000n, 18), '0.00002345', 'a small share of an LP keeps its digits');
+  assert.equal(M.sigText(3n * 10n ** 18n, 18), '3');
+  assert.equal(M.sigText(0n, 18), '0');
 });
 console.log(`\n${n} passed`);
