@@ -436,7 +436,8 @@ moves past it.
 
 ## The spend relation (`contracts/starfish/spend`)
 
-One Plonky3 AIR over KoalaBear, proven with a hiding FRI commitment (zero-knowledge). Every row is one Poseidon2 permutation
+One Plonky3 AIR over KoalaBear, proven with a hiding FRI commitment (the zero-knowledge design; what is checked about it is in the
+[Lean package README](../contracts/starfish/fv/privacy/README.md)). Every row is one Poseidon2 permutation
 (Plonky3's own Poseidon2 AIR); fixed columns pin each row's role: per input, the nullifier key from the spend key, the owner key,
 the salted owner, the leaf, 32 Merkle steps, the nullifier (37 rows); per output, its leaf. `compress(a, b)` is the first half of the
 permutation of a ‖ b with the input's first half added back (prefix8(P(x) + x)). The nullifier key is `compress(spend, [3, 0..])`,
@@ -812,6 +813,13 @@ block takes:
 Wallets also hand the node registrations (`POST /register`), each signed by its registrant: the leader sends them to the ERC-6538
 registry from its key, or `REGISTRAR_KEY` (`registerKeysOnBehalf`, the whole v2 address as extra calldata after the call), at most `REGISTER_PER_HOUR` an
 hour (30 by default), and keeps the node's address book filled from what the registry holds (`starfish-leader/registry.mjs`).
+
+**Prover timings.** Once both prover results settle, the leader logs one `proverLegs` record per attempt, including failed attempts.
+Count each record separately, since retries can share a `height`. Each of `ziren` and `sp1` has an `outcome` and elapsed `ms` from
+command launch through local output checks, including remote round trips. A `success` means the command supplied a well-formed
+proof string and matching public values. Verification, settlement and landing happen later. A command or output error is `failed`,
+a deadline expiry is `timeout`, and the peer stopped because of either is `cancelled`. Exclude cancellations, `stub` and `disabled`
+from prover failure rates. The last two have zero duration. An interrupted leader may leave no record.
 
 ## The wallet (`contracts/starfish/wallet`)
 

@@ -4927,8 +4927,11 @@ async function handleProfile(req, env, url, cors) {
 }
 // What the shop has sold (worker/src/shop-sales.js): the cron keeps TacitShop's Sold events, GET /shop/sales?limit=&c=&id= gives the recent sales, the totals and one card's history.
 let _sales = null;
+// Every shop the shelf is read from: SHOP_ADDR, and SHOP_ADDR_V2 (the royalty shop) when it is set. Both are folded onto one shelf, as the page folds them.
+const shopAddrs = (env) => [env.SHOP_ADDR, env.SHOP_ADDR_V2].filter((a) => /^0x[0-9a-fA-F]{40}$/.test(String(a || ''))).map((a) => a.toLowerCase());
 const shopSales = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_sales ||= makeShopSales({
-  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: env.SHOP_ADDR.toLowerCase(), fromBlock: Number(env.SHOP_FROM_BLOCK || 26526996),
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: shopAddrs(env),
+  fromBlock: Math.min(Number(env.SHOP_FROM_BLOCK || 26526996), ...(env.SHOP_V2_FROM_BLOCK ? [Number(env.SHOP_V2_FROM_BLOCK)] : [])),
   rpc: (method, params) => nftRpcAny(env, method, params),
   pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
   log: (m) => console.log(m),
@@ -4945,7 +4948,8 @@ async function governFeedTick(env) { await governFeed(env)?.tick(); }
 // GET /shop/listings: what is for sale on TacitShop, checked against the chain and ready to buy (worker/src/shop-listings.js); the cron keeps the folded events.
 let _listings = null;
 const shopListings = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_listings ||= makeShopListings({
-  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: env.SHOP_ADDR.toLowerCase(), fromBlock: Number(env.SHOP_FROM_BLOCK || 26526996),
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: shopAddrs(env),
+  fromBlock: Math.min(Number(env.SHOP_FROM_BLOCK || 26526996), ...(env.SHOP_V2_FROM_BLOCK ? [Number(env.SHOP_V2_FROM_BLOCK)] : [])),
   rpc: (method, params) => nftRpcAny(env, method, params),
   pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
   log: (m) => console.log(m),

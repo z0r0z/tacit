@@ -10,8 +10,6 @@ import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFa
 import { rememberOwed } from '/trade/rewards-dot.js?cb=f63f88ea';
 import { readTasks, readBtcHold, readBtcPool, readStarfish } from '/rewards/earn.js?cb=85eb2477';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
-import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
-import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 
 const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1', PENDING = 'tacit-rewards-pending-v1';
@@ -315,7 +313,7 @@ async function settledDay(address, was) {
     kept.delete('cap'); kept.delete(`points:${address}`);
     const p = await readPoints(address);
     if (out.dataset.address !== address) return;
-    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); claimedNow(address, null, p0(p)); return; }
+    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); return; }
     await sleep(60e3);   // the day's TAC is counted a little after its clock
   }
 }
@@ -376,6 +374,12 @@ async function signedIn(address) {
   if (!mine) throw new Error('Your wallet did not share an account.');
   if (mine !== address) throw new Error(`Your wallet is on ${short(mine)}. Switch it to ${short(address)} to claim.`);
 }
+// A wallet with no ETH cannot pay for the claim, and some wallets (Phantom) then fail with only "Unexpected error": say it plainly before asking the wallet.
+async function gasCheck(address) {
+  let bal = null;
+  try { bal = BigInt(await readRpc('eth_getBalance', [address, 'latest'], undefined, { health })); } catch { return; }   // unreadable: let the wallet decide
+  if (bal === 0n) throw new Error('This wallet has no ETH to pay the network fee. Send it a little ETH (about 0.003) on Ethereum, then claim.');
+}
 async function pointsTx(address, season = SEASON1) {
   const attempt = async (c) => {
     if (!c) throw new Error('Could not read your claim just now. Nothing was sent: try again in a moment.');
@@ -420,6 +424,7 @@ async function claim(kind, address, btn, to = '') {
       }
     }
     await signedIn(address);
+    await gasCheck(address);
     btn.textContent = 'Confirm in your wallet…'; react('think');
     const send = (t) => wallet.sendTx({ to: t.to, data: t.data, from: address });
     const key = `${kind}:${address}`, earlier = pendingOf()[key], was0 = earlier ? await pendingState(earlier) : null, state = was0?.state ?? null;
@@ -446,7 +451,7 @@ async function claim(kind, address, btn, to = '') {
         s2 = await readSeason2(address);
         if (!(s2?.state === 'live' && s2.owed >= was)) break;
       }
-      if (s2 && out.dataset.address === address) { paint('#c-pts2', season2Row(s2, address)); claimedNow(address, null, null, claimed2(s2)); tot.pts2 = owed2(s2); paintTotal(); }
+      if (s2 && out.dataset.address === address) { paint('#c-pts2', season2Row(s2, address)); tot.pts2 = owed2(s2); paintTotal(); }
       return;
     }
     let a, p;
@@ -457,7 +462,7 @@ async function claim(kind, address, btn, to = '') {
       if (!(kind === 'airdrop' ? a.claimable : !p.error && p.owed >= was)) break;
     }
     if (out.dataset.address === address) {
-      paint('#c-air', airdropRow(a, address)); paintPoints(address, p); claimedNow(address, a0(a), p0(p));
+      paint('#c-air', airdropRow(a, address)); paintPoints(address, p);
       tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || !!p.error || tot.bad; paintTotal();
     }
   } catch (e) {
@@ -466,42 +471,6 @@ async function claim(kind, address, btn, to = '') {
     say(`<p class="note-claim st ${soft ? 'mute' : 'warn'}">${esc(e.message || 'The claim did not go through.')}${hash ? ` · ${txLink(hash)}` : ''}</p>`);
     btn.textContent = label;
   } finally { claiming = false; if (btn.isConnected) btn.disabled = false; }
-}
-
-let got = { address: null, air: 0n, pts: 0n, pts2: 0n }, bwMod = null, bwSeq = 0;
-const bwQuotes = new Map();
-const a0 = (s) => (s && s.claimed && s.amountWei ? BigInt(s.amountWei) : 0n);
-const p0 = (v) => (v && !v.error && v.claimed > 0n ? v.claimed : 0n);
-const rpcOf = (method, params) => (method === 'eth_call' ? call(params[0]) : Promise.reject(new Error(`${method} is not read here`)));
-function quoteFor(wei) {
-  return keepFor(bwQuotes, String(wei), () => (bwMod ||= import('/vault/quote.js?cb=81d2ae32').catch((e) => { bwMod = null; throw e; })).then((m) => m.quoteBorrow({ tac: wei, rpc: rpcOf })));
-}
-function keepFor(map, key, make) {
-  const hit = map.get(key);
-  if (hit && Date.now() - hit.at < KEEP) return hit.p;
-  const p = make(); map.set(key, { at: Date.now(), p }); p.catch(() => map.delete(key));
-  return p;
-}
-const BW_DP = { usd: 2, eth: 4 };
-function borrowLine(q) {
-  const open = ['usd', 'eth'].map((k) => q?.[k]).filter((v) => v?.state === 'open'), fig = (v) => `${esc(tac(v.amount, BW_DP[v.key]))} ${v.sym}`;
-  if (!open.length) {
-    if (q && ['usd', 'eth'].every((k) => q[k]?.state === 'closed')) return '<p class="bw-l">Borrowing against TAC is not open right now. <a class="bw-alt" href="/vault/">See the vaults →</a></p>';
-    return '<p class="bw-l"><a class="bw-go" href="/vault/">Borrow TACD or TACE against the TAC you claimed →</a></p>';
-  }
-  const [a, b] = open;
-  return `<p class="bw-l"><a class="bw-go" href="${esc(a.href)}">Borrow up to <b>${fig(a)}</b> against the TAC you claimed →</a>${b ? `<a class="bw-alt" href="${esc(b.href)}">or ${fig(b)}</a>` : ''}</p>`;
-}
-function claimedNow(address, air, pts, pts2) {
-  if (got.address !== address) return;
-  if (air != null) got.air = air;
-  if (pts != null) got.pts = pts;
-  if (pts2 != null) got.pts2 = pts2;
-  const el = $('#c-bw'), total = got.air + got.pts + got.pts2, my = ++bwSeq;
-  if (!el || out.dataset.address !== address) return;
-  if (total <= 0n) { el.innerHTML = ''; return; }
-  if (!$('#bw')) el.innerHTML = `<section class="card slim bw" id="bw">${borrowLine(null)}</section>`;
-  quoteFor(total).then((q) => q, () => null).then((q) => { const box = $('#bw'); if (my === bwSeq && box && out.dataset.address === address) { const h = borrowLine(q); if (box.__h !== h) { box.__h = h; box.innerHTML = h; } } });
 }
 
 const json = (url) => fetch(url, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -521,8 +490,7 @@ function paintPrivate(list) {
   if (host.__priv === h) return;
   host.__priv = h;
   $$('#farms [data-priv]').forEach((e) => e.remove());
-  const at = $('#lp-usd');
-  if (at) at.insertAdjacentHTML('beforebegin', h); else host.insertAdjacentHTML('beforeend', h);
+  host.insertAdjacentHTML('beforeend', h);
 }
 // The holder's own private positions (rewards/farms.js): loaded on the first press, so the page reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
@@ -556,15 +524,6 @@ function notePoints(c) {
   }
   $('#pts-f').textContent = over ? '' : tac(BigInt(c.program.dayBudgetWei || 0), 0);
   $('#pts-s').innerHTML = over ? `${dot(false)}The program has ended` : `${dot(true)}Day ${c.programDay} of ${c.programDays} · split by points`;
-}
-// TACD's and TACE's pools: shown while the liquidity campaign pays for them and one of them trades, each with the most a dollar in one of them earns a year
-function noteLiquidity(c, tacUsd = 0) {
-  for (const [key, id] of [['usd', 'lp-usd'], ['eth', 'lp-eth']]) {
-    const row = $(`#${id}`), apr = c ? bestApr(c, key, tacUsd) : null;
-    row.hidden = !c || notTrading(c, key);
-    row.classList.remove('wait');
-    row.querySelector('.apr').textContent = apr == null ? '' : aprText(apr);
-  }
 }
 const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
@@ -609,8 +568,6 @@ function readEarn() {
   facts.then(noteFarm);
   Promise.all([get('farm/program?network=mainnet'), spot, facts]).then(([prog, px, f]) => { PROG = prog; paintPrivate(privateFarms(prog, f?.tacEth || 0, px)); }, () => paintPrivate([]));
   capNow().then(notePoints, () => {});
-  const synths = Object.fromEntries(DEPLOYMENTS.vaults.map((v) => [v.key, v.hint?.synth]).filter(([, a]) => a));
-  Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }), spot, facts]).then(([c, px, f]) => noteLiquidity(c, (px.ethUsd || 0) * (f?.tacEth || 0)), () => noteLiquidity(null));
   readTasks(json).then(noteTasks, () => noteTasks(null));
   readBtcHold(json).then(noteBtcHold, () => {});
   readBtcPool(json).then(noteBtcPool, () => {});
@@ -807,8 +764,7 @@ async function run(raw) {
     if (my !== seq) return;
     remember(q);
     out.dataset.address = who.address;
-    out.innerHTML = `${whoLine(who, q)}${YOURS}<div id="c-bw"></div>`;
-    got = { address: who.address, air: 0n, pts: 0n, pts2: 0n };
+    out.innerHTML = `${whoLine(who, q)}${YOURS}`;
     tot = { address: who.address, air: null, pts: null, pts2: 0n, farm: null, bad: false }; stakeOf = null;
     paintWallet();
     try { history.replaceState(null, '', `?q=${encodeURIComponent(q)}`); } catch { }
@@ -821,12 +777,12 @@ async function run(raw) {
       else if (can.air === false && can.pts === false) { given = true; react('down'); said('Nothing to claim'); }
       else if (can.air !== null && can.pts !== null) { given = true; react('idle'); }
     };
-    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); claimedNow(who.address, a0(s), null); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
-    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); claimedNow(who.address, null, p0(v)); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
+    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
     // season 2: asked beside the others and waited for by nothing (the lookup ends without it); its row is drawn when it answers, quietly, whatever it says
     readSeason2(who.address, ctl.signal).then((s2) => {
       if (my !== seq) return;
-      paint('#c-pts2', season2Row(s2, who.address)); claimedNow(who.address, null, null, claimed2(s2)); tot.pts2 = owed2(s2); paintTotal();
+      paint('#c-pts2', season2Row(s2, who.address)); tot.pts2 = owed2(s2); paintTotal();
       if (owed2(s2) > 0n && !(can.air === true || can.pts === true)) { given = true; react('up'); said('Something to claim'); }
     }, () => {});
     const fm = readFarmFor(who.address);
@@ -867,7 +823,7 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-clear]')) { store.set(RECENT, '[]'); showRecent(); return; }
   if (e.target.closest('[data-again]')) {
     const a = out.dataset.address;
-    if (a && e.target.closest('[data-again]').dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paint('#c-pts2', season2Row(s2, a)); claimedNow(a, null, null, claimed2(s2)); tot.pts2 = owed2(s2); paintTotal(); } }); }
+    if (a && e.target.closest('[data-again]').dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paint('#c-pts2', season2Row(s2, a)); tot.pts2 = owed2(s2); paintTotal(); } }); }
     else if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; paintTotal(); } }); }
     return;
   }

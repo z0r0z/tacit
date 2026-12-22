@@ -1,17 +1,17 @@
-// tacit.finance/farm: the farms that pay TAC now, a tile each, and the one picked opened in place with an amount of ETH and one press.
+// tacit.finance/farm: funded pools, followed by the farms.
 // The TAC/ETH farm is the Precision farm's own form (trade/farm.js, as /trade/tac/ and /rewards/ mount it): one transaction from the
 // wallet. A private farm is this page's form over farm/zap.js: the share is proved, one transaction puts the ETH in and makes the share
 // private, and the relay bonds it. What the key holds in the private farms is the rewards page's panel (rewards/farms.js), on one
-// sign-in with the deposits. The borrow markets' pools are joined on the vault page: their tiles lead there.
-// Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js, trade/lp-campaign.js), so a farm's APR is the same on each.
+// sign-in with the deposits.
+// Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so a farm's APR is the same on each.
+import { LIST as swapTokens } from '/swap/tokens.js?cb=73f33d2c';
+import { loadPools, ranked } from '/farm/pools.js?cb=bf71f86a';
 import { makeConnect } from '/trade/connect.js?cb=19feee56';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { day as dayFmt } from '/trade/fmt.js?cb=172824e5';
 import { aprText, readPrecision, readSpot, readStake, privateFarms, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
-import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
-import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { exitSaid, walletSettle, ownWhy } from '/farm-ops.js?cb=c5192cc4';
 import { quoteEthToToken } from '/swap/route.js?cb=5238ddec';
 import { zapPlanExt, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
@@ -101,8 +101,8 @@ function confetti() {
 }
 const cheer = (words) => { react('up', 4200); confetti(); said(words); import('/reward-pop.js').then((m) => m.chime(), () => {}); };
 
-// ── what is read: the Precision farm, the private farms' program, the prices, the borrow markets' campaign, the wallet's stake ──
-const S = { ext: new Map(), pub: null, prog: null, priv: [], px: {}, camp: null, stake: null, mine: new Map(), read: false, failed: false, mk: new Map() };
+// ── what is read: the Precision farm, the private farms' program, the prices, the wallet's stake ──
+const S = { ext: new Map(), pub: null, prog: null, priv: [], px: {}, stake: null, mine: new Map(), read: false, failed: false, mk: new Map() };
 // the farms a deposit of ETH goes into from here, in the menu's order: known before anything is read, filled in as it is
 const BASE = [
   { id: 'tac-eth', kind: 'public', name: 'TAC / ETH', icons: ['tac', 'eth'] },
@@ -233,11 +233,11 @@ async function readAll() {
   const facts = readPrecision(call).catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
   const prog = api('/farm/program?network=mainnet');
-  const synths = Object.fromEntries(DEPLOYMENTS.vaults.map((v) => [v.key, v.hint?.synth]).filter(([, a]) => a));
   facts.then((f) => { if (f) { S.pub = f; paint(); readStakeNow(); } });
   Promise.all([facts, prog, spot]).then(([f, p, px]) => {
     S.px = { ethUsd: px?.ethUsd ?? S.px.ethUsd ?? null, btcUsd: px?.btcUsd ?? S.px.btcUsd ?? null };            // a price that cannot be read now keeps the last good one: the market check is what a deposit's loss is held to
     if (p?.pools) { S.prog = p; S.priv = privateFarms(p, f?.tacEth || 0, S.px); }
+    refreshPools();
     S.read = true; S.failed = !f && !p;
     paint();
     readMarkets();                                                              // the public price of a coin with no price of its own here (SPX)
@@ -245,7 +245,6 @@ async function readAll() {
     if (!VIEW && location.hash.length > 1) route();                             // a link to a farm only the program names
     else if (VIEW?.kind === 'public' && pubUi) mountPublic();
   });
-  Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }).catch(() => null), spot, facts]).then(([c, px, f]) => { S.camp = { c, tacUsd: (px?.ethUsd ?? S.px.ethUsd ?? 0) * (f?.tacEth || 0) }; paintMarkets(); });
 }
 async function readStakeNow() {
   const who = W.account;
@@ -301,16 +300,6 @@ function costWhy(f) {
     : ratio - 1 >= 0.05 ? `This pool’s price for ${other} is ${pctTxt((ratio - 1) * 100)} above the market’s, and half of a deposit of ETH is swapped at it.`
     : 'A small pool: half of a deposit of ETH is swapped inside it, which moves its price.';
 }
-function paintMarkets() {
-  const { c, tacUsd } = S.camp || {};
-  for (const a of $$('#dishes a[data-market]')) {
-    const key = a.dataset.market, idle = !!c && notTrading(c, key), apr = c && !idle ? bestApr(c, key, tacUsd) : null;
-    a.closest('li').hidden = !!S.camp && (!c || idle);                           // the campaign is over or not answering, or these pools trade outside their range: nothing to join now
-    a.classList.toggle('off', !!S.camp && apr == null);
-    $('.apr', a).textContent = apr == null ? '' : aprText(apr);
-    $('.kind', a).textContent = idle ? 'Not trading now' : 'Borrow market';
-  }
-}
 function paint() {
   FARMS = farms();
   if (VIEW && S.read && !farmOf(VIEW.id)) route();                                // the farm opened from a link is not one the program names: back to the menu
@@ -338,7 +327,7 @@ function show(f, { first = false } = {}) {
     VIEW = f;
     document.documentElement.dataset.view = f ? 'farm' : 'menu';
     $('#menu').hidden = !!f; $('#station').hidden = !f;
-    document.title = f ? `tacit farm · ${f.name}` : 'tacit farm';
+    document.title = f ? `tacit farm · ${f.name}` : 'tacit pools';
     if (f) { openStation(f); scrollTo(0, 0); } else scrollTo(0, menuY);
     if (f && was && !calm) { const k = $('.kitchen'); k.style.animation = 'none'; void k.offsetWidth; k.style.animation = ''; }      // another farm: its card rises in again
   };
@@ -874,6 +863,74 @@ function onWallet() {
   gate();
   if (Z.q && !Z.busy) requote();
 }
+
+
+const poolLogos = new Map(swapTokens.map(t => [t.a.toLowerCase(), t.l]));
+const poolMarks = new Map([
+  ['0xa1313eb9f3a445606d9583bcac3ebeb56a858279', 'tac'],
+  ['0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 'spx'],
+  ['0xa0f6b02561c8ef08335b69ad25e022c0b342147c', 'tacd'],
+  ['0x9de27883c5dc9db47be12e595d59b8f1abec8570', 'tace'],
+  ['0xdf1d99148beb7a9aff1d95c49b3d22b7ed90d696', 'cbtc'],
+  ['0x23cacffac2674514a6d4f6cd420b4cc2ac921564', 'cusd'],
+]);
+function poolIcons(row) {
+  const icons = row.name.split(' / ').map((symbol, i) => {
+    const token = row.tokens[i]?.toLowerCase();
+    if (/^0x0{40}$/.test(token)) return tk(row.kind === 'Private' ? 'teth' : 'eth');
+    if (poolMarks.has(token)) return tk(poolMarks.get(token));
+    const logo = poolLogos.get(token);
+    if (logo) return `<img class="tk" alt="" src="${esc(logo)}">`;
+    return `<span class="tk initials">${esc(symbol.slice(0, 2).toUpperCase())}</span>`;
+  });
+  return `<span class="pairtk" aria-hidden="true">${icons.join('')}</span>`;
+}
+let poolRows = [], poolMessage = 'Finding funded pools…', sorting = 'tvl', direction = -1, loading = false;
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+const money = v => v == null ? '—' : v > 0 && v < .01 ? '<$0.01' : dollars.format(v);
+function renderPools(rows = poolRows, message = poolMessage) {
+  poolRows = rows;
+  poolMessage = message;
+  const term = $('#pool-search').value.trim().toLowerCase();
+  const matches = rows.filter(r => [r.name, r.id, r.kind].some(v => v.toLowerCase().includes(term)));
+  $('#pool-rows').innerHTML = ranked(matches, sorting, direction).map(r => {
+    const name = r.href ? `<a href="${esc(r.href)}">${esc(r.name)}</a>` : esc(r.name);
+    return `<tr><td title="${esc(r.id)}">${poolIcons(r)}${name}<small>${r.fee == null ? '' : r.fee / 100 + '%'}</small></td>
+      <td>${r.kind}</td><td>${esc(money(r.tvl))}</td><td>${esc(money(r.volume))}</td><td>${aprText(r.apr) || '—'}</td></tr>`;
+  }).join('');
+  $('#pool-status').textContent = term && !matches.length ? 'No matching pools.' : message;
+}
+async function refreshPools() {
+  if (loading) return;
+  loading = true;
+  try { await loadPools({ getUx, rpc, call, state: S, render: renderPools, readReserves }); }
+  catch { renderPools(poolRows, 'Pools could not be refreshed. Retrying shortly.'); }
+  finally { loading = false; }
+}
+$('#pool-search').addEventListener('input', () => renderPools());
+for (const button of document.querySelectorAll('#explorer [data-sort]')) button.onclick = () => {
+  direction = sorting === button.dataset.sort ? -direction : -1;
+  sorting = button.dataset.sort;
+  $('#explorer [aria-sort]').removeAttribute('aria-sort');
+  button.parentElement.setAttribute('aria-sort', direction < 0 ? 'descending' : 'ascending');
+  renderPools();
+};
+$('#pool-new').onclick = () => {
+  const form = $('#pool-create');
+  form.hidden = !form.hidden;
+  $('#pool-new').setAttribute('aria-expanded', String(!form.hidden));
+  if (!form.hidden) $('#pool-token').focus();
+};
+$('#pool-token').oninput = e => e.target.setCustomValidity('');
+$('#pool-create').onsubmit = e => {
+  e.preventDefault();
+  const input = $('#pool-token');
+  if (/^0x0{40}$/.test(input.value)) {
+    input.setCustomValidity('Enter an ERC-20 token contract.');
+    return input.reportValidity();
+  }
+  location.assign('/#card=earn:ether:' + input.value.toLowerCase() + '&lp=1');
+};
 
 route({ first: true });
 paintTiles();

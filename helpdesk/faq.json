@@ -175,12 +175,14 @@
   ]
  },
  {
-  "q": "Can the team change the airdrop's merkle root or upgrade the airdrop contract?",
+  "q": "Can the team change the airdrop's merkle root, upgrade the contract, or take the unclaimed TAC?",
   "src": "AIRDROP.md",
-  "a": "No. The token, merkle root, claim deadline, guardian, pool and pool asset id are fixed at deployment. There is no owner, no proxy and no upgrade path.",
+  "a": "The token, merkle root, claim deadline, guardian, pool and pool asset id are fixed at deployment, and there is no owner, no proxy and no upgrade path, so nobody can change who is owed what. But the guardian, the ops multisig, can pause claims and can sweep TAC out of the contract at any time, before or after the deadline. That is the recovery route if something is wrong, and how the remainder is collected afterwards. The multisig is two-of-five with a built-in one-hour delay, so a pause or a sweep takes at least an hour on the standard path.",
   "facts": [
-   "cannot be changed",
-   "no owner, no proxy and no upgrade path"
+   "no owner, no proxy and no upgrade path",
+   "pause / unpause claims",
+   "at any time, before or after the deadline",
+   "two-of-five with a built-in one-hour delay"
   ]
  },
  {
@@ -264,6 +266,138 @@
    "Groth16 verifier on BN254",
    "Its ciphertext is 7.88 GiB at 100-bit security",
    "that setup is what this ceremony produces"
+  ]
+ },
+ {
+  "q": "Can I earn on my TAC or ETH by putting it into Starfish?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "Yes. Each asset in Starfish (ETH, TAC, DAI and wstETH) has its own pool, and you own a share of it. Payments and withdrawals leave a fee in the pool, so your share is worth more as people use Starfish. There is nothing to claim: the gain is in the value of your balance.",
+  "facts": [
+   "Each asset has its own pool",
+   "your share is worth more as people use Starfish",
+   "There's nothing to claim"
+  ]
+ },
+ {
+  "q": "What does Earn as wstETH mean when I deposit ETH into Starfish?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "When you deposit ETH you can pick Earn as wstETH, which adds Lido staking on top of the pool fees. Keeping it as ETH earns the pool fees only.",
+  "facts": [
+   "Pick Earn as wstETH",
+   "Lido staking on top of the pool fees"
+  ]
+ },
+ {
+  "q": "Can I always get my money out of Starfish?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "Yes. Usually you press Withdraw and it goes out in an upcoming block. If you are being ignored, after an hour the wallet lets you send the withdrawal to the contract yourself (you pay the gas and an ETH escrow, and it is public). If a deposit is stuck you can reclaim it from the contract after 7 days.",
+  "facts": [
+   "You can always get your money out",
+   "After an hour the wallet lets you send the withdrawal to the contract yourself",
+   "reclaim it from the contract after 7 days"
+  ]
+ },
+ {
+  "q": "What can I actually do with TAC?",
+  "src": "TAC.md",
+  "a": "TAC makes private payments on Bitcoin and on the Tacit chain on Ethereum, pays for gas on a public swap or pool entry instead of ETH, pays people who prove for the network, lowers your relayed exit fee, boosts your points, and gives you a vote. You can also deposit it into Starfish, where it sits in its own pool. TAC is also the collateral for the TACD (a dollar) and TACE (ether) vaults. The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw.",
+  "facts": [
+   "Private payments, on Bitcoin and on Ethereum",
+   "Pays for gas",
+   "Pays for proofs",
+   "TAC is the collateral for the TACD (a dollar) and TACE (ether) vaults",
+   "The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw",
+   "Cheaper exits",
+   "Boosted points",
+   "A vote"
+  ]
+ },
+ {
+  "q": "Can I pay gas in TAC instead of ETH?",
+  "src": "TAC.md",
+  "a": "Yes, for a public swap or pool entry. You sign one order and a solver submits it through TacitGasRelay, which pays the solver's fee in that same token. The contract is immutable and calls only the routers it was deployed with.",
+  "facts": [
+   "A public swap or pool entry can be paid in TAC",
+   "TacitGasRelay",
+   "The contract is immutable and calls only the routers it was deployed with"
+  ]
+ },
+ {
+  "q": "Can I borrow against my TAC without selling it?",
+  "src": [
+   "TAC.md",
+   "README.md"
+  ],
+  "a": "No. The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw. If you already have a TACD (a dollar) or TACE (ether) loan against TAC, repay it, add TAC to keep it safe, or withdraw at tacit.finance/vault. Borrowing cUSD against cBTC, which you mint by locking Bitcoin, is separate and stays live.",
+  "facts": [
+   "The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw",
+   "tacit.finance/vault",
+   "Borrow cUSD against cBTC collateral",
+   "Mint cBTC against reflected BTC locks"
+  ]
+ },
+ {
+  "q": "Can I earn TAC?",
+  "src": "TAC.md",
+  "a": "Yes. Anyone with a computer can prove for the network and earn TAC. The prove page at tacit.finance/prove explains what hardware you need.",
+  "facts": [
+   "Anyone with a computer can prove for the network and earn TAC",
+   "tacit.finance/prove"
+  ]
+ },
+ {
+  "q": "Does the project sell the TAC it collects in fees?",
+  "src": "TAC.md",
+  "a": "No. Fees paid in TAC are never sold: the relay moves the TAC it collects to the protocol reserve once it reaches 100 TAC, and the one-time fee on TACD and TACE loans goes to the reserve too. The reserve is not sold either: it is used for liquidity, rewards and grants. Separately, 10% of the relay's fee income goes to TacBuyback, which buys TAC for the reserve.",
+  "facts": [
+   "Fees paid in TAC are never sold",
+   "once it reaches 100 TAC",
+   "The reserve is not sold",
+   "10% of the relay's fee income goes to buybacks"
+  ]
+ },
+ {
+  "q": "Can I deposit TAC into Starfish, and does it earn?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "Yes. Starfish takes ETH, TAC, DAI and wstETH, and each asset has its own pool, so TAC sits in the TAC pool. Payments and withdrawals leave a fee in the pool, so your share is worth more as people use Starfish, and there is nothing to claim.",
+  "facts": [
+   "Deposit ETH, TAC, DAI or wstETH",
+   "Each asset has its own pool",
+   "your share is worth more as people use Starfish"
+  ]
+ },
+ {
+  "q": "How do I claim the TAC airdrop, and can I send it somewhere else?",
+  "src": "AIRDROP.md",
+  "a": "Use tacit.finance/rewards: look up any address or .eth, .wei or .gwei name and claim from the account itself. You can claim to the same address, use claimTo to send it to another address, or claimAndShield to deposit it straight into the confidential pool. Each allocation can be claimed once, for exactly its amount, and anyone can submit a claim for a recipient but the TAC always goes to the recipient's own address.",
+  "facts": [
+   "tacit.finance/rewards",
+   "claimTo",
+   "claimAndShield",
+   "the TAC always goes to the recipient's own address"
+  ]
+ },
+ {
+  "q": "When does the TAC airdrop claim window close?",
+  "src": [
+   "AIRDROP.md",
+   "DEPLOYMENTS.md"
+  ],
+  "a": "The deadline is fixed in the contract and cannot be changed: the claim deadline is 2026-12-20 21:50 UTC. It is the last second at which a claim is accepted; from the next second on every claim path reverts.",
+  "facts": [
+   "2026-12-20 21:50 UTC",
+   "from the next second on every claim path reverts"
+  ]
+ },
+ {
+  "q": "What are the TAC launch farms, and is there a lock?",
+  "src": "FARMS.md",
+  "a": "Liquidity providers on three confidential AMM pairs can bond their LP-share notes into one on-chain program and earn TAC for as long as the shares stay bonded. Epoch 1 was 99,700 TAC over 90 days from 2026-09-20 (UTC). There is no lock on any pool, so you can unbond at any time. Rewards come as wTAC, a 1:1 wrapper of TAC, and redeeming a wTAC note to plain TAC takes a few more steps.",
+  "facts": [
+   "99,700 TAC over 90 days from 2026-09-20",
+   "No lock on any pool",
+   "wTAC",
+   "a 1:1 ERC20 wrapper of TAC"
   ]
  }
 ]

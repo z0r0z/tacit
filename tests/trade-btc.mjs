@@ -16,6 +16,7 @@ import { RPC_HOSTS } from './eth-hosts.mjs';
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixtures/', import.meta.url).pathname;
 const WEB = 22000 + Math.floor(Math.random() * 900);
+const LAUNCH = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {};      // a machine without the bundled browser points at its own
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -64,8 +65,8 @@ async function stubWallet(ctx) {
 // The page reads its last trade from the newest fill on the tape, so a "trade a minute old" is the ring's newest fill moved to now.
 const freshTrades = (t) => { const ts = asset.trades.map((x) => x.ts), newest = Math.max(...ts); return asset.trades.map((x) => (x.ts === newest ? { ...x, ts: t } : x)); };
 
-async function openPage(viewport, { wallet = false, hash = '#btc=on', query = '', utxos = [], delay = 0, utxoHold = 0, taprootCoin = false, stored = null, live = false, fresh = false, empty = false, makers = false, noMakers = false } = {}) {
-  const browser = await chromium.launch();
+async function openPage(viewport, { wallet = false, hash = '#btc=on', query = '', utxos = [], delay = 0, utxoHold = 0, taprootCoin = false, stored = null, live = false, fresh = false, empty = false, makers = false, noMakers = false, slowOnly = false } = {}) {
+  const browser = await chromium.launch(LAUNCH);
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
   const walletLog = wallet ? await stubWallet(ctx) : null;
   const seen = { api: new Set(), explorer: new Set(), posts: [], unmatched: new Set() };
@@ -77,7 +78,7 @@ async function openPage(viewport, { wallet = false, hash = '#btc=on', query = ''
     seen.api.add(`${route.request().method()} ${path}`);
     if (route.request().method() !== 'GET') { seen.posts.push(`${path}`); return route.fulfill(ok200({ error: 'not served in this test' })); }
     if (/preauth-sales$/.test(path)) return route.fulfill(ok200(empty ? { ...sales, sales: [] } : sales));
-    if (/bid-intents$/.test(path)) return route.fulfill(ok200(empty ? { ...bids, intents: [] } : bids));
+    if (/bid-intents$/.test(path)) return route.fulfill(ok200(empty ? { ...bids, intents: [] } : slowOnly ? { ...bids, intents: bids.intents.filter((x) => !x.watchtower) } : bids));
     if (path === '/market') return route.fulfill(ok200(makers ? marketFresh : market));
     if (path === '/petch-assets') return route.fulfill(ok200(petch));
     if (path === `/assets/${AID}`) { const t = Math.floor(Date.now() / 1000) - 90; return route.fulfill(ok200(fresh ? { ...asset, last_trade: { ...(asset.last_trade || {}), ts: t }, mark_price: { ...(asset.mark_price || {}), ts: t }, trades: freshTrades(t) } : asset)); }
@@ -147,6 +148,18 @@ try {
   await ladderReady(p);
   ok(!(await p.$('#ladders [data-btc]')) && (await p.evaluate(() => localStorage.getItem('tacit-trade-btc'))) === '0', '#btc=off takes them away in this browser');
   await r.browser.close();
+  // A bid the watchtower settles sells within minutes; one that waits for its bidder is marked SLOW on its row, with a key under the book. When every bid waits, a mark on each row
+  // only repeats what the note says once, so the marks and the key are drawn only when the book has both kinds.
+  for (const slowOnly of [false, true]) {
+    r = await openPage({ width: 1280, height: 900 }, { hash: '', slowOnly });
+    p = r.page;
+    await ladderReady(p);
+    await until(p, () => document.querySelectorAll('#ladders .ob-bids .ob-row').length >= 1 && /\d+ bids?/.test(document.querySelector('#depth-note')?.textContent || ''), null, 60000);
+    const note = (await text(p, '#depth-note')).replace(/\s+/g, ' '), marks = (await p.$$('#ladders .ob-bids .ob-tag.slow')).length, key = !!(await p.$('#depth-note .ob-key .ob-tag.slow'));
+    if (slowOnly) ok(/\d+ bids \([\d,]+ TAC\) settle only when the bidder is online, which can take hours\./.test(note) && marks === 0 && !key, `when every bid waits for its bidder the note says so once: no SLOW mark on each row and no key for a mark that is not there (${note.slice(0, 160)})`);
+    else ok(/\d+ bids \([\d,]+ TAC\)\.\s*slow\s*sells only when the bidder is online, which can take hours/.test(note) && marks > 0 && key, `when some bids settle on their own the SLOW mark is on the ones that wait, with its key once under the book (${marks} marks: ${note.slice(0, 160)})`);
+    await r.browser.close();
+  }
 
   // Bitcoin chosen on the chart brings Bitcoin trading with it: the ticket is the Bitcoin one, its Buy opens the market, and Ethereum's ticket comes back
   r = await openPage({ width: 1280, height: 900 }, { hash: '' });

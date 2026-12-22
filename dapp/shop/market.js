@@ -1,8 +1,8 @@
 // The shop's market view, the page's side: a collection header (floor, listed, best offer, sales, last sale), the floor's history as a small drawn chart, and a card's sale price in
 // its history. What it shows is worked out in shop/market-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history.
-import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=e825a8ff';
+import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=84e2a065';
 import { floorBest } from '/shop/offers.js?cb=3c93be10';
-import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, marketLine, activeRows, RANGES, rangeDays, cleanPoints, pickPoints, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=a82e897d';
+import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, marketLine, activeRows, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=50746fec';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -13,8 +13,9 @@ const CSS = `
 .mk-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
 .mk-h h3 { margin: 0; font: 400 22px/1.15 var(--serif); }
 .mk-h span { font-size: 11.5px; color: var(--mute); }
-.mk-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; padding: 0; }
+.mk-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 10px 0 0; padding: 0; }
 .mk-stats > div { display: grid; gap: 1px; align-content: start; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; min-width: 0; }
+.mk-stats dt { margin-bottom: 1px; }
 .mk-stats dt { font-size: 11px; color: var(--mute); }
 .mk-stats dd { margin: 0; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mk-stats dd .tk { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 5px; }
@@ -48,18 +49,31 @@ const CSS = `
 .mk-r button { min-height: 30px; padding: 3px 10px; background: transparent; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 12px; cursor: pointer; color: inherit; }
 .mk-r button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 @media (pointer: coarse) { .mk-r button { min-height: 40px; padding: 6px 14px; } }
-.mk-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.mk-leg i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--mk-tac); vertical-align: 3px; margin-right: 5px; }
-.mk-leg i.e { border-top: 2px dashed var(--mk-eth); }
-.mk-plot { position: relative; margin: 6px 0 0; }
-.mk-plot svg { display: block; width: 100%; height: auto; max-height: 170px; touch-action: pan-y; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.mk-ctr { display: flex; align-items: center; gap: 10px; }
+.mk-cur { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--hair-2); border-radius: 999px; }
+.mk-cur button { min-height: 26px; padding: 2px 10px; background: transparent; border: 0; border-radius: 999px; font: inherit; font-size: 11.5px; cursor: pointer; color: var(--mute); }
+.mk-cur button[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+@media (pointer: coarse) { .mk-cur button { min-height: 36px; padding: 4px 14px; } }
+.mk-now { margin: 8px 0 0; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.mk-now b { font-size: 16px; font-weight: 500; color: var(--ink); margin-right: 4px; }
+.mk-now .up { color: #2f9e5b; } .mk-now .dn { color: #c2492f; }
+.mk-plot { position: relative; margin: 6px 0 0; padding-left: 44px; }
+/* the scale down the side: the plot's own padding is 12 of its 140 units, so a label sits at that fraction of the drawn height */
+.mk-y { position: absolute; left: 0; top: 0; width: 40px; height: 150px; pointer-events: none; }
+.mk-y span { position: absolute; right: 0; transform: translateY(-50%); font-size: 10.5px; line-height: 1; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mk-plot svg { display: block; width: 100%; height: 150px; touch-action: pan-y; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.mk-plot .g { stroke: var(--ink); stroke-opacity: .09; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .mk-plot svg:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.mk-plot .l { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.mk-plot .l.t { stroke: var(--mk-tac); } .mk-plot .l.e { stroke: var(--mk-eth); stroke-dasharray: 5 4; }
-.mk-plot .a { fill: var(--mk-tac); opacity: .13; }
-.mk-plot .dt { fill: var(--mk-tac); } .mk-plot .de { fill: var(--mk-eth); }
+.mk-plot .l { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; stroke: var(--mk-cl); }
+.mk-plot .a { fill: var(--mk-cl); opacity: .12; }
+.mk-chart { --mk-cl: var(--mk-tac); } .mk-chart.mk-eth { --mk-cl: var(--mk-eth); }
+/* the plot fills its width (preserveAspectRatio none), so a point is a zero-length line with round caps: a circle would be stretched into an oval */
+.mk-plot .dt, .mk-plot .hv { fill: none; stroke-linecap: round; stroke-width: 5; vector-effect: non-scaling-stroke; }
+.mk-plot .dt { stroke: var(--mk-cl); }
 .mk-plot .x { stroke: var(--ink); stroke-opacity: .5; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.mk-plot .hv { fill: var(--paper); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.mk-plot .hv { stroke-width: 11; } .mk-plot .hv.core { stroke: var(--paper); stroke-width: 6; }
+.mk-ax { display: flex; justify-content: space-between; margin: 4px 2px 0; font-size: 11px; color: var(--mute); font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) { .mk-plot { padding-left: 38px; } .mk-y { width: 34px; } }
 .mk-tip { min-height: 18px; margin: 6px 0 0; font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mk-sum { margin: 4px 0 0; font-size: 12px; color: var(--mute); }
 .mk-note { margin: 8px 0 0; font-size: 12.5px; color: var(--mute); }
@@ -71,7 +85,7 @@ const CSS = `
 export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () => true, rootEl = document, nowSec = () => Math.floor(Date.now() / 1000), fetchJson = null, setTimer = setTimeout }) {
   const get = fetchJson || (async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json());
   const TAC_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>', ETH_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>';
-  const M = { data: null, at: 0, busy: false, hist: {}, days: 7, host: null, sig: '', hover: null, open: false };
+  const M = { data: null, at: 0, busy: false, hist: {}, days: 7, host: null, sig: '', hover: null, open: false, cur: null };
   try { const st = document.createElement('style'); st.textContent = CSS; document.head.append(st); } catch { /* unstyled, still readable */ }
   try { const c = JSON.parse(sessionStorage.getItem(SS_KEY) || 'null'); if (c && nowSec() - c.saved < 600) M.data = cleanMarket(c.j); } catch { /* none */ }
   const tacUsd = () => prices()?.tacUsd || null, ethUsd = () => prices()?.ethUsd || null;
@@ -103,7 +117,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   const priceCell = (wei, eth) => (weiOf(wei) ? `<dd>${eth ? ETH_MARK : TAC_MARK}${esc(priceText(wei, eth ? 4 : 2))} ${eth ? 'ETH' : 'TAC'}${usd(wei, eth) ? `<em>≈ ${esc(usd(wei, eth))}</em>` : ''}</dd>` : `<dd class="q">${DASH} ${eth ? 'ETH' : 'TAC'}</dd>`);
   const winCell = (label, win) => {
     const t = windowText(win);
-    if (t.none) return '';                                              // nothing sold in the window: nothing to say
+    if (t.none) return `<div><dt>${label}</dt><dd class="q">No sales</dd></div>`;   // it keeps its place: an even row reads faster than a ragged one
     return `<div><dt>${label}</dt><dd>${esc(t.count)} ${t.count === '1' ? 'sale' : 'sales'}</dd>${t.tac !== DASH ? `<dd>${TAC_MARK}${esc(t.tac)} TAC</dd>` : ''}${t.eth !== DASH ? `<dd>${ETH_MARK}${esc(t.eth)} ETH</dd>` : ''}${t.count === DASH ? `<dd class="q">${DASH}</dd>` : ''}</div>`;
   };
   function offersFor(addr) {
@@ -117,9 +131,9 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     return `<div><dt>Best offer</dt>${bits.length ? bits.join('') : '<dd class="q">None yet</dd>'}</div>`;
   };
   function lastCell(row) {
-    if (!row.last) return '';
+    if (!row.last) return `<div><dt>Last sale</dt><dd class="q">None yet</dd></div>`;
     const v = vsFloor(row.last, row.floor);
-    return `<div><dt>Last sale</dt>${priceCell(row.last.price, row.last.eth)}<dd><small${v ? ' title="The last sale price against the cheapest listing now, in the same currency"' : ''}>${esc(agoText(row.last.at))}${v ? ` · ${esc(v.text)}` : ''}</small></dd></div>`;
+    return `<div><dt>Last sale</dt>${priceCell(row.last.price, row.last.eth)}<dd><small${v ? ' title="The last sale price against the cheapest listing now, in the same currency"' : ''}>${esc(agoText(row.last.at))}${v ? ` · ${esc(v.text.replace(' vs floor', ''))}` : ''}</small></dd></div>`;
   }
   function stripFor(row, kind) {
     const floor = row.floor, listed = row.listed;
@@ -146,25 +160,62 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     return `<details class="mk-fold" data-mk-fold${M.open ? ' open' : ''}><summary class="mk-line">${head}<span class="mk-more">By collection</span></summary>
       <table class="mk-tab"><caption class="sr" hidden>Collections that sold</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Listed</th><th scope="col">24 h</th><th scope="col" class="opt">7 d</th></tr></thead><tbody>${body}</tbody></table></details>`;
   }
+  // One currency at a time. Two floors in different units cannot share a vertical scale: drawn together each is squeezed into its own range and the two lines appear to cross
+  // and diverge when nothing of the sort happened. So the chart shows one, with its own scale written down the side, and a switch when a collection has both.
+  const KEYOF = { tac: 'floorTac', eth: 'floorEth' };
+  const hasCur = (ps, c) => (ps || []).some((p) => weiOf(p[KEYOF[c]]) !== null);
+  function curFor(ps) {
+    if (M.cur && hasCur(ps, M.cur)) return M.cur;
+    return hasCur(ps, 'tac') ? 'tac' : hasCur(ps, 'eth') ? 'eth' : 'tac';
+  }
+  function geoFor(ps) { const c = curFor(ps); return { cur: c, g: lineFor(ps, KEYOF[c]) }; }
+  // the scale down the left of the plot: the high, the middle and the low of what is drawn, placed where the line's own padding puts them
+  function axisY(g, cur) {
+    if (g.lo === null) return '';
+    const dp = cur === 'eth' ? 4 : 2, mid = g.lo + (g.hi - g.lo) / 2n;
+    const at = [[8.6, g.hi], [50, mid], [91.4, g.lo]];
+    const seen = new Set();
+    return at.map(([pc, v]) => {
+      const t = amountText(v, dp);
+      if (seen.has(t) && g.hi !== g.lo) return '';                        // two ticks that read the same say nothing twice
+      seen.add(t);
+      return `<span style="top:${pc}%">${esc(t)}</span>`;
+    }).join('');
+  }
+  const gridY = () => [12, 70, 128].map((y) => `<line class="g" x1="0" x2="600" y1="${y}" y2="${y}"/>`).join('');
+  // what the window did, in the chosen currency: where the floor stands now and how far it moved
+  function moveText(ps, cur) {
+    const dp = cur === 'eth' ? 4 : 2, sym = cur === 'eth' ? 'ETH' : 'TAC';
+    const v = ps.map((p) => weiOf(p[KEYOF[cur]])).filter((x) => x !== null);
+    if (!v.length) return '';
+    const a = v[0], b = v[v.length - 1];
+    const label = RANGES.find(([n]) => n === Number(M.days))?.[1] || `${M.days} d`;
+    if (a === b) return `<b>${esc(amountText(b, dp))} ${sym}</b> <span>level over ${esc(label)}</span>`;
+    const up = b > a, pc = a > 0n ? Number(((b - a) * 1000n) / a) / 10 : null;
+    const by = pc === null ? '' : `${up ? '+' : ''}${pc.toFixed(Math.abs(pc) < 10 ? 1 : 0)}%`;
+    return `<b>${esc(amountText(b, dp))} ${sym}</b> <span class="${up ? 'up' : 'dn'}">${up ? '\u25B2' : '\u25BC'} ${esc(by)}</span> <span>over ${esc(label)}</span>`;
+  }
   function chartFor(row) {
     const h = M.hist[`${row.c}:${M.days}`], ranges = `<div class="mk-r" role="group" aria-label="Chart range">${RANGES.map(([n, t]) => `<button type="button" data-mk-days="${n}" aria-pressed="${M.days === n}">${t}</button>`).join('')}</div>`;
-    const head = `<div class="mk-ct"><h4>Floor price</h4>${ranges}</div>`;
-    if (!h || h.state === 'wait' && !h.points) return `<div class="mk-chart">${head}<p class="mk-note" role="status">Reading the history…</p></div>`;
-    if (h.state === 'building') return `<div class="mk-chart">${head}<p class="mk-note">The price history builds up hour by hour: it starts here.</p></div>`;
-    const ps = pickPoints(h.points, M.days, nowSec());
-    if (!ps.length) return `<div class="mk-chart">${head}<p class="mk-note">The price history builds up hour by hour: nothing in this window yet.</p></div>`;
+    const head = (extra = '') => `<div class="mk-ct"><h4>Floor price</h4><div class="mk-ctr">${extra}${ranges}</div></div>`;
+    if (!h || h.state === 'wait' && !h.points) return `<div class="mk-chart">${head()}<p class="mk-note" role="status">Reading the history…</p></div>`;
+    if (h.state === 'building') return `<div class="mk-chart">${head()}<p class="mk-note">The price history builds up hour by hour: it starts here.</p></div>`;
+    const ps = withFloors(pickPoints(h.points, M.days, nowSec()));
+    if (!ps.length) return `<div class="mk-chart">${head()}<p class="mk-note">The price history builds up hour by hour: nothing in this window yet.</p></div>`;
     // a few points make a line that says nothing: until there are enough, one quiet line instead of a chart that takes half the screen
     if (ps.length < FEW) return `<div class="mk-chart mk-few"><p class="mk-note">Floor price history builds up hour by hour (${ps.length} ${ps.length === 1 ? 'point' : 'points'} so far); the chart appears once there is enough.</p></div>`;
-    const geo = { tac: lineFor(ps, 'floorTac'), eth: lineFor(ps, 'floorEth') };
-    if (!geo.tac.dots.length && !geo.eth.dots.length) return `<div class="mk-chart">${head}<p class="mk-note">${esc(summaryText(ps, M.days))}</p></div>`;
-    const sum = summaryText(ps, M.days), few = ps.length < FEW;
-    const lay = (g, cls, dc) => `${cls === 't' && g.area ? `<path class="a" d="${g.area}"/>` : ''}${g.d ? `<path class="l ${cls}" d="${g.d}"/>` : ''}${g.dots.length <= 60 ? g.dots.map((q) => `<circle class="${dc}" cx="${q.x}" cy="${q.y}" r="${few ? 3.5 : 2.2}"/>`).join('') : ''}`;
-    const rng = (g, sym, dp) => (g.lo === null ? '' : g.lo === g.hi ? `${esc(amountText(g.lo, dp))} ${sym}` : `${esc(amountText(g.lo, dp))} – ${esc(amountText(g.hi, dp))} ${sym}`);
-    return `<div class="mk-chart">${head}
-      <div class="mk-leg">${geo.tac.dots.length ? `<span><i></i>TAC floor ${rng(geo.tac, 'TAC', 2)}</span>` : ''}${geo.eth.dots.length ? `<span><i class="e"></i>ETH floor ${rng(geo.eth, 'ETH', 4)}</span>` : ''}</div>
-      <div class="mk-plot"><svg viewBox="0 0 600 140" role="img" tabindex="0" aria-label="${esc(sum)} Use the left and right arrow keys to read each point." data-mk-n="${ps.length}">${lay(geo.eth, 'e', 'de')}${lay(geo.tac, 't', 'dt')}<line class="x" x1="0" x2="0" y1="0" y2="140" visibility="hidden"/></svg></div>
-      <div class="mk-tip" aria-live="polite" data-mk-tip>${few ? '' : 'Point at the chart to read a time and its floor.'}</div>
-      <p class="mk-sum">${esc(sum)}</p>${few ? `<p class="mk-note">The price history builds up hour by hour: ${ps.length} ${ps.length === 1 ? 'point' : 'points'} so far.</p>` : ''}</div>`;
+    const { cur, g } = geoFor(ps);
+    const both = hasCur(ps, 'tac') && hasCur(ps, 'eth');
+    const pick = both ? `<div class="mk-cur" role="group" aria-label="Currency">${[['tac', 'TAC'], ['eth', 'ETH']].map(([k, t]) => `<button type="button" data-mk-cur="${k}" aria-pressed="${cur === k}">${t}</button>`).join('')}</div>` : '';
+    const sum = summaryText(ps, M.days);
+    if (!g.dots.length) return `<div class="mk-chart">${head(pick)}<p class="mk-note">${esc(sum)}</p></div>`;
+    const said = `${moveText(ps, cur).replace(/<[^>]*>/g, '')} ${sum} Use the left and right arrow keys to read each point.`;
+    return `<div class="mk-chart mk-${cur}">${head(pick)}
+      <p class="mk-now">${moveText(ps, cur)}</p>
+      <div class="mk-plot"><div class="mk-y" aria-hidden="true">${axisY(g, cur)}</div>
+        <svg viewBox="0 0 600 140" preserveAspectRatio="none" role="img" tabindex="0" aria-label="${esc(said)}" data-mk-n="${ps.length}">${gridY()}${g.area ? `<path class="a" d="${g.area}"/>` : ''}${g.d ? `<path class="l" d="${g.d}"/>` : ''}${g.dots.length <= 60 ? g.dots.map((q) => `<path class="dt" d="M${q.x} ${q.y}h0"/>`).join('') : ''}<line class="x" x1="0" x2="0" y1="0" y2="140" visibility="hidden"/></svg>
+        <div class="mk-ax" aria-hidden="true">${axisEnds(ps).map((t, i) => `<span>${t}${i ? ' UTC' : ''}</span>`).join('')}</div></div>
+      <div class="mk-tip" aria-live="polite" data-mk-tip></div></div>`;
   }
   function markup(kind) {
     const d = M.data;
@@ -183,34 +234,36 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   // ---- hover / keys on the chart ----
   // the drawn points of the chart now showing: their indexes and x positions (a point is on the chart when either currency has a floor in it)
   function plot() {
-    const h = M.hist[`${M.rowC}:${M.days}`], ps = h?.points ? pickPoints(h.points, M.days, nowSec()) : [];
-    const g = lineFor(ps, 'floorTac'), ge = lineFor(ps, 'floorEth'), at = new Map();
-    for (const q of [...ge.dots, ...g.dots]) at.set(q.i, q.x);
-    const xs = [...at.entries()].sort((a, b) => a[0] - b[0]);
-    return { ps, g, ge, xs };
+    const h = M.hist[`${M.rowC}:${M.days}`], ps = h?.points ? withFloors(pickPoints(h.points, M.days, nowSec())) : [];
+    const { cur, g } = geoFor(ps);
+    const xs = g.dots.map((q) => [q.i, q.x]).sort((a, b) => a[0] - b[0]);
+    return { ps, g, cur, xs };
   }
   function showPoint(svg, i) {
-    const { ps, g, ge, xs } = plot(), p = ps[i], tip = svg.parentNode.nextElementSibling, cur = svg.querySelector('.x');
+    const { ps, g, cur, xs } = plot(), p = ps[i], tip = svg.parentNode.parentNode.querySelector('[data-mk-tip]'), line = svg.querySelector('.x');
     if (!p) return;
     M.hover = i;
     svg.querySelectorAll('.hv').forEach((e) => e.remove());
     const x = xs.find((q) => q[0] === i)?.[1];
-    if (x === undefined) cur.setAttribute('visibility', 'hidden');
-    else { cur.setAttribute('x1', x); cur.setAttribute('x2', x); cur.setAttribute('visibility', 'visible'); }
-    for (const [geo, cls] of [[g, 'tac'], [ge, 'eth']]) {
-      const q = geo.dots.find((z) => z.i === i);
-      if (!q) continue;
-      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      c.setAttribute('class', 'hv'); c.setAttribute('cx', q.x); c.setAttribute('cy', q.y); c.setAttribute('r', 4.5); c.style.stroke = `var(--mk-${cls})`;
-      svg.append(c);
+    if (x === undefined) line.setAttribute('visibility', 'hidden');
+    else { line.setAttribute('x1', x); line.setAttribute('x2', x); line.setAttribute('visibility', 'visible'); }
+    const q = g.dots.find((z) => z.i === i);
+    if (q) {
+      for (const k of ['hv', 'hv core']) {      // a ring: the currency's colour, then the paper over its middle
+        const c = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        c.setAttribute('class', k); c.setAttribute('d', `M${q.x} ${q.y}h0`); if (k === 'hv') c.style.stroke = `var(--mk-${cur})`;
+        svg.append(c);
+      }
     }
-    tip.textContent = pointText(p);
+    if (tip) tip.textContent = pointText(p, cur);
   }
   function wire(el) {
     el.addEventListener('toggle', (e) => { if (e.target?.matches?.('[data-mk-fold]')) M.open = e.target.open; }, true);       // kept open across a redraw
     el.addEventListener('click', (e) => {
       const day = e.target.closest?.('[data-mk-days]'), kb = e.target.closest?.('[data-mk-kind]');
+      const cu = e.target.closest?.('[data-mk-cur]');
       if (day) { M.days = rangeDays(day.dataset.mkDays); redraw(); }
+      else if (cu) { M.cur = cu.dataset.mkCur === 'eth' ? 'eth' : 'tac'; redraw(); }
       else if (kb) document.querySelector(`#cards [data-kind="${kb.dataset.mkKind}"]`)?.click();         // the shelf's own chip does the choosing
     });
     const move = (e) => {
@@ -245,7 +298,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     M.rowC = row?.c || null;
     if (row) readHistory(row);
     const bid = C.bids ? JSON.stringify(row ? offersFor(row.c) : C.bids.length, (k, v) => (typeof v === 'bigint' ? v.toString() : k === 'bidder' || k === 'ids' ? undefined : v)) : '';
-    const sig = [kind, M.days, M.data?.at, M.data?.collections.length, C.list?.length, bid, prices()?.tacUsd, prices()?.ethUsd, row ? JSON.stringify(M.hist[`${row.c}:${M.days}`]?.points?.length ?? M.hist[`${row.c}:${M.days}`]?.state) : '', Math.floor(nowSec() / 60)].join('|');
+    const sig = [kind, M.days, M.cur, M.data?.at, M.data?.collections.length, C.list?.length, bid, prices()?.tacUsd, prices()?.ethUsd, row ? JSON.stringify(M.hist[`${row.c}:${M.days}`]?.points?.length ?? M.hist[`${row.c}:${M.days}`]?.state) : '', Math.floor(nowSec() / 60)].join('|');
     if (sig === M.sig) return;
     M.sig = sig; M.hover = null;
     const html = markup(kind);
