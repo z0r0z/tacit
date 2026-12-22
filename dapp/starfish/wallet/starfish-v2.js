@@ -643,7 +643,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     const blocked = signed && !ui.busy && (zeroHeld || short || typed === 0n || !!ui.amountError);
     // the progress card says these itself
-    const echoed = ui.progress && /^info:Accepted, landing in|^error:The node refused this submission/.test(ui.status);
+    const echoed = ui.progress && /^info:Accepted, landing in/.test(ui.status) || (ui.progress?.stage === 'refused' && ui.status === 'error:' + REFUSAL);
     const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '';
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;

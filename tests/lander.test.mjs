@@ -24,11 +24,12 @@ test('the story has as many parts as the page has words for', () => {
   assert.equal(page.split('<div class="ld-step">').length - 1, Number(/PARTS = (\d+)/.exec(read('lander/scene.js'))[1]));
 });
 test('the page shows every part, and says without a script what the script will say', () => {
-  const drawn = [...page.matchAll(/<(a|span) class="ld-chip( live)?" data-part="(\w+)"(?: href="([^"]+)")?>([^<]+)<i>([^<]+)<\/i>/g)];
-  assert.deepEqual([...new Set(drawn.map((m) => m[3]))].sort(), Object.keys(PARTS).sort());
-  for (const [, tag, live, key, href, name, word] of drawn) {
+  const drawn = [...page.matchAll(/<b>([^<]+)<\/b><(a|span) class="ld-chip( live)?" data-part="(\w+)"(?: href="([^"]+)")?><i>([^<]+)<\/i>/g)];
+  assert.deepEqual([...new Set(drawn.map((m) => m[4]))].sort(), Object.keys(PARTS).sort());
+  for (const [, name, tag, live, key, href, word] of drawn) {
     const want = labelOf(PARTS[key]);
     assert.deepEqual([name, word, !!live, href || null, tag], [PARTS[key].name, want.text, want.live, want.href, want.href ? 'a' : 'span'], key);
+    assert.equal(page.includes(`<a class="ld-to" href="${want.href}">Open ${name} `), !!want.href, `${key}: a way in, once it is live`);
   }
 });
 test('Starfish is the beta contract its own page reads', () => {

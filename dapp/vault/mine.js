@@ -38,7 +38,7 @@ const FRONT = '<a href="/#borrow">Do it on the front page →</a>', USE = '<a hr
 // how long Bitcoin's proof on Ethereum takes to reach a block that many ahead of it
 const eta = (blocks) => (blocks <= 1 ? 'any minute now' : blocks < 9 ? `about ${blocks * 10} minutes` : `about ${Math.round(blocks / 6)} hour${Math.round(blocks / 6) === 1 ? '' : 's'}`);
 // what a relayed step's line says as the relay moves it on
-const JOB_SAYS = { pending: 'In line at the relay…', proving: 'The relay is proving it…', proven: 'Proved. Sending it to Ethereum…' };
+const JOB_SAYS = { pending: 'In line at the relay…', proving: 'The relay is proving it…', proven: 'Proved. Sending it to Ethereum…', open: 'Proved. Sending it to Ethereum…', sending: 'Proved. Sending it to Ethereum…' };
 const lockIdOf = (l) => `${l.lockTxid}:${l.lockVout}`;
 const mk = (id) => `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-${id}"/></svg>`;
 // a note, by what it is and not by where it sits in a list that a read can reorder

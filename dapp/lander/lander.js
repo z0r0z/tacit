@@ -1,8 +1,8 @@
 // lander.js: the story under the front page's card. The scroll is its clock (scene.js draws it, player.js plays it),
 // and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
-import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=5e06db60';
+import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=00d9caf4';
 
-const WORKER = '/lander/worker.js?cb=5c4af456', PLAYER = '/lander/player.js?cb=836f02ac';
+const WORKER = '/lander/worker.js?cb=de7bcc6b', PLAYER = '/lander/player.js?cb=dff4063c';
 const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
@@ -17,8 +17,16 @@ for (const el of document.querySelectorAll('[data-part]')) {
   if (href) { chip.href = href; if (/^https:/.test(href)) { chip.target = '_blank'; chip.rel = 'noopener noreferrer'; } }
   const word = document.createElement('i');
   word.textContent = text;
-  chip.append(part.name, word);
+  if (href) chip.setAttribute('aria-label', `${part.name}: ${text}`);
+  chip.append(word);
+  const step = el.closest('.ld-step');
   el.replaceWith(chip);
+  if (href && step && !step.querySelector('.ld-to')) {      // a part that has just gone live gets its way in, too
+    const to = Object.assign(document.createElement('a'), { className: 'ld-to', href, textContent: `Open ${part.name} ` });
+    to.append(Object.assign(document.createElement('span'), { textContent: '→', ariaHidden: 'true' }));
+    if (chip.target) { to.target = chip.target; to.rel = chip.rel; }
+    step.append(to);
+  }
 }
 
 for (const a of document.querySelectorAll('a[data-move]')) a.href = MOVES[a.dataset.move];

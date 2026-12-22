@@ -130,7 +130,7 @@ try {
     await page.goto(BASE + '/vault/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector(headLink, { timeout: 30000 });
     const first = await page.$eval('.sn > a', (a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).catch(() => '');
-    ok(first === 'Portfolio:/#portfolio', `the header's first section on another page is Portfolio (${first})`);
+    ok(first === 'Home:/', `the header's first section on another page is Home (${first})`);
     await page.click(headLink);
     await page.waitForURL((u) => new URL(u).pathname === '/', { timeout: 30000 }).catch(() => {});
     const sheet = await page.waitForSelector('#sheet-wallet[open] #ws-in', { timeout: 30000 }).then(() => true, () => false);

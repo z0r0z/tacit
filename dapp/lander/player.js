@@ -1,15 +1,17 @@
 // player.js: plays the front page's story as it is scrolled. The page (lander.js) owns the canvas and says where the reader is
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and at a third of the
 // frames, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
-import { createStage } from "/starfish/glyph/engine.js?cb=e3684813";
-import { lander, STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/scene.js?cb=8a426b1a";
+import { createStage } from "/starfish/glyph/engine.js?cb=ab298180";
+import { lander, STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/scene.js?cb=950b7b4a";
 
-const ACCENT = "155,208,176", MOST = 2000;           // MOST: the most device pixels across that are drawn
+const ACCENT = "155,208,176", MOST = 3000;           // MOST: the most device pixels across that are drawn
+const FINE = [0.5, 2 / 3, 0.8], SLOW = [24, 45], CELL = 4;              // the glyph cell, finest first, against the one Starfish's clips use; and the fewest device pixels across one may have, or its glyph is a smudge
 const EASE = 11;                                     // how quickly the picture catches up with the scroll, per second: in two steps, so it starts and stops softly too
 const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : (fn) => setTimeout(() => fn(performance.now()), 16);
 
 let canvas = null, width = 0, height = 0, ratio = 1, narrow = false, still = false, near = false, drift = false;
 let away = 0, open = false;                          // the first screen's coins: 0 there, 1 turned away for the card
+let level = 0, slow = 0, quick = 0, raised = 0;      // a machine that cannot keep up is given the next coarser cell; one that was only busy (a page still loading) gets the finer one back, five times at most. It draws fewer frames before it draws coarser ones
 let stage = null, scene = null, phase = -LEAD, to = -LEAD, mid = -LEAD, shown = NaN, last = 0, cost = 0, drawn = 0, pending = false, snap = true;
 
 export function handle(msg) {
@@ -26,9 +28,11 @@ const goal = () => (still ? STILLS[Math.min(STILLS.length - 1, Math.max(0, Math.
 function build() {
   // the part of the stage's 960 x 540 that has the canvas's shape, so it fills the screen whatever that is
   const a = width / height, w = Math.min(960, 540 * a), h = Math.min(540, 960 / a);
-  stage = createStage(canvas, { crop: [(960 - w) / 2, (540 - h) / 2, w, h], clear: true });
-  scene = lander({ inkId: (rgb) => stage.inkId(rgb) }, ACCENT, { narrow, wide: w });
-  stage.fit(width, Math.min(ratio, MOST / width));
+  const dots = Math.min(2, ratio, MOST / width), was = scene?.live;
+  stage = createStage(canvas, { crop: [(960 - w) / 2, (540 - h) / 2, w, h], clear: true, weave: true, grid: Math.min(1, Math.max(FINE[level], (CELL * w) / (3 * width * dots))) });
+  scene = lander({ inkId: (rgb) => stage.inkId(rgb) }, ACCENT, { narrow, wide: w, high: h });
+  if (was) Object.assign(scene.live, was);
+  stage.fit(width, dots);
   shown = NaN;
 }
 function draw(ms) {
@@ -36,6 +40,9 @@ function draw(ms) {
   stage.render(scene, phase, {});
   shown = phase; drawn = ms;
   cost += (performance.now() - from - cost) * 0.15;
+  slow = cost > SLOW[level] ? slow + 1 : 0; quick = cost < 12 ? quick + 1 : 0;
+  if (slow > 45 && level < FINE.length - 1) { level++; stage = null; cost = slow = quick = 0; }
+  else if (quick > 60 && level && raised < 5) { level--; raised++; stage = null; cost = slow = quick = 0; }
 }
 function frame(ms) {
   pending = false;
@@ -48,14 +55,14 @@ function frame(ms) {
   const turning = away !== (open ? 1 : 0);
   if (turning) away = open ? Math.min(1, away + dt / 0.42) : Math.max(0, away - dt / 0.55);
   scene.live.away = away;
-  const moving = phase !== end || turning, drifts = drift && cost < 12;
+  const moving = phase !== end || turning, drifts = drift && cost < 24;
   scene.live.v += ((phase - was) / dt - scene.live.v) * 0.25;
   if (drifts) scene.live.s += dt;
   // a machine that needs nearly all of a frame's time draws every other one, evenly
-  if (moving ? cost <= 14 || ms - drawn > 30 : shown !== phase || (drifts && ms - drawn > 46)) draw(ms);
+  if (moving ? cost <= 14 || ms - drawn > 30 : shown !== phase || (drifts && ms - drawn > (phase > 12.3 && phase < 17.8 ? 30 : 46))) draw(ms);
   if (moving || drifts) wake(); else last = 0;
 }
 function wake() { if (!pending) { pending = true; later(frame); } }
 
 /** For a check from outside: the moment shown, the one it is headed for, the cost of a frame (ms). */
-export const report = () => ({ phase, to: goal(), cost });
+export const report = () => ({ phase, to: goal(), cost, level });

@@ -88,7 +88,7 @@ try {
       // the menu: across the top at first, at the side once the page is scrolled, and back; on the app's own views at the side from the start
       const { ctx, page, errors } = await open(1280, 900);
       await page.goto(BASE + '/'); await page.waitForSelector('#tacit-sidebar', { state: 'attached', timeout: 30000 });
-      const at = () => page.evaluate(() => { const r = document.getElementById('tacit-sidebar').getBoundingClientRect(), a = document.querySelector('header.top .sn > a[href="/vault/"]'), h = document.querySelector('.hero h1').getBoundingClientRect(); return { side: getComputedStyle(document.getElementById('tacit-sidebar')).visibility === 'visible' && r.left >= 0, top: a.offsetWidth > 0, lines: [h.width, h.height].map(Math.round).join('x') }; });
+      const at = () => page.evaluate(() => { const r = document.getElementById('tacit-sidebar').getBoundingClientRect(), a = document.querySelector('header.top .sn > a[href="/rewards/"]'), h = document.querySelector('.hero h1').getBoundingClientRect(); return { side: getComputedStyle(document.getElementById('tacit-sidebar')).visibility === 'visible' && r.left >= 0, top: a.offsetWidth > 0, lines: [h.width, h.height].map(Math.round).join('x') }; });
       const still = () => page.waitForFunction(() => !document.querySelector('main').getAnimations().length, null, { timeout: 5000 });
       await page.waitForTimeout(600);
       const first = await at();

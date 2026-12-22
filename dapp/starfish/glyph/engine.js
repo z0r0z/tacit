@@ -83,9 +83,11 @@ const makeCanvas = (w, h) => {
  *   crop   [x, y, w, h] of the 960 x 540 box this canvas shows; the canvas takes that shape
  *   clear  true: nothing is painted behind the glyphs
  *   grid   the glyph cell, in fine cells: 1 is the cell the clips were drawn for, 2 is twice as wide and as tall
+ *   weave  true: a solid is traced in every other cell, and a cell between is given its four neighbours' light when they agree (an edge never
+ *          does, and is traced): about half the work, for a stage with a fine grid
  *   cull   false: a solid is traced in every cell it could reach, hull or no hull (to check a hull against)
  */
-export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid = 1, cull = true } = {}) {
+export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid = 1, weave = false, cull = true } = {}) {
   const ctx = canvas.getContext("2d");
   const [KX, KY, KW, KH] = crop;
   const gw = CW * grid, gh = CH * grid, gfont = FONT * grid;
@@ -316,6 +318,8 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
   const hit = { kind: 0 }, probe = { kind: 0 };   // what the solid says of the point a ray stops at, and of the points round it
   const s = { kind: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 0, nz: 0, dx: 0, dy: 0, dz: 0, lx: 0, ly: 0, lz: 0, facing: 0, edge: 0, ink: 0, vnz: 0 };
   const SUN = [-0.5, 0.6, 0.62];
+  // weave: what this solid's own rays found in a cell: 1 nothing there, 2 lit, 0 not asked or too dark to show
+  const found = weave ? new Uint8Array(N) : null;
   function solid(spec) {
     if ((spec.fade ?? 1) <= 0.01) return;
     if (memoKey === null || memoSolid >= 16) return trace(spec);
@@ -349,9 +353,25 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
     const H = cull ? hull : null, HN = H ? H.length : 0, Z = cull ? slab : null;
     const ballTerm = CAM * CAM - bound * bound, far = CAM + bound + 200;
     const w = loopDrift > 0 ? clamp01(drift / loopDrift) : 0;
-    for (let r = r0; r <= r1; r++) {
+    if (weave) for (let r = r0; r <= r1; r++) found.fill(0, r * gcols + c0, r * gcols + c1 + 1);
+    for (let pass = weave ? 0 : 2; pass < (weave ? 2 : 3); pass++) for (let r = r0; r <= r1; r++) {
       const gy = gpad + (r + 0.5) * gh, v = -(gy - cy) / sc;
-      for (let c = c0; c <= c1; c++) {
+      for (let c = pass === 2 ? c0 : c0 + ((r + c0 + pass) & 1); c <= c1; c += pass === 2 ? 1 : 2) {
+        const i = r * gcols + c;
+        if (pass === 1 && r > r0 && r < r1 && c > c0 && c < c1) {
+          const n = i - gcols, o = i + gcols, f = found[n];
+          if (f && f === found[o] && f === found[i - 1] && f === found[i + 1]) {
+            if (f === 1) continue;
+            const l0 = sLight[n], l1 = sLight[o], l2 = sLight[i - 1], l3 = sLight[i + 1], ink = sInk[n];
+            if (Math.max(l0, l1, l2, l3) - Math.min(l0, l1, l2, l3) < 0.16) {      // (two inks as bright as each other are one tone running into the next)
+              const light = (l0 + l1 + l2 + l3) / 4, pattern = (sPat[n] + sPat[o] + sPat[i - 1] + sPat[i + 1]) / 4;
+              if (rec) { sLight[i] = q16(light); sPat[i] = q16(pattern); rec.push(i); } else { sLight[i] = light; sPat[i] = pattern; }
+              sInk[i] = ink;
+              continue;
+            }
+          }
+        }
+        if (pass === 0) found[i] = 1;
         const gx = (c + 0.5) * gw;
         if (HN) {
           let near = false;
@@ -404,8 +424,8 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         let pattern = grain(px * 0.034, (py + drift) * 0.034, pz * 0.034);
         if (w > 0) pattern = pattern * (1 - w) + grain(px * 0.034, (py + drift - loopDrift) * 0.034, pz * 0.034) * w;
         light = clamp01(light * gain * (0.84 + 0.3 * pattern)) * fade;
-        if (light < 0.05) continue;
-        const i = r * gcols + c;
+        if (light < 0.05) { if (pass === 0) found[i] = 0; continue; }
+        if (pass === 0) found[i] = 2;
         if (rec) { sLight[i] = q16(light); sPat[i] = q16(pattern); rec.push(i); }
         else { sLight[i] = light; sPat[i] = pattern; }
         sInk[i] = s.ink;

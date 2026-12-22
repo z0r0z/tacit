@@ -30,7 +30,9 @@ const NOT_EXPIRED = errSel('NotExpired()'), NOTHING_TO_RECLAIM = errSel('Nothing
 const revertData = (e) => { for (let x = e; x; x = x.cause) { const d = x.rpc?.data?.data ?? x.rpc?.data ?? x.data?.data ?? x.data; if (typeof d === 'string' && d.startsWith('0x')) return d.toLowerCase(); } return ''; };
 
 export const readPlans = (store = globalThis.localStorage) => { try { return (JSON.parse(store.getItem(PLANS_KEY) || '[]') || []).filter((p) => p && p.id).slice(0, 20); } catch { return []; } };
-const trimPlans = (ps) => { const out = ps.slice(); for (const gone of ['done', 'stopped']) for (let i = out.length - 1; i >= 0 && out.length > 20; i--) if (out[i].state === gone) out.splice(i, 1); return out.slice(0, 20); };
+// a plan that is over (`stopped` may still have a deposit box to send back). tests/flow-states.mjs holds every list of these states
+export const LATER_OVER = ['done', 'stopped'];
+const trimPlans = (ps) => { const out = ps.slice(); for (const gone of LATER_OVER) for (let i = out.length - 1; i >= 0 && out.length > 20; i--) if (out[i].state === gone) out.splice(i, 1); return out.slice(0, 20); };
 const keepPlans = (ps, store = globalThis.localStorage) => { try { store.setItem(PLANS_KEY, JSON.stringify(trimPlans(ps))); return true; } catch { return false; } };
 
 export async function routeOut({ ethCall, token, amount, to, slippageBps, deadline, random = (n) => crypto.getRandomValues(new Uint8Array(n)) }) {

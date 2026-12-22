@@ -6,6 +6,7 @@ const DESK = matchMedia('(min-width: 960px)'), STILL = matchMedia('(prefers-redu
 const DOWN = 14, UP = 4, MS = 520, EASE = 'cubic-bezier(.3, .7, .2, 1)';
 const plain = () => location.pathname === '/' && !root.matches('[data-page], [data-view], [data-sec]');
 const set = (top) => { if (top) root.dataset.menu = 'top'; else delete root.dataset.menu; };
+const home = bar?.querySelector('.sn > a[href="/"]'), mark = () => { if (home && home.hasAttribute('aria-current') !== plain()) { if (plain()) home.setAttribute('aria-current', 'page'); else home.removeAttribute('aria-current'); } };
 let goal = root.dataset.menu === 'top', runs = [];
 
 function turn(top, moving) {
@@ -25,7 +26,7 @@ function turn(top, moving) {
   for (const el of bar.querySelectorAll('.top-r > :not(.sn), .sn > .sa')) play(el, move(dr));
   for (const el of bar.querySelectorAll('.brand, .sn > :not(.sa)')) play(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, delay: top ? MS - 240 : 0, easing: 'ease' });
   play(menu, [{ opacity: 0, visibility: 'visible', transform: rest }, { opacity: 1, visibility: 'visible', transform: rest }], { duration: top ? 240 : 380, easing: 'ease' });
-  if (!top) [...menu.querySelectorAll('.ts-group')].forEach((el, i) => play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 60 + i * 50, easing: 'ease' }));
+  if (!top) [...menu.querySelectorAll('.ts-tick, .ts-group > *')].forEach((el, i) => play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 40 + i * 22, easing: 'ease' }));
   const mine = runs, last = play(main, move(dx));
   last.onfinish = () => { if (runs !== mine) return; set(top); runs = []; for (const a of mine) a.cancel(); };
 }
@@ -37,6 +38,6 @@ function sync(moving) {
 if (bar && main) {
   let queued = false;
   addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; sync(true); }); } }, { passive: true });
-  new MutationObserver(() => { if (!plain() && (goal || runs.length)) turn(false, false); else sync(false); }).observe(root, { attributes: true, attributeFilter: ['data-page', 'data-view', 'data-sec'] });
-  sync(false);
+  new MutationObserver(() => { mark(); if (!plain() && (goal || runs.length)) turn(false, false); else sync(false); }).observe(root, { attributes: true, attributeFilter: ['data-page', 'data-view', 'data-sec'] });
+  mark(); sync(false);
 }
