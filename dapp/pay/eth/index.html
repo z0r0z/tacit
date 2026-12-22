@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-TAtIJC0R6Av9vYNz1dwIIRrRBxScWIKg9lET+xmOuLE=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-tWN5/mHGgPskiG+M2xeGJkiiTKbTH0UcceXl3mECx/Q=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -424,6 +424,7 @@ input::placeholder { color: var(--mute); opacity: 1; }
 .perks li::before { content: ''; flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--orange); }
 .perks b { font-weight: 500; }
 .earn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0 4px; }
+.earn.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .earn div { padding: 10px 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
 .earn b { display: block; font: 500 18px/1.2 var(--mono); letter-spacing: -.02em; overflow-wrap: anywhere; }
 @media (max-width: 400px) { .earn b { font-size: 14px; } }
@@ -4938,7 +4939,30 @@ async function payFromWallet(btn) {
 }
 
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
-const PTS = { who: null, at: 0, v: null, reading: null, err: null, expect: [] };
+// ── Points, season 2 ── (what the card says of it and the TAC it owes; read apart from season 1's, which it never changes or waits for)
+const SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', start: Date.UTC(2026, 11, 22), days: 90 };   // first day 2026-12-22 00:00 UTC, 90 days
+SEASON2.end = SEASON2.start + SEASON2.days * 864e5;
+// What the card says is shared out, true of the day it is read on: season 1's pot through December 21, season 2's from December 22 for its 90 days, nothing promised after.
+const ptsLede = (ms = Date.now()) => (ms < SEASON2.start ? 'Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points, through December 21. Season 2 starts December 22.'
+  : ms < SEASON2.end ? 'Deposit ETH into the pool and earn TAC: in season 2, 100,000 TAC over 90 days from December 22 (up to 1,111.11 a day) is shared by points.'
+  : 'Deposit ETH into the pool and earn points.');
+// Season 2's TAC to claim for a wallet, from its own service (behind /s2/ on the same host: a plain GET, no cookies or headers) and its own distributor, written into this page:
+// null when the service did not answer (what was read before stands), 0 when it has nothing usable or names another contract, else what that distributor says is owed under the proof.
+async function readSeason2Owed(who) {
+  try {
+    const c = await fetch(`${API}/s2/claim/${who}`, { credentials: 'omit', signal: AbortSignal.timeout?.(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (c == null) return null;
+    if (typeof c !== 'object' || Array.isArray(c) || String(c.distributor || '').toLowerCase() !== SEASON2.distributor.toLowerCase()) return 0n;
+    const cum = /^\d{1,78}$/.test(String(c.cumulativeAmount ?? '')) ? BigInt(c.cumulativeAmount) : 0n;
+    if (!(cum > 0n) || !Array.isArray(c.proof) || !c.proof.length || c.proof.length > 64 || !c.proof.every((h) => /^0x[0-9a-fA-F]{64}$/.test(String(h)))) return 0n;
+    return BigInt(await (await rpcApart(CHAINS[0]))('eth_call', [{ to: SEASON2.distributor, data: '0x787eef2e' + strip(who).padStart(64, '0') + cum.toString(16).padStart(64, '0') }, 'latest']));
+  } catch { return null; }
+}
+function ptsSeason2(who) {
+  readSeason2Owed(who).then((owed) => { if (owed == null) return; PTS.o2 = { who, owed }; if (PTS.who === who) paintPoints(); }, () => {});
+}
+// ── end Points, season 2 ──
+const PTS = { who: null, at: 0, v: null, reading: null, err: null, expect: [], o2: null };
 const PTS_OK = 'tacit-pay-pts-ok-v1';
 const ptsOk = (who) => { try { return !!who && sessionStorage.getItem(PTS_OK) === who; } catch { return false; } };
 const ptsAllow = (who) => { try { sessionStorage.setItem(PTS_OK, who); } catch {} };
@@ -4982,26 +5006,28 @@ function readPoints(force = false) {
     };
     ptsMatch(PTS.v.deposits);
     PTS.at = Date.now();
+    ptsSeason2(who);
   })().catch((e) => { if (PTS.who === who) Object.assign(PTS, { v: null, err: e, at: Date.now() }); }).finally(() => { PTS.reading = null; paintPoints(); });
   return PTS.reading;
 }
 const ptsFmt = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
 function paintPoints() {
   const v = PTS.who && PTS.who === lc(S.wallet || '') ? PTS.v : null, el = $('#points-body');
+  const owed = v ? v.owed + (PTS.o2?.who === PTS.who ? PTS.o2.owed : 0n) : 0n, s2 = Date.now() >= SEASON2.start;   // season 1's TAC to claim, and season 2's with it; from season 2's first day there is no season 1 figure for today
   keepFocus(el, () => mountOnce(el, html`
-    <p class="lede-s">Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points.</p>
+    <p class="lede-s" id="pts-lede">${ptsLede()}</p>
     <ul class="perks">
       <li><span><b>1,000+ points per ETH</b> deposited on ${crow(CHAINS, ',')} more while the pool is young.</span></li>
       <li><span><b>1.2×</b> if your wallet has received ETH from <a id="pts-pp" href="https://v1.privacypools.com" target="_blank" rel="noopener">Privacy Pools</a>.</span></li>
       <li><span>ETH you leave in the private pools keeps earning points each day. <a id="pts-hold" href="/#points">Count what you hold →</a></span></li>
       <li><span>Paying a link or deposit address from your wallet counts too; holding TAC adds a boost.</span></li>
     </ul>
-    ${S.wallet ? (v ? html`<div class="earn">
+    ${S.wallet ? (v ? html`<div class="earn${s2 ? ' two' : ''}">
         <div><b class="num">${ptsFmt(v.points)}</b><span>your points${v.pool && v.pool < v.points ? ` · ${ptsFmt(v.pool)} from the pool` : ''}</span></div>
-        <div><b class="num">${fmt(v.today, 18, 2)}</b><span>TAC today${v.share ? ` · ${v.share * 100 < 0.1 ? 'under 0.1' : (v.share * 100).toFixed(1)}%` : ''}</span></div>
-        <div><b class="num">${fmt(v.owed, 18, 2, true)}</b><span>TAC to claim</span></div>
+        ${s2 ? '' : html`<div><b class="num">${fmt(v.today, 18, 2)}</b><span>TAC today${v.share ? ` · ${v.share * 100 < 0.1 ? 'under 0.1' : (v.share * 100).toFixed(1)}%` : ''}</span></div>`}
+        <div><b class="num">${fmt(owed, 18, 2, true)}</b><span>TAC to claim</span></div>
       </div>
-      <p class="note mute">Today’s TAC is shared out in <span id="pts-clock">${dayLeft()}</span>. Read ${ago(Math.floor(PTS.at / 1000))}.</p>
+      <p class="note mute">${s2 ? '' : html`Today’s TAC is shared out in <span id="pts-clock">${dayLeft()}</span>. `}Read ${ago(Math.floor(PTS.at / 1000))}.</p>
       ${v.pp ? html`<p class="note ok">Your Privacy Pools boost is on.</p>` : ''}`
       : PTS.reading ? html`<p class="note"><span class="sk" style="--w:14ch"></span></p>`
       : PTS.err ? html`<p class="note err">Could not read your points. <button class="link" type="button" id="pts-show">Try again</button></p>`
@@ -5010,7 +5036,7 @@ function paintPoints() {
     ${(() => { const mine = PTS.expect.filter((e) => S.wallet && e.who === lc(S.wallet)), ok = ptsOk(lc(S.wallet || ''));
       return mine.length ? html`<div class="lbl"><span>Your latest</span><span>${ptsCounting() ? 'counting' : 'counted'}</span></div>${mine.map((e) => kvRow(html`${fmt(e.a, 18, 6)} ETH on ${cname(e.c, true)}`, e.pts != null ? `+${ptsFmt(e.pts)} points` : `≈ ${ptsFmt(e.est)} points · ${ok ? 'counting…' : 'show your points to see it counted'}`, e.pts != null ? 'ok' : ''))}
         <p class="note mute">Counted once a deposit is final on its chain, or a link payment moves into the payee’s balance.</p>` : ''; })()}
-    <div class="foot-a"><a class="link" id="pts-claim" href="/rewards/">${v?.owed > 0n ? 'Claim your TAC →' : 'Track and claim your TAC →'}</a>${S.wallet ? '' : html`<button class="link" type="button" id="pts-conn">Connect wallet</button>`}</div>`));
+    <div class="foot-a"><a class="link" id="pts-claim" href="/rewards/">${owed > 0n ? 'Claim your TAC →' : 'Track and claim your TAC →'}</a>${S.wallet ? '' : html`<button class="link" type="button" id="pts-conn">Connect wallet</button>`}</div>`));
   const show = $('#pts-show'), conn = $('#pts-conn');
   if (show) show.onclick = () => { ptsAllow(lc(S.wallet)); readPoints(true); paintPoints(); };
   if (S.wallet && ptsOk(lc(S.wallet)) && !v && !PTS.reading && !PTS.err) readPoints();
@@ -5018,8 +5044,9 @@ function paintPoints() {
 }
 setInterval(() => {
   if (document.hidden) return;
-  const clock = $('#pts-clock');
+  const clock = $('#pts-clock'), lede = $('#pts-lede');
   if (clock) clock.textContent = dayLeft();
+  if (lede && lede.textContent !== ptsLede()) paintPoints();
   const who = S.wallet && lc(S.wallet);
   if (who && ptsOk(who) && !PTS.reading && Date.now() - PTS.at > (ptsCounting() ? 15e3 : 60e3)) readPoints(true);
 }, 5_000);

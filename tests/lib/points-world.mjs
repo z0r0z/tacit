@@ -42,6 +42,7 @@ function reply(spec, init) {
 export function world() {
   const w = {
     log: [], events: [], calls: [], sent: [],
+    reads: [],                         // every claimed(address) the chain was asked, { to, data } (calls has the other eth_calls, the checks made before a claim)
     s1: { points: null, claim: null }, s2: { claim: { body: null }, points: { body: null } },
     claimed: {},                       // lower-case distributor -> lower-case account -> what claimed(account) answers
     revert: null,                      // (call) => a revert selector (without 0x) to answer an eth_call with, or null
@@ -60,6 +61,7 @@ export function world() {
         w.calls.push(call);
         const sel = String(call.data || '').slice(2, 10);
         if (sel === 'c884ef83') {                                                         // claimed(address): what the chain says this distributor paid out to the account
+          w.reads.push(call);
           const who = ('0x' + String(call.data).slice(-40)).toLowerCase();
           return ok('0x' + wordHex(w.claimed[call.to.toLowerCase()]?.[who] ?? 0n));
         }
@@ -81,6 +83,7 @@ export function world() {
   w.call = async (call) => {
     const sel = String(call.data || '').slice(2, 10);
     if (sel === 'c884ef83') {                                                           // claimed(address): what this distributor says it paid the account
+      w.reads.push(call);
       if (w.claimedFails) throw new Error('rpc down');
       return '0x' + wordHex(w.claimed[call.to.toLowerCase()]?.[('0x' + String(call.data).slice(-40)).toLowerCase()] ?? 0n);
     }
