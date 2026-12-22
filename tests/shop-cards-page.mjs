@@ -18,6 +18,10 @@ const DAPP = new URL('../dapp/', import.meta.url).pathname;
 // Which shop this run exercises. Both are open on the site: SHOP_V=2 (the default) deploys the royalty shop and serves it as the only board, SHOP_V=1 the first shop.
 // The page's own code decides which board a new listing is signed for, so the same scenes run either way; what differs is the shape of the listing and its selectors.
 const SHOP_V = process.env.SHOP_V === '1' ? '1' : '2';
+// The selectors of the calls that carry a listing: a different function at each shop, because the royalty shop's listing carries two more words.
+const SEL = SHOP_V === '2'
+  ? { post: '0x072ee7b4', buy: '0x769ac888', buyWithTac: '0xba1fdc83', fill: '0x3144d460', cancel: '0x0f509722' }
+  : { post: '0x1f215b02', buy: '0xe39f80ab', buyWithTac: '0x1ebd4866', fill: '0xfae4b389', cancel: '0x3cdc4632' };
 const ARTIFACT = process.env.SHOP_ARTIFACT || new URL(SHOP_V === '2' ? '../contracts/out/TacitShopV2.sol/TacitShopV2.json' : '../contracts/out/TacitShop.sol/TacitShop.json', import.meta.url).pathname;
 const FORK = process.env.FORK || 'https://ethereum-rpc.publicnode.com', SHOTS = process.env.SHOTS || null;   // fast per-slot state for the fork's many reads (the Zombi logs it needs are recent enough)
 const PORT = 22000 + Math.floor(Math.random() * 1000), WEB = PORT + 1, ANVIL = `http://127.0.0.1:${PORT}`;
@@ -155,7 +159,7 @@ async function stubWallet(ctx, w) {
 
 const stray = [];
 async function openPage(viewport, wallet = null, hash = '#zombis') {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});   // CHROME: a Chrome on this machine, when playwright's own is not installed
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
   const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
   await ctx.route(/^https:\/\//, async (route) => {
@@ -314,7 +318,7 @@ try {
   const posted1 = SW.sends.slice(before);
   ok(SW.typed.length === 1 && SW.typed[0].primaryType === 'Listing' && SW.typed[0].domain.name === 'TacitShop' && SW.typed[0].domain.version === SHOP_V && same(SW.typed[0].domain.verifyingContract, patch.shop), `the wallet is asked to sign one Listing, in the shop's own domain (version ${SHOP_V})`);
   ok(SW.typed[0].types.Listing.length === (SHOP_V === '2' ? 12 : 10) && (SHOP_V === '1' || SW.typed[0].message.royaltyBps !== undefined), `the listing signed carries ${SHOP_V === '2' ? 'its fee and royalty rates' : 'the first shop\'s ten fields'}`);
-  ok(posted1.length === 2 && same(posted1[0].to, ZOMBI) && posted1[0].data.startsWith('0xa22cb465') && same(posted1[1].to, patch.shop) && posted1[1].data.startsWith('0x1f215b02'), 'a wallet that cannot batch sends the collection\'s approval, then the post');
+  ok(posted1.length === 2 && same(posted1[0].to, ZOMBI) && posted1[0].data.startsWith('0xa22cb465') && same(posted1[1].to, patch.shop) && posted1[1].data.startsWith(SEL.post), 'a wallet that cannot batch sends the collection\'s approval, then the post');
   await until(s, () => document.querySelectorAll('#cards .card').length === 1, null, 120000);
   let shelf = await tiles(s, '#cards');
   ok(shelf[0].name === `Zombi #${zid}` && /yours/.test(shelf[0].small) && shelf[0].buttons.join() === 'Take it off sale', 'the seller sees the card on the shelf as theirs, with Take it off sale instead of Buy');
@@ -339,7 +343,7 @@ try {
   await s.fill('#sellform [name=eth]', '0.015');
   await s.click('#sellform button[type=submit]');
   await noteHas(s, /^Listed\./, 300000);
-  ok(SW.sends.length - before === 2 && SW.sends[before].data.startsWith('0x3cdc4632') && SW.sends[before + 1].data.startsWith('0x1f215b02'), 'changing a price calls the old listing back, then posts the new one');
+  ok(SW.sends.length - before === 2 && SW.sends[before].data.startsWith(SEL.cancel) && SW.sends[before + 1].data.startsWith(SEL.post), 'changing a price calls the old listing back, then posts the new one');
   await until(s, () => document.querySelectorAll('#cards .card').length === 3, null, 120000);
   before = SW.sends.length;
   await sellFor('zOrg #3', '', '0.03', '7');
@@ -438,7 +442,7 @@ try {
   await until(b, () => /Yours: zOrg #1/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZORGZ, 1n), fresh), 'zOrg #1 went to the fresh address named, not the buyer\'s wallet');
   ok((await ethBal(seller.account)) - sellerEth0 === 14850000000000000n && (await ethBal(BUYBACK)) - bbEth0 === 150000000000000n, 'the seller got 0.01485 ETH in public (no note named) and the buyback the 1% fee');
-  ok(BW.sends.length === 1 && same(BW.sends[0].to, patch.shop) && BW.sends[0].data.startsWith('0xe39f80ab') && BigInt(BW.sends[0].value) === 15000000000000000n && BW.typed.length === 0, 'one transaction, the buy, carrying exactly the price, nothing signed');
+  ok(BW.sends.length === 1 && same(BW.sends[0].to, patch.shop) && BW.sends[0].data.startsWith(SEL.buy) && BigInt(BW.sends[0].value) === 15000000000000000n && BW.typed.length === 0, 'one transaction, the buy, carrying exactly the price, nothing signed');
 
   // too little TAC for the Zorgified one
   await setTac(buyer.account, 10n * E18);
@@ -460,7 +464,7 @@ try {
   await until(b, () => new RegExp(`Yours: Zombi #`).test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZOMBI, zid), buyer.account), `Zombi #${zid} is the buyer's`);
   ok(buyerTac0 - (await tacBal(buyer.account)) === 50n * E18 && (await tacBal(seller.account)) - sellerTac0 === 495n * E18 / 10n && (await tacBal(RESERVE)) - reserve0 === E18 / 2n, 'the buyer paid 50 TAC: 49.5 to the seller, 0.5 to the reserve');
-  ok(BW.typed.length === 1 && BW.typed[0].primaryType === 'Permit' && BW.sends.length === 2 && BW.sends[1].data.startsWith('0x1ebd4866'), 'a TAC permit was signed and the buy sent as one transaction (no approval)');
+  ok(BW.typed.length === 1 && BW.typed[0].primaryType === 'Permit' && BW.sends.length === 2 && BW.sends[1].data.startsWith(SEL.buyWithTac), 'a TAC permit was signed and the buy sent as one transaction (no approval)');
 
   // ---- zOrg #4 is priced in TAC alone: the buyer, who holds no TAC, pays with ETH swapped through zRouter (two transactions: this wallet sends no batches)
   await setTac(buyer.account, 0n);
@@ -473,7 +477,7 @@ try {
   await until(b, () => /Yours: zOrg #4/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   const swapSend = BW.sends[s0], buySend = BW.sends[s0 + 1];
   ok(same(await ownerOf(ZORGZ, 4n), buyer.account), 'zOrg #4 is the buyer\'s, paid with ETH');
-  ok(same(swapSend.to, '0x000000000000fb114709235f1ccbffb925f600e4') && BigInt(swapSend.value) > 0n && buySend.data.startsWith('0x1ebd4866') && BW.sends.length - s0 === 2, 'the swap went to zRouter with the ETH, then the TAC buy (a permit signed, no approval)');
+  ok(same(swapSend.to, '0x000000000000fb114709235f1ccbffb925f600e4') && BigInt(swapSend.value) > 0n && buySend.data.startsWith(SEL.buyWithTac) && BW.sends.length - s0 === 2, 'the swap went to zRouter with the ETH, then the TAC buy (a permit signed, no approval)');
   ok((await tacBal(seller.account)) - sellerTac2 === 198n * E18 / 100n, 'the seller got 1.98 TAC');
   // ---- zOrg #5 (3 TAC) with CardZap live: the swap and the buy in one transaction, whatever the wallet
   // priced in both, with no zap live: the ETH price, private tETH and TAC, nothing about a swap
@@ -561,7 +565,7 @@ try {
   before = SW.sends.length;
   await s.click(`[data-call="${back.id}"]`);
   await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''), null, 300000);
-  ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith('0x3cdc4632'), 'Take it off sale is one transaction, and the shelf is empty after it');
+  ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith(SEL.cancel), 'Take it off sale is one transaction, and the shelf is empty after it');
   // ---- the Tacit chain way: the Zorgified one on the shelf again at 30 TAC, bought privately from shielded chain TAC. The page makes the order and the link to the Tacit wallet;
   // the exit's landing is stood in for by TAC in the order's box (the shop takes in what the chain owes the box: contracts/test/TacitShop.t.sol), then the relay's fill.
   await sellFor('Zorgified #1410', '30', '', '1');

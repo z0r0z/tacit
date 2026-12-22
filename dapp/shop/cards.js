@@ -82,6 +82,8 @@ export const CARD_TOPICS_ALL = [...new Set([...Object.values(CARD_TOPICS), ...Ob
 export const topicVersion = (topic) => (topic === CARD_TOPICS_V2.listed || topic === CARD_TOPICS_V2.sold ? '2'
   : Object.values(CARD_TOPICS).includes(topic) ? '1' : null);
 export const topicsOf = (version) => (String(version) === '2' ? CARD_TOPICS_V2 : CARD_TOPICS);
+// Whether a topic is a Listed, at either shop (the one log that carries a listing).
+export const isListedTopic = (topic) => topic === CARD_TOPICS.listed || topic === CARD_TOPICS_V2.listed;
 export const TRANSMUTED = '0x3e648c46c06dc2b3dcf296da9794e939c1b8b1e055c4109f478010527361dca2';  // Project Zombi's Transmuted(address indexed owner, uint256 indexed zombiId, uint256 indexed zorgId, uint256 hybridId)
 const SEL = {
   post: '0x1f215b02', buy: '0xe39f80ab', buyWithTac: '0x1ebd4866', fill: '0xfae4b389', cancel: '0x3cdc4632', cancelBelow: '0xf28ad83b',

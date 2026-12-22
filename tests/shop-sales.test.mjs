@@ -29,10 +29,31 @@ const make = (c, kv = memKv(), extra = {}) => ({ kv, s: makeShopSales({ kv, rpc:
 
 test('a Sold log decodes to the card, the currency, the price and the fee: and only that', () => {
   const d = decodeSold(sold({ block: 120, idx: 4, id: 266, price: 50n * E18, fee: E18 / 2n }), SHOP);
-  assert.deepEqual(d, [120, 4, ZOMBI, '266', 0, (50n * E18).toString(), (E18 / 2n).toString()]);
+  assert.deepEqual(d, [120, 4, ZOMBI, '266', 0, (50n * E18).toString(), (E18 / 2n).toString(), '0'], 'a first-shop sale pays no royalty');
   const e = decodeSold(sold({ block: 121, c: ZORGZ, id: 3, eth: true, price: 3n * 10n ** 16n }), SHOP);
   assert.equal(e[4], 1); assert.equal(e[2], ZORGZ);
   assert.ok(!JSON.stringify(d).includes('abab'), 'the buyer is not kept');
+});
+
+test('a royalty shop sale decodes with what the creator was paid, and the address it went to is not kept', () => {
+  const V2 = '0x19cf451f71edfb1c08dbeaa604bf378bc9eb3fb86cfd2227495bd479d37e3a97';
+  const w = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const creator = '0xa68a225f62772e6158f2b5f8afc184adb69c3282';
+  // Sold(order, recipient, eth, price, fee, royalty, royaltyTo, shielded): eight words
+  const l = { address: SHOP, blockNumber: '0x' + (130).toString(16), logIndex: '0x1', topics: [V2, '0x' + w(1), '0x' + ZOMBI.slice(2).padStart(64, '0'), '0x' + w(7)],
+    data: '0x' + w(0) + ('0x' + 'ab'.repeat(20)).slice(2).padStart(64, '0') + w(1) + w(E18) + w(E18 / 200n) + w(E18 / 20n) + creator.slice(2).padStart(64, '0') + w(0) };
+  const d = decodeSold(l, SHOP);
+  assert.deepEqual(d, [130, 1, ZOMBI, '7', 1, E18.toString(), (E18 / 200n).toString(), (E18 / 20n).toString()], '1 ETH: 0.005 fee, 0.05 to the creator');
+  assert.ok(!JSON.stringify(d).includes('a68a'), 'the royalty receiver is not kept');
+  assert.ok(!JSON.stringify(d).includes('abab'), 'the buyer is not kept');
+  // a sale that claims to pay out more than its price is not one
+  const bad = { ...l, data: '0x' + w(0) + ('0x' + 'ab'.repeat(20)).slice(2).padStart(64, '0') + w(1) + w(E18) + w(E18) + w(E18) + creator.slice(2).padStart(64, '0') + w(0) };
+  assert.equal(decodeSold(bad, SHOP), null);
+  // the first shop's six-word Sold is not read as the royalty shop's eight, nor the other way about
+  assert.equal(decodeSold({ ...l, topics: [SOLD, ...l.topics.slice(1)] }, SHOP), null);
+  // both shops at once: each is read at its own address
+  assert.deepEqual(decodeSold(l, [SHOP, '0x' + '9'.repeat(40)])?.[7], (E18 / 20n).toString());
+  assert.equal(decodeSold(l, ['0x' + '9'.repeat(40)]), null);
 });
 
 test('logs that are not this shop\'s sales are ignored: another contract, a reorged log, no price, a wrong shape', () => {
