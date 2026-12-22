@@ -39,3 +39,18 @@ export function bestApr(campaign, key, tacUsd) {
   const aprs = (campaign?.weights?.[key] || []).map((w) => campaignApr(campaign.perUsd, w, tacUsd)).filter((x) => x != null);
   return aprs.length ? Math.max(...aprs) : null;
 }
+
+// Season 2 pays holders of the TAC/ETH Precision pool's own LP shares in points (no staking): the program's /lp lists the terms. `POINTS` above is season 1's service
+// (its private-farm weights); this is season 2's.
+export const POINTS_S2 = 'https://tacit-points-s2.onrender.com';
+export const readLpS2 = () => fetch(`${POINTS_S2}/lp`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// TAC a day for each dollar of LP shares: the day's pot shared over the dollars the pool holds (the figure this page reads from the chain, not the service's own, which
+// can be unread for a while), and no more than the cap per dollar. Null when the campaign is off or over.
+export function lpPerUsd(lp, poolUsd, nowSec = Date.now() / 1000) {
+  const t = lp?.enabled && nowSec < (Number(lp.endSec) || Infinity) ? lp.terms : null;
+  if (t?.dailyWei == null || t.capWeiPerUsdDay == null || !(poolUsd > 0)) return null;
+  const share = Number(t.dailyWei) / 1e18 / poolUsd, cap = Number(t.capWeiPerUsdDay) / 1e18;
+  return Math.min(share, cap);
+}
+export const lpAprOf = (lp, poolUsd, tacUsd, nowSec) => { const per = lpPerUsd(lp, poolUsd, nowSec); return per != null && tacUsd > 0 ? per * tacUsd * 365 * 100 : null; };
+
