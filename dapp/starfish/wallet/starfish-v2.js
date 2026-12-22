@@ -511,20 +511,28 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
     const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = ui.withdrawOnly ? withdrawRecipient(ui.recipient) : classifyRecipient(ui.recipient);
-    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room for ${Number(formatValue(room.room, 6)).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${a.symbol} right now` : `${a.symbol} is full right now`;
+    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room: ${Number(formatValue(room.room, 6)).toLocaleString('en-US', { maximumFractionDigits: 0 })} ${a.symbol}` : `${a.symbol} is full right now`;
     // Three significant digits: the fee moves with gas, so more would only be noise.
     const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${Number(formatValue(fv)).toLocaleString('en-US', { maximumSignificantDigits: 3 })} ${a.symbol}`;
-    const change = !V2_ALPHA && ui.mode === 'deposit' && fv != null
-      ? `<small>Pool rates can change before your deposit lands. Starfish refunds any unused ${esc(a.symbol)} to your Ethereum address. If the transfer fails, the contract records a credit for that address.</small>` : '';
+    // one short line under the fee; the full refund and credit wording is behind the fee's (i)
+    const change = !V2_ALPHA && ui.mode === 'deposit' && fv != null ? `unused ${a.symbol} is refunded` : '';
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA || ui.withdrawOnly ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
     const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA || ui.withdrawOnly ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" enterkeyhint="go" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA || ui.withdrawOnly ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
-    const wstEthChoice = ui.mode !== 'deposit' ? ''
-      : a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Pay with ETH: staked at Lido or swapped, whichever is cheaper, into this much wstETH in the same transaction</label>`
-      : a.id === 2 || a.id === 3 ? `<label class="v2-check"><input id="v2-eth-swap" type="checkbox"${ui.ethSwap ? ' checked' : ''}${ui.payStable ? ' disabled' : ''}> Pay with ETH, swapped into this much ${a.symbol} in the same transaction</label>` : '';
-    // DAI only: USDC, USDT or USDS, zapped into this much DAI in the same transaction. Mutually exclusive with the ETH checkbox above.
-    const stableChoice = ui.mode !== 'deposit' || a.id !== 3 ? '' : `<label class="v2-field v2-pay-stable-field"><span>Or pay with a stablecoin, zapped into DAI</span><span class="v2-pay-stable-row"><svg aria-hidden="true"><use href="#tk-${esc(ui.payStable || 'dai')}"/></svg><select id="v2-pay-stable"${ui.ethSwap ? ' disabled' : ''}><option value=""${ui.payStable ? '' : ' selected'}>DAI directly</option>${STABLE_PAY.map((p) => `<option value="${p.key}"${ui.payStable === p.key ? ' selected' : ''}>${esc(p.symbol)}, zapped into DAI</option>`).join('')}</select></span></label>`;
+    // One "Pay with" row of logo chips: the asset itself, ETH where a swap zap exists for it, and for DAI the stablecoins whose zap is set.
+    const zaps = { ...V2_CONTRACTS, ...(globalThis.__tacitV2?.contracts || {}) };
+    const payOpts = ui.mode !== 'deposit' ? []
+      : a.id === 4 ? [{ k: '', key: a.key, sym: a.symbol }, { k: 'eth', key: 'eth', sym: 'ETH' }]
+      : a.id === 2 || a.id === 3 ? [{ k: '', key: a.key, sym: a.symbol }, { k: 'eth', key: 'eth', sym: 'ETH' }, ...(a.id === 3 ? STABLE_PAY.filter((p) => stableZapOf(zaps, p.key)).map((p) => ({ k: p.key, key: p.key, sym: p.symbol })) : [])]
+      : [];
+    const payNow = a.id === 4 ? (ui.wstEthFromEth ? 'eth' : '') : ui.ethSwap ? 'eth' : (a.id === 3 && ui.payStable) || '';
+    const payWith = payOpts.find((o) => o.k === payNow && o.k);
+    const amountShown = ui.amount ? Number(ui.amount).toLocaleString('en-US', { maximumFractionDigits: 6 }) : '';
+    const payLine = !payWith ? '' : payWith.k === 'eth'
+      ? `ETH → ${amountShown ? `${amountShown} ` : ''}${a.symbol} in one transaction${a.id === 4 ? ', staked at Lido or swapped, whichever is cheaper' : ''}. The ETH amount is shown before you confirm.`
+      : `${amountShown ? `≈ ${amountShown} ${payWith.sym} → ${amountShown} DAI` : `${payWith.sym} → DAI`} in one transaction`;
+    const payChoice = payOpts.length ? `<div class="v2-field v2-pay-field"><span>Pay with</span><div class="v2-pay" role="group" aria-label="Pay with">${payOpts.map((o) => `<button type="button" data-v2-pay="${o.k}" aria-pressed="${o.k === payNow}"><svg aria-hidden="true"><use href="#tk-${esc(o.key)}"/></svg>${esc(o.sym)}</button>`).join('')}</div>${payLine ? `<small>${esc(payLine)}</small>` : ''}</div>` : '';
     const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to Starfish</button></div>` : '';
     const bindLine = !signed ? '<p class="v2-note">Connect an Ethereum wallet to open your Starfish account.</p>'
       : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
@@ -537,7 +545,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${stableChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small>${change}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${payChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${esc([V2_ALPHA ? '' : capLine, change].filter(Boolean).join(' · '))}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
@@ -711,6 +719,13 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (e.target.closest?.('[data-v2-exodus-cancel]')) { ui.exodusAsk = false; render(); return; }
     if (e.target.closest?.('[data-v2-exodus-confirm]')) { ui.exodusAsk = false; startExodus(); return; }
     if (e.target.closest?.('[data-v2-freeze]')) { startFreeze(); return; }
+    const payChip = e.target.closest?.('[data-v2-pay]');
+    if (payChip) {
+      const k = payChip.dataset.v2Pay;
+      if (ui.asset.id === 4) ui.wstEthFromEth = k === 'eth';
+      else { ui.ethSwap = k === 'eth'; ui.payStable = k && k !== 'eth' ? k : ''; }
+      render(); return;
+    }
     const chip = e.target.closest?.('[data-v2-asset]');
     if (chip) { ui.asset = assetOf(chip.dataset.v2Asset); ui.amount = ''; ui.amountText = ''; ui.amountError = ''; render(); return; }
     if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; refresh(); return; }
@@ -718,7 +733,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (e.target.closest?.('[data-v2-fee]')) {
       const a = ui.asset, f = feeAsset(ui.fee, a), v = feeShown(f, ui.mode);
       if (v == null) { notify?.('The node has not quoted its fee yet. It is read again in a moment.'); return; }
-      if (ui.mode === 'deposit' && readNum(f?.tip) != null) notify?.(`Fee: ${formatValue(v)} ${a.symbol}, taken from the deposit when it lands. It pays whoever lands the block and moves with gas.`);
+      if (ui.mode === 'deposit' && readNum(f?.tip) != null) notify?.(`Fee: ${formatValue(v)} ${a.symbol}, taken from the deposit when it lands. It pays whoever lands the block and moves with gas. Pool rates can change before your deposit lands: Starfish refunds any unused ${a.symbol} to your Ethereum address, and if that transfer fails the contract records a credit for that address.`);
       else notify?.(`Fee: ${formatValue(v)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays in the pool for holders. The rest pays whoever lands the block and moves with gas.`);
     }
   };
@@ -736,9 +751,6 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     }
     if (e.target.id === 'v2-freeze-entry') ui.freezeEntry = e.target.value;
     if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = ui.withdrawOnly ? withdrawRecipient(ui.recipient) : classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } const b = !V2_ALPHA && !ui.withdrawOnly && ui.mode === 'send' && signedIn() && ui.root?.querySelector('[data-v2-go]'); if (b) b.textContent = r.kind === 'ethereum' ? 'Withdraw' : 'Send privately'; }
-    if (e.target.id === 'v2-eth-wsteth') ui.wstEthFromEth = e.target.checked;
-    if (e.target.id === 'v2-eth-swap') { ui.ethSwap = e.target.checked; if (ui.ethSwap) ui.payStable = ''; render(); }
-    if (e.target.id === 'v2-pay-stable') { ui.payStable = e.target.value; if (ui.payStable) ui.ethSwap = false; render(); }
   };
   const render = ({ root = ui.root, accountRoot = ui.accountRoot } = {}) => {
     ui.root = root || ui.root; ui.accountRoot = accountRoot || ui.accountRoot;
