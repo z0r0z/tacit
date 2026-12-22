@@ -16,7 +16,14 @@ export const STABLE_PAY = Object.freeze([
   { key: 'usdc', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
   { key: 'usdt', symbol: 'USDT', name: 'Tether USD', decimals: 6 },
   { key: 'usds', symbol: 'USDS', name: 'Sky USDS', decimals: 18 },
+  // TacitV2StableZap2 (a second, separate zap): USDe through one Curve pool, BOLD through two. Offered only once that zap's address below is set.
+  { key: 'usde', symbol: 'USDe', name: 'Ethena USDe', decimals: 18 },
+  { key: 'bold', symbol: 'BOLD', name: 'Liquity BOLD', decimals: 18 },
 ]);
+/// A set contract address: 40 hex digits and not the zero address (the placeholder for a contract that is not deployed yet).
+export const isSetAddress = (a) => /^0x[0-9a-f]{40}$/i.test(String(a || '')) && !/^0x0{40}$/i.test(String(a));
+/// The zap a pay coin goes through: TacitV2StableZap2 for USDe and BOLD, TacitV2StableZap for USDC, USDT and USDS; '' while its address is unset.
+export const stableZapOf = (contracts, key) => { const z = key === 'usde' || key === 'bold' ? contracts.stableZap2 : contracts.stableZap; return isSetAddress(z) ? z : ''; };
 
 // Which Starfish this page is for: the beta, or the alpha with `?net=alpha` (balances and exits only, no new deposits).
 export const V2_ALPHA = (() => { try { return new URL(globalThis.location.href).searchParams.get('net') === 'alpha'; } catch { return false; } })();
@@ -33,6 +40,10 @@ export const V2_DEPLOYMENTS = Object.freeze({
     usdc: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
     usdt: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
     usds: '0xdC035D45d973E3EC169d2276DDab16f1e407384F',
+    // TacitV2StableZap2 (USDe, BOLD into DAI): swaps USDe through one Curve pool and BOLD through two, and deposits in the same transaction. Beta only. While this is the zero address neither coin is offered.
+    stableZap2: '0x0000000000028bA55dCfb437AeddE0Bd7aE7d5d2',
+    usde: '0x4c9EDD5852cd905f086C759E8383e09bff1E68B3',
+    bold: '0x6440f144b7e50D6a8439336510312d2F54beB01D',
     quoter: '0x000000bd2DB80567c23E353ca95a251c573cBf9B',
     boxes: '0x0000000000004a589ba6e2eda4b4f4909bba600c',
     calls: '0x000000000001d6c63b3b5a3013ab50215c407afb',
@@ -116,6 +127,9 @@ export async function v2Fetch(path, init = {}) {
     error.status = Number(res?.status || 0);
     if ((path === '/forced' || path === '/spend') && error.status === 400) {
       try { error.nodeReason = (await res.json())?.error; } catch { /* still require confirmation */ }
+    } else if (error.status === 502 || error.status === 503 || error.status === 429) {
+      // a leader that is starting answers 503 {"error":"starting","retryAfter":10}; the proxy drops the Retry-After header, so the body carries it
+      try { const b = await res.json(); error.nodeReason = b?.error; if (Number(b?.retryAfter) > 0) error.retryAfter = Number(b.retryAfter); } catch { /* no body */ }
     }
     throw error;
   }
@@ -259,13 +273,21 @@ function spentRefusal(progress) {
 
 function forceButtons(progress) {
   if (!progress?.payload) return '';
-  const reclaim = progress.kind === 'deposit' && progress.reclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Reclaim my deposit</button>' : '';
+  // a deposit's spend and its reclaim mean something only while the contract holds the deposit (`onChain`, read by the wallet): a forced send of a
+  // deposit spend whose deposit is not there would pay the force fee for an entry no block can take
+  const isDeposit = progress.kind === 'deposit' && progress.reclaim, held = isDeposit && progress.onChain === true;
+  if (isDeposit && progress.onChain === false) return '';
+  const canReclaim = held && (progress.reclaimNow || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)));
+  const reclaim = canReclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Take it back</button>' : '';
+  // a leader that could not take a held deposit yet ("not takeable now") can take it later: offer the same bytes again
+  const again = held && /no longer takeable|not takeable now/i.test(String(progress.receipt?.error || progress.error || '')) ? '<button type="button" class="v2-link" data-v2-resend>Resend now</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
-  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
+  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
 }
 
 const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
-const EFFECTS = 'The node found matching activity on Ethereum. It could not confirm the exact submission.';
+// a spend whose effects (its nullifiers and outputs) are in a block this leader did not build: another Starfish leader's block took it in
+const effectsText = (receipt) => `Landed${receipt?.height != null ? ` in block ${receipt.height}` : ''} (a block by another Starfish leader).`;
 
 // The progress card is one slot shared by every kind of spend: say what it is actually doing, not always "deposit".
 function actionNoun(kind) {
@@ -286,24 +308,32 @@ function progressPanel(label, progress) {
     // past its estimate a block is not late, it is in line: they land every 5 to 20 minutes, so say how long it has been and that it is safe
     title = waited >= estimate ? `Accepted, waiting for a block (${waited} min so far)` : `Accepted, landing in ~${estimate} min`;
     detail = (waited >= estimate ? 'Blocks land every 5 to 20 minutes and take the spends in line. Yours is in the queue and safe: you do not need to resend. ' : '') + 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
+    if (progress.kind === 'deposit' && progress.txHash && waited >= 15 && (progress.leader || ['missing', 'unreachable'].includes(progress.receipt?.status))) {
+      title = 'Waiting for a block';
+      detail = 'Your deposit is safe on Ethereum. Keep this page open and it will be resent.';
+    }
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {
     title = 'Submission refused';
     const why = String(progress.receipt?.error || progress.error || '').trim();
     detail = [why && !/[.!?]$/.test(why) ? `${why}.` : why, REFUSAL].filter(Boolean).join(' ');
-    if (progress.kind === 'deposit' && progress.reclaim) detail += ' A deposit no block has taken can be reclaimed ' + (V2_ALPHA ? 'once the waiting period ends.' : '7 days after you made it.');
+    if (progress.kind === 'deposit' && progress.reclaim && progress.onChain === true) detail += progress.reclaimNow || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)) ? ' Your deposit is safe on Ethereum, and you can take it back now.' : Number(progress.reclaimAt) > 0 ? ` Your deposit is safe on Ethereum. If it isn't picked up, you can take it back from ${new Date(Number(progress.reclaimAt) * 1000).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} UTC.` : '';
     force = forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
-    detail = 'Your wallet is checking the same signed spend again.';
+    detail = progress.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Resending the same signed spend to the leader…';
+  } else if (progress.stage === 'restarting') {
+    title = 'Waiting for the leader';
+    detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. Your spend is kept here and will be resent automatically.';
+    if (progress.payload) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
     detail = 'Posted to Ethereum. It is waiting for a block to take it.';
   } else if (progress.stage === 'landed') {
     if (progress.receipt?.matched === 'effects') {
-      title = 'Matching activity found';
-      detail = EFFECTS;
+      title = 'Landed';
+      detail = effectsText({ height: progress.receipt?.height ?? progress.height });
     } else {
       title = 'Landed';
       detail = `Final on Ethereum${progress.height != null ? ` in block ${progress.height}` : ''}.`;
@@ -314,6 +344,7 @@ function progressPanel(label, progress) {
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
+export const __uiTest = { progressPanel: (...a) => progressPanel(...a), forceButtons: (...a) => forceButtons(...a), effectsText: (r) => effectsText(r) };
 function confirmForce(reason) {
   return globalThis.confirm?.(`Node response: “${reason}”\n\nThe wallet could not verify that the inputs were spent. Posting directly costs Ethereum gas even if the spend cannot land.\n\nSend anyway?`) === true;
 }
@@ -374,10 +405,11 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding();
-    let landed;
-    const onStage = (stage, { id, receipt }) => {
+    let landed, dropped;
+    const onStage = (stage, { id, receipt, message }) => {
       if (stage === 'landed' && card?.stage === 'accepted' && id && id === card.id &&
           receipt?.status === 'landed' && receipt.id === id) landed = receipt;
+      if (stage === 'dropped') dropped = { id: String(id), message };
     };
     readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
@@ -387,13 +419,20 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
-        const next = current || (!ui.busy && ui.pending[0]);
+        if (dropped) {
+          ui.dropped.add(dropped.id);
+          if (String(ui.progress?.id) === dropped.id) ui.progress = null;
+          ui.status = 'info:' + dropped.message;
+        }
+        // the newest row is what the visitor just did: an old one (kept for a forced send) must not take the card
+        const newest = ui.pending.reduce((a, b) => (Number(b.acceptedAt || 0) >= Number(a?.acceptedAt || 0) ? b : a), null);
+        const next = current || (!ui.busy && newest);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
-          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? effectsText(next.receipt) : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
           ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
-          ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
+          ui.status = 'info:' + (landed.matched === 'effects' ? effectsText(landed) : 'Landed on Ethereum.');
         }
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
@@ -568,12 +607,16 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         // a proof over the size Ethereum takes for a forced entry is made again (fresh randomness, the same spend): each attempt is shown
         ui.progress = { ...base, proofAttempt: info.attempt, proofBytes: info.bytes };
         ui.status = info.fits === false ? `info:Proof ${info.attempt} of ${info.of} came out ${info.bytes} bytes, over the ${info.limit} that can be forced on Ethereum. Proving again…` : `info:Proof ${info.attempt}${info.attempt > 1 ? ` of ${info.of}` : ''} is ${info.bytes} bytes. Sending…`;
+      } else if (stage === 'restarting' && info.before) {
+        // nothing is sent yet: the same bytes go to the leader again once it has started (a deposit's Ethereum transaction waits for that)
+        ui.progress = { ...base, stage: 'sending', wallet: false };
+        ui.status = 'info:The leader is restarting. Nothing has been sent yet: this waits for it and tries again.';
       } else if (stage === 'retrying') {
         ui.progress = { ...base, stage };
         ui.status = 'info:Checking the same signed spend again.';
       } else if (stage === 'landed') {
         ui.progress = { ...base, stage, receipt: info.receipt || info, txHash: txHashOf(info.receipt || info), height: info.receipt?.height ?? info.height };
-        ui.status = ui.progress.receipt.matched === 'effects' ? 'info:' + EFFECTS : 'info:Landed on Ethereum.';
+        ui.status = ui.progress.receipt.matched === 'effects' ? 'info:' + effectsText(ui.progress.receipt) : 'info:Landed on Ethereum.';
       } else if (stage === 'forced') {
         ui.progress = { ...base, stage, txHash: txHashOf(info.result || info) };
         ui.status = 'info:Posted to Ethereum. It is waiting for a block to take it.';
@@ -595,7 +638,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       }
       else if (result.id) onStage('accepted', { ...result, receipt: result.receipt });
       else { ui.progress = null; ui.status = 'info:Built locally. The next wallet step will send it to the Starfish node.'; }
-      notify?.(result.receipt?.matched === 'effects' ? EFFECTS : result.id ? 'Your Starfish spend is accepted.' : 'Your Starfish action is ready.');
+      notify?.(result.receipt?.matched === 'effects' ? effectsText(result.receipt) : result.id ? 'Your Starfish spend is accepted.' : 'Your Starfish action is ready.');
     } catch (e) {
       if (!live()) return;
       // a send that failed left nothing waiting: the card of it goes, and so does its record (a read that began earlier must not bring it back)
@@ -627,6 +670,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     finally { ui.busy = false; render(); }
   };
   const onClick = (e) => {
+    if (e.target.closest?.('[data-v2-resend]')) { const w = binding(), p = ui.progress; if (w?.resend && p?.id) w.resend(p.id).then((r) => { ui.status = `info:${r?.status === 'restarting' ? 'The leader is still restarting. It will be resent automatically.' : 'Resent. Waiting for the next block.'}`; ui.readAt = 0; render(); }, (err) => { ui.status = `error:${err?.message || err}`; render(); }); return; }
     if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }

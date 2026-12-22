@@ -32,7 +32,7 @@ assert.match(headers, /\/fonts\/\*[\s\S]*?Cache-Control: public, max-age=3153600
 assert.ok(ISOLATION_RULES.some(([path, name, value]) => path === '/fonts/*' && name === 'Cache-Control' && /immutable/.test(value)), 'the live Render header set needs the font cache policy');
 
 const chrome = await readFile(join(dapp, 'chrome.js'), 'utf8');
-assert.match(chrome, /requestIdleCallback\(start, \{ timeout: 2000 \}\)/, 'activity code should wait for idle time');
+assert.match(chrome, /requestIdleCallback\(idle, \{ timeout: 2000 \}\)/, 'activity code should wait for idle time');
 assert.match(chrome, /requestIdleCallback\(start, \{ timeout: 2500 \}\)/, 'help code should wait for idle time');
 
 console.log(`ok - ${low} secondary font preloads yield to critical page assets`);

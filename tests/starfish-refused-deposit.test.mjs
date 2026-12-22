@@ -1,0 +1,74 @@
+// "Submission refused" fixes: the refusal's reason reaches the card; a deposit row whose deposit never reached Ethereum is dropped with one clear line;
+// Reclaim and "Send it yourself" show only when the contract holds the deposit; a spend another leader's block took in reads as landed in block N.
+//   node --test tests/starfish-refused-deposit.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+
+const DAPP = new URL('../dapp/', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  if (s.startsWith('/') && s.endsWith('.js')) return { url: new URL('.' + s, ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  const r = await next(s, c);
+  return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
+}`));
+let store = new Map();
+globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); }, key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } };
+let receipt = null;
+(globalThis.__tacitV2 ||= {}).routeFetch = async (url) => (String(url).includes('/receipt/') && receipt ? { ok: true, status: 200, json: async () => receipt } : { ok: false, status: 404, json: async () => ({}) });
+const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const ui = await import('../dapp/starfish/wallet/starfish-v2.js');
+const T = wm.__test, U = ui.__uiTest;
+const w = (hex) => hex.padStart(64, '0');
+// the chain: depositKey(...) -> a key; pending(key) -> (refund, madeAt, forced); `held` picks whether the contract holds it
+let held = false;
+const MADE = 1_766_000_000;
+const answer = (to, data) => data.startsWith('0x0aea3f4f') ? '0x' + 'ee'.repeat(32) : data.startsWith('0x1808eeb8') ? '0x' + (held ? w('bb'.repeat(20)) + w(MADE.toString(16)) : w('') + w('')) + w('') : '0x' + w('');
+wm.configureV2Wallet({ chainId: 1, read: async (to, data) => answer(to, data), readEach: async (to, data) => [answer(to, data), answer(to, data)], contracts: { chain: '0x' + 'aa'.repeat(20) } });
+const wallet = { shortAddress: () => 'beef' };
+const rows = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]');
+const reclaim = { asset: '0x' + w('2'), shares: '5', amount: '7', body: '0x' + '12'.repeat(32), refund: '0x' + 'bb'.repeat(20) };
+const depositRow = (id, body = '12') => ({ id, kind: 'deposit', payload: '0x' + 'cd'.repeat(400), reclaim: { ...reclaim, body: '0x' + body.repeat(32) }, acceptedAt: Date.now() - 5000, status: 'queued' });   // a body per test: the wallet keeps a chain read for a minute
+
+test('1: the refusal reason stays on the row the card is given', async () => {
+  store = new Map(); held = true;
+  store.set('tacit-v2-pending:beef', JSON.stringify([{ id: 's1', kind: 'send', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now(), status: 'queued' }]));
+  receipt = { id: 's1', status: 'refused', error: 'its note is spent' };
+  const out = await T.reconcilePending(wallet);
+  assert.equal(out[0].receipt?.error, 'its note is spent');
+  assert.equal(T.pendingInfo({ id: 'x', receipt: { error: 'kept' } }).receipt.error, 'kept', 'pendingInfo keeps a stored receipt');
+});
+test('2: a refused deposit the contract does not hold is dropped and said once', async () => {
+  store = new Map(); held = false;
+  store.set('tacit-v2-pending:beef', JSON.stringify([depositRow('d1')]));
+  receipt = { id: 'd1', status: 'refused', error: 'its deposit was not made on Ethereum in time' };
+  const said = [];
+  const out = await T.reconcilePending(wallet, { onStage: (stage, info) => { if (stage === 'dropped') said.push(info.message); } });
+  assert.equal(rows().length, 0);
+  assert.equal(out.length, 0);
+  assert.deepEqual(said, ['Your deposit transaction never reached Ethereum, so nothing was taken. Press Deposit again.']);
+});
+test('2: a refused deposit the contract holds is kept, with when it can be reclaimed', async () => {
+  store = new Map(); held = true;
+  store.set('tacit-v2-pending:beef', JSON.stringify([depositRow('d2', '34')]));
+  receipt = { id: 'd2', status: 'refused', error: 'its deposit was not made on Ethereum in time' };
+  const out = await T.reconcilePending(wallet);
+  assert.equal(rows().length, 1);
+  assert.equal(out[0].onChain, true);
+  assert.equal(out[0].reclaimAt, MADE + 7 * 24 * 3600);
+});
+test('3: Reclaim and "Send it yourself" show only for a deposit the contract holds', () => {
+  const base = { stage: 'refused', kind: 'deposit', reclaim, payload: '0x00', receipt: { error: 'its deposit may be reclaimed now' } };
+  assert.equal(U.forceButtons({ ...base, onChain: false }), '', 'not held: no force, no reclaim');
+  assert.match(U.forceButtons({ ...base, onChain: true, reclaimNow: true }), /data-v2-reclaim/);
+  assert.match(U.forceButtons({ ...base, onChain: true, reclaimNow: true }), /data-v2-force/);
+  assert.doesNotMatch(U.forceButtons({ ...base, onChain: true, reclaimAt: Date.now() / 1000 + 3600 }), /data-v2-reclaim/, 'too soon: no reclaim button');
+  assert.match(U.progressPanel('Deposit', { ...base, onChain: true, reclaimAt: Math.floor(Date.now() / 1000) + 3600 }), /take it back from/);
+  assert.doesNotMatch(U.progressPanel('Deposit', { ...base, onChain: false }), /can reclaim|data-v2-reclaim/);
+  assert.match(U.progressPanel('Deposit', { ...base, onChain: false }), /may be reclaimed now/, 'the reason is shown');
+});
+test('4: a spend another leader\'s block took in reads as landed in that block', () => {
+  const html = U.progressPanel('Send', { stage: 'landed', kind: 'send', receipt: { matched: 'effects', height: 412 } });
+  assert.match(html, /Landed in block 412 \(a block by another Starfish leader\)/);
+  assert.doesNotMatch(html, /could not confirm/);
+});

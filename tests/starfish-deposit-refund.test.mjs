@@ -16,7 +16,7 @@ const { line, paintActs } = runInNewContext(part('const KINDS =', 'function bala
   part('const fmt =', 'function feeStop(') + ';({ line, paintActs })', {
   S, VIRTUAL, V2_ASSETS, V2_CONTRACTS: { swapZap: true }, feeShown, formatValue, document, $: id => document.getElementById(id),
   setInterval() {}, WAIT: 'usual wait', AFTER: '\nUsual wait', typed: () => amount, available: () => null,
-  zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null,
+  zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote', stablePay: () => null, stableOutPick: () => null,
   landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
 });
 const root = document.querySelector('main');
