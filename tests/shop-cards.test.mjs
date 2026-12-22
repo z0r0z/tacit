@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
   setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn, NORMIES, WNS, GNS, sameAddress,
-  CARD_TOPICS_V2, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, CARDS_SHOP, CARDS_SHOP_V2, listingVersion, LISTING_FIELDS_V2, shopOf, boardOf, feeOnListing, royaltyOnListing,
+  CARD_TOPICS_V2, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, CARDS_SHOP, CARDS_SHOP_V2, CARDS_V2_FROM_BLOCK, CARDS_SCAN_VERSION, listingVersion, LISTING_FIELDS_V2, shopOf, boardOf, feeOnListing, royaltyOnListing,
   royaltyBpsFor, shareOn, pctText, feeBpsData, feeDueData, royaltyOnData, royaltyDueData, decodeRoyalty, zapOf, CARD_ZAP, CARD_ZAP_V2, compactCards, cardsScan, validCardsScan,
   MAX_FEE_BPS, MAX_ROYALTY_BPS, FEE_BPS } from '../dapp/shop/cards.js';
 
@@ -469,13 +469,22 @@ test('a nonce called back at one shop does not reach the other shop\'s listings'
   assert.equal(kept.every((l) => l.address), true, 'every kept log keeps its shop');
 });
 
-test('a scan kept in the browser covers both shops, and one of a single shop is not read back', () => {
+test('a scan kept in the browser covers both shops, and one of fewer shops is a capped head start', () => {
   const b0 = SCAN_FROM + 1;                                  // a scan only keeps logs from its own start block on
   const logs = [{ ...listedLog(idOf(1), L, b0), address: CARDS_SHOP }, listedLog2(idOf(2), L2, b0 + 1)];
-  const s = cardsScan(BOARDS.map((b) => b.shop), SCAN_FROM, b0 + 200, logs);
-  assert.equal(validCardsScan(JSON.parse(JSON.stringify(s)), BOARDS.map((b) => b.shop), SCAN_FROM)?.logs.length, 2);
+  const both = BOARDS.map((b) => b.shop);
+  const s = cardsScan(both, SCAN_FROM, b0 + 200, logs);
+  assert.equal(validCardsScan(JSON.parse(JSON.stringify(s)), both, SCAN_FROM)?.logs.length, 2);
   assert.equal(validCardsScan(JSON.parse(JSON.stringify(s)), [CARDS_SHOP], SCAN_FROM), null, 'a scan of both shops is not a scan of one');
-  assert.equal(validCardsScan({ ...JSON.parse(JSON.stringify(s)), v: 1 }, BOARDS.map((b) => b.shop), SCAN_FROM), null, 'the older shape is dropped');
+  // a copy of the first shop alone -- kept before the second opened, or folded by a server not yet told of it -- still saves the blocks before the second shop existed
+  const one = { v: 2, shop: CARDS_SHOP, from: SCAN_FROM, to: b0 + 200, logs: [{ ...listedLog(idOf(1), L, b0), address: CARDS_SHOP }] };
+  const capped = validCardsScan(JSON.parse(JSON.stringify(one)), both, SCAN_FROM);
+  assert.ok(capped, 'it is taken');
+  assert.equal(capped.to, b0 + 200 - 64, 'ending where it ends, less the rewind, when that is before the royalty shop opened');
+  // one that runs past the block the royalty shop opened at stops there instead, so that shop's own blocks are all read again
+  const far = validCardsScan({ ...JSON.parse(JSON.stringify(one)), to: CARDS_V2_FROM_BLOCK + 5000 }, both, SCAN_FROM);
+  assert.equal(far.to, CARDS_V2_FROM_BLOCK - 1 - 64, 'it stops just before the royalty shop opened, less the rewind');
+  assert.equal(validCardsScan({ ...JSON.parse(JSON.stringify(s)), v: CARDS_SCAN_VERSION + 1 }, both, SCAN_FROM), null, 'a shape from a later release is not guessed at');
 });
 
 test('what a sale pays: the listing fixes both shares, and the seller is left with the rest', () => {

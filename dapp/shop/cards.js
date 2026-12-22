@@ -359,28 +359,31 @@ export const cardsScan = (shops, from, to, logs, now) => ({ v: CARDS_SCAN_VERSIO
 export function validCardsScan(s, shops, from, { rewind = 64 } = {}) {
   try {
     if (!s || !Number.isSafeInteger(s.to) || s.to < from - 1 || !Array.isArray(s.logs) || s.logs.length > 20000) return null;
+    if (s.v !== CARDS_SCAN_VERSION && s.v !== 1) return null;                 // a shape this release does not know
+    if (s.from !== from) return null;
     const all = (Array.isArray(shops) ? shops : [shops]).filter(Boolean).map((a) => String(a).toLowerCase());
-    const got = String(s.shop || '').toLowerCase();
-    // A copy from before the second shop opened holds one shop's events alone. It is still a head start for that shop, good up to the block the
-    // first shop it does not hold begins at: the blocks from there on are read again for every shop, so no listing of theirs can be missed.
+    const had = String(s.shop || '').toLowerCase().split(',').filter(Boolean);
+    if (!had.length || !had.every((a) => all.includes(a))) return null;       // of some other contract: not ours to start from
+    // A copy may hold fewer shops than the page now reads -- one kept before the second shop opened, or folded by a server that knows only the first. It is still a head
+    // start for the shops it holds, good up to the block the first shop it is missing begins at; from there on every shop is read again, so no listing of theirs is missed.
     let cap = Infinity;
-    const older = s.v === 1 && all.length > 1 && all.includes(got);
-    if (older) {
-      const starts = all.filter((a) => a !== got).map((a) => boardOf(a)?.fromBlock).filter((b) => Number.isSafeInteger(b));
-      if (starts.length !== all.length - 1) return null;
+    if (had.length < all.length) {
+      const starts = all.filter((a) => !had.includes(a)).map((a) => boardOf(a)?.fromBlock).filter((b) => Number.isSafeInteger(b));
+      if (starts.length !== all.length - had.length) return null;
       cap = Math.min(...starts) - 1;
-      if (s.from !== from) return null;
-    } else if (s.v !== CARDS_SCAN_VERSION || got !== scanShops(shops) || s.from !== from) return null;
+    }
     for (const l of s.logs) {
       if (!l || !Array.isArray(l.topics) || l.topics.length < 2 || l.topics.length > 4 || !l.topics.every((x) => /^0x[0-9a-f]{64}$/i.test(x)) || typeof l.data !== 'string' || !/^0x[0-9a-f]*$/i.test(l.data)) return null;
       if (!CARD_TOPICS_ALL.includes(l.topics[0])) return null;
       if (l.address !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(String(l.address))) return null;
+      if (l.address !== undefined && !had.includes(String(l.address).toLowerCase())) return null;
       const b = num(l.blockNumber);
       if (!Number.isSafeInteger(b) || b < from || b > s.to || !Number.isSafeInteger(num(l.logIndex))) return null;
     }
     const to = Math.max(from - 1, Math.min(s.to, cap) - rewind);
     const logs = s.logs.filter((l) => num(l.blockNumber) <= to);
-    return { to, logs: older ? logs.map((l) => (l.address ? l : { ...l, address: got })) : logs };
+    // a copy of one shop alone need not say so on every log: it is that shop's
+    return { to, logs: had.length === 1 ? logs.map((l) => (l.address ? l : { ...l, address: had[0] })) : logs };
   } catch { return null; }
 }
 

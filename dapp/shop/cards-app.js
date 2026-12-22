@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=8f3e212e';
+  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=84e2a065';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=43836eae';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=82c6d291';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
-import { mountMarket } from '/shop/market.js?cb=c77392a4';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=dbd9b8cb';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -166,7 +166,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return m < 60 ? `${m} min` : h < 48 ? `${h} h ${m % 60} min` : `${Math.round(secs / 86400)} days`;
   };
   // the price an offer pays now, shown with the digits a person can read (the exact figure is in the tooltip)
-  const nowAmt = (o) => { const u = usdOf(o.pays, o.eth ? ethUsd() : tacUsd()); return `<span title="${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'} right now">${o.eth ? ETH_MARK : TAC_MARK}${esc(amountSafe(o.pays, o.eth ? 5 : 4))} ${o.eth ? 'ETH' : 'TAC'}</span>${u ? `<em class="usd">≈ ${esc(u)}</em>` : ''}`; };
+  const nowAmt = (o) => { const u = usdOf(o.pays, o.eth ? ethUsd() : tacUsd()); return `<span title="${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'} right now">${o.eth ? ETH_MARK : TAC_MARK}${esc(amountSafe(o.pays, o.eth ? 4 : 2))} ${o.eth ? 'ETH' : 'TAC'}</span>${u ? `<em class="usd">≈ ${esc(u)}</em>` : ''}`; };
   // the climb as a picture: the price from where it began to the most it reaches, the solid part already travelled, a dot where it is now, and when it ends
   function climbSvg(o) {
     const sym = o.eth ? 'ETH' : 'TAC', c = climbOf(o, nowSec()), W = 300, H = 104, px = 12, top = 26, bot = 74;
@@ -178,9 +178,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <line class="base" x1="${x0}" y1="${bot + 10}" x2="${x1}" y2="${bot + 10}"/>
       <line class="fut" x1="${xn}" y1="${yn}" x2="${x1}" y2="${y1}"/><line class="past" x1="${x0}" y1="${y0}" x2="${xn}" y2="${yn}"/>
       <circle class="end" cx="${x1}" cy="${y1}" r="3.5"/><circle class="dot" cx="${xn}" cy="${yn}" r="5.5"/>
-      ${lab(x1, 14, 'end', `up to ${amountSafe(o.endPrice, o.eth ? 5 : 4)} ${sym}`)}
+      ${lab(x1, 14, 'end', `up to ${amountSafe(o.endPrice, o.eth ? 4 : 2)} ${sym}`)}
       ${lab(Math.min(Math.max(xn, 24), x1 - 24), c.frac > 0.7 ? yn + 20 : Math.max(yn - 11, 24), 'middle', 'now', 'now')}
-      ${lab(x0, H - 2, 'start', `began ${amountSafe(o.startPrice, o.eth ? 5 : 4)}`)}${lab(x1, H - 2, 'end', `ends in ${leftText(c.left)}`)}</svg>`;
+      ${lab(x0, H - 2, 'start', `began ${amountSafe(o.startPrice, o.eth ? 4 : 2)} ${sym}`)}${lab(x1, H - 2, 'end', `ends in ${leftText(c.left)}`)}</svg>`;
   }
   // how a holder takes an offer, said once above the offers
   const OF_HOW = (o) => `<p class="ofexplain"><b>How it works.</b> The bidder's ${o && o.eth ? 'ETH' : 'TAC'} is locked in zSwap's Floorboard. A holder sells to the offer in one transaction and is paid straight away, with no shop fee. A <b>rising</b> offer pays what it has climbed to at that moment.</p>`;
@@ -194,7 +194,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       : !o.anyId && !holds ? '<p class="ofhow">Only the holder of this card can sell to this offer.</p>' : '';
     return `<div class="ofcard${o.climbs ? ' rising' : ''}${mineBid ? ' mine' : ''}">
       <div class="ofhead"><span class="ofbadge">${o.climbs ? '▲ Rising offer' : 'Offer'}</span><span class="ofwhat">${o.anyId ? `for any ${esc(name)} card` : 'for this card'}</span><span class="ofwho">from ${addrLink(o.bidder)}${mineBid ? ' (you)' : ''}</span></div>
-      <div class="ofbody"><div class="ofnow"><span class="ofp">${nowAmt(o)}</span><small>${o.climbs ? 'pays this now, and the price keeps rising' : `a fixed price · ${esc(left)} left`}</small></div>${o.climbs ? climbSvg(o) : ''}</div>
+      <div class="ofbody"><div class="ofnow"><span class="ofp">${nowAmt(o)}</span><small>${o.climbs ? `pays this now, rising to ${esc(amountSafe(o.endPrice, o.eth ? 4 : 2))} ${sym} · ${esc(left)} left` : `a fixed price · ${esc(left)} left`}</small></div>${o.climbs ? climbSvg(o) : ''}</div>
       ${note}${act}</div>`;
   }
   // a card's page: the offers it can take (its own, and the collection's floor bids), best first; the holder gets a button to sell, the bidder one to cancel
@@ -225,9 +225,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const cards = [f.tac, f.eth].filter(Boolean).map((o) => offerCard(o)).join('');
     const can = isOpen(col.address) && SHOP;
     const make = can ? `<button class="btn ghost" type="button" data-offer-floor="${esc(col.address)}" ${C.busy ? 'disabled' : ''}>Make an offer for any ${esc(col.name)} card</button>` : '';
-    const head = cards ? '' : `<p class="floorline"><span>No offers yet for any ${esc(col.name)} card.</span></p>`;
     const first = f.tac || f.eth;
-    return `<div class="offershelf">${head}${first ? OF_HOW(first) : ''}${cards}${sellToHtml()}${make ? `<div class="ofmake">${make}</div>` : ''}${C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : ''}${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}</div>`;
+    // nothing bid yet: one quiet line that carries the invitation, rather than a filled box saying nothing and a button under it
+    if (!cards && !C.sellTo && C.offer?.where !== 'shelf') {
+      return make ? `<div class="offershelf"><p class="ofnone">No offers yet for any ${esc(col.name)} card. ${make}</p></div>` : '';
+    }
+    return `<div class="offershelf">${first ? OF_HOW(first) : ''}${cards}${sellToHtml()}${make ? `<div class="ofmake">${make}</div>` : ''}${C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : ''}${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}</div>`;
   }
   // "Sell a card to this offer": the cards this wallet holds from the collection, each with a button that sells it (the card's own page does the same for one card)
   const floorOfferById = (id) => { const f = C.bids ? floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere }) : {}; return Object.values(f).flatMap((v) => [v.tac, v.eth]).filter(Boolean).find((o) => String(o.id) === String(id)) || null; };
@@ -496,14 +499,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // A first visit has no copy: it starts from our node's fold of the shop's events (one read, SCAN_API) and reads from a public node only the blocks after it. The same checks apply as to
   // the browser's own copy (validCardsScan), and each listing is still checked against the chain before it is shown; an answer that does not come or is not whole leaves the read to start
   // from the shop's first block, as before.
-  let seeded = false;
-  async function seedScan() {
-    if (seeded || !SHOP || kept.to >= SCAN_FROM) return;
-    seeded = true;
-    try {
-      const s = validCardsScan(await (await fetch(SCAN_API, { signal: AbortSignal.timeout(7000) })).json(), SHOPS, SCAN_FROM);
-      if (s && s.to > kept.to) { kept.to = s.to; kept.logs = s.logs; }
-    } catch { /* read it all from the chain */ }
+  // One read of it, however many shelf reads ask: they start together, and a second that passed a flag but not the answer would read the whole chain for nothing.
+  let seedP = null;
+  function seedScan() {
+    if (!SHOP || kept.to >= SCAN_FROM) return Promise.resolve();
+    return (seedP ||= (async () => {
+      try {
+        const s = validCardsScan(await (await fetch(SCAN_API, { signal: AbortSignal.timeout(7000) })).json(), SHOPS, SCAN_FROM);
+        if (s && s.to > kept.to) { kept.to = s.to; kept.logs = s.logs; }
+      } catch { /* read it all from the chain */ }
+    })());
   }
   let scanSavedAt = 0;
   function saveScan() {

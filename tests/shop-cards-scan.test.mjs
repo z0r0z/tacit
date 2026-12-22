@@ -89,6 +89,12 @@ test('a copy from before the second shop opened is still a head start, up to the
   const logs = [listedLog(idOf(1), listing(1, SELLERS[0], 3, now + 500), early), listedLog(idOf(2), listing(2, SELLERS[0], 3, now + 500), late)];
   const saved = { v: 1, shop: CARDS_SHOP, from: FROM, to: late + 10, logs: compactCards(logs, now) };
   const back = validCardsScan(saved, SHOPS, FROM);
+  // the same holds for a copy of this release's shape that still names one shop: a server that folds the first shop alone, because it has not been told the second
+  const oneNew = validCardsScan({ ...saved, v: CARDS_SCAN_VERSION }, SHOPS, FROM);
+  assert.ok(oneNew, 'a current copy of one shop alone is taken too');
+  assert.equal(oneNew.to, back.to, 'and stops at the same block');
+  assert.equal(validCardsScan({ ...saved, v: CARDS_SCAN_VERSION + 1 }, SHOPS, FROM), null, 'a shape from a later release is not guessed at');
+  assert.equal(validCardsScan({ ...saved, logs: [{ ...saved.logs[0], address: CARDS_SHOP_V2 }] }, SHOPS, FROM), null, 'a log from a shop the copy does not name');
   assert.ok(back, 'the older copy is taken');
   assert.equal(back.to, CARDS_V2_FROM_BLOCK - 1 - 64, 'read to just before the royalty shop opened, less the rewind');
   assert.deepEqual(back.logs.map((l) => l.topics[1]), [idOf(1)], 'only what sits before that block is kept');
@@ -109,7 +115,8 @@ test('a scan kept and read back starts the next read 64 blocks early, and only f
   assert.equal(validCardsScan(saved, '0x' + '12'.repeat(20), FROM), null, 'another shop');
   assert.equal(validCardsScan(saved, SHOP, FROM - 1), null, 'another start block');
   assert.equal(validCardsScan({ ...saved, v: CARDS_SCAN_VERSION + 1 }, SHOP, FROM), null, 'a newer version');
-  assert.equal(validCardsScan({ ...saved, v: CARDS_SCAN_VERSION - 1 }, SHOP, FROM), null, 'the shape of an older release');
+  assert.ok(validCardsScan({ ...saved, v: CARDS_SCAN_VERSION - 1 }, SHOP, FROM), 'a copy in the shape of the release before is still this shop\'s, and still a head start');
+  assert.equal(validCardsScan({ ...saved, v: CARDS_SCAN_VERSION - 2 }, SHOP, FROM), null, 'a shape no release used');
   assert.equal(validCardsScan(null, SHOP, FROM), null);
   assert.equal(validCardsScan('x', SHOP, FROM), null);
   assert.equal(validCardsScan({ ...saved, to: 50 }, SHOP, FROM), null, 'a block before the shop existed');
