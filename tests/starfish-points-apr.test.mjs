@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sfPointsApr } from '../dapp/trade/lp-campaign.js';
+import { sfPointsApr, sfPointsRate } from '../dapp/trade/lp-campaign.js';
 // What a Starfish deposit earns in points a year (season 2's bucket), as the landing's Starfish chips quote it.
 const bucket = (cap) => ({ enabled: true, endSec: 4e9, terms: { dailyWei: '444440000000000000000', capWeiPerPoint: cap } });
 const ledger = { terms: { unlockDays: 30, pointsPerEth: 1000, boost: { now: 1.8354 } }, totals: { unlocking: 719679 } };
@@ -16,3 +16,7 @@ assert.equal(sfPointsApr({ bucket: bucket('20000000000000000'), ledger: null }, 
 assert.equal(sfPointsApr({ bucket: { ...bucket('20000000000000000'), endSec: 1 }, ledger }, 1451, 1.22), null);
 assert.equal(sfPointsApr({ bucket: bucket('20000000000000000'), ledger }, 0, 1.22), null);
 console.log('4 passed, 0 failed');
+// The same, as a whole: a deposit's points unlock over 30 days and stop, so what comes back is the pace for 30 days of a year, and the TAC price is taken in ETH (ETH's dollar price cancels).
+const r = sfPointsRate({ bucket: bucket('20000000000000000'), ledger }, 1.22 / 1451);
+near(r.apr, 34.8); near(r.total, 34.8 * 30 / 365); assert.equal(r.days, 30);
+assert.equal(sfPointsRate({ bucket: null, ledger }, 0.0008), null);

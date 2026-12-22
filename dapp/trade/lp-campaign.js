@@ -63,6 +63,12 @@ export const readSfPoints = async () => {
   const [bucket, a, b] = await Promise.all([jget(`${POINTS_S2}/sfbucket`), jget(`${POINTS_S2}/starfish`), jget(`${POINTS}/starfish`)]);
   return { bucket, ledger: a?.terms ? a : b?.terms ? b : null };
 };
+// What a new deposit earns in points, as a whole and as a pace: points unlock over `days` days and stop, so a deposit earns for those days only. `ethPerTac` is the price of
+// a TAC in ETH (ETH's own dollar price drops out of the ratio). total is the part of the deposit's value that comes back as TAC over the days; apr is the same pace for a year.
+export function sfPointsRate(v, ethPerTac, nowSec) {
+  const apr = sfPointsApr(v, 1, ethPerTac, nowSec), days = Number(v?.ledger?.terms?.unlockDays);
+  return apr == null || !(days > 0) ? null : { apr, days, total: (apr * days) / 365, dailyTac: Number(v.bucket?.terms?.dailyWei) / 1e18 };
+}
 export function sfPointsApr({ bucket, ledger } = {}, ethUsd, tacUsd, nowSec = Date.now() / 1000) {
   const t = bucket?.enabled && nowSec < (Number(bucket.endSec) || Infinity) ? bucket.terms : null, L = ledger?.terms;
   const days = Number(L?.unlockDays), ppe = Number(L?.pointsPerEth), bonus = Number(L?.boost?.now), unlocking = Number(ledger?.totals?.unlocking);

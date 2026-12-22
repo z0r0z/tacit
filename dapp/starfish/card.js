@@ -2,6 +2,7 @@
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
+import { readSfPoints, sfPointsRate } from '/trade/lp-campaign.js?cb=78bd0c2d';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=8a009f67';
@@ -379,8 +380,8 @@ function paintEarn() {
     } else from = 'no deposits yet';
     return `<li${title}><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><div><strong>${a.symbol}</strong><small>${from}</small></div><b${gain && gain !== '0%' ? ' data-up' : ''}>${gain || '\u2013'}</b></li>`;
   }).join('');
-  paintPoints(); paintBoost();
-  readPoints();
+  paintPoints(); paintBoost(); paintYield();
+  readPoints(); readYield();
 }
 
 // The early depositor boost, as the points service counts it (worker-relay/src/lib/points-starfish.js). The service publishes the curve in
@@ -442,6 +443,30 @@ function readPoints() {
     if (j?.enabled && Array.isArray(j.accounts)) pts = { accounts: j.accounts, total: j.accounts.length, unlockDays: Number(j.terms?.unlockDays) || 30, terms: j.terms || {}, counted: Number(j.totals?.eth) };
     paintPoints(); paintBoost();
   });
+}
+// What a new deposit earns in TAC through points, worked out from season 2's pot and today's deposits (see sfPointsRate in /trade/lp-campaign.js). One figure for all four
+// assets: a deposit counts at its ETH value. It is not a promise, and it is shown whole (what comes back over the days the points unlock) with the yearly pace beside it,
+// because a pool's gain above is a total so far and this is the other kind of number.
+let yld = null, yldAt = 0, yldLoad = null;
+function readYield() {
+  if (yldLoad || Date.now() - yldAt < 60_000) return;
+  yldLoad = (async () => {
+    const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
+    // the Precision pool's price of one TAC in ETH, from its square-root price (token1 per token0, ETH the first)
+    const [v, sp] = await Promise.all([readSfPoints(), jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to: '0x0155358241411dB868BA714aE7c83A27087e3D6E', data: '0x2af1f249' }, 'latest']).then(BigInt).catch(() => 0n)]);
+    const sq = Number(sp) / 1e18, tacEth = sq > 0 ? 1 / (sq * sq) : 0;
+    yld = v?.bucket && tacEth ? sfPointsRate(v, tacEth) : null;
+  })().catch(() => { yld = null; }).then(() => { yldLoad = null; yldAt = Date.now(); paintYield(); });
+}
+function paintYield() {
+  const el = $('sfc-yp');
+  if (!el) return;
+  el.hidden = !yld || !S.pools;
+  if (el.hidden) return;
+  const n = (x) => (x >= 10 ? Math.round(x).toLocaleString('en-US') : x.toFixed(1));
+  el.innerHTML = `<b>Points on top</b><span class="bx"><strong>\u2248${n(yld.total)}%</strong><span>in TAC over ${yld.days} days</span></span>`
+    + `<small class="bl">${n(yld.apr)}% a year at that pace. The same for ETH, TAC, DAI and wstETH: a deposit counts at its ETH value.</small>`
+    + `<small class="fine">Season 2 shares ${Math.round(yld.dailyTac).toLocaleString('en-US')} TAC a day between everyone\u2019s unlocking points, so this falls as deposits grow. An estimate at today\u2019s deposits and prices, on top of the pool\u2019s own gain. <a href="/rewards/">How points work</a></small>`;
 }
 const ptsN = (n) => (n < 10 ? n.toFixed(2) : Math.round(n).toLocaleString('en-US'));
 function paintPoints() {

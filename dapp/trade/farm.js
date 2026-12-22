@@ -1,5 +1,5 @@
 import { day, group } from '/trade/fmt.js?cb=172824e5';
-import { readLpS2, lpAprOf, lpPerUsd, POINTS_S2 } from '/trade/lp-campaign.js?cb=87103f99';
+import { readLpS2, lpAprOf, lpPerUsd, POINTS_S2 } from '/trade/lp-campaign.js?cb=78bd0c2d';
 
 // The TAC/ETH Precision pool, with no farm contract between a liquidity provider and the pool: ETH and TAC go into the pool itself, the pool's own shares land in the wallet,
 // and the points program pays the wallet for holding them (by the lowest balance held in a UTC day), so there is nothing to stake and nothing to claim from a contract.

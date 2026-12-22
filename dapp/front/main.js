@@ -28,7 +28,7 @@ import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVen
 import { parseRecipient } from '/confidential-payout.js?cb=6360255f';
 import { planMerge, planAll, planPick, countAll, opsCompared } from '/bridge-all.js?cb=45f85325';
 import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
-import { readLpS2, lpAprOf, readSfPoints, sfPointsApr } from '/trade/lp-campaign.js?cb=87103f99';
+import { readLpS2, lpAprOf, readSfPoints, sfPointsRate } from '/trade/lp-campaign.js?cb=78bd0c2d';
 import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
@@ -8545,8 +8545,8 @@ function sfpRead() {
   readSfPoints().then((v) => { if (v?.bucket) { SFP.v = v; fmsPaint(); } else SFP.at = 0; });
 }
 function sfpApr() {
-  const x = FARM.precision, px = fpx();
-  return SFP.v && x?.tacEth && px.ethUsd ? sfPointsApr(SFP.v, px.ethUsd, x.tacEth * px.ethUsd) : null;
+  const x = FARM.precision;
+  return SFP.v && x?.tacEth ? sfPointsRate(SFP.v, x.tacEth) : null;
 }
 // The V2 pool (Starfish): one chip for each asset it takes, with what a share of it has gained since the pool opened (its fees stay in the pool, so a share is worth more over
 // time: the same figure the Starfish page's Earn rows show), linking to that asset's own Shield on the Starfish page. Not annualized: the pool is days old.
@@ -8565,7 +8565,7 @@ function sfChips() {
   if (rows.every(([, , g]) => g == null)) return '';
   const pts = sfpApr();
   const pct = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
-  return html`<span class="fms-grp"><span class="fms-g" title="What a share of each Starfish pool has gained since the pool opened, from fees that stay in the pool">TAC rollup v2 (Starfish)</span>${rows.map(([k, sym, g]) => html`<a href="/starfish/?asset=${k}" title="${sym} in TAC rollup v2 (Starfish): a share of its pool is worth ${g == null ? 'the same as at the start' : `${pct(g)} more than when the pool opened`}, from the fees that stay in the pool. Opens the Starfish Shield for ${sym}"><span class="pair">${icoHtml(`tk-${k}`)}</span><small>${sym}</small><b class="num">${g == null ? '–' : `+${pct(g)}`}</b></a>`)}${pts == null ? '' : html`<a href="/starfish/" class="fms-pts" title="Starfish points: every ETH put into a Starfish pool earns points, and season 2 pays TAC for them each day (about ${Math.round(pts)}% a year at today’s deposits and prices, for the 30 days a deposit’s points unlock). The pool’s own gain above is on top."><b class="num">≈${pts >= 100 ? Math.round(pts) : pts.toFixed(1)}%</b><small>APR in points</small></a>`}</span>`;
+  return html`<span class="fms-grp"><span class="fms-g" title="What a share of each Starfish pool has gained since the pool opened, from fees that stay in the pool">TAC rollup v2 (Starfish)</span>${rows.map(([k, sym, g]) => html`<a href="/starfish/?asset=${k}" title="${sym} in TAC rollup v2 (Starfish): a share of its pool is worth ${g == null ? 'the same as at the start' : `${pct(g)} more than when the pool opened`}, from the fees that stay in the pool. Opens the Starfish Shield for ${sym}"><span class="pair">${icoHtml(`tk-${k}`)}</span><small>${sym}</small><b class="num">${g == null ? '–' : `+${pct(g)}`}</b></a>`)}${pts == null ? '' : html`<a href="/starfish/" class="fms-pts" title="Starfish points: every ETH put into a Starfish pool earns points, and season 2 pays TAC for them each day. A new deposit comes back as about ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% of its value in TAC over the ${pts.days} days its points unlock (a pace of about ${Math.round(pts.apr)}% a year), at today’s deposits and prices. The pool’s own gain above is on top."><b class="num">≈${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}%</b><small>in points · ${pts.days}d</small></a>`}</span>`;
 }
 // a labelled group of chips: nothing drawn for a group with no chip
 const fmsGrp = (label, chips) => ((Array.isArray(chips) ? chips.length : chips) ? html`<span class="fms-grp"><span class="fms-g">${label}</span>${chips}</span>` : '');
