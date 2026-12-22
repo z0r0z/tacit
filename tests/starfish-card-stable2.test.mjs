@@ -21,7 +21,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
 const dom = new JSDOM(html, { url: 'https://tacit.finance/starfish/', pretendToBeVisual: true });
 const { window } = dom;
-for (const k of ['document', 'location', 'history', 'localStorage', 'Event', 'HTMLElement', 'URL']) {
+for (const k of ['document', 'location', 'history', 'localStorage', 'Event', 'CustomEvent', 'HTMLElement', 'URL']) {
   try { Object.defineProperty(globalThis, k, { value: window[k] ?? globalThis[k], configurable: true, writable: true }); } catch { /* already there */ }
 }
 globalThis.window = window;
