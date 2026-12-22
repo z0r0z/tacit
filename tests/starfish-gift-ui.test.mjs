@@ -391,7 +391,7 @@ await check('claimer: to an Ethereum address, exits are named as public, the 0.1
   assert.ok(claim.disabled, 'no address yet');
   type(to, 'not an address');
   assert.ok(claim.disabled);
-  assert.match(text(root), /not recognised|can’t be paid|Only \.wei/);
+  assert.match(text(root), /not recognised|not an address this page can pay|can’t be paid|Only \.wei/);
   type(to, '0x' + 'ab'.repeat(20));
   assert.ok(!claim.disabled);
   assert.match(text(root), /pays an Ethereum address in public/);

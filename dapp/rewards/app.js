@@ -10,8 +10,6 @@ import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFa
 import { rememberOwed } from '/trade/rewards-dot.js?cb=31450ff3';
 import { readTasks, readBtcHold, readBtcPool, readStarfish } from '/rewards/earn.js?cb=85eb2477';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
-import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
-import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 
 const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1', PENDING = 'tacit-rewards-pending-v1';
@@ -436,8 +434,7 @@ function paintPrivate(list) {
   if (host.__priv === h) return;
   host.__priv = h;
   $$('#farms [data-priv]').forEach((e) => e.remove());
-  const at = $('#lp-usd');
-  if (at) at.insertAdjacentHTML('beforebegin', h); else host.insertAdjacentHTML('beforeend', h);
+  host.insertAdjacentHTML('beforeend', h);
 }
 // The holder's own private positions (rewards/farms.js): loaded on the first press, so the page reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
@@ -464,15 +461,6 @@ function notePoints(c) {
   const over = c.programDay > c.programDays;
   $('#pts-f').textContent = over ? '' : tac(BigInt(c.program.dayBudgetWei || 0), 0);
   $('#pts-s').innerHTML = over ? `${dot(false)}The program has ended` : `${dot(true)}Day ${c.programDay} of ${c.programDays} · split by points`;
-}
-// TACD's and TACE's pools: shown while the liquidity campaign pays for them and one of them trades, each with the most a dollar in one of them earns a year
-function noteLiquidity(c, tacUsd = 0) {
-  for (const [key, id] of [['usd', 'lp-usd'], ['eth', 'lp-eth']]) {
-    const row = $(`#${id}`), apr = c ? bestApr(c, key, tacUsd) : null;
-    row.hidden = !c || notTrading(c, key);
-    row.classList.remove('wait');
-    row.querySelector('.apr').textContent = apr == null ? '' : aprText(apr);
-  }
 }
 const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
@@ -517,8 +505,6 @@ function readEarn() {
   facts.then(noteFarm);
   Promise.all([get('farm/program?network=mainnet'), spot, facts]).then(([prog, px, f]) => { PROG = prog; paintPrivate(privateFarms(prog, f?.tacEth || 0, px)); }, () => paintPrivate([]));
   capNow().then(notePoints, () => {});
-  const synths = Object.fromEntries(DEPLOYMENTS.vaults.map((v) => [v.key, v.hint?.synth]).filter(([, a]) => a));
-  Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }), spot, facts]).then(([c, px, f]) => noteLiquidity(c, (px.ethUsd || 0) * (f?.tacEth || 0)), () => noteLiquidity(null));
   readTasks(json).then(noteTasks, () => noteTasks(null));
   readBtcHold(json).then(noteBtcHold, () => {});
   readBtcPool(json).then(noteBtcPool, () => {});

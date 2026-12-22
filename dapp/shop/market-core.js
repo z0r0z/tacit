@@ -162,13 +162,13 @@ export function axisEnds(points) {
 }
 const clock = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 // what the hover says of one point
-export function pointText(p) {
+// `cur` is the currency the chart is showing ('tac' or 'eth'); the other is left out, since the chart's scale is not its own.
+export function pointText(p, cur = 'tac') {
   if (!p) return '';
-  const bits = [clock(p.t)];
-  bits.push(`TAC floor ${p.floorTac ? priceText(p.floorTac) + ' TAC' : DASH}`);
-  if (p.floorEth) bits.push(`ETH floor ${priceText(p.floorEth, 4)} ETH`);
+  const eth = cur === 'eth', v = eth ? p.floorEth : p.floorTac;
+  const bits = [clock(p.t), `${eth ? 'ETH' : 'TAC'} floor ${v ? priceText(v, eth ? 4 : 2) + (eth ? ' ETH' : ' TAC') : DASH}`];
   if (p.listed !== null) bits.push(`${p.listed} listed`);
-  return bits.join(' · ');
+  return bits.join(' \u00b7 ');
 }
 // the chart in a sentence, for a screen reader and for anyone who wants the figures
 export function summaryText(points, days) {

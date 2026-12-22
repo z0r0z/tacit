@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// dapp/farm/: the farms' menu and a deposit into the one picked, in a real browser under the page's own CSP. Ethereum, the farm program
-// and the points service's liquidity campaign are stubbed with fixed answers, so every figure on a tile is checked against arithmetic
+// dapp/farm/: the farms' menu and a deposit into the one picked, in a real browser under the page's own CSP. Ethereum and the farm program
+// are stubbed with fixed answers, so every figure on a tile is checked against arithmetic
 // done here: each farm's APR, what it pays a day, what a tenth of an ETH gives up on its way in, and which farm the chef picks. Then
 // the page's ways through: a tile opens its farm in place and the way back restores the menu; a link to a farm opens on it; the
 // TAC/ETH farm's form (trade/farm.js) takes an amount from a press and sends one transaction; a private farm's form prices a deposit,
@@ -22,7 +22,6 @@ import { join, extname } from 'node:path';
 
 const { privateFarms, aprText, poolWorthEth } = await import('../dapp/trade/farm-read.js');
 const { usd } = await import('../dapp/trade/util.js');
-const { campaignRate, campaignApr } = await import('../dapp/trade/lp-campaign.js');
 const { zapMath, marketOf } = await import('../dapp/farm/zap.js');
 const { zapPlanFor, payback, streamDays } = await import('../dapp/lp-zap.js');
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
@@ -51,9 +50,7 @@ const PRECISION_POOL = '0x0155358241411db868ba714ae7c83a27087e3d6e', PRECISION_F
 const TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', MC3 = '0xca11bde05977b3631167028862be2a173976ca11';
 const POOL = '0x000000000ed1eabd231be41d93b719056f7febfc', ROUTER = '0x000000005da3e3b73726af3c774deeb9472d4992';
 const CHAINLINK_ETH = '0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419', CHAINLINK_BTC = '0xf4030086522a5beea4988f8ca5b36dbc97bee88c';
-const TACD = '0xa0f6b02561c8ef08335b69ad25e022c0b342147c', TACE = '0x9de27883c5dc9db47be12e595d59b8f1abec8570', USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', ZERO = '0x' + '0'.repeat(40);
-const LP = { tacdPeg: '0xdfee03499f65e56d54aceeedc6f41a09fbeb94b3', tacdBack: '0x867918fd7b6d4f13a20048485147867b9a597534', tacePeg: '0x386627b60cd2a11365e653f0382d92421fddf7a1', taceBack: '0xe1e317700589f3eafca20ac9408c97fe700fc1c1' };
-const TOKENS = { [LP.tacdPeg]: [TACD, USDC], [LP.tacdBack]: [USDC, TACD], [LP.tacePeg]: [TACE, ZERO], [LP.taceBack]: [ZERO, TACE] };
+const ZERO = '0x' + '0'.repeat(40);
 const ACCT = '0x00000000000000000000000000000000000fa2e5';
 
 // Prices: ETH $2,400 and BTC $60,000 (Chainlink, 8 decimals); the TAC/ETH pool's sqrt price is 100, so one TAC is 0.0001 ETH = $0.24.
@@ -94,13 +91,6 @@ const resOf = (p) => ({ reserveA: BigInt(p.reserves.reserveA), reserveB: BigInt(
 const marketFor = (p) => marketOf(p.pair, { tacEth: TAC_ETH, ...PX });
 const costOf = (p, wei = 10n ** 17n) => zapMath({ res: resOf(p), wei, market: marketFor(p) });
 const pctTxt = (x) => `${x.toFixed(x < 10 ? 1 : 0)}%`;
-// The campaign: 25 TAC a day, 0.05 TAC at most for a dollar, four pools of about $30.
-const campaign = (over = {}) => ({
-  enabled: true, endSec: Math.floor(Date.now() / 1000) + 30 * 86400,
-  terms: { fromDay: 20745, dailyWei: String(25n * E18), createWei: '0', capWeiPerUsdDay: String(E18 / 20n) }, next: { fromDay: 20775, dailyWei: null, createWei: null, capWeiPerUsdDay: null },
-  pools: [[LP.tacdPeg, 10000, 31], [LP.tacdBack, 5000, 31], [LP.tacePeg, 10000, 25], [LP.taceBack, 5000, 31]].map(([pool, w, usd]) => ({ pool, weightBps: String(w), valueUsdWei: String(BigInt(usd) * E18), opened: true, openPaid: true })),
-  ...over,
-});
 
 const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'mainnet.rpc.buidlguidl.com', 'tacit-node-gw.onrender.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io', '1.rpc.thirdweb.com', 'rpc.flashbots.net', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io'];
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
@@ -113,7 +103,6 @@ function chain(st) {
     [`${PRECISION_POOL}:0x443cb4bc`]: '0x' + W(R0), [`${PRECISION_POOL}:0x5a76f25e`]: '0x' + W(30000n * E18), [`${PRECISION_POOL}:0x18160ddd`]: '0x' + W(1000n * E18), [`${PRECISION_POOL}:0x2af1f249`]: '0x' + W(SQRT * E18),
     [`${PRECISION_FARM}:0x817b1cd2`]: '0x' + W(500n * E18), [`${PRECISION_FARM}:0x7b0a47ee`]: '0x' + W(RATE_PER_SEC), [`${PRECISION_FARM}:0xebe2b12b`]: '0x' + W(t + 365n * 86400n),
     [`${MC3}:0x0f28c97d`]: '0x' + W(t), [`${CHAINLINK_ETH}:0xfeaf968c`]: round(ETH_USD), [`${CHAINLINK_BTC}:0xfeaf968c`]: round(BTC_USD),
-    ...Object.fromEntries(Object.entries(TOKENS).flatMap(([pool, [a, b]]) => [[`${pool}:0x0dfe1681`, '0x' + W(BigInt(a))], [`${pool}:0xd21220a7`, '0x' + W(BigInt(b))]])),
     ...(st.table || {}),
   };
   function call(c) {
@@ -231,7 +220,7 @@ export const signInSheet = async (s) => { window.__sheets = (window.__sheets || 
 export const pickWalletSheet = async (l) => l[0]?.uuid;
 `;
 
-async function openPage({ hash = '', prog = program(), lp = campaign(), viewport = { width: 1280, height: 900 }, wallet = false, fake = false, scheme = 'light', st = {}, t = {} } = {}) {
+async function openPage({ hash = '', prog = program(), viewport = { width: 1280, height: 900 }, wallet = false, fake = false, scheme = 'light', st = {}, t = {} } = {}) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport, colorScheme: scheme });
   Object.assign(st, { prog, sent: [], decline: 0, ...st });
@@ -242,7 +231,8 @@ async function openPage({ hash = '', prog = program(), lp = campaign(), viewport
     catch (e) { return json(route, { jsonrpc: '2.0', id, error: { code: e.code ?? -32000, message: e.message } }); }
   });
   await ctx.route('https://api.tacit.finance/**', async (route) => { if (st.progDelay) await sleep(st.progDelay); return /farm\/program/.test(route.request().url()) && st.prog ? json(route, st.prog) : json(route, null, 404); });
-  await ctx.route('https://tacit-points.onrender.com/**', (route) => (lp ? json(route, lp) : json(route, { error: 'down' }, 503)));
+  // the points service is not asked by this page (the TAC vaults' liquidity markets are paused): a request is counted, and refused
+  await ctx.route('https://tacit-points.onrender.com/**', (route) => { st.pointsAsked = (st.pointsAsked || 0) + 1; return json(route, { error: 'down' }, 503); });
   await ctx.route('https://ipfs.filebase.io/**', (route) => route.fulfill({ status: 404, body: '' }));
   if (fake) {
     await ctx.route(/\/trade\/poolux\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_POOLUX }));
@@ -309,23 +299,19 @@ try {
 
   // 1. The menu: every figure is the arithmetic's.
   if (runs('menu')) {
-    const c = campaign(), total = c.pools.reduce((s, p) => s + Number(p.valueUsdWei) / 1e18 * Number(p.weightBps) / 1e4, 0), perUsd = Math.min(25 / total, 0.05), tace = campaignApr(perUsd, 10000, TAC_USD);
-    // TACD's pools trade outside their range (the price under the low edge), TACE's inside it
-    const band = (pool, now) => ({ [`${pool}:0x2af1f249`]: '0x' + W(now), [`${pool}:0x5c5ac485`]: '0x' + W(100), [`${pool}:0x87e43840`]: '0x' + W(200) });
-    const r = await openPage({ lp: c, st: { table: { ...band(LP.tacdPeg, 50), ...band(LP.tacdBack, 50), ...band(LP.tacePeg, 150), ...band(LP.taceBack, 150) } } }), { page } = r;
+    const r = await openPage(), { page } = r;
     ok(await settled(page, 'tac-eth', aprText(PUBLIC_APR)), `the TAC / ETH tile settles on ${aprText(PUBLIC_APR)} (${PUBLIC_APR.toFixed(2)}%)`);
-    ok(await settled(page, 'teth-cbtc', aprText(priv[2].apr)) && await settled(page, 'tace-eth', aprText(tace)), `the private tiles and the borrow market's settle (tETH / cBTC ${aprText(priv[2].apr)}, TACE / ETH ${aprText(tace)})`);
+    ok(await settled(page, 'teth-cbtc', aprText(priv[2].apr)), `the private tiles settle (tETH / cBTC ${aprText(priv[2].apr)})`);
     await sleep(900);                                                                  // the tiles have risen into place
-    const [pub, p0, p1, p2, te, td] = await Promise.all(['tac-eth', 'teth-tac', 'teth-cusd', 'teth-cbtc', 'tace-eth', 'tacd-usdc'].map((i) => tile(page, i)));
-    ok(campaignRate(c).perUsd === 0.05, 'the campaign pays its cap at these depths');
+    const [pub, p0, p1, p2] = await Promise.all(['tac-eth', 'teth-tac', 'teth-cusd', 'teth-cbtc'].map((i) => tile(page, i)));
     ok(pub.kind === 'Public pool' && pub.day === `${Math.round(PER_DAY)} TAC a day` && pub.href === '#tac-eth' && pub.sel === 'Select', `the public farm: ${pub.name}, ${pub.kind}, ${pub.apr}, ${pub.day}`);
     ok([p0, p1, p2].every((x, i) => x.apr === aprText(priv[i].apr) && x.kind === `Private pool · ${usd(poolWorthEth(prog.pools.find((q) => q.pid === priv[i].pid), TAC_ETH, PX) * ETH_USD)}` && x.day === `${Math.round(priv[i].perDay)} TAC a day`), `the private farms (each tile says what its pool holds, in dollars): ${[p0, p1, p2].map((x) => `${x.name} ${x.apr}, ${x.day}`).join('; ')}`);
     ok(costs[1] >= 14 && costs[1] < 16 && p1.cost === `Putting in 0.1 ETH costs about ${pctTxt(costs[1])} on the way in` && !p0.cost && !pub.cost, `a pool priced away from the market says what the way in costs (${p1.cost}; the arithmetic ${costs[1].toFixed(2)}%), and a pool at the market's price does not`);
     ok(costs[2] < 5 && !p2.cost, `a small pool under 5% says nothing (tETH / cBTC ${costs[2].toFixed(2)}%)`);
     const tags = { 'tac-eth': pub.tag, 'teth-tac': p0.tag, 'teth-cusd': p1.tag, 'teth-cbtc': p2.tag };
     ok(Object.entries(tags).every(([id, tag]) => (id === pick ? tag === 'Chef’s pick · most TAC for 0.1 ETH' : !tag)), `the chef's pick is the best week for 0.1 ETH after the way in: ${pick} (${nets.map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ')})`);
-    ok(te.kind === 'Borrow market' && te.href === '/vault/#v=eth&pools' && te.sel === 'Supply' && !te.hidden, `the TACE / ETH market's tile leads to the vault's pools (${te.apr})`);
-    ok(td.hidden, 'TACD’s pools trade outside their range, so its tile is not offered');
+    // the borrow markets are paused: no tile for them, no link to the vault's pools, and nothing about borrowing among the tiles (the pools explorer under them reads the points service, so that is not checked)
+    ok(await page.evaluate(() => !document.querySelector('#d-tace-eth, #d-tacd-usdc, .mk-h, a[href*="pools"]') && !/borrow|TACD|TACE/i.test(document.querySelector('#dishes').textContent)) && (await page.locator('#dishes .dish').count()) === 4, 'no borrow-market tile (four farms), no link to the vault pools, and nothing about borrowing among the tiles');
     ok(pub.top === p0.top && p0.top === p1.top && p2.top > pub.top && pub.left < p0.left && p0.left < p1.left, 'three tiles to a row on a desktop');
     // the header's Farm link, or, in a header of sections, DeFi with its Farm tab (the section's head, #sec-head)
     ok(await page.evaluate(() => { const on = (s) => document.querySelector(s)?.getAttribute('aria-current') === 'page'; return on('header .sn a[href="/farm/"]') || (on('header .sn a[href="/#/defi"]') && on('#sec-head .sh-t a[href="/farm/"]')); }), 'the header’s Farm link (or DeFi and its Farm tab) is this page');
@@ -334,12 +320,11 @@ try {
     clean(r, 'menu');
     await r.browser.close();
 
-    // between reward periods, and the campaign's service down
-    const dry = await openPage({ prog: program({ active: false }), lp: null });
+    // between reward periods
+    const dry = await openPage({ prog: program({ active: false }) });
     ok(await until(dry.page, () => document.querySelector('#d-teth-tac .kind')?.textContent === 'Between reward periods'), 'between reward periods the private tiles say so');
-    const d0 = await tile(dry.page, 'teth-tac'), dm = await tile(dry.page, 'tace-eth');
+    const d0 = await tile(dry.page, 'teth-tac');
     ok(d0.apr === '' && d0.day === '' && !d0.tag, 'and show no APR, no daily figure and no pick');
-    ok(await until(dry.page, () => document.querySelector('#d-tace-eth').closest('li').hidden) && dm !== null, 'with the campaign’s service not answering, the borrow markets’ tiles are not offered');
     clean(dry, 'menu, dry');
     await dry.browser.close();
 
@@ -369,7 +354,7 @@ try {
     ok(await until(page, () => /Farm TAC\/ETH/.test(document.querySelector('#farm-host')?.textContent || '') && !!document.querySelector('#farm-host .quick')), 'the public farm is the Precision farm’s own form, with amounts under its field');
     await page.click('#bk');
     ok(await until(page, () => document.querySelector('#station').hidden && !document.querySelector('#menu').hidden && location.hash === ''), 'the way back shows the menu again');
-    ok(await page.title() === 'tacit farm', 'and the tab’s title is the page’s');
+    ok(await page.title() === 'tacit pools', 'and the tab’s title is the page’s');
     await page.goBack();
     ok(await until(page, () => location.hash === '#tac-eth' && !document.querySelector('#station').hidden), 'the browser’s Back returns to the farm');
     await sleep(400);                                                                  // opening a farm focuses its amount a moment later

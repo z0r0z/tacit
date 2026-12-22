@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-points.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>Tacit Starfish: private, yield-bearing DeFi on Ethereum</title>
 <meta name="description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, regenerative by design.">
@@ -236,8 +236,8 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-swaps button { flex: none; min-height: 32px; padding: 4px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .sfc-swaps > .sfc-swaps-tools { justify-content: flex-start; flex-wrap: wrap; border: 0; padding: 0; gap: 6px; }
 .sfc-swaps-tools button { background: none; border: 1px solid var(--line, #2c3236); border-radius: 8px; color: var(--mute); }
-#sfc-out button { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 10px; align-items: center; }
-#sfc-out button svg { grid-row: 1 / span 2; width: 28px; height: 28px; }
+#sfc-out button, #sfc-out-eth button { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 10px; align-items: center; }
+#sfc-out button svg, #sfc-out-eth button svg { grid-row: 1 / span 2; width: 28px; height: 28px; }
 .sfc-how button small { font-size: 11px; line-height: 1.35; color: var(--mute); }
 .sfc-how button[aria-pressed="true"] { color: var(--ink); border-color: var(--kem); background: color-mix(in srgb, var(--kem) 9%, transparent); }
 .sfc-how button[aria-pressed="true"] b { font-weight: 500; }
@@ -276,13 +276,15 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-go:not(:disabled):active { transform: scale(.99); }
 .sfc-go:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); cursor: default; }
 @media (prefers-color-scheme: dark) { .sfc-go:not(:disabled) { background: color-mix(in srgb, var(--ink) 82%, var(--card)); border-color: transparent; } }
-.sfc-boost { display: none; margin: 10px 0 0; padding: 8px 12px; font-size: 12px; line-height: 1.5; text-align: center; text-wrap: balance; color: var(--mute); border: 1px solid color-mix(in srgb, var(--kem) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--kem) 7%, transparent); }
-/* the boost as it stands: the multiplier now, what an ETH earns at it, and how far it is to the next step down */
-.sfc-boost .bx { display: flex; align-items: baseline; justify-content: center; gap: 10px; margin: 4px 0 2px; }
+.sfc-boost { display: none; margin: 12px 0 0; padding: 14px; font-size: 12px; line-height: 1.55; text-align: left; color: var(--mute); border-radius: 14px; background: color-mix(in srgb, var(--kem) 8%, transparent); }
+/* the boost as it stands: the multiplier now, what a unit of value earns at it, and how far it is to the next step down; one note, small, last */
+.sfc-boost .bx { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 2px; }
 .sfc-boost .bx strong { font: 400 34px/1 var(--serif); color: var(--kem); letter-spacing: -.01em; }
-.sfc-boost .bar { display: block; position: relative; height: 6px; margin: 8px 2px 6px; border-radius: 999px; background: color-mix(in srgb, var(--kem) 14%, transparent); overflow: hidden; }
+.sfc-boost .bar { display: block; position: relative; height: 6px; margin: 10px 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--kem) 14%, transparent); overflow: hidden; }
 .sfc-boost .bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--kem); }
-.sfc-boost small { display: block; font-size: 11px; font-variant-numeric: tabular-nums; }
+.sfc-boost small { display: block; font-size: 12px; font-variant-numeric: tabular-nums; }
+.sfc-boost small.bl { color: var(--ink); }
+.sfc-boost small.fine { margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--kem) 16%, transparent); font-size: 11px; line-height: 1.55; }
 .sfc-boost b { display: block; font: 500 11px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--kem); }
 .sfc:has(.sfc-tabs [data-tab="deposit"][aria-selected="true"]) .sfc-boost { display: block; }
 .sfc-line { margin: 10px 0 0; min-height: 20px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
@@ -394,7 +396,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .pqpoints { order: 1; max-width: none; margin-top: 28px; }
 }
 @media (max-width: 560px) {
-  .sfc-boost .bx { flex-direction: column; align-items: center; gap: 4px; }
 }
 /* every control on the card answers: a hover where there is a pointer, a press, and the busy cursor while the card works */
 .sfc button, .sfc a, .sfc-coin { -webkit-tap-highlight-color: transparent; }
@@ -428,6 +429,10 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 .sfc .sfc-caps { margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .sfc .sfc-caps + .sfc-bal { margin-top: 8px; }
 @media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) > .hero { padding-top: 10px; } }
+/* style pass: the three notes in the card (caps, boost, points) share one radius, padding and gap; the hero's plate on a light page lines up with the copy's left edge */
+.sfc .sfc-caps, .sfc .sfc-boost, .sfc .sfc-pts { border-radius: 14px; }
+.sfc .sfc-boost, .sfc .sfc-pts { margin-top: 12px; padding: 14px; }
+@media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) .hero-art { justify-self: start; } }
 </style>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -435,18 +440,19 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="stylesheet" href="/starfish/tracker.css?cb=0a38f378">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
-<!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js -->
+<link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
+<!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js /route-nostr.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=74367c29">
-<link rel="modulepreload" href="/starfish/tracker-config.js?cb=ec0dd02a">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=66529315">
+<link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=d3ca5544">
+<link rel="modulepreload" href="/starfish/card.js?cb=4d583aa4">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=a9a84334">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=1f455343">
 <link rel="modulepreload" href="/starfish/glyphs.js?cb=58f3ef33">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
@@ -497,7 +503,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     <div class="sfc-how" id="sfc-pay" role="group" aria-label="What to pay with" hidden><button type="button" data-pay="token" aria-pressed="true"><b id="sfc-pay-token">Pay with DAI</b><small>from your wallet</small></button><button type="button" data-pay="eth" aria-pressed="false"><b>Pay with ETH</b><small id="sfc-pay-eth">swapped in the same transaction</small></button></div>
     <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" enterkeyhint="go" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
-    <div class="sfc-how" id="sfc-out" role="group" aria-label="What to receive" hidden><button type="button" data-out="" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-dai"/></svg><b>Receive DAI</b><small>as it is</small></button><button type="button" data-out="usdc" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usdc"/></svg><b>Receive USDC</b><small>swapped on the way out</small></button><button type="button" data-out="usdt" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usdt"/></svg><b>Receive USDT</b><small>swapped on the way out</small></button><button type="button" data-out="usds" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usds"/></svg><b>Receive USDS</b><small>swapped on the way out</small></button><button type="button" data-out="usde" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usde"/></svg><b>Receive USDe</b><small>swapped on the way out</small></button><button type="button" data-out="bold" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-bold"/></svg><b>Receive BOLD</b><small>swapped on the way out</small></button></div>
+    <div class="sfc-how" id="sfc-out" role="group" aria-label="What to receive" hidden><button type="button" data-out="" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-dai"/></svg><b>Receive DAI</b><small>as it is</small></button><button type="button" data-out="usdc" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usdc"/></svg><b>Receive USDC</b><small>swapped on the way out</small></button><button type="button" data-out="usdt" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usdt"/></svg><b>Receive USDT</b><small>swapped on the way out</small></button><button type="button" data-out="usds" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usds"/></svg><b>Receive USDS</b><small>swapped on the way out</small></button><button type="button" data-out="usde" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usde"/></svg><b>Receive USDe</b><small>swapped on the way out</small></button><button type="button" data-out="bold" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-bold"/></svg><b>Receive BOLD</b><small>swapped on the way out</small></button><button type="button" data-out="eth" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-eth"/></svg><b>Receive ETH</b><small>swapped on the way out</small></button></div>
+    <div class="sfc-how" id="sfc-out-eth" role="group" aria-label="What to receive" hidden><button type="button" data-out="" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg><b>Receive wstETH</b><small>as it is</small></button><button type="button" data-out="eth" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-eth"/></svg><b>Receive ETH</b><small>swapped on the way out</small></button></div>
     <div class="sfc-swaps" id="sfc-swaps" hidden></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div><div class="sfc-box-note"><button type="button" id="sfc-box-self" hidden>Complete with my wallet instead</button></div></div>
     <div id="sfc-move" hidden></div>
@@ -622,8 +629,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=74367c29"></script>
-<script type="module" src="/starfish/card.js?cb=d3ca5544"></script>
+<script type="module" src="/starfish/tracker.js?cb=66529315"></script>
+<script type="module" src="/starfish/card.js?cb=4d583aa4"></script>
 <script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>
