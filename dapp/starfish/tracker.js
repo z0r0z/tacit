@@ -1,4 +1,4 @@
-// STARFISH live tracker: a read-only view of the deployment (blocks, spends, TVL, proof legs, queue, bounty).
+// STARFISH live tracker: a read-only view of the deployment (blocks, note inputs, TVL, proof legs, queue, bounty).
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
@@ -7,7 +7,7 @@ import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren,
-} from '/starfish/tracker-core.js?cb=5a513525';
+} from '/starfish/tracker-core.js?cb=9f6f24aa';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
 for (const u of ["/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js","/bulletproofs-plus.js","/nostr-board.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
@@ -35,14 +35,13 @@ function mark(size) {          // the punk starfish, inline
   s.append(p, c); return s;
 }
 
-// One row per asset: what the pool holds against its cap, what blocks have taken in and paid out (user exits apart from the tips paid to the leader that
-// landed each block), what waits to land, and what a share has earned. Every figure is read from the chain (the pool and caps at the pinned block, the flows
+// One row per asset: what the pool holds against its cap, what blocks have taken in and paid out (including tips), what waits to land, and what a share has earned. Every figure is read from the chain (the pool and caps at the pinned block, the flows
 // from the blocks read, the share price from the pool and share counts the last block left).
 function assetTable(d, wait) {
   const s = statsOf(wait ? [] : d.rows), assets = d.assets;
   const flows = flowRows(wait ? null : s.volume, !wait && assets.some((a) => a.pending != null) ? assets.map((a) => a.pending) : null), earn = yieldTiles(wait ? null : assets);
   const t = el('div', 'sft-assets'); t.setAttribute('role', 'table'); t.setAttribute('aria-label', 'assets in the pool');
-  const cols = ['asset', 'in the pool', 'deposited', 'exited', 'leader tips', 'waiting', 'earned'];
+  const cols = ['asset', 'in the pool', 'deposited', 'exited', 'to lander', 'waiting', 'earned'];
   const head = el('div', 'sft-arow sft-ahead'); head.setAttribute('role', 'row');
   for (const h of cols) { const c = el('span', null, h); c.setAttribute('role', 'columnheader'); head.append(c); }
   t.append(head);
@@ -55,7 +54,7 @@ function assetTable(d, wait) {
     pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)), el('span', 'cap', 'of ' + cap), bar);
     row.append(name, pool);
     const f = flows[i], e = earn[i];
-    [['deposited', f.dep], ['exited', f.out], ['leader tips', f.fee], ['waiting', f.wait]].forEach(([k, v]) => { const c = el('span', 'num' + (v === '0' || v === '--' ? ' zero' : ''), v); c.dataset.k = k; c.setAttribute('role', 'cell'); row.append(c); });
+    [['deposited', f.dep], ['exited', f.out], ['to lander', f.fee], ['waiting', f.wait]].forEach(([k, v]) => { const c = el('span', 'num' + (v === '0' || v === '--' ? ' zero' : ''), v); c.dataset.k = k; c.setAttribute('role', 'cell'); row.append(c); });
     const g = el('span', 'num earn' + (e.dim ? ' zero' : '')); g.dataset.k = 'earned'; g.setAttribute('role', 'cell'); g.append(el('span', null, e.value));
     if (!e.dim) g.append(el('small', null, e.sub.replace(' ' + a.name, '')));     // the row already names the asset
     row.append(g);
@@ -74,7 +73,7 @@ function stripOf(d, rows, ghost) {
     if (bad) b.append(el('span', 'dim', r.mismatch ? 'log does not match the landing' : 'lists not read'));
     else {
       const parts = el('span', 'parts');
-      parts.append(el('span', null, plural(r.spends, 'spend', 'spends')));
+      parts.append(el('span', null, plural(r.spends, 'note input', 'note inputs')));
       if (r.deposits) parts.append(el('span', 'in', '+' + r.deposits + ' in'));
       if (r.exits) parts.append(el('span', 'out', r.exits + ' out'));
       b.append(parts);
@@ -142,8 +141,8 @@ function hero(d, wait) {
   h.append(head);
   const big = el('div', 'sft-big');
   const cell = (k, v, live, since) => { const c = el('div', 'sft-cell'); const b = el('b', null, v); if (live) b.setAttribute('aria-live', 'polite'); else if (since != null) { b.dataset.since = since; b.setAttribute('aria-live', 'off'); } c.append(b, el('i', null, k)); return c; };
-  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes in the pool', '0'), cell('median time between blocks', '--'));
-  else big.append(cell('latest block', d.height ? '#' + d.height : '--', true), cell('since last landing', lv && lv.age != null ? ageText(lv.age) + ' ago' : '--', false, lv && lv.age != null ? d.lastLanded : null), cell('notes in the pool', String(d.totals.notes)), (() => { const g = statTiles(statsOf(d.rows), {}).find((x) => x.key === 'gap'); return g ? cell(g.label, g.value) : cell('spends so far', String(d.totals.spends)); })());
+  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes created', '0'), cell('median time between blocks', '--'));
+  else big.append(cell('latest block', d.height ? '#' + d.height : '--', true), cell('since last landing', lv && lv.age != null ? ageText(lv.age) + ' ago' : '--', false, lv && lv.age != null ? d.lastLanded : null), cell('notes created', String(d.totals.notes)), (() => { const g = statTiles(statsOf(d.rows), {}).find((x) => x.key === 'gap'); return g ? cell(g.label, g.value) : cell('note inputs so far', String(d.totals.spends)); })());
   h.append(big);
   return h;
 }
@@ -157,7 +156,7 @@ function blockLog(d, wait) {
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse().filter((r) => !r.missing && !r.mismatch);
   if (!rows.length) { t.append(el('p', 'sft-none', 'Nothing has landed yet.')); return t; }
   for (const r of rows) {
-    const what = [plural(r.spends, 'spend', 'spends'), r.deposits ? plural(r.deposits, 'deposit', 'deposits') : '', r.exits ? plural(r.exits, 'exit', 'exits') : '', r.forced ? r.forced + ' forced in' : ''].filter(Boolean).join(', ');
+    const what = [plural(r.spends, 'note input', 'note inputs'), r.deposits ? plural(r.deposits, 'deposit', 'deposits') : '', r.exits ? plural(r.exits, 'exit', 'exits') : '', r.forced ? r.forced + ' forced in' : ''].filter(Boolean).join(', ');
     const row = el('div', 'sft-lrow'); row.setAttribute('role', 'row');
     const cells = [el('b', null, '#' + r.height), el('span', 'what', what), el('span', 'num', r.gas ? r.gas.toLocaleString('en-US') : '--'), r.time ? ageSpan(r.time, d.now) : el('span', null, ''), r.demo ? el('span', 'dim', 'tx') : txLink(r.tx)];
     cells[3].classList.add('when');
@@ -207,11 +206,11 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   next.append(hero(d, wait));
   if (d.reconnect || d.error) next.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
   if (d.indexing) next.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
-  if (wait && !d.reconnect) next.append(el('p', 'sft-lede', 'Blocks, spends and shielded value show here the moment the chain is live.'));
+  if (wait && !d.reconnect) next.append(el('p', 'sft-lede', 'Blocks, note inputs and shielded value show here the moment the chain is live.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
   next.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
   const assetsSec = wrap('sft-sec', el('h3', null, 'assets'), assetTable(d, wait));
-  assetsSec.append(el('p', 'sft-yieldnote', 'Every spend\'s base fee and every exit fee stay in the pool, so each share is worth more as the chain is used. A tip goes to the address the leader names in the block (the pool keeps it if none is named).'));
+  assetsSec.append(el('p', 'sft-yieldnote', 'Base fees and exit fees stay in the pool. Exited includes all payouts. “To lander” is the portion paid to the block submitter, which can include ordinary withdrawals as well as tips. A spend can use up to two note inputs. Deposits alone use none.'));
   next.append(assetsSec);
   next.append(statsPanel(d, wait));
   next.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));
