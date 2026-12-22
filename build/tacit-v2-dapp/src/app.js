@@ -202,7 +202,7 @@ export function mountApp(ctx) {
     if (open) { const d = $(open); if (d) { d.open = true; setTimeout(() => d.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0); } }
     if (push) try { history.replaceState(null, '', `#${t}`); } catch { /* a file page may refuse */ }
     ctx.paint(); renderAll();
-    if (t === 'settings') { loadLeaders(); loadForce(); loadSwaps(); }
+    if (t === 'settings') { loadLeaders(); loadForce(); loadSwaps(); renderWalkaway(); readFrozen(); }
     if (t === 'receive') loadReceive();
     if (t !== 'settings' && t !== 'receive') globalThis.scrollTo?.({ top: 0 });
   }
@@ -407,6 +407,34 @@ export function mountApp(ctx) {
     renderLeaders();
   }
   async function check(url) { L.busy[url] = true; renderLeaders(); L.stat[url] = { ...(await probe(url)), at: Date.now() }; L.busy[url] = false; renderLeaders(); renderLline(); }
+  // ---- Walkaway: the ways out if Tacit goes away, each with where it is and how it stands now
+  const WK = { frozen: null };
+  async function readFrozen() { try { WK.frozen = num(await read(landing, SEL.frozen)) !== 0n; } catch { WK.frozen = null; } try { renderWalkaway(); } catch { /* drawn when the panel is */ } }
+  function renderWalkaway() {
+    const el = $('p-walkaway'); if (!el) return;
+    const on = settings.leaders.filter((l) => l.on), house = on.some((l) => l.url === HOUSE.url), others = on.length - (house ? 1 : 0);
+    const own = settings.own && settings.rpcs.length > 0;
+    const row = (title, stat, ok, text, act, label) => `<li class="lrow"><div class="lmain"><div><b>${esc(title)}</b></div></div><div class="lact"><button type="button" class="pill" data-wk="${act}">${esc(label)}</button></div><p class="lstat"${ok ? ' data-ok="1"' : ''}>${esc(stat)}</p><p class="hint wk-t">${esc(text)}</p></li>`;
+    paint(el, `<p class="hint">Tacit's servers are never needed to keep your money, or to get it out. Four ways, lightest first.</p><ul class="llist">`
+      + row('Send to a different node', `${on.length ? `${on.length} leader${on.length === 1 ? '' : 's'} on` : 'No leader on'} · the house leader is ${house ? 'on' : 'off'}${others > 0 ? ' · you can send without it' : ''}`, others > 0, "Add any leader's address, one on this computer included. A spend goes to every leader you switch on.", 'leaders', 'Leaders')
+      + row('Force a spend if the node is down', 'Posted straight to Ethereum', true, 'Press Send or Withdraw as usual. The page proves the spend on your device. If no leader takes it, it offers to post it to Ethereum yourself; so it does an hour after a leader took it and no block did. Block builders must then take it, in order.', 'force', 'Open')
+      + row('Emergency exit', WK.frozen == null ? 'Reading the chain…' : WK.frozen ? 'The chain is frozen: the exit is open' : 'The chain is running', WK.frozen === true, 'If a posted spend stays untaken for 30 days, anyone can freeze the chain. Then you commit a payout address, bind it after an hour and take your balance out after a day. The exit needs the frozen state from one leader: any leader works, yours included, and every answer is checked against Ethereum.', 'exit', 'Open')
+      + row('Your own Ethereum node', own ? 'Yours is first in the list' : "The page's own list is used", own, 'Put your node first and tick "Trust only my own node": the page then reads the chain from nothing else.', 'endpoints', 'Endpoints')
+      + '</ul><p class="fine">Not built yet: an exit with no leader at all. Anyone can run a leader: <a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md" target="_blank" rel="noopener noreferrer">the guide</a>.</p>');
+  }
+  $('p-walkaway').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wk]'); if (!b) return;
+    const act = b.dataset.wk, soon = (f) => setTimeout(f, 60);
+    if (act === 'leaders') { $('d-leaders').open = true; renderLeaders(); soon(() => { const i = $('l-url'); i?.scrollIntoView({ block: 'center', behavior: 'smooth' }); i?.focus({ preventScroll: true }); }); }
+    else if (act === 'endpoints') { $('d-endpoints').open = true; soon(() => { const i = $('s-rpcs'); i?.scrollIntoView({ block: 'center', behavior: 'smooth' }); i?.focus({ preventScroll: true }); }); }
+    else if (act === 'force') { $('d-force').open = true; loadForce(); soon(() => $('d-force').scrollIntoView({ block: 'start', behavior: 'smooth' })); }
+    else if (act === 'exit') {
+      // the account, with its emergency exit, is shown with the main tabs: sign in first, go there and open it
+      if (!S.key?.v2Root) return void say('Sign in first: the emergency exit is opened from your account.');
+      setTab(lastMain); st.recoverOpen = true; ctx.paint();
+      soon(() => $('acct').querySelector('details.v2-recover')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    }
+  });
   function loadLeaders() { loadSeats(); for (const l of settings.leaders) if (l.on && !L.stat[l.url] && !L.busy[l.url]) check(l.url); renderLeaders(); }
   function renderLeaders() {
     const el = $('p-leaders'); if (tab !== 'settings' && el.dataset.drawn) return;
@@ -422,7 +450,7 @@ export function mountApp(ctx) {
     const lead = !L.seats?.done ? 'Reading who leads…' : L.seats.leader ? `Leading now: ${esc(short(L.seats.leader))}${L.seats.leader.toLowerCase() === L.seats.house?.toLowerCase() ? ' (the house)' : ''}.` : '';
     paint(el, `<h2 class="ph">Leaders</h2><p class="hint">${settings.leaders.some((l) => l.on && l.url === HOUSE.url) ? 'The house leader is on, so you can send right away. ' : 'The house leader is off. '}A spend goes to every leader you switch on, and any of them can put it in a block. Add others, switch any off, or force a spend on Ethereum yourself below.</p><ul class="llist">${settings.leaders.map(row).join('') || '<li class="lrow"><p class="hint">No leader is set.</p></li>'}</ul><form id="l-add" class="ladd"><input id="l-url" type="text" placeholder="https://leader.example/v2-beta" spellcheck="false" autocomplete="off"><button class="pill" type="submit">Add leader</button></form>${L.addErr ? `<p class="err" role="alert" id="l-err">${esc(L.addErr)}</p>` : ''}${sugg.length ? `<p class="k">Suggestions</p><ul class="llist">${sugg.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.name)}</b><small class="mono">${esc(x.url)}</small></div></div><p class="lstat">${esc(x.from)}</p><div class="lact"><button type="button" class="pill" data-l-add="${esc(x.url)}" data-l-name="${esc(x.name)}">Add</button></div></li>`).join('')}</ul>` : ''}<p class="fine">${lead} ${L.seats?.err ? `The seats' announcements could not be read (${esc(L.seats.err)}).` : ''}</p><details class="inner"><summary>How leaders and seats work</summary><p>The seats contract (<span class="mono">${SEATS}</span>) says whose turn it is to land the next block. A seat is 1,000 TAC locked there; the house holds standing seats, and a seat holder can announce the address its node takes spends at, which appears under Suggestions. A spend is posted to a leader's node, and this page posts the same signed spend to each leader you have switched on. Between themselves, leaders can be set up to pass spends on to each other. If no leader takes a spend, Settings (Force a spend) posts it to Ethereum.</p></details>`);
   }
-  const saveLeaders = () => { saveSettings(settings); settingsShown(); st.readAt = 0; ui.refresh(); try { renderLline(); } catch { /* drawn once the app is up */ } };
+  const saveLeaders = () => { saveSettings(settings); settingsShown(); st.readAt = 0; ui.refresh(); try { renderLline(); } catch { /* drawn once the app is up */ } try { renderWalkaway(); } catch { /* drawn with the panel */ } };
   $('p-leaders').addEventListener('click', (e) => {
     const t = e.target.closest('[data-l-toggle]');
     if (t) { const l = settings.leaders.find((x) => x.url === t.dataset.lToggle); if (l) { l.on = t.checked; saveLeaders(); if (l.on) check(l.url); else renderLeaders(); } return; }
