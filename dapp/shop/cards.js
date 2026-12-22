@@ -295,7 +295,8 @@ export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = fal
     const t = Array.isArray(l.topics) ? l.topics : [];
     if (t[0] === CARD_TOPICS.listed || t[0] === CARD_TOPICS_V2.listed) {
       const x = decodeListed(l);
-      if (x && !gone.has(x.id)) live.set(x.id, { ...x, block: num(l.blockNumber) });
+      // taken out first, so `live` stays in the order of each listing's last posting (the shop takes the same listing more than once)
+      if (x && !gone.has(x.id)) { live.delete(x.id); live.set(x.id, { ...x, block: num(l.blockNumber) }); }
     } else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS_V2.sold || t[0] === CARD_TOPICS.called) && t[1]) {
       // a listing's id is its EIP-712 digest, and the two shops' domains differ, so one id is never both shops': the ids of either stand apart on their own
       const id = '0x' + strip(t[1]).padStart(64, '0');
@@ -311,8 +312,8 @@ export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = fal
     if (!collectionOf(L.collection)) continue;
     if (L.expiry < BigInt(now) || L.nonce < (floor.get(`${x.shop}|${L.seller.toLowerCase()}`) ?? 0n)) continue;
     every.push(x);
-    const card = `${L.collection.toLowerCase()}:${L.tokenId}:${L.seller.toLowerCase()}`, had = newest.get(card);
-    if (!had || x.block > had.block) newest.set(card, x);
+    // `live` is in the chain's order, so the last one seen is the newest: a block number alone cannot tell two listings of one block apart
+    newest.set(`${L.collection.toLowerCase()}:${L.tokenId}:${L.seller.toLowerCase()}`, x);
   }
   return all ? every : [...newest.values()];
 }

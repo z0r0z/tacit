@@ -68,6 +68,22 @@ test('the shelf: posted and not sold, called back, under a raised nonce or ended
   assert.deepEqual(foldCards(relisted, now), [], 'an id called back stays gone even if its Listed is replayed later');
 });
 
+test('two listings of one card posted in the same block: the later one in the block stands, whatever order the logs came in', () => {
+  const now = 1700000000;
+  const first = { ...L, tokenId: 1n, priceTac: 100n * E18 }, second = { ...first, priceTac: 200n * E18 };
+  const logs = [listedLog(idOf(1), first, 50, 3), listedLog(idOf(2), second, 50, 4)];
+  for (const given of [logs, [...logs].reverse()]) {
+    assert.deepEqual(foldCards(given, now).map((x) => [x.id, x.listing.priceTac]), [[idOf(2), 200n * E18]], 'the price posted last is the one shown');
+    assert.deepEqual(foldCards(given, now, { all: true }).map((x) => x.id).sort(), [idOf(1), idOf(2)], 'both are still there to call back');
+    assert.deepEqual(foldCards(compactCards(given, now), now).map((x) => x.id), [idOf(2)], 'and a kept scan says the same');
+  }
+  // ids are digests: which of the two is the greater number says nothing about which came last
+  assert.deepEqual(foldCards([listedLog(idOf(2), first, 50, 3), listedLog(idOf(1), second, 50, 4)], now).map((x) => x.id), [idOf(1)]);
+  // the shop takes the same listing more than once: it counts from its last posting, inside a block as across blocks
+  assert.deepEqual(foldCards([...logs, listedLog(idOf(1), first, 50, 5)], now).map((x) => x.id), [idOf(1)]);
+  assert.deepEqual(foldCards([...logs, listedLog(idOf(1), first, 51, 0)], now).map((x) => x.id), [idOf(1)]);
+});
+
 test('sorting, filtering and names', () => {
   const x = (id, collection, tokenId, priceTac, priceEth, block) => ({ id, block, listing: { ...L, collection, tokenId, priceTac, priceEth } });
   const list = [x('a', ZOMBI, 5n, 10n * E18, 0n, 1), x('b', ZOMBI, HYBRID_OFFSET + 7n, 0n, 10n ** 16n, 2), x('c', ZORGZ, 9n, 2n * E18, 0n, 3), x('d', ZORGZ, 10n, 2n * E18, 0n, 4)];
