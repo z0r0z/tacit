@@ -12,6 +12,7 @@ import { createPublicClient, createWalletClient, http, decodeEventLog, keccak256
 import { privateKeyToAccount } from 'viem/accounts';
 import { CFG, ADDR } from './lib/config.js';
 import { publicClient, clientForChain } from './lib/chain.js';
+import { makeRpcAddressLogs, makeRpcTxLogs, makeRpcInternalTxs } from './lib/rpc-explorer.js';
 import { withNonceRetry } from './lib/nonce-retry.js';
 import { parseRateCapSchedule, rateCapForDay } from './lib/points-rate-cap.js';
 import { settleThroughDay as gateThroughDay } from './lib/points-settle-gate.js';
@@ -260,6 +261,35 @@ const PP_BLOCKSCOUT_BASE = 'https://eth.blockscout.com/api/v2';
 async function blockscoutFetch(url) {
   return fetch(url, { signal: AbortSignal.timeout(15000) });
 }
+// The explorer's address-logs reads, with the node as the fallback: when the explorer does not answer its first page (its public API is behind a Cloudflare
+// challenge at times and answers 403 to everything) the walk is served from the node's own eth_getLogs, in the shape the scans read. After a failure the explorer is
+// not asked again for EXPLORER_RETRY_MS, so a down explorer costs one request in that time and not one per scan per cycle. A walk that began on the explorer and loses
+// it on a later page fails the cycle as before (the next cycle starts again, from the node).
+const EXPLORER_RETRY_MS = 10 * 60 * 1000;
+let explorerLogsDownUntil = 0;
+const rpcTxLogs = makeRpcTxLogs({ client: publicClient });
+const rpcAddressLogs = makeRpcAddressLogs({ client: publicClient, confirmations: CFG.pointsConfirmations, log });
+async function addressLogs(address, params, events, floor) {
+  if (params.startsWith('?rpc_to=')) return rpcAddressLogs({ address, events, cursor: params, floor });
+  if (Date.now() >= explorerLogsDownUntil) {
+    let why = null;
+    try {
+      const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${address}/logs${params}`);
+      if (res.ok) return await res.json();
+      why = `${res.status}`;
+    } catch (err) { why = err?.message || String(err); }
+    if (params) throw new Error(`blockscout address-logs ${why}`);
+    explorerLogsDownUntil = Date.now() + EXPLORER_RETRY_MS;
+    log(`blockscout address-logs ${why}: reading ${address} from the node for the next ${EXPLORER_RETRY_MS / 60000} minutes`);
+  } else if (params) throw new Error('blockscout address-logs unavailable');
+  return rpcAddressLogs({ address, events, cursor: '', floor });
+}
+// What each scan reads from its address (the ABI of those events only).
+const PP_EVENTS = ['event WithdrawalRelayed(address indexed _relayer, address indexed _recipient, address indexed _asset, uint256 _amount, uint256 _feeAmount)'];
+const CE_EVENTS = ['event EscrowPosted(bytes32 indexed outpoint, address indexed from, uint256 amount)', 'event CdpMinted(bytes32 indexed positionLeaf, uint256 debtValue, uint256 collateralUsd)'];
+const PM_EVENTS = ['event Created(uint256 indexed marketId, address indexed creator, address indexed resolver, address asset, uint48 close, bool canClose, uint16 feeBps, uint16 exitBps, uint16 lateBps, string description)', 'event Bet(uint256 indexed id, uint256 amount)', 'event Transfer(address caller, address indexed from, address indexed to, uint256 indexed id, uint256 amount)'];
+const NAME_EVENTS = ['event NameRegistered(uint256 indexed tokenId, string label, address indexed owner, uint256 expiresAt)', 'event Transfer(address indexed from, address indexed to, uint256 indexed id)'];
+const walkFloor = (priorCursor, deployBlock) => (priorCursor != null && priorCursor + 1n > deployBlock ? priorCursor + 1n : deployBlock);
 const NATIVE_ETH_SENTINEL = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 // PM.sol's own convention for "this market's collateral is native ETH" — the real zero address, NOT the
 // 0xEeee...EEeE sentinel Privacy Pools uses above (a different third-party protocol's own convention).
@@ -290,9 +320,7 @@ async function scanPrivacyPoolCycle(store) {
   let params = '';
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.ppEntrypoint}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.ppEntrypoint, params, PP_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -372,16 +400,25 @@ async function scanCollateralEngineCycle(store) {
   const cbtcEscrowHelperSet = new Set(ADDR.cbtcEscrowHelpers.map((a) => a.toLowerCase()));
   async function realCbtcDepositor(txHash, rawFrom, blockTime) {
     if (!cbtcEscrowHelperSet.has(rawFrom.toLowerCase())) return rawFrom;
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/transactions/${txHash}/logs`);
-    if (!res.ok) {
+    // The explorer first (skipped while it is known to be down), the node's own receipt when it does not answer.
+    let data = null, why = '';
+    if (Date.now() >= explorerLogsDownUntil) {
+      try {
+        const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/transactions/${txHash}/logs`);
+        if (res.ok) data = await res.json(); else why = String(res.status);
+      } catch (err) { why = err?.message || String(err); }
+    }
+    if (!data) {
+      try { data = await rpcTxLogs({ txHash }); } catch (err) { why = why || err?.message || String(err); }
+    }
+    if (!data) {
       // Retried with the whole page rather than recorded under the helper's address; but a transaction that still cannot be
       // read well after it happened stops holding the scan back (the grace settlement itself allows), so one bad transaction
       // cannot stop every bond after it.
-      if (Math.floor(Date.now() / 1000) - blockTime < CFG.pointsSettleMaxWaitSecs) throw new Error(`blockscout tx logs ${res.status}`);
-      log(`bond tx ${txHash}: logs unreadable ${res.status} long after it happened, credited to ${rawFrom}`);
+      if (Math.floor(Date.now() / 1000) - blockTime < CFG.pointsSettleMaxWaitSecs) throw new Error(`tx logs ${why}`);
+      log(`bond tx ${txHash}: logs unreadable (${why}) long after it happened, credited to ${rawFrom}`);
       return rawFrom;
     }
-    const data = await res.json();
     for (const item of data.items || []) {
       if (item.decoded && item.decoded.method_call.startsWith('HelperEscrowPosted(')) {
         const p = Object.fromEntries(item.decoded.parameters.map((x) => [x.name, x.value]));
@@ -397,9 +434,7 @@ async function scanCollateralEngineCycle(store) {
   }
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.collateralEngine}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.collateralEngine, params, CE_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -524,9 +559,7 @@ async function scanPmCycle(store) {
   const createdItems = [];
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.pm}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.pm, params, PM_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -663,9 +696,7 @@ async function scanWeinameCycle(store) {
   const registrars = new Set([ADDR.zRouter, ADDR.weiTerms].map((a) => a.toLowerCase()));
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.nameNft}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.nameNft, params, NAME_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -1022,17 +1053,42 @@ async function explorerGetWithRetry(url, attempts = 3) {
 // never as zero. Trusting an unindexed empty list as zero would have reopened the refund-overcounting fix
 // this same helper backs: an in-flight refund reading as "no refund" credits the unnetted gross value again.
 async function fetchInternalTxs(apiBase, txHash) {
+  // The explorer is asked first (and skipped for a while after it has failed). When it does not answer, the node's own call trace of the transaction
+  // stands in: its list is marked `definite`, because a trace is the whole truth about the transaction, so an empty list from it is a real "no internal
+  // transfers" and not an explorer that has not indexed it yet. A node that does not serve traces fails the read as the explorer did (retried next cycle).
+  const chainId = apiBase === PP_BLOCKSCOUT_BASE ? 1 : Number(Object.entries(CFG.evmPoolExplorerApis).find(([, u]) => u === apiBase)?.[0]);
+  const viaNode = async () => {
+    const trace = rpcInternalTxsFor(chainId);
+    if (!trace) throw new Error(`no node to trace on chain ${chainId}`);
+    const out = await trace({ txHash });
+    out.definite = true;
+    return out;
+  };
+  if (Date.now() < explorerLogsDownUntil) return viaNode();
   const items = [];
   let params = '';
-  for (let page = 0; page < 20; page++) {
-    const data = await explorerGetWithRetry(`${apiBase}/transactions/${txHash}/internal-transactions${params}`);
-    items.push(...(data.items || []));
-    if (!data.next_page_params) break;
-    params = '?' + new URLSearchParams(
-      Object.fromEntries(Object.entries(data.next_page_params).map(([k, v]) => [k, String(v)])),
-    ).toString();
+  try {
+    for (let page = 0; page < 20; page++) {
+      const data = await explorerGetWithRetry(`${apiBase}/transactions/${txHash}/internal-transactions${params}`);
+      items.push(...(data.items || []));
+      if (!data.next_page_params) break;
+      params = '?' + new URLSearchParams(
+        Object.fromEntries(Object.entries(data.next_page_params).map(([k, v]) => [k, String(v)])),
+      ).toString();
+    }
+  } catch (err) {
+    explorerLogsDownUntil = Date.now() + EXPLORER_RETRY_MS;
+    try { return await viaNode(); } catch (err2) { throw err; }
   }
   return items;
+}
+const rpcInternalTxsByChain = new Map();
+function rpcInternalTxsFor(chainId) {
+  if (!rpcInternalTxsByChain.has(chainId)) {
+    const client = chainId === 1 ? publicClient : ZROUTER_CHAINS.find((c) => c.chainId === chainId)?.client;
+    rpcInternalTxsByChain.set(chainId, client ? makeRpcInternalTxs({ client }) : null);
+  }
+  return rpcInternalTxsByChain.get(chainId);
 }
 async function internalEthTransferSum(apiBase, txHash, from, to) {
   const items = await fetchInternalTxs(apiBase, txHash);
@@ -1043,7 +1099,7 @@ async function internalEthTransferSum(apiBase, txHash, from, to) {
     const itemTo = item.to && String(item.to.hash).toLowerCase();
     if (itemFrom === from.toLowerCase() && itemTo === to.toLowerCase()) sum += BigInt(item.value || 0);
   }
-  return { sum, indexed: items.length > 0 };
+  return { sum, indexed: items.length > 0 || items.definite === true };
 }
 // A contract that forwards its whole balance onward (rather than a computed exact amount) relies on the
 // receiving side's own overpayment refund to make itself whole — that refund is a separate internal transfer
@@ -1060,7 +1116,7 @@ async function internalEthTransferNet(apiBase, txHash, from, to) {
     if (itemFrom === from.toLowerCase() && itemTo === to.toLowerCase()) net += BigInt(item.value || 0);
     else if (itemFrom === to.toLowerCase() && itemTo === from.toLowerCase()) net -= BigInt(item.value || 0);
   }
-  return { net, indexed: items.length > 0 };
+  return { net, indexed: items.length > 0 || items.definite === true };
 }
 // Throws rather than fails open on an unindexed or lookup-failed result: crediting the unnetted gross value
 // is exactly the overcounting this exists to prevent, so an ambiguous read should retry next cycle, not
