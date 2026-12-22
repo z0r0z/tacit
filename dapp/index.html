@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=687c2211">
+<link rel="modulepreload" href="/front/main.js?cb=f44d747d">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -428,7 +428,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (min-width: 1000px) { html[data-sec="defi/stake"] .tpg-cta { display: none; } }
 /* The farms, the second row of the table under the card: a pair and its APR a chip, best first, each opening the card's Earn tab on that pool's ETH zap. The row's height is
    kept while empty, so nothing moves when the farms are read. */
-.fms { display: flex; align-items: center; gap: 4px; height: 30px; margin: 0; padding: 1px 0; overflow-x: auto; scrollbar-width: none; opacity: 0; transition: opacity .35s; }
+.fms { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 10px; margin: 0; padding: 1px 0; opacity: 0; transition: opacity .35s; }
 .fms::-webkit-scrollbar { display: none; }
 .fms.on { opacity: 1; }
 .fms a { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px 0 4px; color: var(--mute); text-decoration: none; white-space: nowrap; font-size: 12px; border: 1px solid color-mix(in srgb, var(--hair) 70%, transparent); border-radius: 15px; transition: background .15s, color .15s, transform .1s; }
@@ -438,17 +438,21 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .fms b { font-weight: 500; color: var(--ok); }
 .fms small { font: 500 11px var(--mono); letter-spacing: .06em; }
 .fms .fms-thin { font-style: normal; font-weight: 400; letter-spacing: 0; }
-.fms .fms-g { flex: none; margin: 0 2px 0 8px; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); white-space: nowrap; }
+.fms .fms-grp { display: inline-flex; flex-wrap: wrap; justify-content: center; max-width: 100%; align-items: center; gap: 4px; padding: 3px 4px 3px 13px; border-radius: 19px; background: color-mix(in srgb, var(--ink) 3.5%, transparent); }
+.fms .fms-g { flex: none; margin: 0 6px 0 0; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); white-space: nowrap; }
 .fms .fms-off { color: var(--err); font-weight: 500; }
 @media (hover: hover) { .fms a:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } .fms a:hover small { color: var(--ink); } }
 @media (hover: none) { .fms a { border-color: color-mix(in srgb, var(--hair) 40%, transparent); } }
 .fms a:active { transform: scale(.98); }
 .fms a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 /* where the quick starts can be wider than the page, a row fades at the edge it runs off (the fade lies over the row's own padding while the row still fits) */
-@media (max-width: 1100px) { .hints, .fms { padding-right: 28px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); } }
+@media (max-width: 1100px) { .hints { padding-right: 28px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); } }
 @media (max-width: 640px) {
   .starts { grid-template-columns: minmax(0, 1fr); margin: 18px -16px 0; }
-  .hints, .fms { padding: 1px 16px; scroll-padding: 0 16px; }
+  .hints { padding: 1px 16px; scroll-padding: 0 16px; }
+  .fms { padding: 1px 0; }
+  .fms .fms-grp { padding: 6px 6px 6px 6px; border-radius: 18px; }
+  .fms .fms-grp .fms-g { flex-basis: 100%; margin: 0 0 2px; text-align: center; }
 }
 .news b { font-weight: 500; color: var(--ink); }
 /* A dot says one thing: grey is nothing for you (and is not drawn), orange is something to claim, green is something you hold. Only the Live tape pulses. */
@@ -3211,7 +3215,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <span data-nums><b class="num"><span data-num="tx"><span class="sk" style="--w:4ch"></span></span></b>private transactions</span>
       </a>
       <div class="proof-f">
-        <span class="trust">No custodian, no multisig, an immutable pool</span>
+        <span class="trust">Nobody holds your coins. Nobody can change the rules.</span>
       </div>
     </div>
     <div class="says">
@@ -3558,6 +3562,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=687c2211"></script>
+<script type="module" src="/front/main.js?cb=f44d747d"></script>
 </body>
 </html>
