@@ -2,7 +2,7 @@
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
-import { readSfPoints, sfPointsRate } from '/trade/lp-campaign.js?cb=78bd0c2d';
+import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=8a009f67';
@@ -447,7 +447,7 @@ function readPoints() {
 // What a new deposit earns in TAC through points, worked out from season 2's pot and today's deposits (see sfPointsRate in /trade/lp-campaign.js). One figure for all four
 // assets: a deposit counts at its ETH value. It is not a promise, and it is shown whole (what comes back over the days the points unlock) with the yearly pace beside it,
 // because a pool's gain above is a total so far and this is the other kind of number.
-let yld = null, yldAt = 0, yldLoad = null;
+let yld = null, yldV = null, yldAt = 0, yldLoad = null;
 function readYield() {
   if (yldLoad || Date.now() - yldAt < 60_000) return;
   yldLoad = (async () => {
@@ -455,8 +455,9 @@ function readYield() {
     // the Precision pool's price of one TAC in ETH, from its square-root price (token1 per token0, ETH the first)
     const [v, sp] = await Promise.all([readSfPoints(), jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to: '0x0155358241411dB868BA714aE7c83A27087e3D6E', data: '0x2af1f249' }, 'latest']).then(BigInt).catch(() => 0n)]);
     const sq = Number(sp) / 1e18, tacEth = sq > 0 ? 1 / (sq * sq) : 0;
+    yldV = v?.bucket ? v : null;
     yld = v?.bucket && tacEth ? sfPointsRate(v, tacEth) : null;
-  })().catch(() => { yld = null; }).then(() => { yldLoad = null; yldAt = Date.now(); paintYield(); });
+  })().catch(() => { yld = null; }).then(() => { yldLoad = null; yldAt = Date.now(); paintYield(); paintPoints(); });
 }
 function paintYield() {
   const el = $('sfc-yp');
@@ -476,8 +477,9 @@ function paintPoints() {
   el.hidden = !who || !pts;
   if (el.hidden) return;
   const i = pts.accounts.findIndex((a) => String(a?.address).toLowerCase() === who), m = pts.accounts[i];
+  const perDay = yldV && m?.unlocking > 0 ? sfWalletPerDay(yldV, m.unlocking) : null;
   el.innerHTML = m
-    ? `<b>${ptsN(m.points)}</b> Starfish points${m.unlocking > 0 ? ` · <span title="Points unlock a little each day for ${pts.unlockDays} days. Withdrawing cuts what is still unlocking, newest deposit first.">${ptsN(m.unlocking)} more unlock over ${pts.unlockDays} days while you stay in</span>` : ''} · #${i + 1} of ${pts.total} · <a href="/rewards/">Rewards →</a>`
+    ? `<b>${ptsN(m.points)}</b> Starfish points${m.unlocking > 0 ? ` · <span title="Points unlock a little each day for ${pts.unlockDays} days. Withdrawing cuts what is still unlocking, newest deposit first.">${ptsN(m.unlocking)} more unlock over ${pts.unlockDays} days while you stay in</span>` : ''}${perDay != null ? ` · <span title="What your unlocking points are paid a day in TAC, at today\u2019s pot and deposits. An estimate: it falls as deposits grow. Claim it on the Rewards page after each day settles.">\u2248 ${perDay >= 100 ? Math.round(perDay) : perDay.toFixed(1)} TAC a day</span>` : ''} · #${i + 1} of ${pts.total} · <a href="/rewards/">Rewards →</a>`
     : `Deposits you make from this wallet earn Starfish points, unlocking daily over ${pts.unlockDays} days · <a href="/rewards/">Rewards →</a>`;
 }
 

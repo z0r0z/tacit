@@ -24,7 +24,7 @@ const SRC = [
   cut('const word = (n)', 'const txLink', 'word()'),
   cut('async function pointsTx(', 'let claiming = false;', 'pointsTx'),
 ].join('\n');
-const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, START2, DAYS2, POT2, kept, keep, claimedOn, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get };';
+const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, START2, DAYS2, POT2_DAY, kept, keep, claimedOn, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get };';
 
 let w, buttons;
 beforeEach(() => { w = world(); buttons = true; });
@@ -68,11 +68,11 @@ test('season 2 before and after its first day: the neutral line says when it sta
   const before = Date.parse('2026-12-21T23:59:59Z'), first = Date.parse('2026-12-22T00:00:00Z');
   w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };                                  // the service is up, names its distributor, has nothing published yet
   const zero = await m.readSeason2(USER);
-  assert.deepEqual(zero, { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
+  assert.deepEqual(zero, { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false, extra: null });      // (extra: what the wallet does today; the fake world has no service for it)
   for (const s of [null, { state: 'off' }, zero]) assert.equal(norm(m.season2Row(s, USER, before)), '<div class="rw none"><h3>Points, season 2</h3><p class="st mute">Season 2 starts December 22</p></div>', 'before the first day: when it starts');
   for (const s of [null, { state: 'off' }]) assert.equal(norm(m.season2Row(s, USER, first)), '<div class="rw none"><h3>Points, season 2</h3><p class="st mute">Season 2 has started. Points are still being counted.</p></div>', 'from the first day, with no answer');
   const html = norm(m.season2Row(zero, USER, first));
-  assert.match(html, /^<div class="rw"><h3>Points, season 2<\/h3><p class="fig num"><span class="cu" data-to="0" data-text="0">0<\/span><small>TAC<\/small><\/p><p class="st mute">Points are still being counted\.<\/p><\/div>$/);
+  assert.match(html, /^<div class="rw"><h3>Points, season 2<\/h3><p class="fig num"><span class="cu" data-to="0" data-text="0">0<\/span><small>TAC<\/small><\/p><p class="st mute">Day 1 of 90 · today’s points are claimable in 25 h \(00:30 UTC\)<\/p><\/div>$/);   // from the first day, with the service answering: when the day settles
   assert.doesNotMatch(html, /button|<a |warn|could not|error|unavailable|starts December/i);
   assert.equal(m.owed2(zero), 0n); assert.equal(m.claimed2(zero), 0n);
   const wrong = norm(m.season2Row({ state: 'wrong' }, USER, first));
@@ -94,7 +94,7 @@ test('season 2 with a proof: its earned total, what its own distributor says is 
   const m = mod();
   w.s2.claim = live(); w.claimed[D2_LC] = { [USER]: 2n * E18 };                       // the service says 1 TAC claimed; the chain, 2
   const s = await m.readSeason2(USER);
-  assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 2n * E18, owed: 5n * E18, unread: false }, 'the chain\'s word is taken over the service\'s');
+  assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 2n * E18, owed: 5n * E18, unread: false, extra: null }, 'the chain\'s word is taken over the service\'s');
   const reads = w.log.filter((r) => r.url.includes('/claim/')).map((r) => r.url);
   assert.deepEqual(reads, [`${API}/s2/claim/${USER}`], 'one read, of season 2\'s own service');
   assert.ok(w.log.every((r) => r.init.credentials === 'omit' && r.init.headers === undefined && r.init.method === undefined), 'a plain GET: no cookies, no custom headers');
@@ -120,7 +120,7 @@ test('the claimed(address) read goes to the season\'s own distributor, never the
 test('an account with nothing earned in season 2 costs no chain read', async () => {
   const m = mod();
   w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };
-  assert.deepEqual(await m.readSeason2(USER), { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
+  assert.deepEqual(await m.readSeason2(USER), { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false, extra: null });
   assert.equal(m.season2Row(await m.readSeason2(USER), USER).includes('data-claim'), false);
 });
 
@@ -237,15 +237,15 @@ test('the earn list\'s Points row: season 1\'s program line until it is over, se
     const el = { '#pts-f': {}, '#pts-s': {} }, realNow = Date.now;
     Date.now = () => Date.parse(now);
     try {
-      new Function('c', '$', 'tac', 'dot', 'START2', 'DAYS2', 'POT2', `${cut('function notePoints(c) {', '// Starfish V2 deposit points', 'notePoints')}\nnotePoints(c);`)(c, (s) => el[s], m.tac, (on) => (on ? '[on]' : '[off]'), m.START2, m.DAYS2, m.POT2);
+      new Function('c', '$', 'tac', 'dot', 'START2', 'DAYS2', 'POT2_DAY', 'pot2', `${cut('function notePoints(c) {', '// Starfish V2 deposit points', 'notePoints')}\nnotePoints(c);`)(c, (s) => el[s], m.tac, (on) => (on ? '[on]' : '[off]'), m.START2, m.DAYS2, m.POT2_DAY, () => Promise.resolve(null));
     } finally { Date.now = realNow; }
     return `${el['#pts-f'].textContent}|${el['#pts-s'].innerHTML}`;
   };
   const s1Live = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 88, programDays: 90 }, s1Over = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 91, programDays: 90 };
   assert.equal(line(s1Live, '2026-12-20T12:00:00Z'), '1,111|[on]Day 88 of 90 · split by points', 'season 1 running: its own line, as before');
   assert.equal(line(s1Over, '2026-12-21T23:59:59Z'), '|[off]The program has ended', 'season 1 over, season 2 not yet started: as before');
-  assert.equal(line(s1Over, '2026-12-22T00:00:00Z'), '706|[on]Season 2 · Day 1 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s first day');
-  assert.equal(line(s1Over, '2027-03-21T23:59:59Z'), '706|[on]Season 2 · Day 90 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s last day');
+  assert.equal(line(s1Over, '2026-12-22T00:00:00Z'), '1,232|[on]Season 2 · Day 1 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s first day');
+  assert.equal(line(s1Over, '2027-03-21T23:59:59Z'), '1,232|[on]Season 2 · Day 90 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s last day');
   assert.equal(line(s1Over, '2027-03-22T00:00:00Z'), '|[off]The program has ended', 'after season 2\'s last day');
   assert.equal(line({ program: null }, '2026-12-23T00:00:00Z'), 'undefined|undefined', 'no program from the service: nothing is touched');
 });

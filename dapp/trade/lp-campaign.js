@@ -63,6 +63,15 @@ export const readSfPoints = async () => {
   const [bucket, a, b] = await Promise.all([jget(`${POINTS_S2}/sfbucket`), jget(`${POINTS_S2}/starfish`), jget(`${POINTS}/starfish`)]);
   return { bucket, ledger: a?.terms ? a : b?.terms ? b : null };
 };
+// What a wallet's unlocking Starfish points are paid a day: its share of the day's unlock, at the TAC a point is worth now (the pot over the day's points, never above the cap).
+// `unlocking` is the wallet's points still to unlock; the ledger's total gives the day's points. Null where any piece is missing.
+export function sfWalletPerDay({ bucket, ledger } = {}, unlocking, nowSec = Date.now() / 1000) {
+  const t = bucket?.enabled && nowSec < (Number(bucket.endSec) || Infinity) ? bucket.terms : null;
+  const days = Number(ledger?.terms?.unlockDays), all = Number(ledger?.totals?.unlocking);
+  if (!t?.dailyWei || !t.capWeiPerPoint || !(days > 0) || !(all > 0) || !(unlocking > 0)) return null;
+  const perPoint = Math.min(Number(t.dailyWei) / 1e18 / (all / days), Number(t.capWeiPerPoint) / 1e18);
+  return (unlocking / days) * perPoint;
+}
 // What a new deposit earns in points, as a whole and as a pace: points unlock over `days` days and stop, so a deposit earns for those days only. `ethPerTac` is the price of
 // a TAC in ETH (ETH's own dollar price drops out of the ratio). total is the part of the deposit's value that comes back as TAC over the days; apr is the same pace for a year.
 export function sfPointsRate(v, ethPerTac, nowSec) {

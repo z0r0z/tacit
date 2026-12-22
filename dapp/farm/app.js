@@ -7,7 +7,7 @@ import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=9
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { aprText, readPrecision, readSpot } from '/trade/farm-read.js?cb=fb6ec72f';
-import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=78bd0c2d';
+import { readLpS2, lpAprOf } from '/trade/lp-campaign.js?cb=22946704';
 
 try { sessionStorage.removeItem('tacit-farm-back-v1'); } catch { /* the front page's way back to a farm: this page is where it goes, so it is spent */ }
 const QUICK = ['0.05', '0.1', '0.5'];
@@ -124,7 +124,7 @@ function paint() {
 // ── the form: the Precision pool's own, with amounts a press away under its ETH field ──
 function mountPublic() {
   if (pubUi && !pubUi.busy() && pubUi.stale()) pubUi.refresh();                  // a read that failed, a balance since funded, a pool since moved
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=2a236828'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=b4dd45e7'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');
