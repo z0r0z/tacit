@@ -3,7 +3,7 @@
 //   node --test tests/shop-cards-scan.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CARD_TOPICS, listingWords, foldCards, compactCards, cardsScan, validCardsScan, CARDS_SCAN_VERSION } from '../dapp/shop/cards.js';
+import { CARD_TOPICS, listingWords, foldCards, compactCards, cardsScan, validCardsScan, CARDS_SCAN_VERSION, CARDS_SHOP, CARDS_SHOP_V2, CARDS_FROM_BLOCK, CARDS_V2_FROM_BLOCK, BOARDS } from '../dapp/shop/cards.js';
 
 const E18 = 10n ** 18n, w32 = (n) => BigInt(n).toString(16).padStart(64, '0');
 const SIG = '0x' + 'cc'.repeat(64) + '1b';
@@ -78,6 +78,24 @@ test('what stands is kept in full; what ended is a bare mark; the rest is droppe
   assert.deepEqual(kinds, ['below:2', 'listed:' + idOf(1), 'sold'].sort());
   assert.equal(kept.find((l) => l.topics[0] === CARD_TOPICS.sold).data, '0x', 'a sale is kept as a mark, without its data');
   assert.deepEqual(foldCards(kept, now).map((x) => x.id), [idOf(1)]);
+});
+
+// The shop ran on one contract before the royalty shop opened, so a browser (and our node's fold) can still hold a copy of that shop alone. It stays a head
+// start for the blocks before the second shop existed; from the block it opened on, every shop is read again, so none of its listings can be skipped.
+test('a copy from before the second shop opened is still a head start, up to the block that shop began at', () => {
+  if (BOARDS.length < 2) return;
+  const now = 1_700_000_000, SHOPS = BOARDS.map((b) => b.shop), FROM = CARDS_FROM_BLOCK;
+  const early = CARDS_V2_FROM_BLOCK - 5000, late = CARDS_V2_FROM_BLOCK + 50;
+  const logs = [listedLog(idOf(1), listing(1, SELLERS[0], 3, now + 500), early), listedLog(idOf(2), listing(2, SELLERS[0], 3, now + 500), late)];
+  const saved = { v: 1, shop: CARDS_SHOP, from: FROM, to: late + 10, logs: compactCards(logs, now) };
+  const back = validCardsScan(saved, SHOPS, FROM);
+  assert.ok(back, 'the older copy is taken');
+  assert.equal(back.to, CARDS_V2_FROM_BLOCK - 1 - 64, 'read to just before the royalty shop opened, less the rewind');
+  assert.deepEqual(back.logs.map((l) => l.topics[1]), [idOf(1)], 'only what sits before that block is kept');
+  assert.ok(back.logs.every((l) => l.address.toLowerCase() === CARDS_SHOP.toLowerCase()), 'and each log carries the shop that wrote it');
+  assert.equal(validCardsScan({ ...saved, shop: '0x' + '12'.repeat(20) }, SHOPS, FROM), null, 'a copy of some other contract');
+  assert.equal(validCardsScan({ ...saved, from: FROM + 1 }, SHOPS, FROM), null, 'another start block');
+  assert.equal(validCardsScan({ ...saved, shop: CARDS_SHOP_V2 }, SHOPS, FROM).to, FROM - 1, 'a copy of the newer shop alone is no head start at all');
 });
 
 test('a scan kept and read back starts the next read 64 blocks early, and only from this shop and start block', () => {

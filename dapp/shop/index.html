@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=c3b1f1ac">
+<link rel="modulepreload" href="/shop/app.js?cb=2e697865">
 <link rel="modulepreload" href="/trade/connect.js?cb=c15e8f94">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -41,13 +41,13 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=bd43e93d">
-<link rel="modulepreload" href="/shop/cards.js?cb=1634759c">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=1d4b19c0">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=bc189702">
+<link rel="modulepreload" href="/shop/cards.js?cb=4af7bb26">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=5476f6cf">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/shop/offers.js?cb=3c93be10">
-<link rel="modulepreload" href="/shop/market.js?cb=325f3037">
+<link rel="modulepreload" href="/shop/market.js?cb=31fc2eff">
 <link rel="modulepreload" href="/shop/market-core.js?cb=40676cda">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
@@ -229,6 +229,10 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .kcs .kc[aria-pressed="true"] small { opacity: .8; }
 #cards .kcs { gap: 6px; } .kcs .kc.sellgo { margin-left: auto; color: var(--ink); border-color: color-mix(in srgb, var(--orange) 55%, transparent); } #cards .kcs + .kcs { margin-top: 8px; }
 .kcthumb { display: block; width: 20px; height: 20px; border-radius: 999px; overflow: hidden; flex: none; }
+/* A chip drawn in the page itself, in the chip's own colour: a ring with the mark inside, so it reads at 20 px, follows the theme, and inverts with a picked chip. */
+.kcthumb.mark { display: grid; place-items: center; border: 1px solid currentColor; opacity: .75; }
+.kcs .kc[aria-pressed="true"] .kcthumb.mark { opacity: 1; }
+.kcthumb.mark.letter { font: 600 11px/1 var(--mono, ui-monospace, monospace); letter-spacing: 0; text-transform: lowercase; }
 .kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
 .kcthumb .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
 .kcthumb img.art.fade { opacity: 0; transition: opacity .25s ease; }
@@ -258,6 +262,16 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .cname .rank { color: var(--ink); font-variant-numeric: tabular-nums; }
 .cname .transmuted { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .filters .kcs + .kcs { margin-top: 2px; }
+/* The collection filters are one line to scroll where the page is narrow: eleven chips wrapped into six rows pushed every card below the fold. They still wrap on a wide
+   screen, where there is room for them. The fade on the right says there is more to the side without taking a row for an arrow. */
+@media (max-width: 760px) {
+  .filters .kcs.kinds { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; padding-bottom: 2px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .filters .kcs.kinds::-webkit-scrollbar { display: none; }
+  .filters .kcs.kinds .kc { flex: none; scroll-snap-align: start; }
+  .filters .kcs.kinds:not(:hover) { scrollbar-color: transparent transparent; }
+  .kcs .kc.sellgo { margin-left: 0; }   /* narrow: it wraps below the sorts, so it reads as the next thing on the row, not a pill adrift on the right */
+}
 .cbuy { display: grid; gap: 6px; }
 .cbuy .btn.ghost { width: 100%; min-height: 40px; padding: 6px 10px; gap: 6px; font-size: 13px; justify-content: space-between; }
 .cbuy .btn.ghost .usd { display: inline; margin-left: auto; }
@@ -908,7 +922,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=c3b1f1ac"></script>
+<script type="module" src="/shop/app.js?cb=2e697865"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">

@@ -2,7 +2,7 @@
 // wallet signs it, prices, names and the art a collection's tokenURI carries.
 //   node --test tests/shop-cards.test.mjs
 import { test } from 'node:test';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
   setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
@@ -384,7 +384,7 @@ test('Normies, Wei Name Service and Gwei Name Service are shop collections that 
     assert.ok(KINDS.some(([k]) => k === kind), `${kind} has a chip`);
     assert.equal(collectionOf(a)?.key, kind); assert.ok(WIDE.some((c) => c.key === kind && sameAddress(c.address, a)));
     assert.equal(allowedData(a), '0xd63a8e11' + '0'.repeat(24) + a.slice(2), 'the allow check the page asks the shop');
-    assert.ok(statSync(new URL(`../dapp/shop/chips/${kind}.webp`, import.meta.url)).size < 2048, `${kind}: a small static chip picture`);
+    assert.ok(!existsSync(new URL(`../dapp/shop/chips/${kind}.webp`, import.meta.url)), `${kind}: its chip is drawn in the page, not fetched as a picture`);
   }
   assert.equal(cardName(NORMIES, 6829), 'Normie #6829');
   assert.equal(new Set(WIDE.map((c) => c.address.toLowerCase())).size, WIDE.length, 'no collection twice');

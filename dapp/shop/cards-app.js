@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=1634759c';
+  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=4af7bb26';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=1d4b19c0';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=5476f6cf';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
-import { mountMarket } from '/shop/market.js?cb=325f3037';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=31fc2eff';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -517,6 +517,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function showFast(list) {
     const now = BigInt(Math.floor(Date.now() / 1000));
     C.list = list.filter((x) => x.listing.expiry >= now); C.loaded = true; C.failed = false;
+    wantRanks();                                            // the shelf is here: now we know which groups of ranks are worth reading
     render(); renderMine();
   }
   async function fastShelf() {
@@ -555,7 +556,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       // listings this page just posted stay shown until a node has them
       const local = C.list.filter((x) => x.local && !good.some((y) => y.id === x.id) && x.listing.expiry >= BigInt(Math.floor(Date.now() / 1000)));
       const next = [...good, ...local], same = C.loaded && shelfSig(C.list) === shelfSig(next);
-      C.list = next; C.chainDone = true; C.sameShelf = same;
+      C.list = next; C.chainDone = true; C.sameShelf = same; wantRanks();
       C.loaded = true; C.failed = false;
       try { localStorage.setItem(SHELF_KEY, JSON.stringify({ at: Date.now(), rows: listingRows(good) })); } catch { /* no room */ }
       if (C.pick && !C.list.some((x) => x.id === C.pick) && !C.busy) { C.pick = null; C.noteAt = 'shelf'; C.note = 'That card just sold or was taken off sale.'; C.bad = true; }
@@ -574,15 +575,28 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return list.filter((x, i) => sameAddress(decodeAddress(out[3 * i]), x.listing.seller) && decodeBool(out[3 * i + 1]) === true && decodeBool(out[3 * i + 2]) === false);
   }
 
-  // ── rarity: each group's OpenRarity ranks, read once (and again after ten minutes) ──
+  // ── rarity: a group's OpenRarity ranks, read once per group (and again after ten minutes) ──
+  // A group's ranks are about a hundred kilobytes, so only the groups actually on this page are read: the collections on the shelf and in this wallet's cards, and no more.
+  // Reading all four on every visit fetched a third of a megabyte, most of it for collections with nothing for sale.
+  const ranksWanted = () => {
+    const want = new Set();
+    for (const x of [...(C.list || []), ...(C.allLive || [])]) want.add(kindOf(x.listing.collection, x.listing.tokenId));
+    for (const m of C.mine || []) want.add(kindOf(m.collection, m.tokenId));
+    if (C.kind && C.kind !== 'all') want.add(C.kind);
+    if (C.sort === 'rare') for (const g of RARITY_GROUPS) want.add(g);     // sorting by rarity compares the groups against each other: all of them are needed
+    return RARITY_GROUPS.filter((g) => want.has(g) && !C.ranks[g]);
+  };
   async function readRanks() {
-    if (Date.now() - C.ranksAt < 10 * 60e3) return;
+    const want = ranksWanted();
+    if (!want.length || Date.now() - C.ranksAt < 10 * 60e3) return;
     C.ranksAt = Date.now();
-    await Promise.all(RARITY_GROUPS.map(async (g) => {
+    await Promise.all(want.map(async (g) => {
       try { const j = await (await fetch(`${RARITY_API}?group=${g}`, { signal: AbortSignal.timeout(10000) })).json(); if (j?.ok && j.ranks) C.ranks[g] = { n: Number(j.n), ranks: j.ranks }; } catch { /* the shelf shows without ranks */ }
     }));
     render(); renderMine();
   }
+  // a group that comes into view later (the shelf read, a filter, a wallet's cards, Rarest first) is read then
+  const wantRanks = () => { if (ranksWanted().length) { C.ranksAt = 0; readRanks(); } };
   const rankOf = (collection, id) => { const g = C.ranks[kindOf(collection, id)]; const r = g?.ranks?.[String(BigInt(id))]; return r ? { r: Number(r), n: g.n } : null; };
   const rankLine = (collection, id) => { const k = rankOf(collection, id); return k ? `<small class="rank" title="Rarity rank, as OpenSea ranks cards (OpenRarity): 1 is the rarest">Rank ${k.r.toLocaleString('en-US')} of ${k.n.toLocaleString('en-US')}</small>` : ''; };
 
@@ -690,21 +704,38 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     // not read yet (a pulsing skeleton) or no art to show (a still tile): a block, not an image without a source
     return `<div class="art ${m === null ? 'none' : 'wait'}" data-art="${esc(k)}" role="img" aria-label="${name}"></div>`;
   };
-  // a fixed, known-good card from each collection, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned from the
-  // shelf (which may have none of a kind for sale right now) and never fetched more than once
-  const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n], milady: [MILADY, 1n], aeon: [AEON, 1n], face: [FACE, 1n] };
+  // a fixed, known-good card from each collection the page draws itself, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned
+  // from the shelf (which may have none of a kind for sale right now) and never fetched
+  const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n] };
   const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, vanity: VANITY_MARKET, normies: NORMIES, wns: WNS, gns: GNS };
-  // the newer collections' chips are a static 64 px picture of one real card (dapp/shop/chips/, about half a kilobyte each, rendered from the card's own on-chain art): nothing is asked of
-  // the server or the chain for a chip, the picture is in the page's own files and cached with them
-  const CHIP_STATIC = { normies: ['/shop/chips/normies.webp', 'Normie #1'], wns: ['/shop/chips/wns.webp', 'x.wei'], gns: ['/shop/chips/gns.webp', 'ai.gwei'] };
+  // Every other chip's mark is drawn in the page itself, in the page's own ink: nothing is fetched and nothing is read from the chain for a 20 px circle, and each one
+  // follows the theme and inverts with the chip when it is picked. The picture these would otherwise need is a card's whole artwork -- Milady's and AEON's came to 111 KB
+  // between them, fetched on every visit, for two circles the size of a full stop. A letter reads at this size where a shrunken card does not: a name service's suffix, or an initial.
+  const CHIP_MARK = {
+    normies: '<span class="kcthumb mark letter" title="Normies" aria-hidden="true">n</span>',
+    wns: '<span class="kcthumb mark letter" title=".wei names" aria-hidden="true">w</span>',
+    gns: '<span class="kcthumb mark letter" title=".gwei names" aria-hidden="true">g</span>',
+    milady: '<span class="kcthumb mark letter" title="Milady Maker" aria-hidden="true">m</span>',
+    aeon: '<span class="kcthumb mark letter" title="Project AEON" aria-hidden="true">a</span>',
+    face: '<span class="kcthumb mark letter" title="FACE Contributors" aria-hidden="true">f</span>',
+  };
   const chipThumb = (kind) => {
-    const st = CHIP_STATIC[kind];
-    if (st) return `<span class="kcthumb"><img class="art" src="${st[0]}" width="20" height="20" alt="" title="${esc(st[1])}" loading="lazy" decoding="async"></span>`;
+    if (CHIP_MARK[kind]) return CHIP_MARK[kind];
     const c = CHIP_CARD[kind];
     if (!c) return '';
     setTimeout(() => wantArt(c[0], c[1]), 2500);        // after the cards: a 22 px circle must not take a slot from a card's picture
     return `<span class="kcthumb">${artTag(c[0], c[1])}</span>`;
   };
+
+  // What a sale pays out, said as it is: the shop's own rate (it can be changed for a NEW listing, never for one already signed, so this is what a listing made now would pay),
+  // and that a collection's creator is paid their royalty from the price as well. Nothing here is worked out by the page: the rate is read off the shop.
+  function feeNote() {
+    const r = Object.values(C.rates).find((x) => x && x !== 'wait');
+    const fee = pctText(SELL_BOARD?.royalties ? (r?.feeBps ?? FEE_BPS_V2_AT_DEPLOY) : FEE_BPS);
+    return SELL_BOARD?.royalties
+      ? `The shop keeps ${fee} of each sale, and a collection that asks for a royalty is paid it from the price; the rest is the seller's. Both are fixed in the listing the seller signs, so neither can be changed under a card already on the shelf.`
+      : `Each sale pays the seller ${pctText(10000n - FEE_BPS)} and the shop keeps ${fee}.`;
+  }
 
   // ── dollars ──
   const usdOf = (wei, perUnit) => (perUnit > 0 ? usdText((Number(BigInt(wei)) / 1e18) * perUnit) : '');
@@ -729,19 +760,24 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const sorted = C.sort === 'rare' ? [...byPrice].sort((a, b) => { const x = rankOf(a.listing.collection, a.listing.tokenId), y = rankOf(b.listing.collection, b.listing.tokenId); return rarityShare(x?.r, x?.n) - rarityShare(y?.r, y?.n); }) : byPrice;
     const list = filterCards(sorted, C.kind);
     const counts = Object.fromEntries(KINDS.map(([k]) => [k, filterCards(C.list, k).length]));
-    const chips = KINDS.filter(([k]) => !CHIP_GATE[k] || isOpen(CHIP_GATE[k])).map(([k, label]) => `<button class="kc" type="button" data-kind="${k}"${counts[k] === 0 && k !== 'all' && C.kind !== k ? ' data-zero="1"' : ''} aria-pressed="${C.kind === k}">${chipThumb(k)}${esc(label)} <small>${counts[k]}</small></button>`).join('');
+    // The row is one line a phone scrolls, so it is ordered by what is actually for sale: All, then each collection with cards (most first), then the empty ones, which stay
+    // in the page's own order. Nothing is hidden: a collection with none is still there to pick, just not in the way.
+    const shown = KINDS.filter(([k]) => !CHIP_GATE[k] || isOpen(CHIP_GATE[k]));
+    const rank = (k, i) => (k === 'all' ? -1e9 : counts[k] > 0 ? -counts[k] * 1000 + i : 1e6 + i);
+    const ordered = shown.map(([k, label], i) => ({ k, label, i })).sort((a, b) => rank(a.k, a.i) - rank(b.k, b.i));
+    const chips = ordered.map(({ k, label }) => `<button class="kc" type="button" data-kind="${k}"${counts[k] === 0 && k !== 'all' && C.kind !== k ? ' data-zero="1"' : ''} aria-pressed="${C.kind === k}">${chipThumb(k)}${esc(label)} <small>${counts[k]}</small></button>`).join('');
     const done = C.done ? `<div class="bought" id="bought" tabindex="-1"><p>${C.done.pending
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
     const tiles = list.map((x) => tile(x)).join('');
     cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}
-      <div class="filters"><div class="kcs" role="group" aria-label="Show">${chips}</div>
+      <div class="filters"><div class="kcs kinds" role="group" aria-label="Show">${chips}</div>
         <div class="kcs" role="group" aria-label="Sort">${[['cheap', 'Cheapest first'], ['rare', 'Rarest first']].map(([k, t]) => `<button class="kc" type="button" data-sort="${k}" aria-pressed="${C.sort === k}">${t}</button>`).join('')}<button class="kc sellgo" type="button" data-gomine="1" aria-pressed="false">Sell your NFT ↓</button></div></div>
       ${floorLine()}${MK.slot()}
       ${C.list.length ? `<ul class="cards">${tiles || '<li class="empty">None of these for sale right now.</li>'}</ul>` : '<p class="empty">Nothing for sale right now. Holders list from <b>Your cards</b> below.</p>'}
       ${C.noteAt && C.noteAt !== 'sell' && C.view?.id !== C.noteAt && !list.some((x) => x.id === C.noteAt) ? NOTE : ''}
       ${salesHtml()}
-      <p class="note">Each sale pays the seller 99% and the shop keeps 1%. The card moves from the seller's wallet in the same transaction as the payment, or nothing moves.</p>
+      <p class="note">${feeNote()} The card moves from the seller's wallet in the same transaction as the payment, or nothing moves.</p>
       ${reqHtml()}`;
     MK.sync();   // market view, hook 3 of 4: puts the kept strip in its slot
     paintNote();
@@ -830,8 +866,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (onOfferClick(t)) return;
     if (t.id === 'cagain') { C.failed = false; render(); readShelf(); }
     else if (t.dataset.gomine) { (async () => { if (!W.account && !(await connectHere())) return; mineEl.hidden = false; mineEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); })(); }
-    else if (t.dataset.kind) { C.kind = t.dataset.kind; render(true); }
-    else if (t.dataset.sort) { C.sort = t.dataset.sort; render(true); }
+    else if (t.dataset.kind) { C.kind = t.dataset.kind; wantRanks(); render(true); }
+    else if (t.dataset.sort) { C.sort = t.dataset.sort; wantRanks(); render(true); }
     else if (t.dataset.view) openView({ id: t.dataset.view });
     else if (t.dataset.pick) { if (!C.busy) openView({ id: t.dataset.pick }, true); }
     else if (t.dataset.call) callBack(t.dataset.call);
@@ -1414,7 +1450,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     try {
       const indexed = await fromIndex(who);
       if (stale()) return;
-      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
+      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; wantRanks(); readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
       const want = await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
       if (want.some((n) => n === null)) throw new Error('unread');
       const head = want[COLLECTIONS.findIndex((c) => c.address === ZOMBI)] > 0n ? Number(BigInt(await rpc('eth_blockNumber', []))) : 0;
@@ -1437,7 +1473,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const vm = await vanityMine(who);
       if (stale()) return;
       found.push(...vm);
-      C.mine = found;
+      C.mine = found; wantRanks();
       readHybrids(found.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId));
     } catch { if (!stale()) C.mine = 'failed'; }
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }
