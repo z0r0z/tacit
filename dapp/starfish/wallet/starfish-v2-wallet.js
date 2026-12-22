@@ -1998,7 +1998,7 @@ export async function stableOutQuote(key, daiWei) {
 /// Whether the venue is too thin for `daiWei`: a quote more than 2% under par means a partial fill, which the swap would then fail. BOLD is not worth a dollar to the cent (it trades a little above), so its
 /// check compares the rate at the full amount with the rate at a tenth of it (a deep pool barely moves). → { quoted, thin }
 export async function stableOutCheck(key, daiWei) {
-  if (key === 'eth') return ethOutCheck(daiWei);   // wstETH to ETH: `daiWei` is the wstETH (wei)
+  if (ETH_OUT[key]) return ethOutCheck(key, daiWei);   // to ETH: `daiWei` is the withdrawn coin (wei), DAI or wstETH
   const r = STABLE_OUT[key], dx = BigInt(daiWei), quoted = await stableOutQuote(key, dx);
   if (r.kind !== 'bold') return { quoted, thin: quoted * 10n ** r.dec * 100n < dx * 98n };
   const probe = dx / 10n;
@@ -2008,7 +2008,7 @@ export async function stableOutCheck(key, daiWei) {
 }
 /// The calls and floors of the swap intent for `daiWei` of DAI (the amount the intent asks of its escrow) paid to `to`: the quote less OUT_SLIPPAGE_BPS is the floor.
 export async function stableExitPlan(key, to, daiWei) {
-  if (key === 'eth') return ethExitPlan(to, daiWei);   // wstETH to ETH: `daiWei` is the wstETH (wei)
+  if (ETH_OUT[key]) return ethExitPlan(key, to, daiWei);   // to ETH: `daiWei` is the withdrawn coin (wei), DAI or wstETH
   const r = STABLE_OUT[key], token = outTokenOf(key), dx = BigInt(daiWei);
   const { quoted, thin } = await stableOutCheck(key, dx);
   if (quoted <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
@@ -2035,13 +2035,20 @@ export async function stableExitPlan(key, to, daiWei) {
   if (floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
   return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: DAI_TOKEN, amount: dx, push: false, data: `0x04e45aaf${addr(DAI_TOKEN)}${addr(token)}${word(r.fee)}${addr(to)}${word(dx)}${word(floor)}${word(0)}` }], outTokens: [], minOuts: [], swap: { key, quoted, floor } };
 }
-// ───────────── Withdraw wstETH as ETH: wstETH out, swapped by the router's intent ─────────────
-// A Withdraw of wstETH can exit to the escrow of an intent whose one call is SwapRouter02's multicall: the wstETH swapped for WETH on Uniswap's wstETH/WETH 0.01% pool and kept by
-// SwapRouter02 (recipient ADDRESS_THIS), then all of it unwrapped and paid to `to` as plain ETH, the floor checked on both steps. Curve's two stETH pools pay within a few thousandths of a percent
-// of it, but need the wstETH unwrapped to stETH first (and stETH moves a wei or two short), so this is the one exact-input call. Public, like the stable swaps. Fork-tested against the live
-// beta core and the live router: contracts/starfish/test/TacitV2CallsWstEthOutFork.t.sol.
-const WSTETH_TOKEN = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', WETH_TOKEN = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', WSTETH_POOL_FEE = 100n;
+// ───────────── Withdraw as ETH (from DAI or wstETH): swapped by the router's intent ─────────────
+// A Withdraw of DAI or wstETH can exit to the escrow of an intent whose one call is SwapRouter02's multicall: an exact-input Uniswap swap to WETH kept by SwapRouter02 (recipient ADDRESS_THIS),
+// then all of it unwrapped and paid to `to` as plain ETH, the floor checked on both steps. Routes: wstETH through the wstETH/WETH 0.01% pool (Curve's stETH pools pay within a few thousandths of a
+// percent, but need an unwrap to stETH first, and stETH moves a wei or two short); DAI through DAI/USDC 0.01% then USDC/WETH 0.05% (within a few thousandths of a percent of Curve's 3pool then
+// Uniswap, and far above the thin DAI/WETH pools at size). Public, like the stable swaps. Fork-tested against the live beta core and the live router:
+// contracts/starfish/test/TacitV2CallsEthOutFork.t.sol.
+const WSTETH_TOKEN = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', WETH_TOKEN = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
 const ROUTER_SELF = `0x${'00'.repeat(19)}02`;   // SwapRouter02's ADDRESS_THIS: the swap's WETH stays in the router for the unwrap that follows in the same multicall
+const uniPath = (...hops) => hops.map((h) => (typeof h === 'bigint' ? h.toString(16).padStart(6, '0') : strip(h).toLowerCase())).join('');
+// `key` as exitToStable takes it → the asset withdrawn, its token, the Uniswap path to WETH and the note kept with the intent
+const ETH_OUT = Object.freeze({
+  eth: { asset: 3, token: DAI_TOKEN, symbol: 'DAI', path: uniPath(DAI_TOKEN, 100n, USDC_TOKEN, 500n, WETH_TOKEN), note: 'DAI → ETH' },
+  'wsteth-eth': { asset: 4, token: WSTETH_TOKEN, symbol: 'wstETH', path: uniPath(WSTETH_TOKEN, 100n, WETH_TOKEN), note: 'wstETH → ETH' },
+});
 /// `bytes[]` as the ABI encodes it after a selector whose only argument it is: the offset word, the length, each item's offset, then each item (length and right-padded bytes).
 function bytesArrayArg(items) {
   const hexes = items.map((x) => strip(x)), heads = [], tails = [];
@@ -2053,40 +2060,42 @@ function bytesArrayArg(items) {
   }
   return word(32) + word(hexes.length) + heads.join('') + tails.join('');
 }
-/// What `wei` of wstETH pays in ETH on the pool this page uses (Uniswap's quoter), the dearest answer of the endpoints that agree. → bigint (wei).
-const ethOutQuote = (wei) => readAgreedWord(QUOTER2, `c6a5026a${addr(WSTETH_TOKEN)}${addr(WETH_TOKEN)}${word(wei)}${word(WSTETH_POOL_FEE)}${word(0)}`);
-/// Whether the pool is too thin for `wei`: the rate at the full amount more than 2% under the rate at a tenth of it. → { quoted, thin }
-async function ethOutCheck(wei) {
-  const dx = BigInt(wei), quoted = await ethOutQuote(dx), probe = dx / 10n;
+/// What `wei` of the withdrawn coin pays in ETH along the route (Uniswap's quoter, `quoteExactInput`), the dearest answer of the endpoints that agree. → bigint (wei).
+const ethOutQuote = (r, wei) => readAgreedWord(QUOTER2, `cdca1753${word(64)}${word(wei)}${word(r.path.length / 2)}${r.path.padEnd(Math.ceil(r.path.length / 64) * 64, '0')}`);
+/// Whether the route is too thin for `wei`: the rate at the full amount more than 2% under the rate at a tenth of it. → { quoted, thin }
+async function ethOutCheck(key, wei) {
+  const r = ETH_OUT[key], dx = BigInt(wei), quoted = await ethOutQuote(r, dx), probe = dx / 10n;
   if (probe <= 0n) return { quoted, thin: false };
-  const probeQ = await ethOutQuote(probe);
+  const probeQ = await ethOutQuote(r, probe);
   return { quoted, thin: quoted * probe * 100n < probeQ * dx * 98n };
 }
-/// The call and floor of the intent that swaps `wei` of wstETH (the amount the intent asks of its escrow) and pays the ETH to `to`: the quote less OUT_SLIPPAGE_BPS is the floor.
-async function ethExitPlan(to, wei) {
-  const dx = BigInt(wei), { quoted, thin } = await ethOutCheck(dx);
+/// The call and floor of the intent that swaps `wei` of the withdrawn coin (the amount the intent asks of its escrow) and pays the ETH to `to`: the quote less OUT_SLIPPAGE_BPS is the floor.
+async function ethExitPlan(key, to, wei) {
+  const r = ETH_OUT[key], dx = BigInt(wei), { quoted, thin } = await ethOutCheck(key, dx);
   if (quoted <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
-  if (thin) throw new Error('The wstETH pool is too thin for this much right now. Try less, or receive wstETH. Nothing was sent.');
+  if (thin) throw new Error(`The ${r.symbol} to ETH pools are too thin for this much right now. Try less, or receive ${r.symbol}. Nothing was sent.`);
   const floor = quoted * (10000n - OUT_SLIPPAGE_BPS) / 10000n;
   if (floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
-  const swap = `04e45aaf${addr(WSTETH_TOKEN)}${addr(WETH_TOKEN)}${word(WSTETH_POOL_FEE)}${addr(ROUTER_SELF)}${word(dx)}${word(floor)}${word(0)}`;
+  // exactInput((bytes path, address recipient, uint256 amountIn, uint256 amountOutMinimum)): the tuple's offset, then its head (path offset 0x80, recipient, amount, floor), then the path
+  const swap = `b858183f${word(32)}${word(128)}${addr(ROUTER_SELF)}${word(dx)}${word(floor)}${word(r.path.length / 2)}${r.path.padEnd(Math.ceil(r.path.length / 64) * 64, '0')}`;
   const unwrap = `49404b7c${word(floor)}${addr(to)}`;
-  return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: WSTETH_TOKEN, amount: dx, push: false, data: `0xac9650d8${bytesArrayArg([swap, unwrap])}` }], outTokens: [], minOuts: [], swap: { key: 'eth', quoted, floor } };
+  return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: r.token, amount: dx, push: false, data: `0xac9650d8${bytesArrayArg([swap, unwrap])}` }], outTokens: [], minOuts: [], swap: { key, quoted, floor } };
 }
-/// The token an intent's exit pays its escrow: DAI for a stable swap, wstETH for a swap to ETH.
+/// The token an intent's exit pays its escrow: wstETH for asset 4, else DAI (every other swap here withdraws DAI).
 const intentToken = (intent) => (BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DAI_TOKEN);
-/// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt, usds, usde or bold), or of wstETH as ETH (`key` 'eth'), to the Ethereum address `to`. The exit lands in the escrow; the swap runs
-/// when `executeIntent` is sent for it (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to `to` (`refund`) in the
-/// coin that was withdrawn.
+/// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt, usds, usde, bold, or eth for plain ETH), or of wstETH as ETH (`key` 'wsteth-eth'), to the Ethereum address `to`. The exit lands in
+/// the escrow; the swap runs when `executeIntent` is sent for it (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to
+/// `to` (`refund`) in the coin that was withdrawn.
 async function exitToStable(wallet, amount, key, to, options = {}) {
-  if (key !== 'eth') outTokenOf(key);
+  if (!ETH_OUT[key]) outTokenOf(key);
   to = String(to || '').trim();
   if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error('Enter an Ethereum address. Nothing was sent.');
   if (/^0x0{40}$/i.test(to)) throw new Error('That is the zero address: nothing sent to it can be taken out. Nothing was sent.');
   // the same checks as a plain withdrawal: a mistyped checksum, or one of Starfish's own contracts or tokens, is refused before anything is proven
   checkTypedAddress(to);
   await assertPayable(to);
-  if (key === 'eth') return exitAndCall(wallet, 4, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: 'wstETH → ETH', plan: (wei) => ethExitPlan(to, wei) }, options);
+  const e = ETH_OUT[key];
+  if (e) return exitAndCall(wallet, e.asset, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: e.note, plan: (wei) => ethExitPlan(key, to, wei) }, options);
   return exitAndCall(wallet, 3, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: `DAI → ${key.toUpperCase()}`, plan: (dai) => stableExitPlan(key, to, dai) }, options);
 }
 /// Where a stored intent stands: the exit's coin its escrow holds (a read by quorum), compared with what it asks for.

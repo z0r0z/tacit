@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7b49a2d9'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=44814a0c'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -593,8 +593,9 @@ function stableLine(n, v, f) {
   return `You pay at most ${payText(q.pay, p)} ${p.symbol} + gas\n${fmt(n)} DAI lands private\nNode fee ${feeText(v)} DAI, added on top${AFTER}\n${rateLine}\n${back}`;
 }
 // Withdraw as: a stablecoin for DAI, plain ETH for wstETH (Uniswap's wstETH/WETH pool, unwrapped on the way out).
-const ETH_OUT = Object.freeze({ key: 'eth', symbol: 'ETH', decimals: 18 });
-const stableOutPick = () => (S.tab === 'withdraw' && V2_CONTRACTS.calls && (S.asset.id === 3 ? STABLE_PAY.find((p) => p.key === S.outStable) : S.asset.id === 4 && S.outStable === 'eth' ? ETH_OUT : null)) || null;
+// The wallet's route keys: 'eth' takes DAI to ETH, 'wsteth-eth' wstETH to ETH; `from` names the coin a thin pool leaves you with.
+const ETH_FROM_DAI = Object.freeze({ key: 'eth', symbol: 'ETH', decimals: 18, from: 'DAI' }), ETH_FROM_WSTETH = Object.freeze({ key: 'wsteth-eth', symbol: 'ETH', decimals: 18, from: 'wstETH' });
+const stableOutPick = () => (S.tab === 'withdraw' && V2_CONTRACTS.calls && (S.asset.id === 3 ? (S.outStable === 'eth' ? ETH_FROM_DAI : STABLE_PAY.find((p) => p.key === S.outStable)) : S.asset.id === 4 && S.outStable === 'eth' ? ETH_FROM_WSTETH : null)) || null;
 const outKey = () => { const p = stableOutPick(); return p ? `${p.key}:${typed()}` : ''; };
 let outTimer = null;
 // What the typed DAI buys of the chosen coin (the DAI that lands is the typed amount less the 0.1% exit fee), read from the venue the wallet will use.
@@ -615,7 +616,7 @@ function outLine(n, v, a) {
   const p = stableOutPick();
   if (S.outQ?.key !== outKey()) return 'Getting the swap price…';
   const q = S.outQ.q;
-  if (S.outQ.thin) return `The ${p.symbol} pool is too thin for that much right now.\nTry less, or receive ${p.key === 'eth' ? 'wstETH' : p.key === 'usds' ? 'USDC or USDT' : p.key === 'usde' || p.key === 'bold' ? 'USDC, USDT or DAI' : 'DAI'}.`;
+  if (S.outQ.thin) return `The ${p.symbol} pool is too thin for that much right now.\nTry less, or receive ${p.from ? p.from : p.key === 'usds' ? 'USDC or USDT' : p.key === 'usde' || p.key === 'bold' ? 'USDC, USDT or DAI' : 'DAI'}.`;
   if (!q) return `No ${p.symbol} price for this amount right now`;
   const got = (Number(q) / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
   return `≈ ${got} ${p.symbol} to that address, after a 0.5% price cushion it keeps at least ${(Number(q) * 0.995 / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 })}\nFee ${feeText(v)} ${a.symbol} + 0.1%${AFTER}\nThe swap is public. When the block lands, press Finish swap below to run it.`;

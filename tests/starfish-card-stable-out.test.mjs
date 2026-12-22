@@ -42,6 +42,11 @@ globalThis.fetch = async (url, init = {}) => {
         const d = c.params[0].data;
         if (d.startsWith('0x5e0d443f')) { const amt = BigInt('0x' + d.slice(-64)); quotes.push(amt); return { jsonrpc: '2.0', id: c.id, result: word(amt / 10n ** 12n * 99_986n / 100_000n) }; }
         if (d.startsWith('0xc6a5026a')) { const amt = BigInt('0x' + d.slice(10 + 64 * 2, 10 + 64 * 3)); quotes.push(amt); const cap = 55n * 10n ** 18n; return { jsonrpc: '2.0', id: c.id, result: word((amt > cap ? cap : amt) * 99_900n / 100_000n) }; }   // a thin pool quotes a partial fill
+        if (d.startsWith('0xcdca1753')) {
+          const amt = BigInt('0x' + d.slice(10 + 64, 10 + 128)), first = d.slice(10 + 64 * 3, 10 + 64 * 3 + 40).toLowerCase(); quotes.push(amt);
+          const isDai = first === '6b175474e89094c44da98b954eedeac495271d0f', cap = isDai ? 150_000n * 10n ** 18n : 55n * 10n ** 18n, a = amt > cap ? cap : amt;
+          return { jsonrpc: '2.0', id: c.id, result: word(isDai ? a / 1500n : a * 125n / 100n) };
+        }
         return { jsonrpc: '2.0', id: c.id, result: word(0) };
       }
       return { jsonrpc: '2.0', id: c.id, result: '0x1' };
@@ -103,6 +108,20 @@ t('a pool too thin for the amount is refused with the way out, in the card and i
   assert.match(document.body.textContent, /≈ 3\d\.\d+ USDS to that address/);
 });
 
+t('DAI offers Receive ETH too: one Uniswap route, priced by the quoter, with DAI as the way out of a thin pool', async () => {
+  quotes.length = 0;
+  click(document.querySelector('[data-asset="dai"]'));
+  click($('sfc-out').querySelector('[data-out="eth"]'));
+  assert.equal($('sfc-out').querySelector('[data-out="eth"]').getAttribute('aria-pressed'), 'true');
+  type('3000');
+  await settle();
+  assert.match(document.body.textContent, /≈ 1\.99\d* ETH to that address/);
+  assert.ok(quotes.length > 0, 'the quoter was asked');
+  type('200000');
+  await settle();
+  assert.match(document.body.textContent, /too thin for that much right now\.\s*Try less, or receive DAI/);
+});
+
 t('leaving Withdraw clears the choice', () => {
   click(document.querySelector('[data-tab="deposit"]'));
   click(document.querySelector('[data-tab="withdraw"]'));
@@ -116,13 +135,13 @@ t('wstETH offers Receive ETH on Withdraw: priced by the Uniswap quoter, public, 
   assert.equal($('sfc-out').hidden, true, 'the stablecoin row is for DAI only');
   assert.equal($('sfc-out-eth').hidden, false, 'shown on Withdraw of wstETH');
   assert.equal($('sfc-out-eth').querySelector('[data-out=""]').getAttribute('aria-pressed'), 'true', 'wstETH as it is, by default');
-  click(document.querySelector('[data-out="eth"]'));
-  assert.equal(document.querySelector('[data-out="eth"]').getAttribute('aria-pressed'), 'true');
+  click($('sfc-out-eth').querySelector('[data-out="eth"]'));
+  assert.equal($('sfc-out-eth').querySelector('[data-out="eth"]').getAttribute('aria-pressed'), 'true');
   type('2');
   await settle();
   const text = document.body.textContent;
-  assert.match(text, /≈ 1\.9\d+ ETH to that address/);
-  assert.match(text, /keeps at least 1\.9\d+/);
+  assert.match(text, /≈ 2\.49\d* ETH to that address/);
+  assert.match(text, /keeps at least 2\.4\d+/);
   assert.match(text, /The swap is public/);
   assert.ok(quotes.length > 0, 'the quoter was asked');
   click(document.querySelector('[data-asset="dai"]'));
@@ -167,20 +186,26 @@ t('the USDS leg: exactInputSingle pays the typed address itself, nothing is swep
   assert.equal(plan.minOuts.length, 0);
 });
 
-t('the wstETH to ETH leg: one multicall, swap kept by SwapRouter02 then unwrapped to the typed address, floor on both', async () => {
+t('the ETH legs: one multicall, an exact-input Uniswap route kept by SwapRouter02 then unwrapped to the typed address, floor on both', async () => {
   if (!hasCast) return;
-  const WST = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
-  const dx = 2n * 10n ** 18n, plan = await wm.stableExitPlan('eth', TO, dx), floor = plan.swap.floor;
-  assert.equal(plan.calls.length, 1);
-  assert.equal(plan.calls[0].target, '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45');
-  assert.equal(plan.calls[0].token, WST);
-  assert.equal(plan.calls[0].amount, dx);
-  const swap = cast('calldata', 'exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))', `(${WST},${WETH},100,0x0000000000000000000000000000000000000002,${dx},${floor},0)`);
-  const unwrap = cast('calldata', 'unwrapWETH9(uint256,address)', String(floor), TO);
-  assert.equal(plan.calls[0].data, cast('calldata', 'multicall(bytes[])', `[${swap},${unwrap}]`));
-  assert.equal(plan.outTokens.length, 0);
-  assert.ok(floor > 0n && floor < plan.swap.quoted && floor >= plan.swap.quoted * 995n / 1000n, 'the floor is the quote less 0.5%');
-  await assert.rejects(() => wm.stableExitPlan('eth', TO, 60n * 10n ** 18n), /wstETH pool is too thin/);
+  const WST = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+  const strip = (x) => x.slice(2).toLowerCase();
+  for (const [key, token, dx, path] of [
+    ['wsteth-eth', WST, 2n * 10n ** 18n, `0x${strip(WST)}000064${strip(WETH)}`],
+    ['eth', DAI, 3000n * 10n ** 18n, `0x${strip(DAI)}000064${strip(USDC)}0001f4${strip(WETH)}`],
+  ]) {
+    const plan = await wm.stableExitPlan(key, TO, dx), floor = plan.swap.floor;
+    assert.equal(plan.calls.length, 1);
+    assert.equal(plan.calls[0].target, '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45');
+    assert.equal(plan.calls[0].token, token);
+    assert.equal(plan.calls[0].amount, dx);
+    const swap = cast('calldata', 'exactInput((bytes,address,uint256,uint256))', `(${path},0x0000000000000000000000000000000000000002,${dx},${floor})`);
+    const unwrap = cast('calldata', 'unwrapWETH9(uint256,address)', String(floor), TO);
+    assert.equal(plan.calls[0].data, cast('calldata', 'multicall(bytes[])', `[${swap},${unwrap}]`), key);
+    assert.equal(plan.outTokens.length, 0);
+    assert.ok(floor > 0n && floor < plan.swap.quoted && floor >= plan.swap.quoted * 995n / 1000n, 'the floor is the quote less 0.5%');
+  }
+  await assert.rejects(() => wm.stableExitPlan('wsteth-eth', TO, 60n * 10n ** 18n), /too thin for this much/);
 });
 
 t('a coin this page does not route is refused before anything is built', async () => {
