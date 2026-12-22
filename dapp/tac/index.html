@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=c7755bf3">
+<link rel="modulepreload" href="/front/main.js?cb=23c2ca44">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -2520,8 +2520,8 @@ html:not([data-page="spx"]) {
 .mh-assets [data-mh-price] { font-variant-numeric: tabular-nums; }
 .mh-assets [data-mh-price][title] { color: var(--mute); }
 @media (hover: hover) { .mh-assets a:hover b { text-decoration: underline; text-underline-offset: 3px; } }
-.mh .mh-actions button:focus-visible { outline-offset: -4px; }
-.mh-actions button {
+.mh .mh-actions :is(button, a):focus-visible { outline-offset: -4px; }
+.mh-actions :is(button, a) {
   display: grid; justify-items: center; align-content: center; gap: 6px; min-width: 0; min-height: 68px; padding: 10px 4px; text-align: center; font-size: 13px;
   border: 1px solid var(--hair); border-radius: 13px;
   background: linear-gradient(180deg, var(--card-highlight), var(--card)); color: var(--ink); font: inherit; font-size: 13px; text-decoration: none; cursor: pointer;
@@ -2807,6 +2807,7 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
 .sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
 .sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
@@ -2938,7 +2939,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
-<script type="module" src="/chrome.js?cb=feb65427"></script>
+<script type="module" src="/chrome.js?cb=ce0bd501"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -3154,8 +3155,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="mh-actions" role="group" aria-label="Wallet actions">
         <button type="button" data-mh-mode="send" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-payments"/></svg><span>Send</span></button>
         <button type="button" data-mh-mode="swap" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-defi"/></svg><span>Swap</span></button>
-        <button type="button" data-mh-mode="shield" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-shield"/></svg><span>Shield</span></button>
-        <button type="button" data-mh-mode="stake" aria-label="Stake TAC" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-tac"/></svg><span>Stake</span></button>
+        <a href="/starfish/?asset=tac" aria-label="Shield TAC in Starfish beta"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-shield"/></svg><span>Shield</span></a>
         <button type="button" data-mh-mode="more" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-more"/></svg><span>More</span></button>
       </div>
       <div id="mh-overview">
@@ -3275,7 +3275,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div><dt>wallets airdropped, both chains</dt><dd class="num">14,000+</dd></div>
         <div><dt>sale or VC</dt><dd>None</dd></div>
       </dl>
-      <div class="tc-links"><button class="btn" type="button" data-hx="swap:ether:tac">Buy TAC</button><a class="tl" href="/tac/">Stake and pay →</a><a class="tl" href="/trade/tac/?src=lander">Trade and chart →</a><a class="tl" href="/shop/?src=lander">Spend it on NFTs →</a></div>
+      <div class="tc-links"><button class="btn" type="button" data-hx="swap:ether:tac">Buy TAC</button><a class="tl" href="/starfish/?asset=tac">Shield and earn →</a><a class="tl" href="/trade/tac/?src=lander">Trade and chart →</a><a class="tl" href="/shop/?src=lander">Spend it on NFTs →</a></div>
       <p class="tc-more"><button type="button" data-asset="tac">About TAC</button><span class="tc-ix">Bitcoin-side supply and holders on <a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan</a> and <a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan</a></span></p>
     </div>
     <div class="tc-set" id="tc-teth" role="tabpanel" aria-labelledby="tc-t-teth">
@@ -3537,6 +3537,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=c7755bf3"></script>
+<script type="module" src="/front/main.js?cb=23c2ca44"></script>
 </body>
 </html>

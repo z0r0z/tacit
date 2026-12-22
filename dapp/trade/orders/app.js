@@ -48,7 +48,10 @@ const say = (t) => { $('#status').innerHTML = t || ''; };
 const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
 const connect = makeConnect({
   describe: 'TAC orders: fixed, sliding and private', name: 'tacit orders', say: (t) => say(t), busy: () => S.busy, rewards: false,
-  onChange: () => { readBalances().then(() => { repaintAll(); openLink(); }); },
+  onChange: () => {
+    if (S.bal && S.bal.who !== W.account) { S.bal = null; S.weth = 0n; repaintAll(); }      // another account: the last one's balances are not shown while this one's are read
+    readBalances().then(() => { repaintAll(); openLink(); });
+  },
 });
 const { wallet, W } = connect;
 

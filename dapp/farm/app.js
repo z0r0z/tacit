@@ -1,9 +1,9 @@
-// tacit.finance/farm: funded pools, followed by the farms and borrow markets.
+// tacit.finance/farm: funded pools, followed by the farms.
 // The TAC/ETH farm is the Precision farm's own form (trade/farm.js, as /trade/tac/ and /rewards/ mount it): one transaction from the
 // wallet. A private farm is this page's form over farm/zap.js: the share is proved, one transaction puts the ETH in and makes the share
 // private, and the relay bonds it. What the key holds in the private farms is the rewards page's panel (rewards/farms.js), on one
-// sign-in with the deposits. The borrow markets' pools are joined on the vault page: their tiles lead there.
-// Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js, trade/lp-campaign.js), so a farm's APR is the same on each.
+// sign-in with the deposits.
+// Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so a farm's APR is the same on each.
 import { LIST as swapTokens } from '/swap/tokens.js?cb=73f33d2c';
 import { loadPools, ranked } from '/farm/pools.js?cb=bf71f86a';
 import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
@@ -12,8 +12,6 @@ import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { day as dayFmt } from '/trade/fmt.js?cb=172824e5';
 import { aprText, readPrecision, readSpot, readStake, privateFarms, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
-import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
-import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { exitSaid, walletSettle, ownWhy } from '/farm-ops.js?cb=c5192cc4';
 import { quoteEthToToken } from '/swap/route.js?cb=5238ddec';
 import { zapPlanExt, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
@@ -103,8 +101,8 @@ function confetti() {
 }
 const cheer = (words) => { react('up', 4200); confetti(); said(words); import('/reward-pop.js').then((m) => m.chime(), () => {}); };
 
-// ── what is read: the Precision farm, the private farms' program, the prices, the borrow markets' campaign, the wallet's stake ──
-const S = { ext: new Map(), pub: null, prog: null, priv: [], px: {}, camp: null, stake: null, mine: new Map(), read: false, failed: false, mk: new Map() };
+// ── what is read: the Precision farm, the private farms' program, the prices, the wallet's stake ──
+const S = { ext: new Map(), pub: null, prog: null, priv: [], px: {}, stake: null, mine: new Map(), read: false, failed: false, mk: new Map() };
 // the farms a deposit of ETH goes into from here, in the menu's order: known before anything is read, filled in as it is
 const BASE = [
   { id: 'tac-eth', kind: 'public', name: 'TAC / ETH', icons: ['tac', 'eth'] },
@@ -235,7 +233,6 @@ async function readAll() {
   const facts = readPrecision(call).catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
   const prog = api('/farm/program?network=mainnet');
-  const synths = Object.fromEntries(DEPLOYMENTS.vaults.map((v) => [v.key, v.hint?.synth]).filter(([, a]) => a));
   facts.then((f) => { if (f) { S.pub = f; paint(); readStakeNow(); } });
   Promise.all([facts, prog, spot]).then(([f, p, px]) => {
     S.px = { ethUsd: px?.ethUsd ?? S.px.ethUsd ?? null, btcUsd: px?.btcUsd ?? S.px.btcUsd ?? null };            // a price that cannot be read now keeps the last good one: the market check is what a deposit's loss is held to
@@ -248,7 +245,6 @@ async function readAll() {
     if (!VIEW && location.hash.length > 1) route();                             // a link to a farm only the program names
     else if (VIEW?.kind === 'public' && pubUi) mountPublic();
   });
-  Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }).catch(() => null), spot, facts]).then(([c, px, f]) => { S.camp = { c, tacUsd: (px?.ethUsd ?? S.px.ethUsd ?? 0) * (f?.tacEth || 0) }; paintMarkets(); });
 }
 async function readStakeNow() {
   const who = W.account;
@@ -303,16 +299,6 @@ function costWhy(f) {
   return f.off ? offSaid(f, f.off)
     : ratio - 1 >= 0.05 ? `This pool’s price for ${other} is ${pctTxt((ratio - 1) * 100)} above the market’s, and half of a deposit of ETH is swapped at it.`
     : 'A small pool: half of a deposit of ETH is swapped inside it, which moves its price.';
-}
-function paintMarkets() {
-  const { c, tacUsd } = S.camp || {};
-  for (const a of $$('#dishes a[data-market]')) {
-    const key = a.dataset.market, idle = !!c && notTrading(c, key), apr = c && !idle ? bestApr(c, key, tacUsd) : null;
-    a.closest('li').hidden = !!S.camp && (!c || idle);                           // the campaign is over or not answering, or these pools trade outside their range: nothing to join now
-    a.classList.toggle('off', !!S.camp && apr == null);
-    $('.apr', a).textContent = apr == null ? '' : aprText(apr);
-    $('.kind', a).textContent = idle ? 'Not trading now' : 'Borrow market';
-  }
 }
 function paint() {
   FARMS = farms();
