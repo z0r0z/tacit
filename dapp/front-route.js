@@ -47,9 +47,14 @@
     // The card on the plain address opens on the Bitcoin and ETH swap (front/main.js hxPromoStart), which is taller than the card's skeleton: the height is held
     // from the first paint, so nothing under the card moves when it is drawn. The page's module lets it go if it opens the card on something else.
     try {
-      if (loc.pathname === '/' && !loc.hash && !/[?&](from|to|private)=/.test(loc.search) && !window.localStorage.getItem('tacit-hx-promo-off-v1')) {
+      if (loc.pathname === '/' && !loc.hash && !/[?&](from|to|private)=/.test(loc.search)) {
         var card = JSON.parse(window.localStorage.getItem('tacit-hx-card-v1') || 'null');
-        if (!card || ['bridge', 'send', 'earn', 'borrow', 'private'].indexOf(card.tab) === -1) document.documentElement.setAttribute('data-hx-first', 'lane');
+        if (!window.localStorage.getItem('tacit-hx-promo-off-v1')) {
+          if (!card || ['bridge', 'send', 'earn', 'borrow', 'private'].indexOf(card.tab) === -1) document.documentElement.setAttribute('data-hx-first', 'lane');
+        // past the promo the card opens on Shield, Starfish beta's panel, unless it was left elsewhere or on the V1 pool's shield this visit: its height is held the same way
+        } else if ((!card || card.tab === 'starfish' || (card.tab === 'swap' && card.flow === 'shield')) && window.sessionStorage.getItem('tacit-hx-v1') !== '1') {
+          document.documentElement.setAttribute('data-hx-first', 'starfish');
+        }
       }
     } catch (e) { }
     // A link into the Earn card: its farms and figures arrive after the first paint, so on a phone the card is held tall enough that nothing under it is on screen
