@@ -428,6 +428,12 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 .sfc .sfc-caps { margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .sfc .sfc-caps + .sfc-bal { margin-top: 8px; }
 @media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) > .hero { padding-top: 10px; } }
+/* style pass: the three notes in the card (caps, boost, points) share one radius, padding and gap; the hero's plate on a light page lines up with the copy's left edge */
+.sfc .sfc-caps, .sfc .sfc-boost, .sfc .sfc-pts { border-radius: 14px; }
+.sfc .sfc-boost, .sfc .sfc-pts { margin-top: 12px; padding: 12px 14px; }
+.sfc .sfc-boost small, .sfc .sfc-boost .bar + small { font-size: 12px; line-height: 1.55; }
+.sfc .sfc-boost .bx { margin: 6px 0 4px; }
+@media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) .hero-art { justify-self: start; } }
 </style>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
