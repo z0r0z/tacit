@@ -11006,7 +11006,8 @@ function dashWrite() {
 }
 addEventListener('pagehide', () => { if (dashSaveT) dashWrite(); });
 
-const NUMS_KEY = 'tacit-front-nums-v2', NUMS_MS = 15 * 60e3;
+// v2 cached a total that included Starfish nullifiers. Never paint it under the new label.
+const NUMS_KEY = 'tacit-front-nums-v3', NUMS_MS = 15 * 60e3;
 let numsAt = 0;
 function paintNums(p) {
   const els = $$('[data-nums]');
@@ -11024,31 +11025,28 @@ const leaderState = (base) => {
   p.catch(() => { if (LEADER.get(base)?.p === p) LEADER.delete(base); });
   return p;
 };
-async function chainSpendsRead() {
-  if (!chainOn()) return 0;
-  const n = Number((await leaderState(TACIT_CHAIN_PAGE.leader.replace(/\/$/, '')))?.spends);
-  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+// V1 reports landed spends and settlements. Starfish /state reports nullifiers (including
+// deposit keys) and pending deposits, neither of which counts landed operations.
+function activityCount(value) {
+  const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
-// A Starfish leader's spends so far: its notes' nullifiers, which is how the Starfish tracker counts a spend (tracker-core.js spendsOf). One small
-// GET of the leader's /state (the same aggregate read the Starfish page makes, no address in it), cached for 20 s with the chain leader's.
-const STARFISH_LEADERS = [`${API}/v2-beta`, `${API}/v2`];
-async function starfishSpendsRead(base) {
-  const n = Number((await leaderState(base))?.nullifiers);
-  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+async function chainSpendsRead() {
+  if (!chainOn()) return null;
+  return activityCount((await leaderState(TACIT_CHAIN_PAGE.leader.replace(/\/$/, '')))?.spends);
 }
 async function loadNums() {
   numsAt = Date.now();
-  const [r, onChain, beta, alpha] = await Promise.all([readStats(), chainSpendsRead().catch(() => 0), ...STARFISH_LEADERS.map((b) => starfishSpendsRead(b).catch(() => 0))]);
+  const [r, onChain] = await Promise.all([readStats(), chainSpendsRead().catch(() => null)]);
   if (!r?.at) throw new Error('no reading');
   const v = { ...store.get(NUMS_KEY)?.v };
   if (r.eth) v.tnow = fmt(BigInt(r.eth.held), 18, 1);
-  if (r.link) {
-    // Every source only grows, so a read that failed (0) keeps its last good figure rather than letting the total fall back and count down.
-    const was = v.txp || {}, now = { link: Number(r.link.settles) || 0, chain: onChain, beta, alpha };
-    for (const k of Object.keys(now)) now[k] = Math.max(now[k], was[k] || 0);
-    v.txp = now;
-    v.tx = Object.values(now).reduce((a, b) => a + b, 0).toLocaleString('en-US');
-  }
+  // Keep each source's high-water mark across independent failures. A first missing read is unknown.
+  const was = v.txp || {};
+  const latest = (prev, next) => next == null ? activityCount(prev) : Math.max(activityCount(prev) ?? 0, next);
+  const link = latest(was.link, activityCount(r.link?.settles)), chain = latest(was.chain, onChain);
+  v.txp = { link, chain };
+  v.tx = link != null && chain != null ? (BigInt(link) + BigInt(chain)).toLocaleString('en-US') : null;
   if (r.btc) v.cusd = fmt(r.btc.borrowed, 8, 0);
   if (r.pts) v.pts = Number(r.pts.participants).toLocaleString('en-US') + (r.pts.full ? '+' : '');
   const p = { at: r.at, v };
