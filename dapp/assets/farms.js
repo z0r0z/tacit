@@ -1,11 +1,8 @@
 // The farms on /assets/: where liquidity earns TAC, a tile each with the APR it pays now, and on each asset's row a link to the best farm that pairs it. The TAC/ETH farm
-// and the private pools' farms are read as the rewards page reads them (trade/farm-read.js); TACD's and TACE's pools are the ones the points service's liquidity campaign
-// pays for (trade/lp-campaign.js). A tile, and an asset's farm link, go where that farm is joined: the front page's Earn card, on that pool, for the TAC/ETH farm and the
-// private ones; the vault's markets for TACD and TACE.
+// and the private pools' farms are read as the rewards page reads them (trade/farm-read.js). A tile, and an asset's farm link, go where that farm is joined: the front
+// page's Earn card, on that pool.
 import { ethCall, api, $ } from '/trade/util.js?cb=9c8b4133';
 import { aprText, readPrecision, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
-import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
-import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 
 const joinAt = (pid) => `/#card=earn:ether:${pid == null ? 'public' : `p${pid}`}`;
 const perDay = (n) => `APR · ${Math.round(n).toLocaleString('en-US')} TAC a day`;
@@ -61,8 +58,6 @@ export function showFarms(spot) {
   const call = (c) => ethCall(c.to, c.data);
   const fac = readPrecision(call).catch(() => null);
   const prog = api('/farm/program?network=mainnet');
-  const synths = Object.fromEntries(DEPLOYMENTS.vaults.map((v) => [v.key, v.hint?.synth]).filter(([, a]) => a));
-  const campaign = readCampaign({ ethCall, synths }).catch(() => null);
 
   fac.then((f) => {
     if (f) put($('#fr-pub'), f.live ? { apr: f.apr, note: 'Public pool', day: perDay(Number(f.perDay) / 1e18) } : { note: 'Between reward periods' });
@@ -73,10 +68,5 @@ export function showFarms(spot) {
     const list = privateFarms(p, f.tacEth, px || {});
     if (list.length) return privateTiles(list);
     for (const a of document.querySelectorAll('#fl a[id^="fr-p"]:not(#fr-pub)')) put(a, { note: 'Between reward periods' });
-  }).catch(() => {});
-
-  Promise.all([fac, campaign, spot]).then(([f, c, px]) => {
-    const tacUsd = (px?.ethUsd || 0) * (f?.tacEth || 0);
-    for (const [key, id] of [['usd', 'tacd'], ['eth', 'tace']]) put($(`#fr-${id}`), notTrading(c, key) ? { note: 'Not trading now' } : { apr: bestApr(c, key, tacUsd) });
   }).catch(() => {});
 }

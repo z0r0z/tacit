@@ -40,7 +40,7 @@ export const BETA = {
   chain: '0x000000000000001a8f86d612db457d7c0252a282',
   startBlock: 26645808,             // the block the beta's chain contract was deployed in
   // the beta's caps shown while a read of the chain's own caps() is not in yet: what governance's setCaps last set (the page prefers the chain's numbers; move these with each change)
-  caps: { ETH: '120', TAC: '600,000', DAI: '75,000', wstETH: '30' },
+  caps: { ETH: '150', TAC: '750,000', DAI: '150,000', wstETH: '30' },
   legs: {
     '0x0000000000005e0ddc8e5d477bcda62e21b5f1fc': 'Ziren',
     '0x000000000000d3a9d3c6ca12d444d32e4e42681b': 'SP1',
