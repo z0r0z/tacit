@@ -48,7 +48,7 @@ export function mountDepth(host, { onPick = null } = {}) {
     const share = ta > 0 && tb > 0 ? Math.min(ta, tb) / Math.max(ta, tb) : 1;
     const squash = share < 0.05, pow = squash ? Math.max(0.3, Math.log(0.18) / Math.log(share)) : 1;
     // what the picture leaves out or bends is said in a line of its own above the plot, not over it
-    const note = [far ? `${far} more beyond range` : '', squash ? 'heights not to scale' : ''].filter(Boolean).join(' · ');
+    const note = [far ? `${far} more order${far === 1 ? '' : 's'} off the chart` : '', squash ? 'heights not to scale' : ''].filter(Boolean).join(' · ');
     if (note) m.t = 26;
     const pw = W - m.l - m.r, ph = H - m.t - m.b;
     const X = (p) => m.l + ((Math.min(Math.max(p, lo), hi) - lo) / (hi - lo)) * pw, Y = (c) => m.t + (1 - Math.pow(Math.min(c, maxCum * 1.05) / (maxCum * 1.05), pow)) * ph;

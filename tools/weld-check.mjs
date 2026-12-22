@@ -220,7 +220,7 @@ const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const bwText = (page) => page.evaluate((s) => [...document.querySelectorAll(s)].map((e) => e.textContent).join(' '), '#bw-status, #bw-s1, #bw-s2, #bw-s3, #bw-s4');
 // `ui`: the front page's tile and landing, the steps a look-and-copy pass needs (tools/weld-ui.sh runs them on a pinned, cached fork)
 const UI_STEPS = 'links,tacbuy,swapurl,swapfield,farmback,hints,hxbridge,hxfold,hxnudge,tradelinks';
-const ONLY = new Set((process.argv[2] === 'ui' ? UI_STEPS : process.argv[2] || 'airdrop,links,tacbuy,swapurl,swapfield,hints,farmback,hxbridge,hxbridgec,hxbridgeu,usdtwrap,usdtwrapw,xtshield,xtout,xtspx,xtwst,usdtout,flowpanel,ux,apr,farmgate,pair,farm,reinvest,buy,tacfarm,sell,v1,v1refuse,wrapform,devsend,device,devtac,devtacdraft,devtacacct,borrow,bonds,bondadd,mainbond,locks,redeem,redeemgo,repay,csend,tacsend,selfexit,selfmore,selflocks,selfsplit,makepub,farmjoin,lpsend,rsend,swapahead,zapfirst,swapown,swaphere,routeahead,connectkey,copylink,zapway,zapcredit,zapresume,zapresume2,lponly,hxsendname,sendhere,sendtok,sendkey,sendbtc,pace,farmpos,hxpos,farmsteps,farmzap,earnhere,earnboth,earnget,earngate,earnimpact,payhere,tachere,tacpubhere,payout,earnrows,lprows,farmzapeth,lpvoucher,fastzap,farmzapdrop,farmzapsplit,farmbondnote,farmqueue,farmheld,farmreuse,hxtip,shieldsrc,shieldwc,provebar,farmexit,farmclaim,farmself,farmworth,swap,shield,keys,tacopen,saved,bitcoin,passkey,acct,devmove,btc,bridge,clearedfind,bridgedeep,fastwant,bridgemerge,bridgeall,bridgeto,bridgepub,xobridge,xbring,xtbridge,xtring,xtfind,hxout,hxlink,hxpanel,hxweek,hxsell,hxlater,hxsats,devtokpool,hxsendpool,hxexit,hxsendpp,hxdry,hxnudge,hxfold,hxteth,hxsend,hxsendcheck,hxplace,hxsendtac,hxsendwallet,hxsendways,hxborrow,hxvault,hxvaultkey,hxborrowback,tradelinks,fmchips,pts,ptsview,retention,activity,receipts,stats,dash,tacdeposit,openact,openfarm,heldoff,provecap,heldborrow,vaultborrow,rewardspriv,rewardsout,rewardsjoin,bridgemove,bridgepresses,bridgefindhere,holdborrow,hxheld,holdpublic,usdback,selffund,selfeth,selfprove,exitahead,selfdevice,nohost,stageready,stagewhole,wrapfirst,poolkeep,poolmax,sendahead,lockahead,tileahead,poolwait,poolstale,poolfunds,tacvoucher,relaystate,anyone,relayfail,selfwallet,slowline,fastroute,chainoff,chaintile,chainways,tacunlanded').split(','));
+const ONLY = new Set((process.argv[2] === 'ui' ? UI_STEPS : process.argv[2] || 'airdrop,links,tacbuy,swapurl,swapfield,hints,farmback,hxbridge,hxbridgec,hxbridgeu,usdtwrap,usdtwrapw,xtshield,xtout,xtspx,xtwst,usdtout,flowpanel,ux,apr,farmgate,pair,farm,reinvest,buy,tacfarm,sell,v1,v1refuse,wrapform,devsend,device,devtac,devtacdraft,devtacacct,borrow,bonds,bondadd,mainbond,locks,redeem,redeemgo,repay,csend,tacsend,selfexit,selfmore,selflocks,selfsplit,makepub,farmjoin,lpsend,rsend,swapahead,zapfirst,swapown,swaphere,routeahead,connectkey,copylink,zapway,zapcredit,zapresume,zapresume2,lponly,hxsendname,sendhere,sendtok,sendkey,sendbtc,pace,farmpos,hxpos,farmsteps,farmzap,earnhere,earnboth,earnget,earngate,earnimpact,payhere,tachere,tacpubhere,payout,earnrows,lprows,farmzapeth,lpvoucher,fastzap,farmzapdrop,farmzapsplit,farmbondnote,farmqueue,farmheld,farmreuse,hxtip,shieldsrc,shieldwc,provebar,farmexit,farmclaim,farmself,farmworth,swap,shield,keys,tacopen,saved,bitcoin,passkey,acct,devmove,btc,bridge,clearedfind,bridgedeep,fastwant,bridgemerge,bridgeall,bridgeto,bridgepub,xobridge,xbring,xtbridge,xtring,xtfind,hxout,hxlink,hxpanel,hxweek,hxsell,hxlater,hxsats,devtokpool,hxsendpool,hxexit,hxsendpp,hxdry,hxnudge,hxfold,hxteth,hxsend,hxsendcheck,hxplace,hxsendtac,hxsendwallet,hxsendways,hxborrow,hxvault,hxborrowback,tradelinks,fmchips,pts,ptsview,retention,activity,receipts,stats,dash,tacdeposit,openact,openfarm,heldoff,provecap,heldborrow,vaultborrow,rewardspriv,rewardsout,rewardsjoin,bridgemove,bridgepresses,bridgefindhere,holdborrow,hxheld,holdpublic,usdback,selffund,selfeth,selfprove,exitahead,selfdevice,nohost,stageready,stagewhole,wrapfirst,poolkeep,poolmax,sendahead,lockahead,tileahead,poolwait,poolstale,poolfunds,tacvoucher,relaystate,anyone,relayfail,selfwallet,slowline,fastroute,chainoff,chaintile,chainways,tacunlanded').split(','));
 const FORK = process.argv[3] || 'https://mainnet.gateway.tenderly.co';
 const SHOTS = process.env.SHOTS || null;
 const PORT = 20000 + Math.floor(Math.random() * 2000), WEB = PORT + 1;
@@ -1772,9 +1772,9 @@ await step('borrow', async () => {
   ok((await wst(A0)) > w0, `borrow: a bond on a lock not minted comes back to the account that posted it ${await text(page, '#bw-status')}`);
 });
 
-// Borrow against TAC from the tile: the Borrow tab takes TAC from the wallet into a TAC vault (TACD or TACE), quotes what it borrows at the
-// vault page's safe line after the fee, and its button runs the vault page's own engine in place: it records what prices are missing, then
-// deposits and borrows. The vault then shows under Yours with its ratio, and Add TAC, Repay and Withdraw each open in the tile and run there.
+// A TAC vault the wallet already holds, on the Borrow tab: the tab puts up BTC or cBTC and says nothing of TACD, TACE or a vault for TAC, what it
+// reads for the key's lock leaves the amount being typed as it is, and the vault shows under Yours with its ratio, where Add TAC, Repay and Withdraw
+// each open in the tile and run there.
 await step('hxvault', async () => {
   if ((await tacOf(A0)) < 2000n * 10n ** 18n) await fundTac(A0, 2000n * 10n ** 18n);
   const r = await openPage({ account: A0, key: K0 });
@@ -1782,36 +1782,17 @@ await step('hxvault', async () => {
   try {
     await p.goto(r.url);
     await p.waitForSelector('#hx-body .hx-h', { timeout: 120000 });
+    await ethIn(p);
     await tabClick(p, 'borrow');
-    await p.selectOption('#hx-from', 'wtac');
-    await p.fill('#hx-amt', '1000');
-    // with no wallet connected, the button connects one first
-    await until(p, () => /^(Connect a wallet to borrow|Deposit [\d,.]+ TAC and borrow|Record \d+ prices? to open borrowing)$/.test(document.querySelector('#hx-go')?.textContent || ''), null, 180000);
-    if ((await text(p, '#hx-go')) === 'Connect a wallet to borrow') {
-      await p.click('#hx-go');
-      if (await p.waitForSelector('#sheet-pick[open] [data-uuid]', { timeout: 5000 }).catch(() => null)) await p.click('#sheet-pick[open] [data-uuid]');
-    }
-    const ready = /^(Deposit [\d,.]+ TAC and borrow|Borrow TAC[DE]|Record \d+ prices? to open borrowing)$/;
-    const quoted = ([sym, re]) => new RegExp(re).test(document.querySelector('#hx-go')?.textContent || '') && /[1-9]/.test(document.querySelector('#hx-out')?.textContent || '') && /Vault ratio/.test(document.querySelector('#hx-receipt')?.textContent || '') && document.querySelector('#hx-receipt').textContent.includes(sym === 'TACE' ? 'ETH' : '$');
-    await until(p, quoted, ['TACD', ready.source], 180000)
-      .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | go: ${await text(p, '#hx-go')} | line: ${await text(p, '#hx-q')} | head: ${(await text(p, 'header')).replace(/\s+/g, ' ').slice(0, 120)}`); });
-    const rc = (await text(p, '#hx-receipt')).replace(/\s+/g, ' '), out = await text(p, '#hx-out');
-    ok(/Vault ratio\s*400%, the safe line/.test(rc) && /(Borrow fee\s*1%, once|Fee \(1%\))/.test(rc) && /Liquidation\s*if TAC falls under \$/.test(rc), `hxvault: TAC from the wallet borrows TACD at the safe line after the fee, and says when it is liquidated (${out}; ${rc})`);
-    ok(await p.evaluate(() => document.querySelector('#hx-pts')?.hidden !== false && !document.querySelector('#hx-go').classList.contains('priv')), 'hxvault: with no points said for it, and a plain button (TACD comes to the wallet, not private)');
+    await p.waitForSelector('#hx-from', { state: 'attached', timeout: 120000 });
+    const form = await p.evaluate(() => ({ opts: [...document.querySelectorAll('#hx-from option')].map((o) => o.value).join(), body: (document.querySelector('#hx-body')?.innerText || '').replace(/\s+/g, ' ') }));
+    ok(form.opts === 'cbtc,btc' && !/TAC[DE]\b|against TAC|vault/i.test(form.body), `hxvault: the Borrow tab puts up BTC or cBTC and names no TACD, TACE or TAC vault (${form.opts}; ${form.body.slice(0, 120)})`);
     await shot(p, 'hxvault');
-    await p.click('[data-hxd="tace"]');
-    await until(p, quoted, ['TACE', ready.source], 120000);
-    ok(/falls under [\d.]+ ETH/.test(await text(p, '#hx-receipt')), 'hxvault: and TACE, priced in ETH');
-    await p.click('[data-hxd="tacd"]');
-    await until(p, quoted, ['TACD', ready.source], 120000);
-    // pressed in place, its missing prices are recorded first, by the vault page's own engine, its steps said in the tile's line (a fork cannot
-    // answer the block proofs a record is built from, so here it stops there; the vault page's suite runs the records and the borrow end to end)
-    await until(p, () => !document.querySelector('#hx-go')?.disabled && /^Record \d+ prices? to open borrowing$/.test(document.querySelector('#hx-go').textContent), null, 120000);
-    await p.click('#hx-go');
-    await until(p, () => /Building \d+ records? \(batch 1\)|Confirm batch 1|Failed|could not|no RPC/i.test(document.querySelector('#hx-vs')?.textContent || ''), null, 120000)
-      .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | line: ${await text(p, '#hx-vs')}`); });
-    ok(!/\/vault\//.test(p.url()), `hxvault: the press runs in the tile, with no trip to the vault page, and its line says the records it builds (${await text(p, '#hx-vs')})`);
-    await until(p, () => !document.querySelector('#hx-go')?.disabled, null, 300000).catch(() => {});
+    // what the page reads for the key's lock leaves the amount being typed as it is (no redraw under the typing)
+    await p.fill('#hx-amt', '0.01');
+    await p.evaluate(() => { document.querySelector('#hx-amt').__kept = 1; });
+    await sleep(20000);
+    ok(await p.evaluate(() => document.querySelector('#hx-amt')?.__kept === 1), 'hxvault: what the page reads for the key\'s lock leaves the amount field as it is (no redraw under the typing)');
     // a vault the wallet holds TAC in (deposited straight to the vault, which needs no prices): it shows under Yours, and Add TAC and Withdraw run in the tile
     const VAULT = '0x00000087ac9ed3E1Bd443E00FBe18B4EdcAEeb1F';
     await rpc('eth_sendTransaction', [{ from: A0, to: TAC, data: '0x095ea7b3' + addrWord(VAULT) + word(100n * 10n ** 18n) }]);
@@ -1851,27 +1832,6 @@ await step('hxvault', async () => {
     await p.waitForSelector('#hx-amt', { timeout: 30000 });
     ok(!(await p.$('#hx-va')), 'hxvault: Back returns to the Borrow form');
     if (r.errors.length) { fails++; console.log('FAIL hxvault page errors: ' + r.errors.slice(0, 3).join(' | ')); }
-  } finally { await r.browser.close(); }
-});
-
-// The TAC vaults' form with the key open: it names no Bitcoin address (that is a lock's), and what the page reads for the key's lock does not
-// redraw the tile under the amount being typed.
-await step('hxvaultkey', async () => {
-  const r = await openPage({ account: A0, key: K0 });
-  const p = r.page;
-  try {
-    await p.goto(r.url);
-    await p.waitForSelector('#hx-body .hx-h', { timeout: 120000 });
-    await tabClick(p, 'borrow');
-    await p.selectOption('#hx-from', 'wtac');
-    await p.fill('#hx-amt', '1000');
-    await until(p, () => /^(Deposit [\d,.]+ TAC and borrow|Borrow TACD|Record \d+ prices? to open borrowing)$/.test(document.querySelector('#hx-go')?.textContent || ''), null, 180000);
-    await p.evaluate(() => { document.querySelector('#hx-amt').__kept = 1; });
-    await sleep(20000);
-    const st = await p.evaluate(() => ({ kept: document.querySelector('#hx-amt')?.__kept === 1, have: document.querySelector('#hx-have')?.hidden === false ? document.querySelector('#hx-have').textContent.replace(/\s+/g, ' ').trim() : '' }));
-    ok(!/Bitcoin address|Reading your Bitcoin/i.test(st.have), `hxvaultkey: the TAC vaults' form names no Bitcoin address (${st.have.slice(0, 80) || 'nothing under it'})`);
-    ok(st.kept, 'hxvaultkey: and the key\'s lock reads leave the amount field as it is (no redraw under the typing)');
-    if (r.errors.length) { fails++; console.log('FAIL hxvaultkey page errors: ' + r.errors.slice(0, 3).join(' | ')); }
   } finally { await r.browser.close(); }
 });
 
@@ -5923,7 +5883,7 @@ await step('rewardsuses', async () => {
     await n.page.goto(n.url + 'rewards/');
     await n.page.waitForSelector('.uses');
     const links = await n.page.$$eval('.uses a', (a) => a.map((x) => `${x.firstChild.textContent}:${x.getAttribute('href')}`));
-    ok(links.join(' ') === 'Stake:/tac/ Pay:/tac/#pay Trade:/trade/tac/ Borrow:/vault/ Bitcoin:/#tac/pool/shield', `rewardsuses: the line under the lists names what TAC is for (${links.join(' ')})`);
+    ok(links.join(' ') === 'Stake:/tac/ Pay:/tac/#pay Trade:/trade/tac/ Bitcoin:/#tac/pool/shield', `rewardsuses: the line under the lists names what TAC is for (${links.join(' ')})`);
     await until(n.page, () => /^\d[\d,]*%\+?$/.test(document.querySelector('#farm-apr')?.textContent || ''), null, 60000);
     ok(Number((await text(n.page, '#farm-apr')).replace(/\D/g, '')) > 0, `rewardsuses: the farm's row carries its APR now (${await text(n.page, '#farm-apr')})`);
     ok(await n.page.evaluate(() => { const b = document.querySelector('.bar').getBoundingClientRect(), f = document.querySelector('#farms').getBoundingClientRect(); return f.top >= b.bottom && f.top - b.bottom < 200 && f.top < innerHeight; }), 'rewardsuses: and the farms start right under the bar (below the chips for connecting or going back), on the first screen');
