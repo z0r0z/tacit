@@ -28,7 +28,7 @@ import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVen
 import { parseRecipient } from '/confidential-payout.js?cb=6360255f';
 import { planMerge, planAll, planPick, countAll, opsCompared } from '/bridge-all.js?cb=45f85325';
 import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
-import { readLpS2, lpAprOf, readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
+import { readLpS2, lpAprOf, lpPerUsd, readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
@@ -116,7 +116,7 @@ const SEL = {
   reserve0: '443cb4bc', reserve1: '5a76f25e', totalSupply: '18160ddd', sqrtPrice: '2af1f249', balanceOf: '70a08231', allowance: 'dd62ed3e',
   token0: '0dfe1681', token1: 'd21220a7', hook: '7f5a7c7b', countFor: '20e832ec', sliceFor: '64d69dc9',
   totalStaked: '817b1cd2', rewardRate: '7b0a47ee', periodFinish: 'ebe2b12b', staked: '98807d84', earned: '008cc262',
-  previewZap: 'e7cddab0', previewAdd: 'e03ec807', zapETH: '8703a0d8', addAndStake: '6d15c09b', addAndStakeWithPermit: 'ddd9f3fb',
+  previewZap: 'e7cddab0', previewAdd: 'e03ec807', zapETH: '8703a0d8', unstake: '2e1a7d4d', addAndStake: '6d15c09b', addAndStakeWithPermit: 'ddd9f3fb',
   claim: '4e71d92d', exitAndRemove: 'bccbe38a', aggregate3: '82ad56cb', timestamp: '0f28c97d', blockNumber: '42cbb15c',
   wtacWithdraw: '00f714ce', transfer: 'a9059cbb', cbtcLockRedeemed: 'b5229671', escrowSlashed: 'f2d02700', helperEscrowOf: '78808388', reclaimEscrow: 'c5211d27', zapToken: '9376f34e', zapTokenWithPermit: '51291e77', withdrawAndRemove: 'bd8196a9', withdrawTo: '47d1eebd', exitTo: '6ae36ea7', stake: 'a694fc3a', stakeWithPermit: 'ecd9ba82',
   wrapWithTip: 'fc24c435', postEscrowWithETH: 'c0e2d9a1', postEscrowWithPermit: '20ef3f6b', requiredEscrow: '034448ed', stEthPerWst: 'bb2952fc', wstEthForBtc: '7dd55c2b', tacitQuote: '3bc1414a',
@@ -8555,6 +8555,13 @@ function lpS2Read() {
   LPS2.at = Date.now();
   readLpS2().then((lp) => { if (lp) { LPS2.lp = lp; paintEarn(); } else LPS2.at = 0; });
 }
+// What a deposit worth `eth` ETH would earn a day (TAC), with it counted in the pool's dollars; 0 when the rate or a price is not read.
+function lpS2Day(eth) {
+  const x = FARM.precision, px = fpx();
+  if (!(eth > 0) || !LPS2.lp || !x?.tacEth || !px.ethUsd || !(x.value > 0)) return 0;
+  const usd = eth * px.ethUsd, per = lpPerUsd(LPS2.lp, x.value / 1e18 * px.ethUsd + usd);
+  return per != null ? per * usd : 0;
+}
 function lpS2Apr() {
   const x = FARM.precision, px = fpx();
   if (!LPS2.lp || !x?.tacEth || !px.ethUsd || !(x.value > 0)) return null;
@@ -9112,9 +9119,11 @@ async function pubPreview(x, mode, wei, tac) {
     const ideal = Number(x.supply) * worth / x.value;
     loss = ideal > 0 ? Math.max(0, (1 - Number(lp) / ideal) * 100) : 0;
   }
-  const share = lp * 10000n / (x.totalStaked + lp), day = x.perDay * lp / (x.totalStaked + lp);
-  const inEth = Number(wei) + Number(tac) * x.tacEth, myApr = x.live && inEth > 0 ? Number(day) * 365 * x.tacEth / inEth * 100 : null;
-  return { wei, tac, lp, loss, share, day, myApr, over: wei > (x.bal ?? wei) || tac > x.tac };
+  // Season 2: the shares stay in the wallet and earn TAC in points, the day's pot over the dollars the pool holds (with this deposit in it), no more than the cap per dollar.
+  const share = lp * 10000n / (x.supply + lp), inEth = Number(wei) + Number(tac) * x.tacEth, px = fpx();
+  const usd = px.ethUsd ? inEth / 1e18 * px.ethUsd : 0, per = usd > 0 && LPS2.lp ? lpPerUsd(LPS2.lp, x.value / 1e18 * px.ethUsd + usd) : null;
+  const day = per != null ? BigInt(Math.round(per * usd * 1e9)) * 10n ** 9n : 0n, myApr = per != null && x.tacEth > 0 ? per * (x.tacEth * px.ethUsd) * 365 * 100 : null;
+  return { wei, tac, lp, loss, share, day, myApr, on: per != null, over: wei > (x.bal ?? wei) || tac > x.tac };
 }
 async function pubSend(x, z, mode, status) {
   const minShares = z.lp * 995n / 1000n, dl = deadline(), tail = word(minShares) + word(dl);
@@ -11372,7 +11381,7 @@ function hxNorm() {
     const w = HX_WAY[`${HX.sf}>${HX.sd}`];
     HX.mode = w.mode; HX.dir = w.dir || 'in'; HX.xa = w.xa || null;
     if (w.mode === 'btc' && w.dir === 'out') HX.from = HX.sf;
-  } else if (t === 'earn') { HX.mode = 'earn'; HX.from = HX.ern; }
+  } else if (t === 'earn') { HX.mode = 'earn'; if (!SPXP) { HX.ern = HX.ern === 'wtac' ? 'wtac' : 'ether'; HX.lp = false; HX.earnPick = 'precision'; } HX.from = HX.ern; }
   else HX.mode = t;
   if (HX.send === 'wtac') HX.ask = false;
   if (hxIsLp(HX.send) && P.scan && FARM.program && !hxLpSends().some(([k]) => k === HX.send)) HX.send = 'eth';
@@ -11633,6 +11642,10 @@ function hxJoinSay(p, jq) {
 const hxPair = (on) => { HX.pair = on; if (on && HX.from === 'tac') { HX.ern = 'eth'; HX.amt = ''; } HX.q = null; HX.jq = null; paintHx(); };
 const HX_GETS = { cbtc: [['Lock BTC for cBTC', 'borrow:cbtc'], ['Bridge cBTC from Bitcoin', 'bridge:kb']], cusd: [['Lock BTC and borrow cUSD', 'borrow:cusd']], tac: [['Buy TAC', 'swap:ether:tac:private']], eth: [['Shield ETH', 'shield:ether:defi:v1']] };
 const hxGetAlts = (k) => (HX_GETS[String(k).toLowerCase()] || []).map(([label, spec]) => ({ label, go: () => hxPreset(spec, undefined, true) }));
+async function lpS2Ready() {
+  if (!LPS2.lp || Date.now() - LPS2.at > 60e3) { LPS2.at = Date.now(); const lp = await readLpS2(); if (lp) LPS2.lp = lp; else LPS2.at = 0; }
+  return LPS2.lp;
+}
 async function hxPubQuote(units) {
   const mode = HX.from === 'wtac' ? 'tac' : 'eth', who = S.address, amt = units * E10;
   let x = FARM.precision;
@@ -11645,10 +11658,10 @@ function hxPubSay(pq) {
   const { q, x } = pq;
   const line = q.wei > (x.bal ?? q.wei) ? `More than ${your()} holds.` : q.tac > x.tac ? `Not enough TAC in ${your()}.` : q.loss >= 5 ? 'The swap inside the pool costs a lot at this size. A smaller deposit costs less.' : '';
   return { day: Number(q.day) / 1e18, line, warn: !!line, gate: q.loss,
-    rc: [q.loss >= 0.5 ? ['Price impact', pctFmt(q.loss), q.loss >= 5 ? 'err' : ''] : null, ['Share of the farm', `${(Number(q.share) / 100).toFixed(2)}%`], q.myApr != null ? ['APR on this deposit', aprLong(q.myApr)] : null] };
+    rc: [q.loss >= 0.5 ? ['Price impact', pctFmt(q.loss), q.loss >= 5 ? 'err' : ''] : null, ['Share of the pool', `${(Number(q.share) / 100).toFixed(2)}%`], q.myApr != null ? ['APR on this deposit', aprLong(q.myApr)] : null, ['Shares', 'kept in your wallet, no staking']] };
 }
 async function hxFarms(amt) {
-  const [, prog] = await Promise.all([FARM.precision || loadPrecision(), HX.program ||= loadProgram().catch(() => FARM.program)]);
+  const [, prog] = await Promise.all([FARM.precision || loadPrecision(), HX.program ||= loadProgram().catch(() => FARM.program), lpS2Ready(), loadTacPrice().catch(() => {})]);
   if (!prog) HX.program = null;
   const out = [], x = FARM.precision, src = HX.from, tacSrc = src === 'wtac' || src === 'tac', live = !!FARM.program?.epoch?.active;
   const zapping = hxEarnHow(amt > 0 ? BigInt(Math.round(amt * 1e8)) : 0n) === 'zap';
@@ -11656,8 +11669,7 @@ async function hxFarms(amt) {
   const wantX = /^x[as]:0x[0-9a-f]{40}$/.test(HX.earnPick || '') ? xtOf(String(HX.earnPick).slice(3)) : null;
   const lpOnly = src === 'ether' && (HX.lp || (!!wantX && !spxFarmOf(wantX)));
   if (!lpOnly && (src === 'ether' || src === 'wtac') && x?.supply) {
-    const staked = x.value / 1e18 * Number(x.totalStaked) / Number(x.supply);
-    out.push({ k: 'precision', name: 'Precision pool', note: 'public', icons: ['tk-tac', 'tk-eth'], apr: precisionApr(x), day: eth ? Number(x.perDay) / 1e18 * eth / (staked + eth) : 0 });
+    out.push({ k: 'precision', name: 'Precision pool', note: 'public', icons: ['tk-tac', 'tk-eth'], apr: lpS2Apr(), day: lpS2Day(eth) });
   }
   if (!lpOnly && (SPXP || src === 'ether')) for (const p of FARM.program?.pools || []) {
     if (!p.standalone || !p.reserves) continue;
@@ -12941,11 +12953,11 @@ async function hxQuote() {
     }
     if (m === 'earn') {
       if ((HX.from === 'ether' || HX.from === 'eth') && String(HX.earnPick || '').startsWith('xa:') && !XT.pooledDone && XT.pooledAt && Date.now() - XT.pooledAt < 12e3) return done({ out: '—', go: 'Reading the farm…', warn: true, line: 'Reading the pool…' });
-      const rows = await hxFarms(units ? Number(units) / 1e8 : 0);
+      const rows = (await hxFarms(units ? Number(units) / 1e8 : 0)).filter((r) => SPXP || r.k === 'precision');
       if (my !== HX.seq) return;
       if (!rows.length) return done({ out: '—', go: 'Farm', warn: true, line: 'The farms could not be read.' });
       const tacSrc = HX.from === 'wtac' || HX.from === 'tac', amtN = units ? Number(units) / 1e8 : 0, tacEth = FARM.precision?.tacEth || 0;
-      const ref = !amtN && !tacSrc && !(HX.lp && HX.from === 'ether') ? Number(HINT_ETH) : 0, rank = ref ? await hxFarms(ref) : rows, n = ref || amtN;
+      const ref = !amtN && !tacSrc && !(HX.lp && HX.from === 'ether') ? Number(HINT_ETH) : 0, rank = ref ? (await hxFarms(ref)).filter((r) => SPXP || r.k === 'precision') : rows, n = ref || amtN;
       if (my !== HX.seq) return;
       const priv = rank.filter((r) => r.k !== 'precision' && r.apr != null), topRank = farmPick(priv, { amt: n, tacEth, tacSrc });
       const top = topRank && rows.find((r) => r.k === topRank.k);
@@ -12979,7 +12991,7 @@ async function hxQuote() {
       const exitSay = pub ? null : exitSaid(FARM.program?.pools?.find((x) => String(x.pid) === pick.k)?.lockSeconds, pick.name, { lpOnly });
       return done({ out: units && !lpOnly ? sig(ex?.day ?? pick.day) : null, rows, pick: pick.k, unit: 'TAC a day', held: !!js && HX.from === 'ether', pk: two && !zap ? 'wrap' : null,
         go: ex?.go || (pub ? (tacSrc ? 'Farm with TAC' : 'Farm with ETH') : zap ? (lpOnly ? 'Add as private LP' : 'Zap into the farm') : two ? 'Shield ETH' : 'Farm privately'),
-        rc: [['How', `${js && HX.from === 'ether' ? `your private tETH${HX.jq?.mode === 'pair' ? ' and TAC' : ''}, ` : ''}${js?.how || (pub ? `half swapped to ${tacSrc ? 'ETH' : 'TAC'}, both staked` : zap ? 'one transaction' : 'half swapped inside the pool')}`],
+        rc: [['How', `${js && HX.from === 'ether' ? `your private tETH${HX.jq?.mode === 'pair' ? ' and TAC' : ''}, ` : ''}${js?.how || (pub ? `half swapped to ${tacSrc ? 'ETH' : 'TAC'}, the shares come to your wallet` : zap ? 'one transaction' : 'half swapped inside the pool')}`],
           ...(pub ? [] : poolRows(FARM.program?.pools?.find((x) => String(x.pid) === pick.k), HX.zq?.plan?.shareOfPool)),
           !pub && !lpOnly && !js ? (() => { const pk = FARM.program?.pools?.find((x) => String(x.pid) === pick.k), u = pk && farmUntil(pk); return pk && farmEpoch(pk)?.active && Number(pk.tacPerDayForPool) > 0 ? ['Rewards', `${Math.round(Number(pk.tacPerDayForPool)).toLocaleString('en-US')} TAC a day to the whole pool${u ? `, ${u.short ? 'funded until' : 'until'} ${dayFmt(u.at)}` : ''}`] : null; })() : null,
           pub ? null : ['You hold', lpOnly ? `private ${pick.name} liquidity` : `a private ${pick.name} position`, '', 'Your Tacit lists it once you sign in, with what it has earned so far.'],
@@ -13622,7 +13634,7 @@ function hxSubOf(id, k) {
 const HX_PLACE = { wallet: 'Wallet', private: 'Private', bitcoin: 'Bitcoin' };
 const hxPlaceOf = (tab, k) => (tab === 'borrow' ? (k === 'cbtc' ? 'private' : 'bitcoin') : ['btc', 'tb', 'tacb', 'kb', 'ub', 'ut'].includes(k) || hxIsXb(k) ? 'bitcoin' : ['ether', 'wtac', 'wusdc', 'wusdt'].includes(k) || /^xw0x/.test(k) ? 'wallet' : 'private');
 function hxGroups(tab) {
-  const list = tab === 'bridge' ? hxBrSources().map((k) => { const s = HX_SH[k]; return [k, s.u, s.ic, 6, s.name]; }) : tab === 'send' ? hxSendList() : tab === 'borrow' ? [['btc', 'BTC', 'btc', 8], ['cbtc', 'cBTC', 'cbtc', 8]] : [HX_ETHER, HX_WTAC, HX_TETH, HX_TACOUT, ...hxSpxSrc()];
+  const list = tab === 'bridge' ? hxBrSources().map((k) => { const s = HX_SH[k]; return [k, s.u, s.ic, 6, s.name]; }) : tab === 'send' ? hxSendList() : tab === 'borrow' ? [['btc', 'BTC', 'btc', 8], ['cbtc', 'cBTC', 'cbtc', 8]] : tab === 'earn' && !SPXP ? [HX_ETHER, HX_WTAC] : [HX_ETHER, HX_WTAC, HX_TETH, HX_TACOUT, ...hxSpxSrc()];
   return Object.entries(HX_PLACE).map(([p, name]) => [name, list.filter(([k]) => hxPlaceOf(tab, k) === p), p]).filter(([, l]) => l.length);
 }
 function hxPlaceAuto() {
@@ -14112,14 +14124,26 @@ async function hxPubGo(units) {
   await hxEarnRun(async (run) => {
     const tell = (m) => say(HX.zs, m);
     try {
+      const staked = async () => BigInt('0x' + (strip(await ethCall(ADDR.precisionFarm, SEL.staked + addrWord(S.address))) || '0'));
+      const before = await staked();
       tell('Confirm it in your wallet…');
       const hash = await pubSend(pq.x, pq.q, mode, HX.zs);
-      tell(html`Staking… ${txLink(hash)}`);
+      tell(html`Adding liquidity… ${txLink(hash)}`);
       await waitTx(hash);
-      const live = pq.x.live, says = live ? 'TAC is streaming to you.' : 'It earns once the next reward period starts.';
-      tell(html`<span class="ok">Staked.</span> ${says} ${txLink(hash)}`);
-      toast(`Staked. ${says}`);
+      // The zap leaves the new shares in the old staking farm's ledger: this moves exactly what it just minted to the wallet, where they earn points.
+      const got = (await staked()) - before;
       hxEarnClear();
+      if (got <= 0n) { tell(html`<span class="err">Added, but its shares were not found.</span> ${txLink(hash)} Check it there before sending anything again.`); return; }
+      try {
+        tell('Added. Now move the shares to your wallet…');
+        const h2 = await sendTx({ to: ADDR.precisionFarm, data: SEL.unstake + word(got), label: 'Move the shares to your wallet' });
+        tell(html`Moving the shares… ${txLink(h2)}`);
+        await waitTx(h2);
+        tell(html`<span class="ok">Added.</span> The shares are in your wallet and earn TAC in points from now. ${txLink(h2)}`);
+        toast('Added. The shares are in your wallet.');
+      } catch (e) {
+        tell(html`<span class="err">Added, but the shares are not in your wallet yet.</span> ${txLink(hash)} They wait under Old farm on the <a href="/farm/">farm page</a>: press Move shares to my wallet there. ${errText(e)}`);
+      }
       await loadFarms(true);
       hxEarnAfter();
     } catch (e) { txFail(run, HX.zs, e); }
@@ -15737,7 +15761,7 @@ function hxLeadPaint() {
   else if (hk === 'swap' && SWC.card?.params?.()?.get('from-at') === 'btc' && SWC.card?.params?.()?.get('to-at') === 'btc') t = 'tETH and TAC on Bitcoin, in one pool.';
   else if (hk === 'swap') t = SWC.card?.atomic ? 'Bitcoin and ETH, swapped directly, either way.' : SWC.card?.params?.()?.get('private') ? 'Private: nothing links the two sides.' : 'Best onchain price. Turn on Swap privately to hide where it goes.';
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
-  else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'ether' ? 'ETH into a farm, privately. TAC every day.' : 'Private tETH into a farm. TAC every day.';
+  else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'wtac' ? 'TAC into the TAC/ETH pool. Earn TAC every day, in points.' : 'ETH into the TAC/ETH pool. Earn TAC every day, in points.';
   else t = HX.tab === 'borrow' ? 'Lock BTC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
   const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Starfish beta is the new default →' : '';
   const way = back || (hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '');
@@ -16244,11 +16268,9 @@ function paintHx() {
       <p class="q" id="hx-brl"></p>`;
   } else if (m === 'earn') {
     const groups = hxGroups('earn'), place = hxPlaceOf('earn', HX.from);
-    const lpSw = HX.from === 'ether' ? html`<div class="hx-mode hx-sr" role="radiogroup" aria-label="Farm it, or keep it as LP">${[[false, 'Farm'], [true, 'LP only']].map(([k, t]) => html`<button type="button" role="radio" aria-checked="${String(HX.lp === k)}" data-hxlp="${k ? '1' : '0'}">${t}</button>`)}</div>` : '';
-    body = html`${lpSw}${field('You put in', heldAt(place), amt(`${hxAsset(HX.from)[1]} to farm`), coin('hx-from', 'You put in', groups, HX.from), true, place === 'private')}
+    body = html`${field('You put in', heldAt(place), amt(`${hxAsset(HX.from)[1]} to farm`), coin('hx-from', 'You put in', groups, HX.from), true, place === 'private')}
       ${HX.lp && HX.from === 'ether' ? '' : html`${mid()}${field('You earn', '', out('a day'), coin('hx-to', 'You earn', [['', [['tac', 'TAC', 'tac']], '']], 'tac'), false, false, html`<div class="ff"><span class="num" id="hx-out-usd"></span></div>`)}`}${tail}
       <p class="q" id="hx-zs-at" hidden></p>
-      <p class="q" id="hx-lpl"><a href="/fast/#provide">Hold private TAC? Earn the fee on fast bridges: provide liquidity →</a></p>
       <div class="hx-pos" id="hx-pos" hidden><div class="rows-h"><span>Yours</span></div><div id="hx-pos-l"></div><p class="q" id="hx-pos-s" aria-live="polite"></p></div>`;
   } else if (m === 'borrow' && HX.va) {
     body = html`<div class="hx-bw" id="hx-va"></div><div class="hx-pos" id="hx-bwl" hidden><div class="rows-h"><span>Yours</span></div><div id="hx-bwl-l"></div><p class="q" id="hx-bwl-s" aria-live="polite"></p></div>`;
