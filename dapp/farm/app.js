@@ -124,7 +124,7 @@ function paint() {
 // ── the form: the Precision pool's own, with amounts a press away under its ETH field ──
 function mountPublic() {
   if (pubUi && !pubUi.busy() && pubUi.stale()) pubUi.refresh();                  // a read that failed, a balance since funded, a pool since moved
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=b4dd45e7'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=24f0dba5'), import('/evm-trade-venues.js?cb=e517972e')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');

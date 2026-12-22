@@ -9,11 +9,12 @@ const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', MC3 = '0xcA11bde05977b
 const SEL = {
   reserve0: '0x443cb4bc', reserve1: '0x5a76f25e', totalSupply: '0x18160ddd', sqrtPrice: '0x2af1f249', balanceOf: '0x70a08231', allowance: '0xdd62ed3e', timestamp: '0x0f28c97d',
   staked: '0x98807d84', earned: '0x008cc262', previewAdd: '0xe03ec807', addLiquidityExact: '0xcc0025e4', removeLiquidity: '0xe39b0eb5', approve: '0x095ea7b3',
-  claim: '0x4e71d92d', exitAndRemove: '0xbccbe38a',
+  claim: '0x4e71d92d', exitAndRemove: '0xbccbe38a', previewZap: '0xe7cddab0', zapETH: '0x8703a0d8', unstake: '0x2e1a7d4d',
 };
 const REWARD_PAID = '0xe2403640ba68fed3a2f88b7557551d1993f84b99bb10ff833f0cf8db0c5e0486';
 // Each action's gas for the fee line, a little over what a fork measured: adding both sides 97,000, taking liquidity out 70,000, an approval 50,000, the old farm's exit 200,000.
-const GAS = { add: 130000, approve: 55000, out: 90000, claim: 75000, exit: 220000 };
+const GAS = { add: 130000, approve: 55000, out: 90000, claim: 75000, exit: 220000, zap: 245000, unstake: 80000 };
+const ZERO = '0x0000000000000000000000000000000000000000';
 const FEE_GAS = 330000n, GAS_FALLBACK = 3n * 10n ** 9n;
 const strip = (h) => String(h).replace(/^0x/, '');
 const word = (v) => BigInt(v).toString(16).padStart(64, '0');
@@ -21,9 +22,10 @@ const addr = (a) => strip(a).toLowerCase().padStart(64, '0');
 const wordAt = (hex, i) => BigInt('0x' + (strip(hex).slice(i * 64, (i + 1) * 64) || '0'));
 const now = () => Math.floor(Date.now() / 1000);
 
+const HOW_PAIR = 'ETH and TAC go into the pool together, at its price. The pool’s shares come to your wallet: nothing is staked, and you earn TAC in points every day you hold them.';
 export function mountFarm(host, ctx) {
   const { ethCall, batch, wallet, W, connect, fmtUnits: fmt, parseUnits, esc, usd, ethUsd, txLink, onDone, eager = true, gasPrice = () => null, buyTac = '/#card=swap:ether:tac' } = ctx;
-  const F = { rseq: 0, seq: 0, wseq: 0, x: null, lp: null, mine: null, mineFor: null, q: null, w: null, outPct: '100', busy: false, err: false, wdOpen: false };
+  const F = { mode: 'pair', modeSet: false, rseq: 0, seq: 0, wseq: 0, x: null, lp: null, mine: null, mineFor: null, q: null, w: null, outPct: '100', busy: false, err: false, wdOpen: false };
   const $ = (s) => host.querySelector(s);
   const plain = (v) => { const n = BigInt(v), b = 10n ** 18n, f = (n % b).toString().padStart(18, '0').replace(/0+$/, ''); return `${n / b}${f ? `.${f}` : ''}`; };
   const amt = (v, dp) => { let d = dp; const n = BigInt(v); while (n > 0n && d < 12 && fmt(n, 18, d).replace(/[^1-9]/g, '').length < 2) d++; return fmt(n, 18, d); };
@@ -51,7 +53,8 @@ export function mountFarm(host, ctx) {
     <div class="status" id="fm-pos-status" role="status"></div>
     <div class="fm-add">
       <h3 id="fm-add-h">Add liquidity</h3>
-      <p class="note fm-how" id="fm-how">ETH and TAC go into the pool together, at its price. The pool’s shares come to your wallet: nothing is staked, and you earn TAC in points every day you hold them.</p>
+      <p class="note fm-how" id="fm-how">${HOW_PAIR}</p>
+      <div class="seg" id="fm-mode" role="group" aria-label="What to add" style="margin:2px 0 12px"><button type="button" data-fm="pair" aria-pressed="true">ETH + TAC</button><button type="button" data-fm="eth" aria-pressed="false">ETH only</button></div>
       <div id="fm-eth"><div class="lbl"><span>ETH</span><button class="linkbtn" type="button" id="fm-emax" hidden></button></div>
         <div class="amt"><input id="fm-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH to add"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div></div>
       <div id="fm-tac"><div class="lbl"><span>TAC</span><button class="linkbtn" type="button" id="fm-tmax" hidden></button></div>
@@ -133,14 +136,15 @@ export function mountFarm(host, ctx) {
       + (old ? `<h3>Old farm</h3><p class="note">The staking farm has ended. What is left in it is yours to take out.</p>
         ${x.oldStaked > 0n ? `<div class="kv"><span>Still staked</span><b>${fmt(x.oldStaked, 18, 6)} shares</b></div>` : ''}
         ${x.oldEarned > 0n ? `<div class="kv earned"><span>Earned</span><span class="rt"><b class="num">${fmt(x.oldEarned, 18, 4)} TAC</b><button class="btn sm" type="button" id="fm-claim">Claim</button></span></div>` : ''}
-        ${x.oldStaked > 0n ? `${feeRow(GAS.exit, x)}<button class="btn ghost" type="button" id="fm-oldexit">Withdraw it all, and claim</button>` : ''}` : '');
+        ${x.oldStaked > 0n ? `${feeRow(GAS.exit, x)}<button class="btn ghost" type="button" id="fm-unstake">Move shares to my wallet</button><button class="btn ghost" type="button" id="fm-oldexit">Withdraw it all, and claim</button>` : ''}` : '');
     const wd = $('#fm-wd');
     if (wd) wd.addEventListener('toggle', () => { F.wdOpen = wd.open; if (wd.open) previewOut(); });
     if (F.wdOpen) previewOut();
   }
 
   // What is typed: the ETH in wei and the TAC, 0 for a side that cannot be read.
-  const amounts = () => [parseUnits(ethIn.value) || 0n, parseUnits(tacIn.value) || 0n];
+  const eo = () => F.mode === 'eth';                                   // ETH only: the pool buys the TAC half itself
+  const amounts = () => [parseUnits(ethIn.value) || 0n, eo() ? 0n : parseUnits(tacIn.value) || 0n];
   const reserve = (x) => 2n * FEE_GAS * (x?.gp ?? GAS_FALLBACK), feeMin = (x) => (3n * FEE_GAS * (x?.gp ?? GAS_FALLBACK)) / 2n;
   const spendEth = (x) => (x.bal != null && x.bal > reserve(x) ? x.bal - reserve(x) : 0n);
   const tacFor = (wei, x) => (x.r0 > 0n ? (wei * x.r1 + x.r0 - 1n) / x.r0 : 0n);
@@ -149,10 +153,14 @@ export function mountFarm(host, ctx) {
 
   function renderForm() {
     const x = F.x, mine = x && mineX(x), em = $('#fm-emax'), tm = $('#fm-tmax');
-    em.hidden = !(mine && x.bal != null); tm.hidden = !mine;
+    if (!F.modeSet && mine && x.tac === 0n && F.mode === 'pair') F.mode = 'eth';          // a wallet with no TAC starts on the way that needs none
+    host.querySelectorAll('#fm-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fm === F.mode)));
+    $('#fm-tac').hidden = eo();
+    $('#fm-how').textContent = eo() ? 'Only ETH: about half is bought into TAC inside the pool, and both go in at its price. The pool’s shares come to your wallet: nothing is staked, and you earn TAC in points every day you hold them.' : HOW_PAIR;
+    em.hidden = !(mine && x.bal != null); tm.hidden = eo() || !mine;
     if (mine && x.bal != null) em.textContent = `Balance ${fmt(x.bal, 18, 4)} · Max`;
     if (mine) tm.textContent = `Balance ${fmt(x.tac, 18, 2)} · Max`;
-    $('#fm-buy').hidden = !(mine && x.tac === 0n);
+    $('#fm-buy').hidden = eo() || !(mine && x.tac === 0n);
     gate();
   }
   function gate() {
@@ -163,7 +171,7 @@ export function mountFarm(host, ctx) {
     go.textContent = 'Add liquidity';
     const mine = !!x && mineX(x) && x.bal != null, [wei, tac] = amounts();
     if (mine && x.bal < feeMin(x)) { go.textContent = 'Add ETH for the network fee'; go.disabled = true; return; }
-    if (!wei || !tac) { go.textContent = 'Enter an amount'; go.disabled = true; return; }
+    if (!wei || (!eo() && !tac)) { go.textContent = 'Enter an amount'; go.disabled = true; return; }
     if (q?.over) { go.textContent = `Not enough ${q.over}`; go.disabled = true; return; }
     if (mine && wei + feeMin(x) > x.bal) { go.textContent = 'Leave ETH for the network fee'; go.disabled = true; return; }
     go.disabled = !q || !x;
@@ -175,21 +183,47 @@ export function mountFarm(host, ctx) {
     if (wordAt(r, 0) !== 1n || wordAt(r, 1) === 0n) throw new Error('The pool would refuse this amount.');
     return { lp: wordAt(r, 1), used: { eth: wordAt(r, 2), tac: wordAt(r, 3) } };
   }
+  // ETH only: the pool's own view of the zap (the shares the whole ETH would mint once part of it is bought into TAC).
+  async function previewZapEth(wei) {
+    const r = await ethCall(LENS, SEL.previewZap + addr(POOL) + addr(ZERO) + word(wei));
+    if (wordAt(r, 0) !== 1n || wordAt(r, 2) === 0n) throw new Error('The pool would refuse this amount.');
+    return { lp: wordAt(r, 2) };
+  }
   async function requote(src = null) {
     const my = ++F.seq, x = F.x;
-    if (x && src === ethIn) { const v = parseUnits(ethIn.value); tacIn.value = !ethIn.value ? '' : v != null ? plain(capTac(up(tacFor(v, x), 2), x)) : tacIn.value; }
-    if (x && src === tacIn) { const v = parseUnits(tacIn.value); ethIn.value = !tacIn.value ? '' : v != null ? plain(capEth(up(ethFor(v, x), 6), x)) : ethIn.value; }
+    if (x && !eo() && src === ethIn) { const v = parseUnits(ethIn.value); tacIn.value = !ethIn.value ? '' : v != null ? plain(capTac(up(tacFor(v, x), 2), x)) : tacIn.value; }
+    if (x && !eo() && src === tacIn) { const v = parseUnits(tacIn.value); ethIn.value = !tacIn.value ? '' : v != null ? plain(capEth(up(ethFor(v, x), 6), x)) : ethIn.value; }
     const [wei, tac] = amounts();
     F.q = null; gate();
-    const bad = [ethIn, tacIn].filter((i) => { const off = !!i.value.trim() && parseUnits(i.value) == null; i.toggleAttribute('aria-invalid', off); return off; });
+    const bad = (eo() ? [ethIn] : [ethIn, tacIn]).filter((i) => { const off = !!i.value.trim() && parseUnits(i.value) == null; i.toggleAttribute('aria-invalid', off); return off; });
     if (bad.length) { rc.hidden = false; rc.innerHTML = '<p class="note err">Could not read that amount. Write 1500 or 0.05.</p>'; return; }
-    if (!x || !wei || !tac) { rc.hidden = true; rc.innerHTML = ''; return; }
+    if (!x || !wei || (!eo() && !tac)) { rc.hidden = true; rc.innerHTML = ''; return; }
     const short = mineX(x) ? (x.bal != null && wei > x.bal ? 'ETH' : tac > x.tac ? 'TAC' : '') : '';
     if (short) { F.q = { wei, tac, lp: 0n, over: short }; rc.hidden = false; rc.innerHTML = `<p class="note err">Not enough ${short} in this wallet.</p>`; gate(); return; }
+    if (eo()) {
+      try {
+        const { lp } = await previewZapEth(wei);
+        if (my !== F.seq) return;
+        F.q = { mode: 'eth', wei, tac: 0n, lp, over: '' };
+        rc.hidden = false;
+        const per = perDayOf(Number(wei), x);
+        rc.innerHTML = `<div class="kv"><span>Goes in</span><b>${fmt(wei, 18, 5)} ETH, about half bought into TAC first</b></div>
+          <div class="kv"><span>You get</span><b>${share(lp, x.supply + lp)} of the pool, as shares in your wallet</b></div>
+          <div class="kv"><span>Earns about</span><b>${per != null ? `${amt(wad(per), 2)} TAC a day${tacUsd(wad(per)) ? ` · ${tacUsd(wad(per))}` : ''}` : '—'}</b></div>
+          <div class="kv"><span>APR</span><b>${aprTxt(aprNow())}</b></div>
+          ${feeRow(GAS.zap + GAS.unstake)}
+          <p class="note">Two confirmations: the pool buys the TAC and adds both, then the shares move to your wallet. The pool’s swap fee is paid on the half it buys. Points are paid for the lowest amount of shares held in each UTC day, so a day counts from the first full day after adding.</p>`;
+        gate();
+      } catch (e) {
+        if (my !== F.seq) return;
+        rc.hidden = false; rc.innerHTML = `<p class="note err">${errMsg(e)}</p>`;
+      }
+      return;
+    }
     try {
       const { lp, used } = await previewLp(wei, tac);
       if (my !== F.seq) return;
-      F.q = { wei, tac, lp, used, over: '' };
+      F.q = { mode: 'pair', wei, tac, lp, used, over: '' };
       rc.hidden = false;
       const addedWei = Number(used.eth) + Number(used.tac) * x.tacEth, per = perDayOf(addedWei, x);
       const back = [wei - used.eth > wei / 200n ? `${fmt(wei - used.eth, 18, 5)} ETH` : '', tac - used.tac > tac / 200n ? `${fmt(tac - used.tac, 18, 2)} TAC` : ''].filter(Boolean).join(' and ');
@@ -235,6 +269,28 @@ export function mountFarm(host, ctx) {
     if (!W.account) return connect();
     const z = F.q, x = F.x, from = W.account;
     if (!z || z.over || !x || x.who !== from) return;
+    if (z.mode === 'eth') return run(go, status, async () => {
+      // The pool's split is its own, on chain, and the shares it must mint are kept from a fresh read: less than that and nothing is sent.
+      say(status, 'Reading the price again…');
+      const fresh = await previewZapEth(z.wei);
+      if (fresh.lp * 1000n < z.lp * 995n) throw new Error('The price moved. Nothing was sent; the quote above is the new one.');
+      const minShares = fresh.lp * 995n / 1000n, staked = async () => wordAt(await ethCall(FARM, SEL.staked + addr(from)), 0);
+      const before = await staked();
+      const { hash } = await send(FARM, SEL.zapETH + word(0) + word(minShares) + word(deadline()), z.wei, 'Adding liquidity', status, from);
+      // The zap leaves the shares in the old staking farm's ledger; this moves exactly what it just minted to the wallet.
+      const got = (await staked()) - before;
+      ethIn.value = ''; tacIn.value = ''; F.q = null; rc.hidden = true;
+      if (got <= 0n) throw Object.assign(new Error('The liquidity was added but its shares were not found. Check the transaction.'), { sentHash: hash });
+      try {
+        say(status, 'Added. Now move the shares to your wallet…');
+        const m = await send(FARM, SEL.unstake + word(got), 0n, 'Moving the shares', status, from);
+        say(status, `<span class="ok">Added.</span> The shares are in your wallet, and earn points from now. ${txLink(m.hash)}`);
+      } catch (e) {
+        say(status, `<span class="err">Added, but the shares are not in your wallet yet.</span> ${txLink(hash)} They wait under Old farm above: press Move shares to my wallet there. ${errMsg(e)}`);
+        status.dataset.keep = '1';
+      }
+      onDone('deposit');
+    });
     run(go, status, async () => {
       // The price is read again at the press: a pool that has moved against the quote is not sent into (the quote is drawn again instead).
       say(status, 'Reading the price again…');
@@ -258,20 +314,29 @@ export function mountFarm(host, ctx) {
   host.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || F.busy) return;
+    if (b.dataset.fm) {
+      if (F.mode !== b.dataset.fm) { F.mode = b.dataset.fm; F.modeSet = true; F.q = null; F.seq++; say(status, ''); renderForm(); requote(F.mode === 'pair' && ethIn.value ? ethIn : null); }
+      return;
+    }
     if (b.dataset.pct) { F.outPct = b.dataset.pct; say($('#fm-pos-status'), ''); posKey = ''; renderPos(); return; }
     const x = F.x, from = W.account, ps = () => $('#fm-pos-status');
     if ((b.id === 'fm-emax' || b.id === 'fm-tmax') && x && mineX(x) && x.bal != null) {
+      if (eo()) { ethIn.value = spendEth(x) > 0n ? plain(cut(spendEth(x), 6)) : ''; requote(); return; }
       let wei = cut(spendEth(x), 6), tac = capTac(up(tacFor(wei, x), 2), x);
       if (tacFor(wei, x) > x.tac) { tac = cut(x.tac, 2); wei = capEth(up(ethFor(tac, x), 6), x); }
       ethIn.value = wei > 0n ? plain(wei) : ''; tacIn.value = tac > 0n ? plain(tac) : '';
       requote();
       return;
     }
-    if (['fm-claim', 'fm-exit', 'fm-oldexit'].includes(b.id) && (!from || x?.who !== from)) return;
+    if (['fm-claim', 'fm-exit', 'fm-oldexit', 'fm-unstake'].includes(b.id) && (!from || x?.who !== from)) return;
     if (b.id === 'fm-claim') run(b, ps(), async () => {
       const { hash, r } = await send(FARM, SEL.claim, 0n, 'Claiming', ps(), from);
       const got = (r.logs || []).filter((l) => l.address.toLowerCase() === FARM.toLowerCase() && l.topics[0] === REWARD_PAID).reduce((t, l) => t + BigInt(l.data), 0n);
       say(ps(), `<span class="ok">Claimed${got ? ` ${fmt(got, 18, 2)} TAC` : ''}.</span> ${txLink(hash)}`); onDone();
+    });
+    if (b.id === 'fm-unstake') run(b, ps(), async () => {
+      const { hash } = await send(FARM, SEL.unstake + word(x.oldStaked), 0n, 'Moving the shares', ps(), from);
+      say(ps(), `<span class="ok">Done.</span> The shares are in your wallet, and earn points from now. ${txLink(hash)}`); onDone();
     });
     if (b.id === 'fm-oldexit') run(b, ps(), async () => {
       const dl = deadline();

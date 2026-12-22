@@ -8,7 +8,7 @@
 //   (an approval for the exact TAC, then the one call with the shares it is owed and the least it accepts), a pool that moved, a call that fails; a
 //   wallet's own liquidity, its days credited, a withdrawal, and what is left in the ended staking farm (claim, exit); and the layout, down to a phone.
 //
-//   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/farm-page.mjs        (SHOTS=dir saves screenshots; ONLY=head,page,form,deposit,mine,phone)
+//   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/farm-page.mjs        (SHOTS=dir saves screenshots; ONLY=head,page,form,deposit,zap,mine,phone)
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
@@ -45,6 +45,7 @@ const S2 = 'https://tacit-points-s2.onrender.com';
 
 // Prices: ETH $2,400; the pool's sqrt price is 100, so one TAC is 0.0001 ETH = $0.24. The pool holds 3 ETH and 30,000 TAC (6 ETH, $14,400) over 1,000 shares.
 const ETH_USD = 2400, SQRT = 100n, TAC_ETH = 1 / (100 * 100), TAC_USD = ETH_USD * TAC_ETH;
+const zapShares = (wei, r0) => (wei / 2n) * 1000n * E18 / r0;     // the shares an ETH-only add mints: about half the ETH goes in as ETH, the rest is bought into TAC
 const R0 = 3n * E18, R1 = 30000n * E18, SUPPLY = 1000n * E18, POOL_USD = (3 + 30000 * TAC_ETH) * ETH_USD;
 // The program: 250 TAC a day shared over the pool's dollars (no more than 5 TAC a dollar a day), over 80 days.
 const END = Math.floor(Date.now() / 1000) + 80 * 86400;
@@ -95,6 +96,8 @@ function chain(st) {
     }
     if (to === FARM) {                                                                  // the ended staking farm: read only
       if (sel === '0x98807d84') return '0x' + W(st.staked ?? 0n);
+      if (sel === '0x8703a0d8') return '0x';                                            // zapETH, run as a call before it is sent
+      if (sel === '0x2e1a7d4d') { if (st.failUnstake) throw down(); return '0x'; }      // withdraw (the shares to the wallet), as a call
       if (sel === '0x008cc262') return '0x' + W(st.earned ?? 0n);
       if (sel === '0x4e71d92d') return '0x';                                            // claim, run as a call before it is sent
       if (sel === '0x817b1cd2') return '0x' + W(500n * E18);
@@ -102,6 +105,12 @@ function chain(st) {
       if (sel === '0xebe2b12b') return '0x' + W(t - 86400n);                            // finished a day ago
       if (sel === '0xbccbe38a') return '0x' + W((st.staked ?? 0n) * R0 / SUPPLY) + W((st.staked ?? 0n) * R1 / SUPPLY);     // exitAndRemove, as a call: what it would pay
       throw down();
+    }
+    if (to === LENS && sel === '0xe7cddab0') {                                          // previewZap(pool, ETH, wei): ok, the swap leg, the shares
+      st.zapPreviews = (st.zapPreviews || 0) + 1;
+      const wei = arg(2), { r0 } = reserves();
+      if (st.refuse) return '0x' + W(0) + W(0) + W(0);
+      return '0x' + W(1) + W(wei / 2n) + W(zapShares(wei, r0) * BigInt(Math.round((st.zapScale ?? 1) * 1000)) / 1000n);
     }
     if (to === LENS && sel === '0xe03ec807') {                                          // previewAdd(pool, wei, tac): ok, shares, the ETH and the TAC it would take
       st.previews = (st.previews || 0) + 1;
@@ -153,6 +162,8 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
     if (method === 'eth_sendTransaction') {
       const tx = params[0], hash = '0x' + W(st.sent.length + 1).slice(0, 62) + 'f1';
       st.sent.push({ ...tx, hash });
+      if (lc(tx.to) === FARM && tx.data.startsWith('0x8703a0d8')) st.staked = (st.staked ?? 0n) + zapShares(BigInt(tx.value), R0);     // the zap leaves the shares in the old farm's ledger
+      if (lc(tx.to) === FARM && tx.data.startsWith('0x2e1a7d4d')) { const n = BigInt('0x' + tx.data.slice(10, 74)); st.staked -= n; st.lp = (st.lp ?? 0n) + n; }
       return hash;
     }
     return { __error: { code: -32601, message: `the stub wallet has no ${method}` } };
@@ -322,7 +333,9 @@ try {
     }
     {
       const b = await openPage({ wallet: true, st: { tac: 0n } }), q = b.page;
-      ok(await until(q, () => !document.querySelector('#fm-buy').hidden), 'a wallet with no TAC is told so');
+      await until(q, () => document.querySelector('#fm-mode [data-fm="eth"]')?.getAttribute('aria-pressed') === 'true');
+      await q.click('#fm-mode [data-fm="pair"]');
+      ok(await until(q, () => !document.querySelector('#fm-buy').hidden), 'a wallet with no TAC that asks for both coins is told to buy TAC');
       ok(await q.evaluate(() => /Buy TAC/.test(document.querySelector('#fm-buy a')?.textContent || '') && /swap/.test(document.querySelector('#fm-buy a').getAttribute('href'))), `and is pointed at buying some (${await q.evaluate(() => document.querySelector('#fm-buy a')?.getAttribute('href'))})`);
       await b.browser.close();
     }
@@ -403,6 +416,67 @@ try {
   }
 
   // 5. A wallet's own liquidity, and what is left in the ended staking farm.
+  if (runs('zap')) {
+    {
+      // ETH only: a wallet with no TAC starts here; one zap, then the shares to the wallet
+      const r = await openPage({ wallet: true, st: { tac: 0n } }), { page, st } = r;
+      ok(await until(page, () => document.querySelector('#fm-mode [data-fm="eth"]')?.getAttribute('aria-pressed') === 'true'), 'a wallet with no TAC starts on ETH only');
+      ok(await page.evaluate(() => document.querySelector('#fm-tac').hidden && document.querySelector('#fm-buy').hidden), 'the TAC field and the buy-TAC warning are gone');
+      await page.click('#farm-host .quick [data-q="0.1"]');
+      ok(await until(page, () => /Goes in/.test(document.querySelector('#fm-rcpt')?.textContent || '') && !document.querySelector('#fm-go').disabled && document.querySelector('#fm-go').textContent === 'Add liquidity'), `the form quotes 0.1 ETH alone (${await text(page, '#fm-rcpt')})`);
+      ok(/Two confirmations/.test(await text(page, '#fm-rcpt')) && /Network fee/.test(await text(page, '#fm-rcpt')), 'it says there are two confirmations and shows the fee');
+      await shot(page, 'zap-quote');
+      await page.click('#fm-go');
+      ok(await until(page, () => /Added\./.test(document.querySelector('#fm-status')?.textContent || '') && /in your wallet/.test(document.querySelector('#fm-status')?.textContent || ''), null, 25000), `the zap goes through (${await text(page, '#fm-status')})`);
+      const [zp, mv] = st.sent, shares = zapShares(E18 / 10n, R0);
+      ok(st.sent.length === 2 && lc(zp.to) === FARM && zp.data.startsWith('0x8703a0d8') && BigInt(zp.value) === E18 / 10n, `first the zap with exactly the 0.1 ETH, no approval (${zp?.data?.slice(0, 10)})`);
+      ok(sel(zp.data, 0) === 0n && sel(zp.data, 1) === shares * 995n / 1000n && sel(zp.data, 2) > BigInt(Math.floor(Date.now() / 1000)), `it names the least it accepts (0.5% under the ${shares} shares quoted) and a deadline`);
+      ok(lc(mv.to) === FARM && mv.data.startsWith('0x2e1a7d4d') && sel(mv.data, 0) === shares && BigInt(mv.value || 0) === 0n, `then exactly the shares it minted move to the wallet (${mv?.data?.slice(0, 10)})`);
+      ok(await until(page, () => document.querySelector('#fm-amt').value === '' && document.querySelector('#fm-rcpt').hidden), 'the form is cleared');
+      clean(r, 'an ETH-only add');
+      await r.browser.close();
+    }
+    {
+      // the toggle: both ways, and the TAC does not fill in on the ETH-only side
+      const r = await openPage({ wallet: true }), { page } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#fm-go')?.textContent || ''));
+      ok(await page.evaluate(() => document.querySelector('#fm-mode [data-fm="eth"]').getAttribute('aria-pressed') === 'false' && !document.querySelector('#fm-tac').hidden), 'a wallet with TAC starts on ETH + TAC');
+      await page.click('#fm-mode [data-fm="eth"]');
+      await page.fill('#fm-amt', '0.2');
+      ok(await until(page, () => /Goes in/.test(document.querySelector('#fm-rcpt')?.textContent || '') && document.querySelector('#fm-tac').hidden && document.querySelector('#fm-tacamt').value === ''), 'ETH only hides the TAC field and leaves it empty');
+      await page.click('#fm-mode [data-fm="pair"]');
+      ok(await until(page, () => !document.querySelector('#fm-tac').hidden && document.querySelector('#fm-tacamt').value === '2000' && document.querySelector('#fm-go').textContent === 'Add liquidity'), 'back to both coins, the TAC fills in at the pool\'s ratio again');
+      await r.browser.close();
+    }
+    {
+      // the price moves between the quote and the press: nothing is sent
+      const r = await openPage({ wallet: true, st: { tac: 0n } }), { page, st } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#fm-go')?.textContent || ''));
+      await page.click('#farm-host .quick [data-q="0.1"]');
+      await until(page, () => document.querySelector('#fm-go').textContent === 'Add liquidity' && !document.querySelector('#fm-go').disabled);
+      st.zapScale = 0.9;
+      await page.click('#fm-go');
+      ok(await until(page, () => /price moved/.test(document.querySelector('#fm-status')?.textContent || '')), 'a price that moved against the quote says so');
+      ok(st.sent.length === 0, `and sends nothing (${st.sent.length} sent)`);
+      await r.browser.close();
+    }
+    {
+      // the move to the wallet fails: the shares are said to be waiting in the old farm, and one press moves them
+      const r = await openPage({ wallet: true, st: { tac: 0n, failUnstake: true } }), { page, st } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#fm-go')?.textContent || ''));
+      await page.click('#farm-host .quick [data-q="0.1"]');
+      await until(page, () => document.querySelector('#fm-go').textContent === 'Add liquidity' && !document.querySelector('#fm-go').disabled);
+      await page.click('#fm-go');
+      ok(await until(page, () => /not in your wallet yet/.test(document.querySelector('#fm-status')?.textContent || ''), null, 25000), `a failed second step is told plainly (${await text(page, '#fm-status')})`);
+      ok(st.sent.length === 1 && st.sent[0].data.startsWith('0x8703a0d8'), 'only the zap was sent');
+      st.failUnstake = false;
+      ok(await until(page, () => !!document.querySelector('#fm-unstake'), null, 20000), 'the old farm block offers Move shares to my wallet');
+      await page.click('#fm-unstake');
+      ok(await until(page, () => /Done\./.test(document.querySelector('#fm-pos-status')?.textContent || ''), null, 25000), 'one press moves them');
+      ok(st.sent.length === 2 && st.sent[1].data.startsWith('0x2e1a7d4d') && sel(st.sent[1].data, 0) === zapShares(E18 / 10n, R0), 'with exactly the shares staked');
+      await r.browser.close();
+    }
+  }
   if (runs('mine')) {
     const lp = 100n * E18;                                                            // 10% of the pool: 0.3 ETH + 3,000 TAC
     const r = await openPage({ wallet: true, st: { lp, mine: { daysCredited: 3, streak: 2, creditedWei: String(12n * E18) } } }), { page, st } = r;
