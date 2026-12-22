@@ -119,6 +119,11 @@ contract DeployBridgeGate is Script {
         return MINT_SMOKE_PROOF;
     }
 
+    /// Whether the Ethereum-reflection guest can read this chain (virtual so a test can stand in a chain of its own).
+    function realGateChainIsReadable() public view virtual returns (bool) {
+        return block.chainid == 1;
+    }
+
     /// Where the optional variables are read from (virtual so a test supplies its own without touching the shared process environment).
     function envAddr(string memory name, address dflt) public view virtual returns (address) {
         return vm.envOr(name, dflt);
@@ -297,6 +302,10 @@ contract DeployBridgeGate is Script {
             return w;
         }
 
+        // The Ethereum-reflection guest reads Ethereum MAINNET's beacon chain only (MAINNET_PINS: genesis validators root and fork
+        // schedule are constants of the guest), so a gate anywhere else can never take a first attestation, and until one lands it
+        // keeps accepting cross-outs it can never reflect. A real gate is mainnet's; other chains are mock-only (above).
+        require(realGateChainIsReadable(), "a real gate is only for Ethereum mainnet: the Ethereum-reflection guest reads no other chain");
         w.sp1Verifier = _pinned("GATE_SP1_VERIFIER", sp1VerifierPin());
         w.relayVKey = _pinnedKey("GATE_RELAY_VKEY", relayVKeyPin());
         w.mintVKey = _pinnedKey("GATE_MINT_VKEY", mintVKeyPin());

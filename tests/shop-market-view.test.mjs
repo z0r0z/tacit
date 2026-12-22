@@ -245,3 +245,31 @@ test('nextIndex: an on-screen picture before the ones found earlier; the first w
   assert.equal(M.nextIndex([], new Set(['a'])), 0);
   assert.equal(M.nextIndex(null, new Set(['a'])), 0);
 });
+
+test('withFloors: the hours before the first listing and after the last are cut, so the line fills the chart; no floor anywhere leaves the points whole', () => {
+  // the shape of a real new collection: seven empty hours, then a floor
+  const ps = [pt(14, null, null, 0), pt(13, null, null, 0), pt(12, null, null, 0), pt(6, 240, null, 5), pt(5, 240, null, 5), pt(4, 240, 1.04, 6), pt(3, 240, 1.04, 6), pt(1, null, null, 0)];
+  const cut = M.withFloors(ps);
+  assert.deepEqual(cut.map((p) => p.t), [NOW - 6 * H, NOW - 5 * H, NOW - 4 * H, NOW - 3 * H], 'first to last point with a floor in either currency');
+  const g = M.lineFor(cut, 'floorTac', { w: 600, h: 140, px: 6, py: 12 });
+  assert.equal(g.dots[0].x, 6); assert.equal(g.dots[g.dots.length - 1].x, 594, 'the line runs from edge to edge');
+  const ge = M.lineFor(cut, 'floorEth', { w: 600, h: 140, px: 6, py: 12 });
+  assert.equal(ge.dots[0].i, 2, 'the ETH floor starts where it started');
+  assert.equal(M.withFloors([pt(2, null), pt(1, null)]).length, 2, 'nothing listed: the points are left as they were');
+  assert.deepEqual(M.withFloors([]), []); assert.deepEqual(M.withFloors(null), []);
+});
+
+test('lineFor: a level floor is a line in the middle with no shaded block under it; a floor that moved is shaded', () => {
+  const flat = M.lineFor([pt(3, 240), pt(2, 240), pt(1, 240)], 'floorTac', { w: 600, h: 140 });
+  assert.ok(flat.d.startsWith('M')); assert.equal(flat.area, '', 'nothing to shade for a level floor');
+  assert.ok(flat.dots.every((q) => q.y === 70));
+  const moved = M.lineFor([pt(3, 240), pt(2, 300), pt(1, 280)], 'floorTac', { w: 600, h: 140 });
+  assert.ok(moved.area.startsWith('M') && moved.area.endsWith('Z'));
+});
+
+test('axisEnds: the first and last time of the points in UTC, nothing for no points; lineFor puts a level line where it is asked to', () => {
+  assert.deepEqual(M.axisEnds([]), []); assert.deepEqual(M.axisEnds(null), []);
+  assert.deepEqual(M.axisEnds([{ t: 1797840000 }, { t: 1797868800 + 60 }]), ['Dec 21 08:00', 'Dec 21 16:01']);
+  const lo = M.lineFor([pt(2, 5), pt(1, 5)], 'floorTac', { w: 600, h: 100, flatAt: 0.4 });
+  assert.ok(lo.dots.every((q) => q.y === 40), 'flatAt sets the height of a level line');
+});

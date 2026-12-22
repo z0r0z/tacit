@@ -1,0 +1,8 @@
+{
+  "forge": "v1.5.1",
+  "solc": "0.8.39",
+  "libs": {
+    "forge-std": { "repo": "https://github.com/foundry-rs/forge-std", "tag": "v1.16.1", "commit": "620536fa5277db4e3fd46772d5cbc1ea0696fb43" },
+    "solady": { "repo": "https://github.com/Vectorized/solady", "tag": "v0.1.26", "commit": "acd959aa4bd04720d640bf4e6a5c71037510cc4b" }
+  }
+}

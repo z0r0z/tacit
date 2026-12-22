@@ -335,8 +335,9 @@ input::placeholder { color: var(--mute); opacity: .7; }
 @media (hover: hover) { .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
 .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
 .linkbtn:hover { color: var(--ink); }
-.slip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 0; font-size: 12px; }
-.slip .seg button { min-height: 24px; padding: 2px 10px; font-size: 12px; }
+.slip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 14px 0 0; font-size: 12px; }
+.slip .seg { display: flex; flex-wrap: wrap; max-width: 100%; margin-left: auto; }      /* a choice too wide for the row goes under its label, and if it is still too wide its buttons wrap: none of them spills out of the pill */
+.slip .seg button { flex: 1 1 auto; min-height: 24px; padding: 2px 10px; font-size: 12px; }
 .ack { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; cursor: pointer; }
 .ack input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
 .kv b.err { color: var(--down); }
@@ -352,16 +353,6 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .status { font-size: 12.5px; min-height: 0; margin-top: 12px; overflow-wrap: anywhere; }
 .status:empty { margin-top: 0; }
 .status a { color: var(--ink); }
-/* Borrow against TAC: a line and a link to the vault page, sized to what the wallet's TAC could borrow once that is read. Its height is held from the first paint
-   (two lines of text and the link), so the figures arriving move nothing. */
-.bw { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-height: 108px; margin: 14px 0 0; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; font-size: 12.5px; }
-.bw p { margin: 0; }
-.bw-l { color: var(--mute); } .bw-l b { color: var(--ink); font-weight: 500; }
-.bw-a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-.bw-go { display: inline-flex; align-items: center; min-height: 34px; padding: 4px 12px; border: 1px solid var(--ink); border-radius: 10px; color: var(--ink); font-weight: 500; text-decoration: none; transition: background .15s, color .15s; }
-.bw-go:hover { background: var(--ink); color: var(--card); }
-.bw-alt { color: var(--mute); } .bw-alt:hover { color: var(--ink); }
-@media (min-width: 600px) and (max-width: 980px) { .bw { min-height: 88px; } }
 
 /* where it trades */
 .table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -505,7 +496,7 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
 .lim-px { margin-bottom: 6px; } .lim-px input { font-size: 22px; } .lim-part { margin-top: 10px; }
 .p-ticket.on-btc #tk-type { display: none; }
-.p-ticket.on-btc > :not(h2):not(#tk-venue):not(#btc-ticket):not(#bw):not(#stk-alt) { display: none !important; }
+.p-ticket.on-btc > :not(h2):not(#tk-venue):not(#btc-ticket):not(#stk-alt) { display: none !important; }
 /* The venue switch at the top of the ticket (Ethereum | Bitcoin): across the ticket, with the chart's buttons' look, and on a phone, where the ticket comes first, it is what shows Bitcoin is there */
 #tk-venue { display: grid; grid-auto-columns: minmax(0, 1fr); margin: 0 0 14px; } #tk-venue[hidden] { display: none; } #tk-venue button { min-height: 34px; } @media (pointer: coarse) { #tk-venue button { min-height: var(--tap); } }
 #btc-ticket .bt { margin: 0 0 16px; display: grid; gap: 12px; } #btc-ticket .bt > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
@@ -787,8 +778,8 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
   .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
 }
-/* seven tabs need about 720px in one row: below that, four and three */
-@media (max-width: 719px) {
+/* eight tabs need about 820px in one row: below that, four and four */
+@media (max-width: 839px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
@@ -924,7 +915,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=6480c283" defer></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
+<script type="module" src="/chrome.js?cb=feb65427"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -978,6 +970,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
             <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
+            <a href="/pq/#qday"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path fill-rule="evenodd" d="M6 3h2v2H6zM16 3h2v2h-2zM8 5h2v2H8zM14 5h2v2h-2zM6 7h12v2H6zM4 9h16v6H4zM8 11v2h2v-2zM14 11v2h2v-2zM2 11h2v6H2zM20 11h2v6h-2zM6 15h2v4H6zM16 15h2v4h-2zM8 19h3v2H8zM13 19h3v2h-3z"/></svg>Q-Day</a>
             </div>
           </details>
         </nav>

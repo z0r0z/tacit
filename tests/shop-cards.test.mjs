@@ -2,11 +2,11 @@
 // wallet signs it, prices, names and the art a collection's tokenURI carries.
 //   node --test tests/shop-cards.test.mjs
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
   setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
-  untilText, expiryIn } from '../dapp/shop/cards.js';
+  untilText, expiryIn, NORMIES, WNS, GNS, sameAddress } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
 const E18 = 10n ** 18n, w32 = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -263,7 +263,7 @@ test('FACE Contributors is a collection like the others: its kind, name, ids and
 });
 
 test('the vanity market: its tokens are cards, named and drawn from the address, with calldata cast agrees with', () => {
-  assert.equal(collectionOf(VANITY_MARKET).key, 'vanity'); assert.equal(WIDE.length, 1);
+  assert.equal(collectionOf(VANITY_MARKET).key, 'vanity'); assert.equal(WIDE[0].key, 'vanity', 'the vanity market stays first');
   assert.equal(kindOf(VANITY_MARKET, 309421054820797419522793658475n), 'vanity');
   assert.equal(cardName(VANITY_MARKET, 5n), 'Vanity address');
   assert.ok(KINDS.some(([k]) => k === 'vanity'));
@@ -370,4 +370,20 @@ test('a tiny amount shows its digits and is never "0"', () => {
   assert.equal(amountSafe(10n * E18, 4), '10'); assert.equal(amountSafe(8660000000000000000n, 2), '8.66');
   assert.equal(amountSafe(0n, 4), '0', 'nothing is nothing');
   assert.equal(amountSafe(10n ** 15n, 4), '0.001');
+});
+
+test('Normies, Wei Name Service and Gwei Name Service are shop collections that are not scanned by id: kind, name, the shop\'s allow check, and a static chip picture each', () => {
+  assert.equal(NORMIES, '0x9eb6e2025b64f340691e424b7fe7022ffde12438');
+  assert.equal(WNS, '0x0000000000696760e15f265e828db644a0c242eb');
+  assert.equal(GNS, '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6');
+  for (const [a, kind] of [[NORMIES, 'normies'], [WNS, 'wns'], [GNS, 'gns']]) {
+    assert.equal(kindOf(a, 1), kind); assert.equal(kindOf(a.toUpperCase().replace('0X', '0x'), 5n), kind, 'any letter case');
+    assert.ok(KINDS.some(([k]) => k === kind), `${kind} has a chip`);
+    assert.equal(collectionOf(a)?.key, kind); assert.ok(WIDE.some((c) => c.key === kind && sameAddress(c.address, a)));
+    assert.equal(allowedData(a), '0xd63a8e11' + '0'.repeat(24) + a.slice(2), 'the allow check the page asks the shop');
+    assert.ok(statSync(new URL(`../dapp/shop/chips/${kind}.webp`, import.meta.url)).size < 2048, `${kind}: a small static chip picture`);
+  }
+  assert.equal(cardName(NORMIES, 6829), 'Normie #6829');
+  assert.equal(new Set(WIDE.map((c) => c.address.toLowerCase())).size, WIDE.length, 'no collection twice');
+  assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other', 'any other collection is still not one of ours');
 });
