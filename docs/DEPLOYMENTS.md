@@ -168,7 +168,7 @@ Full ids are in [`FARMS.md`](./FARMS.md).
 
 ### TAC vaults
 
-> **The TAC vaults are paused in the app.** V2 is coming. You can still repay and withdraw. The contracts are unchanged.
+> **The TAC vaults are paused in the app.** V2 is coming. You can still repay, add TAC to a vault you have, and withdraw. The contracts are unchanged.
 
 Borrow TACD (a dollar) or TACE (ether) against TAC: no interest and a one-time borrow fee that goes to the ops multisig
 (the reserve). Two `TacVault`s share one `TacVaultRouter`, which makes the oracle's price records, moves TAC in with a permit and

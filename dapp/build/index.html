@@ -740,7 +740,7 @@ await broadcast.completeCrossOutOnBitcoin({ ...r, ...r.crossOuts[0], block: r.et
     <li><b>Borrow</b> cUSD with <code>tacit.defiActions(walletPriv).openCdp</code>: 150% collateral to mint, liquidation below 130%. Mint at fee 0. Derive the position’s keys from the wallet key as <code>btc-borrow.js</code> does, so <code>recover</code> finds the loan.</li>
   </ol>
   <h3>TACD and TACE, against TAC</h3>
-  <p><b>The TAC vaults are paused in the app. V2 is coming. You can still repay and withdraw.</b> The contracts are unchanged. Two vaults take TAC as collateral: one lends TACD, a dollar, the other TACE, an ether. <code>TacVaultRouter</code> moves TAC in with a permit and borrows in one transaction. Read a vault with <code>totalDebt()</code>, <code>debtCeiling()</code> and <code>vaults(owner)</code>. The app is <a href="/vault/">tacit.finance/vault</a>.</p>
+  <p><b>The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw.</b> The contracts are unchanged. Two vaults take TAC as collateral: one lends TACD, a dollar, the other TACE, an ether. <code>TacVaultRouter</code> moves TAC in with a permit and borrows in one transaction. Read a vault with <code>totalDebt()</code>, <code>debtCeiling()</code> and <code>vaults(owner)</code>. The app is <a href="/vault/">tacit.finance/vault</a>.</p>
 </section>
 
 <!-- ─────────────── Pay pool ─────────────── -->
