@@ -2089,25 +2089,12 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     p.asset === Number(asset) && p.amount === String(value) && p.payload &&
     rows.some(r => r.escrow.toLowerCase() === String(p.recipient).toLowerCase() &&
       r.intent.to.toLowerCase() === intent.to.toLowerCase()));
-  if (previous) {
-    const before = storageGet(intentKey(short));
-    if (await options.confirmNewSwap?.() !== true) throw said('Check the unsent withdrawal in the Starfish wallet first. No new withdrawal was sent.');
-    if (!current()) throw new Error('Wallet changed before the withdrawal.');
-    if (storageGet(intentKey(short)) !== before) throw said('Saved swaps changed. Review them before trying again.');
-  }
-  const beforeProof = storageGet(intentKey(short));
-  const checkSpend = () => {
-    if (!current()) throw new Error('Wallet changed before the withdrawal.');
-    if (sendLocked(wallet)) throw new Error('An earlier spend is still landing. No new withdrawal was sent.');
-  };
-  let announced = false;
-  const beforePost = async () => {
-    checkSpend();
-    if (announced) return;
-    // A background receipt check can finish older swaps while this proof is made.
+  let snapshot = storageGet(intentKey(short));
+  const checkHistory = () => {
+    // A background receipt check can finish older swaps during the repeat prompt or proving.
     // Accept only those status transitions. Preserve every other field and row order.
     const latest = storageGet(intentKey(short));
-    if (latest !== beforeProof) {
+    if (latest !== snapshot) {
       let updated;
       try { updated = JSON.parse(latest); } catch { /* reject unreadable history below */ }
       let completed = false;
@@ -2120,7 +2107,23 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
         }
       }
       if (!completed || encodeIntents(rows) !== latest) throw said('Saved swaps changed. Review them before trying again.');
+      snapshot = latest;
     }
+  };
+  if (previous) {
+    if (await options.confirmNewSwap?.() !== true) throw said('Check the unsent withdrawal in the Starfish wallet first. No new withdrawal was sent.');
+    if (!current()) throw new Error('Wallet changed before the withdrawal.');
+    checkHistory();
+  }
+  const checkSpend = () => {
+    if (!current()) throw new Error('Wallet changed before the withdrawal.');
+    if (sendLocked(wallet)) throw new Error('An earlier spend is still landing. No new withdrawal was sent.');
+  };
+  let announced = false;
+  const beforePost = async () => {
+    checkSpend();
+    if (announced) return;
+    checkHistory();
     rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
     const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
     if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');

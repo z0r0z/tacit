@@ -312,3 +312,52 @@ test('a new nonce cannot silently republish a saved unsent withdrawal', async ()
   assert.equal(calls.filter(x => x === 'publish').length, 2);
   assert.equal(rows().length, 2);
 });
+
+test('repeat withdrawal accepts only background completions during consent and proving', async () => {
+  const short = 'tacit2:test', key = 'tacit-v2-intents:' + short;
+  for (const mode of ['complete', 'mixed', 'noHash', 'cancel', 'stale', 'revert']) {
+    const { calls, rows, swap, receipt } = swapFixture();
+    await assert.rejects(swap(), /stop before posting/);
+    const [saved] = JSON.parse(localStorage.getItem(key));
+    W.pendingPut(short, { id: 'local:old', status: 'unsent', kind: 'send', asset: 3,
+      amount: '1000000000', recipient: saved.escrow, payload: '0x01' });
+    const older = [1, 2, 3].map(i => ({ ...saved, escrow: '0x' + String(i).repeat(40),
+      status: 'pending', attempt: String(i), txHash: receipt.transactionHash }));
+    if (mode === 'noHash') older[0].txHash = null;
+    localStorage.setItem(key, JSON.stringify([saved, ...older]));
+    W.configure({ intentReads: async () => Array(3).fill('0x' + word(0)) });
+    let active = true, prompts = 0, expected;
+    const attempt = swap({
+      current: () => active,
+      async confirmNewSwap() {
+        prompts++;
+        for (const i of [2, 3]) assert.equal((await W.refreshIntent(short, rows()[i], () => true)).state, 'done');
+        const history = JSON.parse(localStorage.getItem(key));
+        if (mode === 'mixed') history[0].intent.to = older[0].escrow;
+        if (mode === 'noHash') history[1].status = 'done';
+        if (mode === 'stale') active = false;
+        expected = JSON.stringify(history);
+        localStorage.setItem(key, expected);
+        return mode !== 'cancel';
+      },
+      onStage(stage) {
+        if (stage !== 'proof') return;
+        const history = JSON.parse(localStorage.getItem(key));
+        history[1].status = 'done';
+        if (mode === 'revert') history[2].status = 'pending';
+        expected = JSON.stringify(history);
+        localStorage.setItem(key, expected);
+      },
+    }, undefined, eth, 2n);
+    await assert.rejects(attempt, mode === 'complete' ? /stop before posting/ : mode === 'cancel' ? /unsent withdrawal/
+      : mode === 'stale' ? /Wallet changed/ : /Saved swaps changed/);
+    assert.equal(prompts, 1);
+    assert.equal(calls.filter(x => x === 'prove').length, ['complete', 'revert'].includes(mode) ? 2 : 1);
+    assert.equal(calls.filter(x => x === 'publish').length, mode === 'complete' ? 2 : 1);
+    if (mode === 'complete') {
+      assert.deepEqual(JSON.parse(localStorage.getItem(key)).slice(0, 4), [saved, ...older.map(r => ({ ...r, status: 'done' }))]);
+      assert.equal(rows().length, 5);
+      assert.equal(rows()[4].status, 'announced');
+    } else assert.equal(localStorage.getItem(key), expected);
+  }
+});
