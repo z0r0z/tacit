@@ -3,8 +3,8 @@ import Tacit.CurrentParameters
 /-!
 # Private WHIR geometry and the narrow query margin
 
-Source: Ziren 6a9a8f27af5573394a4ee6965e16056d7e473a7d,
-whir/zk.rs:127-192,356-365,443-479,669-696,935-1008,1596-1647,1716-1758;
+Source: the Ziren commit pinned in `source-lock.json`,
+whir/zk.rs:127-200,380-389,467-503,693-720,960-1033,1621-1672,1741-1783;
 whir/sumcheck.rs:116-159.
 
 The adjacent fold and row-major address algebra below explain why both the
@@ -237,6 +237,13 @@ theorem final_mix_source_is_conservative : Dominates sourceMix trueMix := by dec
 theorem both_final_mix_exact_floors :
     lineCertificate sourceMix 119 = true ∧ lineCertificate sourceMix 120 = false ∧
     lineCertificate trueMix 119 = true ∧ lineCertificate trueMix 120 = false := by decide
+
+/-- Floor 119 plus a 13.5-bit lower certificate for the capped 14-bit grind
+reaches the 129.5-bit component target. This is accounting only; it is not an
+assumption-free theorem that grinding reduces an adversary's probability. -/
+theorem final_mix_credited_target :
+    lineCertificate sourceMix 119 = true ∧ GrindCredit (finalMixPow 27) 27 ∧
+    259 ≤ 2*119+27 := by decide
 
 /-- The narrow query uses coefficient count K, not the theorem degree D=K-1. -/
 def narrowQuery : QueryTerm := ⟨"private/21/2",545,1048576,1,23,112⟩

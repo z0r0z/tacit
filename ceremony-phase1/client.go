@@ -44,6 +44,7 @@ type ClientOptions struct {
 	Lane           string            // "" for a person; "pool" for a prover-pool machine, which waits behind every person
 	Community      *CommunityOptions // nil: the ordinary line; set: prove a wallet's TAC, .wei or zOrgz for the community lane (people only, not the pool)
 	Workdir        string            // where the head and the contribution are written (removed by Cleanup)
+	DownloadDir    string            // optional private directory for public input, on the same filesystem as Workdir
 	Poll           time.Duration     // how often to poll; zero: as the coordinator asks
 	Log            func(string)      // status lines
 	Progress       io.Writer         // progress lines (nil: none)
@@ -377,7 +378,7 @@ func (c *Client) Contribute(ctx context.Context) (*Receipt, string, error) {
 	in := filepath.Join(c.o.Workdir, fmt.Sprintf("phase1-%d", slot.Index))
 	out := filepath.Join(c.o.Workdir, fmt.Sprintf("phase1-%d", slot.Index+1))
 	c.track(in, in+".part", out, out+".tmp")
-	if err := c.download(ctx, c.base+slot.URL, in, slot.Size, slot.SHA256, fmt.Sprintf("downloading phase1-%d", slot.Index)); err != nil {
+	if err := c.downloadHead(ctx, slot, in); err != nil {
 		return nil, "", err
 	}
 	if err := c.lostErr(); err != nil {
@@ -682,7 +683,12 @@ func (c *Client) uploadBody(ctx context.Context, src io.Reader, size int64, foll
 
 // download url to path, resuming a partial file after a dropped connection, and check its size and SHA-256.
 func (c *Client) download(ctx context.Context, url, path string, size int64, sha, label string) error {
-	part := path + ".part"
+	return c.downloadPart(ctx, url, path+".part", path, size, sha, label)
+}
+
+var errHeadHash = errors.New("download SHA-256 mismatch")
+
+func (c *Client) downloadPart(ctx context.Context, url, part, path string, size int64, sha, label string) error {
 	for attempt := 0; ; attempt++ {
 		err := c.downloadOnce(ctx, url, part, size, label)
 		if err == nil {
@@ -712,7 +718,7 @@ func (c *Client) download(ctx context.Context, url, path string, size int64, sha
 	if sum != sha {
 		os.Remove(part)
 		os.Remove(part + ".done")
-		return fmt.Errorf("the downloaded file hashes to %s, not the coordinator's %s", sum, sha)
+		return fmt.Errorf("%w: the downloaded file hashes to %s, not the coordinator's %s", errHeadHash, sum, sha)
 	}
 	return os.Rename(part, path)
 }

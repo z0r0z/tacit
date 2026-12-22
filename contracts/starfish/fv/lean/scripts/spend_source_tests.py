@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 from differential import tool
+import lock as source_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEND = ROOT.parents[1] / "spend"
@@ -29,19 +30,19 @@ def main():
         for name in TESTS:
             command = [cargo,"test","--locked","--release","--lib","tests::"+name,
                        "--","--exact","--nocapture"]
-            title = "RUN: " + " ".join(command)
+            title = source_lock.scrub("RUN: " + " ".join(command))
             output.write(title+"\n"); output.flush()
             print(title,flush=True)
             result = subprocess.run(command,cwd=SPEND,env=env,text=True,
                                     stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-            output.write(result.stdout)
+            output.write(source_lock.scrub(result.stdout))
             output.write(f"EXIT: {result.returncode}\n"); output.flush()
             if result.returncode or not re.search(r"test result: ok\. 1 passed; 0 failed;",result.stdout):
                 print(result.stdout)
                 raise SystemExit(result.returncode or 1)
             print("PASS: "+name,flush=True)
     (ROOT/"validation/spend-implementation-tests.json").write_text(json.dumps(dict(
-        source_commit=json.loads((ROOT/"source-lock.json").read_text())["current_tacit"],tests=TESTS,
+        source_commit=source_lock.current_tacit(),tests=TESTS,
         passed=4,failed=0,scope="Four existing focused implementation tests; no complete Rust test-suite or proof-system soundness claim."),indent=2)+"\n")
 
 

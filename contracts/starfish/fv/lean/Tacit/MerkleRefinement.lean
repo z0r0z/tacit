@@ -1,12 +1,12 @@
 import Tacit.NullifierTree
 
 /-!
-# N3: complete Merkle trees, genuine paths, and the two insertion writes
+# Complete Merkle trees, genuine paths, and the two insertion writes
 
 A height-indexed full binary tree is represented by all `2^height` leaves.
 Parents hash adjacent even/odd children recursively. This matches
-`block/src/lib.rs:272-278` and `nf_tree.rs:36-57` at
-d26310b301a38dbaf3d936671218566ec77bcf45. Hashes remain arbitrary natural
+`block/src/lib.rs:272-278` and `nf_tree.rs:36-57` (the commit pinned in
+`source-lock.json`). Hashes remain arbitrary natural
 numbers and compression is an arbitrary function: these are deterministic
 Merkle-algorithm facts, not collision-resistance claims.
 

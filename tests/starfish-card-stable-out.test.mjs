@@ -1,0 +1,154 @@
+// Withdraw as a stablecoin (DAI out as USDC, USDT or USDS): the picker on the Withdraw tab, the price line, the confirmation text, the swaps-to-finish
+// list, and the wallet's own calldata for the Curve and Uniswap legs checked against `cast calldata`. Real card.js and card markup in jsdom, chain reads stubbed.
+//   node --test tests/starfish-card-stable-out.test.mjs
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { JSDOM } from './_jsdom.mjs';
+
+const DAPP = new URL('../dapp/', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  if (s.startsWith('/') && s.endsWith('.js')) return { url: new URL('.' + s, ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  const r = await next(s, c);
+  return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
+}`));
+
+const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+const dom = new JSDOM(html, { url: 'https://tacit.finance/starfish/', pretendToBeVisual: true });
+const { window } = dom;
+for (const k of ['document', 'location', 'history', 'localStorage', 'Event', 'HTMLElement', 'URL']) {
+  try { Object.defineProperty(globalThis, k, { value: window[k] ?? globalThis[k], configurable: true, writable: true }); } catch { /* already there */ }
+}
+globalThis.window = window;
+globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
+globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
+globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+
+// DAI paid 1:1 less 0.014% for USDC, as the zap's own view would say; the node's state and fee as a quiet beta
+const quotes = [];
+const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
+const fee = (id) => ({ asset: id, pool: '250000000000', shares: '250000000000', depositFee: '10010011', least: '1000', tip: '10000000', fee: '10000000', cap: '1000000000000000', depositRoom: '1' });
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url);
+  const json = (v) => ({ ok: true, status: 200, headers: new Map(), json: async () => v, text: async () => JSON.stringify(v) });
+  if (u.endsWith('/fee')) return json({ assets: [1, 2, 3, 4].map(fee), height: 1, feeTo: '0x' + '11'.repeat(20) });
+  if (u.endsWith('/state')) return json({ height: 1, pools: [1, 2, 3, 4].map((a) => ({ asset: a, cap: '1000000000000000', pool: '250000000000', shares: '250000000000' })) });
+  if (init.body) {
+    const b = JSON.parse(init.body), calls = Array.isArray(b) ? b : [b];
+    const out = calls.map((c) => {
+      if (c.method === 'eth_call') {
+        const d = c.params[0].data;
+        if (d.startsWith('0x5e0d443f')) { const amt = BigInt('0x' + d.slice(-64)); quotes.push(amt); return { jsonrpc: '2.0', id: c.id, result: word(amt / 10n ** 12n * 99_986n / 100_000n) }; }
+        if (d.startsWith('0xc6a5026a')) { const amt = BigInt('0x' + d.slice(10 + 64 * 2, 10 + 64 * 3)); quotes.push(amt); const cap = 55n * 10n ** 18n; return { jsonrpc: '2.0', id: c.id, result: word((amt > cap ? cap : amt) * 99_900n / 100_000n) }; }   // a thin pool quotes a partial fill
+        return { jsonrpc: '2.0', id: c.id, result: word(0) };
+      }
+      return { jsonrpc: '2.0', id: c.id, result: '0x1' };
+    });
+    return json(Array.isArray(b) ? out : out[0]);
+  }
+  return json({});
+};
+
+// the page's private route is the stub: the node's fee and state come straight back
+(globalThis.__tacitV2 ||= {}).routeFetch = globalThis.fetch;
+await import('../dapp/starfish/card.js');
+await new Promise((r) => setTimeout(r, 1200));   // the card's first reads
+// a failed check says what it saw before the process ends
+const t = (name, fn) => test(name, async () => { try { await fn(); } catch (e) { console.error(`FAIL ${name}\n${String(e.message).split('\n').slice(0, 8).join('\n')}`); throw e; } });
+const $ = (id) => document.getElementById(id);
+const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const type = (v) => { const el = $('sfc-amt'); el.value = v; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
+const settle = (ms = 900) => new Promise((r) => setTimeout(r, ms));
+
+
+t('the Receive row shows only on Withdraw of DAI, and picking a coin shows the price line and the public-swap note', async () => {
+  assert.equal($('sfc-out').hidden, true, 'hidden on Deposit');
+  click(document.querySelector('[data-tab="withdraw"]'));
+  click(document.querySelector('[data-asset="dai"]'));
+  assert.equal($('sfc-out').hidden, false, 'shown on Withdraw of DAI');
+  assert.equal(document.querySelector('[data-out=""]').getAttribute('aria-pressed'), 'true');
+  click(document.querySelector('[data-out="usdc"]'));
+  assert.equal(document.querySelector('[data-out="usdc"]').getAttribute('aria-pressed'), 'true');
+  type('100');
+  await settle();
+  const text = document.body.textContent;
+  assert.match(text, /≈ 99\.\d+ USDC to that address/);
+  assert.match(text, /keeps at least 99\.\d+/);
+  assert.match(text, /The swap is public/);
+  assert.ok(quotes.length > 0, 'Curve\'s own view was asked');
+});
+
+t('USDS is priced by the Uniswap quoter, and ETH hides the row again', async () => {
+  quotes.length = 0;
+  click(document.querySelector('[data-out="usds"]'));
+  type('50');
+  await settle();
+  assert.match(document.body.textContent, /≈ 4\d\.\d+ USDS to that address/);
+  assert.ok(quotes.length > 0, 'the quoter was asked');
+  click(document.querySelector('[data-asset="eth"]'));
+  assert.equal($('sfc-out').hidden, true);
+});
+
+t('a pool too thin for the amount is refused with the way out, in the card and in the wallet', async () => {
+  click(document.querySelector('[data-asset="dai"]'));
+  click(document.querySelector('[data-out="usds"]'));
+  type('250');
+  await settle();
+  assert.match(document.body.textContent, /The USDS pool is too thin for that much right now/);
+  await assert.rejects(() => wm.stableExitPlan('usds', TO, 250n * 10n ** 18n), /too thin for this much/);
+  type('40');
+  await settle();
+  assert.match(document.body.textContent, /≈ 3\d\.\d+ USDS to that address/);
+});
+
+t('leaving Withdraw clears the choice', () => {
+  click(document.querySelector('[data-tab="deposit"]'));
+  click(document.querySelector('[data-tab="withdraw"]'));
+  click(document.querySelector('[data-asset="dai"]'));
+  assert.equal(document.querySelector('[data-out=""]').getAttribute('aria-pressed'), 'true');
+});
+
+// ---- the wallet's calldata, against `cast calldata`
+import { execFileSync } from 'node:child_process';
+const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+wm.configureV2Wallet({
+  chainId: 1,
+  readEach: async (to, data) => [await globalThis.fetch('x', { body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }) }).then((r) => r.json()).then((j) => j.result)],
+  read: async (to, data) => (await (await globalThis.fetch('x', { body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }) })).json()).result,
+});
+const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
+const hasCast = (() => { try { execFileSync('cast', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();   // foundry's `cast` is the reference encoder: without it the two calldata checks are skipped
+const DAI = '0x6B175474E89094C44Da98b954EedeAC495271d0F', TO = '0x' + 'ab'.repeat(20);
+
+t('the Curve legs: exchange(0, j, dx, floor) with the output swept to the typed address', async () => {
+  if (!hasCast) return;
+  const dx = 100n * 10n ** 18n;
+  for (const [key, j] of [['usdc', 1], ['usdt', 2]]) {
+    const plan = await wm.stableExitPlan(key, TO, dx);
+    const floor = plan.minOuts[0];
+    assert.equal(plan.calls.length, 1);
+    assert.equal(plan.calls[0].target, '0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7');
+    assert.equal(plan.calls[0].token, DAI);
+    assert.equal(plan.calls[0].amount, dx);
+    assert.equal(plan.calls[0].data, cast('calldata', 'exchange(int128,int128,uint256,uint256)', '0', String(j), String(dx), String(floor)));
+    assert.equal(plan.outTokens.length, 1);
+    assert.ok(floor > 0n && floor < plan.swap.quoted && floor >= plan.swap.quoted * 995n / 1000n, 'the floor is the quote less 0.5%');
+  }
+});
+
+t('the USDS leg: exactInputSingle pays the typed address itself, nothing is swept', async () => {
+  if (!hasCast) return;
+  const dx = 50n * 10n ** 18n, plan = await wm.stableExitPlan('usds', TO, dx), floor = plan.swap.floor;
+  assert.equal(plan.calls[0].target, '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45');
+  assert.equal(plan.calls[0].data, cast('calldata', 'exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))', `(${DAI},0xdC035D45d973E3EC169d2276DDab16f1e407384F,3000,${TO},${dx},${floor},0)`));
+  assert.equal(plan.outTokens.length, 0);
+  assert.equal(plan.minOuts.length, 0);
+});
+
+t('a coin this page does not route is refused before anything is built', async () => {
+  await assert.rejects(() => wm.stableExitPlan('usdx', TO, 10n ** 18n), /cannot be received here/);
+});
+
+after(() => { setTimeout(() => process.exit(process.exitCode || 0), 2500).unref?.(); });

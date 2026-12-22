@@ -66,6 +66,7 @@ dialog#sheet-wallet[data-wallet-fits] { overflow: clip; }
 #ws-in #ws-remembered .opt.mine:not([aria-busy="true"]) .opt-t::after { content: none; }
 #ws-in .ws-method-icon { position: absolute; inset-inline-start: 28px; top: calc(50% + 2px); display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--hair-2); border-radius: 50%; background: var(--card); }
 #ws-in .ws-method-icon .tk { width: 12px; height: 12px; }
+.wallet-recovery { display: flex; align-items: center; justify-content: center; min-height: 44px; }
 #ws-in .ws-passkey { min-height: 44px; margin-top: 9px; border-radius: 10px; text-decoration: none; }
 #ws-in .ws-passkey b { color: var(--ink); font-weight: 600; }
 #ws-in .ws-import #ws-paste { height: 48px; margin: 0; padding: 0 2px 0 16px; gap: 10px; border-radius: 12px; }

@@ -265,7 +265,8 @@ assert.deepEqual(q.weights, ['10000000000', '0', '3333333', '12048192771']);
 assert.ok(blockReady({ waiting: 0, forced: 1 }) && !blockReady({ waiting: 0 }));
 assert.ok(!blockReady({ waiting: 1, firstSeen: 0, now: 1000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }) && blockReady({ waiting: 1, firstSeen: 0, now: 5000, minSpends: 2, maxWaitMs: 5000, baseFee: 0 }));
 assert.equal(landCover({ have: 10n, base: 1n, tip: 1n, gas: 3n }), null);
-assert.deepEqual(landCover({ have: 8n, base: 1n, tip: 1n, gas: 3n }), { have: 8n, need: 9n });
+assert.equal(landCover({ have: 6n, base: 1n, tip: 1n, gas: 3n }), null, 'the margin is the landing cost itself, not twice it');
+assert.deepEqual(landCover({ have: 5n, base: 1n, tip: 1n, gas: 3n }), { have: 5n, need: 6n });
 // a block pays for itself, or draws on the daily subsidy, or is not built: the cheap-spend gas drain
 {
   const t = feeTerms({ ZIREN_LAND: 'builtin' });
@@ -293,18 +294,22 @@ assert.equal(blockPays({ worth: 0n, cost, spent: 0n, budget: cost }).ok, true, '
   assert.equal(blockPays({ worth: cost, cost, paused: true }).why, 'paused by the operator', 'the kill switch stops every build');
   assert.equal(blockPays({ worth: cost, cost, forced: true, paused: true }).ok, false);
   assert.deepEqual(blockPays({ worth: 0n, cost, spent: 1n, budget: cost, soft: true }), { ok: true, shortfall: cost, warn: 'the daily subsidy is spent' }, 'soft: an overspent budget warns and still builds');
-  // soft limits still stop a block that does not pay for itself past two hard stops (FR-6): three blocks' cost kept in the wallet, four times the budget
+  // a soft limit still stops a block that does not pay for itself past one hard stop (FR-6 revisited): four times the daily subsidy
   assert.equal(blockPays({ worth: 0n, cost, spent: cost * 4n, budget: cost, soft: true }).ok, false, 'soft: four times the daily subsidy spent is a hard stop');
   assert.equal(blockPays({ worth: 0n, cost, spent: cost * 3n, budget: cost, soft: true }).ok, true, 'soft: below four times the budget it still warns and builds');
-  assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n - 1n, soft: true }).ok, false, 'soft: a wallet under three blocks cost builds no block that does not pay');
-  assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n, soft: true }).ok, true);
+  // the 3x-landing-cost reserve for a subsidized block was removed (FR-6 revisited): landing is the cheapest thing the leader does, so a near-empty
+  // wallet still gets a subsidized block built; landCover, not blockPays, is what actually stops a landing it cannot pay for
+  assert.equal(blockPays({ worth: 0n, cost, have: 1n, soft: true }).ok, true, 'soft: no minimum-balance reserve blocks a subsidized block anymore');
+  assert.equal(blockPays({ worth: 0n, cost, have: 0n, soft: true }).ok, true, 'even an empty wallet is not stopped here');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, soft: true }).ok, true, 'soft: a block that pays for itself is built whatever the wallet holds');
   assert.equal(blockPays({ worth: 0n, cost, have: 1n, spent: cost * 9n, budget: cost, forced: true, soft: true }).ok, true, 'soft: a due forced entry is always served');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).warn, 'the leader wallet is below its minimum balance', 'soft: a low balance warns');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).ok, true);
   assert.equal(blockPays({ worth: cost, cost, paused: true, soft: true }).ok, false, 'soft never overrides the operator pause');
-  assert.equal(blockPays({ worth: cost, cost, have: 9n, minBalance: 10n }).ok, false, 'below the minimum balance nothing is built');
+  // minBalance never hard-stops a build anymore, in or out of soft mode: it only warns, whether or not the block pays for itself
+  assert.deepEqual(blockPays({ worth: cost, cost, have: 9n, minBalance: 10n }), { ok: true, shortfall: 0n, warn: 'the leader wallet is below its minimum balance' }, 'below the minimum balance a self-paying block still builds, just warns');
   assert.equal(blockPays({ worth: cost, cost, have: 10n, minBalance: 10n }).ok, true);
+  assert.deepEqual(blockPays({ worth: 0n, cost, have: 1n, minBalance: 10n, budget: cost }), { ok: true, shortfall: cost, warn: 'the leader wallet is below its minimum balance' }, 'a low balance only warns even when the block does not pay for itself and soft is not set');
   // an attacker's one cheap spend every 90 seconds: the day's subsidy runs out after budget / cost blocks, not 960
   const day = 86_400_000, led = subsidyLedger(day), budget = cost * 10n;
   let built = 0;
@@ -703,3 +708,10 @@ console.log('starfish leader units: all passed');
   assert.strictEqual(forcedYields({ ...base, now: 9_000 + 600 + 3600 }), false, 'nothing landed for the whole time: it builds');
 }
 
+
+{
+  const { medianBaseFee } = await import('../starfish-leader/fees.mjs');
+  assert.equal(medianBaseFee({ baseFeePerGas: ['0x5', '0x1', '0x384', '0x3', '0x4'] }, 9n), 4n, 'a spike does not move the median');
+  assert.equal(medianBaseFee({}, 9n), 9n);
+  assert.equal(medianBaseFee(null, 9n), 9n);
+}

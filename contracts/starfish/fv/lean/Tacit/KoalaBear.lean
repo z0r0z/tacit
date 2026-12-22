@@ -5,8 +5,8 @@ import Std
 
 Elementary divisor proofs and a kernel-evaluated trial-division certificate.
 No primality oracle, native evaluation, custom axiom, or external mathematics
-library is used.  The prime is the modulus in `spend/src/relation.rs:19` at
-`d26310b301a38dbaf3d936671218566ec77bcf45`.
+library is used.  The prime is the modulus in `spend/src/relation.rs:19` (the commit pinned in
+`source-lock.json`).
 -/
 namespace Tacit.KoalaBear
 

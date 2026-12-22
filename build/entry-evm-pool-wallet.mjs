@@ -10,6 +10,7 @@
 //   await w.receive.waiting()       → wei at the private ETH address, not yet swept
 //   await w.receive.sweep()         → sweeps it from the user's wallet, no fee   → tx hash
 //   await w.deposit(wei)            → deposits from the user's wallet            → tx hash
+//   await w.depositTo(bp1, wei)     → deposits to someone else's bp1… address    → tx hash
 //   await w.send(bp1, wei)          → private payment                            → tx hash
 //   await w.withdraw(0x…, wei)      → out of the pool to any address             → tx hash
 //   await w.withdrawStealth({ to, amount, pq? }) → stealth exit from an ETH pool (scheme 1, or ERC-8441 scheme 3
@@ -26,9 +27,11 @@
 //   await w.held()                  → escrows and wrap boxes a bridgeOut or toV1 paid that were not run: [{ box, kind, amount, late, … }]
 //   await w.finishHeld(box)         → finishes one from the user's wallet (or, past its deadline, returns it) → { hash, refunded }
 //                                     Pass a `store` that lasts: what opens a box is kept there.
+//   await w.backfill()              → with `partial`: reads the history before the catch-up point and returns what sync() does;
+//                                     `behind` is null once the balance is whole, still set if that history could not be read
 //   await w.rescan()                → rebuilds the synced state from chain logs alone (no keeper feed)
 //   await w.setArtifacts({ wasm, zkey, vk }) → the proving files, if not given at open
-//   w.terminate()                   → stops the prove worker
+//   w.terminate()                   → stops the built-in prove worker; a `prove` you passed is left alone
 // Each action takes an optional last argument { via: 'self' | 'relay', maxFee, onStep(msg) }. Without `relay`
 // everything is proved here and submitted by `provider`; with it, send and withdraw go through that keeper unless
 // via: 'self', and confirmed history is read from the keeper's /events feed, checked against the pool before it is
@@ -44,19 +47,26 @@
 //              object), or an async function returning them, called the first time an action proves; or nothing,
 //              then w.setArtifacts(...) before proving. Address, balance and sync never need them. Each file is
 //              checked against PIN before use.
+// prove:       async (input) => ({ proof, publicSignals }), as snarkjs.groth16.fullProve answers: the caller's own prover, used
+//              instead of the worker, e.g. in Node, which has no Worker global. Leave out `artifacts` then. The caller checks
+//              its own proving files against PIN and verifies each proof: here only the proof's shape and its public signals
+//              are checked. Run the prover yourself: it sees which notes a spend uses, their amounts and their nullifier keys.
 // relay:       a keeper base, …/evm-pool/keeper.   rpc: URL or URLs to read from instead of the provider.
 // chainId:     1, 8453, 4663 or 4326 (MegaETH: the core pool only, no move to or from it with bridgeOut); another chain
 //              with the suite takes deployBlock (and logChunk, the block range of one log read, 5000 by default).
 // store:       { get(k), set(k, v) } to keep the synced (view-level) state across loads.
+// partial:     true starts a wallet with nothing read at the pool's newest catch-up point (docs/EVM-POOL.md), so the first
+//              sync() is quick. Until backfill() has read the history before it, sync() returns `behind` ({ size, block },
+//              the point), and the balance and spends leave out the notes from before it: show such a balance as unfinished.
 
 import { poseidon2 } from 'poseidon-lite/poseidon2';
 import { poseidon3 } from 'poseidon-lite/poseidon3';
 import { poseidon4 } from 'poseidon-lite/poseidon4';
 import { poseidon5 } from 'poseidon-lite/poseidon5';
 import { poseidon7 } from 'poseidon-lite/poseidon7';
-import { makeEvmPoolZk } from '../dapp/evm-pool-zk.js';
+import { makeEvmPoolZk, publicSignals as signalsOf } from '../dapp/evm-pool-zk.js';
 import { evmPoolKeys, makeEvmPoolWallet as makeCore, jsonRpc } from '../dapp/evm-pool-wallet.js';
-import { vkHash } from '../dapp/evm-pool-zk-prover.js';
+import { vkHash, encodeProof } from '../dapp/evm-pool-zk-prover.js';
 import WORKER_SRC from 'evm-pool-worker-source';
 
 export const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9';
@@ -101,9 +111,10 @@ function startProver(art) {
   };
 }
 
-export async function makeEvmPoolWallet({ provider = null, chainId, identityKey, artifacts = null, relay = null, rpc = null, store = null, confirmations = 3, deployBlock = null, logChunk = null }) {
+export async function makeEvmPoolWallet({ provider = null, chainId, identityKey, artifacts = null, relay = null, rpc = null, store = null, confirmations = 3, deployBlock = null, logChunk = null, partial = false, prove = null }) {
   if (provider && !provider.request) throw new Error('provider must be an EIP-1193 provider');
   if (!provider && !rpc) throw new Error('give a provider, or rpc for a view-only wallet');
+  if (prove != null && typeof prove !== 'function') throw new Error('prove must be a function');
   const id = Number(chainId);
   const read = rpc ? jsonRpc(rpc) : (method, params = []) => provider.request({ method, params });
   if (Number(BigInt(await read('eth_chainId'))) !== id) throw new Error(`the RPC is not on chain ${id}`);
@@ -122,6 +133,15 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     }
     return (prover = startProver(art));
   };
+  const proveOwn = async (input) => {
+    // Read before the prover has the input: one that rewrote it could otherwise send a deposit to a note of its own.
+    const want = signalsOf(input);
+    const { proof, publicSignals } = (await prove(input)) ?? {};
+    const reads = (f) => { try { return f(); } catch { return false; } };
+    if (!Array.isArray(publicSignals) || !reads(() => encodeProof(proof))) throw new Error('prove must answer { proof, publicSignals } in the format of snarkjs');
+    if (publicSignals.length !== want.length || !reads(() => want.every((x, i) => BigInt(x) === BigInt(publicSignals[i])))) throw new Error('the prover answered for another statement');
+    return { proof, publicSignals: want };
+  };
 
   let from = null;
   const signer = provider && {
@@ -139,7 +159,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
 
   const keys = evmPoolKeys(zk, key);
   const w = makeCore({
-    zk, keys, keeper: relay, store, signer, prove: async (input) => (await getProver()).prove(input),
+    zk, keys, keeper: relay, store, signer, partial, prove: prove ? proveOwn : async (input) => (await getProver()).prove(input),
     chain: { chainId: id, pool: POOL, router: ROUTER, rpc: read, deployBlock: deployBlock ?? CHAINS[id]?.deployBlock ?? 0, logChunk: logChunk ?? CHAINS[id]?.logChunk, confirmations },
   });
   let last = null;
@@ -155,6 +175,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
       sweep: (o) => w.sweep(opts(o)),
     },
     deposit: (wei, o) => w.deposit({ amount: wei, ...opts(o) }),
+    depositTo: (to, wei, o) => w.depositTo({ to, amount: wei, ...opts(o) }),
     send: (to, wei, o) => w.send({ to, amount: wei, ...opts(o) }),
     withdraw: (to, wei, o) => w.withdraw({ to, amount: wei, ...opts(o) }),
     withdrawStealth: (a) => w.withdrawStealth(a),
@@ -163,6 +184,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     toV1: (wei, commit, o = {}) => w.toV1({ amount: wei, commit, ...opts(o) }),
     held: () => w.held(),
     finishHeld: (box, o) => w.finishHeld(box, opts(o)),
+    backfill: async () => { await w.backfill(); return (last = await w.sync()); },
     rescan: async () => (last = await w.rescan()),
     setArtifacts: async (a) => { art = await checkedArtifacts(a); prover?.terminate(); prover = null; },
     terminate: () => { prover?.terminate(); prover = null; },

@@ -53,6 +53,87 @@ await test('scoring: early bonus shrinks, and splitting a deposit changes nothin
   near(pts(rows(parts, [land(parts)], D0 + 1, q)), pts(rows([one], [land([one])], D0 + 1, q)), 1e-4);
 });
 
+await test('boost: a boostFrom step starts where the bonus was, never rises, keeps splitting free, and stops at its floor', () => {
+  const q = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50, boostFrom: [{ day: D0 + 2, halfEth: 200, floor: 1.5 }] }));
+  const k0 = P.firstCurve(q), k1 = P.nextCurve(k0, 240, q.boostFrom[0]);
+  near(P.extraAt(k1, 240), P.extraAt(k0, 240), 1e-12);
+  let prev = Infinity;
+  for (let c = 240; c < 5000; c += 7) { const e = P.extraAt(k1, c); assert.ok(e <= prev + 1e-12); assert.ok(e >= 0.5 - 1e-12); prev = e; }
+  near(P.extraAt(k1, 1e7), 0.5, 1e-9);
+  near(P.lotPoints(240, 30, q, k1) + P.lotPoints(270, 400, q, k1), P.lotPoints(240, 430, q, k1), 1e-6);
+  near(P.lotPoints(1e6, 2, q, k1), 1000 * 2 * 1.5, 1e-6);
+  // A floor above where the bonus already is cannot lift it.
+  const k2 = P.nextCurve(k0, 1e6, { halfEth: 50, floor: 3 });
+  near(P.extraAt(k2, 2e6), P.extraAt(k0, 1e6), 1e-12);
+});
+
+await test('boost: adding a boostFrom step changes no deposit that landed before its day', () => {
+  const base = { startDay: D0, bonusScale: 4, bonusHalfEth: 50 };
+  const q0 = P.parseParams(JSON.stringify(base)), q1 = P.parseParams(JSON.stringify({ ...base, boostFrom: [{ day: D0 + 3, halfEth: 300, floor: 2 }] }));
+  const early = [dep(4), dep(3, { payer: B })], late = dep(2, { day: D0 + 3 });
+  const blocks = [boot(), land(early), land([late], { day: D0 + 3 })], deposits = [...early, late];
+  const r0 = P.replay({ deposits, blocks, params: q0, excluded: new Set() }), r1 = P.replay({ deposits, blocks, params: q1, excluded: new Set() });
+  for (let i = 0; i < 2; i++) near(r1.lots[i].points, r0.lots[i].points, 1e-9);
+  assert.ok(r1.lots[2].points > r0.lots[2].points);
+  assert.ok(r1.lots[2].points / r1.lots[2].eth <= r1.lots[1].points / r1.lots[1].eth);
+});
+
+await test('boxes: a Box deposit moves the bonus when it lands, so crediting it later leaves everyone else as they were', () => {
+  const q = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50 }));
+  const BOX = '0x' + 'cc'.repeat(20);
+  const open = { ...dep(2, { payer: null, refund: BOX }), why: 'box' }, after = dep(3, { payer: B });
+  const blocks = [boot(), land([open]), land([after])];
+  const r0 = P.replay({ deposits: [open, after], blocks, params: q, excluded: new Set() });
+  const r1 = P.replay({ deposits: [{ ...open, payer: A, why: 'box-claim' }, after], blocks, params: q, excluded: new Set() });
+  near(r0.lots.find((l) => l.address === B).points, r1.lots.find((l) => l.address === B).points, 1e-9);
+  near(r0.lots[0].points, P.lotPoints(2, 3, q), 1e-9);
+  near(r1.lots.find((l) => l.address === A).points, P.lotPoints(0, 2, q), 1e-9);
+  // Before boxCurveDay a Box deposit does not move the bonus, credited or not.
+  const old = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50, boxCurveDay: D0 + 1 }));
+  const r2 = P.replay({ deposits: [{ ...open, payer: A, why: 'box-claim' }, after], blocks, params: old, excluded: new Set() });
+  near(r2.lots.find((l) => l.address === B).points, P.lotPoints(0, 3, q), 1e-9);
+});
+
+await test('cap rounds: open on their day at the ladder, slide across the caps room, a raise opens the next, earlier deposits are topped up', () => {
+  const q = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50, rounds: { day: D0 + 2, ladder: [2, 1.75, 1.6, 1.5] } }));
+  const capsAt = (day, ethCap) => ({ block: ++seq, logIndex: 0, time: day * DAY + 50, caps: [String(eth(ethCap)), null, null, null], priceWei: [String(WAD), '0', '0', '0'] });
+  const c0 = capsAt(D0 - 1, 1200);
+  // 200 ETH before the rounds (the launch curve ends near 1.9x), then 100 ETH into a 1200-ETH cap with 1000 in the pool: room 200.
+  const early = [dep(5, { payer: B }), ...Array.from({ length: 39 }, () => dep(5, { payer: B }))];
+  const e2 = early.map((d, i) => ({ ...d, time: (D0) * DAY + 100 + i, payer: '0x' + (i + 1).toString(16).padStart(40, '0') }));
+  const inRound = dep(4, { day: D0 + 2 }), later = dep(4, { day: D0 + 2, payer: B });
+  const blocks = [boot(), land(e2), land([inRound], { day: D0 + 2 }), land([later], { day: D0 + 2 })];
+  const r = P.replay({ deposits: [...e2, inRound, later], blocks, caps: [c0], params: q, excluded: new Set() });
+  assert.equal(r.round.index, 0); near(r.round.start, 2, 1e-12); near(r.round.end, 1.75, 1e-12); near(r.round.room, 200, 1e-6);
+  const real = r.lots.filter((l) => !l.topUp), ups = r.lots.filter((l) => l.topUp);
+  near(real.find((l) => l.key === inRound.key).points, 1000 * 4 * (2 + (2 - 0.25 * 4 / 200)) / 2, 1e-6);
+  // every earlier deposit ends at or above the per-ETH rate of every later one
+  const rate = new Map(real.map((l) => [l.key, l.points / l.eth]));
+  for (const u of ups) { const k = u.key.split(':to:')[0]; rate.set(k, rate.get(k) + u.points / real.find((l) => l.key === k).eth); }
+  const seqRates = real.map((l) => rate.get(l.key));
+  for (let i = 1; i < seqRates.length; i++) assert.ok(seqRates[i] <= seqRates[i - 1] + 1e-9, `deposit ${i} earns more per ETH than ${i - 1}`);
+  assert.ok(ups.length > 0 && ups.every((u) => u.landed === blocks[2].time), 'top-ups land with the deposit that set the higher rate');
+  // a raise opens round 2 from the rate in force, sliding to the next rung
+  const raise = capsAt(D0 + 3, 2000), after = dep(2, { day: D0 + 3, payer: A });
+  const r2 = P.replay({ deposits: [...e2, inRound, later, after], blocks: [...blocks, land([after], { day: D0 + 3 })], caps: [c0, raise], params: q, excluded: new Set() });
+  assert.equal(r2.round.index, 1); near(r2.round.start, P.roundLevel(r.round, r.counted), 1e-9); near(r2.round.end, 1.6, 1e-12);
+  // the rows of a day before the rounds began are the same with rounds on or off
+  const off = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50 }));
+  const rowsOf = (params, day) => P.dayRows({ deposits: [...e2, inRound, later], blocks, caps: [c0], params, excluded: new Set(), day });
+  assert.deepEqual(rowsOf(q, D0 + 2), rowsOf(off, D0 + 2));
+  // a top-up adds to what unlocks from the next day on, never takes from a day before
+  for (let day = D0 + 1; day <= D0 + 40; day++) {
+    const on = rowsOf(q, day), base = rowsOf(off, day);
+    for (const row of base) assert.ok((on.find((x) => x.address === row.address)?.points ?? 0) >= row.points - 1e-6);
+  }
+});
+
+await test('cap rounds: off by default, and a ladder that rises is refused', () => {
+  assert.equal(P.parseParams('{}').rounds, null);
+  assert.throws(() => P.parseParams(JSON.stringify({ rounds: { day: 20807, ladder: [1.5, 2] } })), /never rising/);
+  assert.deepEqual(P.decodeCaps('0x' + '0000000000000001' + 'ffffffffffffffff' + '0000000000000003' + '0000000000000004'), ['1', null, '3', '4']);
+});
+
 await test('scoring: priced in ETH at the deposit (TAC, DAI, wstETH)', () => {
   const tac = dep(3000, { asset: 2, price: WAD / 1000n });
   const big = { ...land([tac]), pools: [['0', '0'], [String(eth(100000)), String(eth(100000))], ['0', '0'], ['0', '0']] };
@@ -168,6 +249,47 @@ await test('attribution: ETH -> wstETH through the Zap is the signer only when t
   assert.deepEqual(who(p.zap, 4, { from: A, to: A }, [mint]), { payer: A, why: 'zap-eth' });
   assert.deepEqual(who(p.zap, 4, { from: A, to: B }, [mint]), { payer: null, why: 'zap-contract' });
   assert.deepEqual(who(p.zap, 2, { from: A, to: p.zap }, [xfer('0x' + '00'.repeat(20), 2, 510)]), { payer: null, why: 'zap-contract' });
+});
+
+const SZ = '0x' + '5a'.repeat(20), OTHER = '0x' + 'cc'.repeat(20);
+const ps = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 0, minEth: 0.01, swapZaps: [SZ] }));
+const viaSwap = (asset, { from = SZ, signer = A, to = SZ, refund = A, params = ps } = {}) =>
+  P.attribute({ from, asset, amount: '500', logIndex: 9, refund }, { from: signer, to }, [], params);
+await test('attribution: a swap zap deposit of DAI, TAC or wstETH is the signer who called it', () => {
+  for (const asset of [2, 3, 4]) assert.deepEqual(viaSwap(asset), { payer: A, why: 'swap-zap' });
+  assert.deepEqual(viaSwap(3, { to: A }), { payer: A, why: 'swap-zap' });
+  assert.deepEqual(viaSwap(3, { from: '0x' + '5A'.repeat(20), to: '0x' + '5A'.repeat(20) }), { payer: A, why: 'swap-zap' });
+});
+await test('attribution: swap zap spoofs earn nobody anything', () => {
+  const no = { payer: null, why: 'swap-zap-contract' };
+  assert.deepEqual(viaSwap(3, { refund: B }), no);                         // refund is not the sender
+  assert.deepEqual(viaSwap(3, { refund: OTHER, to: OTHER }), no);          // a contract called the zap and is its own refund
+  assert.deepEqual(viaSwap(3, { to: OTHER }), no);                         // reached through another contract, naming the signer
+  assert.deepEqual(viaSwap(3, { refund: null }), no);
+  for (const asset of [1, 5]) assert.deepEqual(viaSwap(asset), no);        // assets the zap does not take
+  assert.deepEqual(viaSwap(3, { from: OTHER, to: OTHER }), { payer: null, why: 'contract' }); // a look-alike that is not listed
+  assert.deepEqual(viaSwap(3, { from: ps.boxes }), { payer: null, why: 'box' });
+});
+await test('attribution: with no swap zap listed, its deposits are any contract\'s, and the other paths do not change with one listed', () => {
+  assert.deepEqual(P.DEFAULT_PARAMS.swapZaps, []);
+  assert.deepEqual(viaSwap(3, { params: p }), { payer: null, why: 'contract' });
+  const cases = [[A, 1, { from: A, to: p.chain }, []], [B, 1, { from: A, to: B }, []], [p.boxes, 1, { from: A, to: p.boxes }, []], [p.zap, 3, { from: A, to: p.zap }, [xfer(A, 3, 500)]], [p.zap, 4, { from: A, to: p.zap }, [xfer('0x' + '00'.repeat(20), 4, 510)]], [p.zap, 2, { from: A, to: B }, [xfer(B, 2, 500)]]];
+  for (const [from, asset, tx, logs] of cases) assert.deepEqual(P.attribute({ from, asset, amount: '500', logIndex: 9, refund: A }, tx, logs, ps), who(from, asset, tx, logs));
+});
+await test('config: swapZaps takes addresses only, and none of the chain, the Zap or the Boxes', () => {
+  assert.deepEqual(P.parseParams(JSON.stringify({ swapZaps: ['0x' + '5A'.repeat(20)] })).swapZaps, [SZ]);
+  for (const bad of [['nope'], SZ, [p.zap], [p.boxes], [p.chain]]) assert.throws(() => P.parseParams(JSON.stringify({ swapZaps: bad })), /swapZaps/);
+});
+await test('scoring: a swap zap deposit earns what the same direct deposit earns, once', () => {
+  for (const [asset, price] of [[3, WAD / 2000n], [4, WAD * 3n / 2n]]) {
+    const x = asset === 3 ? 4000 : 2, big = (ds) => ({ ...land(ds), pools: Array(4).fill([String(eth(1e6)), String(eth(1e6))]) });
+    const score = (payer) => { const d = dep(x, { asset, price, payer }), b = big([d]); return P.dayRows({ deposits: [d], blocks: [{ ...big([]), block: 0, time: (D0 - 1) * DAY }, b], params: ps, excluded: new Set(), day: D0 + 1 }); };
+    const direct = score(P.attribute({ from: A, asset, amount: '500', logIndex: 9, refund: A }, { from: A, to: p.chain }, [], ps).payer);
+    const swapped = score(viaSwap(asset).payer);
+    assert.equal(swapped.length, 1);
+    assert.ok(swapped[0].points > 0);
+    assert.deepEqual(swapped, direct);
+  }
 });
 
 await test('nobody credited: a deposit without a payer earns nothing', () => {
@@ -297,6 +419,29 @@ try {
     near(r.unlocking, 2700, 0.05);
   });
 
+  await test('service: POINTS_STARFISH_SWAP_ZAPS credits a listed swap zap\'s caller, and nothing without it', async () => {
+    const client = () => {
+      const w = (v) => BigInt(v).toString(16).padStart(64, '0'), c = fakeChain(), req = c.request;
+      return {
+        ...c,
+        readContract: async () => [0n, 2000_00000000n, 0n, 0n, 0n],
+        getTransaction: async () => ({ from: A, to: SZ }),
+        request: async (q) => (await req(q)).filter((l) => l.topics.length === 3).slice(0, 1).map((l) => ({
+          ...l, topics: [l.topics[0], '0x' + w(3), topic(SZ)], data: '0x' + w(eth(100)) + w(eth(100)) + w(9) + w(BigInt(A)),
+        })),
+      };
+    };
+    const run = async (name, extra) => {
+      const m = startStarfishPoints({ env: { ...env, ...extra, POINTS_STARFISH_DB_PATH: join(dir, name) }, client: client(), pointsDbPath: join(dir, 'points.db'), run: false });
+      await m.service.cycle();
+      return m.service.events().deposits.map(({ asset, payer, priceWei }) => ({ asset, payer, priceWei }));
+    };
+    assert.deepEqual(await run('sz-off.db', {}), [{ asset: 3, payer: null, priceWei: '0' }]);
+    assert.deepEqual(await run('sz-empty.db', { POINTS_STARFISH_SWAP_ZAPS: '' }), [{ asset: 3, payer: null, priceWei: '0' }]);
+    assert.deepEqual(await run('sz-on.db', { POINTS_STARFISH_SWAP_ZAPS: `${OTHER}, ${SZ}` }), [{ asset: 3, payer: A, priceWei: String(WAD / 2000n) }]);
+    assert.equal(startStarfishPoints({ env: { ...env, POINTS_STARFISH_SWAP_ZAPS: 'typo' }, pointsDbPath: join(dir, 'points.db') }), null);
+  });
+
   // Season 1: what its store counts, what a day's split pays and the root that would be published, plus the database file's own bytes.
   await test('season 1 is byte-for-byte the same with Starfish points on or off', async () => {
     const path = join(dir, 's1.db');
@@ -329,7 +474,7 @@ try {
     assert.deepEqual(lines, [
       "import { startStarfishPoints } from './lib/points-starfish-service.js';",
       'let starfishPoints = null;',
-      'if (starfishPoints?.handle(url, res)) return;',
+      'if (starfishPoints?.handle(url, res, req)) return;',
       'starfishPoints = startStarfishPoints({',
       'client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,',
     ]);

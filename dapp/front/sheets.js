@@ -369,6 +369,7 @@ render.wallet = () => {
         <p class="note">In Sparrow, Electrum or another Bitcoin wallet, import it as a native segwit (bech32, bc1q) key. It opens your Bitcoin address. A wallet that does not know Tacit can spend an output that holds TAC as plain sats, so send any TAC out with Tacit first.</p>
         <div class="keyshow" role="region" aria-label="Your Bitcoin key" hidden></div></div>
     </details>
+    <a class="link wallet-recovery" href="/recover/" target="_blank" rel="noopener noreferrer" aria-label="Looking for another Tacit address? Open recovery in a new tab">Looking for another Tacit address?</a>
     <div id="w-keys">${walletKeys()}</div>
     <div class="kv"><span>Private receive</span><b><span class="st-new" data-st-new${S.stNew ? '' : html` hidden`}>${S.stNew ? `${S.stNew} new` : ''}</span></b><a class="link" href="#private-receive">open</a></div>
     <div class="lbl sep" id="pay-h"><span>Public ETH comes from</span></div>

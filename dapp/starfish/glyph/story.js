@@ -24,45 +24,42 @@
 // It is one function of the story's clock, like every clip. Everything after the announcement runs
 // on a clock H seconds behind (the numbers below from DUST on are on that clock).
 
-import { clamp01, ease, easeOut, easeIn, span, lin, mix, rnd, TAU, project, CH, PAPER } from "/starfish/glyph/engine.js?cb=88650780";
-import { starView, STUMP } from "/starfish/glyph/starfish.js?cb=ecc096db";
-import { curve as curveClip } from "/starfish/glyph/curve.js?cb=712bdf80";
-import { locks as locksClip, LOCKS } from "/starfish/glyph/locks.js?cb=469a2087";
+import { clamp01, ease, easeOut, easeIn, span, lin, mix, rnd, TAU, project, CH, PAPER } from "/starfish/glyph/engine.js?cb=e3684813";
+import { starView, STUMP } from "/starfish/glyph/starfish.js?cb=a45b1e4a";
+import { curve as curveClip } from "/starfish/glyph/curve.js?cb=949d93b0";
+import { locks as locksClip, LOCKS } from "/starfish/glyph/locks.js?cb=30baf7af";
 import { coinSprite, logoSprite, markRgb } from "/starfish/glyph/coins.js?cb=0e102ff4";
-import { water } from "/starfish/glyph/water.js?cb=3ac5d364";
+import { water } from "/starfish/glyph/water.js?cb=f5d87786";
+// the story's timing that the page itself needs (which stretch is which part), kept where the page can read it alone
+import { H, DUST, LEAVE, DIVE, OUT, LAND, CRUMBLE, GROW, SINK, PAYS, PAYS_T, END, CHAPTERS, STILLS } from "/starfish/glyph/chapters.js?cb=b73306a4";
 
-const H = 3.8;                                      // how long the announcement holds everything after it back
 // 1. the curve
 const DRAWN = 1.0;                                  // the curve is drawn by now, and the curve clip's own clock starts
 // the announcement, on the film's clock: the starfish moves left, then the mark and the words come in
 const REVEAL = { slide: [8.9, 9.9], logo: 9.55, name: 10.35, quantum: 11.15, out: [13.35, 13.8] };
 // 2. dust, block, locks
-const DUST = [10.0, 12.0], BLOCK_FROM = 1.875 + 4 * CH, LOCKS_AT = 11.9;
-const LEAVE = [19.3, 20.7];
+const BLOCK_FROM = 1.875 + 4 * CH, LOCKS_AT = 11.9;
 // 3. the pool
 const WATER = 20.3, FILL = [20.5, 22.3];
 const LINE = 372, STEP = 7 * CH, R = 46;
 const DROPS = [["eth", 352, 23.0], ["tac", 604, 24.6], ["dai", 462, 26.2], ["wsteth", 700, 27.8]];
 // 4. the exit
-const DIVE = [29.6, 31.4], DEEP = 150, NR = 42;
+const DEEP = 150, NR = 42;
 const NOTES = [[196, 318, "tac"], [352, 420, "dai"], [520, 332, "eth"], [676, 430, "wsteth"], [806, 312, "eth"], [470, 470, "tac"], [118, 452, "dai"], [880, 462, "wsteth"]];
 const MINE = 2, STOP = [32.0, 32.5], WAKE = [33.0, 33.7], RISE = [33.6, 36.6], THAW = [36.8, 38.0];
 // 5. the end
-const OUT = [37.6, 39.4], STAR = [38.6, 40.0];
+const STAR = [38.6, 40.0];
 // a coin falls onto one arm; the arm sags, then bends up and over and puts the coin in the mouth; two swallows
 const HOME = [480, 224];
 // 5 (on). a block lands on it
-const LAND = { fall: [40.5, 41.1], shown: [40.3, 43.6] };
 // 6. an arm crumbles and grows back
-const NEW = 2, CRUMBLE = [44.1, 46.2], GROW = [46.8, 49.2], COOL = [48.0, 49.8], RDUST = 620, RMOTES = 300;
+const NEW = 2, COOL = [48.0, 49.8], RDUST = 620, RMOTES = 300;
 // 7. the pool rises over it, and the blocks pay into it
-const SINK = [49.8, 51.8], PAYS = 51.8, PAYS_T = 9;
 const SURF = 250, BED = 418, BED_SCALE = 0.52;       // the waterline once it has risen; where the starfish rests, and how big
 // where each block lands, when, and the assets it carried fees in: every asset has its own pool, so a fee pays only that asset's notes
 const BLOCKS = [[330, ["eth"]], [612, ["tac", "dai"]], [432, ["wsteth"]], [560, ["eth", "dai"]], [480, ["eth", "tac", "dai", "wsteth"]]].map(([x, kinds], k) => ({ x, kinds, hit: PAYS + 0.9 + k * 1.45 }));
 const SEALED = [[112, 334, "eth"], [282, 312, "tac"], [678, 312, "dai"], [848, 334, "wsteth"], [96, 478, "dai"], [250, 504, "wsteth"], [710, 504, "eth"], [864, 478, "tac"]];
 const SR = 25;                                      // a sealed note's radius before it has earned anything
-const END = PAYS + PAYS_T;                          // on the later clock; the story is END + H long
 // 7, on the bottom: it swims under each block as the block's fees come down, and back to the middle at the end
 const WAY = [{ t: SINK[1], x: 480 }, ...BLOCKS.map((b) => ({ t: b.hit + 0.45, x: Math.max(200, Math.min(760, b.x)) })), { t: END - 0.4, x: 480 }];
 const SWIM = 1.0;
@@ -75,11 +72,8 @@ function swimX(t) {
   return WAY[WAY.length - 1].x;
 }
 const MOVES = WAY.slice(1).map((b, i) => ({ from: Math.max(WAY[i].t, b.t - SWIM), to: b.t })).filter((m, i) => Math.abs(WAY[i + 1].x - WAY[i].x) > 20);
-/** The stretch of the story (its own clock, seconds) each part of the page plays, in order. */
-/** For where nothing may move: one frame for each part, that says it best. */
-export const STILLS = [11.6, 21.0, 30.2, 39.6, LAND.fall[1] + H + 0.6, GROW[1] + H - 0.3, END + H - 0.2];
-// each part's stretch begins as its scene begins: the dust; the water; the dive; the pool falling away; the arm crumbling; the water rising
-export const CHAPTERS = [[0, DUST[0] + H], [DUST[0] + H, LEAVE[1] + H], [LEAVE[1] + H, DIVE[0] + H], [DIVE[0] + H, OUT[0] + H], [OUT[0] + H, CRUMBLE[0] + H - 0.2], [CRUMBLE[0] + H - 0.2, SINK[0] + H + 0.2], [SINK[0] + H + 0.2, END + H]];
+// the parts of the page and their stills are in chapters.js, which the page reads without loading any of this
+export { CHAPTERS, STILLS };
 
 // what things are: [from, to, x, y, name, what it is, align]
 const TAGS = [

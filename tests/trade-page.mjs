@@ -14,6 +14,7 @@ import { readBook } from '../dapp/zboards.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixtures/', import.meta.url).pathname;
+const LAUNCH = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {};      // a machine without the bundled browser points at its own
 const FORK = process.env.FORK || 'https://mainnet.gateway.tenderly.co', SHOTS = process.env.SHOTS || null;
 const PORT = 21000 + Math.floor(Math.random() * 1000), WEB = PORT + 1, ANVIL = `http://127.0.0.1:${PORT}`;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -97,7 +98,7 @@ async function fundedWallet(eth, tac) {
 }
 
 async function openPage(viewport, wallet = null, hash = '', path = '/trade/', { hedge = '0', hangFirst = false } = {}) {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(LAUNCH);
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
   const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
   const seen = { rpc: [], api: [], apiT: [] };
@@ -141,7 +142,9 @@ const lines = (page) => page.$$eval('#chart polyline', (b) => b.length);
 // The fork is cold: reading zSwap's four boards pulls every order's storage from the upstream node one slot at a time, which takes minutes the first
 // time and milliseconds after. The page reads them as it loads, so they are read once here, before any page asks (the pages' own first read
 // otherwise times out, over and over, until the node has finished; an earlier quote used to warm them by accident).
-await readBook({ ethCall: (to, data, block = 'latest') => rpcA('eth_call', [{ to, data }, block]), base: TACADDR, now: Math.floor(Date.now() / 1000) }).catch(() => null);
+let BASE_BOARDS = null;      // (read until every board has answered: on a cold fork one that has not shows nothing, and the count of what the boards hold already would be short)
+for (let i = 0; i < 8 && !(BASE_BOARDS?.answered >= 8); i++) { BASE_BOARDS = await readBook({ ethCall: (to, data, block = 'latest') => rpcA('eth_call', [{ to, data }, block]), base: TACADDR, now: Math.floor(Date.now() / 1000) }).catch(() => null); if (!(BASE_BOARDS?.answered >= 8)) await sleep(15000); }
+const DUSTLESS = (rows) => (rows || []).filter((o) => o.base >= 10n ** 16n).length, BASE = { asks: DUSTLESS(BASE_BOARDS?.asks), bids: DUSTLESS(BASE_BOARDS?.bids) };      // what the real boards hold already: the fork is of the chain as it is today
 let r;
 try {
   r = await openPage({ width: 1280, height: 900 });
@@ -364,10 +367,12 @@ try {
   const dtip = (await p.$eval('#depthchart .chart-tip', (e) => e.innerText)).replace(/\s+/g, ' ').trim();
   ok(/^Buy [\d,.]+ TAC up to \$0\.\d+( · \d+ orders)? \$[\d,.]+ in all · average \$0\.\d+$/.test(dtip), `a pointer on the asks reads what buying up to that price takes: the TAC, what it comes to and its average price (${dtip})`);
   await p.mouse.move(5, 5);
-  ok(/\d+ bids \([\d,]+ TAC\) settle when the bidder is online/.test(await text(p, '#depth-note')), 'and the note says how many bids stand and when a sale to one settles');
+  ok(/\d+ bids \([\d,]+ TAC\)\.\s*slow\s*sells only when the bidder is online, which can take hours/.test(await text(p, '#depth-note')), 'and the note says how many bids stand and what the slow mark means: a sale to such a bid settles when its bidder is online');
+  ok(!!(await p.$('#ladders .ob-bids .ob-tag.slow')) && !!(await p.$('#depth-note .ob-key .ob-tag.slow')), 'this book has bids the watchtower settles and bids that wait, so the SLOW mark is on the ones that wait, with its key under the book (the all-wait form is in trade-btc.mjs)');
   await p.click('[data-book="trades"]');
   await until(p, () => document.querySelectorAll('#ladders table.trades tbody tr').length >= 3, null, 120000);
   const tr = await p.$$eval('#ladders table.trades tbody tr', (r) => r.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
+  ok((await p.$$eval('#ladders table.trades thead th:not(:last-child)', (h) => h.map((x) => x.textContent.trim()))).join() === 'Time,TAC,Price,Total', 'the Trades table heads its last column Total: a sale is paid in, not paid');
   ok(tr.length >= 3 && tr.some((x) => /(buy|sell)/.test(x)) && tr.every((x) => /(just now|\d+[mhd] ago)/.test(x)) && !!(await p.$('#ladders table.trades a[href^="https://etherscan.io/tx/"]')) && (await p.$eval('#depthchart', (e) => e.hidden)), `the Trades tab lists the pool's recent swaps with when, side, TAC, price and a link to the transaction (${tr.length} rows: ${tr[0]})`);
   const rowsAt = await p.$$eval('#ladders table.trades tbody tr', (r) => r.length), moreBtn = await p.$('#ladders [data-more-trades]');
   ok(rowsAt === 12 && !!moreBtn && /Show all \d+ trades/.test(await moreBtn.textContent()) && (await p.$eval('#ladders table.trades td small', (e) => getComputedStyle(e).display)) === 'inline' && (await p.$eval('#ladders table.trades tbody tr', (e) => e.getBoundingClientRect().height)) < 46, `the Trades tab shows the first dozen on one line each, with the rest a press away (${rowsAt} rows)`);
@@ -379,8 +384,11 @@ try {
   await until(p, () => document.querySelectorAll('#ladders .ob.pools [data-pool]').length >= 8, null, 150000);
   const pool = await p.$$eval('#ladders .ob.pools [data-pool]', (r) => r.map((x) => ({ side: x.dataset.pool, amt: x.dataset.amt, step: x.querySelector('.p small')?.textContent, label: x.getAttribute('aria-label'), peek: x.dataset.peek })));
   const pmid = (await text(p, '#ladders .ob.pools .ob-spread')).replace(/\s+/g, ' ');
-  ok(pool.filter((x) => x.side === 'buy').length === 8 && pool.filter((x) => x.side === 'sell').length === 8 && /^\$\d+\.\d+ ?the pools’ price ?(spread \d\.\d%|pools \d+\.\d% apart)$/.test(pmid) && !!(await p.$('#depth-note a[href^="https://zswap"]')) && !(await p.$('#ladders .ob.boards')),
-    `the Ethereum tab draws the two pools as a ladder around their price, eight prices a side, and says where to place an order (${pmid})`);
+  ok(pool.filter((x) => x.side === 'buy').length === 8 && pool.filter((x) => x.side === 'sell').length === 8 && /^\$\d+\.\d+ ?the pools’ price ?(spread \d\.\d%|pools \d+\.\d% apart)$/.test(pmid) && !!(await p.$('#depth-note [data-limit-open]')) && !(await p.$('#depth-note a[href^="https://zswap"]')) && !(await p.$('#ladders .ob.boards')),
+    `the Ethereum tab draws the two pools as a ladder around their price, eight prices a side, and offers to place an order (${pmid})`);
+  await p.click('#depth-note [data-limit-open]');
+  ok((await p.getAttribute('#tk-type [data-type="limit"]', 'aria-pressed')) === 'true' && !(await p.$eval('#limit', (e) => e.hidden)), '"Place an order" under the book opens the ticket\'s Limit tab, on this page');
+  await p.click('#tk-type [data-type="market"]');
   ok(pool.every((x) => (x.side === 'buy' ? /^Buy [\d,.]+ TAC in all, up to \$\d+\.\d+ each$/ : /^Sell [\d,.]+ TAC in all, down to \$\d+\.\d+ each$/).test(x.label)) && pool.every((x) => /^(Buy|Sell) [\d,.]+ TAC for [\d.]+ ETH · about \$[\d,.]+ · \$\d+\.\d+ each$/.test(x.peek)),
     `each row says what a press takes: everything up to its price, what it costs and its average price (${pool[0].peek})`);
   ok((await p.$$eval('#depthchart path.dep-ask:not(.take)', (x) => x.length)) === 1 && (await p.$$eval('#depthchart path.dep-bid:not(.take)', (x) => x.length)) === 1 && !(await p.$eval('#depthchart', (e) => e.hidden)), 'and the depth chart draws what the pools sell and take');
@@ -457,11 +465,10 @@ try {
     const q = w.page;
     await until(q, () => !!document.querySelector('#chart .line') && /^\$/.test(document.querySelector('#px-usd')?.textContent || ''), null, 240000);
     ok(/Connect wallet/.test(await text(q, '#go')), 'with no wallet connected the button says Connect wallet');
-    // Borrowing against TAC, under the ticket: one line and a link with no wallet; with a wallet holding TAC, what that TAC could borrow, from the vaults themselves.
+    // No borrow offer on the ticket (the vaults are being deprecated): nothing is drawn for it, and the vault quote module is never fetched.
     const quoteJs = []; q.on('request', (rq) => { if (/\/vault\/quote\.js/.test(rq.url())) quoteJs.push(rq.url()); });
-    const bw0 = await q.$eval('#bw', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText.replace(/\s+/g, ' ').trim(), links: [...e.querySelectorAll('a')].map((a) => a.getAttribute('href')) }));
-    ok(/^Borrow TACD or TACE against TAC\. No interest, one fee\. Borrow against TAC →$/.test(bw0.t) && bw0.links.join() === '/vault/' && quoteJs.length === 0, `with no wallet the Borrow box is one line and a link to /vault/, and reads nothing (${bw0.t})`);
-    const bwReads = () => w.seen.rpc.filter((x) => x.method === 'eth_call' && x.to === MC3.toLowerCase() && /fc7b9c18/.test(x.data) && /16275096/.test(x.data)).length, bwReads0 = bwReads();
+    const noBorrow = async () => (await q.$('#bw')) === null && !/borrow/i.test(await q.$eval('.p-ticket', (e) => e.innerText));
+    ok(await noBorrow(), 'with no wallet the ticket offers no borrowing');
     await q.click('#go');
     await until(q, () => /Balance [\d.,]+ ETH/.test(document.querySelector('#in-bal')?.textContent || ''), null, 60000);
     ok(w.walletLog.connects === 1 && /Balance 10 ETH/.test(await text(q, '#in-bal')) && /Enter an amount/.test(await text(q, '#go')), `connecting shows the balance and asks for an amount (${await text(q, '#in-bal')})`);
@@ -469,47 +476,8 @@ try {
     await q.click('#chips button:nth-child(2)');
     ok((await q.inputValue('#amt')) === '5' && (await q.getAttribute('#chips button:nth-child(2)', 'aria-pressed')) === 'true', `and 50% fills half of it (${await q.inputValue('#amt')} of 10 ETH)`);
     await q.fill('#amt', '');
-    await until(q, () => !/^Borrow TACD or TACE against TAC\./.test(document.querySelector('#bw')?.textContent || ''), null, 60000).catch(() => {});
-    const bw1 = await q.$eval('#bw', (e) => ({ h: e.getBoundingClientRect().height, t: e.innerText.replace(/\s+/g, ' ').trim(), go: e.querySelector('.bw-go')?.getAttribute('href'), goT: e.querySelector('.bw-go')?.textContent, alt: e.querySelector('.bw-alt')?.getAttribute('href') }));
-    ok(quoteJs.length === 1 && bwReads() - bwReads0 >= 1, `a wallet holding TAC loads the quote module once and reads the vaults (${quoteJs.length} module, ${bwReads() - bwReads0} node requests: one Multicall3 read, sent to more than one node by the page's hedging)`);
-    const m1 = bw1.t.match(/^Your 30,000 TAC can borrow up to ([\d,.]+) TACD Borrow ([\d,.]+) TACD →(?: or ([\d,.]+) TACE)?$/);
-    if (m1) {
-      const x = m1[1].replace(/,/g, '');
-      ok(m1[2] === m1[1] && bw1.go === `/vault/#v=usd&amt=${x}` && (!m1[3] || bw1.alt === `/vault/#v=eth&amt=${m1[3].replace(/,/g, '')}`), `with 30,000 TAC: “${bw1.t}”, the button opens /vault/ with that amount (${bw1.go}${bw1.alt ? `, ${bw1.alt}` : ''})`);
-      // The figure is the vault's: 30,000 TAC at its borrow price over its line, less its fee, is at least it (rounded down) and the vault's room covers it.
-      const V = '0x00000087ac9ed3E1Bd443E00FBe18B4EdcAEeb1F', W1 = async (data) => BigInt(await rpcA('eth_call', [{ to: V, data }, 'latest']));
-      const pB = await W1('0x195168b6' + (E18).toString(16).padStart(64, '0') + '1'.padStart(64, '0')), mint = await W1('0x347bbf43'), fee = await W1('0xb76b0aa7');
-      const amt = BigInt(Math.round(Number(x) * 100)) * (E18 / 100n), own = 30000n * E18 * pB / E18 * 10000n / mint;
-      ok(amt > 0n && amt + amt * fee / 10000n <= own, `and is within what 30,000 TAC backs at the vault’s own price, line and fee (${x} TACD, limit ${Number(own / 10n ** 16n) / 100})`);
-    } else ok(bw1.go === '/vault/' && /^(Borrowing against TAC is not open right now\. See the vaults →|Borrow TACD or TACE against TAC\. No interest, one fee\. Borrow against TAC →)$/.test(bw1.t), `the vaults cannot lend on this fork: the box says so or only links, with no figure (${bw1.t})`);
-    ok(Math.abs(bw1.h - bw0.h) < 1, `the box keeps its height when the figures arrive (${bw0.h} → ${bw1.h} px)`);
-    for (const width of [390, 900]) {
-      await q.setViewportSize({ width, height: 900 }); await sleep(100);
-      const hh = await q.$eval('#bw', (e) => [e.getBoundingClientRect().height, parseFloat(getComputedStyle(e).minHeight)]);
-      ok(hh[0] <= hh[1] + 1, `at ${width} px the content fits the box's reserved height, so nothing moves when it fills in (${hh[0]} of ${hh[1]} px)`);
-    }
-    await q.setViewportSize({ width: 1280, height: 900 });
-    {
-      // The vaults lend on mainnet only once their prices are recorded, which this fork may not have: the open state is drawn from the quote module with figures of its
-      // own (the module's own limitOf, served in place of its chain read) to check what the box says and where it links.
-      const w2 = await openPage({ width: 1280, height: 900 }, me), q2 = w2.page;
-      await w2.page.context().route(/\/vault\/quote\.js/, async (route) => {
-        const src = readFileSync(join(DAPP, 'vault/quote.js'), 'utf8').replace('export async function quoteBorrow', 'async function quoteChain');
-        const f = '{ mint: 30000n, minDebt: 10n * 10n ** 18n, totalDebt: 0n, debtCeiling: 10n ** 24n, depthCeiling: 5000n * 10n ** 18n, feeBps: 50n, pB: 2n * 10n ** 17n }', g = '{ mint: 30000n, minDebt: 4n * 10n ** 15n, totalDebt: 0n, debtCeiling: 10n ** 24n, depthCeiling: 2n * 10n ** 18n, feeBps: 50n, pB: 8n * 10n ** 13n }';
-        await route.fulfill({ status: 200, contentType: 'text/javascript', body: `${src}\nexport async function quoteBorrow({ tac }) { return { usd: limitOf('usd', ${f}, tac), eth: limitOf('eth', ${g}, tac) }; }\n` });
-      });
-      await until(q2, () => /^\$/.test(document.querySelector('#px-usd')?.textContent || ''), null, 240000);
-      const h0 = await q2.$eval('#bw', (e) => e.getBoundingClientRect().height);
-      await q2.click('#go');
-      await until(q2, () => /can borrow/.test(document.querySelector('#bw')?.textContent || ''), null, 60000);
-      const b2 = await q2.$eval('#bw', (e) => ({ t: e.innerText.replace(/\s+/g, ' ').trim(), h: e.getBoundingClientRect().height, go: e.querySelector('.bw-go')?.getAttribute('href'), alt: e.querySelector('.bw-alt')?.getAttribute('href') }));
-      // 30,000 TAC at $0.20 over a 300% line is $2,000, less the 0.5% fee: 1,990.04; at 0.00008 ETH a TAC, 0.8 ETH less the fee, 0.7960, but the 2 TACE of room caps nothing here.
-      ok(b2.t === 'Your 30,000 TAC can borrow up to 1,990.04 TACD Borrow 1,990.04 TACD → or 0.796 TACE' && b2.go === '/vault/#v=usd&amt=1990.04' && b2.alt === '/vault/#v=eth&amt=0.796', `a vault that lends: “${b2.t}” (${b2.go}, ${b2.alt})`);
-      ok(Math.abs(b2.h - h0) < 1, `and the box is the height it was before the figures (${h0} → ${b2.h} px)`);
-      if (SHOTS) await q2.locator('#bw').screenshot({ path: join(SHOTS, 'borrow-box.png') });
-      ok(w2.errors.length === 0 && w2.blocked.length === 0, `nothing logged or blocked (${[...w2.errors, ...w2.blocked].join(' | ')})`);
-      await w2.browser.close();
-    }
+    await sleep(600);
+    ok((await noBorrow()) && quoteJs.length === 0, `with a wallet holding TAC the ticket still offers no borrowing, and the vault quote module is not loaded (${quoteJs.length} loads)`);
     await q.click('#in-bal'); await until(q, () => document.querySelector('#amt').value !== '', null, 10000);
     ok(Number(await q.inputValue('#amt')) > 9.9 && Number(await q.inputValue('#amt')) < 10, `Max leaves the network fee behind (${await q.inputValue('#amt')})`);
     await q.fill('#amt', '99');
@@ -696,9 +664,13 @@ try {
     await sendTx(m3.account, V2, 'createOrderWithEth(address,uint256,bool,uint64,bool,address)', [TACADDR, tac(1000), true, 0, false, ZERO], eth(15));            // v2 bid, partial: 0.015 ETH for 1000 TAC
     await sendTx(m4.account, TACADDR, 'approve(address,uint256)', [DU, tac(1000)]);
     await sendTx(m4.account, DU, 'listERC20(address,address,uint128,uint256,uint256,uint40,uint40,uint40)', [TACADDR, ZERO, tac(1000), eth(30), eth(20), 0, 360000, 0]);   // Dutchboard ask: 1000 TAC, 0.03 falling to 0.02 ETH
+    // dust: what a run of fills leaves of an order is not a market. One from another maker would be the cheapest ask and set the spread; it is left off the ladder
+    await sendTx(m2.account, TACADDR, 'approve(address,uint256)', [V2, 10n ** 16n]);
+    await sendTx(m2.account, V2, 'createOrder(address,uint256,address,uint256,bool,uint64,bool,bool,address)', [TACADDR, 4n * 10n ** 15n, WETH, 4n * 10n ** 9n, true, 0, false, false, ZERO]);
     const me = await fundedWallet(10n * E18, 30000n * E18);
-    await sendTx(me.account, TACADDR, 'approve(address,uint256)', [V2, tac(500)]);
+    await sendTx(me.account, TACADDR, 'approve(address,uint256)', [V2, tac(500) + 10n ** 16n]);
     await sendTx(me.account, V2, 'createOrder(address,uint256,address,uint256,bool,uint64,bool,bool,address)', [TACADDR, tac(500), WETH, eth(30), true, 0, false, false, ZERO]);         // the account's own ask
+    await sendTx(me.account, V2, 'createOrder(address,uint256,address,uint256,bool,uint64,bool,bool,address)', [TACADDR, 4n * 10n ** 15n, WETH, 4n * 10n ** 9n, true, 0, false, false, ZERO]);   // and its own dust
 
     const w = await openPage({ width: 1280, height: 900 }, me);
     const q = w.page;
@@ -707,14 +679,15 @@ try {
     const askRows = () => lad('#ladders .ob.boards .ob-asks .ob-row').then((r) => r.reverse());      // drawn with the cheapest nearest the middle; the pools' own ladder sits above the boards'
     const asks = await askRows(), bids = await lad('#ladders .ob.boards .ob-bids .ob-row');
     ok((await q.$$eval('#ladders .ob.pools [data-pool]', (x) => x.length)) >= 8 && /Orders on zSwap’s boards/.test(await text(q, '#ladders .ob-sub')), 'the pools\' ladder stays, with the orders on zSwap\'s boards listed under it');
-    ok(asks.length === 4 && bids.length === 1, `the Ethereum tab opens with orders: ${asks.length} to sell, ${bids.length} to buy (${asks[0].slice(0, 90)})`);
+    ok(asks.length === 4 + BASE.asks && bids.length === 1 + BASE.bids, `the Ethereum tab opens with orders: ${asks.length} to sell, ${bids.length} to buy, the four and the one seeded and ${BASE.asks} and ${BASE.bids} that the boards hold already (${asks[0].slice(0, 90)}); the dust orders (another maker's, and the account's own before it connects) are not rows`);
     ok(/^\$\d+\.\d+.*1,000.*0\.01.*Swapboard v1.*whole only/.test(asks[0]) || /^\$\d+\.\d+.*1,000.*0\.01.*Swapboard v1/.test(asks.find((x) => /Swapboard v1/.test(x)) || ''), 'each with its price, size, the ETH it takes, the board and what it allows');
     ok(asks.some((x) => /Dutchboard.*price changes with time/.test(x)) && asks.some((x) => /Swapboard v2.*part fills ok/.test(x)) && /Swapboard v2/.test(bids[0]), 'a Dutchboard lot, a partial v2 order and the v2 bid are all there');
     ok((await q.$$eval('#depthchart path.dep-ask', (x) => x.length)) >= 1 && (await q.$$eval('#depthchart path.dep-bid', (x) => x.length)) >= 1, 'and drawn as a depth chart of both sides');
     ok(!(await askRows()).some((x) => /yours/.test(x)), 'before a wallet is connected no order is marked as the account\'s');
     await q.click('#go');
-    await until(q, () => /Balance [\d.,]+ ETH/.test(document.querySelector('#in-bal')?.textContent || '') && document.querySelectorAll('#ladders .ob-row.mine').length === 1, null, 60000);
+    await until(q, () => /Balance [\d.,]+ ETH/.test(document.querySelector('#in-bal')?.textContent || '') && document.querySelectorAll('#ladders .ob-row.mine').length === 2, null, 60000);
     ok(/yours/.test(await text(q, '#ladders .ob-row.mine')) && !(await q.$('#ladders .ob-row.mine[data-fill]')), 'once connected, the account\'s own order says yours and has no Fill');
+    ok((await q.$$eval('#ladders .ob.boards .ob-asks .ob-row', (r) => r.length)) === 5 + BASE.asks, 'and its own dust order, which another maker\'s would not get, is on the ladder as its own (a wallet that connects after the boards were read brings it back): one more ask, two of them its own');
 
     // the best route: boards that take the amount and pay more than the pools are what the ticket uses
     await q.fill('#amt', '0.03');
@@ -825,7 +798,7 @@ try {
 
   // dark
   if (SHOTS) {
-    const d = await chromium.launch(), dctx = await d.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' }), dp = await dctx.newPage();
+    const d = await chromium.launch(LAUNCH), dctx = await d.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' }), dp = await dctx.newPage();
     for (const h of RPC_HOSTS) await dctx.route(`https://${h}/**`, async (route) => { const x = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() }); await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await x.text() }); });
     await dctx.route(/^https:\/\/api\.tacit\.finance\/assets\//, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(apiBody(route.request().url())) }));
     await dp.goto(`http://127.0.0.1:${WEB}/trade/`);

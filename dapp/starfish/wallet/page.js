@@ -1,17 +1,19 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
+import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=2219c676';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=bd57adec';
-import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=a9a84334';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=dfbe14b1';
+import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
-const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
+const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const routed = walletRpcFetch(1);
+const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the page's other reads
 const rpc = jsonRpc(URLS, routed);
 const each = URLS.map((u) => jsonRpc([u], routed));
 const callData = (to, data) => [{ to, data }, 'latest'];
@@ -48,10 +50,10 @@ configureV2Wallet({
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
   getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
   getLogs: async (filter) => {
-    // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
+    // public events since the deployment, in windows of 9,500 blocks (our gateway takes 50,000 and mevblocker takes the rest), read through the route like every other read
     const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
     const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-    const node = jsonRpc(['https://rpc.mevblocker.io']), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+    const node = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
     for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
     return (await Promise.all(asks)).flat();
   },
@@ -66,6 +68,7 @@ async function open({ signal, onStep } = {}) {
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
   S.key = { mode: 'eth', v2Root: root };
+  keep(S.address, root);
 }
 async function connect() {
   say('');
@@ -90,13 +93,13 @@ const ui = createV2Ui({
 let moveMod = null;
 function paint() {
   $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
-  $('connect').textContent = S.address ? 'Connected' : 'Connect';
+  $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=dbbe0587')).then((m) => m.paintMove($('move'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=dcc8b3c2')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
-      address: () => S.address, read, sendTx, waitTx, say,
+      address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
   }
 }
@@ -104,5 +107,22 @@ if (V2_ALPHA) {
   $('netname').textContent = 'alpha';
   $('other').textContent = 'Starfish beta'; $('other').href = '/starfish/wallet/';
 }
-$('connect').addEventListener('click', connect);
+$('connect').addEventListener('click', () => {
+  if (!S.key?.v2Root) return connect();
+  if (!confirm('Disconnect this wallet from Starfish on this device?')) return;
+  forget();
+  location.reload();
+});
+window.addEventListener('tacit:evm-accounts', (e) => {
+  const a = e.detail?.accounts?.[0];
+  if (a && String(a).toLowerCase() === S.address) return;
+  if (S.key) { forget(); location.reload(); }
+});
 paint();
+recall(async () => evm).then((got) => {
+  if (!got || S.key) return;
+  S.address = got.address;
+  S.provider = evm.provider();
+  S.key = { mode: 'eth', v2Root: got.root };
+  paint();
+}, () => {});
