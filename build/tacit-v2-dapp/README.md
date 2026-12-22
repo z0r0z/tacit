@@ -1,44 +1,146 @@
-# Tacit V2 (Starfish) wallet, one file
+# Tacit V2 (Starfish beta) wallet, one file
 
-`dist/tacit-v2.html` is the Tacit V2 (Starfish) wallet as a single page. Open it from disk, from any static server or from an IPFS gateway. Its wallet,
-its proof code (WebAssembly) and its logos and fonts are inside it. It loads nothing else: no script, font, stylesheet or analytics call. The page's
-security policy allows exactly one script, named by its SHA-256, and that is the script in the file.
+`dist/tacit-v2.html` is the Tacit V2 (Starfish beta) wallet as a single page. Its wallet, its proof code (WebAssembly), its logos and its fonts are
+inside it. It loads no other script, font, stylesheet or analytics call. Open it from disk, serve it from any static server, pin it on IPFS, or (once
+it is deployed: an ERC-8244 page of the tacit.wei line is being prepared, nothing is stored on chain yet) fetch it from Ethereum.
 
-## Build and check
+Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). The site's own guide is
+<https://tacit.finance/starfish/docs/>, the part "Run it yourself".
 
-    node build/tacit-v2-dapp/build.mjs          # writes dist/tacit-v2.html and dist/SHA256SUMS
+## Contents
+
+1. [Build and verify](#build-and-verify)
+2. [What it contacts](#what-it-contacts)
+3. [The account](#the-account)
+4. [Where it keeps data](#where-it-keeps-data)
+5. [How it is checked against Ethereum](#how-it-is-checked-against-ethereum)
+6. [Limits](#limits)
+7. [Not in this file](#not-in-this-file)
+8. [Source files](#source-files)
+9. [Tests](#tests)
+
+## Build and verify
+
+    npm ci                                          # the esbuild version in package-lock.json
+    node build/tacit-v2-dapp/build.mjs              # writes dist/tacit-v2.html, dist/tacit-v2-<12 hex>.html and dist/SHA256SUMS
     (cd build/tacit-v2-dapp/dist && shasum -a 256 -c SHA256SUMS)
 
-The build bundles this repository's own wallet modules (`dapp/starfish/wallet/*`, `dapp/evm-wallet.js`, `dapp/vendor/tacit-deps.min.js`) and the wallet's
-WebAssembly. The same sources and the same esbuild version give the same bytes. To publish on IPFS the content address of the file is
-`ipfs add --cid-version 1 --raw-leaves dist/tacit-v2.html`.
+* **The hash file.** `dist/SHA256SUMS` lists the file's SHA-256 under both names. The build also prints the hash, the size and the script's hash (the
+  CSP hash, below). Read the values there; they change with every build, so none is written in this README.
+* **The commit is inside the file.** The page's "Verify this file" box shows the git commit the file was built from (`git rev-parse HEAD` at build
+  time). To get the same bytes, check out that commit, run `npm ci` and the build. Another commit gives another file, even when no wallet code changed.
+* **Same bytes from the same inputs.** The build bundles this repository's own modules (`dapp/starfish/wallet/*`, `dapp/evm-wallet.js`,
+  `dapp/vendor/tacit-deps.min.js`) and the wallet's WebAssembly, and stores the WebAssembly deflated. The output depends on the sources, the esbuild
+  version in `package-lock.json` and the Node version (its zlib deflates the WebAssembly). If your hash differs, use the Node version of whoever
+  published the file and compare again.
+* **One script, named by its hash.** The page's content security policy is `default-src 'none'; script-src 'sha256-…' 'wasm-unsafe-eval'; …`, naming
+  the one script in the file. The build prints that hash ("the CSP hash"), and the page shows the hash of the script that is running under "Verify this
+  file". `connect-src` allows `https:` (the endpoints below), `http://localhost`, `http://127.0.0.1` and `wss://relay.walletconnect.org` / `.com`.
+  Nothing else may load: no image, font or frame from a host.
+* **IPFS.** The content address of the file is `ipfs add --cid-version 1 --raw-leaves dist/tacit-v2.html`.
+* **Download on the site.** `npm run build` copies the built file to `dapp/starfish/app/` with its own `SHA256SUMS`
+  ([how](../../dapp/starfish/app/README.md)), served at <https://tacit.finance/starfish/app/>.
 
-## What it does and what it relies on
+## What it contacts
 
-* Keys and proofs: made in the page. The Starfish key comes from one Ethereum wallet signature and stays in the tab; it is not kept, so a reload asks for the signature again. Signing the same message with the same wallet opens the same account anywhere.
-* Ethereum reads: the endpoints in "Your Ethereum endpoints", a list. Default: three (two public endpoints and Tacit's own node gateway); add your own node first, or any number of others. The on-chain registry (`TacitPayRegistry`, key `rpc`) may add more, and every read that matters is asked of several endpoints and must agree: two different hosts, one of them from the page's list or yours (the registry's alone are never enough). With only endpoints you typed, one is enough, and the badge says so. Single reads are spread over the list. Settings can be saved to a file and loaded again, so your list survives a new copy of the page.
-* Blocks: by default read from the landing contract's own `Published` logs, which carry every block's leaves, memos, nullifiers and deposit records. With this source a leader cannot hide, add or change a block. The other source, a leader node, is checked against the same records. The page shows "Verified against Ethereum" only when the rebuilt note root equals the contract's, as answered by at least two endpoints.
-* Storage: on this computer (localhost) or a gateway host that carries the file's own CID or name, the page keeps its records in this browser. Opened from a file, a gateway path or a site that serves other pages, it keeps them in memory and, once the wallet is open, seals them (AES-GCM, under a key made from your wallet's root) into one entry of the shared storage. "Disconnect and clear" with unfinished records saves them to a file first.
-* Leaders (Settings → Leaders): add as many as you like, each with an on switch; the house leader is on by default so the page works out of the box, and you can switch it off or add others. A spend is posted to every leader that is on; any one of them can put it in a block. Fees come from the leaders that answer.
-* Posting a spend yourself and the emergency exit (Settings, and Private balances): a spend no block has taken after an hour can be posted straight to Ethereum, and blocks must then take it. If a posted spend is still not taken 30 days after it was due, anyone may freeze the chain (an idle chain never freezes); each holder then commits a payout address, binds it an hour later, and a day after that the contract pays the balance out (`exit`, then `withdraw`).
-* Deposits of ETH, TAC, DAI or wstETH, or paid with ETH (into TAC, DAI or wstETH) or with USDC, USDT, USDS, USDe or BOLD (swapped into DAI in the same transaction; BOLD through BOLD/USDC then USDC/DAI), go to the Starfish contracts straight from your Ethereum wallet. A DAI balance can be withdrawn as USDC, USDT, USDS, USDe, BOLD or ETH, and a wstETH balance as ETH (a swap that runs after the exit lands, when someone presses Finish swap).
-* What the page relies on: the Starfish contracts and verifiers on Ethereum, the Ethereum endpoints you set, and, for zaps, the DEX pools they swap through.
+Nothing is asked until it is needed, and every address below can be replaced under **Settings**. A settings file can be saved and loaded again, so your
+lists survive a new copy of the page.
 
-Not in this file: the Tacit EVM pool, the V1 TAC move, the Tornado note import (it needs a relay and circuit files that cannot sit in one file), the alpha network.
+| What | Default | Why | Replace with |
+|---|---|---|---|
+| Ethereum endpoints | `https://tacit-node-gw.onrender.com/eth` (Tacit's node gateway), `https://rpc.mevblocker.io`, `https://ethereum-rpc.publicnode.com` | reads of the Starfish contracts and their `Published` logs; every read that matters is asked of several | Settings, "Your Ethereum endpoints": your own node first, any others after. `https://` addresses, or `http://localhost` / `http://127.0.0.1` |
+| Registry | `TacitPayRegistry` on Ethereum, `0x0000000000029534a955A164223417fc5f4fA405` (the one tacit.wei reads), keys `rpc` and `leaders` | suggests more endpoints and leaders; read through your endpoints, taken only when two answer alike, kept for an hour | Settings: switch it off, or "Trust only my own node" |
+| Leaders | the house leader, `https://api.tacit.finance/v2-beta`, switched on | takes your spends and puts them in blocks; quotes fees | Settings, Leaders: add any number, each with an on switch; switch the house leader off. Your own: [run your own leader](../../docs/STARFISH-SELF-HOST.md#run-your-own-leader) |
+| Block source | the landing contract's own `Published` logs | the blocks, rebuilt from Ethereum | Settings: a leader as the source instead (its blocks are checked against the same records) |
+| WalletConnect | `wss://relay.walletconnect.org` / `.com` | only when you connect a phone wallet | a browser wallet needs no relay |
+| Host check | the same endpoints | on a host the page does not know, reads which tacit.wei version serves it, to decide whether to ask before sign-in | nothing to set |
 
-Sign-in: an Ethereum wallet signature (the same account as tacit.finance/starfish), or a 24-word recovery phrase (BIP-39 words for a 32-byte root, the same encoding as the tacit.finance PQ ID; the seed is HMAC-SHA256(root, "tacit-v2-seed")). In phrase mode a wallet is asked for only to pay a deposit; the words stay in the tab and are never stored.
+No endpoint is asked for code: everything the page runs is in the file. A leader sees what you send it (a spend, a fee request). The
+`https://etherscan.io/address/…` links in the page are links, not loads.
 
-## Files
+## The account
+
+* **Wallet signature.** One signature from an Ethereum wallet over a fixed message makes the Starfish key. It stays in the tab and is not kept, so a
+  reload asks for the signature again. The same wallet signing the same message opens the same account on tacit.finance/starfish and in this file.
+* **24 words.** A BIP-39 recovery phrase of 24 words (a 32-byte root, the same encoding as the tacit.finance PQ ID). The seed is
+  `HMAC-SHA256(root, "tacit-v2-seed")`. In this mode no public key leads to the account, and a wallet is asked for only to pay a deposit. The words
+  stay in the tab and are never stored. Lose the words and the account is gone.
+* **Where to sign in.** A signature or the words are the key to the account. On a host the page does not know, it asks first. Known: tacit.wei.limo,
+  tacit.gwei.limo, tacit.finance, this computer (a file or localhost), and a w4eth.io / wei.limo / gwei.limo address whose contract is tacit.wei's or one
+  tacit.wei follows. A copy on your own web server is not known to the page: it asks, and you answer for that server.
+
+## Where it keeps data
+
+* **Private origin** (localhost, or a gateway host that carries the file's own CID or name, such as `<cid>.ipfs.<gateway>` or `name.eth.limo`):
+  records and settings are kept in this browser, and checked blocks in IndexedDB.
+* **Shared origin** (a file opened from disk, a gateway path `gateway/ipfs/<cid>`, or any site that serves other pages): another page on that origin
+  could read this one's storage or write records it would act on. So the records live in the page's memory, and once the wallet is open they are also
+  sealed (AES-GCM, under a key made from your wallet's root) into one entry of the shared storage: a reload brings them back, and another page sees only
+  ciphertext. Settings that decide whom to trust (endpoints, leaders) are not read back from shared storage. While another page holds a handle on this
+  one (`window.opener`), no key is made and nothing is sealed.
+* **Backups.** "Disconnect and clear" with unfinished records saves them to a file first. Settings and swap records can be saved to files. The account
+  itself needs only the wallet or the 24 words: balances are rebuilt from Ethereum.
+* The wallet does not run inside a frame, and a browser keeps its cryptography from a plain `http://` address on a network: use a file, localhost or https.
+
+## How it is checked against Ethereum
+
+The page rebuilds each block from the landing contract's `Published` logs (leaves, memos, nullifiers, deposit records) and compares the rebuilt note
+root with the contract's. The badge says "Verified" only when they match, as answered by at least two endpoints, one of them from the page's list or
+yours (the registry's alone are never enough). With only endpoints you typed, one is enough and the badge says so ("Verified by your node"). Anything
+else shows "Not verified" and why. Because the logs carry every block's data, a leader cannot hide, add or change a block for this page.
+
+The badge checks the chain's records against the contract's root. It does not re-run the Ziren and SP1 proofs: the contract checks those on chain, and how to
+rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../../docs/REPRODUCE-BETA.md).
+
+## Limits
+
+* **Caps.** Each asset's deposits are capped, and the ops multisig can change the caps, at most once an hour. A cap limits deposits only: exits, moves
+  and reclaims always work. The live value is `capOf` on the contract and on the tracker, <https://tacit.finance/starfish/>.
+* **What a leader can do.** Delay or decline a spend, and see the spends sent to it. It cannot steal: every block is checked on chain by two proof legs.
+* **What a leader cannot do.** Hide, add or change a block this page reads, or move funds.
+* **Forced spend.** A spend no block has taken after an hour can be posted straight to Ethereum (Settings, Post a spend), with an escrow that goes to
+  whoever lands the block that reads it; blocks must then take it. If no block lands for 20 minutes, or a posted spend waits 1 hour 20 minutes, anyone
+  may land one.
+* **Emergency exit.** If a posted spend is still not taken 30 days after it was due, anyone may freeze the chain (an idle chain never freezes). Each
+  holder then commits a payout address, binds it an hour later, and a day after that the contract pays the balance out (`exit`, then `withdraw`).
+* **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days.
+* **A beta.** What the reviews cover and what they leave out is under "For researchers" at <https://tacit.finance/starfish/docs/#researchers>. Not
+  everything here is post-quantum: the page's "Post-quantum protection" box says which parts are and which are not.
+
+## Not in this file
+
+The Tacit EVM pool, the V1 TAC move, the Tornado note import (it needs a relay and circuit files that cannot sit in one file) and the alpha network.
+Deposits of ETH, TAC, DAI or wstETH, and zaps from ETH, USDC, USDT, USDS, USDe or BOLD, go to the Starfish contracts from your own Ethereum wallet; a
+zap relies on the DEX pools it swaps through.
+
+## Source files
 
 * `src/entry.js` the page's code: settings, wallet wiring, the chain block source.
-* `src/chain-blocks.js` decodes `Published` logs into the blocks the leader serves, and keeps them.
+* `src/chain-blocks.js` decodes `Published` logs into the blocks the leader serves, and keeps them. `src/block-store.js` keeps checked blocks.
 * `src/rpc.js` a small JSON-RPC reader over the endpoint list, and a cross-checked read (`crossRead`).
-* `src/registry.js` reads the on-chain RPC registry. `src/leaders.js` probes leaders and posts a spend to every leader that is on. `src/app.js` the tabs, Receive, Leaders, Force, Withdraw-as-stable and the verification badge.
-* `template.html`, `dapp.css` the page.
-* `build.mjs` the build.
+* `src/registry.js` reads the on-chain registry. `src/leaders.js` probes leaders and posts a spend to every leader that is on.
+* `src/lineage.js` which tacit.wei version serves the page, and whether this host is one to sign in on. `src/shared-store.js` private and shared origins.
+* `src/phrase.js` the 24-word sign-in. `src/wc.js` WalletConnect. `src/review.js` the sheet that asks before anything is proven or sent.
+* `src/app.js` the tabs, Receive, Leaders, Force, Withdraw-as-stable and the verification badge.
+* `template.html`, `dapp.css` the page. `build.mjs` the build. `publish.mjs` copies the built file to the site's download folder.
 
 ## Tests
 
-* `node --test tests/starfish-chain-blocks.test.mjs` the decoder against a real log of the contract and the block the leader serves for it; refuses cut or lying logs.
-* `node tests/tacit-v2-dapp-fork.mjs` the built file in real Chrome against a mainnet fork (anvil): ETH, pay-with-ETH and USDC/USDT/USDS deposits mined on the fork.
-* `node --test tests/tacit-v2-dapp.test.mjs` the built file in real Chrome, opened from disk: one script only and named by the policy; nothing sent anywhere; a sign-in and a full scan of the chain's blocks with no block request to the leader; the leader source; settings refuse non-https addresses. Mainnet reads are real (through our own node); every send is refused.
+From the repository root:
+
+    node --test tests/starfish-chain-blocks.test.mjs    # the decoder against a real contract log; refuses cut or lying logs
+    node --test tests/tacit-v2-dapp-rpc.test.mjs        # the endpoint reader
+    node --test tests/tacit-v2-dapp-lineage.test.mjs    # which hosts are known
+    node --test tests/tacit-v2-dapp-sealed.test.mjs     # private and shared origins, the sealed copy
+    node --test tests/tacit-v2-dapp-phrase.test.mjs     # the 24-word sign-in
+    node --test tests/tacit-v2-dapp-router.test.mjs     # the leader router
+    node --test tests/starfish-app-download.test.mjs    # the site's download folder matches dist, with its hashes
+    node --test tests/tacit-v2-dapp.test.mjs            # the built file in real Chrome, from disk: one script, named by the policy; nothing sent
+                                                         # anywhere; a sign-in and a full scan with no block request to the leader; settings refuse
+                                                         # non-https addresses. Mainnet reads are real; every send is refused
+    node tests/tacit-v2-dapp-fork.mjs                   # the built file in real Chrome against a mainnet fork (anvil): ETH, pay-with-ETH and
+                                                         # USDC/USDT/USDS deposits
+    node tests/tacit-v2-dapp-endpoints-live.mjs         # the default endpoints, live
+
+The Chrome tests need Chrome, and the fork test needs `anvil`. The on-chain docs snapshot has its own tests in
+[build/starfish-docs-onchain](../starfish-docs-onchain/README.md).
