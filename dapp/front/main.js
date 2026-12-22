@@ -11055,6 +11055,7 @@ function sfRead() {
 }
 function sfWire(el) {
   const p = $('#hx-panel', el);
+  for (const ev of ['pointerdown', 'keydown']) p.addEventListener(ev, () => { HX.sfTouched = true; }, { once: true });
   const pick = (k) => { if (!SF_KEYS.includes(k) || k === HX.sfa) return; HX.sfa = k; hxRemember(); paintHx(); $(`[data-sfa="${k}"]`)?.focus(); };
   for (const b of $$('[data-sfa]', p)) b.onclick = () => pick(b.dataset.sfa);
   const g = $('.hx-sfc', p);
@@ -12629,16 +12630,21 @@ const hxMoves = {
   chainLive: () => chainOn(),
 };
 function hxMoveAuto() {
-  if (!SWC.card || HX.tab !== 'swap' || SWC.touched || SWC.autoDone || HX.flow !== 'shield' || HX.flowAsked) return;
+  // on Starfish's Shield the same reading picks for someone who has not touched it: private V1 ETH and no ETH opens the withdraw, wallet TAC
+  // and no ETH picks TAC in Starfish (the Tacit chain stays under "Other ways in")
+  const sf = HX.tab === 'starfish';
+  if ((sf ? HX.sfTouched : !SWC.card || SWC.touched) || SWC.autoDone || HX.flow !== 'shield' || HX.flowAsked) return;
   const eth = hxHeldOf('ether');
   if (!eth || eth[0] > 0n || (S.key && !P.scan)) return;
   const teth = S.key ? hxHeldOf('eth') : null;
   if (teth && teth[0] > 0n) {
     SWC.autoDone = true;
+    if (sf) { hxSetTab('withdraw'); paintHx(); return; }
     HX.flow = 'withdraw'; SWC.flow = 'withdraw'; SWC.card.setFlow('withdraw'); hxHeadSync();
     return;
   }
   const tac = hxHeldOf('wtac');
+  if (sf) { if (tac && tac[0] > 0n && HX.sfa === 'eth') { SWC.autoDone = true; HX.sfa = 'tac'; paintHx(); } return; }
   if (!S.key || !chainOn() || !tac || !(tac[0] > 0n) || !hxWays('wtac').includes('chain')) return;
   SWC.autoDone = true;
   hxPreset('shield:wtac:chain', undefined, true);
@@ -13403,6 +13409,7 @@ function hxNotesGo() {
 function hxBalPaint() {
   if (hxWrapMode() && S.key) { const v = `${hxWrapVia()}|${!!S.wallet}`; if (HX.wv !== v) { const was = HX.wv; HX.wv = v; if (was) setTimeout(() => { HX.q = null; hxQuote(); }, 0); } }
   if (HX.tab === 'swap') { hxMoveAuto(); SWC.card?.refresh?.(); }
+  if (HX.tab === 'starfish') { hxMoveAuto(); sfPaint(); }
   const el = $('#hx-bal');
   if (!el) return;
   if (hxPlaceAuto()) { paintHx(); return; }
