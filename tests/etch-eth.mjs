@@ -40,7 +40,11 @@ const server = http.createServer((req, res) => {
   if (existsSync(f) && statSync(f).isDirectory()) f = p.endsWith('/') ? join(f, 'index.html') : join(DAPP, 'index.html');
   if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' });
-  res.end(readFileSync(f));
+  // Ethereum etching is greyed in the shipped page until V2; this suite serves it switched on, to keep the flow proven for then
+  let body = readFileSync(f);
+  if (f.endsWith('/etch/app.js')) body = Buffer.from(body.toString().replace('const ETH_LIVE = false;', 'const ETH_LIVE = true;'));
+  if (f.endsWith('/etch/index.html')) body = Buffer.from(body.toString().replaceAll(' aria-disabled="true" disabled title="Ethereum returns with V2"', ''));
+  res.end(body);
 }).listen(0);
 await new Promise((r) => server.on('listening', r));
 const BASE = `http://127.0.0.1:${server.address().port}`;

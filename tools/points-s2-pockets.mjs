@@ -1,5 +1,5 @@
 // The bonus pockets of the second points program. 2026-12-19 z decided six at tacit-points' original sizes; 2026-12-22 z cut the V1 confidential-pool ones (tETH, token pools)
-// and re-sized for the TAC price (about $1.28): proof mining 12,000, ceremony 1,550, TAC/ETH pool liquidity 10,000 (the Starfish bucket, 40,000, is written in the blueprint). Each pays for the
+// and re-sized for the TAC price (about $1.28): proof mining 12,000, ceremony 1,550, TAC/ETH pool liquidity 19,950 (front-loaded, see its entry; the Starfish bucket, 59,940, is written in the blueprint). Each pays for the
 // program's own 90 days. Everything that is written into worker-relay/render.yaml about a pocket's size, schedule and end comes from this file, and the tests
 // check the same strings against literals, so a change here is a change of the decision and shows in review.
 //
@@ -21,7 +21,8 @@ export const WAD = 10n ** 18n;
 export const POCKETS = [
   { id: 'mine', name: 'proof mining', env: 'POINTS_MINE', sizeTac: 12_000n, cap: '0.004', endEnv: 'POINTS_MINE_END_SEC', prefix: 'pm', view: 'mine' },
   { id: 'ceremony', name: 'ceremony points', env: 'POINTS_CEREMONY', sizeTac: 1_550n, cap: '0.0333', endEnv: 'POINTS_CEREMONY_END_SEC', prefix: 'pc', view: 'ceremony' },
-  { id: 'lp', name: 'liquidity campaign', env: 'POINTS_LP', sizeTac: 10_000n, cap: '0.003', create: '0', endEnv: 'POINTS_LP_END_SEC', endOffsetSec: 21600, prefix: 'lp', view: 'lp' },
+  // 2026-12-22: z wanted an initial boost and the V1 pool pockets gone, so the TAC/ETH pool's pocket is front-loaded: 333 TAC a day for the first 30 days, 166 for the other 60 (19,950 TAC, nothing left over), cap 0.005 TAC per dollar a day
+  { id: 'lp', name: 'liquidity campaign', env: 'POINTS_LP', sizeTac: 19_950n, cap: '0.005', create: '0', steps: [[0, '333'], [30, '166']], endEnv: 'POINTS_LP_END_SEC', endOffsetSec: 21600, prefix: 'lp', view: 'lp' },
 ];
 
 // size / days in TAC, cut (never rounded up) at cents: 6000 / 90 is 66.66, so 90 days of it is 5,999.40 and nothing can pass the pocket.
@@ -31,13 +32,20 @@ export function dailyTac(sizeTac, days = DAYS) {
 }
 const centsOf = (text) => { const [w, f = ''] = String(text).split('.'); return BigInt(w) * 100n + BigInt((f + '00').slice(0, 2)); };
 
-export const scheduleOf = (p) => `${FIRST_DAY}:daily=${dailyTac(p.sizeTac)}${p.create !== undefined ? `,create=${p.create}` : ''},cap=${p.cap}`;
+// a pocket with `steps` ([[days after the first day, daily TAC], ...]) is paid at a different daily amount from each step on; the others at their size over the program's days
+const termsOf = (p, daily) => `daily=${daily}${p.create !== undefined ? `,create=${p.create}` : ''},cap=${p.cap}`;
+export const scheduleOf = (p) => (p.steps ? p.steps.map(([off, daily]) => `${FIRST_DAY + off}:${termsOf(p, daily)}`).join(';') : `${FIRST_DAY}:${termsOf(p, dailyTac(p.sizeTac))}`);
+// the daily amount the pocket starts at (its largest), in TAC text
+export const firstDailyTac = (p) => (p.steps ? p.steps[0][1] : dailyTac(p.sizeTac));
 export const pocketWeiOf = (p) => String(p.sizeTac * WAD);
 // what the pocket can pay over the program's days at its daily amount, in cents of TAC
-export const fullProgramCents = (p) => centsOf(dailyTac(p.sizeTac)) * BigInt(DAYS);
+export const fullProgramCents = (p) => {
+  if (!p.steps) return centsOf(dailyTac(p.sizeTac)) * BigInt(DAYS);
+  return p.steps.reduce((sum, [off, daily], i) => sum + centsOf(daily) * BigInt((i + 1 < p.steps.length ? p.steps[i + 1][0] : DAYS) - off), 0n);
+};
 
 export const totalTac = () => POCKETS.reduce((s, p) => s + p.sizeTac, 0n);
-export const dailyTotalCents = () => POCKETS.reduce((s, p) => s + centsOf(dailyTac(p.sizeTac)), 0n);
+export const dailyTotalCents = () => POCKETS.reduce((s, p) => s + centsOf(firstDailyTac(p)), 0n);
 export const centsText = (c) => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
 // the base pot's day (100,000 TAC over 90 days) in cents, cut like the pockets' dailies
 export const baseDayCents = () => (BASE_POT_TAC * 100n) / BigInt(DAYS);

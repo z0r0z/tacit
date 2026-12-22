@@ -40,6 +40,7 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
     maxTip: undefined,
     keccak: () => '0x' + word(1),
     read: async (_, data) => {
+      if (data === '0x054f7d9c') return '0x' + word(0);
       if (data === '0xa7c7a872') return '0x' + word(126976);
       if (data.startsWith('0xf4c04d8f')) {
         // The fixture router returns distinct escrows for distinct intent nonces.
@@ -761,14 +762,15 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
       assert.equal(posts, 1);
       return;
     }
-    const forced = [];
-    const binding = { force: async payload => { forced.push(payload); return {}; },
+    const forced = [], reviews = [];
+    const confirmPost = () => true;
+    const binding = { force: async (payload, options) => { reviews.push(options.confirmPost); forced.push(payload); return {}; },
       pending: opts => W.reconcilePending(wallet, opts),
       releaseWithdrawal: (p, confirm) => W.releaseWithdrawal(wallet, p, confirm) };
     const open = async () => {
       let click;
       const root = { innerHTML: '', querySelector: () => null, addEventListener(type, fn) { if (type === 'click') click = fn; } };
-      const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+      const ui = createV2Ui({ confirmPost, getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
       ui.render({ root });
       await ui.refresh();
       return { root, ui, press: (key, dataset = {}) => click({ target: { closest: s => s === '[' + key + ']' ? { dataset } : null } }) };
@@ -835,6 +837,7 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
     reopened.press('data-v2-force');
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(forced, [spendBytes(74, 0)]);
+    assert.deepEqual(reviews, [confirmPost], 'the duplicate warning does not replace escrow review');
     landed = true;
     assert.equal((await W.reconcilePending(wallet)).find(r => r.id === row.id).status, 'landed');
     // After a scan retires the replacement, the original is the only row left.
@@ -846,6 +849,7 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
     alone.press('data-v2-force');
     assert.match(warnings[2], /Both payments could go through/);
     assert.deepEqual(forced, [spendBytes(74, 0)]);
+    assert.deepEqual(reviews, [confirmPost], 'the duplicate warning does not replace escrow review');
     assert.equal(posts, 0);
   });
 }

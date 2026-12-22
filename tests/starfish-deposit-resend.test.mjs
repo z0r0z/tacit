@@ -141,12 +141,13 @@ test('a queued reply followed by repeated 404s does not post every second', asyn
 test('a contradicted landing only reopens when the contract still holds the deposit', async () => {
   const word = value => BigInt(value).toString(16).padStart(64, '0');
   const reclaim = { asset: word(1), shares: '123', amount: '123', body: word(2), refund: '11'.repeat(20) };
-  for (const action of ['missing', 'refused', 'manual', 'absent', 'offline']) {
+  for (const action of ['missing', 'refused', 'manual', 'frozen', 'absent', 'offline']) {
     store = new Map(); posts = 0;
     const receipt = { id: 'aa11', status: 'landed' };
     T.pendingPut('d00d', row('aa11', { reclaim, receipt, status: 'landed' }));
     T.configure({ read: async (_, data) => {
       if (action === 'offline') throw Error('offline');
+      if (data === '0x054f7d9c') return '0x' + word(action === 'frozen' ? 1 : 0);
       return '0x' + (data.startsWith('0x1808eeb8') ? word(action === 'absent' ? 0 : 1) + word(1) + word(0) : word(2));
     } });
     leader = { receipt: () => action === 'refused' ? reply(200, { id: 'aa11', status: 'refused', error: 'not takeable now' }) : reply(404, {}),
@@ -155,9 +156,11 @@ test('a contradicted landing only reopens when the contract still holds the depo
     if (action === 'manual') await T.resendNow(wallet, 'aa11');
     else await T.reconcilePending(wallet, { onStage: stage => stages.push(stage) });
     assert.equal(posts, ['missing', 'manual'].includes(action) ? 1 : 0, action);
-    assert.equal(rows()[0].status, posts ? 'queued' : action === 'refused' ? 'refused' : 'landed', action);
-    assert.equal(stages.includes('held'), ['missing', 'refused'].includes(action));
+    assert.equal(rows()[0].status, posts ? 'queued' : action === 'refused' ? 'refused' : action === 'frozen' ? 'missing' : 'landed', action);
+    assert.equal(stages.includes('held'), ['missing', 'refused', 'frozen'].includes(action));
     assert.deepEqual(rows()[0].reclaim, reclaim);
+    assert.equal(rows()[0].payload, row('aa11').payload);
+    assert.equal(rows()[0].frozen, undefined, 'freeze state is read afresh');
   }
 });
 

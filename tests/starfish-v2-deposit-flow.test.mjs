@@ -50,6 +50,7 @@ const wallet = {
 };
 let phase = 'prepare', sent = [], sendError = null, confirms = 0;
 let held = 10n ** 20n;
+const openChain = row => ({ ...row, frozen: false });
 const readEth = async (to, data) => {
   const sel = data.slice(2, 10);
   if (sel === '4d2301cc') return '0x' + word(held);
@@ -125,6 +126,7 @@ reset();
 
 // ---- 2. a definite refusal leaves nothing: no record, no polling, no second post, plain words
 const failures = [
+  [new Error('Request was rejected'), /You cancelled the deposit/],
   [{ code: 5000 }, /You cancelled the deposit/],
   [{ code: 4100 }, /Reconnect/],
   [{ code: 4200 }, /does not support/],
@@ -227,7 +229,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   assert.deepEqual(rows.slice(0, 2), [lost, waiting]);
   assert.deepEqual(rows.slice(2).map(x => x.id), Array.from({ length: 18 }, (_, i) => word(i + 1)));
   receipts = [{ status: 'queued' }];
-  assert.deepEqual((await T.reconcilePending(wallet))[0], lost);
+  assert.deepEqual((await T.reconcilePending(wallet))[0], openChain(lost));
 }
 
 // Beta Move completes a TAC box through a different Ethereum contract.
@@ -251,7 +253,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   assert.equal(row.asset, 2);
   assert.equal(row.reclaim.amount, '300000');
   receipts = [{ status: 'landed', id: ID, matched: 'effects' }];
-  assert.deepEqual(await T.reconcilePending(boxWallet), [row]);
+  assert.deepEqual(await T.reconcilePending(boxWallet), [openChain(row)]);
   let review;
   await assert.rejects(complete({ confirm: info => { review = info; return false; } }), /Cancelled/);
   assert.equal(review.kind, 'complete-box');
@@ -336,7 +338,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   assert.equal(walletRow.reclaim.amount, '300000');
   assert.equal(walletRow.reclaim.refund, address);
   receipts = [{ status: 'missing' }];
-  assert.deepEqual(await T.reconcilePending(boxWallet, { startup: true }), [walletRow]);
+  assert.deepEqual(await T.reconcilePending(boxWallet, { startup: true }), [openChain(walletRow)]);
   assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
   assert.equal(sent.length, 1);
 }
@@ -406,7 +408,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
 
 // A wallet can broadcast and then lose its reply. A queued proof alone says nothing
 // about the transaction. Only the exact receipt may clear this row on refresh.
-for (const failure of [new TypeError('Failed to fetch'), new Error('Network request cancelled'), { code: 4900 }, { code: 4901 },
+for (const failure of [new Error('Request was rejected'), new TypeError('Failed to fetch'), new Error('Network request cancelled'), { code: 4900 }, { code: 4901 },
   new Error('eth_estimateGas timeout'), new Error('execution reverted'), new Error('insufficient funds'),
   new Error('user cancelled'), { code: 4001, after: true }, { weird: true }, null]) {
   reset();
@@ -432,7 +434,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     { status: 'refused' }, { status: 'landed', id: 'other' }, { status: 'landed', id: ID, matched: 'effects' },
   ]) {
     receipts = [receipt];
-    assert.deepEqual(await T.reconcilePending(wallet), original);
+    assert.deepEqual(await T.reconcilePending(wallet), original.map(openChain));
     assert.deepEqual(T.pendingRead(SHORT), original);
   }
   let review;
@@ -440,7 +442,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   assert.equal(review.uncertain.amount, '300000');
   assert.equal(review.uncertain.acceptedAt, original[0].acceptedAt);
   receipts = [{ status: 'landed', id: ID, height: 9 }];
-  assert.deepEqual(await T.reconcilePending(wallet, { startup: true }), original);
+  assert.deepEqual(await T.reconcilePending(wallet, { startup: true }), original.map(openChain));
   assert.deepEqual(T.pendingRead(SHORT), original);
   const events = [];
   keptLanding(await T.reconcilePending(wallet, { onStage: (s, r) => { assert.equal(r.uncertain, true); events.push(s); } }));
@@ -511,14 +513,14 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   const rows = await T.reconcilePending(wallet, { onStage: (_, r) => landed.push(r.id) });
   assert.deepEqual(queries, [hash]);
   assert.deepEqual(landed, [later.id]);
-  assert.deepEqual(rows[0], { ...old, revertedTx: hash });
+  assert.deepEqual(rows[0], { ...openChain(old), revertedTx: hash });
   keptLanding(rows.slice(1), later.id);
   assert.equal(rows[1].payload, later.payload);
-  store.set('tacit-v2-pending:' + SHORT, JSON.stringify([rows[0]]));
+  store.set('tacit-v2-pending:' + SHORT, JSON.stringify([{ ...old, revertedTx: hash }]));
   T.reviewDeposit(wallet, ID);
   for (const r of [{ status: 'missing' }, { status: 'landed', id: later.id }, { status: 'landed', id: ID, matched: 'effects' }]) {
     receipts = [r];
-    assert.deepEqual(await T.reconcilePending(wallet), [{ ...old, revertedTx: hash, reviewed: true }]);
+    assert.deepEqual(await T.reconcilePending(wallet), [{ ...openChain(old), revertedTx: hash, reviewed: true }]);
   }
   receipts = [{ status: 'landed', id: ID }];
   keptLanding(await T.reconcilePending(wallet));
@@ -614,7 +616,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     const [lost] = T.pendingRead(SHORT);
     assert.equal(lost.uncertain, true);
     receipts = [{ status: 'refused', error: 'expired' }];
-    assert.deepEqual(await T.reconcilePending(wallet), [lost]);
+    assert.deepEqual(await T.reconcilePending(wallet), [openChain(lost)]);
     assert.equal(await T.hasUncertainDeposit(wallet), true);
     assert.equal(await T.hasUncertainDeposit({ shortAddress: () => 'other' }), false);
     T.reviewDeposit(wallet, ID);
@@ -632,7 +634,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     assert.equal(sent.length, 1);
     assert.ok(sent[0].data.startsWith('0x1daa57fb' + word(1)));
     assert.ok(sent[0].data.endsWith(OWNER.slice(2)));
-    assert.deepEqual(T.pendingRead(SHORT), [reviewed], 'submission alone does not prove a refund');
+    assert.deepEqual(T.pendingRead(SHORT), [{ ...lost, reviewed: true }], 'submission alone does not prove a refund');
   }
 }
 // Exercise the card's actual submit and balance refresh paths, without a browser.

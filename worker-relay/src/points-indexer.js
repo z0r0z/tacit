@@ -7,6 +7,7 @@
 
 import { createServer } from 'node:http';
 import { rateLimiter } from './lib/rate-limit.js';
+import { withNotFoundFallback } from './lib/not-found-retry.js';
 import { readFileSync } from 'node:fs';
 import { createPublicClient, createWalletClient, http, decodeEventLog, keccak256, toBytes, formatEther } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -2302,17 +2303,28 @@ function setupLpFarms(store) {
   }
   return out;
 }
+// POINTS_LP_STAKED_IN="<pool>=<farm>,…": only a listed pool, a well-formed address each; anything else is reported and skipped.
+function parseStakedIn(raw, listed, logf) {
+  const out = [];
+  for (const item of String(raw || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = item.match(/^(0x[0-9a-fA-F]{40})=(0x[0-9a-fA-F]{40})$/);
+    if (!m || !listed.includes(m[1].toLowerCase())) { logf(`ignoring POINTS_LP_STAKED_IN entry "${item.slice(0, 90)}": it is <listed pool>=<farm address>`); continue; }
+    out.push({ pool: m[1].toLowerCase(), farm: m[2].toLowerCase() });
+  }
+  return out;
+}
 function setupLp(store) {
   const schedule = parseLpSchedule(CFG.pointsLpSchedule, log), pools = parseLpPools(CFG.pointsLpPools, log);
   const set = parseLpSettings({
     pocket: CFG.pointsLpPocket, endSec: CFG.pointsLpEndSec, fromBlock: CFG.pointsLpFromBlock, reserveDays: CFG.pointsLpReserveDays, minUsd: CFG.pointsLpMinUsd, minSamples: CFG.pointsLpMinSamples,
   }, log);
   if (!set || !CFG.pointsProgramStartSec || !schedule.length || !pools.length) return null;
+  const stakedIn = parseStakedIn(CFG.pointsLpStakedIn, pools.map((p) => p.pool.toLowerCase()), log);
   const l = createLp({
     ...lpDeps(store),
     cfg: {
       schedule, pools, ...set, exclude: CFG.pointsLpExclude.split(',').map((a) => a.trim()).filter(Boolean).filter((a) => { const ok = /^0x[0-9a-fA-F]{40}$/.test(a); if (!ok) log(`ignoring POINTS_LP_EXCLUDE entry "${a}": not an address`); return ok; }),
-      usdc: CFG.pointsLpUsdc, ethUsdFeed: CFG.pointsLpEthUsdFeed, confirmations: CFG.pointsConfirmations,
+      usdc: CFG.pointsLpUsdc, ethUsdFeed: CFG.pointsLpEthUsdFeed, confirmations: CFG.pointsConfirmations, stakedIn,
     },
   });
   log(`liquidity campaign on: ${pools.length} pool(s), pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
@@ -2484,7 +2496,11 @@ async function main() {
   try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; btcholdBack = b?.back ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = btcholdBack = null; }
   try { const b = setupBtcPool(store); btcpool = b?.service ?? null; btcpoolPay = b?.campaign ?? null; } catch (err) { log('tETH in the Bitcoin pool campaign not started:', err?.message || err); btcpool = btcpoolPay = null; }
   starfishPoints = startStarfishPoints({
-    client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
+    // A public RPC sometimes says a real receipt "could not be found": ask the other endpoints before the scan gives up.
+    client: withNotFoundFallback(
+      process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
+      CFG.rpcUrls.slice(1).map((u) => createPublicClient({ transport: http(u) })),
+    ),
     pointsDbPath: CFG.pointsDbPath, also: CFG.evmPoolPointsExclude, log,
   });
   try { sfbucket = setupSfBucket(store); } catch (err) { log('Starfish bucket not started:', err?.message || err); sfbucket = null; }

@@ -186,7 +186,7 @@ globalThis.__tacitV2 = { routeFetch: async (url) => {
 let now = poolAt[1];
 W.configure({
   getLogs: chainOf(blocks, poolAt), txStatus: async () => 'mined',
-  read: async (to, data) => (data.startsWith('0xb5217bb4') ? '0x' + w32(now[0]) + w32(now[1]) : '0x' + w32((1n << 64n) - 1n)),
+  read: async (to, data) => data === '0x054f7d9c' ? '0x' + w32(0) : (data.startsWith('0xb5217bb4') ? '0x' + w32(now[0]) + w32(now[1]) : '0x' + w32((1n << 64n) - 1n)),
 });
 function stubWallet() {
   const notes = []; let h = 0;
