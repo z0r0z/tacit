@@ -2716,11 +2716,17 @@ async function intentStatus(row, short = null) {
     const ran = !late && need(run) !== 0n;
     return { state: late || ran ? 'refundable' : have >= asked ? 'ready' : 'short', have, asked, review, ...(ran && { ran }) };
   }
-  if (row.status === 'done') return { state: 'done', have, asked, review };
-  // read strictly: a pending history that cannot be read is not one with no withdrawal in it
-  const coming = late && short != null && pendingRows(short).some((p) => p.kind === 'send' && String(p.recipient).toLowerCase() === String(row.escrow).toLowerCase());
-  if (late && !coming) return { state: 'done', have, asked, review, unproven: run.status === 'rejected' || run.value === 0n };
-  return { state: need(run) !== 0n ? 'done' : first ? 'waiting' : 'empty', have, asked, review };
+  // A finished row or an expired escrow is hidden, unless this browser still keeps a withdrawal to it that no exact receipt says landed.
+  const settled = row.status === 'done';
+  let coming = false;
+  if (short != null && (settled || late)) {
+    // read strictly: a pending history that cannot be read is not one with no withdrawal in it
+    try {
+      coming = pendingRows(short).some((p) => p.kind === 'send' && String(p.recipient).toLowerCase() === String(row.escrow).toLowerCase() && !(settled && exactLanding(p.receipt, p.id)));
+    } catch { if (!settled) return { state: run.value ? 'done' : 'history', have, asked, review }; }
+  }
+  if ((settled || late) && !coming) return { state: 'done', have, asked, review, unproven: run.status === 'rejected' || run.value === 0n };
+  return { state: need(run) !== 0n ? 'done' : first || coming ? 'waiting' : 'empty', have, asked, review };
 }
 
 // Compare the complete row before replacing it. An earlier tab's slow response

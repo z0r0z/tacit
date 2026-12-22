@@ -150,7 +150,10 @@ test('an empty expired swap stays listed while its withdrawal may still land, an
   withPending(f, [withdrawal({ recipient: '0x' + '34'.repeat(20) })]);
   assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'done', 'another escrow\'s withdrawal does not hold it');
   withPending(f, { broken: true });
-  await assert.rejects(w.refreshIntent(owner, f.read(), current), /pending history/, 'an unreadable history hides nothing');
+  assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'history', 'an unreadable history hides nothing');
+  f.ran = 1;
+  assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'done', 'unless the router says it ran');
+  f.ran = 0;
   withPending(f, []);
   f.saved = JSON.stringify([{ ...JSON.parse(f.saved)[0], status: 'pending', txHash: hash }]);
   assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'done');
@@ -160,6 +163,56 @@ test('an empty expired swap stays listed while its withdrawal may still land, an
   assert.equal(f.read().status, 'done', 'the router\'s own word is');
   f.have = 1000;
   assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'refundable', 'and funds that land later show again');
+});
+
+test('a finished row shows again while a withdrawal to it is still kept, until it runs or lands', async () => {
+  for (const act of ['run', 'refund']) {
+    const f = fixture(act), done = { ...f.read(), status: 'done' };
+    f.have = 0;
+    withPending(f, [withdrawal()]);
+    assert.equal((await w.refreshIntent(owner, done, current)).state, 'waiting', act);
+    f.unread = 'ran';
+    await assert.rejects(w.refreshIntent(owner, done, current), /endpoints agreed/);
+    f.unread = null; f.ran = 1;
+    assert.equal((await w.refreshIntent(owner, done, current)).state, 'done');
+    f.ran = 0;
+    const id = withdrawal().id;
+    withPending(f, [withdrawal({ receipt: { status: 'landed', id, matched: 'effects' } })]);
+    assert.equal((await w.refreshIntent(owner, done, current)).state, 'waiting', 'an inexact receipt is not a landing');
+    withPending(f, [withdrawal({ receipt: { status: 'landed', id } })]);
+    assert.equal((await w.refreshIntent(owner, done, current)).state, 'done');
+    withPending(f, { broken: true });
+    assert.equal((await w.refreshIntent(owner, done, current)).state, 'done', 'its own evidence stands when the history is unreadable');
+  }
+});
+
+test('the card says why a refund is offered and what an unreadable history needs', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const { window } = new JSDOM('<div id="sfc-swaps"></div>');
+  const { document } = window, box = document.querySelector('div');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
+  let f = fixture('run');
+  const api = { intents: async () => w.intentsRead(owner), intentStatus: (r, live) => w.refreshIntent(owner, r, live) };
+  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  const panel = runInNewContext(section + '\n({refresh() { swapsAt = 0; swapsFetch(); }})', {
+    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+  });
+  const text = async () => { panel.refresh(); await new Promise(resolve => setTimeout(resolve, 20)); return box.textContent; };
+  try {
+    f.ran = 1;
+    assert.match(await text(), /already run, take the DAI that arrived since back/);
+    assert.equal(box.querySelector('[data-swap]').dataset.act, 'refund');
+    f = fixture('refund');
+    assert.match(await text(), /time ran out, take the DAI back/);
+    f.have = 0;
+    withPending(f, { broken: true });
+    assert.match(await text(), /Saved withdrawals in this browser could not be read/);
+    assert.doesNotMatch(box.textContent, /private route/);
+    assert.equal(box.querySelector('[data-swap]'), null);
+  } finally { window.close(); }
 });
 
 test('an empty escrow alone does not say whether the swap is pending or complete', async () => {
@@ -457,6 +510,18 @@ test('real wallet adapter only persists verified completion for a current card r
   assert.equal((await wallet.intentStatus(row, current)).state, 'done');
   assert.equal(f.read().status, 'done');
   assert.deepEqual(f.read().intent, row.intent);
+  // without `current` it only reads, and still knows this wallet's own withdrawals
+  const late = { ...row, status: 'saved', intent: { ...row.intent, deadline: 1n } };
+  withPending(f, [withdrawal()]);
+  assert.equal((await wallet.intentStatus(late)).state, 'waiting');
+  withPending(f, []);
+  assert.equal((await wallet.intentStatus(late)).state, 'done');
+  // execute and refund hand the page the hash as soon as the wallet gives one
+  w.configure({ sendTx: async () => hash, depositReceipt: async () => ({ transactionHash: hash, blockHash: hash, status: '0x1' }) });
+  const sent = [];
+  await wallet.executeIntent(row.intent, h => sent.push(['run', h]));
+  await wallet.refundIntent(row.intent, undefined, h => sent.push(['refund', h]));
+  assert.deepEqual(sent, [['run', hash], ['refund', hash]]);
 });
 
 test('page one rotates stale rows fairly and keeps observed funded swaps in view', async () => {
