@@ -375,3 +375,48 @@ for (const status of ['unsent', 'effects']) {
     } else assert.match(m.html(), /Landed in block 28 \(a block by another Starfish leader\)/);
   } finally { m.end(); }
 }
+
+// A leader report must survive reopening with its recovery bytes intact.
+// Only the wallet's own evidence should retire the controls.
+for (const kind of ['deposit', 'send']) {
+  for (const stale of [false, true]) {
+    const row = { id: 'saved', kind, payload: '0x01', acceptedAt: Date.now() - 8 * 86400000,
+      ...(kind === 'deposit' ? { reclaim: {}, onChain: true, reclaimNow: true } : {}) };
+    const receipt = { id: row.id, status: 'landed', height: 7 };
+    let phase = 'leader';
+    const binding = { pending: async ({ onStage }) => {
+      if (phase === 'scan') {
+        phase = 'done';
+        if (stale) m.ui.state.rowsSeq++;
+        onStage('landed', { ...row, receipt, seen: true, scannedDeposit: kind === 'deposit' });
+        return [];
+      }
+      if (phase === 'done') return [];
+      if (phase === 'leader') onStage('landed', { ...row, receipt });
+      if (phase === 'reopened') return [{ ...row, status: 'queued' }];
+      return [{ ...row, status: 'landed', receipt }];
+    } };
+    const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+    const refresh = async () => { m.ui.state.readAt = 0; await m.ui.refresh(); };
+    try {
+      await m.ui.refresh();
+      assert.match(m.html(), /Confirming on Ethereum/);
+      assert.match(m.html(), /Send it yourself/);
+      if (kind === 'deposit') assert.match(m.html(), /Take it back/);
+      phase = 'offline';
+      await refresh();
+      assert.match(m.ui.state.status, /Confirming on Ethereum/);
+      phase = 'reopened';
+      await refresh();
+      assert.equal(m.ui.state.progress.stage, 'accepted');
+      phase = 'leader';
+      await refresh();
+      assert.equal(m.ui.state.progress.stage, 'landed');
+      phase = 'scan';
+      await refresh();
+      await tick();
+      assert.match(m.html(), /Final on Ethereum/);
+      assert.doesNotMatch(m.html(), /Send it yourself|Take it back|Confirming on Ethereum/);
+    } finally { m.end(); }
+  }
+}

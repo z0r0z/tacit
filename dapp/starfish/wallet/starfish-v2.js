@@ -475,19 +475,20 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
-    let landed, dropped, seenIt = false, stale = false;
-    const onStage = (stage, { id, receipt, uncertain, message, seen, scannedDeposit }) => {
-      // The wallet verified this deposit body independently of the leader.
-      if (scannedDeposit && (receipt?.status !== 'landed' || receipt.id !== id || receipt.matched === 'effects')) receipt = { id, status: 'landed' };
-      if (receipt) receipt = { ...receipt, seen: !!scannedDeposit };
+    const priorLandings = new Map(ui.landed);
+    let landed, dropped, stale = false;
+    const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit }) => {
+      // A spent input alone cannot identify a deposit. Require its scanned body.
+      const verified = seen === true && (kind === 'send' || scannedDeposit === true);
+      if (verified && (receipt?.status !== 'landed' || receipt.id !== id || (scannedDeposit && receipt.matched === 'effects'))) receipt = { id, status: 'landed' };
+      if (receipt) receipt = { ...receipt, seen: verified };
       if (stage === 'held') ui.landed.delete(String(id));
-      if (stage === 'landed' && seen && card?.id != null && String(id) === String(card.id)) seenIt = true;   // this wallet's own scan saw the spend: final
       if (stage === 'dropped') dropped = { id: String(id), message };
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
       // the wallet reports a landing once, then its row is gone: remembered, in case this read is out of date when it ends
       if (!(uncertain && receipt.matched === 'effects')) ui.landed.set(String(id), receipt);
       // An uncertain deposit may already have landed when a fresh page first reads it.
-      const tracked = card ? card.id === id && ['accepted', 'uncertain'].includes(card.stage) : uncertain;
+      const tracked = card ? String(card.id) === String(id) && (verified || ['accepted', 'uncertain'].includes(card.stage)) : uncertain;
       if (tracked && !(uncertain && receipt.matched === 'effects')) landed = receipt;
     };
     let indexOk;
@@ -503,11 +504,22 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         ui.status = 'info:' + (landed.matched === 'effects' ? effectsText(landed) : landed.seen ? 'Final on Ethereum.' : 'The leader says it landed. Confirming on Ethereum…');
       };
       const landedCard = landed && !ui.busy && wallet === binding() && (ui.progress === card || ui.progress?.id === landed.id);
-      ui.pending = ui.pending.filter((x) => !ui.landed.has(String(x.id)));
+      // An older queued read must not undo a landing reported during that read.
+      // Keep leader-only rows and their recovery bytes until the wallet verifies them.
+      const unverified = x => {
+        const id = String(x.id), cached = ui.landed.get(id);
+        if (!cached) return true;
+        if (cached.seen) return false;
+        if (x.status === 'landed') return true;
+        if (priorLandings.get(id) !== cached) return false;
+        ui.landed.delete(id);   // another tab reopened the row
+        return true;
+      };
+      ui.pending = ui.pending.filter(x => !ui.landed.has(String(x.id)));
       if (stale) { if (landedCard) showLanded(); }
       else if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
         // (a send that failed took its record away: a read that began before that must not bring its card back)
-        ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && !ui.landed.has(String(x.id)));
+        ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && unverified(x));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
         if (dropped) {
           ui.dropped.add(dropped.id);
@@ -520,16 +532,14 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
           ui.progress = null;
           ui.status = '';
         }
-        if (seenIt && !current && ui.progress === card && wallet === binding() && card?.kind === 'send') {
-          ui.progress = { ...card, stage: 'landed', seen: true };
-          ui.status = 'info:Landed. Final on Ethereum.';
-        } else if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
+        if (landedCard && landed.seen) showLanded();
+        else if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
           if (unsure(next)) {
             ui.progress = { ...next, stage: 'uncertain' };
             ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
           } else {
             ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? effectsText(next.receipt) : 'Landed.') : WAITING}`;
+            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : WAITING}`;
           }
         } else if (landedCard && !next) showLanded();
       }

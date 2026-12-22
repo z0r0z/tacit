@@ -361,6 +361,42 @@ test('wallet: the page is told through the adapter, and unreadable saved rows ar
   try { assert.deepEqual(await check(), [false], 'blocked'); } finally { globalThis.localStorage = store; }
 });
 
+test('wallet: a leader landing retains recovery until a matching deposit body is scanned', async () => {
+  const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  globalThis.localStorage = memStorage();
+  const w = stubWallet(), short = w.shortAddress(), original = globalThis.__tacitV2.routeFetch;
+  const payload = '0x' + '00'.repeat(64) + '01' + '00'.repeat(16) + body + '00'.repeat(320);
+  const row = { id: 'abcd', asset: 1, kind: 'deposit', payload, amount: '300000',
+    acceptedAt: Date.now() - 8 * 86400000, reclaim: {}, onChain: true, reclaimNow: true };
+  const binding = { pending: options => W.reconcilePending(w, options) };
+  const open = async () => {
+    const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+    const root = { innerHTML: '', querySelector: () => null, addEventListener() {} };
+    ui.render({ root });
+    await ui.refresh();
+    assert.match(root.innerHTML, /Confirming on Ethereum/);
+    assert.match(root.innerHTML, /Send it yourself/);
+    assert.match(root.innerHTML, /Take it back/);
+    assert.equal(W.pendingRead(short)[0].payload, payload);
+    return { ui, root };
+  };
+  try {
+    height = 0;
+    W.pendingPut(short, row);
+    globalThis.__tacitV2.routeFetch = async (url, opts) => url.endsWith('/receipt/abcd')
+      ? { ok: true, json: async () => ({ id: row.id, status: 'landed', height: 7 }) } : original(url, opts);
+    await open();
+    const { ui, root } = await open();
+    height = 1;
+    await W.scanWallet(w);
+    ui.state.readAt = 0;
+    await ui.refresh();
+    assert.deepEqual(W.pendingRead(short), []);
+    assert.match(root.innerHTML, /Final on Ethereum/);
+    assert.doesNotMatch(root.innerHTML, /Confirming on Ethereum|Send it yourself|Take it back/);
+  } finally { globalThis.__tacitV2.routeFetch = original; }
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try { await f(); console.log('  ok  ' + name); } catch (e) { failed++; console.log('FAIL  ' + name + '\n', e); }
