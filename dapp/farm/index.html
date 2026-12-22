@@ -34,16 +34,17 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=f28c2f68">
+<link rel="modulepreload" href="/farm/app.js?cb=284173c4">
 <link rel="modulepreload" href="/swap/tokens.js?cb=73f33d2c">
-<link rel="modulepreload" href="/farm/position.js?cb=f865ff90">
-<link rel="modulepreload" href="/farm/pools.js?cb=e9ca1ffd">
+<link rel="modulepreload" href="/farm/create.js?cb=81803003">
 <link rel="modulepreload" href="/confidential-deployments.js">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
 <link rel="modulepreload" href="/confidential-deployments.generated.js">
+<link rel="modulepreload" href="/farm/position.js?cb=f865ff90">
+<link rel="modulepreload" href="/farm/pools.js?cb=e9ca1ffd">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
@@ -58,12 +59,12 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/farm-ops.js?cb=c5192cc4">
+<link rel="modulepreload" href="/farm-ops.js?cb=233275a4">
 <link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/relay-outcome.js?cb=ad7c898d">
-<link rel="modulepreload" href="/farm/zap.js?cb=b7b05d25">
+<link rel="modulepreload" href="/farm/zap.js?cb=66bf7be9">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -690,8 +691,13 @@ html[data-view="menu"] .hero { display:none }
 #explorer input { background:var(--card); border:1px solid var(--hair); border-radius:12px; padding:12px; min-width:0; }
 #explorer button { cursor:pointer; font-weight:600; }
 #explorer .pool-tools button { background:var(--ink); color:var(--paper); padding:12px 18px; border-radius:24px; }
-#pool-create { padding:20px; background:var(--card); border-radius:16px; margin-bottom:16px; }
-#pool-token { flex:1; }
+.new-lp small { display:block; font:11px/1.5 monospace; color:var(--mute); margin-top:5px; }
+.new-lp .address { width:100%; margin-top:8px; border:1px solid var(--hair); border-radius:12px; padding:12px; font:14px monospace; background:var(--field); color:var(--ink); }
+.new-lp .seed-summary:not(:empty) { padding:14px; border:1px solid var(--hair); border-radius:14px; line-height:1.6; font-weight:600; }
+.new-lp .existing { display:inline-block; padding:12px 0; font-weight:700; color:var(--ink); }
+.new-lp .lbl { display:block; margin-bottom:6px; }
+.new-lp select { font:inherit; }
+
 .pool-scroll { overflow:auto; border-radius:16px; background:var(--card); }
 #explorer table { width:100%; border-collapse:collapse; white-space:nowrap; font-variant-numeric:tabular-nums; }
 #explorer :is(th,td) { text-align:right; padding:18px 14px; border-bottom:1px solid var(--hair); }
@@ -793,13 +799,8 @@ html[data-view="menu"] .hero { display:none }
       <div id="explorer">
         <div class="pool-tools"><h2 id="menu-h">Pools</h2>
           <input type="search" id="pool-search" aria-label="Search pools" placeholder="Search tokens or pool ID">
-          <button type="button" id="pool-new" aria-controls="pool-create" aria-expanded="false">+ New pool</button>
+          <button type="button" id="pool-new">+ New pool</button>
         </div>
-        <form id="pool-create" hidden>
-          <label for="pool-token">Start a private tETH pool with an Ethereum token</label>
-          <div class="pool-tools"><input id="pool-token" required pattern="0x[a-fA-F0-9]{40}" placeholder="0x… token contract address" autocomplete="off" spellcheck="false"><button>Continue</button></div>
-          <small>Review the token and deposit on the Earn card. If a pool already exists, you can add liquidity there.</small>
-        </form>
         <div class="pool-scroll" tabindex="0" role="region" aria-label="Pool rankings">
           <table><thead><tr><th>Pool</th><th>Type</th>
             <th aria-sort="descending"><button data-sort="tvl">TVL</button></th>
@@ -894,6 +895,6 @@ html[data-view="menu"] .hero { display:none }
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=f28c2f68"></script>
+<script type="module" src="/farm/app.js?cb=284173c4"></script>
 </body>
 </html>

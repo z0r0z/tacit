@@ -5,7 +5,9 @@
 // sign-in with the deposits.
 // Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so a farm's APR is the same on each.
 import { LIST as swapTokens } from '/swap/tokens.js?cb=73f33d2c';
-import { poolRoute, mountPosition } from '/farm/position.js?cb=f865ff90';
+import { mountCreate } from '/farm/create.js?cb=81803003';
+import { nativeEvmAssetId } from '/confidential-deployments.js';
+import { poolRoute, mountPosition, covering } from '/farm/position.js?cb=f865ff90';
 import { loadPools, ranked, symbol } from '/farm/pools.js?cb=e9ca1ffd';
 import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
@@ -13,11 +15,11 @@ import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { day as dayFmt } from '/trade/fmt.js?cb=172824e5';
 import { aprText, readPrecision, readSpot, readStake, privateFarms, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
-import { exitSaid, walletSettle, ownWhy } from '/farm-ops.js?cb=c5192cc4';
+import { exitSaid, walletSettle, ownWhy } from '/farm-ops.js?cb=233275a4';
 import { quoteEthToToken } from '/swap/route.js?cb=5238ddec';
 import { zapPlanExt, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
-import { readReserves, marketOf, otherOf, zapMath, zapQuote, zapRun, bondShare, readNotes, looseOf, declined, assetRow, publicRate, ackKind, askedMore, poolRatio, CETH, ZAP_GAS } from '/farm/zap.js?cb=b7b05d25';
+import { readReserves, marketOf, otherOf, zapMath, zapQuote, zapRun, bondShare, readNotes, looseOf, declined, assetRow, publicRate, ackKind, askedMore, poolRatio, CETH, ZAP_GAS } from '/farm/zap.js?cb=66bf7be9';
 
 try { sessionStorage.removeItem('tacit-farm-back-v1'); } catch { /* the front page's way back to a farm: this page is where it goes, so it is spent */ }
 const API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', ROUTER = '0x000000005dA3E3B73726af3c774Deeb9472D4992';
@@ -312,7 +314,7 @@ function paint() {
 // ── one farm, open ──
 let VIEW = null, menuY = 0, shown = false;
 let resetPosition = null;
-const farmOf = (id) => poolRoute(id) ? { id, kind: 'position', name: 'Private pool' } : FARMS.find((f) => f.id === id) || null;
+const farmOf = (id) => id === 'new' ? { id, kind: 'position', name: 'Create pool' } : poolRoute(id) ? { id, kind: 'position', name: 'Private pool' } : FARMS.find((f) => f.id === id) || null;
 function route({ first = false } = {}) {
   const id = location.hash.slice(1).toLowerCase();
   const known = !farmOf(id)?.live && S.prog?.pools?.find(p => p.poolId && p.pair && slug(pairName(p.pair)) === id);
@@ -365,7 +367,7 @@ function openStation(f) {
   $('.k-apr').hidden = $('#sw').hidden = $('#k-more').hidden = position;
   if (position) {
     $('#k-priv').hidden = $('#k-pub').hidden = true;
-    $('#k-mine').hidden = false;
+    $('#k-mine').hidden = f.id === 'new';
     $('#k-plate').innerHTML = '';
     delete $('#k-plate').dataset.for;
     $('#k-name').textContent = 'Private pool';
@@ -373,6 +375,26 @@ function openStation(f) {
     const host = $('#position-host'), current = () => VIEW === f;
     const load = () => {
       host.textContent = 'Loading pool…';
+      if (f.id === 'new') {
+        document.title = 'tacit pools · Create pool';
+        $('#k-name').textContent = 'Create pool';
+        $('#k-kind').textContent = 'Private pool · Ethereum';
+        mountCreate(host, {
+          getUx, wallet, W, connect, openKey, session, run, walletSettle, esc, plain, current, covering,
+          contract: POOL, busy: busyNow, lock: on => { Z.busy = on; },
+          extraTokens: [['0x514910771af9ca656af840dff83e8264ecf986ca', 'LINK'], ['0x6982508145454ce325ddbe47a25d4ec3d2311933', 'PEPE']],
+          ticker: address => poolMarks.get(address.toLowerCase())?.toUpperCase() || swapTokens.find(t => t.a.toLowerCase() === address.toLowerCase())?.s,
+          assetId: address => nativeEvmAssetId(1, address),
+          asset: id => assetRow(call, POOL, id), symbol: token => symbol(call, token),
+          read: id => readReserves(call, POOL, id, true),
+          icons: row => { $('#k-plate').innerHTML = row ? poolIcons(row) : '<span aria-hidden="true">+</span>'; },
+        }).then(reset => { if (current()) resetPosition = reset; }).catch(() => {
+          if (!current()) return;
+          host.innerHTML = '<p>Could not load pool creation.</p><button class="btn" type="button">Retry</button>';
+          $('button', host).onclick = load;
+        });
+        return;
+      }
       mountPosition(host, poolRoute(f.id), {
         getUx, wallet, W, connect, openKey, session, run, walletSettle, esc, plain, parseUnits, current,
         read: () => readReserves(call, POOL, poolRoute(f.id)),
@@ -889,7 +911,7 @@ $('#pz-loose').addEventListener('click', async (e) => {
 
 // the key's positions in the private farms: the rewards page's panel, on this page's key
 function mountMine() {
-  return mineP ||= import('/rewards/farms.js?cb=4d9ab9cb').then((m) => {
+  return mineP ||= import('/rewards/farms.js?cb=3a5b6b40').then((m) => {
     mineUi = m.mountFarms($('#pf-mine'), { pick: pickProvider, session: key, wallet, W, connect: () => connect.connect(), program: () => S.prog,
       names: () => new Map(S.priv.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = S.priv.find((x) => String(x.pid) === String(pid))?.icons; return icons ? pairIcons(icons) : ''; },
       onRead: (list) => { S.mine = new Map(list.map((p) => [Number(p.pid), p])); paint(); },
@@ -963,22 +985,7 @@ for (const button of document.querySelectorAll('#explorer [data-sort]')) button.
   button.parentElement.setAttribute('aria-sort', direction < 0 ? 'descending' : 'ascending');
   renderPools();
 };
-$('#pool-new').onclick = () => {
-  const form = $('#pool-create');
-  form.hidden = !form.hidden;
-  $('#pool-new').setAttribute('aria-expanded', String(!form.hidden));
-  if (!form.hidden) $('#pool-token').focus();
-};
-$('#pool-token').oninput = e => e.target.setCustomValidity('');
-$('#pool-create').onsubmit = e => {
-  e.preventDefault();
-  const input = $('#pool-token');
-  if (/^0x0{40}$/.test(input.value)) {
-    input.setCustomValidity('Enter an ERC-20 token contract.');
-    return input.reportValidity();
-  }
-  location.assign('/#card=earn:ether:' + input.value.toLowerCase() + '&lp=1');
-};
+$('#pool-new').onclick = () => { location.hash = 'new'; };
 
 route({ first: true });
 paintTiles();
