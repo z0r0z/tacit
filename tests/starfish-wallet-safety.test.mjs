@@ -100,6 +100,28 @@ test('a forced entry is waited for, recorded, and a second press does not pay ag
   assert.equal(sent, before + 1, 'no second transaction');
 });
 
+test('one endpoint is enough only where the page says so ("Trust only my own node"); nothing else lowers the two-endpoint rule', async () => {
+  const w = (n) => '0x' + word(n), to = '0x' + '11'.repeat(20);
+  try {
+    // the page says nothing: one answer is too few, for a contract setting and for a price
+    T.configure({ quorum: undefined, readEach: async () => [w(7)] });
+    await assert.rejects(T.readWordQuorum(to, 'abcdef01'), /Too few Ethereum endpoints agreed/);
+    await assert.rejects(T.readAgreedWord(to, 'abcdef01'), /Too few Ethereum endpoints answered for a price/);
+    // the page says one is enough: the one answer is taken
+    T.configure({ quorum: () => 1, readEach: async () => [w(7)] });
+    assert.equal(await T.readWordQuorum(to, 'abcdef01'), word(7));
+    assert.equal(await T.readAgreedWord(to, 'abcdef01'), 7n);
+    // the tie rule stands even then: two endpoints that differ are never settled by taking one
+    T.configure({ quorum: () => 1, readEach: async () => [w(7), w(9)] });
+    await assert.rejects(T.readWordQuorum(to, 'abcdef01'), /Too few Ethereum endpoints agreed/);
+    // only the number 1 lowers the rule: anything else, or a page whose answer throws, keeps two
+    for (const q of [() => 0, () => 2, () => '1', () => true, () => null, () => { throw new Error('boom'); }]) {
+      T.configure({ quorum: q, readEach: async () => [w(7)] });
+      await assert.rejects(T.readWordQuorum(to, 'abcdef01'), /Too few Ethereum endpoints agreed/);
+    }
+  } finally { T.configure({ quorum: undefined }); }
+});
+
 test('one endpoint that gives another value for a contract setting does not stop the wallet; a tie does', async () => {
   const w = (n) => '0x' + word(n);
   T.configure({ readEach: async () => [w(7), w(7), w(9)] });
