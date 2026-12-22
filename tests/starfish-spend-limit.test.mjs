@@ -514,7 +514,7 @@ test('damaged original withdrawal gives a readable refusal before consent', asyn
 });
 
 for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replacement spent', 'late acceptance',
-  'missing', 'evicted', 'valid missing', 'reload', 'refusal', 'no id', 'timeout', 'late receipt']) {
+  'missing', 'evicted', 'valid missing', 'active refresh', 'landed first', 'reload', 'refusal', 'no id', 'timeout', 'late receipt']) {
   test('repeat swap after submission: ' + mode, async () => {
     const { wallet, calls, rows, swap } = swapFixture();
     await assert.rejects(swap(), /stop before posting/);
@@ -527,7 +527,7 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
       return { payload: () => Buffer.from(replacement.slice(2), 'hex'), body: () => new Uint8Array(32) };
     };
     const retired = ['replacement spent', 'late acceptance', 'late receipt'].includes(mode);
-    let current = true, available = false, reload = false, landed = false;
+    let current = true, available = false, reload = false, landed = false, concurrent;
     verifiedInput(wallet, word(retired ? 75 : mode === 'unrelated' ? 74 : 73), () => available);
     const route = globalThis.__tacitV2.routeFetch;
     const reply = (status, data) => ({ status, ok: status === 200, json: async () => data });
@@ -539,6 +539,12 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
     }
     globalThis.__tacitV2.routeFetch = async (url, init) => {
       if (url.includes('/receipt/')) {
+        if (!reload && (mode === 'active refresh' || mode === 'landed first')) {
+          reload = true;
+          landed = mode === 'landed first';
+          concurrent = (await W.reconcilePending(wallet)).find(r => r.id === 'new1');
+          return reply(404, {});
+        }
         if (landed) return reply(200, { id: 'new1', status: 'landed' });
         if (reload || mode === 'valid missing') return reply(404, {});
         if (!available && ['missing', 'evicted', 'late receipt'].includes(mode)) {
@@ -574,6 +580,12 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
       await assert.rejects(attempt, /may already have reached/);
     else {
       const result = await attempt;
+      if (mode === 'active refresh') {
+        assert.equal(concurrent.retryActive, true);
+        assert.notEqual(concurrent.leader, 'paused');
+      }
+      if (mode === 'landed first') assert.equal(result.receipt.status, 'landed');
+      if (mode === 'late receipt') assert.equal(result.receipt.retryPaused, undefined);
       if (['missing', 'evicted'].includes(mode)) assert.equal(result.receipt.retryPaused, true);
     }
     if (mode === 'reload') {
@@ -586,7 +598,7 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
       await W.reconcilePending(reopened);
       assert.equal(W.pendingRead(short).find(r => r.id === 'new1').status, 'landed');
     }
-    assert.equal(bodies.length, ['unrelated', 'valid missing'].includes(mode) ? 2 : 1);
+    assert.equal(bodies.length, ['unrelated', 'valid missing', 'active refresh'].includes(mode) ? 2 : 1);
     assert.ok(bodies.every(body => body === JSON.stringify({ payload: replacement })));
     assert.equal(calls.filter(x => x === 'build').length, 1);
     assert.equal(calls.filter(x => x === 'publish').length, 1);
@@ -594,5 +606,83 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
     const kept = W.pendingRead(short).filter(r => r.payload === replacement);
     assert.equal(kept.length, retired ? 0 : 1);
     if (!retired) assert.equal(kept[0].repeatSwap, true);
+  });
+}
+
+for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
+  test('review a missing withdrawal after reload: ' + mode, async t => {
+    const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
+    const { wallet, rows, swap } = swapFixture();
+    await assert.rejects(swap(), /stop before posting/);
+    const short = wallet.shortAddress(), started = Date.now();
+    let now = started, posts = 0, landed = false;
+    t.mock.method(Date, 'now', () => now);
+    const row = { id: 'second', short, kind: 'send', status: 'queued', asset: 3, acceptedAt: started,
+      recipient: mode === 'ordinary' ? eth : rows()[0].escrow, amount: '1000000000', payload: spendBytes(75, 0) };
+    if (mode === 'repeat' || mode === 'first') row.repeatSwap = mode === 'repeat';
+    W.pendingPut(short, row);
+    const route = globalThis.__tacitV2.routeFetch;
+    globalThis.__tacitV2.enabled = true;
+    globalThis.__tacitV2.routeFetch = async (url, init) => {
+      if (url.endsWith('/spend')) posts++;
+      else if (url.endsWith('/receipt/second') && !landed) return { ok: false, status: 404 };
+      else if (!url.endsWith('/receipt/second')) return route(url, init);
+      return { ok: true, json: async () => ({ id: 'second', status: landed ? 'landed' : 'queued' }) };
+    };
+    if (mode === 'first' || mode === 'ordinary') {
+      await W.reconcilePending(wallet);
+      assert.equal(posts, 1);
+      return;
+    }
+    const binding = { pending: opts => W.reconcilePending(wallet, opts),
+      releaseWithdrawal: (p, confirm) => W.releaseWithdrawal(wallet, p, confirm) };
+    const open = async () => {
+      let click;
+      const root = { innerHTML: '', querySelector: () => null, addEventListener(type, fn) { if (type === 'click') click = fn; } };
+      const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+      ui.render({ root });
+      await ui.refresh();
+      return { root, ui, press: (key, dataset = {}) => click({ target: { closest: s => s === '[' + key + ']' ? { dataset } : null } }) };
+    };
+    const initial = await open();
+    assert.match(initial.root.innerHTML, /data-v2-unlock/);
+    assert.doesNotMatch(initial.root.innerHTML, /data-v2-force[ >]/);
+    assert.equal(W.sendLocked(wallet), true);
+    await assert.rejects(W.send(wallet, 3, 500000000n, eth), /earlier spend/);
+    now += 3600000;
+    assert.match((await open()).root.innerHTML, /data-v2-force[ >]/);
+    now += 47 * 3600000;
+    W.pendingPut(short, { ...row, id: 'local:other', payload: spendBytes(74, 0), recipient: eth,
+      acceptedAt: now, status: 'unsent', repeatSwap: false });
+    const page = await open();
+    assert.match(page.root.innerHTML, /data-v2-withdrawal="second"/);
+    page.press('data-v2-withdrawal', { v2Withdrawal: 'second' });
+    assert.match(page.root.innerHTML, /data-v2-force[ >]/);
+    const selected = page.ui.state.progress;
+    assert.throws(() => W.releaseWithdrawal(wallet, { ...selected, payload: '0xdead' }, () => true), /changed/);
+    assert.throws(() => W.releaseWithdrawal(wallet, selected, () => {
+      W.pendingPut(short, { id: row.id, leader: null });
+      return true;
+    }), /changed/);
+    W.pendingPut(short, { id: row.id, leader: 'paused' });
+    const prior = globalThis.confirm;
+    t.after(() => { globalThis.confirm = prior; });
+    globalThis.confirm = () => false;
+    page.press('data-v2-unlock');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(W.sendLocked(wallet), true);
+    globalThis.confirm = question => { assert.match(question, /does not cancel/); return true; };
+    page.press('data-v2-unlock');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(page.root.innerHTML, /Sending is unlocked/);
+    assert.equal(W.sendLocked(wallet), false);
+    await assert.rejects(W.send(wallet, 3, 500000000n, eth, { confirm: () => false }), /Cancelled/);
+    const retained = (await W.reconcilePending(wallet)).find(r => r.id === row.id);
+    assert.equal(retained.payload, row.payload);
+    assert.equal(retained.released, true);
+    assert.throws(() => W.releaseWithdrawal(wallet, retained, () => true), /changed/);
+    landed = true;
+    assert.equal((await W.reconcilePending(wallet)).find(r => r.id === row.id).status, 'landed');
+    assert.equal(posts, 0);
   });
 }

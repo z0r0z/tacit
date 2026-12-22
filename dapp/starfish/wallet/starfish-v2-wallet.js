@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=273a6437';
+} from '/starfish/wallet/starfish-v2.js?cb=fdfbbe28';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -732,10 +732,40 @@ const STALLED_MS = 15 * 60_000;
 const posting = new Set();
 // A repeat swap keeps only a flag on disk. Its original consent and the
 // matched withdrawals stay in the initiating call, never in a node request.
-const repeatPaused = 'This withdrawal may already have reached the leader. Automatic retries stopped. Check both withdrawals in wallet activity before sending again.';
+const repeatPaused = 'This withdrawal may already have reached the leader. Automatic retries stopped. Review pending withdrawals in the wallet before sending again.';
+// The flag was absent on older swaps. An escrow match identifies a swap,
+// never whether the user intended a second payment. Leave ordinary sends alone.
+const activeRepeats = new Set();
+const repeatKey = (short, row) => short + ':' + row.payload;
+function needsReview(short, row) {
+  return row.kind === 'send' && (row.repeatSwap === true || row.legacySwap === true ||
+    (row.repeatSwap == null && intentsRead(short).some(r =>
+      String(r.escrow).toLowerCase() === String(row.recipient).toLowerCase())));
+}
+function recoveryInfo(short, row) {
+  return { ...pendingInfo(row), short, retryActive: activeRepeats.has(repeatKey(short, row)) };
+}
+// Release only the send lock. No cancellation, deletion, or new submission.
+function releaseWithdrawal(wallet, expected, confirm) {
+  const short = wallet.shortAddress();
+  const read = () => {
+    const row = pendingRows(short).find(r => r.id === expected.id);
+    if (!row || (row.short && row.short !== short) || expected.short !== short || row.payload !== expected.payload || row.recipient !== expected.recipient ||
+        row.amount !== expected.amount || row.asset !== expected.asset || row.status !== expected.status ||
+        row.leader !== 'paused' || row.released || !needsReview(short, row) ||
+        ['landed', 'refused', 'unsent'].includes(row.status) || activeRepeats.has(repeatKey(short, row)) ||
+        scannedSpend(wallet, bytes(row.payload))) throw said('Withdrawal changed. Refresh before reviewing it again.');
+    return row;
+  };
+  const row = read();
+  if (confirm?.(row) !== true) return false;
+  read();
+  if (!pendingPut(short, { id: row.id, released: true })) throw said('Could not save this decision. Check browser storage.');
+  return true;
+}
 function repeatLive(short, record) {
   const live = pendingRead(short).find(row => row.id === record.id);
-  return live?.repeatSwap === true && live.kind === 'send' && live.payload === record.payload &&
+  return live?.repeatSwap === true && !live.released && live.kind === 'send' && live.payload === record.payload &&
     live.status !== 'landed' && live.status !== 'refused';
 }
 function canRetry(short, record, at = Date.now(), unsaved = false) {
@@ -829,7 +859,12 @@ async function waitReceipt(recordOrId, options = {}) {
   for (;;) {
     const r = await readReceipt(id);
     // A concurrent verified scan may have retired the replacement itself.
-    if (record.repeatSwap && !repeatLive(short, record)) return { status: 'waiting', id, retryPaused: true };
+    if (record.repeatSwap && !repeatLive(short, record)) {
+      const live = pendingRead(short).find(x => x.id === id && x.payload === record.payload);
+      if (live?.status === 'landed') return live.receipt || { status: 'landed', id };
+      // A scan can also retire a superseded spend. Leave its verdict intact.
+      return { status: 'waiting', id };
+    }
     if (r?.status === 'unreachable') tell('restarting', { ...record, receipt: r });
     const retry = needsRepost(r) && record.payload && Date.now() >= nextRetry;
     if (short && record.kind === 'deposit') {
@@ -946,19 +981,35 @@ async function reconcilePending(wallet, options = {}) {
       options.onStage?.(stage, { ...record, scannedDeposit, scannedSend, seen: true });
       continue;
     }
-    if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
+    if (String(record.id).startsWith('local:')) {
+      const local = recoveryInfo(short, record);
+      if (record.repeatSwap == null && needsReview(short, record)) local.legacySwap = true;
+      out.push(local);
+      continue;
+    }   // never accepted by a leader: kept for "Force this spend"
     const receipt = await readReceipt(record.id);
-    // Background refresh (including a reload) can observe a replacement but
-    // cannot reconstruct consent to send it again. Keep the recovery bytes.
-    if (record.kind === 'send' && record.repeatSwap) {
+    // A refresh observes these withdrawals but never authorizes another POST.
+    if (needsReview(short, record)) {
       const live = pendingRead(short).find(r => r.id === record.id);
-      if (!live?.repeatSwap || live.payload !== record.payload || seen(live)) continue;
-      if (live.status === 'landed' || (live.status === 'refused' && receipt?.status !== 'landed')) { out.push(live); continue; }
-      if (!receipt || needsRepost(receipt) || receipt.status === 'unreachable') {
-        pendingPut(short, { id: live.id, leader: 'paused' });
-        out.push({ ...live, leader: 'paused' });
+      if (!live || live.payload !== record.payload || seen(live)) continue;
+      if (live.status === 'landed' || (live.status === 'refused' && receipt?.status !== 'landed')) {
+        out.push(recoveryInfo(short, live));
         continue;
       }
+      const terminal = receipt?.status === 'landed' || (receipt?.status === 'refused' && !needsRepost(receipt));
+      let next = live;
+      if (terminal) {
+        next = pendingInfo({ ...live, leader: null }, receipt);
+        pendingPut(short, next);
+        if (receipt.status === 'landed') options.onStage?.('landed', next);
+      } else if (!activeRepeats.has(repeatKey(short, live))) {
+        const pause = live.released || !receipt || needsRepost(receipt) || receipt.status === 'unreachable';
+        next = { ...live, leader: pause ? 'paused' : null };
+        if (pause && live.repeatSwap == null) next.legacySwap = true;
+        if (next.leader !== live.leader || next.legacySwap !== live.legacySwap) pendingPut(short, next);
+      }
+      out.push(recoveryInfo(short, next));
+      continue;
     }
     const exact = exactLanding(receipt, record.id);
     if (!exact) {
@@ -1035,7 +1086,7 @@ async function resendNow(wallet, id) {
   const short = wallet.shortAddress();
   let row = pendingRead(short).find((x) => String(x.id) === String(id));
   if (!row?.payload) throw new Error('This browser does not hold that spend any more.');
-  if (row.kind === 'send' && row.repeatSwap) throw said(repeatPaused);
+  if (needsReview(short, row)) throw said(repeatPaused);
   if (row.uncertain || row.revertedTx || await revertedDeposit(short, row)) throw new Error('Check this deposit in your wallet before trying again.');
   if (row.kind === 'deposit' && exactLanding(row.receipt, row.id)) row = await reopenHeld(short, row);
   if (!row || !canRetry(short, row, Infinity)) throw new Error('This spend changed or is already being resent. Check its status first.');
@@ -1100,6 +1151,13 @@ async function announce(spent, options = {}, wait = true) {
   checkForcedFits(spent.payload());
   const payload = hex(spent.payload());
   const short = options.short || null;
+  if (!options.pending?.repeatSwap) return postProof(payload, short, options, wait);
+  const key = repeatKey(short, { payload });
+  activeRepeats.add(key);
+  try { return await postProof(payload, short, options, wait); }
+  finally { activeRepeats.delete(key); }
+}
+async function postProof(payload, short, options, wait) {
   // The proven spend is kept BEFORE any leader is asked: if every leader refuses or none answers, its bytes are what "Force this spend" sends.
   // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
@@ -1635,7 +1693,7 @@ async function resolveRecipient(raw) {
   throw new Error('Enter a whole or short Starfish address, or a registered tacit1 address.');
 }
 // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
-const sendLocked = (wallet) => pendingRead(wallet.shortAddress()).some((x) => x.kind === 'send' && !['landed', 'refused', 'unsent'].includes(x.status));
+const sendLocked = (wallet) => pendingRead(wallet.shortAddress()).some((x) => x.kind === 'send' && !(x.released === true && (x.repeatSwap || x.legacySwap)) && !['landed', 'refused', 'unsent'].includes(x.status));
 async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
   // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
@@ -1674,7 +1732,7 @@ async function send(wallet, asset, amount, recipient, options = {}) {
     ...(typed ? { exitProceeds: String(terms.paidOut(shares)) } : {}),
   });
   const pending = { asset: Number(asset), amount: String(amount), recipient: raw, kind: 'send' };
-  if (options.repeatCurrent) pending.repeatSwap = true;
+  if (options.swapAttempt) pending.repeatSwap = !!options.repeatCurrent;
   const build = typed ? () => wallet.exit(terms, bytes(raw, 20), shares, fee) : () => wallet.send(terms, resolved || raw, shares, fee);
   const { spent, posted, attempts } = await proveFitting(build, options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
@@ -2131,7 +2189,8 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   if (rows.some(r => String(r.escrow).toLowerCase() === escrow)) throw new Error('This swap is already saved. Check its status before trying again.');
   // A fresh nonce gives a retry a different escrow and another publication fee.
   // Compare the original withdrawal amount, not a quote that may have moved.
-  const previous = pendingRead(short).filter(p => p.kind === 'send' && p.status === 'unsent' &&
+  const previous = pendingRead(short).filter(p => p.kind === 'send' &&
+    (p.status === 'unsent' || (p.released && !['landed', 'refused'].includes(p.status))) &&
     p.asset === Number(asset) && p.amount === String(value) && p.payload &&
     rows.some(r => r.escrow.toLowerCase() === String(p.recipient).toLowerCase() &&
       r.intent.to.toLowerCase() === intent.to.toLowerCase()));
@@ -2146,7 +2205,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
       let input;
       try { input = bytes(old.payload); }
       catch { throw said('Cannot read the previous withdrawal. Check wallet activity before trying again. No new withdrawal was sent.'); }
-      if (!live || live.status !== 'unsent' || live.kind !== old.kind || live.asset !== old.asset ||
+      if (!live || live.status !== old.status || live.released !== old.released || live.kind !== old.kind || live.asset !== old.asset ||
           live.amount !== old.amount || live.recipient !== old.recipient || live.payload !== old.payload ||
           scannedSpend(wallet, input)) {
         throw said('Previous withdrawal changed. Check wallet activity before trying again. No new withdrawal was sent.');
@@ -2210,7 +2269,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
         !scannedSpend(wallet, bytes(payload));
     } catch { return false; }
   } : undefined;
-  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: () => current(), beforePost, repeatCurrent });
+  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: () => current(), beforePost, repeatCurrent, swapAttempt: true });
   return { ...posted, intent, escrow, published: publish === true };
 }
 // An announcement is not a swap attempt. Only a matching successful receipt
@@ -2680,6 +2739,7 @@ function adapter(root) {
     importIntents: async (text) => importIntents(await use(), text),
     reclaim: async (id) => reclaim(await use(), id),
     resend: async (id) => resendNow(await use(), id),
+    releaseWithdrawal: async (row, confirm) => releaseWithdrawal(await use(), row, confirm),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
     exodusCoverage: () => exodusCoverage(),
@@ -2699,7 +2759,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, publishSwap, intentStatus, refreshIntent, settleIntent, hasUncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { releaseWithdrawal, sendLocked, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, publishSwap, intentStatus, refreshIntent, settleIntent, hasUncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

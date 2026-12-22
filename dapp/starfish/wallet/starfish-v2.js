@@ -344,6 +344,23 @@ function actionNoun(kind) {
   return kind === 'deposit' ? 'deposit' : kind === 'withdraw' ? 'withdrawal' : kind === 'exit-and-call' ? 'exit' : kind === 'send' ? 'send' : 'spend';
 }
 
+function withdrawalLabel(row) {
+  const asset = V2_ASSETS.find(a => a.id === row.asset)?.symbol || 'units';
+  const amount = readNum(row.amount);
+  const when = Number.isFinite(row.acceptedAt) ? new Date(row.acceptedAt).toLocaleString() : '';
+  return [amount == null ? asset : formatValue(amount) + ' ' + asset, when, 'To ' + row.recipient].filter(Boolean).join(' · ');
+}
+function withdrawalList(rows) {
+  if (!rows.some(row => row.repeatSwap || row.legacySwap)) return '';
+  return rows.filter(row => row.kind === 'send' && /^0x[0-9a-f]{40}$/i.test(row.recipient)).map(row => {
+    const paused = row.leader === 'paused' && !row.retryActive;
+    const status = row.retryActive ? 'Submitting' : paused ? row.released ? 'Unlocked' : 'Needs review' :
+      row.status === 'unsent' ? 'Unconfirmed' : row.status === 'landed' ? 'Confirming' : row.status;
+    const review = paused ? ` <button type="button" class="v2-link" data-v2-withdrawal="${esc(row.id)}">Review withdrawal</button>` : '';
+    return `<p class="v2-note" style="overflow-wrap:anywhere">${esc(withdrawalLabel(row))} · ${esc(status)}${review}</p>`;
+  }).join('');
+}
+
 function progressPanel(label, progress) {
   if (!progress) return '';
   if (progress.stage === 'uncertain') {
@@ -377,8 +394,15 @@ function progressPanel(label, progress) {
     force = forceButtons(progress);
   } else if (progress.stage === 'paused') {
     title = 'Withdrawal unconfirmed';
-    detail = 'Automatic retries paused. Check both withdrawals in wallet activity before sending again. Both could go through.';
-    if (progress.forceReady) force = forceButtons(progress);
+    detail = progress.legacySwap ? 'This older swap may already have been sent. Check its status before sending again.' :
+      'Check both withdrawals before sending again. Both could go through.';
+    if (progress.recipient) detail = withdrawalLabel(progress) + '. ' + detail;
+    if (progress.released) detail += ' Sending is unlocked. This withdrawal can still settle.';
+    else if (progress.leader === 'paused' && progress.status !== 'unsent') {
+      detail += ' Unlocking allows new payments without cancelling or resending this one.';
+      force = '<button type="button" class="v2-link" data-v2-unlock>Unlock sending</button>';
+    }
+    if (progress.forceReady) force += forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
     detail = progress.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Resending the same signed spend to the leader…';
@@ -411,7 +435,7 @@ function progressPanel(label, progress) {
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
-export const __uiTest = { progressPanel: (...a) => progressPanel(...a), forceButtons: (...a) => forceButtons(...a), effectsText: (r) => effectsText(r) };
+export const __uiTest = { withdrawalList, progressPanel: (...a) => progressPanel(...a), forceButtons: (...a) => forceButtons(...a), effectsText: (r) => effectsText(r) };
 function confirmForce(reason) {
   return globalThis.confirm?.(`Node response: “${reason}”\n\nThe wallet could not verify that the inputs were spent. Posting directly costs Ethereum gas even if the spend cannot land.\n\nSend anyway?`) === true;
 }
@@ -559,7 +583,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
           if (unsure(next)) {
             ui.progress = { ...next, stage: 'uncertain' };
             ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
-          } else if (next.repeatSwap && next.status !== 'landed' && (next.leader === 'paused' || next.status === 'unsent')) {
+          } else if (next.retryActive && next.status !== 'landed') {
+            ui.progress = { ...next, stage: 'restarting' };
+            ui.status = 'info:Waiting for the current submission.';
+          } else if ((next.repeatSwap || next.legacySwap) && next.status !== 'landed' && (next.leader === 'paused' || next.status === 'unsent')) {
             ui.progress = { ...next, stage: 'paused' };
             ui.status = 'info:Check wallet activity before sending again.';
           } else {
@@ -666,6 +693,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       [...results.values()].some(result => result.stage === 'superseded' &&
         (pendingCard || result.scanBatch === activeScan?.scanBatch));
     const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '')
+      + withdrawalList(ui.pending)
       + (otherSpent ? '<p class="v2-note" role="status"><strong>Input already spent.</strong> The wallet could not verify an earlier payment. Check activity before trying it again.</p>' : '')
       + (ui.mode === 'deposit' && signed && hasRoot() && coverage() ? `<p class="v2-note" data-coverage>${esc(coverage())}</p>` : '')
       + (recoveries.length ? `<div id="deposit-recovery">${recoveries.map(depositRecovery).join('')}</div>` : '');
@@ -836,6 +864,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (ui.busy) return;
     const p = ui.progress, w = binding();
     if (!p?.payload || !w?.force) return setStatus('The accepted spend is still being prepared on this device.', true);
+    if (p.stage === 'paused' && (!globalThis.confirm?.(`Submit ${withdrawalLabel(p)} directly? The earlier payment could still settle. Both payments could go through.`) || binding() !== w || ui.progress !== p)) return;
     if (spentRefusal(p) !== review) return setStatus(REFUSAL, true);
     if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
     ui.busy = true; ui.status = 'info:Posting the spend to Ethereum…'; render();
@@ -869,7 +898,34 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the reclaim.'}`; }
     finally { ui.busy = false; render(); }
   };
+  const unlockSending = async () => {
+    const w = binding(), row = ui.progress;
+    if (ui.busy || !w?.releaseWithdrawal || row?.stage !== 'paused') return;
+    ui.busy = true;
+    try {
+      const unlocked = await w.releaseWithdrawal(row, () => binding() === w && ui.progress === row &&
+        globalThis.confirm?.(`Unlock sending for ${withdrawalLabel(row)}? This does not cancel the withdrawal. It may still settle, so another payment could pay twice. Recovery details will stay saved.`) === true &&
+        binding() === w && ui.progress === row);
+      if (!unlocked || binding() !== w) return;
+      ui.pending = ui.pending.map(x => x.id === row.id && x.payload === row.payload ? { ...x, released: true } : x);
+      if (ui.progress === row) ui.progress = { ...row, released: true };
+      ui.status = 'info:This withdrawal no longer blocks sending. It can still settle.';
+      ui.readAt = 0;
+    } catch (err) { if (binding() === w) ui.status = 'error:' + err.message; }
+    finally { if (binding() === w) { ui.busy = false; render(); } }
+  };
   const onClick = (e) => {
+    if (e.target.closest?.('[data-v2-unlock]')) { unlockSending(); return; }
+    const withdrawal = e.target.closest?.('[data-v2-withdrawal]');
+    if (withdrawal) {
+      const row = ui.pending.find(x => x.id === withdrawal.dataset.v2Withdrawal);
+      if (!ui.busy && row?.leader === 'paused' && !row.retryActive) {
+        ui.progress = { ...row, stage: 'paused' };
+        ui.status = '';
+        render();
+      }
+      return;
+    }
     if (e.target.closest?.('[data-v2-resend]')) { const w = binding(), p = ui.progress; if (w?.resend && p?.id) w.resend(p.id).then((r) => { ui.status = `info:${r?.status === 'restarting' ? 'The leader is still restarting. It will be resent automatically.' : 'Resent. Waiting for the next block.'}`; ui.readAt = 0; render(); }, (err) => { ui.status = `error:${err?.message || err}`; render(); }); return; }
     const review = e.target.closest?.('[data-v2-review-deposit]');
     if (review) { reviewDeposit(review.dataset.v2ReviewDeposit); return; }
