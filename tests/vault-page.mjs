@@ -193,41 +193,80 @@ const tab = async (p, t) => { await p.click(`#acts [data-t="${t}"]`); await slee
 // ── paused: the TAC vaults take nothing in; repay, withdraw and Close stay (vault/pause.js) ──
 // (PAUSED_ONLY=1 runs this alone, on the fresh chain)
 async function pausedScenario() {
-    setPrice(P0); mintTac(ACC.dave.a, 1_000_000n * E18);
+    setPrice(P0); mintTac(ACC.dave.a, 1_000_000n * E18); mintTac(ACC.owner.a, 5_000n * E18);
+    const reverts = (fn) => { try { fn(); return false; } catch { return true; } };
+    const liquidatable = () => !reverts(() => cast('call', USD, 'liquidate(address)', ACC.dave.a, '--from', ACC.bob.a, '--rpc-url', ANVIL));
     // a position made with the contracts directly, since the page no longer offers to make one
     send('dave', TAC, 'approve(address,uint256)', USD, MAXU.toString());
     send('dave', USD, 'deposit(uint256)', String(100000n * E18));
     send('dave', USD, 'borrow(uint256,uint256)', String(1000n * E18), '100');
     const had = vaultOf(USD, 'dave');
     ok(had.c === 100000n * E18 && had.d === 1010n * E18, `a position made with the contracts: 100,000 TAC in and 1,010 TACD owed (${had.c / E18} TAC, ${had.d / E18} TACD)`);
-    const x = await openPage({ who: 'dave', paused: true });
+    const bare = hashFor().replace('&t=deposit', '');                                                      // (a link with no tab in it)
+    const x = await openPage({ who: 'dave', paused: true, hash: bare });
     const pp = x.page, WL = x.walletLog;
     await connect(pp);
     await until(pp, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
-    ok(await pp.isVisible('#paused') && /Paused\. V2 is coming\./.test(await text(pp, '#paused')) && /repay and withdraw/.test(await text(pp, '#paused')), 'the page says the TAC vaults are paused, that V2 is coming, and that repaying and withdrawing stay');
-    const tabs = await pp.$$eval('#acts button', (b) => b.map((e) => e.dataset.t).join());
-    ok(tabs === 'repay,withdraw,close', `with a debt the ticket offers Repay, Withdraw and Close, and no Deposit or Borrow (${tabs})`);
+    ok(await pp.isVisible('#paused') && /Paused\. V2 is coming\./.test(await text(pp, '#paused')) && /repay, add TAC to a vault you have, and withdraw/.test(await text(pp, '#paused')), 'the page says the TAC vaults are paused, that V2 is coming, and that repaying, adding TAC and withdrawing stay');
+    const tabs = await pp.$$eval('#acts button', (b) => b.map((e) => `${e.dataset.t}:${e.textContent}`).join());
+    ok(tabs === 'repay:Repay,deposit:Add TAC,withdraw:Withdraw,close:Close', `with a debt the ticket offers Repay, Add TAC, Withdraw and Close, and no Borrow (${tabs})`);
     ok((await pp.$eval('#acts [aria-pressed="true"]', (b) => b.dataset.t)) === 'repay', 'and opens on Repay');
-    ok(/New deposits and borrowing paused/.test(await text(pp, '#tk-h')) && /New borrowing is paused/.test(await text(pp, '#board')) && !/Room to borrow/.test(await text(pp, '#board')), 'the ticket and the board say borrowing is paused, and the board shows no room to borrow');
-    ok(!/You can borrow/.test(await text(pp, '#pos')) && !(await pp.$('[data-fill]')) && !/Deposit TAC to borrow/.test(await text(pp, '#pos')), 'the position offers no room to borrow and no "Add it" top-up');
+    ok(/New vaults and borrowing paused/.test(await text(pp, '#tk-h')) && /New borrowing is paused/.test(await text(pp, '#board')) && !/Room to borrow/.test(await text(pp, '#board')), 'the ticket and the board say new vaults and borrowing are paused, and the board shows no room to borrow');
+    ok(!/You can borrow/.test(await text(pp, '#pos')) && !/Deposit TAC to borrow/.test(await text(pp, '#pos')), 'the position offers no room to borrow');
     ok(!(await pp.isVisible('#promo')) && !/Borrow against|No interest/.test(await pp.innerText('main')), 'no line on the page invites anyone to borrow');
     if (await pp.isVisible('#pools #pl-rows')) ok(!(await pp.isVisible('#pl-add')) && /Adding liquidity is paused/.test(await text(pp, '#pl-paused')), 'the markets take no new liquidity either');
+    // Add TAC works on a vault that exists: a real top-up, from the paused page
+    await tab(pp, 'deposit'); await typed(pp, '2000');
+    await until(pp, () => document.querySelector('#go')?.textContent === 'Add TAC' && !document.querySelector('#go').disabled && /Collateral after/.test(document.querySelector('#info')?.textContent || ''), null, 30000);
+    ok(/TAC to add/.test(await text(pp, '#amt-lbl')) && !/borrow/i.test(await text(pp, '#hint')), 'the Add TAC tab says "TAC to add", the button says Add TAC, and nothing in it offers borrowing');
+    WL.sends.length = 0; await pp.click('#go');
+    await untilText(pp, '#status', /Deposited/, 60000);
+    ok(vaultOf(USD, 'dave').c === 102000n * E18 && vaultOf(USD, 'dave').d === 1010n * E18 && WL.sends.length === 1, `adding 2,000 TAC on the paused page puts it in the vault and leaves the debt as it was (${vaultOf(USD, 'dave').c / E18} TAC, ${vaultOf(USD, 'dave').d / E18} TACD, ${WL.sends.length} sent)`);
     // repay still works, from the paused page
-    await typed(pp, '500'); WL.signs = 0; WL.sends.length = 0;
+    await tab(pp, 'repay'); await typed(pp, '500'); WL.signs = 0; WL.sends.length = 0;
     await pp.click('#go');
     await untilText(pp, '#status', /Repaid\. You owe 510 TACD/, 60000);
     ok(vaultOf(USD, 'dave').d === 510n * E18 && WL.sends.length === 1, `repaying 500 on the paused page leaves 510 TACD owed (${WL.signs} signed, ${WL.sends.length} sent)`);
     // and withdraw
     await tab(pp, 'withdraw'); await typed(pp, '1000'); await pp.click('#go');
     await untilText(pp, '#status', /Withdrawn/, 60000);
-    ok(vaultOf(USD, 'dave').c === 99000n * E18 && big(TAC, 'balanceOf(address)(uint256)', ACC.dave.a) === 901000n * E18, 'withdrawing 1,000 TAC on the paused page returns it to the account');
+    ok(vaultOf(USD, 'dave').c === 101000n * E18 && big(TAC, 'balanceOf(address)(uint256)', ACC.dave.a) === 899000n * E18, 'withdrawing 1,000 TAC on the paused page returns it to the account');
     ok(x.errors.length === 0 && x.blocked.length === 0, `with nothing logged or blocked (${[...x.errors, ...x.blocked].join(' | ')})`);
     await closeAll(x);
-    // an old link that asks to deposit or borrow opens on Repay with nothing typed
+    // a fall in the price puts the vault under its liquidation line: the page offers the TAC that brings it back, and sending it ends the risk
+    setPrice(P0 / 33n);                                                                                    // $0.0076 a TAC: $765 against 510 owed = 150%, under 200%
+    ok(liquidatable(), 'at 150% anyone could liquidate the vault (a call to liquidate does not revert)');
+    const z = await openPage({ who: 'dave', paused: true, hash: bare });
+    await connect(z.page);
+    await until(z.page, () => /Ratio\s*150%/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+    ok(/Add [\d,.]+ TAC to reach 400%/.test(await text(z.page, '#pos .callout')) && !!(await z.page.$('#pos [data-fill]')), `the position offers the TAC that brings it back, with an Add it button (${await text(z.page, '#pos .callout')})`);
+    await z.page.click('#pos [data-fill]');
+    ok((await z.page.$eval('#acts [aria-pressed="true"]', (e) => e.textContent)) === 'Add TAC' && (await z.page.inputValue('#amt')) !== '', 'one tap opens Add TAC with that amount in the box');
+    await until(z.page, () => document.querySelector('#go')?.textContent === 'Add TAC' && !document.querySelector('#go').disabled && /Ratio after\s*4\d\d%/.test(document.querySelector('#info')?.textContent || ''), null, 30000);
+    const c0 = vaultOf(USD, 'dave').c;
+    await z.page.click('#go');
+    await untilText(z.page, '#status', /Deposited/, 60000);
+    ok(vaultOf(USD, 'dave').c > c0 && !liquidatable(), 'the top-up ends the risk: the vault is back above its line and a call to liquidate now reverts');
+    ok(z.errors.length === 0 && z.blocked.length === 0, `with nothing logged or blocked (${[...z.errors, ...z.blocked].join(' | ')})`);
+    await closeAll(z);
+    setPrice(P0);
+    // an account with no vault cannot start one by adding TAC
+    const o = await openPage({ who: 'owner', paused: true });
+    await connect(o.page);
+    await until(o.page, () => /nothing in the vault/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+    await tab(o.page, 'deposit'); await typed(o.page, '100');
+    ok(/New vaults are paused/.test(await text(o.page, '#go')) && await o.page.$eval('#go', (b) => b.disabled) && /Adding TAC is for a vault you already have/.test(await text(o.page, '#hint')), 'with no vault of its own an account cannot add TAC: the button says new vaults are paused and stays off');
+    ok(vaultOf(USD, 'owner').c === 0n && !/Collateral after|Ratio after/.test(await text(o.page, '#info')), 'and the ticket shows nothing it would do, and nothing was sent');
+    await closeAll(o);
+    // an old link that asks to deposit and borrow opens on Add TAC with nothing typed; one that asks to borrow opens on Repay
     const y = await openPage({ who: 'dave', paused: true, hash: hashFor('&amt=5') });
     await connect(y.page);
-    ok((await y.page.$eval('#acts [aria-pressed="true"]', (b) => b.dataset.t)) === 'repay' && (await y.page.inputValue('#amt')) === '' && !/amt=|t=deposit|t=borrow/.test(await y.page.evaluate(() => location.hash)), 'a link that asks to deposit and borrow 5 opens on Repay, with nothing typed, and the address drops it');
+    ok((await y.page.$eval('#acts [aria-pressed="true"]', (b) => b.dataset.t)) === 'deposit' && (await y.page.inputValue('#amt')) === '' && !/amt=/.test(await y.page.evaluate(() => location.hash)), 'a link that asks to deposit and borrow 5 opens on Add TAC, with nothing typed, and the address drops the amount');
     await closeAll(y);
+    const y2 = await openPage({ who: 'dave', paused: true, hash: hashFor('&amt=5').replace('t=deposit', 't=borrow') });
+    await connect(y2.page);
+    ok((await y2.page.$eval('#acts [aria-pressed="true"]', (b) => b.dataset.t)) === 'repay' && (await y2.page.inputValue('#amt')) === '' && !/amt=|t=borrow/.test(await y2.page.evaluate(() => location.hash)), 'a link that asks to borrow 5 opens on Repay, with nothing typed, and the address drops it');
+    await closeAll(y2);
 }
 
 let r, r2;

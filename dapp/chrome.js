@@ -293,7 +293,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["providers", "Providers", "/providers/", "Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one."]]],
     "borrow": ["Borrow", "Borrow without selling your BTC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
-      ["tac", "Against TAC", "/vault/", "Paused: repay and withdraw only."]]],
+      ["tac", "Against TAC", "/vault/", "Paused: repay, add TAC or withdraw only."]]],
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
   // the More page's line for each page of the menu
