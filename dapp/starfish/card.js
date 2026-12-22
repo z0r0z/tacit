@@ -359,13 +359,6 @@ async function goReceive() {
 }
 
 const pct = (g) => (g < 0.0001 ? '<0.0001%' : `${g < 0.01 ? g.toPrecision(2) : g.toFixed(2)}%`);
-// What this wallet holds of an asset and what that holding has gained, from the same verified view as the balances. No rate over time is made of it.
-function yours(a) {
-  const held = S.root ? BigInt(S.balances?.[a.id] ?? 0) : 0n;
-  if (held <= 0n) return '';
-  const e = BigInt(S.view?.earned?.[a.id] ?? 0);
-  return e > 0n && held > e ? `<small>You've earned <em>+${formatValue(e, 8)} ${a.symbol}</em> on ${fmt(held)}</small>` : `<small>You hold ${fmt(held)}</small>`;
-}
 // Each asset: the yield since launch, large; in words, where it comes from; and what this wallet has earned. The share price it is
 // worked out from is kept in the row's title, for whoever wants to check it.
 function paintEarn() {
@@ -379,7 +372,7 @@ function paintEarn() {
       title = ` title="${price.toFixed(6)} ${a.symbol} per share"`;
       gain = g > 0 ? `+${pct(g)}` : '0%';
     } else from = 'no deposits yet';
-    return `<li${title}><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><div><strong>${a.symbol}</strong><small>${from}</small>${yours(a)}</div><b${gain && gain !== '0%' ? ' data-up' : ''}>${gain || '\u2013'}</b></li>`;
+    return `<li${title}><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><div><strong>${a.symbol}</strong><small>${from}</small></div><b${gain && gain !== '0%' ? ' data-up' : ''}>${gain || '\u2013'}</b></li>`;
   }).join('');
   paintPoints(); paintBoost();
   readPoints();
@@ -394,7 +387,9 @@ function paintBoost() {
   const el = $('sfc-boost'), t = pts?.terms;
   if (!el || !t) return;
   const per = Number(t.pointsPerEth), b = t.boost, x2 = (v) => `${Number(v).toFixed(2)}\u00d7`;
-  const lead = (m) => `<b>Early depositor boost${b?.round ? ` \u00b7 round ${b.round.number}` : ''}</b><span class="bx"><strong>${x2(m)}</strong><span>points now \u00b7 1 ETH earns about ${Math.round(per * m).toLocaleString('en-US')}</span></span>`;
+  const cap = Number(t.capEth) > 0 ? `, up to ${Number(t.capEth)} ETH of value a day` : '';
+  const lead = (m) => `<b>Early depositor boost${b?.round ? ` \u00b7 round ${b.round.number}` : ''}</b><span class="bx"><strong>${x2(m)}</strong><span>points now</span></span>`
+    + `<small class="bl">Each 1 ETH of value earns about ${Math.round(per * m).toLocaleString('en-US')} points, in ETH, TAC, DAI or wstETH${cap}.</small>`;
   const fair = '<small>Earlier deposits are topped up to any higher later rate.</small>';
   // Cap rounds: each deposit cap raise opens a round; the boost slides down as the room in today's caps fills, then holds until the next raise.
   if (b?.round) {
@@ -402,9 +397,9 @@ function paintBoost() {
     const fill = room > 0 ? (done / room) * 100 : 100, flat = Math.abs(r.start - r.end) < 1e-6;
     el.innerHTML = lead(m)
       + `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of this round's room filled"><i style="width:${fill.toFixed(1)}%"></i></span>`
-      + `<small>${ethN(done)} of ${ethN(room)} ETH of cap room filled${flat ? '' : ` \u00b7 ${x2(r.end)} when full`}</small>`
-      + `<small>Each cap raise opens a new round. Earlier deposits are topped up to any higher later rate.</small>`;
-    paintCapNote(m, r.end, flat);
+      + `<small>${ethN(done)} of ${ethN(room)} ETH of room filled${flat ? '' : ` \u00b7 ${x2(r.end)} when full`}</small>`
+      + `<small class="fine">Room counts all four assets at their ETH value. A cap raise opens a new round, and earlier deposits are topped up to any higher later rate.</small>`;
+    paintCapNote(null);
     return;
   }
   // The launch curve: the extra above 1x is e0 at c0 counted and halves every halfEth after it.
@@ -429,7 +424,6 @@ function paintCapNote(now, end, flat) {
   if (!el) return;
   el.dataset.on = now != null ? '1' : '';
   el.hidden = !el.dataset.on || !!$('sfc-caps')?.hidden;
-  if (now != null) el.textContent = `Inside these caps: ${now.toFixed(2)}\u00d7 points${flat ? '' : ` \u2192 ${Number(end).toFixed(2)}\u00d7`} \u00b7 after: ${Number(end).toFixed(2)}\u00d7`;
 }
 
 // This wallet's Starfish points. The whole public list is read and the wallet found in it here, as the rewards page does, so no

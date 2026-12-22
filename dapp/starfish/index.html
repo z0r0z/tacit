@@ -276,13 +276,15 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-go:not(:disabled):active { transform: scale(.99); }
 .sfc-go:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); cursor: default; }
 @media (prefers-color-scheme: dark) { .sfc-go:not(:disabled) { background: color-mix(in srgb, var(--ink) 82%, var(--card)); border-color: transparent; } }
-.sfc-boost { display: none; margin: 10px 0 0; padding: 8px 12px; font-size: 12px; line-height: 1.5; text-align: center; text-wrap: balance; color: var(--mute); border: 1px solid color-mix(in srgb, var(--kem) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--kem) 7%, transparent); }
-/* the boost as it stands: the multiplier now, what an ETH earns at it, and how far it is to the next step down */
-.sfc-boost .bx { display: flex; align-items: baseline; justify-content: center; gap: 10px; margin: 4px 0 2px; }
+.sfc-boost { display: none; margin: 12px 0 0; padding: 14px; font-size: 12px; line-height: 1.55; text-align: left; color: var(--mute); border-radius: 14px; background: color-mix(in srgb, var(--kem) 8%, transparent); }
+/* the boost as it stands: the multiplier now, what a unit of value earns at it, and how far it is to the next step down; one note, small, last */
+.sfc-boost .bx { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 2px; }
 .sfc-boost .bx strong { font: 400 34px/1 var(--serif); color: var(--kem); letter-spacing: -.01em; }
-.sfc-boost .bar { display: block; position: relative; height: 6px; margin: 8px 2px 6px; border-radius: 999px; background: color-mix(in srgb, var(--kem) 14%, transparent); overflow: hidden; }
+.sfc-boost .bar { display: block; position: relative; height: 6px; margin: 10px 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--kem) 14%, transparent); overflow: hidden; }
 .sfc-boost .bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--kem); }
-.sfc-boost small { display: block; font-size: 11px; font-variant-numeric: tabular-nums; }
+.sfc-boost small { display: block; font-size: 12px; font-variant-numeric: tabular-nums; }
+.sfc-boost small.bl { color: var(--ink); }
+.sfc-boost small.fine { margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--kem) 16%, transparent); font-size: 11px; line-height: 1.55; }
 .sfc-boost b { display: block; font: 500 11px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--kem); }
 .sfc:has(.sfc-tabs [data-tab="deposit"][aria-selected="true"]) .sfc-boost { display: block; }
 .sfc-line { margin: 10px 0 0; min-height: 20px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
@@ -394,7 +396,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .pqpoints { order: 1; max-width: none; margin-top: 28px; }
 }
 @media (max-width: 560px) {
-  .sfc-boost .bx { flex-direction: column; align-items: center; gap: 4px; }
 }
 /* every control on the card answers: a hover where there is a pointer, a press, and the busy cursor while the card works */
 .sfc button, .sfc a, .sfc-coin { -webkit-tap-highlight-color: transparent; }
@@ -430,9 +431,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 @media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) > .hero { padding-top: 10px; } }
 /* style pass: the three notes in the card (caps, boost, points) share one radius, padding and gap; the hero's plate on a light page lines up with the copy's left edge */
 .sfc .sfc-caps, .sfc .sfc-boost, .sfc .sfc-pts { border-radius: 14px; }
-.sfc .sfc-boost, .sfc .sfc-pts { margin-top: 12px; padding: 12px 14px; }
-.sfc .sfc-boost small, .sfc .sfc-boost .bar + small { font-size: 12px; line-height: 1.55; }
-.sfc .sfc-boost .bx { margin: 6px 0 4px; }
+.sfc .sfc-boost, .sfc .sfc-pts { margin-top: 12px; padding: 14px; }
 @media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) .hero-art { justify-self: start; } }
 </style>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -447,7 +446,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=ec0dd02a">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=af0c9c70">
+<link rel="modulepreload" href="/starfish/card.js?cb=a8ae0743">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
@@ -629,7 +628,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=74367c29"></script>
-<script type="module" src="/starfish/card.js?cb=af0c9c70"></script>
+<script type="module" src="/starfish/card.js?cb=a8ae0743"></script>
 <script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>
