@@ -390,7 +390,7 @@ function confirmV2Spend(i) {
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
 
-export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
+export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set() };
   let readPromise = null;
   let progressTimer = null;
@@ -511,7 +511,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!s) return ui.recoverOpen && ui.exodusLoading ? '<p class="v2-exodus-stage">Checking where your emergency exit stands…</p>' : '';
     const owed = Object.values(s.owed || {}).some((v) => BigInt(v || 0) > 0n);
     const line = {
-      open: '',
+      open: 'The chain is running, so there is nothing to start. The emergency exit opens only if blocks stop for good.',
       frozen: 'The chain is frozen. Start the emergency exit to get your balance out.',
       committed: s.bindAt ? `Committed to ${esc(shortAddr(s.payout))}. Binding opens ${esc(utcAt(s.bindAt))}: start the emergency exit again then.` : '',
       elsewhere: `Your balance is bound to ${esc(shortAddr(s.boundTo))}, not to ${esc(shortAddr(s.payout))}. The payout goes there.`,
@@ -524,8 +524,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
   const exodusPanel = () => {
     let covered = null; try { covered = binding()?.exodusCoverage?.() || null; } catch {}
     const n = covered ? `<p class="v2-exodus-coverage">Deployments covered: ${covered.count}</p>${(covered.warnings || []).map((x) => `<p class="v2-exodus-warning">${esc(x)}</p>`).join('')}` : '';
-    if (!ui.exodusAsk) return `${n}${exodusStage()}${ui.exodusSt?.stage === 'payable' ? `<button type="button" class="v2-link" data-v2-exodus-payout>Pay out to ${esc(shortAddr(ui.exodusSt.payout))}</button>` : /^(bound|elsewhere)$/.test(ui.exodusSt?.stage || '') ? '' : '<button type="button" class="v2-link" data-v2-exodus>Start the emergency exit</button>'}`;
-    return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>This publishes two of your keys on Ethereum for good. They cannot spend your funds, but anyone can then link all your past spends. This cannot be undone.</li><li>It links your payout address to your tacit2: address in public.</li><li>${esc(exodusReveals(covered))}</li><li>The transactions are sent from your connected Ethereum address.</li></ul><p>Use a fresh payout address that you have not used before.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand. Start</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
+    if (!ui.exodusAsk) return `${n}${exodusStage()}${ui.exodusSt?.stage === 'payable' ? `<button type="button" class="v2-link" data-v2-exodus-payout>Pay out to ${esc(shortAddr(ui.exodusSt.payout))}</button>` : /^(bound|elsewhere)$/.test(ui.exodusSt?.stage || '') ? '' : /^(frozen|committed)$/.test(ui.exodusSt?.stage || '') ? '<button type="button" class="v2-link" data-v2-exodus>Start the emergency exit</button>' : ''}`;
+    return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>This publishes two of your keys on Ethereum for good. They cannot spend your funds, but anyone can then link all your past spends. This cannot be undone.</li><li>It links your payout address to your tacit2: address in public.</li><li>${esc(exodusReveals(covered))}</li><li>The transactions are sent from your connected Ethereum address.</li></ul><p>The payout goes to the Ethereum address you are connected with. To use another address, switch to it in your wallet first: the first address committed cannot be changed.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand. Start</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
   };
   const freezePanel = () => (binding()?.freeze ? `<details class="v2-freeze"><summary>Freeze a stopped chain</summary><p>If a spend posted to Ethereum is still not taken ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain so the emergency exit can run. A freeze is permanent. Leave the number empty to try the oldest one and any your address posted.</p><label>Posted spend number (optional) <input id="v2-freeze-entry" inputmode="numeric" value="${esc(ui.freezeEntry || '')}"></label> <button type="button" class="v2-link" data-v2-freeze>Freeze the chain</button></details>` : '');
   const renderAccount = () => {
@@ -780,7 +780,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     ui.busy = true; ui.status = 'info:Posting the spend to Ethereum…'; render();
     try {
       const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
-      const result = await w.force(p.payload, { confirmAnyway, refusal });
+      const result = await w.force(p.payload, { confirmAnyway, confirmPost, refusal });
       ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Posted to Ethereum. A block must now take it.'; render(); }
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept it. Nothing was posted. You can try again.'}`; }
     finally { ui.busy = false; render(); }
