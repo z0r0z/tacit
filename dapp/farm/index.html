@@ -21,12 +21,11 @@
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script src="/farm/early.js?cb=7d036dbc"></script>
-<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
-<link rel="preload" href="/farm/chef.png" as="image">
-<link rel="prefetch" href="/farm/chef-wink.png">
+<link rel="preload" href="/farm/chef.webp" as="image" type="image/webp">
+<link rel="prefetch" href="/farm/chef-wink.webp" as="image" type="image/webp">
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
@@ -126,11 +125,9 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .app-way { margin: 10px 0 0; font-size: 12.5px; } .app-way a { color: var(--mute); text-decoration: underline; text-decoration-color: var(--hair-2, var(--hair)); text-underline-offset: 3px; }
 @media (hover: hover) { .app-way a:hover { color: var(--ink); text-decoration-color: currentColor; } }
 .chef { position: relative; width: 96px; height: 124px; margin: 0 auto 6px; padding: 0; display: block; background: none; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.chef .fig { position: absolute; inset: 0; background: url('/farm/chef.png') center bottom / contain no-repeat; image-rendering: pixelated; transform-origin: 50% 100%; animation: bob 3.4s ease-in-out infinite; }
-.chef.wink .fig { background-image: url('/farm/chef-wink.png'); }
-/* Graphite: the chef drawn from the mascot's own picture, smooth, not pixels */
-.chef .fig { background-image: url('/farm/chef-graphite.png'); image-rendering: auto; }
-.chef.wink .fig { background-image: url('/farm/chef-graphite-wink.png'); }
+/* the chef is drawn from the mascot's own picture, at 3x the size he is shown (WebP, about 14 KB each) */
+.chef .fig { position: absolute; inset: 0; background: url('/farm/chef.webp') center bottom / contain no-repeat; transform-origin: 50% 100%; animation: bob 3.4s ease-in-out infinite; }
+.chef.wink .fig { background-image: url('/farm/chef-wink.webp'); }
 .chef[data-mood="pick"] .fig { animation: nod .9s ease-in-out 1; }
 .chef[data-mood="cook"] .fig { animation: stir 1s ease-in-out infinite; }
 .chef[data-mood="up"] .fig { animation: hop 1.2s var(--spring) 1; }
