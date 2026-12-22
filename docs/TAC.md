@@ -15,7 +15,7 @@ your browser and recomputes every check, with no Tacit server or indexer asked.
   [Tacit chain](./TACIT-BLOCKS.md), a validity rollup, which needs no ETH. There a payment to anyone costs about a
   cent of TAC and lands in about a minute. A balance there is a number of shares of the chain's pool. Every payment leaves
   0.002 TAC in the pool and every withdrawal 0.1% (at least 0.002 TAC), so each share is worth a little more after
-  each one. The same TAC moves between the two chains by proof, and into the private pool to swap, farm and borrow.
+  each one. The same TAC moves between the two chains by proof, and into the private pool to swap and farm.
   [tacit.finance/tac](https://tacit.finance/tac/), with a guide at [tacit.finance/docs/chain](https://tacit.finance/docs/chain/).
 - **Pays for gas.** A public swap or pool entry can be paid in TAC (or the token being spent) instead of ETH.
   The holder signs one order and a solver submits it through
@@ -23,8 +23,9 @@ your browser and recomputes every check, with no Tacit server or indexer asked.
   solver's fee in that same token. The contract is immutable and calls only the routers it was deployed with.
 - **Pays for proofs.** Anyone with a computer can prove for the network and earn TAC
   ([tacit prove](https://tacit.finance/prove/)).
-- **Collateral.** [Borrow TACD (a dollar) or TACE (ether) against TAC](https://tacit.finance/vault/) and keep
-  the TAC: no interest, one fee when you borrow, and prices that move slowly. The fee goes to the reserve.
+- **Collateral.** TAC is the collateral for the TACD (a dollar) and TACE (ether) vaults.
+  The TAC vaults are paused in the app. V2 is coming. You can still repay and withdraw
+  at [tacit.finance/vault](https://tacit.finance/vault/).
 - **Cheaper exits.** The dapp lowers the relayed exit fee for holders from 0.30% to 0.25% / 0.20% / 0.15% at
   100 / 1,000 / 10,000 TAC, counting private TAC notes, the public TAC on the wallet's own Ethereum account and
   TAC in a connected wallet. The relay's cost floor still applies, so small exits pay the floor either way.

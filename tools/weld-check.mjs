@@ -1773,8 +1773,8 @@ await step('borrow', async () => {
 });
 
 // A TAC vault the wallet already holds, on the Borrow tab: the tab puts up BTC or cBTC and says nothing of TACD, TACE or a vault for TAC, what it
-// reads for the key's lock leaves the amount being typed as it is, and the vault shows under Yours with its ratio, where Add TAC, Repay and Withdraw
-// each open in the tile and run there.
+// reads for the key's lock leaves the amount being typed as it is, and the vault shows under Yours with its ratio, where Repay and Withdraw (the TAC
+// vaults are paused, so there is no Borrow and no Add TAC) each open in the tile and run there.
 await step('hxvault', async () => {
   if ((await tacOf(A0)) < 2000n * 10n ** 18n) await fundTac(A0, 2000n * 10n ** 18n);
   const r = await openPage({ account: A0, key: K0 });
@@ -1793,40 +1793,32 @@ await step('hxvault', async () => {
     await p.evaluate(() => { document.querySelector('#hx-amt').__kept = 1; });
     await sleep(20000);
     ok(await p.evaluate(() => document.querySelector('#hx-amt')?.__kept === 1), 'hxvault: what the page reads for the key\'s lock leaves the amount field as it is (no redraw under the typing)');
-    // a vault the wallet holds TAC in (deposited straight to the vault, which needs no prices): it shows under Yours, and Add TAC and Withdraw run in the tile
+    // a vault the wallet holds TAC in (deposited straight to the vault, which needs no prices): it shows under Yours, and Repay and Withdraw run in the tile
     const VAULT = '0x00000087ac9ed3E1Bd443E00FBe18B4EdcAEeb1F';
     await rpc('eth_sendTransaction', [{ from: A0, to: TAC, data: '0x095ea7b3' + addrWord(VAULT) + word(100n * 10n ** 18n) }]);
     await rpc('eth_sendTransaction', [{ from: A0, to: VAULT, data: '0xb6b55f25' + word(100n * 10n ** 18n) }]);
-    const t1 = await tacOf(A0);
     await p.reload();
     await p.waitForSelector('#hx-body .hx-h', { timeout: 120000 });
     await tabClick(p, 'borrow');
     await until(p, () => /TACD owed/.test(document.querySelector('#hx-bwl-l')?.textContent || '') && !document.querySelector('#hx-bwl').hidden, null, 180000);
     const row = (await text(p, '#hx-bwl-l')).replace(/\s+/g, ' ');
-    ok(/0(\.0+)? TACD owed\s*100(\.0+)? TAC in the vault\s*Repay\s*Add TAC\s*Withdraw/.test(row), `hxvault: the vault shows under Yours with what it owes and its TAC, and Repay, Add TAC and Withdraw (${row})`);
-    // Add TAC, in the tile
-    await p.click('[data-bva="usd:deposit"]');
+    ok(/0(\.0+)? TACD owed\s*100(\.0+)? TAC in the vault\s*Repay\s*Withdraw/.test(row) && !(await p.$('[data-bva$=":deposit"], [data-bva$=":borrow"]')), `hxvault: the vault shows under Yours with what it owes and its TAC, and Repay and Withdraw alone: no Add TAC, no Borrow (${row})`);
+    // Repay opens the vault in the tile, on its Repay tab: the tile offers Repay and Withdraw and nothing that brings in more
+    await p.click('[data-bva="usd:repay"]');
     await p.waitForSelector('#hx-va-amt', { timeout: 60000 });
-    ok(/TAC Dollar vault/.test(await text(p, '#hx-va')) && await p.evaluate(() => document.querySelector('[data-va-k="deposit"]')?.getAttribute('aria-selected') === 'true'), 'hxvault: Add TAC opens the vault in the tile on its Add TAC tab');
-    await p.fill('#hx-va-amt', '10');
-    await until(p, () => document.querySelector('#hx-va-go')?.textContent === 'Deposit TAC' && !document.querySelector('#hx-va-go').disabled && /Collateral after/.test(document.querySelector('#hx-va')?.textContent || ''), null, 60000);
-    await p.click('#hx-va-go');
-    await chainUntil(async () => (await tacOf(A0)) === t1 - 10n * 10n ** 18n, 180000);
-    ok((await tacOf(A0)) === t1 - 10n * 10n ** 18n, `hxvault: and 10 TAC goes into the vault (${await text(p, '#hx-va-s')})`);
-    await until(p, () => !document.querySelector('[data-va-k="repay"]')?.disabled, null, 120000);
-    await p.click('[data-va-k="repay"]');
+    ok(/TAC Dollar vault/.test(await text(p, '#hx-va')) && await p.evaluate(() => document.querySelector('[data-va-k="repay"]')?.getAttribute('aria-selected') === 'true' && [...document.querySelectorAll('#hx-va [data-va-k]')].map((b) => b.dataset.vaK).join() === 'repay,withdraw'), 'hxvault: Repay opens the vault in the tile on its Repay tab, beside Withdraw, with no Borrow and no Add TAC');
     await until(p, () => document.querySelector('#hx-va-go')?.textContent === 'Nothing to repay', null, 60000);
     ok(true, 'hxvault: Repay, with nothing owed, says so');
     await p.click('[data-va-k="withdraw"]');
-    await until(p, () => /Up to 110(\.0+)? · Max/.test(document.querySelector('#hx-va')?.textContent || ''), null, 60000)
+    await until(p, () => /Up to 100(\.0+)? · Max/.test(document.querySelector('#hx-va')?.textContent || ''), null, 60000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | ${(await text(p, '#hx-va')).replace(/\s+/g, ' ').slice(0, 300)}`); });
     await p.click('[data-va-max]');
     await until(p, () => /^Withdraw/.test(document.querySelector('#hx-va-go')?.textContent || '') && !document.querySelector('#hx-va-go').disabled, null, 60000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | ${(await text(p, '#hx-va')).replace(/\s+/g, ' ').slice(0, 300)}`); });
     const t2 = await tacOf(A0);
     await p.click('#hx-va-go');
-    await chainUntil(async () => (await tacOf(A0)) === t2 + 110n * 10n ** 18n, 180000);
-    ok((await tacOf(A0)) === t2 + 110n * 10n ** 18n, `hxvault: Max withdraws all 110 TAC back to the wallet, from the tile (${await text(p, '#hx-va-s')})`);
+    await chainUntil(async () => (await tacOf(A0)) === t2 + 100n * 10n ** 18n, 180000);
+    ok((await tacOf(A0)) === t2 + 100n * 10n ** 18n, `hxvault: Max withdraws all 100 TAC back to the wallet, from the tile (${await text(p, '#hx-va-s')})`);
     await shot(p, 'hxvault-manage');
     await p.click('[data-va-close]');
     await p.waitForSelector('#hx-amt', { timeout: 30000 });
@@ -5906,18 +5898,18 @@ await step('rewardsuses', async () => {
   } finally { await n.browser.close(); }
 });
 
-// The list of what pays TAC, under the bar: the farms (the Precision farm, then each private farm with its APR), then points, the liquidity
-// campaign and the tasks. It is there for anyone, with no wallet and nothing looked up; each row draws as its reading arrives, a source that says
-// nothing leaves its row plain (the liquidity campaign being off takes its row away), the farm opens in place with its form (the button connects),
-// and a link ending in #farm opens it at once.
+// The list of what pays TAC, under the bar: the farms (the Precision farm, then each private farm with its APR), then points and the tasks.
+// It is there for anyone, with no wallet and nothing looked up; each row draws as its reading arrives, a source that says nothing leaves its
+// row plain, the farm opens in place with its form (the button connects), and a link ending in #farm opens it at once. There is no row for
+// the TACD and TACE markets (the TAC vaults are paused), and the page does not ask the points service for the liquidity campaign.
 await step('rewardsearn', async () => {
-  const program = JSON.parse(readFileSync(new URL('../tests/fixtures/farm-program-2026-10-14.json', import.meta.url), 'utf8'));
-  const stubs = async (ctx, { lp = { enabled: true, endSec: 1795219200, terms: { fromDay: 20745, dailyWei: '25000000000000000000', createWei: '150000000000000000000', capWeiPerUsdDay: '50000000000000000' }, pools: [['0xdfee03499f65e56d54aceeedc6f41a09fbeb94b3', 10000, 31], ['0x867918fd7b6d4f13a20048485147867b9a597534', 5000, 31], ['0x386627b60cd2a11365e653f0382d92421fddf7a1', 10000, 25], ['0xe1e317700589f3eafca20ac9408c97fe700fc1c1', 5000, 31]].map(([pool, w, usd]) => ({ pool, weightBps: String(w), valueUsdWei: String(BigInt(usd) * 10n ** 18n), opened: true, openPaid: true })) }, tasks = { enabled: true, endSec: 1798243200, budget: { totalWei: '1150000000000000000000', creditedWei: '390000000000000000000', remainingWei: '760000000000000000000' } } } = {}) => {
+  const program = JSON.parse(readFileSync(new URL('../tests/fixtures/farm-program-2026-10-14.json', import.meta.url), 'utf8')), lpAsked = [];
+  const stubs = async (ctx, { tasks = { enabled: true, endSec: 1798243200, budget: { totalWei: '1150000000000000000000', creditedWei: '390000000000000000000', remainingWei: '760000000000000000000' } } } = {}) => {
     await ctx.route(/api\.tacit\.finance\/farm\/program/, (route) => json(route, program));
     await ctx.route(/api\.tacit\.finance\/leaderboard/, (route) => json(route, []));                  // the later route wins: the program's pot first below
     await ctx.route(/api\.tacit\.finance\/leaderboard\?day=today/, (route) => json(route, { day: 20743, programDay: 25, programDays: 90, program: { settleGraceSecs: 1800, dayBudgetWei: '1111111111111111111111', rates: {} } }));
     await ctx.route(/api\.tacit\.finance\/(points|claim)\/0x/, (route) => json(route, /\/claim\//.test(route.request().url()) ? { cumulativeAmount: '0', claimedWei: '0', unclaimedWei: '0', proof: null } : { points: 0, deposit_count: 0, deposits: [] }));
-    await ctx.route(/tacit-points\.onrender\.com\/lp/, (route) => json(route, lp));
+    await ctx.route(/tacit-points\.onrender\.com\/lp/, (route) => { lpAsked.push(route.request().url()); return json(route, { enabled: false }); });          // the page must not ask
     await ctx.route(/tacit-points\.onrender\.com\/tasks/, (route) => json(route, tasks));
   };
   const rows = (page, sel) => page.$$eval(sel, (a) => a.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
@@ -5927,13 +5919,11 @@ await step('rewardsearn', async () => {
     await n.page.goto(n.url + 'rewards/');
     await n.page.waitForSelector('#farm', { timeout: 60000 });
     await until(n.page, () => !document.querySelector('#farms [data-priv].wait') && document.querySelectorAll('#farms a[data-priv]').length === 3 && /^\d/.test(document.querySelector('#farm-apr')?.textContent || ''), null, 90000);
-    const farms = await rows(n.page, '#farms > .ern:not([data-lp])').then(async (r) => r.concat(await rows(n.page, '#farms > [data-lp]')));
+    const farms = await rows(n.page, '#farms > .ern');
     ok(/^TAC \/ ETH Public · \d[\d,]* TAC a day [\d,]+% APR now Farm$/.test(farms[0]), `rewardsearn: the Precision farm is the first row, with what it streams and its APR (${farms[0]})`);
-    ok(farms.length === 6 && /^tETH \/ TAC Private · 554 TAC a day [\d,]+% APR now Farm$/.test(farms[1]) && /^tETH \/ cUSD Private · 332 TAC a day [\d,]+% APR now Farm$/.test(farms[2]) && /^tETH \/ cBTC Private · 222 TAC a day [\d,]+% APR now Farm$/.test(farms[3]), `rewardsearn: then the private farms from the farm program, each with its stream and APR (${farms.slice(1, 4).join(' | ')})`);
-    // a market whose campaign pools all trade outside their bands takes no deposit, so its row is left out (on mainnet, TACD's two pools since early November)
-    await until(n.page, () => ['#lp-usd', '#lp-eth'].every((i) => { const r = document.querySelector(i); return r && !r.classList.contains('wait') && (r.hidden || /\d/.test(r.querySelector('.apr')?.textContent || '')); }), null, 90000);
-    const lpRows = await rows(n.page, '#farms > [data-lp]:not([hidden])'), lpHrefs = await n.page.$$eval('#farms > [data-lp]:not([hidden])', (a) => a.map((x) => x.getAttribute('href')));
-    ok(lpRows.length >= 1 && lpRows.every((r, i) => /^(TACD \/ USDC|TACE \/ ETH) Borrow market [\d,]+% best APR now Supply$/.test(r) && lpHrefs[i] === `/vault/#v=${/^TACD/.test(r) ? 'usd' : 'eth'}&pools`), `rewardsearn: and the TACD and TACE pools the liquidity campaign pays for that trade, each with its APR, leading to its markets on the Borrow page (${lpRows.join(' | ')} ${lpHrefs.join(' ')})`);
+    ok(farms.length === 4 && /^tETH \/ TAC Private · 554 TAC a day [\d,]+% APR now Farm$/.test(farms[1]) && /^tETH \/ cUSD Private · 332 TAC a day [\d,]+% APR now Farm$/.test(farms[2]) && /^tETH \/ cBTC Private · 222 TAC a day [\d,]+% APR now Farm$/.test(farms[3]), `rewardsearn: then the private farms from the farm program, each with its stream and APR (${farms.slice(1, 4).join(' | ')})`);
+    // the TACD and TACE markets are paused: no row for them, nothing about borrowing among the rows, and the liquidity campaign is not asked for
+    ok(!(await n.page.$('#lp-usd, #lp-eth, [data-lp]')) && !/Borrow market|TACD|TACE|borrow/i.test((await rows(n.page, '#farms > *')).join(' ')) && !(await n.page.$('#farms a[href*="pools"]')) && lpAsked.length === 0, `rewardsearn: and no row for the TACD and TACE markets, which are paused, and the liquidity campaign is not asked for (${lpAsked.length} asks)`);
     const hrefs = await n.page.$$eval('#farms a[data-priv]', (a) => a.map((x) => x.getAttribute('href')));
     ok(hrefs.join(' ') === '/#farm/private-0 /#farm/private-1 /#farm/private-2', `rewardsearn: each private farm leads to its own farm (${hrefs.join(' ')})`);
     await until(n.page, () => !!document.querySelector('#pts-f')?.textContent && !!document.querySelector('#tk-f')?.textContent, null, 60000);
@@ -5961,16 +5951,16 @@ await step('rewardsearn', async () => {
     if (SHOTS) await n.page.screenshot({ path: join(SHOTS, 'weld-rewardsearn-phone.png'), fullPage: true });
     if (n.errors.length) { fails++; console.log('FAIL rewardsearn page errors: ' + n.errors.slice(0, 3).join(' | ')); }
   } finally { await n.browser.close(); }
-  // A link ending in #farm opens the farm; the campaign being off takes its row away; a service that does not answer leaves the figure as a dash.
+  // A link ending in #farm opens the farm; a service that does not answer leaves the figure as a dash.
   const m = await openPage({ account: A0, viewport: { width: 1000, height: 900 } });
   try {
-    await stubs(m.ctx, { lp: { enabled: false }, tasks: null });
+    await stubs(m.ctx, { tasks: null });
     await m.ctx.route(/tacit-points\.onrender\.com\/tasks/, (route) => route.fulfill({ status: 503, body: '' }));
     await m.page.goto(m.url + 'rewards/#farm');
     await until(m.page, () => document.querySelector('#farm')?.open === true && /APR now/.test(document.querySelector('#fm-stats')?.textContent || ''), null, 90000);
     ok(true, 'rewardsearn: /rewards/#farm opens the farm at once');
-    await until(m.page, () => ['#lp-usd', '#lp-eth'].every((i) => document.querySelector(i)?.hidden === true && !document.querySelector(i).checkVisibility()) && document.querySelector('#tk-f')?.textContent === '—', null, 60000);
-    ok(true, 'rewardsearn: with the liquidity campaign off the TACD and TACE rows are gone, and a task budget that cannot be read is a dash, not a wrong number');
+    await until(m.page, () => document.querySelector('#tk-f')?.textContent === '—', null, 60000);
+    ok(true, 'rewardsearn: a task budget that cannot be read is a dash, not a wrong number');
     await m.page.goto(m.url + '#farm/public');
     await until(m.page, () => document.querySelector('#sheet-farm')?.open === true, null, 90000);
     ok(true, 'rewardsearn: and that link opens the app\'s farm sheet');

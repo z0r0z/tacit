@@ -69,6 +69,7 @@ const ACC = {
   user: { a: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC', k: '0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a' },
   bob: { a: '0x90F79bf6EB2c4f870365E785982E1f101E93b906', k: '0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6' },
   carol: { a: '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65', k: '0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a' },
+  dave: { a: '0x976EA74026E726554dB657fA54763abd0C3a0aa9', k: '0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e' },
 };
 const PF = '0x000000Eb27B557aB426d9E99cFd54EC455799e81';                                                        // the Precision pool factory, where the page expects it
 const FEE_TO = '0x00000000000000000000000000000000000000Fe', SINK = '0x000000000000000000000000000000000000dEaD';
@@ -148,10 +149,13 @@ const hashFor = (extra = '') => `#vusd=${USD}&veth=${ETH}&t=deposit${extra}`;
 // `lp`: what the points service answers to /lp (the liquidity campaign); null is a service with the campaign off. The page never reaches the real one.
 // `hold`: { re, gate }: a call whose body matches `re` waits for the promise `gate` before it is answered (a slow node, or a router not yet asked).
 // `rpcLog`: an array that gets the body of every request the page sends to a node, from the first.
-async function openPage({ viewport = { width: 1280, height: 900 }, who = null, noTyped = false, batch = false, hash = hashFor(), host = '127.0.0.1', scheme = 'light', args = [], bare = false, limited = [], hold = null, lp = null, rpcLog = null } = {}) {
+async function openPage({ viewport = { width: 1280, height: 900 }, who = null, noTyped = false, batch = false, hash = hashFor(), host = '127.0.0.1', scheme = 'light', args = [], bare = false, limited = [], hold = null, lp = null, rpcLog = null, paused = false } = {}) {
   const browser = await chromium.launch({ args, executablePath: CHROME_EXECUTABLE });
   const ctx = await browser.newContext({ viewport, colorScheme: scheme });
+  // The TAC vaults are paused in the app (vault/pause.js): every scenario but the paused one runs the page as it was, with the switch off.
+  if (!paused) await ctx.route('**/vault/pause.js*', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: "export const TAC_PAUSED = false; export const PAUSED_ACTS = []; export const PAUSE_LINE = '';" }));
   if (bare) await ctx.route('**/vault/deployments.js*', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const DEPLOYMENTS = Object.freeze({ chainId: 1, vaults: Object.freeze([]) });' }));
+  await ctx.route('https://api.tacit.finance/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' }));
   await ctx.route('https://tacit-points.onrender.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(lp ?? { enabled: false }) }));
   const walletLog = who ? await stubWallet(ctx, { who, noTyped, batch }) : null;
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
@@ -183,11 +187,52 @@ const directLimit = (vault, who) => {
 };
 const chipMax = async (p) => { await p.click('#chips [data-pct="100"]'); await sleep(60); return BigInt(cast('to-wei', await p.inputValue('#amt'))); };
 // Connect the stub wallet once the page has read the vaults (a click before its script has run does nothing).
-const connect = async (p) => { await until(p, () => !!document.querySelector('#board table') && /Room to borrow/.test(document.querySelector('#board')?.textContent || '')); await p.click('#go'); await until(p, () => /^0x/.test(document.querySelector('#wallet-label')?.textContent || '')); };
+const connect = async (p) => { await until(p, () => !!document.querySelector('#board table') && /Room to borrow|New borrowing is paused/.test(document.querySelector('#board')?.textContent || '')); await p.click('#go'); await until(p, () => /^0x/.test(document.querySelector('#wallet-label')?.textContent || '')); };
 const tab = async (p, t) => { await p.click(`#acts [data-t="${t}"]`); await sleep(60); };
+
+// ── paused: the TAC vaults take nothing in; repay, withdraw and Close stay (vault/pause.js) ──
+// (PAUSED_ONLY=1 runs this alone, on the fresh chain)
+async function pausedScenario() {
+    setPrice(P0); mintTac(ACC.dave.a, 1_000_000n * E18);
+    // a position made with the contracts directly, since the page no longer offers to make one
+    send('dave', TAC, 'approve(address,uint256)', USD, MAXU.toString());
+    send('dave', USD, 'deposit(uint256)', String(100000n * E18));
+    send('dave', USD, 'borrow(uint256,uint256)', String(1000n * E18), '100');
+    const had = vaultOf(USD, 'dave');
+    ok(had.c === 100000n * E18 && had.d === 1010n * E18, `a position made with the contracts: 100,000 TAC in and 1,010 TACD owed (${had.c / E18} TAC, ${had.d / E18} TACD)`);
+    const x = await openPage({ who: 'dave', paused: true });
+    const pp = x.page, WL = x.walletLog;
+    await connect(pp);
+    await until(pp, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+    ok(await pp.isVisible('#paused') && /Paused\. V2 is coming\./.test(await text(pp, '#paused')) && /repay and withdraw/.test(await text(pp, '#paused')), 'the page says the TAC vaults are paused, that V2 is coming, and that repaying and withdrawing stay');
+    const tabs = await pp.$$eval('#acts button', (b) => b.map((e) => e.dataset.t).join());
+    ok(tabs === 'repay,withdraw,close', `with a debt the ticket offers Repay, Withdraw and Close, and no Deposit or Borrow (${tabs})`);
+    ok((await pp.$eval('#acts [aria-pressed="true"]', (b) => b.dataset.t)) === 'repay', 'and opens on Repay');
+    ok(/New deposits and borrowing paused/.test(await text(pp, '#tk-h')) && /New borrowing is paused/.test(await text(pp, '#board')) && !/Room to borrow/.test(await text(pp, '#board')), 'the ticket and the board say borrowing is paused, and the board shows no room to borrow');
+    ok(!/You can borrow/.test(await text(pp, '#pos')) && !(await pp.$('[data-fill]')) && !/Deposit TAC to borrow/.test(await text(pp, '#pos')), 'the position offers no room to borrow and no "Add it" top-up');
+    ok(!(await pp.isVisible('#promo')) && !/Borrow against|No interest/.test(await pp.innerText('main')), 'no line on the page invites anyone to borrow');
+    if (await pp.isVisible('#pools #pl-rows')) ok(!(await pp.isVisible('#pl-add')) && /Adding liquidity is paused/.test(await text(pp, '#pl-paused')), 'the markets take no new liquidity either');
+    // repay still works, from the paused page
+    await typed(pp, '500'); WL.signs = 0; WL.sends.length = 0;
+    await pp.click('#go');
+    await untilText(pp, '#status', /Repaid\. You owe 510 TACD/, 60000);
+    ok(vaultOf(USD, 'dave').d === 510n * E18 && WL.sends.length === 1, `repaying 500 on the paused page leaves 510 TACD owed (${WL.signs} signed, ${WL.sends.length} sent)`);
+    // and withdraw
+    await tab(pp, 'withdraw'); await typed(pp, '1000'); await pp.click('#go');
+    await untilText(pp, '#status', /Withdrawn/, 60000);
+    ok(vaultOf(USD, 'dave').c === 99000n * E18 && big(TAC, 'balanceOf(address)(uint256)', ACC.dave.a) === 901000n * E18, 'withdrawing 1,000 TAC on the paused page returns it to the account');
+    ok(x.errors.length === 0 && x.blocked.length === 0, `with nothing logged or blocked (${[...x.errors, ...x.blocked].join(' | ')})`);
+    await closeAll(x);
+    // an old link that asks to deposit or borrow opens on Repay with nothing typed
+    const y = await openPage({ who: 'dave', paused: true, hash: hashFor('&amt=5') });
+    await connect(y.page);
+    ok((await y.page.$eval('#acts [aria-pressed="true"]', (b) => b.dataset.t)) === 'repay' && (await y.page.inputValue('#amt')) === '' && !/amt=|t=deposit|t=borrow/.test(await y.page.evaluate(() => location.hash)), 'a link that asks to deposit and borrow 5 opens on Repay, with nothing typed, and the address drops it');
+    await closeAll(y);
+}
 
 let r, r2;
 try {
+  if (process.env.PAUSED_ONLY) { await pausedScenario(); console.log(fails ? `${fails} failed, ${n} passed` : `${n} checks passed`); finish(fails ? 1 : 0); }
   // ── as deployed: the two mainnet vaults ──
   const { DEPLOYMENTS } = await import(new URL('../dapp/vault/deployments.js', import.meta.url).href);
   ok(DEPLOYMENTS.chainId === 1 && DEPLOYMENTS.vaults.map((v) => v.key).join() === 'usd,eth' && DEPLOYMENTS.vaults.every((v) => /^0x0{6}[0-9a-fA-F]{34}$/.test(v.vault)), `the page names the dollar and the ETH vault on mainnet (${DEPLOYMENTS.vaults.map((v) => v.vault).join(', ')})`);
@@ -195,14 +240,14 @@ try {
   r = await openPage({ hash: '', bare: true });
   await until(r.page, () => !document.querySelector('#soon').hidden);
   const soon = await text(r.page, '#soon');
-  ok(/Opens soon/.test(soon) && /TAC Dollar \(TACD\)/.test(soon) && /TAC Ether \(TACE\)/.test(soon) && (soon.match(/\./g) || []).length <= 3, `with no addresses the page says it opens soon, in two sentences (${soon.slice(0, 120)}…)`);
+  ok(/Paused/.test(soon) && /V2 is coming/.test(soon) && !/borrow TAC Dollar/.test(soon) && (soon.match(/\./g) || []).length <= 3, `with no addresses the page says the TAC vaults are paused and V2 is coming, in two sentences (${soon.slice(0, 120)}…)`);
   ok(await r.page.$eval('#app', (e) => e.hidden) && await r.page.$eval('#wallet-chip', (e) => e.hidden), 'and shows no vault and no wallet button');
   ok(r.errors.length === 0 && r.blocked.length === 0, `with nothing logged or blocked (${[...r.errors, ...r.blocked].join(' | ')})`);
   await shot(r.page, 'soon');
   await closeAll(r);
   r = await openPage({ host: 'vault.localhost', bare: true });
   await sleep(1500);
-  ok(!(await r.page.$eval('#soon', (e) => e.hidden)) && await r.page.$eval('#app', (e) => e.hidden), 'vault addresses in the address bar are ignored away from this computer: the page still opens soon');
+  ok(!(await r.page.$eval('#soon', (e) => e.hidden)) && await r.page.$eval('#app', (e) => e.hidden), 'vault addresses in the address bar are ignored away from this computer: the page still says it is paused');
   await closeAll(r);
 
   // ── the address without its slash goes to the page, the fragment kept ──
@@ -1261,6 +1306,8 @@ try {
     }
     await closeAll(x);
   }
+
+  await pausedScenario();
 
   // ── screenshots, phone and dark, one per zone ──
   if (SHOTS) {

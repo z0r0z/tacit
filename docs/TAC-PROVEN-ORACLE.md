@@ -1,5 +1,7 @@
 # TacProvenOracle
 
+> **The TAC vaults are paused in the app.** V2 is coming. You can still repay and withdraw. The contracts are unchanged.
+
 The TAC vaults' oracle from one SP1 proof per update. The proof reads what the two venue oracles record (each
 50-block interval's RANDAO-picked sample block, the Precision pool's and the confidential pool's end-of-block
 reserves) for every interval the windows need, checks the headers back to a recent block, and commits the answers the

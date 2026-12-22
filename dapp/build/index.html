@@ -472,7 +472,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
-<script type="module" src="/chrome.js?cb=feb65427"></script>
+<script type="module" src="/chrome.js?cb=15e001d4"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -639,7 +639,7 @@ const { notes, byAsset } = await tacit.balance(walletPriv);</code></pre></div>
     <tr><td class="t"><a href="#amm">Earn</a></td><td><code>lpBond</code>, <code>farmHarvest</code>, <code>farmUnbond</code>, <code>farmRedeem</code></td><td><code>lpBond</code> from your account, the rest relayed</td></tr>
     <tr><td class="t"><a href="#shield">Withdraw</a></td><td><code>unwrap</code>, <code>sendUnwrap</code></td><td>Relayed</td></tr>
     <tr><td class="t"><a href="#bridge">Bridge</a></td><td><code>bridgeBurnToPool</code> then <code>bridgeMint</code>; <code>crossOut</code>; <code>fastlaneExit</code></td><td>A Bitcoin transaction and a relayed settle</td></tr>
-    <tr><td class="t"><a href="#borrow">Borrow</a></td><td><code>mintCbtc</code>, <code>defiActions(walletPriv).openCdp</code>; TAC vaults via <code>TacVaultRouter</code></td><td>Relayed, or one transaction</td></tr>
+    <tr><td class="t"><a href="#borrow">Borrow</a></td><td><code>mintCbtc</code>, <code>defiActions(walletPriv).openCdp</code></td><td>Relayed</td></tr>
   </table></div>
 </section>
 
@@ -739,7 +739,7 @@ await broadcast.completeCrossOutOnBitcoin({ ...r, ...r.crossOuts[0], block: r.et
     <li><b>Borrow</b> cUSD with <code>tacit.defiActions(walletPriv).openCdp</code>: 150% collateral to mint, liquidation below 130%. Mint at fee 0. Derive the position’s keys from the wallet key as <code>btc-borrow.js</code> does, so <code>recover</code> finds the loan.</li>
   </ol>
   <h3>TACD and TACE, against TAC</h3>
-  <p>Two vaults take TAC as collateral: one lends TACD, a dollar, the other TACE, an ether. <code>TacVaultRouter</code> moves TAC in with a permit and borrows in one transaction. Read a vault with <code>totalDebt()</code>, <code>debtCeiling()</code> and <code>vaults(owner)</code>. The app is <a href="/vault/">tacit.finance/vault</a>.</p>
+  <p><b>The TAC vaults are paused in the app. V2 is coming. You can still repay and withdraw.</b> The contracts are unchanged. Two vaults take TAC as collateral: one lends TACD, a dollar, the other TACE, an ether. <code>TacVaultRouter</code> moves TAC in with a permit and borrows in one transaction. Read a vault with <code>totalDebt()</code>, <code>debtCeiling()</code> and <code>vaults(owner)</code>. The app is <a href="/vault/">tacit.finance/vault</a>.</p>
 </section>
 
 <!-- ─────────────── Pay pool ─────────────── -->
