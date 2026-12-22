@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-points.onrender.com https://tacit-points-s2.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
-<title>tacit pools</title>
+<title>tacit farm · TAC / ETH</title>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="description" content="Explore public and private liquidity pools by TVL, 24-hour volume and estimated fee APR.">
@@ -30,10 +30,10 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://eth-mainnet.nodereal.io" crossorigin>
-<link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
+<link rel="preconnect" href="https://tacit-points-s2.onrender.com" crossorigin>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=6f5a3819">
+<link rel="modulepreload" href="/farm/app.js?cb=5bef7f10">
 <link rel="modulepreload" href="/trade/connect.js?cb=19feee56">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -51,12 +51,6 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=87103f99">
-<link rel="modulepreload" href="/farm-ops.js?cb=c5192cc4">
-<link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
-<link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
-<link rel="modulepreload" href="/relay-outcome.js?cb=ad7c898d">
-<link rel="modulepreload" href="/farm/zap.js?cb=b7b05d25">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -120,113 +114,88 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .hero h1 { font: 400 clamp(42px, 7vw, 64px)/.95 var(--serif); letter-spacing: -.025em; margin: 0; }
 .hero h1 em { font-style: italic; }
 .lede { margin: 12px 0 0; color: var(--mute); }
-.app-way { margin: 10px 0 0; font-size: 12.5px; } .app-way a { color: var(--mute); text-decoration: underline; text-decoration-color: var(--hair-2, var(--hair)); text-underline-offset: 3px; }
-@media (hover: hover) { .app-way a:hover { color: var(--ink); text-decoration-color: currentColor; } }
+ 
+
 .chef { position: relative; width: 96px; height: 124px; margin: 0 auto 6px; padding: 0; display: block; background: none; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* the chef is drawn from the mascot's own picture, at 3x the size he is shown (WebP, about 14 KB each) */
 .chef .fig { position: absolute; inset: 0; background: url('/farm/chef.webp') center bottom / contain no-repeat; transform-origin: 50% 100%; animation: bob 3.4s ease-in-out infinite; }
 .chef.wink .fig { background-image: url('/farm/chef-wink.webp'); }
-.chef[data-mood="pick"] .fig { animation: nod .9s ease-in-out 1; }
-.chef[data-mood="cook"] .fig { animation: stir 1s ease-in-out infinite; }
 .chef[data-mood="up"] .fig { animation: hop 1.2s var(--spring) 1; }
-.chef[data-mood="down"] .fig { animation: no .8s ease-in-out 1; }
 @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
-@keyframes nod { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(7deg); } 50% { transform: rotate(-2deg); } 75% { transform: rotate(6deg); } }
-@keyframes stir { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
 @keyframes hop { 0%, 100% { transform: translateY(0) scale(1); } 18% { transform: translateY(4px) scale(1.04, .94); } 42% { transform: translateY(-18px) scale(.97, 1.04); } 64% { transform: translateY(0) scale(1.03, .96); } 80% { transform: translateY(-5px); } }
-@keyframes no { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-9deg); } 40% { transform: rotate(9deg); } 60% { transform: rotate(-6deg); } 80% { transform: rotate(4deg); } }
 .emo { position: absolute; left: calc(100% - 6px); top: 34px; font-size: 30px; line-height: 1; pointer-events: none; }
 .emo.pop { animation: emo 2.8s cubic-bezier(.2, .9, .2, 1) both; }
 @keyframes emo { 0% { transform: scale(0) rotate(-24deg); opacity: 0; } 10% { transform: scale(1.4) rotate(8deg); opacity: 1; } 22% { transform: scale(1) rotate(0); } 78% { transform: translateY(-4px); opacity: 1; } 100% { transform: translateY(-16px); opacity: 0; } }
-/* steam off the pot while he cooks */
-.chef .steam { position: absolute; left: 50%; top: -6px; width: 0; height: 0; opacity: 0; }
-.chef[data-mood="cook"] .steam { opacity: 1; }
-.chef .steam i { position: absolute; bottom: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--mute); opacity: 0; animation: steam 1.8s ease-out infinite; animation-play-state: paused; }
-.chef[data-mood="cook"] .steam i { animation-play-state: running; }
-.chef .steam i:nth-child(1) { left: -22px; } .chef .steam i:nth-child(2) { left: -3px; animation-delay: .6s; } .chef .steam i:nth-child(3) { left: 16px; animation-delay: 1.2s; }
-@keyframes steam { 0% { transform: translateY(6px) scale(.5); opacity: 0; } 30% { opacity: .5; } 100% { transform: translateY(-22px) scale(1.5); opacity: 0; } }
-@media (prefers-color-scheme: dark) { .chef .fig, .cook-fig { filter: drop-shadow(0 0 .7px rgba(237, 229, 207, .75)) drop-shadow(0 0 .7px rgba(237, 229, 207, .75)); } }
+@media (prefers-color-scheme: dark) { .chef .fig { filter: drop-shadow(0 0 .7px rgba(237, 229, 207, .75)) drop-shadow(0 0 .7px rgba(237, 229, 207, .75)); } }
 /* with a farm open the title steps back, so the form is what the screen shows */
 html[data-view="farm"] .hero { padding-top: 0; }
 html[data-view="farm"] .chef { width: 60px; height: 78px; margin-bottom: 2px; }
 html[data-view="farm"] .hero h1 { font-size: clamp(30px, 5vw, 40px); }
 html[data-view="farm"] .lede { display: none; }
 html[data-view="farm"] .emo { top: 12px; font-size: 24px; }
-html[data-view="farm"] .menu { display: none; }
 html[data-view="farm"] #main { min-height: 100vh; }      /* the footer waits below the fold while the farm opens and fills in */
 
 /* the menu: a tile for each farm that pays now. What goes in, what comes out, and what it pays a year */
 .menu { max-width: 960px; margin: 34px auto 0; }
 /* three to a row, a last row of fewer centred under them */
-.dishes { --gap: 14px; --n: 3; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap); }
-.dishes > li { flex: 0 0 calc((100% - (var(--n) - 1) * var(--gap)) / var(--n)); min-width: 0; }
-.dish { position: relative; display: flex; flex-direction: column; align-items: center; height: 100%; padding: 26px 18px 0; text-align: center; text-decoration: none; color: var(--ink); background: var(--card); border: 1px solid var(--hair); border-radius: 18px; transition: transform .25s var(--spring), border-color .2s, box-shadow .25s; animation: rise .42s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 45ms); }
+
+
+
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 .plate { display: flex; align-items: center; justify-content: center; width: 76px; height: 76px; border-radius: 50%; background: var(--field); border: 1px solid var(--hair); transition: transform .3s var(--spring); }
 .plate .tk { width: 32px; height: 32px; } .plate .tk + .tk { margin-left: -9px; box-shadow: 0 0 0 2px var(--field); }
-.dish .nm { margin-top: 14px; font: 400 27px/1.1 var(--serif); letter-spacing: -.01em; }
-.dish .kind { margin-top: 5px; font: 500 10.5px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.dish .sel { display: grid; place-items: center; flex: none; width: 100%; min-height: var(--tap); margin-top: 16px; font: 500 13.5px/1 var(--mono); color: var(--ink); border: 1px solid var(--hair-2); border-radius: 12px; transition: background-color .15s, color .15s, border-color .15s; }
-.dish.pick .sel, .dish.held .sel { color: var(--card); background: var(--ink); border-color: var(--ink); }
-.dish .apy { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; align-self: stretch; margin: 16px -18px 0; padding: 11px 18px 0; border-top: 1px solid var(--hair); font-size: 12px; color: var(--mute); text-align: left; }
-.dish .apy b { font: 500 16px/1.2 var(--mono); color: var(--ok); min-height: 19px; }
-.dish .apy b:empty::before { content: ''; display: inline-block; width: 6ch; height: 12px; border-radius: 3px; background: var(--hair); animation: pulse 1.2s ease-in-out infinite; }
-.dish.off .apy b:empty::before { content: '—'; width: auto; height: auto; background: none; animation: none; color: var(--mute); }
+
+
+
+
+
+
+
+
 @keyframes pulse { 50% { opacity: .45; } }
 /* under the APR: what the farm pays a day, and for a pool that is dear to enter with ETH, what the way in costs */
-.dish .sub { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px; align-self: stretch; min-height: 17px; margin: 3px 0 12px; font-size: 11.5px; line-height: 1.5; color: var(--mute); text-align: left; }
-.dish .sub .cost { color: var(--warn); }
-.dish .sub .offm { color: var(--err); font-weight: 500; flex-basis: 100%; }
-.dish .tag { position: absolute; top: 0; left: 50%; transform: translate(-50%, -50%); padding: 3px 10px; font: 500 10.5px/1.4 var(--mono); letter-spacing: .04em; white-space: nowrap; color: var(--warn); border: 1px solid color-mix(in srgb, var(--orange) 70%, var(--card)); border-radius: 999px; background: color-mix(in srgb, var(--orange) 12%, var(--card)); }
-.dish .yours { position: absolute; top: 12px; right: 12px; display: inline-flex; align-items: center; gap: 6px; font: 500 10.5px/1.4 var(--mono); letter-spacing: .04em; color: var(--ok); }
-.dish .yours::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-@media (hover: hover) {
-  .dish:hover { transform: translateY(-3px); border-color: var(--hair-2); box-shadow: 0 18px 34px -24px rgba(0, 0, 0, .45); }
-  .dish:hover .plate { transform: scale(1.06) rotate(-4deg); }
-  .dish:hover .sel { color: var(--card); background: var(--ink); border-color: var(--ink); }
-}
-.dish:active { transform: scale(.985); }
-.dish:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.dish.pick { border-color: color-mix(in srgb, var(--orange) 55%, var(--hair-2)); }
+
+
+
+
+
+
+
+
+
+
 /* Graphite: the chef's pick wears his toque: a puff of white smoke, and it is on the plate. It is put on again whenever the pick moves to another farm. */
-.dish.pick .plate { position: relative; }
-.dish.pick .plate::before, .dish.pick .plate::after { content: ''; position: absolute; pointer-events: none; }
-.dish.pick .plate::after { left: 50%; top: -18px; width: 54px; height: 34px; margin-left: -4px; background: url('/farm/toque.svg') center / contain no-repeat; transform: rotate(16deg); transform-origin: 30% 100%;
-  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .28)); animation: toque .62s cubic-bezier(.3, 1.7, .5, 1) .34s both; }
-.dish.pick .plate::before { z-index: 1; left: 50%; top: -9px; width: 16px; height: 16px; margin-left: 15px; border-radius: 50%; background: #fff; opacity: 0;
-  box-shadow: -18px 6px 0 2px #fff, 17px 7px 0 1px #fff, -7px -12px 0 4px #fff, 11px -11px 0 0 #fff, 0 11px 0 4px #fff; animation: poof 1.15s ease-out both; }
+
+
+
+
 @keyframes toque { from { opacity: 0; transform: translateY(-9px) rotate(16deg) scale(.3); } }
-@keyframes poof { 0% { opacity: 0; transform: scale(.2); } 20% { opacity: .95; transform: scale(1); } 45% { opacity: .9; transform: scale(1.25); } 100% { opacity: 0; transform: scale(2.1) translateY(-4px); filter: blur(3px); } }
-@media (prefers-reduced-motion: reduce) { .dish.pick .plate::before, .dish.pick .plate::after { animation: none; } }
-.menu-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; margin: 26px 0 0; font-size: 13px; color: var(--mute); }
-.menu-more a { padding: 9px 9px; color: inherit; text-decoration: none; }
-.menu-more a:hover { color: var(--ink); text-decoration: underline; }
 .menu-note { margin: 18px 0 0; text-align: center; color: var(--warn); }
 .menu-note:empty { display: none; }
-@media (max-width: 860px) { .dishes { --n: 2; } }
+
 @media (max-width: 480px) {
-  .menu { margin-top: 26px; } .dishes { --gap: 10px; }
-  .dish { padding: 36px 12px 0; border-radius: 16px; }      /* (room for the pick's label on two lines, above its hat) */
+  .menu { margin-top: 26px; } 
+        /* (room for the pick's label on two lines, above its hat) */
   .plate { width: 62px; height: 62px; } .plate .tk { width: 27px; height: 27px; }
-  .dish .nm { font-size: 23px; }
-  .dish .apy { margin: 14px -12px 0; padding: 10px 12px 0; } .dish .apy b { font-size: 15px; }
-  .dish .sub { font-size: 11px; margin-bottom: 10px; }
-  .dish .tag { z-index: 2; width: max-content; max-width: calc(100% - 8px); padding: 2px 8px; font-size: 10px; line-height: 1.3; white-space: normal; text-align: center; text-wrap: balance; border-radius: 10px; } .dish .yours { top: 9px; right: 9px; }
+  
+   
+  
+   
 }
 @media (max-width: 360px) {
-  .dish { padding-top: 44px; }      /* (three lines there) */
+        /* (three lines there) */
 }
 
 /* one farm, open: its facts, the amount, the press. The way back and the other farms sit over it */
 .station { max-width: 640px; margin: 22px auto 0; }
-.st-nav { display: flex; align-items: center; gap: 10px; min-height: var(--tap); margin: 0 0 8px; }
-.st-nav .bk { flex: none; display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 4px; color: var(--mute); text-decoration: none; font-size: 13px; }
-.st-nav .bk:hover { color: var(--ink); }
-.sw { display: flex; gap: 6px; margin-left: auto; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
-.sw::-webkit-scrollbar { display: none; }
-.sw a { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 11px 0 7px; font: 500 12px/1 var(--mono); color: var(--mute); text-decoration: none; border: 1px solid var(--hair); border-radius: 999px; transition: border-color .15s, color .15s, background-color .15s; }
-.sw a .pairtk .tk { width: 20px; height: 20px; }
-.sw a:hover { color: var(--ink); border-color: var(--hair-2); background: var(--card); }
+
+
+
+
+
+
+
+
 .pairtk { display: inline-flex; flex: none; } .pairtk .tk + .tk { margin-left: -6px; box-shadow: 0 0 0 2px var(--card); }
 .kitchen { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; animation: rise .38s cubic-bezier(.2, .7, .2, 1) both; }
 .k-h { display: flex; align-items: center; gap: 14px; padding: 18px 22px; border-bottom: 1px solid var(--hair); }
@@ -241,7 +210,7 @@ html[data-view="farm"] #main { min-height: 100vh; }      /* the footer waits bel
 .k-more a:hover { color: var(--ink); }
 
 /* the form, as the Precision farm's module draws it (trade/farm.js) and as this page draws the private farms' beside it: one look */
-.farm-host .eyebrow, .farm-host #fm-h, .farm-host .fm-prog { display: none; }
+.farm-host .eyebrow, .farm-host #fm-h { display: none; }
 .farm-host .note { font-size: 12.5px; color: var(--mute); margin: 12px 0 0; text-align: left; } .farm-host .note a { color: var(--ink); }
 .farm-host .note.err, .farm-host .err { color: var(--err); } .farm-host .ok { color: var(--ok); }
 .farm-host h3 { margin: 0 0 10px; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
@@ -274,13 +243,13 @@ html[data-view="farm"] #main { min-height: 100vh; }      /* the footer waits bel
 .farm-host#farm-host .fm-stats > div:first-child { display: none; }     /* the module's APR is the card's own, above */
 .farm-host .fm-pos, .farm-host .fm-add { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 14px; }
 .farm-host .fm-how { margin: 0 0 4px; }
-#pz-eth.noeth > :not(#pz-cook):not(#pz-status) { display: none; }      /* a pool with no ETH side: only the steps of a share being farmed show */
+      /* a pool with no ETH side: only the steps of a share being farmed show */
 .farm-host .fm-rcpt { margin: 12px 0 0; padding: 10px 12px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 10px; animation: rcpt .22s ease-out; }
 @keyframes rcpt { from { opacity: 0; transform: translateY(-4px); } }
 .farm-host .fm-rcpt .note { margin: 6px 0 0; }
-.farm-host .ack { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; cursor: pointer; }
-.farm-host .ack input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
-.farm-host .ack input:not([type="checkbox"]) { width: 72px; height: auto; margin: 0; padding: 6px 8px; font: 500 16px var(--mono); color: var(--ink); background: transparent; border: 1px solid var(--err); border-radius: 8px; }
+
+
+
 .farm-host .fm-out { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .farm-host .fm-out .seg button { min-height: 30px; padding: 2px 10px; font-size: 12px; }
 .farm-host .kv.earned { align-items: center; } .farm-host .kv .rt { display: inline-flex; align-items: center; gap: 10px; }
 .farm-host .wd { margin: 6px 0 0; border-top: 1px solid var(--hair); padding-top: 6px; }
@@ -295,17 +264,17 @@ html[data-view="farm"] #main { min-height: 100vh; }      /* the footer waits bel
 .quick button:disabled { opacity: .45; cursor: default; }
 .quick button small { font-size: 11px; color: var(--mute); margin-left: 5px; }
 /* where to get a coin the card's other way in needs: pills like the amounts', each a link into the front page */
-.getrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
-.getrow a { display: inline-flex; align-items: center; min-height: 34px; padding: 0 13px; font: 500 12.5px/1 var(--mono); color: var(--ink); text-decoration: none; border: 1px solid var(--hair-2); border-radius: 999px; transition: border-color .15s, background-color .15s; }
-.getrow a::after { content: '→'; margin-left: 6px; color: var(--mute); }
-.getrow a:hover { border-color: var(--ink); background: var(--field); }
+
+
+
+
 
 /* a private deposit under way: three steps, the one being done said under them, the chef at the pot */
-.cook { display: flex; gap: 14px; align-items: flex-start; margin: 14px 0 0; padding: 14px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; animation: rcpt .22s ease-out; }
-.cook-fig { flex: none; width: 36px; height: 47px; background: url('/farm/chef.png') center bottom / contain no-repeat; image-rendering: pixelated; transform-origin: 50% 100%; }
-.cook-fig { background-image: url('/farm/chef-graphite.png'); image-rendering: auto; }
-.cook[data-live] .cook-fig { animation: stir 1s ease-in-out infinite; }
-.cook-b { flex: 1; min-width: 0; }
+
+
+
+
+
 .steps { list-style: none; display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; font: 500 12px/1.3 var(--mono); color: var(--mute); }
 .steps li { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .steps li::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--hair-2); transition: background-color .2s, border-color .2s; }
@@ -313,56 +282,36 @@ html[data-view="farm"] #main { min-height: 100vh; }      /* the footer waits bel
 .steps li[data-at="now"] { color: var(--ink); } .steps li[data-at="now"]::before { border-color: var(--orange); background: var(--orange); animation: pulse 1.1s ease-in-out infinite; }
 .steps li[data-at="done"] { color: var(--ink); } .steps li[data-at="done"]::before { border-color: var(--ok); background: var(--ok); }
 .steps li[data-at="bad"]::before { border-color: var(--err); background: var(--err); }
-.cook-say { margin: 9px 0 0; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; } .cook-say a { color: var(--ink); }
-.cook-bar { height: 3px; margin: 10px 0 0; border-radius: 2px; background: var(--hair); overflow: hidden; }
-.cook-bar i { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--ink); transition: width 1s linear; }
-.cook-bar[hidden] { display: none; }
-/* both sides from the private balance: the positions panel's join (rewards/farms.js), drawn in the card */
-.pj dl.kv { display: grid; gap: 0; margin: 0; padding: 0; }
-.pj dl.kv div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 12.5px; color: var(--mute); }
-.pj dl.kv dt { margin: 0; } .pj dl.kv dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
-.pj .more { margin: 8px 0 0; font-size: 12.5px; color: var(--mute); overflow-wrap: anywhere; } .pj .more.err { color: var(--err); } .pj .more.ok { color: var(--ok); }
-.pj .more a { color: var(--ink); }
-.pj .note { margin-top: 0; }
-.cook-acts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; } .cook-acts:empty { display: none; }
+ 
 
-/* the key's own private farms (rewards/farms.js draws them): positions, harvest, exit */
-.mine { margin: 14px 0 0; padding: 18px 22px 20px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
-.mine h3 { margin: 0 0 8px; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.mine .more { margin: 0 0 10px; font-size: 13px; color: var(--mute); } .mine .more.ok { color: var(--ok); } .mine .more.err { color: var(--err); } .mine .more:empty { display: none; }
-.mine .more a { color: var(--ink); }
-.mine .act, .loose .act { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 18px; font: 500 14px var(--mono); color: var(--paper); background: var(--ink); border: 0; border-radius: 12px; cursor: pointer; }
-.mine .kv { margin: 10px 0 0; display: grid; gap: 4px; }
-.mine .kv div { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 6px 0; border-top: 1px solid var(--hair); }
-.mine .kv dt { color: var(--mute); display: inline-flex; align-items: center; } .mine .kv dd { margin: 0; text-align: right; }
-.mine .kv dt .pairtk { margin-right: 8px; } .mine .kv dt .pairtk .tk { width: 20px; height: 20px; }
-.mine .kv select, .mine .kv input { min-height: 38px; max-width: 46vw; padding: 0 10px; font: 400 14px var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); border-radius: 10px; }
-.mine .acts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 8px; }
-.mine .acts a, .mine .acts button { font: 400 13px/1.4 var(--mono); color: var(--mute); background: none; border: 0; padding: 6px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.mine .acts a:hover, .mine .acts button:hover:not(:disabled) { color: var(--ink); } .mine .acts button:disabled { opacity: .45; cursor: default; text-decoration: none; }
-.mine details > summary { cursor: pointer; color: var(--mute); padding: 8px 0 2px; font-size: 13px; }
-.loose { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 0 0 14px; padding: 12px 14px; background: var(--field); border: 1px solid var(--orange); border-radius: 12px; font-size: 12.5px; }
-.loose p { margin: 0; flex: 1; min-width: 200px; } .loose .act { min-height: 38px; padding: 0 14px; font-size: 13px; }
+
+
+/* both sides from the private balance: the positions panel's join (rewards/farms.js), drawn in the card */
+
+
+ 
+  
+
+
+ 
+
 #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 60; }
 
 @media (max-width: 560px) {
   .station { margin-top: 14px; }
   .k-h { gap: 12px; padding: 16px 16px; } .k-h .plate { width: 50px; height: 50px; } .k-h .plate .tk { width: 22px; height: 22px; }
   .k-t h2 { font-size: 26px; } .k-apr b { font-size: 20px; min-height: 24px; }
-  .k-b { padding: 16px 16px 18px; } .mine { padding: 16px 16px 18px; }
+  .k-b { padding: 16px 16px 18px; }
   .farm-host .fm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; } .farm-host .fm-stats b { font-size: 14px; }
-  .sw a b { display: none; } .sw a { padding: 0 7px; }
+   
 }
-@media (pointer: coarse) { .farm-host .amt input, .mine .kv input, .mine .kv select { font-size: max(16px, 1em); } .farm-host .amt input { font-size: 32px; } }
+@media (pointer: coarse) { .farm-host .amt input { font-size: max(16px, 1em); } .farm-host .amt input { font-size: 32px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-/* the menu and a farm trade places as one picture where the browser can draw it: the plate picked becomes the open farm's */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
-::view-transition-group(plate), ::view-transition-group(dishname) { animation-duration: .34s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 /* the section's look, as its other tabs wear it: the grotesk for words; figures keep the mono they name */
 body { font-family: var(--sans, var(--mono)); }
 /* the chef a size smaller over the menu (he keeps his moods); a tile's costs said in words, not codes */
 .chef { width: 68px; height: 88px; }
-.dish .cost, .dish .offm { font-family: var(--sans, var(--mono)); letter-spacing: 0; text-transform: none; line-height: 1.35; }
+
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -673,8 +622,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module" src="/chrome.js?cb=dc7654e5"></script>
 <!-- chrome:head:end -->
 <style>
-html[data-view="menu"] .hero { display:none }
-.menu-h { font:400 36px var(--serif); margin:0 0 20px; }
+
 </style>
 </head>
 <body>
@@ -742,58 +690,23 @@ html[data-view="menu"] .hero { display:none }
     <div class="sh" id="sec-head" data-of="defi"><h1 tabindex="-1">DeFi</h1><p>Swap and farm, privately when you want.</p><nav class="sh-t" aria-label="DeFi"><i class="sh-i" aria-hidden="true"></i><a href="/#/defi/swap" data-v="swap">Swap</a><a href="/farm/" data-v="farm" aria-current="page">Pools</a></nav><p class="sh-n">Explore liquidity and earn fees.</p></div>
     <!-- chrome:sec:end -->
     <section class="hero" aria-labelledby="farm-h1">
-      <button class="chef" id="chef" type="button" data-mood="idle" aria-label="The chef"><span class="steam" aria-hidden="true"><i></i><i></i><i></i></span><span class="emo" id="emo" aria-hidden="true"></span><span class="fig" aria-hidden="true"></span></button>
+      <button class="chef" id="chef" type="button" data-mood="idle" aria-label="The chef"><span class="emo" id="emo" aria-hidden="true"></span><span class="fig" aria-hidden="true"></span></button>
       <h1 id="farm-h1">tacit <em>pools</em></h1>
       <p class="lede">Put ETH in. Earn TAC every second.</p>
     </section>
 
-    <section class="menu" id="menu" aria-labelledby="menu-h">
-      <h2 id="menu-h" class="menu-h">Farms</h2>
-      <ul class="dishes" id="dishes">
-        <li style="--i:0"><a class="dish" id="d-tac-eth" href="#tac-eth" data-farm="tac-eth"><span class="plate"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><b class="nm">TAC / ETH</b><span class="kind">Public pool</span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a></li>
-      </ul>
-      <p class="menu-note" id="menu-note" role="status"></p>
-      <nav class="menu-more" aria-label="More ways to earn"><a href="/rewards/">Points, the airdrop and what you can claim →</a></nav>
-    </section>
 
-    <section class="station" id="station" aria-labelledby="k-name" hidden>
-      <nav class="st-nav" aria-label="Farms"><a class="bk" href="#" id="bk" hidden>← All farms</a><div class="sw" id="sw"></div></nav>
+    <section class="station" id="station" aria-labelledby="k-name">
       <article class="kitchen">
         <header class="k-h">
-          <span class="plate" id="k-plate"></span>
-          <div class="k-t"><h2 id="k-name"></h2><p id="k-kind"></p></div>
+          <span class="plate" id="k-plate"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>
+          <div class="k-t"><h2 id="k-name">TAC / ETH</h2><p id="k-kind"></p></div>
           <div class="k-apr"><b class="num" id="k-apr"></b><small>APR now</small></div>
         </header>
-        <div class="k-b" id="k-pub" hidden><div class="farm-host" id="farm-host"></div></div>
-        <div class="k-b" id="k-priv" hidden>
-          <div class="farm-host" id="pz">
-            <div class="fm-stats" id="pz-stats"></div>
-            <div class="fm-add">
-              <h3 id="pz-h">Farm privately</h3>
-              <div class="seg big" id="pz-mode" role="group" aria-label="Deposit with"><button type="button" data-pm="eth" aria-pressed="true">ETH</button><button type="button" data-pm="both" aria-pressed="false" id="pz-both">tETH + TAC</button></div>
-              <p class="note fm-how" id="pz-how"></p>
-              <p class="note err fm-off" id="pz-off" role="status" hidden></p>
-              <div id="pz-offget" hidden></div>
-              <div id="pz-eth">
-              <div class="lbl"><span>ETH</span><button class="linkbtn" type="button" id="pz-max" hidden></button></div>
-              <div class="amt"><input id="pz-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH to deposit"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
-              <div class="quick" id="pz-quick"></div>
-              <div class="fm-rcpt" id="pz-rcpt" hidden></div>
-              <div class="cook" id="pz-cook" hidden><span class="cook-fig" aria-hidden="true"></span><div class="cook-b"><ol class="steps" id="pz-steps"><li data-s="prove">Prove</li><li data-s="send">Send</li><li data-s="farm">Farm</li></ol><p class="cook-say" id="pz-say" role="status"></p><div class="cook-bar" id="pz-bar" hidden><i></i></div><div class="cook-acts" id="pz-acts"></div></div></div>
-              <button class="btn" type="button" id="pz-go">Enter an amount</button>
-              <div class="status" id="pz-status" role="status"></div>
-              </div>
-              <div class="pj" id="pz-join" hidden></div>
-            </div>
-          </div>
-        </div>
+        <div class="k-b" id="k-pub"><div class="farm-host" id="farm-host"></div></div>
       </article>
-      <article class="mine" id="k-mine" hidden>
-        <h3>Your private farms</h3>
-        <div id="pz-loose"></div>
-        <div id="pf-mine"><p class="more">What you hold in the private farms, and what it has earned.</p><button class="act" type="button" data-pf="open">Show mine</button></div>
-      </article>
-      <p class="k-more" id="k-more"></p>
+      <p class="k-more" id="k-more">Your shares stay in your wallet: the points program reads them from there, so there is nothing to stake and nothing to claim.</p>
+      <p class="menu-note" id="farm-note" role="status"></p>
     </section>
     <p class="sr" id="note" role="status" aria-live="polite"></p>
   </main>
@@ -824,6 +737,6 @@ html[data-view="menu"] .hero { display:none }
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=6f5a3819"></script>
+<script type="module" src="/farm/app.js?cb=5bef7f10"></script>
 </body>
 </html>

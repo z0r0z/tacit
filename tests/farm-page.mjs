@@ -181,7 +181,7 @@ async function openPage({ hash = '', viewport = { width: 1280, height: 900 }, wa
   }
   return { browser, page, errors, blocked, st };
 }
-const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); };
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true, animations: 'disabled' }); };
 const wide = (page) => page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
 const clean = (r, what) => ok(!r.errors.length && !r.blocked.length, `${what}: no page errors and nothing blocked by the page's CSP${r.errors.length || r.blocked.length ? ` (${[...r.errors, ...r.blocked].slice(0, 3).join(' | ')})` : ''}`);
 const ready = (page) => until(page, () => !!document.querySelector('#fm-stats .k') && !!document.querySelector('#farm-host .quick'));
@@ -254,10 +254,11 @@ try {
     for (const hash of ['', '#tac-eth', '#teth-tac', '#nonsense']) {
       const r = await openPage({ hash }), { page } = r;
       await ready(page);
-      const s = await page.evaluate(() => ({ view: document.documentElement.dataset.view, title: document.title, menu: document.querySelector('#menu').hidden || getComputedStyle(document.querySelector('#menu')).display === 'none',
-        station: !document.querySelector('#station').hidden, back: getComputedStyle(document.querySelector('#bk')).display, sw: document.querySelector('#sw').children.length, name: document.querySelector('#k-name').textContent }));
-      ok(s.view === 'farm' && s.station && s.menu && s.name === 'TAC / ETH' && s.title === 'tacit farm · TAC / ETH', `${hash || 'no hash'}: the page opens on the pool (${s.title})`);
-      ok(s.back === 'none' && s.sw === 0, `${hash || 'no hash'}: there is no way back to a menu and no other pool to switch to`);
+      const s = await page.evaluate(() => ({ view: document.documentElement.dataset.view, title: document.title, station: getComputedStyle(document.querySelector('#station')).display !== 'none' && !document.querySelector('#station').hidden,
+        gone: !document.querySelector('#menu, #dishes, #bk, #sw, .st-nav, #k-priv, #k-mine, #pz-amt'), name: document.querySelector('#k-name').textContent, hash: location.hash }));
+      ok(s.view === 'farm' && s.station && s.name === 'TAC / ETH' && s.title === 'tacit farm · TAC / ETH', `${hash || 'no hash'}: the page opens on the pool (${s.title})`);
+      ok(s.gone, `${hash || 'no hash'}: there is no menu, no way back, no other pool to switch to and no private farm form`);
+      ok(s.hash === (hash === '#tac-eth' ? '#tac-eth' : ''), `${hash || 'no hash'}: the address keeps #tac-eth and clears any other (${s.hash || 'none'})`);
       await r.browser.close();
     }
     const r = await openPage(), { page } = r;
