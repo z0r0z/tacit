@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
-<title>tacit farm</title>
+<title>tacit pools</title>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="description" content="Put ETH into a Tacit farm in one transaction and earn TAC, in public or in private.">
+<meta name="description" content="Explore public and private liquidity pools by TVL, 24-hour volume and estimated fee APR.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/farm/">
 <meta property="og:url" content="https://tacit.finance/farm/">
-<meta property="og:title" content="tacit farm">
-<meta property="og:description" content="Put ETH into a Tacit farm in one transaction and earn TAC, in public or in private.">
+<meta property="og:title" content="tacit pools">
+<meta property="og:description" content="Explore public and private liquidity pools by TVL, 24-hour volume and estimated fee APR.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
@@ -34,7 +34,12 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /farm/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/farm/app.js?cb=55822d9c">
+<link rel="modulepreload" href="/farm/app.js?cb=2617d4c1">
+<link rel="modulepreload" href="/swap/tokens.js?cb=73f33d2c">
+<link rel="modulepreload" href="/farm/pools.js?cb=bf71f86a">
+<link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
+<link rel="modulepreload" href="/trade/batch.js">
+<link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
 <link rel="modulepreload" href="/trade/connect.js?cb=c15e8f94">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -49,9 +54,6 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/trade/batch.js">
-<link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
 <link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
 <link rel="modulepreload" href="/farm-ops.js?cb=c5192cc4">
 <link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
@@ -540,8 +542,8 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
   .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
 }
-/* seven tabs need about 720px in one row: below that, four and three */
-@media (max-width: 719px) {
+/* eight tabs need about 820px in one row: below that, four and four */
+@media (max-width: 839px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
@@ -678,11 +680,40 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
-<script type="module" src="/chrome.js?cb=f8522317"></script>
+<script type="module" src="/chrome.js?cb=feb65427"></script>
 <!-- chrome:head:end -->
+<style>
+html[data-view="menu"] .hero { display:none }
+#explorer { margin-bottom:20px; font-size:14px; }
+#explorer h2 { font:400 36px var(--serif); margin:0 auto 0 0; }
+.pool-tools { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:12px 0; }
+#explorer input, #explorer button { font:inherit; border:0; color:inherit; background:none; }
+#explorer input { background:var(--card); border:1px solid var(--hair); border-radius:12px; padding:12px; min-width:0; }
+#explorer button { cursor:pointer; font-weight:600; }
+#explorer .pool-tools button { background:var(--ink); color:var(--paper); padding:12px 18px; border-radius:24px; }
+#pool-create { padding:20px; background:var(--card); border-radius:16px; margin-bottom:16px; }
+#pool-token { flex:1; }
+.pool-scroll { overflow:auto; border-radius:16px; background:var(--card); }
+#explorer table { width:100%; border-collapse:collapse; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#explorer :is(th,td) { text-align:right; padding:18px 14px; border-bottom:1px solid var(--hair); }
+#explorer :is(th,td):nth-child(-n+2) { text-align:left; }
+#explorer :is(th,small,details,#pool-status) { color:var(--mute); font-size:13px; }
+#explorer [aria-sort=descending] button::after { content:' ↓'; }
+#explorer [aria-sort=ascending] button::after { content:' ↑'; }
+#explorer td:first-child { font-weight:600; }
+#explorer .pairtk { vertical-align:middle; margin-right:12px; }
+#explorer .pairtk .tk { width:26px; height:26px; background:var(--field); }
+#explorer .pairtk .tk + .tk { margin-left:-9px; }
+#explorer .pairtk .initials { display:grid; place-items:center; font-size:10px; }
+#explorer td small { margin-left:8px; font-weight:400; }
+#explorer a { color:inherit; text-underline-offset:3px; }
+#explorer summary { cursor:pointer; }
+#explorer details { margin:14px 0 36px; line-height:1.6; }
+@media(max-width:600px) { #pool-search { order:3; width:100%; } #explorer :is(th,td) { padding:14px 10px; } }
+</style>
 </head>
 <body>
-<a class="skip" href="#main">Skip to the farms</a>
+<a class="skip" href="#main">Skip to pools</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
@@ -743,16 +774,40 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main id="main" tabindex="-1">
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-of="defi"><h1 tabindex="-1">DeFi</h1><p>Swap, farm and stake, privately when you want.</p><nav class="sh-t" aria-label="DeFi"><i class="sh-i" aria-hidden="true"></i><a href="/#/defi/swap" data-v="swap">Swap</a><a href="/farm/" data-v="farm" aria-current="page">Farm</a><a href="/tac/?v=stake#private" data-v="stake">Stake</a></nav><p class="sh-n">Pick a farm, put ETH in, earn TAC.</p></div>
+    <div class="sh" id="sec-head" data-of="defi"><h1 tabindex="-1">DeFi</h1><p>Swap, farm and stake, privately when you want.</p><nav class="sh-t" aria-label="DeFi"><i class="sh-i" aria-hidden="true"></i><a href="/#/defi/swap" data-v="swap">Swap</a><a href="/farm/" data-v="farm" aria-current="page">Pools</a><a href="/tac/?v=stake#private" data-v="stake">Stake</a></nav><p class="sh-n">Explore liquidity and earn fees.</p></div>
     <!-- chrome:sec:end -->
     <section class="hero" aria-labelledby="farm-h1">
       <button class="chef" id="chef" type="button" data-mood="idle" aria-label="The chef"><span class="steam" aria-hidden="true"><i></i><i></i><i></i></span><span class="emo" id="emo" aria-hidden="true"></span><span class="fig" aria-hidden="true"></span></button>
-      <h1 id="farm-h1">tacit <em>farm</em></h1>
+      <h1 id="farm-h1">tacit <em>pools</em></h1>
       <p class="lede">Put ETH in. Earn TAC every second.</p>
     </section>
 
     <section class="menu" id="menu" aria-labelledby="menu-h">
-      <h2 class="sr" id="menu-h">Farms</h2>
+      <div id="explorer">
+        <div class="pool-tools"><h2 id="menu-h">Pools</h2>
+          <input type="search" id="pool-search" aria-label="Search pools" placeholder="Search tokens or pool ID">
+          <button type="button" id="pool-new" aria-controls="pool-create" aria-expanded="false">+ New pool</button>
+        </div>
+        <form id="pool-create" hidden>
+          <label for="pool-token">Start a private tETH pool with an Ethereum token</label>
+          <div class="pool-tools"><input id="pool-token" required pattern="0x[a-fA-F0-9]{40}" placeholder="0x… token contract address" autocomplete="off" spellcheck="false"><button>Continue</button></div>
+          <small>Review the token and deposit on the Earn card. If a pool already exists, you can add liquidity there.</small>
+        </form>
+        <div class="pool-scroll" tabindex="0" role="region" aria-label="Pool rankings">
+          <table><thead><tr><th>Pool</th><th>Type</th>
+            <th aria-sort="descending"><button data-sort="tvl">TVL</button></th>
+            <th><button data-sort="volume">24h volume</button></th>
+            <th><button data-sort="apr">Est. fee APR</button></th>
+          </tr></thead><tbody id="pool-rows"></tbody></table>
+        </div>
+        <p role="status" id="pool-status">Finding funded pools…</p>
+        <details><summary>How estimates work</summary>
+          TVL uses current reserves and reference prices or the latest public LP valuation. Public volume uses swap logs at current prices.
+          Private volume is inferred from growth in reserves per LP share and the fee tier. Estimated fee APR annualizes one day of fees, excluding farm rewards.
+          Changes in liquidity and rounding can skew estimates. A dash means data is unavailable.
+        </details>
+        <h2>Farms &amp; borrow markets</h2>
+      </div>
       <ul class="dishes" id="dishes">
         <li style="--i:0"><a class="dish" id="d-tac-eth" href="#tac-eth" data-farm="tac-eth"><span class="plate"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><b class="nm">TAC / ETH</b><span class="kind">Public pool</span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a></li>
         <li style="--i:1"><a class="dish" id="d-teth-tac" href="#teth-tac" data-farm="teth-tac"><span class="plate"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></span><b class="nm">tETH / TAC</b><span class="kind">Private pool</span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a></li>
@@ -834,6 +889,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/farm/app.js?cb=55822d9c"></script>
+<script type="module" src="/farm/app.js?cb=2617d4c1"></script>
 </body>
 </html>

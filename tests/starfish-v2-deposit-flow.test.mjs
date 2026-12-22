@@ -93,6 +93,19 @@ reset();
   assert.equal(confirms, 1, 'confirmed once');
 }
 
+// An Ethereum revert overrides a queued leader receipt without losing the recovery record.
+reset();
+{
+  const hash = '0x' + 'ee'.repeat(32);
+  T.configure({ depositReceipt: async () => ({ transactionHash: hash, blockHash: '0x' + word(7), status: '0x0' }) });
+  const { stages, out } = await run(300_000n);
+  assert.equal(out.receipt.status, 'reverted');
+  assert.equal(stages.some(([stage]) => stage === 'accepted'), false);
+  assert.equal(T.pendingRead(SHORT)[0].revertedTx, hash);
+  assert.ok(T.pendingRead(SHORT)[0].reclaim);
+  T.configure({ depositReceipt: undefined });
+}
+
 // ---- 2. a definite refusal leaves nothing: no record, no polling, no second post, plain words
 const failures = [
   [{ code: 4100 }, /Reconnect/],
@@ -339,19 +352,37 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
       for (const [at, error, words] of [
         ['prepare', new Error('insufficient funds'), /Not enough ETH to pay the network fee/],
         ['submit', { code: 4001 }, /cancelled the approval/],
-        ['submit', new Error('offline'), /unlimited Permit2 approval may have been sent, but nothing was deposited/],
-        [null, new Error('offline'), /unlimited Permit2 approval may have been sent, but nothing was deposited/],
+        ['submit', new Error('offline'), /Permit2 approval may have been sent, but nothing was deposited/],
+        [null, new Error('offline'), /Permit2 approval may have been sent, but nothing was deposited/],
       ]) {
         reset();
         T.configure({ read, sendTx: async tx => { sent.push(tx); if (at) tx.onWalletPhase?.(at); throw error; } });
         await assert.rejects(T.deposit(wallet, 3, 300_000n, { kind: 'stable-swap', payToken }), words);
         assert.equal(sent.length, 1);
         assert.ok(sent[0].data.startsWith('0x095ea7b3'));
-        assert.ok(sent[0].data.endsWith('f'.repeat(64)));
+        const base = built.amount * 10n ** 10n;
+        const expected = (payToken === 'usds' ? base : base / 10n ** 12n) * 10050n / 10000n + 1n;
+        assert.equal(BigInt('0x' + sent[0].data.slice(-64)), expected);
         assert.ok(!calls.includes('POST /spend'));
         assert.deepEqual(T.pendingRead(SHORT), []);
       }
     }
+    // USDT requires a zero reset before replacing a smaller nonzero allowance.
+    reset();
+    let allowance = 1n;
+    T.configure({
+      read: (to, data) => data.startsWith('0xdd62ed3e') ? '0x' + word(allowance) : read(to, data),
+      sendTx: async tx => {
+        sent.push(tx);
+        tx.onWalletPhase('submit');
+        if (sent.length > 1) throw { code: 4001 };
+        allowance = 0n;
+        return '0x' + word(1);
+      },
+    });
+    await assert.rejects(T.deposit(wallet, 3, 300_000n, { kind: 'stable-swap', payToken: 'usdt' }), /cancelled the approval/);
+    assert.deepEqual(sent.map(tx => BigInt('0x' + tx.data.slice(-64))), [0n, built.amount / 100n * 10050n / 10000n + 1n]);
+    assert.ok(!calls.includes('POST /spend'));
   } finally { globalThis.fetch = state; }
 }
 

@@ -9,7 +9,7 @@ import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks,
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=337da1f0';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { mountDepth } from '/trade/depth.js?cb=4f87419e';
+import { mountDepth } from '/trade/depth.js?cb=09d0b739';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
@@ -185,10 +185,15 @@ function rebuildBook() {
 }
 
 const BOARD_CALLS = 8;
+// An order of under 0.01 TAC (a couple of cents) is not a market: left in, it is the best price on the ladder, sets the spread and leads the route for the gas of a leg
+// that fills nothing. It stays out unless it is the viewer's own, who can still see it and cancel it. The boards as read are kept (`zbRaw`) so that a wallet
+// connecting after the read brings its own small orders back without another read.
+const BOARD_DUST = 10n ** 16n;
+const tidyBoards = (b) => { const keep = (o) => o.base >= BOARD_DUST || isMine(o); return { ...b, asks: b.asks.filter(keep), bids: b.bids.filter(keep) }; };
 let boardRetries = 0, boardSeq = 0, boardApplied = 0;
 async function loadBoards() {
   const my = ++boardSeq, b = await readBook({ ethCall, base: TAC_ERC20, now: now() });
-  if (b.answered > 0 && my > boardApplied && (!D.zb || b.answered >= D.zb.answered)) { D.zb = b; boardApplied = my; }
+  if (b.answered > 0 && my > boardApplied && (!D.zbRaw || b.answered >= D.zbRaw.answered)) { D.zbRaw = b; D.zb = tidyBoards(b); boardApplied = my; }
   D.zbFailed = !D.zb;
   if (b.answered === 0 && boardRetries++ < 3) setTimeout(() => loadBoards().then(paintAll).catch(() => {}), 4000); else if (b.answered > 0) boardRetries = 0;
   if (S.pin && !pinnedOrder()) { S.pin = null; renderPin(); if (S.quote && !S.busy) requote(true); }
@@ -1014,7 +1019,7 @@ function tradesHtml() {
   if (!rows.length) return '<p class="note">No trades yet.</p>';
   const shown = S.tradesAll ? rows : rows.slice(0, TRADES_ROWS);
   const cell = (x) => (x.lane === 'eth' ? `${fmtUnits(BigInt(Math.round(x.eth * 1e6)) * 10n ** 12n, 18, 4)} ETH` : `${satsFmt(x.sats * x.tac)} sats`);
-  return `<table class="table trades"><thead><tr><th>Time</th><th class="r">TAC</th><th class="r">Price</th><th class="r opt">Paid</th><th><span class="sr">Transaction</span></th></tr></thead><tbody>${shown.map((x) => {
+  return `<table class="table trades"><thead><tr><th>Time</th><th class="r">TAC</th><th class="r">Price</th><th class="r opt">Total</th><th><span class="sr">Transaction</span></th></tr></thead><tbody>${shown.map((x) => {
     const price = x.usd != null ? usd(x.usd) : x.lane === 'eth' ? `${sig(x.eth / x.tac)} ETH` : `${satsFmt(x.sats)} sats`;
     return `<tr><td title="${esc(`${fmtLocalStamp(x.t)}${x.lane === 'eth' ? ', about' : ''}`)}"><svg class="tk xs inl" role="img" aria-label="${x.lane === 'eth' ? 'Ethereum' : 'Bitcoin'}"><use href="#c-${x.lane === 'eth' ? 'eth' : 'btc'}"/></svg>${esc(ago(x.t))}${x.side ? `<small class="${x.side === 'buy' ? 'up' : 'down'}">${x.side}</small>` : ''}${x.to && W.account && x.to === lc(W.account) ? '<small class="you">you</small>' : ''}</td><td class="r num">${esc(tacFmt(x.tac))}</td><td class="r num ${x.side === 'buy' ? 'up' : x.side === 'sell' ? 'down' : ''}">${esc(price)}</td><td class="r opt num">${esc(cell(x))}</td><td class="go">${x.tx ? `<a href="https://etherscan.io/tx/${esc(x.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Open the transaction on Etherscan">↗</a>` : ''}</td></tr>`;
   }).join('')}</tbody></table>${rows.length > TRADES_ROWS ? `<button type="button" class="ob-more" data-more-trades="1">${S.tradesAll ? 'Show fewer' : `Show all ${rows.length} trades`}</button>` : ''}`;
@@ -1039,7 +1044,8 @@ function btcLevelPx(units) {
   return units.map((u, i) => { let k = 0; while (k < 3 && [i - 1, i + 1].some((j) => j >= 0 && j < units.length && units[j] !== u && at(j, k) === at(i, k))) k++; return at(i, k); });
 }
 const left = (t) => { const d = t - now(); return d <= 0 ? 'now' : d < 3600 ? `${Math.ceil(d / 60)} min` : d < 172800 ? `${Math.round(d / 3600)} h` : `${Math.round(d / 86400)} days`; };
-const ZSWAP_LINK = `<a href="${ZSWAP_HOST}" target="_blank" rel="noopener noreferrer">Place an order on zSwap ↗</a>`;
+// "Place an order" under the Ethereum book is the ticket's own Limit tab, which rests the order on these same boards: no other site to go to.
+const ORDER_LINK = '<button type="button" class="linkbtn" data-limit-open>Place an order →</button>';
 const BOOK_ROWS = 8;
 function stackBook({ asks, bids, totalHead, mid, levels = false, kind = '', fold = null, askTotal = asks.length }) {
   const show = (l) => (S.bookAll ? l : l.slice(0, BOOK_ROWS)), a = show(asks), b = show(bids);
@@ -1077,6 +1083,8 @@ function ethStack(z) {
   return stackBook({ asks: z.asks.map(lv), bids: z.bids.map(lv), totalHead: 'ETH', kind: 'boards',
     mid: `${ref ? `<span class="ob-last"><b>${esc(ethPxFmt(ethPx(ref)))}</b><em>Precision pool</em></span>` : '<span></span>'}${spreadTxt(z.asks[0]?.price, z.bids[0]?.price)}` });
 }
+// The pools' ETH column at a steady three figures, zeros kept (0.710, 3.70, 12.3), so the numbers line up under each other: `sig` drops the zeros and a column of them wanders.
+const ethCol = (x) => (!(x > 0) ? '0' : x >= 1000 ? grp(x, 0) : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x >= 1 ? x.toFixed(2) : x >= 1e-6 ? x.toPrecision(3) : sig(x));
 // The Ethereum pools as a ladder: a row is everything the two pools sell from the best price up to its own (or take down to it), which is what the
 // ticket gets for that much when it splits between them. A press puts the row's amount in the ticket.
 function poolStack(pb) {
@@ -1086,7 +1094,7 @@ function poolStack(pb) {
   const lv = (side) => (l, i) => {
     const ask = side === 'ask', px = ethPxFmt(ethPx(l.price)), avg = ethPxFmt(ethPx(l.eth / l.tac));
     const peek = [`${ask ? 'Buy' : 'Sell'} ${tacFmt(l.tac)} TAC for ${sig(l.eth)} ETH`, D.ethUsd ? `about ${usd(l.eth * D.ethUsd)}` : '', `${avg} each`].filter(Boolean).join(' · ');
-    return { price: px, small: `${ask ? '+' : '−'}${+(l.step * 100).toFixed(1)}%`, amount: tacFmt(l.tac), total: sig(l.eth), depth: l.dEth, take: at[side] === i,
+    return { price: px, small: `${ask ? '+' : '−'}${+(l.step * 100).toFixed(1)}%`, amount: tacFmt(l.tac), total: ethCol(l.eth), depth: l.dEth, take: at[side] === i,
       attrs: `data-pool="${ask ? 'buy' : 'sell'}" data-amt="${ask ? roundDown(l.eth) : roundDown(l.tac)}" data-peek="${esc(peek)}"`,
       title: `${peek}. Click to put it in the ticket.`, label: `${ask ? 'Buy' : 'Sell'} ${tacFmt(l.tac)} TAC in all, ${ask ? 'up' : 'down'} to ${px} each` };
   };
@@ -1178,12 +1186,16 @@ function lastSpan() {
     ? `<span class="ob-last old" title="${esc(`The last trade on Bitcoin was ${lv.words}. The book above and below is today's.`)}"><b>${px}</b><em>last trade · ${esc(ago(D.btc.lastTs))}</em></span>`
     : `<span class="ob-last"><b>${px}</b><em>last trade</em></span>`;
 }
+// A bid that waits for its bidder is marked slow on the ladder. When every bid does, a mark on each row says what the note under the book says once, so the marks (and
+// their key) are drawn only when some bids settle on their own and some do not.
+const slowBids = (b) => { const open = b.bids.filter((r) => !r.mine), n = open.filter((r) => !r.auto).length; return { n, all: open.length > 0 && n === open.length }; };
 function btcStack(b, live) {
+  const sb = slowBids(b);
   // (`pre`: the levels already made, so the asks can be drawn without the far ones; they sort last, so each drawn level keeps its index for the press that primes the sheet)
   const lvs = (rows, ask, pre = null) => { let upTo = 0; const ls = pre || ladderLevels(rows, ask ? 'ask' : 'bid'), pxs = btcLevelPx(ls.map((l) => l.unit)); return ls.map((l, i) => {
     const amt = Number(l.amount) / 1e8, px = pxs[i], ends = ask ? Math.min(...l.rows.map((r) => r.expiry).filter(Boolean)) : 0;
     // the same two marks the Bitcoin market's own book carries: a bid that waits for its bidder, and TAC the bridge to Ethereum does not track
-    const slow = !ask && l.flag === 'manual', stay = ask && l.flag !== 'mine' ? l.rows.filter((r) => lots.state.get(r.id) === 'untracked').length : 0;
+    const slow = !ask && l.flag === 'manual' && !sb.all, stay = ask && l.flag !== 'mine' ? l.rows.filter((r) => lots.state.get(r.id) === 'untracked').length : 0;
     // (and a third: TAC nothing certain is known of yet, made since the bridge last looked, which can be half a day ago, or not read yet. It is marked as its own thing, once the
     // bridge's list has been read, so that a row with no mark is TAC the bridge tracks. A price with both kinds says the worse, and its title counts both. An offer its seller
     // confirms names no TAC until then, so it is not checked either, and says why.)
@@ -1230,23 +1242,23 @@ function renderBook() {
         priceFmt: ethPxFmt, sizeFmt: (n) => `${tacFmt(n)} TAC`, label: 'What the Ethereum pools sell and take for TAC, by price', empty: '', orders: false,
       });
       setHtml(box, poolStack(pb) + (hasBoardOrders() ? `<p class="ob-sub">Orders on zSwap’s boards</p>${ethStack(z)}` : ''));
-      note.innerHTML = `The Precision and Tacit pools, added up.${hasBoardOrders() ? ' An order on a board is traded alone.' : ''} ${ZSWAP_LINK}`;
+      note.innerHTML = `The Precision and Tacit pools, added up.${hasBoardOrders() ? ' An order on a board is traded alone.' : ''} ${ORDER_LINK}`;
       return;
     }
     if (ethPending()) { depth.update({ asks: [], bids: [], empty: 'Reading the pools…' }); setHtml(box, ''); note.textContent = ''; return; }
     if (!z) {
       depth.update({ asks: [], bids: [], empty: D.zbFailed ? 'Could not read zSwap’s boards.' : 'Reading zSwap’s boards…' });
-      setHtml(box, D.zbFailed ? `<p class="note">Could not read zSwap’s boards. ${ZSWAP_LINK}</p>` : ''); note.textContent = ''; return;
+      setHtml(box, D.zbFailed ? `<p class="note">Could not read zSwap’s boards. ${retryBtn()}</p>` : ''); note.textContent = ''; return;
     }
-    const missing = z.answered < BOARD_CALLS ? ' Some boards did not answer; orders may be missing.' : '';
+    const missing = z.answered < BOARD_CALLS ? ` Some boards did not answer; orders may be missing. ${retryBtn()}` : '';
     const bd = S.quote?.board, via = routeOf(S.quote);
     const take = S.pin == null && via === 'boards' && bd?.ok ? { side: S.quote.buy ? 'ask' : 'bid', size: Number(S.quote.buy ? bd.out : bd.spent) / 1e18 } : null;
     depth.update({
       asks: z.asks.map((o) => ({ price: ethPx(o.price), size: Number(o.base) / 1e18, order: o })), bids: z.bids.map((o) => ({ price: ethPx(o.price), size: Number(o.base) / 1e18, order: o })), take,
       priceFmt: ethPxFmt, sizeFmt: (n) => `${tacFmt(n)} TAC`, label: 'zSwap order book for TAC', empty: 'No TAC orders on zSwap’s boards.',
     });
-    setHtml(box, hasBoardOrders() ? ethStack(z) : `<p class="note">${z.answered < BOARD_CALLS ? 'No TAC orders on the boards that answered.' : 'No TAC orders on zSwap’s boards.'}${missing} ${ZSWAP_LINK}</p>`);
-    note.innerHTML = hasBoardOrders() ? `Orders on zSwap’s boards. Press an order to trade with it alone; otherwise the ticket fills the best orders together when that pays more.${missing} ${ZSWAP_LINK}` : '';
+    setHtml(box, hasBoardOrders() ? ethStack(z) : `<p class="note">${z.answered < BOARD_CALLS ? 'No TAC orders on the boards that answered.' : 'No TAC orders on zSwap’s boards.'}${missing} ${ORDER_LINK}</p>`);
+    note.innerHTML = hasBoardOrders() ? `Orders on zSwap’s boards. Press an order to trade with it alone; otherwise the ticket fills the best orders together when that pays more.${missing} ${ORDER_LINK}` : '';
     return;
   }
   const b = D.book;
@@ -1260,10 +1272,10 @@ function renderBook() {
   setHtml(box, btcStack(b, live) + (live ? `<div class="btc-actions"><button class="fillbtn primary" type="button" data-btc="open">Trade on Bitcoin</button><button class="fillbtn" type="button" data-btc="list">List a sale</button></div>` : ''));
   const total = b.asks.reduce((a, r) => a + r.amount, 0n), want = b.bids.reduce((a, r) => a + r.amount, 0n);
   // a bid the watchtower settles sells within minutes; one that waits for its bidder is marked slow on the ladder, and the note says what the mark means
-  const nSlow = b.bids.filter((r) => !r.mine && !r.auto).length, nStay = b.asks.filter((r) => lots.state.get(r.id) === 'untracked').length, nYoung = lots.live ? b.asks.filter((r) => { const s = lots.state.get(r.id); return !r.mine && s !== 'tracked' && s !== 'untracked'; }).length : 0;
+  const sb = slowBids(b), nSlow = sb.n, nStay = b.asks.filter((r) => lots.state.get(r.id) === 'untracked').length, nYoung = lots.live ? b.asks.filter((r) => { const s = lots.state.get(r.id); return !r.mine && s !== 'tracked' && s !== 'untracked'; }).length : 0;
   const bidsTxt = !D.bidsRead ? 'Could not read the bids.' : !b.bids.length ? 'No bids.'
-    : `${count(b.bids.length, 'bid')} (${grp(Number(want) / 1e8, 0)} TAC)${nSlow === b.bids.length ? ` ${nSlow === 1 ? 'settles' : 'settle'} when the bidder is online.` : nSlow ? '.' : ` ${b.bids.length === 1 ? 'settles' : 'settle'} within minutes.`}`
-      + (nSlow ? ` <span class="ob-key"><i class="ob-tag slow">slow</i>sells only when the bidder is online, which can take hours.</span>` : '');
+    : `${count(b.bids.length, 'bid')} (${grp(Number(want) / 1e8, 0)} TAC)${sb.all ? ` ${b.bids.length === 1 ? 'settles' : 'settle'} only when the bidder is online, which can take hours.` : nSlow ? '.' : ` ${b.bids.length === 1 ? 'settles' : 'settle'} within minutes.`}`
+      + (nSlow && !sb.all ? ` <span class="ob-key"><i class="ob-tag slow">slow</i>sells only when the bidder is online, which can take hours.</span>` : '');
   const stayTxt = (nStay ? ` <span class="ob-key"><i class="ob-tag stay">no bridge</i>the bridge to Ethereum does not track this TAC: it may have to stay on Bitcoin.</span>` : '')
     + (nYoung ? ` <span class="ob-key"><i class="ob-tag young">not checked</i>the bridge has not checked this TAC yet: it cannot say if it will cross.</span>` : '');
   readLots().catch(() => {});
@@ -1312,7 +1324,7 @@ const connect = makeConnect({
   busy: () => S.busy || farm.busy(),
   leave: (addr) => { if (bitcoin?.session.unlocked && bitcoin.session.key?.mode === 'eth' && lc(bitcoin.session.key.address) === lc(addr)) bitcoin.lock(); },
   say: (t) => say(t),
-  onChange: () => { syncMe(); if (!farm.busy()) farm.refresh(); if (W.account && S.ready) ensureTrades(); else renderChart(); if (S.busy) return; readBalances().then(() => { renderBalance(); if (getAmount()) requote(); else renderGo(); }); },
+  onChange: () => { if (D.zbRaw) { D.zb = tidyBoards(D.zbRaw); paintSoon(); } syncMe(); if (!farm.busy()) farm.refresh(); if (W.account && S.ready) ensureTrades(); else renderChart(); if (S.busy) return; readBalances().then(() => { renderBalance(); if (getAmount()) requote(); else renderGo(); }); },
   restore: false,
 });
 const { wallet, W } = connect, connectWallet = connect.connect;
@@ -1334,35 +1346,7 @@ function renderBalance() {
   const b = $('#in-bal'), have = spendable();
   b.hidden = have == null;
   if (have != null) b.textContent = `Balance ${fmtUnits(have, 18, 4)} ${S.side === 'buy' ? 'ETH' : 'TAC'} · Max`;
-  renderChips(); renderBorrow();
-}
-const BW = { key: '', at: 0, q: null, busy: false, mod: null };
-const KIND_DP = { usd: 2, eth: 4 };
-const BW_PLAIN = '<p class="bw-l">Borrow TACD or TACE against TAC. No interest, one fee.</p><p class="bw-a"><a class="bw-go" href="/vault/">Borrow against TAC →</a></p>';
-function borrowHtml(q, tac) {
-  const open = ['usd', 'eth'].map((k) => q?.[k]).filter((v) => v?.state === 'open');
-  if (!open.length) {
-    if (q && ['usd', 'eth'].every((k) => q[k]?.state === 'closed')) return '<p class="bw-l">Borrowing against TAC is not open right now.</p><p class="bw-a"><a class="bw-go" href="/vault/">See the vaults →</a></p>';
-    const small = q?.usd?.state === 'small' ? q.usd : null;
-    if (small && small.min != null) return `<p class="bw-l">Your ${esc(fmtUnits(tac, 18, 2))} TAC backs less than the smallest loan (${esc(fmtUnits(small.min, 18, 2))} TACD).</p><p class="bw-a"><a class="bw-go" href="/vault/">Borrow against TAC →</a></p>`;
-    return BW_PLAIN;
-  }
-  const [a, b] = open, n = (v) => esc(fmtUnits(v.amount, 18, KIND_DP[v.key]));
-  return `<p class="bw-l">${a.vault ? 'You can' : `Your <b>${esc(fmtUnits(tac, 18, 2))} TAC</b> can`} borrow up to <b>${n(a)} ${a.sym}</b></p>`
-    + `<p class="bw-a"><a class="bw-go" href="${esc(a.href)}">Borrow ${n(a)} ${a.sym} →</a>${b ? `<a class="bw-alt" href="${esc(b.href)}">or ${n(b)} ${b.sym}</a>` : ''}</p>`;
-}
-function renderBorrow() {
-  const el = $('#bw'), who = W.account, tac = S.bal?.tac;
-  if (!el) return;
-  if (!who || tac == null || tac === 0n) { setHtml(el, BW_PLAIN); return; }
-  const key = `${lc(who)}:${tac}`;
-  if (BW.q && BW.key === key) setHtml(el, borrowHtml(BW.q, tac));
-  if ((BW.key === key && now() - BW.at < 60) || BW.busy) return;
-  BW.busy = true;
-  (BW.mod ||= import('/vault/quote.js?cb=81d2ae32').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
-    .then((q) => { BW.q = q; }, (e) => { console.warn('borrow quote:', e?.message || e); BW.q = null; })
-    .then(() => { BW.key = key; BW.at = now(); })
-    .finally(() => { BW.busy = false; if (W.account && `${lc(W.account)}:${S.bal?.tac}` === key) setHtml(el, borrowHtml(BW.q, tac)); else renderBorrow(); });
+  renderChips();
 }
 function renderGo() {
   const go = $('#go'), q = S.quote, buy = S.side === 'buy', wei = getAmount();
@@ -1449,6 +1433,13 @@ function setType(t) {
   renderGo();
 }
 $('#tk-type').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (b) setType(b.dataset.type); });
+// "Place an order" in the Ethereum book's note: the Limit tab, with the ticket brought into view (and the Ethereum ticket, if the chart had put it away for Bitcoin's).
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-limit-open]') || S.busy) return;
+  if (S.lane === 'btc') setLane('eth');
+  setType('limit');
+  $('.p-ticket').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
 $('#side-seg').addEventListener('click', () => { if (S.type === 'limit') { LIM.resetPrice(); limitChanged(); } });
 $('#chips').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
 $('#in-bal').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
