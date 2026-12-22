@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=933fbc28">
+<link rel="modulepreload" href="/front/main.js?cb=1f7dd873">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -466,7 +466,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hero h1 em { font-style: italic; }
 /* The two coins the headline names, round and side by side: as tall as its capitals and a hair more (a circle reads smaller than a letter of its height), centred on them. */
 /* the hero coin: the TAC mark in ascii that flips to Bitcoin, back to TAC, then Ethereum; it spins on hover too */
-.hero h1 .hc { display: block; width: 190px; height: 150px; margin: 2px auto -6px; perspective: 700px; cursor: pointer; font-size: 0; }
+.hero h1 .hc { display: block; width: 190px; height: 150px; margin: 0 auto -6px; perspective: 700px; cursor: pointer; font-size: 0; }
 .hc-c { display: block; position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
 .hc-f { position: absolute; inset: 0; display: grid; place-items: center; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .hc-b { transform: rotateY(180deg); }
@@ -850,12 +850,8 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .sb-steps b { display: block; font: 400 21px/1.2 var(--serif); letter-spacing: -.005em; }
 .sb-steps span { display: block; margin-top: 6px; color: var(--mute); font-size: 13px; line-height: 1.65; }
 .sb-foot { margin: 0; color: var(--mute); font-size: 12.5px; }
-.v2-svg, .tx-svg, .sf-svg { width: 100%; max-width: 640px; height: auto; max-height: 86vh; overflow: visible; }
-.sf-ring { fill: rgba(238, 241, 237, .035); stroke: #3aa66a; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 943; stroke-dashoffset: 943; }
-.sf-notes rect { fill: var(--fs-bg); stroke: var(--fs-blue); stroke-width: 2; opacity: 0; }
-.sf-drops circle { fill: var(--fs-or); opacity: 0; }
-.sf-star line { stroke: #3aa66a; stroke-width: 15; stroke-linecap: round; }
-.sf-val { fill: var(--fs-fg); font: 500 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; opacity: 0; }
+.v2-svg, .tx-svg { width: 100%; max-width: 640px; height: auto; max-height: 86vh; overflow: visible; }
+.sf-canvas { display: block; width: 100%; max-width: 560px; height: auto; }
 .v2-rail path { stroke: var(--hair-2); stroke-width: 1.5; stroke-dasharray: 3 7; fill: none; }
 .v2-rail text, .v2-layer text { fill: var(--mute); font: 500 15px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
 .v2-layer { opacity: .35; }
@@ -878,7 +874,8 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
   .sb-parts { position: static; padding: 0; order: 2; }
   .sb-stage { position: sticky; top: 0; height: auto; z-index: 2; order: 1; padding: 6px 0 14px; background: linear-gradient(var(--card) 80%, transparent); }
   .sfb .sb-stage, .txb .sb-stage { background: linear-gradient(var(--fs-bg) 80%, transparent); }
-  .v2-svg, .tx-svg, .sf-svg { max-height: 40vh; }
+  .v2-svg, .tx-svg { max-height: 40vh; }
+  .sf-canvas { max-width: 300px; margin: 0 auto; }
   .sb-steps li { opacity: 1; }
 }
 
@@ -3820,6 +3817,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=933fbc28"></script>
+<script type="module" src="/front/main.js?cb=1f7dd873"></script>
 </body>
 </html>

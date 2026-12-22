@@ -73,43 +73,22 @@ function braid(root) {
   };
 }
 
-/* ---- Starfish: a pool, the notes that seal into it, the fees that make it grow, and the arm it regrows ---- */
-const POOL_LEN = 943, ARM = 118;
-function pool(root) {
-  const $ = (s) => root.querySelector(s);
-  const ring = $('#sf-ring'), notes = [...root.querySelectorAll('#sf-notes rect')], drops = [...root.querySelectorAll('#sf-drops circle')], arms = [...root.querySelectorAll('#sf-star line')], val = $('#sf-val'), neu = $('#sf-new');
-  const frac = (x) => x - Math.floor(x);
-  return (p) => {
-    const s1 = seg(p, 0.02, 0.3), s2 = seg(p, 0.36, 0.62), s3 = seg(p, 0.7, 0.96), fall = clamp((p - 0.36) / 0.3);
-    ring.style.strokeDashoffset = String(POOL_LEN * (1 - s1));
-    ring.style.strokeWidth = String(4 + 5 * Math.sin(Math.PI * clamp(s2 * 2 - 0.2)) * (p < 0.7 ? 1 : 0));
-    notes.forEach((n, i) => {
-      const a = (i * 60 + 20) * Math.PI / 180, t = seg(p, 0.02 + i * 0.015, 0.26 + i * 0.01), r = lerp(300, 30, t);
-      n.setAttribute('transform', `translate(${(400 + r * Math.cos(a)).toFixed(1)} ${(230 + r * Math.sin(a) * 0.62).toFixed(1)})`);
-      n.style.opacity = String(t <= 0 ? 0 : 0.95 * (1 - seg(p, 0.26, 0.32)));
-    });
-    drops.forEach((d, i) => {
-      const u = frac(fall * 2.6 + i / drops.length), live = p > 0.36 && p < 0.7;
-      d.setAttribute('cy', (40 + 170 * u).toFixed(1));
-      d.style.opacity = String(live ? 0.9 * Math.sin(Math.PI * u) : 0);
-    });
-    arms.forEach((l, i) => {
-      const a = (-90 + i * 72) * Math.PI / 180;
-      const len = i === 0 ? ARM * (1 - 0.82 * seg(p, 0.7, 0.8) + 0.82 * seg(p, 0.8, 0.95)) : ARM;
-      l.setAttribute('x1', '400'); l.setAttribute('y1', '230');
-      l.setAttribute('x2', (400 + len * Math.cos(a)).toFixed(1)); l.setAttribute('y2', (230 + len * Math.sin(a)).toFixed(1));
-      l.style.opacity = String(seg(p, 0.24, 0.34));
-      l.style.stroke = i === 0 && p > 0.8 ? '#f7931a' : '#3aa66a';
-    });
-    if (val) val.style.opacity = String(seg(p, 0.44, 0.52) * (1 - seg(p, 0.68, 0.72)));
-    if (neu) neu.style.opacity = String(seg(p, 0.86, 0.94));
-  };
+/* ---- Starfish: the Starfish page's own animated starfish, loaded from /starfish/ only when the band is near ---- */
+let starfish = null;
+function starfishArt(band) {
+  if (!band) return;
+  const load = () => (starfish ||= import('/starfish/glyphs.js'));
+  if (!('IntersectionObserver' in window)) { load(); return; }
+  const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); load(); } }, { rootMargin: '900px 0px' });
+  io.observe(band);
 }
 
 export function mountStory() {
   const root = document.getElementById('how');
   if (!root) return;
-  for (const [sel, make] of [['.sfb', pool], ['.v2b', bridge], ['.txb', braid]]) {
+  const sf = root.querySelector('.sfb');
+  if (sf) { starfishArt(sf); const mark = parts(sf); run(sf, mark); }
+  for (const [sel, make] of [['.v2b', bridge], ['.txb', braid]]) {
     const band = root.querySelector(sel);
     if (!band) continue;
     const mark = parts(band), draw = make(band);
