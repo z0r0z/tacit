@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=dad67b47';
+} from '/starfish/wallet/starfish-v2.js?cb=d730fd8e';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -817,7 +817,10 @@ function needsReview(short, row) {
       String(r.escrow).toLowerCase() === String(row.recipient).toLowerCase())));
 }
 function recoveryInfo(short, row) {
-  return { ...pendingInfo(row), short, retryActive: activeRepeats.has(repeatKey(short, row)) };
+  const info = { ...pendingInfo(row), short, retryActive: activeRepeats.has(repeatKey(short, row)) };
+  // Older escrows have no repeat flag. A refusal does not rule out a second payment.
+  if (row.repeatSwap == null && needsReview(short, row)) info.legacySwap = true;
+  return info;
 }
 // Release only the send lock. No cancellation, deletion, or new submission.
 function releaseWithdrawal(wallet, expected, confirm) {
@@ -1058,9 +1061,7 @@ async function reconcilePending(wallet, options = {}) {
       continue;
     }
     if (String(record.id).startsWith('local:')) {
-      const local = recoveryInfo(short, record);
-      if (record.repeatSwap == null && needsReview(short, record)) local.legacySwap = true;
-      out.push(local);
+      out.push(recoveryInfo(short, record));
       continue;
     }   // never accepted by a leader: kept for "Force this spend"
     const receipt = await readReceipt(record.id);
@@ -1959,7 +1960,12 @@ async function balances(wallet, quote) {
     try {
       out[p.asset] = String(terms.paidOut(BigInt(wallet.balance(p.asset))));
       if (notes) {
-        const fee = BigInt(feeEntry(fees, p.asset).fee ?? terms.leastFee());
+        // A malformed quote disables Max for this asset only. The balances come from the scan.
+        const raw = feeEntry(fees, p.asset).fee ?? terms.leastFee();
+        const decimal = typeof raw === 'string' && /^\d{1,20}$/.test(raw);
+        if (!decimal && typeof raw !== 'bigint' && !Number.isSafeInteger(raw)) continue;
+        const fee = BigInt(raw);
+        if (fee < 0n || fee >= 1n << 64n) continue;
         limits[p.asset] = String(spendCapacity(wallet, p.asset, terms, fee, undefined, notes).send);
       }
     } finally { terms.free(); }

@@ -67,11 +67,48 @@ test('Max uses two notes after fees while the private balance shows all three', 
   await ui.refresh();
   assert.match(root.innerHTML, /Private: 14\.985 DAI/);
   assert.match(root.innerHTML, /data-v2-max/);
+  ui.state.amount = '12';
+  ui.render();
+  assert.match(root.innerHTML, /One payment can use at most two notes.*10\.98 DAI/);
+  assert.match(root.innerHTML, /disabled[^>]*>Above payment limit/);
   click({ target: { closest: s => s === '[data-v2-max]' ? {} : null } });
+  assert.doesNotMatch(root.innerHTML, /One payment can use at most two notes/);
   assert.equal(ui.state.amount, '10.98');
   assert.equal(calls.filter(x => x === 'notes').length, 1);
   assert.equal(calls.filter(x => x === 'fee').length, 1);
   assert.equal((await W.balances(wallet))[3], '1498500000');
+});
+
+test('a malformed fee hides only its own Max and preserves every scanned balance', async () => {
+  const { wallet } = fixture();
+  const before = await W.balances(wallet);
+  for (const fee of ['1.5', 'abc', 1.5, {}, false, '', -1, '18446744073709551616']) {
+    const quote = Promise.resolve({ assets: [{ asset: 1, fee }, { asset: 3, fee: '2000000' }] });
+    const { balances, limits } = await W.balances(wallet, quote);
+    assert.deepEqual(balances, before);
+    assert.equal(limits[1], undefined);
+    assert.equal(limits[3], '1098000000');
+  }
+});
+
+test('a late balance and Max response cannot populate a different wallet', async () => {
+  const { createV2Ui, assetOf } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  fixture();
+  globalThis.__tacitV2.enabled = true;
+  let finish;
+  const old = { spendBalances: () => new Promise(resolve => { finish = resolve; }) };
+  let current = old;
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => current });
+  const root = { innerHTML: '', querySelector: () => null, addEventListener() {} };
+  Object.assign(ui.state, { mode: 'send', asset: assetOf(3) });
+  ui.render({ root });
+  const pending = ui.refresh();
+  current = {};
+  finish({ balances: { 3: '1500000000' }, limits: { 3: '1098000000' } });
+  await pending;
+  assert.equal(ui.state.balances?.[3], undefined);
+  assert.equal(ui.state.limits?.[3], undefined);
+  assert.doesNotMatch(root.innerHTML, /Private: 15 DAI|data-v2-max/);
 });
 
 for (const to of [priv, eth]) {
@@ -645,6 +682,40 @@ test('a saved refusal wins over a stale receipt poll for the same replacement', 
     return { ok: true, json: async () => ({ id: row.id, status: 'queued' }) };
   };
   assert.deepEqual(await W.waitReceipt(row, { timeoutMs: 0 }), receipt);
+});
+
+test('a refused older escrow still warns before direct submission after its replacement is gone', async t => {
+  const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  const { wallet, rows, swap } = swapFixture();
+  await assert.rejects(swap(), /stop before posting/);
+  const short = wallet.shortAddress(), id = 'original', payload = spendBytes(75, 0);
+  W.pendingPut(short, { id, short, payload, kind: 'send', asset: 3, amount: '1000000000',
+    recipient: rows()[0].escrow, status: 'queued', acceptedAt: Date.now() - 7200000 });
+  const route = globalThis.__tacitV2.routeFetch;
+  globalThis.__tacitV2.enabled = true;
+  globalThis.__tacitV2.routeFetch = (url, init) => url.endsWith('/receipt/' + id)
+    ? { ok: true, json: async () => ({ id, status: 'refused', error: 'invalid fee' }) }
+    : route(url, init);
+  const forces = [], prompts = [];
+  const prior = globalThis.confirm;
+  t.after(() => { globalThis.confirm = prior; });
+  globalThis.confirm = question => { prompts.push(question); return false; };
+  const binding = { pending: opts => W.reconcilePending(wallet, opts), force: async p => { forces.push(p); return {}; } };
+  // Both the first refusal and the saved refusal after reopening must be guarded.
+  for (let i = 0; i < 2; i++) {
+    let click;
+    const root = { innerHTML: '', querySelector: () => null, addEventListener(type, fn) { if (type === 'click') click = fn; } };
+    const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+    ui.render({ root });
+    await ui.refresh();
+    assert.equal(ui.state.progress.stage, 'refused');
+    assert.equal(ui.state.progress.repeatSwap, undefined);
+    assert.equal(ui.state.progress.legacySwap, true);
+    assert.match(root.innerHTML, /data-v2-force[ >]/);
+    click({ target: { closest: s => s === '[data-v2-force]' ? {} : null } });
+    assert.match(prompts[i], /Both payments could go through/);
+    assert.deepEqual(forces, []);
+  }
 });
 
 for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
