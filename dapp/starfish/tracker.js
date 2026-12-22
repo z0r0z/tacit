@@ -210,7 +210,7 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
   next.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
   const assetsSec = wrap('sft-sec', el('h3', null, 'assets'), assetTable(d, wait));
-  assetsSec.append(el('p', 'sft-yieldnote', 'Base fees and exit fees stay in the pool. Exited includes all payouts. “To lander” is the portion paid to the block submitter, which can include ordinary withdrawals as well as tips. A spend can use up to two note inputs. Deposits alone use none.'));
+  assetsSec.append(el('p', 'sft-yieldnote', 'Base fees and exit fees stay in the pool. Exited sums every exit record, including tips. “To lander” is the portion paid to the block submitter, which can include ordinary withdrawals as well as tips. A spend can use up to two note inputs. Deposits alone use none.'));
   next.append(assetsSec);
   next.append(statsPanel(d, wait));
   next.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));

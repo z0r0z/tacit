@@ -236,6 +236,21 @@ test('note inputs exclude deposit keys on both fresh and cached blocks', () => {
   assert.throws(() => C.blockRow(landed, bad, 0, 1000), /invalid note input count/);
 });
 
+test('static tracker labels agree with the live strip and rendered metrics', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  assert.equal(html.split('<i>notes created</i>').length - 1, 2);
+  assert.ok(html.includes('<span>to lander</span>'));
+  assert.ok(html.includes('<i>note inputs</i>'));
+  assert.doesNotMatch(html, /notes in the pool|leader tips|<i>spends<\/i>/);
+});
+
+test('demo lander records and amounts are included in exits', () => {
+  for (const r of C.demoData(1_800_000_000, 41).rows) {
+    assert.ok(r.fees <= r.exits);
+    r.vol.fee.forEach((amount, i) => assert.ok(amount <= r.vol.out[i]));
+  }
+});
+
 test('two exits to the lander stay in total payouts and the recipient subset', () => {
   const pv = pubWords({ 12: 1000n }), landed = C.decodeLanded(landLog(1, pv));
   const p = C.decodePublished(pubLog(1, pv, { ...lists(2, 0, 2), exits: exitRec(1, 7) + exitRec(1, 11) }));
@@ -243,6 +258,13 @@ test('two exits to the lander stay in total payouts and the recipient subset', (
   assert.equal(r.exits, 2);
   assert.equal(r.vol.out[0], 18n);
   assert.equal(r.vol.fee[0], 18n);
+  const cached = C.compact(p);
+  const mixed = { ...landed, by: landed.by.replace('abc', 'AbC') };
+  assert.notEqual(mixed.by, landed.by);
+  assert.equal(C.blockRow(mixed, cached, 0, 1000).vol.fee[0], 18n);
+  const partial = C.blockRow(landed, { ...cached, outs: cached.outs.slice(1) }, 0, 1000);
+  assert.equal(partial.vol.out[0], 18n);
+  assert.equal(C.flowRows(C.statsOf([partial]).volume, null)[0].fee, '--');
 });
 
 test('lander payments are a subset of all exit records even when another address is paid', async () => {
