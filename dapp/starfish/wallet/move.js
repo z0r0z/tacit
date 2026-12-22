@@ -8,7 +8,7 @@
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { apiFetch, walletRpcFetch } from '/private-route.js?cb=bb913964';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=8f742556';
+import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=a9a84334';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
 import { earnControl } from '/starfish/wallet/points-link.js?cb=90968b6d';
 
@@ -38,6 +38,19 @@ export function readRec(short, storage = globalThis.localStorage) {
 function writeRec(short, rec, storage = globalThis.localStorage) {
   try { if (rec) storage.setItem(recKey(short), JSON.stringify(rec)); else storage.removeItem(recKey(short)); } catch { /* the keys still find the box */ }
 }
+// The last completed move, per Starfish account: what its box held when it was completed. A deposit pays back what it paid above its shares to its
+// refund address (the box), so a box that later holds a small balance after a move holds that refund, not a new move.
+const lastKey = (short) => `tacit-starfish-move-last-v1:${short}`;
+export function readLast(short, storage = globalThis.localStorage) {
+  try { const r = JSON.parse(storage.getItem(lastKey(short)) || 'null'); return r && Number.isSafeInteger(r.n) && /^\d+$/.test(r.held) ? r : null; } catch { return null; }
+}
+export function writeLast(short, last, storage = globalThis.localStorage) { try { storage.setItem(lastKey(short), JSON.stringify(last)); } catch { /* only the wording depends on it */ } }
+/// Whether `held` in box `n` is the refund of the last completed move: about 0.3% of what that move held, or no more than the relay's tip and the fee.
+export function isMoveRefund(last, n, held, costWei = 0n) {
+  if (!last || last.n !== n || held <= 0n) return false;
+  const bound = BigInt(last.held) * 3n / 1000n;
+  return held <= (bound > costWei ? bound : costWei);
+}
 // Where the TAC is paid from: the Tacit chain's wallet (the default, and what a record without a source means) or the V1 DeFi pool.
 // Both end the same way, with TAC in a box of these keys; only the first step differs.
 export const srcOf = (rec) => (rec && rec.src === 'pool' ? 'pool' : 'chain');
@@ -54,7 +67,7 @@ let held = null;
 function own(env) {
   if (globalThis.__tacitV2?.moveFetch) return env;
   if (!held) {
-    const rpc = jsonRpc(['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'], walletRpcFetch(1, { sensitive: () => true }));
+    const rpc = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'], walletRpcFetch(1, { sensitive: () => true }));
     held = { rpc, read: (to, data) => rpc('eth_call', [{ to, data }, 'latest']) };
   }
   return held;
@@ -263,7 +276,7 @@ export function mountMove(root, env) {
       const [fee, room, quote] = await Promise.all([readV2Fee().catch(() => null), tacRoom(m.env.read).catch(() => null), relayQuote().catch(() => null)]);
       S.fee = fee; S.room = room?.room ?? S.room; S.quote = quote;
       const mine = S.rec && S.used.find((b) => b.n === S.rec.n);
-      if (mine && !(mine.held >= DUST) && mine.created) { writeRec(short, null); S.rec = null; S.done = true; }
+      if (mine && !(mine.held >= DUST) && mine.created) { writeLast(short, { n: mine.n, held: String(BigInt(S.rec.units) * UNIT), at: Date.now() }); writeRec(short, null); S.rec = null; S.done = true; }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
       paint();
       // the TAC of a confirmed move has arrived: it goes on without another press
@@ -278,6 +291,7 @@ export function mountMove(root, env) {
       const maxTip = S.rec?.n === b.n && S.rec.tip ? BigInt(S.rec.tip) * 3n / 2n : null;
       const maxFee = S.rec?.n === b.n && S.rec.fee ? BigInt(S.rec.fee) * 3n / 2n : null;
       await completeMove(m.env, w, b, { say, maxTip, maxFee, confirm: (t) => globalThis.confirm(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
+      writeLast(S.short, { n: b.n, held: String(b.held), at: Date.now() });
       writeRec(S.short, null);
       Object.assign(S, { rec: null, done: true, scanned: false });
       say('');
@@ -353,7 +367,17 @@ export function mountMove(root, env) {
     } else {
       const holding = S.used.filter((b) => b.held >= DUST);
       const waiting = S.rec && !holding.some((b) => b.n === S.rec.n) ? S.rec : null;
+      const last = readLast(S.short), cost = (S.quote?.tip ?? 0n) + feeUnits() * UNIT;
       for (const b of holding) {
+        if (S.rec?.n !== b.n && isMoveRefund(last, b.n, b.held, cost)) {
+          out.push(el('div', { class: 'sfm-tile' },
+            el('b', {}, `${show(b.held / UNIT)} TAC refund from your move`),
+            el('p', {}, 'Starfish paid back what your move\'s deposit paid above its share. It is in your move box.'),
+            el('details', { 'data-k': `out${b.n}`, open: open.has(`out${b.n}`) }, el('summary', {}, 'Send it to an Ethereum address'),
+              el('label', {}, 'Address', el('input', { name: `to${b.n}`, placeholder: '0x…', autocomplete: 'off', spellcheck: 'false', value: kept[`to${b.n}`] || '' })),
+              el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));
+          continue;
+        }
         out.push(el('div', { class: 'sfm-tile' },
           el('b', {}, `${show(b.held / UNIT)} TAC arrived`), steps(1, srcOf(S.rec?.n === b.n ? S.rec : null)),
           el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: () => finish(b) }, S.busy ? 'Moving…' : 'Move into Starfish'),
