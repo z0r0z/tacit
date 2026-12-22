@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-points.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>Tacit Starfish wallet</title>
@@ -51,7 +51,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <!-- the page's whole module graph, fetched at once from the first bytes rather than one import at a time -->
 <!-- preload-roots: /starfish/wallet/page.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/wallet/page.js?cb=69ca38d7">
+<link rel="modulepreload" href="/starfish/wallet/page.js?cb=1e4c353f">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/evm-wallet.js?cb=cd64dca0">
@@ -63,12 +63,14 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=a9a84334">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=dfbe14b1">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=1f455343">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=44814a0c">
 <link rel="modulepreload" href="/starfish/wallet/tacit_wallet_v2.js">
 <link rel="modulepreload" href="/starfish/wallet/activity.js?cb=c3d74d23">
 <link rel="modulepreload" href="/starfish/wallet/scan-cache.js?cb=996e4c06">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
+<link rel="modulepreload" href="/starfish/wallet/wc.js?cb=ce260420">
+<link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <!-- preload:end -->
 </head>
 <body>
@@ -82,6 +84,6 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <p id="note" role="status"></p>
 <div class="pane bare"><div id="acct"></div></div>
 <section class="pane" id="move" hidden><h2>TAC from <span class="v1">V1</span></h2><div id="move-flow"></div></section>
-<script type="module" src="/starfish/wallet/page.js?cb=69ca38d7"></script>
+<script type="module" src="/starfish/wallet/page.js?cb=1e4c353f"></script>
 </body>
 </html>

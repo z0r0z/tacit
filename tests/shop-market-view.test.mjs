@@ -210,8 +210,11 @@ test('nearest: the closest x, ties to the first, -1 for none or a bad x', () => 
 
 test('pointText and summaryText say the time, the floors in their own currency, and dash a missing floor', () => {
   const p = { t: 1_796_140_800, floorTac: W(13), floorEth: '5000000000000000', listed: 49 };
-  assert.equal(M.pointText(p), '2026-12-01 16:00 UTC · TAC floor 13 TAC · ETH floor 0.005 ETH · 49 listed');
+  // the chart draws one currency at a time (two units cannot share a vertical scale), so the readout says that one and not the other
+  assert.equal(M.pointText(p), '2026-12-01 16:00 UTC · TAC floor 13 TAC · 49 listed');
+  assert.equal(M.pointText(p, 'eth'), '2026-12-01 16:00 UTC · ETH floor 0.005 ETH · 49 listed');
   assert.equal(M.pointText({ t: 1_796_140_800, floorTac: null, floorEth: null, listed: 0 }), '2026-12-01 16:00 UTC · TAC floor – · 0 listed');
+  assert.equal(M.pointText({ t: 1_796_140_800, floorTac: null, floorEth: null, listed: 0 }, 'eth'), '2026-12-01 16:00 UTC · ETH floor – · 0 listed');
   assert.equal(M.pointText(null), '');
   const ps = [pt(2, 10), pt(1, 13), pt(0, 12)];
   assert.equal(M.summaryText(ps, 7), 'Floor over the last 7 d: TAC floor 10 then 12, low 10, high 13.');

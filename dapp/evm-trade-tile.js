@@ -1230,6 +1230,10 @@ function createLane(host, opts0) {
         try { q = decQuoteFill(await rpc().call(SWAPBOARD, encQuoteFill(o.id, raw))); } catch {}
         if (my !== seq) return;
         if (!q) { cur = null; out(`<div class="bm-q bm-warn">The board would not quote that amount — try a larger one.</div>`, false); return; }
+        if (q.pay > raw) {
+          out('<div class="bm-q bm-warn">The board quoted more than the amount you entered.</div>', false);
+          return;
+        }
         pay = q.pay; get = q.get;
       }
       const b = bal();
@@ -1250,7 +1254,13 @@ function createLane(host, opts0) {
     }
     md.buttons([{ label: 'Close', onClick: () => md.close(), once: false },
       { label: buying ? 'Buy TAC' : 'Sell TAC', primary: true, disabled: true, onClick: () => runFill(md, o, cur, $m) }]);
-    $m('fpay').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 250); });
+    $m('fpay').addEventListener('input', () => {
+      ++seq; // A pending quote can finish before the next update starts.
+      cur = null;
+      setGo(false);
+      clearTimeout(timer);
+      timer = setTimeout(update, 250);
+    });
     $m('fack')?.addEventListener('change', () => setGo(!!cur && gate()));
     $m('fchips')?.addEventListener('click', (e) => {
       const p = e.target.closest('[data-p]'); if (!p) return;

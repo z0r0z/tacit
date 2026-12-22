@@ -3174,7 +3174,7 @@ const SECV = { hash: '' };
 const PF_HUE = { private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
 const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isFinite(g.usd) && g.usd > 0);
 const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
-const PF_ACTS = { tac: [['Send', '/#/payments/send'], ['Bridge', '/#/chains/bridge'], ['Swap', '/#/defi/swap'], ['Stake', '/tac/?v=stake#private']], eth: [['Send', '/#/payments/send'], ['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']],
+const PF_ACTS = { tac: [['Send', '/#/payments/send'], ['Bridge', '/#/chains/bridge'], ['Swap', '/#/defi/swap'], ['Shield', '/starfish/?asset=tac']], eth: [['Send', '/#/payments/send'], ['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']],
   btc: [['Send', '/#/payments/send'], ['Lock for cBTC', '/vault/#btc']], usd: [['Send', '/#/payments/send'], ['Move', '/#card=shield']] };
 function pfPageView() {
   const groups = DASH.groups || [], w = DASH.worth, pf = byAsset(groups, { kind: dashKind });
@@ -3244,7 +3244,7 @@ function secView() {
   SECV.hash = location.hash;
   const ask = sec === 'payments/request', askable = !['wtac', 'rtac'].includes(HX.send) && !hxIsLp(HX.send);
   const brAsk = HX.brAsk && Object.hasOwn(HX_BR, HX.brAsk) ? HX.brAsk : null; HX.brAsk = null;
-  const spec = { 'payments/send': `send:${HX.send}`, 'payments/request': `send:${askable ? HX.send : 'eth'}`, 'defi/swap': 'swap', 'chains/move': 'shield', 'chains/bridge': brAsk ? `bridge:${brAsk}` : 'bridge', 'tac/bridge': 'bridge', 'tac/shield': 'shield:wtac:defi' }[sec];
+  const spec = { 'payments/send': `send:${HX.send}`, 'payments/request': `send:${askable ? HX.send : 'eth'}`, 'defi/swap': 'swap', 'chains/move': 'shield', 'chains/bridge': brAsk ? `bridge:${brAsk}` : 'bridge', 'tac/bridge': 'bridge' }[sec];
   if (spec) { hxPreset(spec, ''); if (ask) { HX.ask = true; paintHx(); } window.scrollTo(0, 0); }
   return true;
 }
@@ -3412,14 +3412,14 @@ const ASSETS = {
     lede: ['cUSD in public.', 'The ERC-20 minted when a cUSD note is withdrawn to an Ethereum address and burned when it is wrapped back, one for one. Only the Tacit pool mints it.'],
     links: [['tacUSD on Etherscan', ETHERSCAN(ADDR.tacusd, 'token')], ['The token list', 'https://token.list.wei.limo'], ['Borrow on Bitcoin', '#borrow']] },
   tacd: { name: 'TACD', icon: 'tacd',
-    lede: ['A dollar borrowed against TAC.'],
+    lede: ['TAC Dollar: a dollar issued as debt against the TAC held in the dollar vault. Repaying the debt burns it.'],
     links: [['TACD on Etherscan', ETHERSCAN(ADDR.tacd, 'token')], ['The dollar vault', ETHERSCAN(ADDR.tacdVault)]] },
   tace: { name: 'TACE', icon: 'tace',
-    lede: ['Ether borrowed against TAC.'],
+    lede: ['TAC Ether: an ether issued as debt against the TAC held in the ether vault. Repaying the debt burns it.'],
     links: [['TACE on Etherscan', ETHERSCAN(ADDR.tace, 'token')], ['The ether vault', ETHERSCAN(ADDR.taceVault)]] },
 };
 const ASSET_ACTS = { teth: [['Shield ETH', 'private']], tac: [['Buy TAC', 'buy'], ['Bridge from Bitcoin', 'bridge']], cbtc: [['Lock BTC for cBTC', 'lock']], cusd: [['Borrow cUSD', 'borrow']],
-  tacd: [['Borrow more', '/vault/#v=usd'], ['Repay', '/vault/#v=usd&t=repay']], tace: [['Borrow more', '/vault/#v=eth'], ['Repay', '/vault/#v=eth&t=repay']] };
+  tacd: [['Repay', '/vault/#v=usd&t=repay']], tace: [['Repay', '/vault/#v=eth&t=repay']] };
 function openAsset(key) {
   const a = Object.hasOwn(ASSETS, key) ? ASSETS[key] : null;
   if (!a) return;
@@ -16406,8 +16406,10 @@ function hxRdPaint() {
     if (k === 'send') return go((run) => redeemSend(run, where()), () => { loadBonds(true).catch(() => {}); return redeemRefresh(); });
   };
 }
-const HX_VA = [['borrow', 'Borrow'], ['repay', 'Repay'], ['deposit', 'Add TAC'], ['withdraw', 'Withdraw']];
+// A TAC vault already held can be repaid, topped up and withdrawn from here; borrowing is paused, so it is not offered.
+const HX_VA = [['repay', 'Repay'], ['deposit', 'Add TAC'], ['withdraw', 'Withdraw']];
 function hxVaOpen(key, kind) {
+  if (!HX_VA.some(([k]) => k === kind)) return;
   HX.va = { key, kind }; HX.vaAmt = ''; VE.say = '';
   paintHx(); $('#hx')?.scrollIntoView({ block: 'nearest' }); $('#hx-va-amt')?.focus({ preventScroll: true });
   vaultLoad(true).then(() => hxVaPaint(), () => {});
@@ -16428,7 +16430,7 @@ function hxVaPaint() {
     <dl class="rcpt"${P.rows.length ? '' : ' hidden'}>${P.rows.map(([k, v]) => html`<div><dt>${k}</dt><dd>${new Raw(v)}</dd></div>`)}</dl>
     <p class="hx-q${P.err ? ' warn' : ''}">${new Raw(P.hint || '')}</p>
     <div class="act"><button class="go" type="button" id="hx-va-go"${!S.wallet || (P.ok || P.record) ? '' : ' disabled'}${busy ? html` disabled aria-busy="true"` : ''}>${go}</button><p class="q" id="hx-va-s" aria-live="polite">${new Raw(VE.say)}</p></div>
-    <p class="hx-bw-f"><button class="link" type="button" data-va-close${busy ? ' disabled' : ''}>Back</button><a class="link" href="/vault/#v=${HX.va.key}${kind === 'borrow' ? '' : `&t=${kind}`}">On the Borrow page</a></p>`;
+    <p class="hx-bw-f"><button class="link" type="button" data-va-close${busy ? ' disabled' : ''}>Back</button><a class="link" href="/vault/#v=${HX.va.key}&t=${kind}">On the Borrow page</a></p>`;
   if (box.__h === view.s) return;
   const a = document.activeElement, typing = a?.id === 'hx-va-amt' ? [a.selectionStart, a.selectionEnd] : null;
   box.__h = view.s; mount(box, view);
