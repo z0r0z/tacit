@@ -2,7 +2,8 @@
 // asks one endpoint for the recent sales, the totals and a card's last sale instead of reading the shop's logs. Only what a price history needs is kept: when, which card, the
 // currency, the price and the fee. The buyer, the recipient and whether the seller was paid in the pool are in the event and are NOT kept or given out.
 //
-//   KV: shop:sales:state = { block, v }  (the last block taken in, a few under the head)
+//   KV: shop:sales:state = { block, v, shop }  (the last block taken in, a few under the head, and the shops it covers: a copy of other shops is dropped and their logs read again from
+//                                 the first of their blocks, because a shop added later opened at a block the copy is already past)
 //       shop:sales       = [[block, logIndex, ts, collection, tokenId, eth, price, fee, tx], ...] oldest first, the newest `maxKeep` (price and fee as decimal strings; tx is the
 //                          transaction hash, 64 hex digits without 0x, '' when unknown). Written only when a pass found a sale.
 //       shop:sales:state = { block, v }  v = 2 once every row carries its tx (rows from before that are patched by one re-read of their blocks)
@@ -39,7 +40,12 @@ export const txOf = (l) => { const h = strip(l?.transactionHash).toLowerCase(); 
 // rpc(method, params) -> result; shop = TacitShop's address; fromBlock = the block it was deployed at
 export function makeShopSales({ kv, rpc, pin = null, shop, fromBlock, confirm = 3, logSpan = 20000, maxKeep = 20000, ttl = 30000, now = () => Date.now(), log = () => {} }) {
   let list = null, st = null, listBlock = -1, loadedAt = -Infinity, running = null, ver = 0, memo = new Map(), cardIndex = null, mig = null;
-  const readState = async () => { try { return JSON.parse((await kv.get('shop:sales:state')) || 'null'); } catch { return null; } };
+  const shopKey = (Array.isArray(shop) ? shop : [shop]).filter(Boolean).map((a) => String(a).toLowerCase()).sort().join(',');
+  const shops1 = (Array.isArray(shop) ? shop : [shop]).filter(Boolean).length === 1;
+  const readState = async () => {
+    // a state says which shops it covers; one from before that field (one shop was read then) is taken only while one shop is read now
+    try { const s = JSON.parse((await kv.get('shop:sales:state')) || 'null'); return s && String(s.shop || (shops1 ? shopKey : '?')) === shopKey ? s : null; } catch { return null; }
+  };
   const readRows = async () => { try { const x = JSON.parse((await kv.get('shop:sales')) || 'null'); return Array.isArray(x) ? x : null; } catch { return null; } };
   const bump = () => { ver++; memo = new Map(); cardIndex = null; };
   // The state is a small read, the rows a big one: the rows are read again only when the state says another isolate moved on. A request reads the state at most every `ttl`.
@@ -55,7 +61,7 @@ export function makeShopSales({ kv, rpc, pin = null, shop, fromBlock, confirm = 
   // between ticks, and nothing is written until every range is read.
   async function migrate(r, upTo) {
     const rows = list;
-    if (!rows.length) { st = { block: st.block, v: VERSION }; await kv.put('shop:sales:state', JSON.stringify(st)); return true; }
+    if (!rows.length) { st = { block: st.block, v: VERSION, shop: shopKey }; await kv.put('shop:sales:state', JSON.stringify(st)); return true; }
     mig ||= { next: rows[0][0], map: new Map() };
     while (mig.next <= upTo) {
       const to = Math.min(upTo, mig.next + logSpan - 1);
@@ -70,7 +76,7 @@ export function makeShopSales({ kv, rpc, pin = null, shop, fromBlock, confirm = 
     mig = null;
     list = patched; bump();
     await kv.put('shop:sales', JSON.stringify(patched));
-    st = { block: st.block, v: VERSION };
+    st = { block: st.block, v: VERSION, shop: shopKey };
     await kv.put('shop:sales:state', JSON.stringify(st));
     return true;
   }
@@ -79,7 +85,7 @@ export function makeShopSales({ kv, rpc, pin = null, shop, fromBlock, confirm = 
     const r = pin ? await pin() : rpc;
     const head = Number(BigInt(await r('eth_blockNumber', []))) - confirm;
     await load(true);
-    if (!st) { st = { block: fromBlock - 1, v: VERSION }; list = list || []; listBlock = st.block; bump(); await kv.put('shop:sales:state', JSON.stringify(st)); }
+    if (!st) { st = { block: fromBlock - 1, v: VERSION, shop: shopKey }; list = list || []; listBlock = st.block; bump(); await kv.put('shop:sales:state', JSON.stringify(st)); }
     if (st.v !== VERSION && !(await migrate(r, st.block))) return st;
     let sales = list;
     while (st.block < head) {
@@ -110,7 +116,7 @@ export function makeShopSales({ kv, rpc, pin = null, shop, fromBlock, confirm = 
       if (sales.length > maxKeep) { sales = sales.slice(-maxKeep); added++; }
       // the big value is written only when there is a new sale; the state (small) says how far the node was read
       if (added) { list = sales; bump(); await kv.put('shop:sales', JSON.stringify(sales)); }
-      st = { block: to, v: VERSION };
+      st = { block: to, v: VERSION, shop: shopKey };
       listBlock = to;
       await kv.put('shop:sales:state', JSON.stringify(st));
     }

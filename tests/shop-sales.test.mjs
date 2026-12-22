@@ -124,3 +124,22 @@ test('only the newest maxKeep sales are kept', async () => {
   const { s } = make(chain({ head: 300, logs }), memKv(), { maxKeep: 5 }); await s.tick();
   assert.deepEqual((await s.view({ limit: 50 })).sales.map((x) => x.id), ['7', '6', '5', '4', '3']);
 });
+
+// The same guard as the shelf's: a sales index kept while one shop was read does not carry on past the block a second shop opened at, or every sale of the new shop before
+// that block would be missing from the history for good.
+test('a sales index kept for one shop is read again once a second shop is added', async () => {
+  const SHOP2 = '0x0000000049db6f5269312ebd5f6c0eb7589fd1ef';
+  const ranges = (c) => { const got = []; const rpc = c.rpc; c.rpc = async (m, p) => { if (m === 'eth_getLogs') got.push(Number(BigInt(p[0].fromBlock))); return rpc(m, p); }; return got; };
+  const legacy = JSON.stringify({ block: 900, v: 2 });
+
+  const kv1 = memKv(); kv1.m.set('shop:sales:state', legacy); kv1.m.set('shop:sales', '[]');
+  const c1 = chain({ head: 1000, logs: [] }); const r1 = ranges(c1);
+  await makeShopSales({ kv: kv1, rpc: c1.rpc, shop: SHOP, fromBlock: 100, confirm: 3 }).tick();
+  assert.equal(r1[0], 901, 'one shop reads on from the block the state holds');
+
+  const kv2 = memKv(); kv2.m.set('shop:sales:state', legacy); kv2.m.set('shop:sales', '[]');
+  const c2 = chain({ head: 1000, logs: [] }); const r2 = ranges(c2);
+  await makeShopSales({ kv: kv2, rpc: c2.rpc, shop: [SHOP, SHOP2], fromBlock: 100, confirm: 3 }).tick();
+  assert.equal(r2[0], 100, 'two shops read again from the first of their blocks');
+  assert.equal(JSON.parse(kv2.m.get('shop:sales:state')).shop, [SHOP, SHOP2].sort().join(','), 'and the state says which shops it covers');
+});

@@ -3,7 +3,9 @@
 // is not done). The cron keeps the folded logs; a request reads a copy that is checked again at most every `checkEvery` ms. Only events the shop emitted are kept (a listing
 // is posted only after the shop checked its signature), and nothing about a buyer is in any of them.
 //
-//   KV: shop:listings = { block, logs: [{ topics, data, blockNumber, logIndex }] }   (the last block taken in; the live Listed logs, and each seller's highest CalledBelow)
+//   KV: shop:listings = { block, shop, logs: [{ topics, data, blockNumber, logIndex }] }   (the last block taken in, the shops it covers, the live Listed logs, and each seller's highest
+//                       CalledBelow). A copy of other shops than the ones read now is dropped rather than carried on from: a shop added later opened at a block the copy is already past,
+//                       so resuming would skip every event of its between.
 import { foldCards, CARD_TOPICS, CARD_TOPICS_ALL, CARDS_SCAN_VERSION, validCardsScan, ownerOfData, isApprovedForAllData, doneData, decodeAddress, decodeBool, sameAddress,
   listingVersion, shopOf, isListedTopic, scanShops } from '../../dapp/shop/cards.js';
 import { encodeBatch, decodeBatch, MULTICALL3 } from '../../dapp/trade/batch.js';
@@ -54,6 +56,8 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
     if (st && !force && now() - loadedAt < checkEvery) return st;
     let k = null;
     try { k = JSON.parse((await kv.get('shop:listings')) || 'null'); } catch { k = null; }
+    // a copy says which shops it covers; one from before that field (one shop was read then) is taken only while one shop is read now
+    if (k && String(k.shop || (shops.length === 1 ? scanShops(shops) : '?')) !== scanShops(shops)) k = null;   // other shops than these: read them again from the first of their blocks
     if (k && (!st || k.block > st.block)) { st = k; savedBlock = k.block; }
     loadedAt = now();
     return st;
@@ -77,7 +81,7 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
       // the shelf is written when it changed, or when the block it was read to is `persistLag` blocks behind (the blocks in between are read again after a restart: cheap, and the
       // logs are de-duplicated); not on every tick
       const changed = added.length > 0 || kept.length !== s.logs.length;
-      s = { block: to, logs: kept };
+      s = { block: to, shop: scanShops(shops), logs: kept };
       st = s;
       if (changed || to - savedBlock >= persistLag || savedBlock < 0) { await kv.put('shop:listings', JSON.stringify(s)); savedBlock = to; }
     }
