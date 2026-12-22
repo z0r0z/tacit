@@ -297,9 +297,11 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
   // the More page's line for each page of the menu
-  const ABOUT = { '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC; the TAC vaults are paused, V2 is coming', '/rewards/': 'airdrop, points, leaderboard',
-    '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/starfish/': 'Tacit V2: private DeFi on Ethereum that earns, and its live tracker', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
-    '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin', '/govern/': 'TAC holders signal on proposals, voting from Bitcoin or Ethereum', '/crowd/': 'everyone building and backing Tacit' };
+  const ABOUT = { '/#/chains': 'Move money between Bitcoin and Ethereum', '/vault/': 'Borrow against BTC; TAC vaults paused', '/rewards/': 'Airdrop, points and the leaderboard',
+    '/assets/': 'The assets and how each is backed', '/tac/': 'How the Tacit chain works', '/starfish/': 'Private DeFi on Ethereum that earns', '/trade/tac/?src=menu': 'Price, buy and sell, shield, bridge',
+    '/pay/': 'Pay BTC, TAC and ETH privately from one key', '/bridge/': 'Every way between Bitcoin and Ethereum', '/btc/': 'Swap Bitcoin and ETH directly', '/trade/tac/orders/': 'Fixed, falling and private offers for TAC',
+    '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros, for TAC', '/face/': 'The biggest TAC buyer wins the address', '/prove/': 'Run a prover and send waiting settles', '/tasks/': 'Small jobs paid in TAC',
+    '/praxis/': 'Help build the key for smart contracts on Bitcoin', '/govern/': 'Signal on proposals with your TAC', '/crowd/': 'Everyone building and backing Tacit', '/pq/#qday': 'Post-quantum backup for your account' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
@@ -409,10 +411,16 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     if (a[0] === 'menu') {
       const glyph = (href) => document.querySelector(`.sm-p a[href="${href}"] svg`)?.outerHTML || '<svg viewBox="0 0 24 24" aria-hidden="true"></svg>';
       const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}<i aria-hidden="true">→</i></a></li>`;
-      const rest = [...document.querySelectorAll('.sm-p a:not(.pr)')].map((l) => row(l.getAttribute('href'), [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim(), ABOUT[l.getAttribute('href')] || ''));      // the name, not a count appended to it
-      // the sections a phone's bar has no room for come first: the menu's own first entries (.pr), which the build makes from the same list as the bar
-      const over = [...document.querySelectorAll('.sm-p a.pr')].map((l) => row(l.getAttribute('href'), l.textContent.trim(), ABOUT[l.getAttribute('href')] || ''));
-      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${over.join('')}${rest.join('')}</ul>`;
+      // the menu's own groups, each under its name as the sidebar's are: the sections a phone's bar has no room for first (.pr, which the build makes from the
+      // same list as the bar), then the menu's named groups. The name of a page, not a count appended to it.
+      const nameOf = (l) => [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+      const label = (t) => `<li class="sh-g">${esc(t)}</li>`;
+      const items = []; let first = true;
+      for (const el of document.querySelector('.sm-p')?.children || []) {
+        if (el.matches('p.smg')) { items.push(label(el.textContent.trim())); first = false; }
+        else if (el.matches('a')) { if (first && el.matches('.pr') && !items.length) items.push(label('Sections')); items.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
+      }
+      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${items.join('')}</ul>`;
       head.dataset.of = 'menu';
     } else {
       // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
