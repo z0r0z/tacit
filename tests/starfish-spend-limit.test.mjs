@@ -31,7 +31,7 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
   globalThis.__tacitV2 = { routeFetch: async url => {
     const path = new URL(url, 'https://offline.invalid').pathname.split('/').pop();
     calls.push(path);
-    const data = { state: { height: 0 }, fee: { assets: [{ asset, fee: String(fee) }] },
+    const data = { state: { height: 0 }, fee: { assets: [{ asset, fee: String(fee), least: String(fee), tip: "0" }] },
       deposits: { deposits: [] }, 'pending-notes': { leaves: [], memos: [] } };
     assert.ok(path in data, path);
     return { ok: true, json: async () => data[path] };
@@ -53,6 +53,26 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
   });
   return { wallet, calls, notes };
 }
+
+test('Max uses two notes after fees while the private balance shows all three', async () => {
+  const { createV2Ui, assetOf } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  const { wallet, calls } = fixture();
+  globalThis.__tacitV2.enabled = true;
+  const binding = { spendBalances: quote => W.balances(wallet, quote) };
+  let click;
+  const root = { innerHTML: '', querySelector: () => null, addEventListener(type, fn) { if (type === 'click') click = fn; } };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  Object.assign(ui.state, { mode: 'send', asset: assetOf(3), recipient: eth });
+  ui.render({ root });
+  await ui.refresh();
+  assert.match(root.innerHTML, /Private: 14\.985 DAI/);
+  assert.match(root.innerHTML, /data-v2-max/);
+  click({ target: { closest: s => s === '[data-v2-max]' ? {} : null } });
+  assert.equal(ui.state.amount, '10.98');
+  assert.equal(calls.filter(x => x === 'notes').length, 1);
+  assert.equal(calls.filter(x => x === 'fee').length, 1);
+  assert.equal((await W.balances(wallet))[3], '1498500000');
+});
 
 for (const to of [priv, eth]) {
   const exit = to === eth;
@@ -728,6 +748,15 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
     assert.deepEqual(forced, [spendBytes(74, 0)]);
     landed = true;
     assert.equal((await W.reconcilePending(wallet)).find(r => r.id === row.id).status, 'landed');
+    // After a scan retires the replacement, the original is the only row left.
+    localStorage.setItem('tacit-v2-pending:' + short, JSON.stringify(W.pendingRead(short).filter(p => p.id !== row.id)));
+    const alone = await open();
+    assert.equal(alone.ui.state.progress.id, 'local:other');
+    assert.match(alone.root.innerHTML, /data-v2-force[ >]/);
+    globalThis.confirm = question => { warnings.push(question); return false; };
+    alone.press('data-v2-force');
+    assert.match(warnings[2], /Both payments could go through/);
+    assert.deepEqual(forced, [spendBytes(74, 0)]);
     assert.equal(posts, 0);
   });
 }

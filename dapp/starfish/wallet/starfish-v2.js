@@ -546,10 +546,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (tracked && !(uncertain && receipt.matched === 'effects')) landed = receipt;
     };
     let indexOk;
-    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.({ onDepositIndex: ok => { indexOk = ok; } }))]).then(([fee, state, balances, pending, incoming]) => {
+    const quote = readV2Fee();
+    const snapshot = wallet?.spendBalances ? wallet.spendBalances(quote.catch(() => null)) : wallet?.balances?.();
+    readPromise = Promise.allSettled([quote, readV2State(), snapshot, Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.({ onDepositIndex: ok => { indexOk = ok; } }))]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
-      if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
+      if (balances.status === 'fulfilled' && balances.value && wallet === binding()) {
+        ui.balances = balances.value.balances ?? balances.value;
+        ui.limits = balances.value.limits;
+      }
       // The rows were read when this refresh began. If a deposit was saved or dismissed since, they are out of date: they are read again.
       stale = seq !== ui.rowsSeq;
       if (!landed && ui.progress?.id && !['sending', 'landed'].includes(ui.progress.stage)) landed = ui.landed.get(String(ui.progress.id));
@@ -708,8 +713,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     }
     const bal = readNum(ui.balances?.[a.id]);
     if (bal == null) return null;
-    const max = fv == null ? null : bal - fv;
-    return { have: bal, max: max != null && max > 0n ? max : fv == null ? null : 0n, symbol: a.symbol, plain: true, private: true };
+    const limit = readNum(ui.limits?.[a.id]);
+    const max = fv == null ? null : ui.limits ? limit : bal - fv;
+    return { have: bal, max: max == null || max > 0n ? max : 0n, symbol: a.symbol, plain: true, private: true };
   };
   const typedUnits = () => { try { return ui.amount ? parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS) : null; } catch { return undefined; } };
   const renderMain = () => {
@@ -947,7 +953,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (ui.busy) return;
     const p = ui.progress, w = binding();
     if (!p?.payload || !w?.force) return setStatus('This spend is still being prepared. Try again in a moment.', true);
-    if (p.stage === 'paused' && (!globalThis.confirm?.(`Submit ${withdrawalLabel(p)} directly? Another payment could still settle. Both payments could go through.`) || binding() !== w || ui.progress !== p)) return;
+    // A replacement can already have landed and disappeared from pending.
+    // An explicit false marks the original swap. Older escrows use legacySwap.
+    const reviewSwap = p.kind === 'send' && (p.repeatSwap != null || p.legacySwap);
+    if ((p.stage === 'paused' || reviewSwap) && (!globalThis.confirm?.(`Submit ${withdrawalLabel(p)} directly? Another payment could still settle. Both payments could go through.`) || binding() !== w || ui.progress !== p)) return;
     if (spentRefusal(p) !== review) return setStatus(REFUSAL, true);
     if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
     ui.busy = true; ui.status = 'info:Posting the spend to Ethereum…'; render();

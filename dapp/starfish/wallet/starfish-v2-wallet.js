@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=5e421003';
+} from '/starfish/wallet/starfish-v2.js?cb=7a46d7cf';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -1948,11 +1948,23 @@ async function force(wallet, payload, { confirmAnyway, refusal } = {}) {
   if (outcome === 'reverted') throw said('Ethereum refused it, so the spend was not posted. Only the gas was spent. You can try again.', { txHash });
   return { ...checked, txHash, outcome, ...(fee ? { forceFee: String(fee) } : {}) };
 }
-async function balances(wallet) {
+async function balances(wallet, quote) {
   await scanWallet(wallet);
   const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend'))), out = {};
-  for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
-  return out;
+  // The page shares one scan, pool snapshot and fee read for balances and Max.
+  const limits = {}, fees = await quote;
+  const notes = fees ? json(wallet.notes()) : null;
+  for (const p of pools) {
+    const terms = termsFor(p.asset, p.pool, p.shares);
+    try {
+      out[p.asset] = String(terms.paidOut(BigInt(wallet.balance(p.asset))));
+      if (notes) {
+        const fee = BigInt(feeEntry(fees, p.asset).fee ?? terms.leastFee());
+        limits[p.asset] = String(spendCapacity(wallet, p.asset, terms, fee, undefined, notes).send);
+      }
+    } finally { terms.free(); }
+  }
+  return quote ? { balances: out, limits } : out;
 }
 // Last input that rounds down to at most `cover` shares. The full-range first probe (2^63)
 // safely buys positive shares for every pool. Above it a zero means checked
@@ -1966,8 +1978,8 @@ function unitsFor(terms, cover, hi = (1n << 64n) - 1n) {
   return lo;
 }
 // Match Wallet::select and the checked addition of the fee, using the current scan.
-function spendCapacity(wallet, asset, terms, fee, ceiling) {
-  const shares = json(wallet.notes()).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+function spendCapacity(wallet, asset, terms, fee, ceiling, notes = json(wallet.notes())) {
+  const shares = notes.filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
   const two = (shares[0] ?? 0n) + (shares[1] ?? 0n);
   const cover = two < (1n << 64n) ? two : (1n << 64n) - 1n;
   return { shares, cover, send: cover > fee ? unitsFor(terms, cover - fee, ceiling?.(cover - fee)) : 0n };
@@ -2862,6 +2874,7 @@ function adapter(root) {
       } catch { throw unavailable(); }
     },
     balances: async () => balances(await use()),
+    spendBalances: async quote => balances(await use(), quote),
     // what the connected Ethereum wallet holds of what a deposit pays with: { symbol, decimals, have } (token units)
     held: (asset, kind, payToken) => publicHeld(Number(asset), kind || null, payToken || null),
     sendable: async (asset) => sendable(await use(), asset),
@@ -2913,7 +2926,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodusStatus, exodusPayout, readWordQuorum, releaseWithdrawal, sendLocked, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, publishSwap, intentStatus, refreshIntent, settleIntent, hasUncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { exodusStatus, exodusPayout, readWordQuorum, releaseWithdrawal, sendLocked, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, publishSwap, intentStatus, refreshIntent, settleIntent, hasUncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, balances, send, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

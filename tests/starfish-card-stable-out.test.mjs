@@ -61,7 +61,7 @@ globalThis.fetch = async (url, init = {}) => {
 await import('../dapp/starfish/card.js');
 await new Promise((r) => setTimeout(r, 1200));   // the card's first reads
 // a failed check says what it saw before the process ends
-const t = (name, fn) => test(name, async () => { try { await fn(); } catch (e) { console.error(`FAIL ${name}\n${String(e.message).split('\n').slice(0, 8).join('\n')}`); throw e; } });
+const t = (name, fn) => test(name, async context => { try { await fn(context); } catch (e) { console.error(`FAIL ${name}\n${String(e.message).split('\n').slice(0, 8).join('\n')}`); throw e; } });
 const $ = (id) => document.getElementById(id);
 const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const type = (v) => { const el = $('sfc-amt'); el.value = v; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
@@ -158,11 +158,11 @@ wm.configureV2Wallet({
   read: async (to, data) => (await (await globalThis.fetch('x', { body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }) })).json()).result,
 });
 const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
-const hasCast = (() => { try { execFileSync('cast', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();   // foundry's `cast` is the reference encoder: without it the two calldata checks are skipped
+const hasCast = (() => { try { execFileSync('cast', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();   // foundry's `cast` is the reference encoder: without it the three calldata checks are skipped
 const DAI = '0x6B175474E89094C44Da98b954EedeAC495271d0F', TO = '0x' + 'ab'.repeat(20);
 
-t('the Curve legs: exchange(0, j, dx, floor) with the output swept to the typed address', async () => {
-  if (!hasCast) return;
+t('the Curve legs: exchange(0, j, dx, floor) with the output swept to the typed address', async context => {
+  if (!hasCast) return context.skip('Foundry cast is unavailable');
   const dx = 100n * 10n ** 18n;
   for (const [key, j] of [['usdc', 1], ['usdt', 2]]) {
     const plan = await wm.stableExitPlan(key, TO, dx);
@@ -177,8 +177,8 @@ t('the Curve legs: exchange(0, j, dx, floor) with the output swept to the typed 
   }
 });
 
-t('the USDS leg: exactInputSingle pays the typed address itself, nothing is swept', async () => {
-  if (!hasCast) return;
+t('the USDS leg: exactInputSingle pays the typed address itself, nothing is swept', async context => {
+  if (!hasCast) return context.skip('Foundry cast is unavailable');
   const dx = 50n * 10n ** 18n, plan = await wm.stableExitPlan('usds', TO, dx), floor = plan.swap.floor;
   assert.equal(plan.calls[0].target, '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45');
   assert.equal(plan.calls[0].data, cast('calldata', 'exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))', `(${DAI},0xdC035D45d973E3EC169d2276DDab16f1e407384F,3000,${TO},${dx},${floor},0)`));
@@ -186,8 +186,8 @@ t('the USDS leg: exactInputSingle pays the typed address itself, nothing is swep
   assert.equal(plan.minOuts.length, 0);
 });
 
-t('the ETH legs: one multicall, an exact-input Uniswap route kept by SwapRouter02 then unwrapped to the typed address, floor on both', async () => {
-  if (!hasCast) return;
+t('the ETH legs: one multicall, an exact-input Uniswap route kept by SwapRouter02 then unwrapped to the typed address, floor on both', async context => {
+  if (!hasCast) return context.skip('Foundry cast is unavailable');
   const WST = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
   const strip = (x) => x.slice(2).toLowerCase();
   for (const [key, token, dx, path] of [

@@ -54,7 +54,7 @@ const cardCode = [
   part('const ETH_FROM_DAI =', 'const outKey ='), part('let swapsAt =', 'function paintSwaps()'),
   part('const publishIntent =', 'let swapTimer ='), part('function confirmSpend(', 'async function ethToWsteth'),
   part('let displayedDeposit =', 'function sessionProvider(').replace('displayedDeposit = deposit;', 'displayedDeposit = deposit; messages.push(text);'), 'let flow = 0;', part('function amountError()', 'if (!V2_ALPHA &&'),
-  '({go, runSwap, swapsFetch, busy: () => swapsBusy})',
+  '({go, confirmSpend, runSwap, swapsFetch, busy: () => swapsBusy})',
 ].join('\n');
 
 function journey(key) {
@@ -204,6 +204,18 @@ for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold']) {
   });
 
 }
+for (const key of ['eth', 'wsteth-eth']) {
+  test(key + ' consent shows exact ETH amounts including one wei', () => {
+    const { reload, prompts } = journey(key);
+    const { confirmSpend } = reload('withdraw');
+    const info = { kind: 'exit-and-call', asset: key === 'eth' ? 'DAI' : 'wstETH', amount: 100000000n, exitProceeds: 99900000n };
+    confirmSpend({ ...info, swap: { key, floor: 49000000000000n, quoted: 49000000000001n } });
+    assert.match(prompts[0], /at least 0\.000049 ETH \(quoted 0\.000049000000000001\)/);
+    confirmSpend({ ...info, swap: { key, floor: 1995050000000000000n, quoted: 2000000000000000000n } });
+    assert.match(prompts[1], /at least 1\.99505 ETH \(quoted 2\)/);
+  });
+}
+
 for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold', 'eth', 'wsteth-eth']) {
   const symbol = key === 'wsteth-eth' ? 'wstETH' : 'DAI';
   const token = symbol === 'DAI' ? dai : '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0';
