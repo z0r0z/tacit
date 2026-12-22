@@ -60,6 +60,22 @@ t('decListings reads a real getListings answer from the Dutchboard (closed slots
   assert.deepEqual(decListings('0x'), []); assert.deepEqual(decListings(''), []);
 });
 
+t('decListings rejects misaligned, oversized, and truncated ABI offsets without Number truncation', () => {
+  const w = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const elem = (id, seller) => w(id) + w(seller) + w(TAC_ERC20) + w(ZERO_ADDR) + w(0) + w(1000) + w(100) + w(E18) + w(E18) + w(E18) + w(E18) + w(2000) + w(0) + w(E18) + w(1);
+  // 1) huge array length (> 2^53) returns []
+  assert.deepEqual(decListings('0x' + w(32) + w(1n << 80n) + w(32) + elem(1, 9)), []);
+  // 2) huge element offset (> Number.MAX_SAFE_INTEGER * 32) is skipped
+  assert.deepEqual(decListings('0x' + w(32) + w(1) + w(1n << 100n) + elem(1, 9)), []);
+  // 3) non-32-byte-aligned offset (33 instead of 32) is skipped rather than truncated
+  assert.deepEqual(decListings('0x' + w(32) + w(1) + w(33) + elem(1, 9)), []);
+  // 4) truncated offset table (declared length exceeds payload words) returns []
+  const validOne = '0x' + w(32) + w(1) + w(32) + elem(7, 9);
+  assert.equal(decListings(validOne).length, 1);
+  const claimedMany = '0x' + w(32) + w(25) + w(32) + elem(7, 9);
+  assert.deepEqual(decListings(claimedMany), []);
+});
+
 const listing = (over) => ({ id: 1n, seller: A(9), token: TAC_ERC20, quote: ZERO_ADDR, isNFT: false, startTime: 1000n, duration: 1000n, startPrice: 2n * E18, endPrice: E18, initial: 1000n * E18, remaining: 1000n * E18, expiry: 0n, price: 0n, takeable: true, ...over });
 
 t('classifyDutch: TAC for ETH is an ask, WETH for TAC is a bid, everything else is not shown', () => {
