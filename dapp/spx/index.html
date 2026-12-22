@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=57afe476">
+<link rel="modulepreload" href="/front/main.js?cb=3b3658a2">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -832,32 +832,13 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 #how .wd { margin-top: 56px; }
 .sb { padding-bottom: 44px; }
 .fs-go .tl { color: var(--ink); }
-.txb .fs-go .btn { background: #eef1ed; color: #0c0d0f; border-color: #eef1ed; }
+.sfb .fs-go .btn, .txb .fs-go .btn { background: #eef1ed; color: #0c0d0f; border-color: #eef1ed; }
 @media (prefers-reduced-motion: no-preference) { .fs-dot { animation: fs-pulse 2.4s ease-out infinite; } }
 @keyframes fs-pulse { 70% { box-shadow: 0 0 0 9px rgba(58, 166, 106, 0); } 100% { box-shadow: 0 0 0 0 rgba(58, 166, 106, 0); } }
-/* Starfish: the page's own band, as a card in the column, the picture on the right and the parts passing up the left */
-#how .story { --fg: #eef1ed; --dim: #a3aba6; --ac: #9bd0b0; --line: rgba(238, 241, 237, .16); --line-2: rgba(238, 241, 237, .09); --pad: clamp(18px, 3vw, 34px);
-  position: relative; display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); column-gap: 24px; margin: 0; padding: 0 var(--pad); border-radius: 24px; background: var(--fs-bg); color: var(--fs-fg); color-scheme: dark; }
-#how .story-stage { grid-column: 2; grid-row: 1; position: sticky; top: 0; height: 100vh; height: 100svh; display: flex; align-items: center; margin-right: calc(-1 * var(--pad)); }
-#how .story-stage canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; -webkit-mask-image: linear-gradient(to right, transparent, #000 14%), linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 14%), linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); mask-composite: intersect; }
-#how .story-parts { grid-column: 1; grid-row: 1; padding: 12vh 0 36vh; }
-#how .story .built-label { margin: 0 0 10vh; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
-.part { position: relative; box-sizing: border-box; min-height: 70vh; }
-.part-in { position: sticky; top: 24vh; padding: 0 0 6vh; opacity: var(--out, 1); }
-.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.part .ch { opacity: clamp(0, calc((var(--r, 100000) - var(--i) - 8.5) / 5.5), 1); }
-.dust { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; pointer-events: none; }
-#how .story .part dl > div { border-top-color: rgb(238 241 237 / calc(.09 * clamp(0, calc((var(--r, 100000) - var(--i) - 8.5) / 5.5), 1))); }
-.part h2 { margin: 0; font: 400 clamp(26px, 2.5vw, 36px)/1.12 var(--serif); letter-spacing: -.005em; color: var(--fs-fg); }
-.part p { margin: 14px 0 0; color: var(--dim); font-size: 13.5px; line-height: 1.7; }
-.part dl { margin: 18px 0 0; }
-.part dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; padding: 8px 0; border-top: 1px solid var(--line-2); font-size: 12.5px; line-height: 1.5; }
-.part dt { flex: none; color: var(--dim); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
-.part dd { margin: 0; text-align: right; text-wrap: balance; }
 /* the V2 bridge pool and Taxis: words on the left that light in turn, one picture held on the right */
-.sb { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 0 36px; margin: 64px 0 0; padding: 0 clamp(18px, 3vw, 34px); border-radius: 24px; min-height: 250vh; }
+.sb { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 0 36px; margin: 56px 0 0; padding: 0 clamp(18px, 3vw, 34px); border-radius: 24px; min-height: 190vh; }
 .v2b { background: var(--card); border: 1px solid var(--hair); }
-.txb { background: var(--fs-bg); color: var(--fs-fg); color-scheme: dark; --mute: #a3aba6; --ink: #eef1ed; --hair: rgba(238, 241, 237, .16); --hair-2: rgba(238, 241, 237, .09); }
+.sfb, .txb { background: var(--fs-bg); color: var(--fs-fg); color-scheme: dark; --mute: #a3aba6; --ink: #eef1ed; --hair: rgba(238, 241, 237, .16); --hair-2: rgba(238, 241, 237, .09); }
 .sb-parts { position: sticky; top: 14vh; align-self: start; padding: 8vh 0 0; }
 .sb-stage { position: sticky; top: 0; align-self: start; height: 100vh; height: 100svh; display: grid; place-items: center; }
 .sb-steps { list-style: none; margin: 8px 0 22px; padding: 0; counter-reset: st; }
@@ -865,11 +846,16 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .sb-steps li[data-on], [data-still] .sb-steps li { opacity: 1; }
 .sb-steps li::before { content: counter(st); position: absolute; left: 0; top: 14px; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--hair-2); border-radius: 50%; font: 500 11px/1 var(--mono); color: var(--mute); }
 .sb-steps li[data-on]::before { background: var(--ink); border-color: var(--ink); color: var(--card, #0c0d0f); }
-.txb .sb-steps li[data-on]::before { color: #0c0d0f; }
+.sfb .sb-steps li[data-on]::before, .txb .sb-steps li[data-on]::before { color: #0c0d0f; }
 .sb-steps b { display: block; font: 400 21px/1.2 var(--serif); letter-spacing: -.005em; }
 .sb-steps span { display: block; margin-top: 6px; color: var(--mute); font-size: 13px; line-height: 1.65; }
 .sb-foot { margin: 0; color: var(--mute); font-size: 12.5px; }
-.v2-svg, .tx-svg { width: 100%; max-width: 640px; height: auto; max-height: 86vh; overflow: visible; }
+.v2-svg, .tx-svg, .sf-svg { width: 100%; max-width: 640px; height: auto; max-height: 86vh; overflow: visible; }
+.sf-ring { fill: rgba(238, 241, 237, .035); stroke: #3aa66a; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 943; stroke-dashoffset: 943; }
+.sf-notes rect { fill: var(--fs-bg); stroke: var(--fs-blue); stroke-width: 2; opacity: 0; }
+.sf-drops circle { fill: var(--fs-or); opacity: 0; }
+.sf-star line { stroke: #3aa66a; stroke-width: 15; stroke-linecap: round; }
+.sf-val { fill: var(--fs-fg); font: 500 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; opacity: 0; }
 .v2-rail path { stroke: var(--hair-2); stroke-width: 1.5; stroke-dasharray: 3 7; fill: none; }
 .v2-rail text, .v2-layer text { fill: var(--mute); font: 500 15px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
 .v2-layer { opacity: .35; }
@@ -888,17 +874,11 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .tx-proof { fill: var(--mute); font: 500 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; opacity: 0; }
 #tx-open { opacity: 0; }
 @media (max-width: 899px) {
-  #how .story { grid-template-columns: minmax(0, 1fr); padding: 0 16px; --pad: 16px; }
-  #how .story-stage { grid-column: 1; grid-row: 1; height: auto; top: 0; z-index: 2; margin: 0 -16px; padding: 8px 0 18px; background: linear-gradient(var(--fs-bg) 85%, transparent); }
-  #how .story-stage canvas { -webkit-mask-image: none; mask-image: none; }
-  #how .story-parts { grid-row: 2; padding: 4vh 0 30vh; }
-  .part { min-height: 60vh; }
-  .part-in { top: calc(56.25vw + 34px); }
   .sb { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 22px 18px 26px; margin-top: 40px; }
   .sb-parts { position: static; padding: 0; order: 2; }
   .sb-stage { position: sticky; top: 0; height: auto; z-index: 2; order: 1; padding: 6px 0 14px; background: linear-gradient(var(--card) 80%, transparent); }
-  .txb .sb-stage { background: linear-gradient(var(--fs-bg) 80%, transparent); }
-  .v2-svg, .tx-svg { max-height: 40vh; }
+  .sfb .sb-stage, .txb .sb-stage { background: linear-gradient(var(--fs-bg) 80%, transparent); }
+  .v2-svg, .tx-svg, .sf-svg { max-height: 40vh; }
   .sb-steps li { opacity: 1; }
 }
 
@@ -3835,6 +3815,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=57afe476"></script>
+<script type="module" src="/front/main.js?cb=3b3658a2"></script>
 </body>
 </html>

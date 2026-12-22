@@ -16838,7 +16838,7 @@ document.addEventListener('focusin', hxActionIntent);
     stage.addEventListener('pointerleave', () => { cancelAnimationFrame(f); f = 0; hand.style.removeProperty('--tx'); hand.style.removeProperty('--ty'); });
   }
 }
-{ const b = $('#how'); if (b && b.querySelector('.story, .sb')) { const go = () => import('/front/story.js?cb=0018ee4e').then((m) => m.mountStory()).catch((e) => console.warn('story:', e?.message || e)); if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 2500 }); else setTimeout(go, 600); } }
+{ const b = $('#how'); if (b && b.querySelector('.sb')) { const go = () => import('/front/story.js?cb=01e1192d').then((m) => m.mountStory()).catch((e) => console.warn('story:', e?.message || e)); if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 2500 }); else setTimeout(go, 600); } }
 { const k = $('#kept'); if (k && 'IntersectionObserver' in window) { const io = new IntersectionObserver((es) => { if (!es.some((e) => e.isIntersecting)) return; io.disconnect(); import('/weld/flow/viz.js?cb=8f3533d5').then((m) => m.mountFlow($('#kept-v'), { compact: true, quiet: true })).catch(() => { k.hidden = true; }); }, { rootMargin: '400px' }); io.observe(k); } else if (k) k.hidden = true; }
 setInterval(() => { if (!document.hidden) for (const e of $$('[data-left]')) e.textContent = potLeft(); }, 15e3);
 
