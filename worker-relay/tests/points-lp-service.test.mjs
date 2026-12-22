@@ -206,6 +206,17 @@ test('days before the schedule that were closed empty do not keep a late start: 
     assert.ok(s.said.some((m) => /starts again from POINTS_LP_FROM_BLOCK/.test(m)), s.said.join('\n'));
   } finally { s.cleanup(); }
 });
+test('an old pool that is no longer listed, and whose replay once agreed, does not keep a late start', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), fromBlock: T(D0) - 3600 - EPOCH } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    await hours(s, T(D0) - 2 * HOUR, T(D0) + HOUR);
+    s.store.db.prepare('INSERT INTO lp_cursor (pool, block, ts, supply, verified) VALUES (?, ?, ?, ?, 1)').run(P2, 1, 1, '0');     // a pool this store read before the list changed
+    s.cfg.fromBlock = T(D0) - 3 * HOUR - EPOCH; s.lp = s.rebuild();
+    await hours(s, T(D0) + HOUR, T(D0) + 2 * HOUR);
+    assert.ok(s.said.some((m) => /starts again from POINTS_LP_FROM_BLOCK/.test(m)), s.said.join('\n'));
+  } finally { s.cleanup(); }
+});
 test('once a day is paid, or a pool\'s replay agrees, a changed POINTS_LP_FROM_BLOCK is kept as it was', async () => {
   const s = service({ cfg: { pools: parseLpPools(P1) } });
   try {

@@ -135,7 +135,7 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       // Days before the schedule begins are closed empty (0 wei) as the service passes them: they are not payments.
       const first = Math.min(...cfg.schedule.map((e) => e.fromDay));
       const paid = q('SELECT 1 FROM lp_days WHERE wei != \'0\' OR day >= ? LIMIT 1').get(Number.isFinite(first) ? first : 0) || q(`SELECT 1 FROM reward_adjustments WHERE id LIKE ? ESCAPE '\\' LIMIT 1`).get(`${prefix.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
-      const agreed = q('SELECT 1 FROM lp_cursor WHERE verified = 1 LIMIT 1').get();
+      const agreed = pools.some(({ pool }) => q('SELECT 1 FROM lp_cursor WHERE pool = ? AND verified = 1').get(lower(pool)));   // a pool no longer listed (an old one this store once read) says nothing
       if (!paid && !agreed && cfg.fromBlock < Number(getMeta('start_block'))) {
         db.transaction(() => { for (const t of ['lp_events', 'lp_cursor', 'lp_openers', 'lp_bal']) q(`DELETE FROM ${t}`).run(); setMeta('start_block', cfg.fromBlock); })();
         noteOnce('fromblock-restart', `lp: the scan began at a block after its pool was opened and agrees with nothing, and nothing is paid: it starts again from POINTS_LP_FROM_BLOCK ${cfg.fromBlock}`);
