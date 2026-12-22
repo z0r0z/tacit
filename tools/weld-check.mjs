@@ -1773,8 +1773,8 @@ await step('borrow', async () => {
 });
 
 // A TAC vault the wallet already holds, on the Borrow tab: the tab puts up BTC or cBTC and says nothing of TACD, TACE or a vault for TAC, what it
-// reads for the key's lock leaves the amount being typed as it is, and the vault shows under Yours with its ratio, where Repay and Withdraw (the TAC
-// vaults are paused, so there is no Borrow and no Add TAC) each open in the tile and run there.
+// reads for the key's lock leaves the amount being typed as it is, and the vault shows under Yours with its ratio, where Repay, Add TAC and Withdraw
+// (the TAC vaults are paused, so there is no Borrow) each open in the tile and run there.
 await step('hxvault', async () => {
   if ((await tacOf(A0)) < 2000n * 10n ** 18n) await fundTac(A0, 2000n * 10n ** 18n);
   const r = await openPage({ account: A0, key: K0 });
@@ -1793,32 +1793,40 @@ await step('hxvault', async () => {
     await p.evaluate(() => { document.querySelector('#hx-amt').__kept = 1; });
     await sleep(20000);
     ok(await p.evaluate(() => document.querySelector('#hx-amt')?.__kept === 1), 'hxvault: what the page reads for the key\'s lock leaves the amount field as it is (no redraw under the typing)');
-    // a vault the wallet holds TAC in (deposited straight to the vault, which needs no prices): it shows under Yours, and Repay and Withdraw run in the tile
+    // a vault the wallet holds TAC in (deposited straight to the vault, which needs no prices): it shows under Yours, and Add TAC and Withdraw run in the tile
     const VAULT = '0x00000087ac9ed3E1Bd443E00FBe18B4EdcAEeb1F';
     await rpc('eth_sendTransaction', [{ from: A0, to: TAC, data: '0x095ea7b3' + addrWord(VAULT) + word(100n * 10n ** 18n) }]);
     await rpc('eth_sendTransaction', [{ from: A0, to: VAULT, data: '0xb6b55f25' + word(100n * 10n ** 18n) }]);
+    const t1 = await tacOf(A0);
     await p.reload();
     await p.waitForSelector('#hx-body .hx-h', { timeout: 120000 });
     await tabClick(p, 'borrow');
     await until(p, () => /TACD owed/.test(document.querySelector('#hx-bwl-l')?.textContent || '') && !document.querySelector('#hx-bwl').hidden, null, 180000);
     const row = (await text(p, '#hx-bwl-l')).replace(/\s+/g, ' ');
-    ok(/0(\.0+)? TACD owed\s*100(\.0+)? TAC in the vault\s*Repay\s*Withdraw/.test(row) && !(await p.$('[data-bva$=":deposit"], [data-bva$=":borrow"]')), `hxvault: the vault shows under Yours with what it owes and its TAC, and Repay and Withdraw alone: no Add TAC, no Borrow (${row})`);
-    // Repay opens the vault in the tile, on its Repay tab: the tile offers Repay and Withdraw and nothing that brings in more
-    await p.click('[data-bva="usd:repay"]');
+    ok(/0(\.0+)? TACD owed\s*100(\.0+)? TAC in the vault\s*Repay\s*Add TAC\s*Withdraw/.test(row) && !(await p.$('[data-bva$=":borrow"]')), `hxvault: the vault shows under Yours with what it owes and its TAC, and Repay, Add TAC and Withdraw, with no Borrow (${row})`);
+    // Add TAC, in the tile
+    await p.click('[data-bva="usd:deposit"]');
     await p.waitForSelector('#hx-va-amt', { timeout: 60000 });
-    ok(/TAC Dollar vault/.test(await text(p, '#hx-va')) && await p.evaluate(() => document.querySelector('[data-va-k="repay"]')?.getAttribute('aria-selected') === 'true' && [...document.querySelectorAll('#hx-va [data-va-k]')].map((b) => b.dataset.vaK).join() === 'repay,withdraw'), 'hxvault: Repay opens the vault in the tile on its Repay tab, beside Withdraw, with no Borrow and no Add TAC');
+    ok(/TAC Dollar vault/.test(await text(p, '#hx-va')) && await p.evaluate(() => document.querySelector('[data-va-k="deposit"]')?.getAttribute('aria-selected') === 'true'), 'hxvault: Add TAC opens the vault in the tile on its Add TAC tab');
+    await p.fill('#hx-va-amt', '10');
+    await until(p, () => document.querySelector('#hx-va-go')?.textContent === 'Deposit TAC' && !document.querySelector('#hx-va-go').disabled && /Collateral after/.test(document.querySelector('#hx-va')?.textContent || ''), null, 60000);
+    await p.click('#hx-va-go');
+    await chainUntil(async () => (await tacOf(A0)) === t1 - 10n * 10n ** 18n, 180000);
+    ok((await tacOf(A0)) === t1 - 10n * 10n ** 18n, `hxvault: and 10 TAC goes into the vault (${await text(p, '#hx-va-s')})`);
+    await until(p, () => !document.querySelector('[data-va-k="repay"]')?.disabled, null, 120000);
+    await p.click('[data-va-k="repay"]');
     await until(p, () => document.querySelector('#hx-va-go')?.textContent === 'Nothing to repay', null, 60000);
     ok(true, 'hxvault: Repay, with nothing owed, says so');
     await p.click('[data-va-k="withdraw"]');
-    await until(p, () => /Up to 100(\.0+)? · Max/.test(document.querySelector('#hx-va')?.textContent || ''), null, 60000)
+    await until(p, () => /Up to 110(\.0+)? · Max/.test(document.querySelector('#hx-va')?.textContent || ''), null, 60000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | ${(await text(p, '#hx-va')).replace(/\s+/g, ' ').slice(0, 300)}`); });
     await p.click('[data-va-max]');
     await until(p, () => /^Withdraw/.test(document.querySelector('#hx-va-go')?.textContent || '') && !document.querySelector('#hx-va-go').disabled, null, 60000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | ${(await text(p, '#hx-va')).replace(/\s+/g, ' ').slice(0, 300)}`); });
     const t2 = await tacOf(A0);
     await p.click('#hx-va-go');
-    await chainUntil(async () => (await tacOf(A0)) === t2 + 100n * 10n ** 18n, 180000);
-    ok((await tacOf(A0)) === t2 + 100n * 10n ** 18n, `hxvault: Max withdraws all 100 TAC back to the wallet, from the tile (${await text(p, '#hx-va-s')})`);
+    await chainUntil(async () => (await tacOf(A0)) === t2 + 110n * 10n ** 18n, 180000);
+    ok((await tacOf(A0)) === t2 + 110n * 10n ** 18n, `hxvault: Max withdraws all 110 TAC back to the wallet, from the tile (${await text(p, '#hx-va-s')})`);
     await shot(p, 'hxvault-manage');
     await p.click('[data-va-close]');
     await p.waitForSelector('#hx-amt', { timeout: 30000 });

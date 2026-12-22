@@ -354,7 +354,7 @@ try {
     ok(await until(page, () => /Farm TAC\/ETH/.test(document.querySelector('#farm-host')?.textContent || '') && !!document.querySelector('#farm-host .quick')), 'the public farm is the Precision farm’s own form, with amounts under its field');
     await page.click('#bk');
     ok(await until(page, () => document.querySelector('#station').hidden && !document.querySelector('#menu').hidden && location.hash === ''), 'the way back shows the menu again');
-    ok(await page.title() === 'tacit farm', 'and the tab’s title is the page’s');
+    ok(await page.title() === 'tacit pools', 'and the tab’s title is the page’s');
     await page.goBack();
     ok(await until(page, () => location.hash === '#tac-eth' && !document.querySelector('#station').hidden), 'the browser’s Back returns to the farm');
     await sleep(400);                                                                  // opening a farm focuses its amount a moment later
