@@ -369,7 +369,7 @@ for (const status of ['unsent', 'effects']) {
     m.ui.state.readAt = 0;
     await m.ui.refresh();
     if (status === 'unsent') {
-      assert.match(m.html(), /Submission refused/);
+      assert.match(m.html(), /Not accepted/);
       assert.match(m.html(), /data-v2-force/);
       assert.doesNotMatch(m.html(), /Accepted,/);
     } else assert.match(m.html(), /Landed in block 28 \(a block by another Starfish leader\)/);

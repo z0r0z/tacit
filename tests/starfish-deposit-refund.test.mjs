@@ -32,8 +32,8 @@ for (const asset of V2_ASSETS) {
   S.tab = 'deposit';
   ui.render({ root });
   const text = root.querySelector('.v2-fee').textContent;
-  // the row keeps one short line; the full refund and credit wording sits behind the fee's (i)
-  assert.ok(text.includes(`unused ${asset.symbol} is refunded`), text);
+  // the row keeps one short line (the fee is added on top of what lands private); the full refund wording sits behind the fee's (i)
+  assert.ok(text.includes('added on top'), text);
 }
 const tac = fee.assets[1];
 // Round only the displayed fee, keeping the wait on a separate line.

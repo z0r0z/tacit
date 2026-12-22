@@ -144,7 +144,9 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
       getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
     } });
-    const adapter = { ...wallet, height: () => 0n, notes: () => JSON.stringify([
+    const adapter = { ...wallet,
+      balance(id) { return JSON.parse(this.notes()).filter(n => n.asset === id && n.spent == null).reduce((sum, n) => sum + BigInt(n.value), 0n); },
+      height: () => 0n, notes: () => JSON.stringify([
         ...(mode === 'empty' ? [] : mode === 'three' ? [400000000,400000000,400000000]
           : [500000000,mode === 'short' ? 501999999 : 502000000]).map(value => ({asset:3,value})),
         {asset:3,value:2000000000,spent:0}, {asset:2,value:2000000000},
@@ -239,7 +241,7 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
       continue;
     }
     if (['empty','three','short'].includes(mode)) {
-      await assert.rejects(exit(), /Not enough in two notes/);
+      await assert.rejects(exit(), mode === 'empty' ? /0 DAI privately/ : mode === 'short' ? /more than your private DAI/ : /Not enough in two notes/);
       assert.deepEqual(events, ['consent']);
       assert.deepEqual(rows(), []);
       continue;
@@ -251,7 +253,7 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
       continue;
     }
     if (mode === 'retry' || mode === 'locked') {
-      await assert.rejects(exit(), mode === 'retry' ? /without taking the spend/ : /earlier spend/);
+      await assert.rejects(exit(), mode === 'retry' ? /did not take the spend/ : /earlier spend/);
       assert.deepEqual(events, ['consent','prove','publish','read','read', ...(mode === 'retry' ? ['post','prove','post'] : [])]);
       assert.deepEqual(rows().map(r => r.status), ['announced']);
       continue;

@@ -22,6 +22,7 @@ const noop = () => {};
 const terms = { bought: n => n, paidOut: n => n };
 class Wallet {
   shortAddress() { return 'offline'; }
+  balance(id) { return id === 3 ? 9999999999n : 0n; }
   notes() { return JSON.stringify([{asset:3, value:'9999999999'}]); }
   counters() { return [0, 0]; }
   restoreCounters() {}

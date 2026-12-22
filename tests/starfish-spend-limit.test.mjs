@@ -23,6 +23,7 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
   notes.push({ asset: 3, value: 900000000, spent: 0 }, { asset: 1, value: 900000000 });
   const wallet = {
     shortAddress: () => 'tacit2:test', height: () => 0n,
+    balance: id => notes.filter(n => n.asset === id && n.spent == null).reduce((sum, n) => sum + BigInt(n.value), 0n),
     notes() { calls.push('notes'); return JSON.stringify(notes); },
     send(...args) { calls.push(['send', ...args.slice(2)]); throw Error('stop at build'); },
     exit(...args) { calls.push(['exit', ...args.slice(2)]); throw Error('stop at build'); },
@@ -118,6 +119,8 @@ test('no usable notes beyond the fee means zero available', async () => {
   const { wallet, notes } = fixture();
   notes.splice(0, 3, { asset: 3, value: 2000000 });
   assert.equal((await W.sendable(wallet, 3)).send, 0n);
+  await assert.rejects(W.send(wallet, 3, 100000000n, priv), /more than your private DAI/);
+  notes.splice(0, notes.length, ...Array.from({ length: 103 }, () => ({ asset: 3, value: 1000000 })));
   await assert.rejects(W.send(wallet, 3, 100000000n, priv), /maximum .* 0 DAI/i);
 });
 
@@ -143,6 +146,8 @@ test('checked price overflow cannot make an oversized amount look affordable', a
 function tacFixture(total = 1000000000n) {
   const f = fixture(100000000n, 100000000n, 2);
   f.notes.splice(0, f.notes.length, { asset: 2, value: 400000000 }, { asset: 2, value: Number(total - 400000000n) });
+  // Enough total balance for the new preflight, without increasing the two largest notes.
+  f.notes.push(...Array.from({ length: 25 }, () => ({ asset: 2, value: 400000000 })));
   return f;
 }
 
@@ -609,6 +614,19 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
   });
 }
 
+test('a saved refusal wins over a stale receipt poll for the same replacement', async () => {
+  const { wallet } = swapFixture();
+  const short = wallet.shortAddress();
+  const row = { id: 'replacement', short, kind: 'send', repeatSwap: true, status: 'queued', payload: spendBytes(73, 0) };
+  W.pendingPut(short, row);
+  const receipt = { id: row.id, status: 'refused', error: 'leader declined' };
+  globalThis.__tacitV2.routeFetch = async () => {
+    W.pendingPut(short, { ...row, status: 'refused', receipt });
+    return { ok: true, json: async () => ({ id: row.id, status: 'queued' }) };
+  };
+  assert.deepEqual(await W.waitReceipt(row, { timeoutMs: 0 }), receipt);
+});
+
 for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
   test('review a missing withdrawal after reload: ' + mode, async t => {
     const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
@@ -634,7 +652,9 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
       assert.equal(posts, 1);
       return;
     }
-    const binding = { pending: opts => W.reconcilePending(wallet, opts),
+    const forced = [];
+    const binding = { force: async payload => { forced.push(payload); return {}; },
+      pending: opts => W.reconcilePending(wallet, opts),
       releaseWithdrawal: (p, confirm) => W.releaseWithdrawal(wallet, p, confirm) };
     const open = async () => {
       let click;
@@ -681,6 +701,31 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
     assert.equal(retained.payload, row.payload);
     assert.equal(retained.released, true);
     assert.throws(() => W.releaseWithdrawal(wallet, retained, () => true), /changed/);
+    let prompts = 0;
+    await assert.rejects(swap({ confirmNewSwap: () => { prompts++; return false; } }, undefined, eth, 2n), /unsent withdrawal/);
+    assert.equal(prompts, 1);
+    const warnings = [];
+    globalThis.confirm = question => { warnings.push(question); return false; };
+    page.press('data-v2-force');
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /Both payments could go through/);
+    assert.deepEqual(forced, []);
+    // The older original remains reachable alongside the newer replacement.
+    W.pendingPut(short, { id: 'local:other', acceptedAt: started - 1 });
+    const reopened = await open();
+    assert.equal(reopened.ui.state.progress.id, row.id);
+    assert.match(reopened.root.innerHTML, /data-v2-withdrawal="local:other"/);
+    reopened.press('data-v2-withdrawal', { v2Withdrawal: 'local:other' });
+    await reopened.ui.refresh();
+    assert.equal(reopened.ui.state.progress.id, 'local:other');
+    assert.match(reopened.root.innerHTML, /data-v2-force[ >]/);
+    reopened.press('data-v2-force');
+    assert.equal(warnings.length, 2);
+    assert.deepEqual(forced, []);
+    globalThis.confirm = () => true;
+    reopened.press('data-v2-force');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(forced, [spendBytes(74, 0)]);
     landed = true;
     assert.equal((await W.reconcilePending(wallet)).find(r => r.id === row.id).status, 'landed');
     assert.equal(posts, 0);

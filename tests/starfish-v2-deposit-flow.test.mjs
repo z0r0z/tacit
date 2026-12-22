@@ -49,9 +49,16 @@ const wallet = {
   deposit: (t, shares, amount, fee, refund) => { built = { shares, amount, fee, refund: Buffer.from(refund).toString('hex') }; return spentFor(shares, amount); },
 };
 let phase = 'prepare', sent = [], sendError = null, confirms = 0;
+let held = 10n ** 20n;
+const readEth = async (to, data) => {
+  const sel = data.slice(2, 10);
+  if (sel === '4d2301cc') return '0x' + word(held);
+  if (sel === 'b5217bb4') return '0x' + word(POOL) + word(SHARES);
+  if (sel === '6cc6a48c') return '0x' + word(CAP);
+  return '0x' + word(0);
+};
 T.configure({
-  owner: OWNER, chainId: 1,
-  read: async (to, data) => { const sel = data.slice(2, 10); return sel === 'b5217bb4' ? `0x${word(POOL)}${word(SHARES)}` : sel === '6cc6a48c' ? `0x${word(CAP)}` : `0x${'00'.repeat(32)}`; },
+  owner: OWNER, chainId: 1, read: readEth,
   sendTx: async (tx) => { calls.push('SEND'); sent.push(tx); tx.onWalletPhase(phase); if (sendError) throw sendError; return `0x${'ee'.repeat(32)}`; },
 });
 const run = async (amountUnits, extra = {}) => {
@@ -71,6 +78,16 @@ function keptLanding(rows, id = ID) {
   assert.equal(rows[0].receipt.status, 'landed');
 }
 
+
+// A known empty wallet stops before consent, posting or saving an uncertain row.
+reset();
+held = 0n;
+await assert.rejects(run(300_000n), /0 ETH in your Ethereum wallet/);
+assert.equal(confirms, 0);
+assert.equal(sent.length, 0);
+assert.ok(!calls.includes('POST /spend'));
+assert.deepEqual(T.pendingRead(SHORT), []);
+held = 10n ** 20n;
 
 // ---- 1. the deposit the wallet is asked to sign: the contract, the selector, the five words, and the exact value
 reset();
@@ -147,7 +164,7 @@ for (const [err, plain] of failures) {
   for (const small of [1n, v - 1n]) {
     reset();
     const caught = await T.deposit(wallet, 1, small, { confirm: async () => { confirms++; return true; } }).then(() => null, (e) => e);
-    assert.equal(caught?.message, `Deposit more than the ${feeText} ETH node fee.`, `amount ${small}`);
+    assert.equal(caught?.message, `The amount is too small for the ${feeText} ETH node fee.`, `amount ${small}`);
     assert.equal(caught.said, true);
     assert.equal(confirms, 0, 'refused before the confirm box');
     assert.equal(calls.filter((c) => c === 'POST /spend').length, 0, 'nothing posted');
@@ -384,7 +401,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
     await assert.rejects(T.deposit(wallet, 3, 300_000n, { kind: 'stable-swap', payToken: 'usdt' }), /cancelled the approval/);
     assert.deepEqual(sent.map(tx => BigInt('0x' + tx.data.slice(-64))), [0n, built.amount / 100n * 10050n / 10000n + 1n]);
     assert.ok(!calls.includes('POST /spend'));
-  } finally { globalThis.fetch = state; }
+  } finally { globalThis.fetch = state; T.configure({ read: readEth }); }
 }
 
 // A wallet can broadcast and then lose its reply. A queued proof alone says nothing

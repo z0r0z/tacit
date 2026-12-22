@@ -28,6 +28,8 @@
 .v2-fee { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 10px 0 2px; color: var(--mute); font-size: 12px; }
 .v2-fee b { color: var(--ink); font-weight: 500; }
 .v2-fee small { grid-column: 1 / -1; color: var(--mute); font-size: 11px; }
+.v2-avail { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+.v2-fee .v2-fee-more { grid-column: 1 / -1; margin: 6px 0 0; color: var(--ink); font-size: 12px; line-height: 1.45; }
 .v2-info { position: relative; display: inline-block; width: 18px; height: 18px; margin: -3px 0 -3px 6px; padding: 0; vertical-align: middle; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); background: transparent; font-size: 0; line-height: 0; cursor: pointer; }
 .v2-info::before, .v2-info::after { content: ""; position: absolute; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: currentColor; }
 .v2-info::before { top: 4px; height: 2px; }
