@@ -380,3 +380,20 @@ test('both seasons: season 2 is sent only after season 1 confirmed, a failed sea
   assert.match(half.html.join(''), /Season 1 went through\. Season 2 did not/);
   assert.equal(half.btn.textContent, 'x'); assert.equal(half.btn.disabled, false);
 });
+
+// ── season 1's row once season 1 is over ──
+test('season 1\'s row: after its last day it says what happened to what was earned, and no longer shows a "today" that cannot pay', () => {
+  const body = cut('const S1_NOTE =', 'let stakeOf = null;', 'season 1\'s note and row');
+  const build = (now) => new Function('START2', 'lone', 'figure', 'tac', 'esc', 'clockLine', 'claimUi', 'Date', `${body}\nreturn pointsRow;`)(
+    Date.UTC(2026, 11, 22), () => 'lone', () => '<fig>', (v) => String(v / E18), (s) => s, () => '', () => '<claim>', class { static now() { return now; } });
+  const p = { points: 120, earned: 5n * E18, claimed: 1n * E18, owed: 4n * E18, today: { points: 0, pct: 0 }, clock: null };
+  const after = build(Date.UTC(2026, 11, 22, 11))(p, '0xabc');
+  assert.match(after, /Season 1 ended on 21 Dec, and its tETH programs with it\. Everything you earned is yours to claim, with no deadline\./);
+  assert.doesNotMatch(after, /keep paying/);
+  assert.doesNotMatch(after, /Today 0 points/);
+  const nothing = build(Date.UTC(2026, 11, 22, 11))({ ...p, points: 0, earned: 0n, owed: 0n }, '0xabc');
+  assert.doesNotMatch(nothing, /Season 1 ended/, 'an address with nothing from season 1 is not told about it');
+  const during = build(Date.UTC(2026, 11, 20, 11))(p, '0xabc');
+  assert.doesNotMatch(during, /Season 1 ended/);
+  assert.match(during, /Today 0 points/);
+});
