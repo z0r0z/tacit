@@ -10909,13 +10909,26 @@ async function chainSpendsRead() {
   const n = Number((await leaderState(TACIT_CHAIN_PAGE.leader.replace(/\/$/, '')))?.spends);
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
+// A Starfish leader's spends so far: its notes' nullifiers, which is how the Starfish tracker counts a spend (tracker-core.js spendsOf). One small
+// GET of the leader's /state (the same aggregate read the Starfish page makes, no address in it), cached for 20 s with the chain leader's.
+const STARFISH_LEADERS = [`${API}/v2-beta`, `${API}/v2`];
+async function starfishSpendsRead(base) {
+  const n = Number((await leaderState(base))?.nullifiers);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
 async function loadNums() {
   numsAt = Date.now();
-  const [r, onChain] = await Promise.all([readStats(), chainSpendsRead().catch(() => 0)]);
+  const [r, onChain, beta, alpha] = await Promise.all([readStats(), chainSpendsRead().catch(() => 0), ...STARFISH_LEADERS.map((b) => starfishSpendsRead(b).catch(() => 0))]);
   if (!r?.at) throw new Error('no reading');
   const v = { ...store.get(NUMS_KEY)?.v };
   if (r.eth) v.tnow = fmt(BigInt(r.eth.held), 18, 1);
-  if (r.link) v.tx = (Number(r.link.settles) + onChain).toLocaleString('en-US');
+  if (r.link) {
+    // Every source only grows, so a read that failed (0) keeps its last good figure rather than letting the total fall back and count down.
+    const was = v.txp || {}, now = { link: Number(r.link.settles) || 0, chain: onChain, beta, alpha };
+    for (const k of Object.keys(now)) now[k] = Math.max(now[k], was[k] || 0);
+    v.txp = now;
+    v.tx = Object.values(now).reduce((a, b) => a + b, 0).toLocaleString('en-US');
+  }
   if (r.btc) v.cusd = fmt(r.btc.borrowed, 8, 0);
   if (r.pts) v.pts = Number(r.pts.participants).toLocaleString('en-US') + (r.pts.full ? '+' : '');
   const p = { at: r.at, v };
