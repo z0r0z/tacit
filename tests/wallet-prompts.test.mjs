@@ -127,6 +127,14 @@ console.log('\n— a person who declines is not asked again');
   ok('the wallet was asked for the deposit once', p.seen.filter((x) => x.method === 'eth_sendTransaction').length === 1);
 }
 
+{
+  const cancel = Object.assign(rejected(), { cancelled: true });
+  let requests = 0;
+  const p = guardProvider({ async request() { requests++; throw cancel; } });
+  const err = await p.request({ method: 'eth_requestAccounts' }).catch(e => e);
+  ok('closing the pairing dialog does not start a second request', err === cancel && requests === 1);
+}
+
 console.log('\n— a wallet that refuses at once, twice');
 {
   const clock = makeClock(), p = guardProvider(rainbowLike(clock, { think: 50, closeAfter: 10, decide: () => 'no' }), { now: clock.now, sleep: clock.sleep });
@@ -305,6 +313,24 @@ console.log('\n— the page\'s wallet module (dapp/evm-wallet.js), real time: a 
   free();
   const e = await q;
   ok('and is closed when the person refuses it', e?.code === 4001 && promptOpen() === false);
+}
+
+console.log('\n— a wallet that is a Proxy (MetaMask\'s window.ethereum) and does not pass unknown keys through');
+{
+  // Its get trap answers only what the wallet knows. A mark the guard leaves on the target as a fixed (non-configurable, read-only) property
+  // then breaks a Proxy invariant on the next read: "'get' on proxy: property 'Symbol(tacit.promptGuard)' is a read-only and non-configurable
+  // data property on the proxy target but the proxy did not return its actual value". Every page that guards the wallet on each request threw that
+  // on its second request, so the wallet could not be connected.
+  const target = { request: async ({ method }) => (method === 'eth_requestAccounts' ? ['0x1'] : '0x1') };
+  const mm = new Proxy(target, { get: (t, k) => (typeof k === 'symbol' ? undefined : t[k]) });
+  let threw = null, accts = null;
+  try {
+    for (let i = 0; i < 3; i++) guardProvider(mm, { quiet: 0, retryQuiet: 0 });
+    accts = await guardProvider(mm, { quiet: 0, retryQuiet: 0 }).request({ method: 'eth_requestAccounts' });
+  } catch (e) { threw = e; }
+  ok('guarding it again and again does not throw', threw === null);
+  ok('and it still answers', accts?.[0] === '0x1');
+  ok('the guard leaves nothing fixed on the wallet', Object.getOwnPropertySymbols(target).every((k) => Object.getOwnPropertyDescriptor(target, k).configurable));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

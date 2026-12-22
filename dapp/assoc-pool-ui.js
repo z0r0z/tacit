@@ -10,7 +10,9 @@
 
 import { secp, keccak_256, sha256, hmac } from './vendor/tacit-deps.min.js';
 import { poseidon1, poseidon2, poseidon3 } from './vendor/tacit-poseidon.min.js';
-import { makeEvmTx } from './evm-tx.js';
+import { makeEvmTx as makeEvmTxRaw } from './evm-tx.js';
+import { guardSigner } from './deposit-pause.js';
+const makeEvmTx = (deps) => guardSigner(makeEvmTxRaw(deps));
 import { makeAssocPool, CIRCUITS } from './assoc-pool.js';
 import { makeAssocNet } from './assoc-pool-net.js';
 import { makeAssocSession } from './assoc-pool-session.js';

@@ -68,6 +68,7 @@ function makeWorld() {
   const registered = [];
   let migrateConfirmed = false, burnSubmitted = null, burnConfirmed = false, burnFolded = false, burnRegistered = false;
   let submitStatus = 'success';
+  let maraRate = 1;
   let registerConflict = false;
   // The reflection's attested state as /reflection/dump serves it: the live set (outpoint keys) and the burns it
   // recorded (destination leaves). A burn checked through /reflection/burndep/check is recorded once folded, unless
@@ -95,7 +96,7 @@ function makeWorld() {
 
     if (u.hostname === 'slipstream.mara.com') {
       if (u.pathname === '/api/transactions') { broadcasts.push({ mara: body.tx_hex }); return json({ status: submitStatus, message: submitStatus }); }
-      if (u.pathname === '/api/rates') return json({ market_rate: 1, effective_rate: 1, submit_fee_rate: 1, multiplier: 1, discounted_multiplier: 1, multiplier_discount_percent: 0, slipstream_rate: 1 });
+      if (u.pathname === '/api/rates') return json({ market_rate: maraRate, effective_rate: maraRate, submit_fee_rate: maraRate, multiplier: 1, discounted_multiplier: 1, multiplier_discount_percent: 0, slipstream_rate: maraRate });
       throw new Error('world: unstubbed MARA path ' + u.pathname);
     }
 
@@ -224,6 +225,7 @@ function makeWorld() {
     setBurnFolded: (v) => { burnFolded = v; },
     setBurnHomeOnChain: (txid, spkHex) => chainTxs.set(stripHex(txid), { confirmed: true, vout: [{ scriptpubkey: stripHex(spkHex) }] }),
     setSubmitStatus: (s) => { submitStatus = s; },
+    setMaraRate: (v) => { maraRate = v; },
     setRegisterConflict: (v) => { registerConflict = v; },
     setBound: (txid, vout) => boundKeys.add(String(pool.outpointKey(withHex(stripHex(txid).match(/../g).reverse().join('')), vout)).toLowerCase()),
     setLive: (txid, vout) => liveKeys.add(String(pool.outpointKey(withHex(stripHex(txid).match(/../g).reverse().join('')), vout)).toLowerCase()),
@@ -2207,6 +2209,71 @@ function storageContainsPrivkey(storage, priv) {
   r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, maxFeeRate: 10 });
   ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex, 'a rate under the limit signs the burn and clears the note');
 }
+// ==== with no limit named, the burn is held to the return ceiling: a quoted spike signs nothing; a caller that names a higher limit goes ====
+{
+  const world = makeWorld();
+  const ux = makeUx(world, makeMemStorage());
+  let r = await ux.start({
+    note: { txid: NOTE_TXID, vout: NOTE_VOUT, sats: NOTE_SATS, amount: NOTE_AMOUNT, blinding: NOTE_BLINDING },
+    walletPriv: WALLET_PRIV, fundingUtxo: { txid: FUND_TXID_1, vout: 0, value: 30_000 }, feeRate: BASE_RATE,
+  });
+  r = await ux.advance(r.walletPub, r.id);
+  world.setMigrateConfirmed(true);
+  r = await ux.advance(r.walletPub, r.id);
+  r = await ux.advance(r.walletPub, r.id);
+  ok(r.stage === 'traced', 'sanity: the move is confirmed and traced');
+  world.setBurnHomeOnChain(r.burnHome.txid, r.burnHome.spk);
+  world.setMaraRate(2000);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV });
+  ok(r.stage === 'traced' && !r.burn && r.feeWait && r.feeWait.max === ux.RETURN_FEE_CEILING && r.feeWait.rate > ux.RETURN_FEE_CEILING && !r.lastError, `a 2,000 sat/vB quote with no limit named signs nothing (${JSON.stringify(r.feeWait)})`);
+  world.setMaraRate(1);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV });
+  ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex, 'back under the ceiling, the burn is signed');
+}
+// ==== an explicit press ('Burn it': go with no limit named) sends at today's rate past the ceiling; a limit named with it still holds ====
+{
+  const world = makeWorld();
+  const BIG = { txid: '73'.repeat(32), vout: 0, value: 200_000 };
+  const chain = { ...world.chain, getUtxos: async () => [BIG] };
+  const fetchImpl = async (url, opts) => (new URL(url).pathname === `/chain/tx/${BIG.txid}/outspend/${BIG.vout}` ? { ok: true, status: 200, json: async () => ({ spent: false }) } : world.fetchImpl(url, opts));
+  const ux = makeUx({ ...world, chain, fetchImpl }, makeMemStorage());
+  let r = await ux.start({
+    note: { txid: NOTE_TXID, vout: NOTE_VOUT, sats: NOTE_SATS, amount: NOTE_AMOUNT, blinding: NOTE_BLINDING },
+    walletPriv: WALLET_PRIV, fundingUtxo: { txid: FUND_TXID_1, vout: 0, value: 30_000 }, feeRate: BASE_RATE,
+  });
+  r = await ux.advance(r.walletPub, r.id);
+  world.setMigrateConfirmed(true);
+  r = await ux.advance(r.walletPub, r.id);
+  r = await ux.advance(r.walletPub, r.id);
+  ok(r.stage === 'traced', 'sanity: the move is confirmed and traced');
+  world.setBurnHomeOnChain(r.burnHome.txid, r.burnHome.spk);
+  world.setMaraRate(105);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, go: true, maxFeeRate: 50 });
+  ok(r.stage === 'traced' && !r.burn && r.feeWait && r.feeWait.max === 50, `a press that names a limit under the rate is still held (${JSON.stringify(r.feeWait)})`);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV });
+  ok(r.stage === 'traced' && !r.burn && r.feeWait && r.feeWait.max === ux.RETURN_FEE_CEILING && r.feeWait.rate > ux.RETURN_FEE_CEILING, `the background step with no limit is held to the ceiling (${JSON.stringify(r.feeWait)})`);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, go: true });
+  ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex && r.burn.feeRate > ux.RETURN_FEE_CEILING, `'Burn it' with no limit named signs the burn at today's rate past the ceiling (${r.burn && r.burn.feeRate})`);
+}
+{
+  const world = makeWorld();
+  const BIG = { txid: '73'.repeat(32), vout: 0, value: 200_000 };
+  const chain = { ...world.chain, getUtxos: async () => [BIG] };
+  const fetchImpl = async (url, opts) => (new URL(url).pathname === `/chain/tx/${BIG.txid}/outspend/${BIG.vout}` ? { ok: true, status: 200, json: async () => ({ spent: false }) } : world.fetchImpl(url, opts));
+  const ux = makeUx({ ...world, chain, fetchImpl }, makeMemStorage());
+  let r = await ux.start({
+    note: { txid: NOTE_TXID, vout: NOTE_VOUT, sats: NOTE_SATS, amount: NOTE_AMOUNT, blinding: NOTE_BLINDING },
+    walletPriv: WALLET_PRIV, fundingUtxo: { txid: FUND_TXID_1, vout: 0, value: 30_000 }, feeRate: BASE_RATE,
+  });
+  r = await ux.advance(r.walletPub, r.id);
+  world.setMigrateConfirmed(true);
+  r = await ux.advance(r.walletPub, r.id);
+  r = await ux.advance(r.walletPub, r.id);
+  world.setBurnHomeOnChain(r.burnHome.txid, r.burnHome.spk);
+  world.setMaraRate(105);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, go: true, maxFeeRate: 200 });
+  ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex && r.burn.feeRate > ux.RETURN_FEE_CEILING, `a press with a named limit over the ceiling signs (${r.burn && r.burn.feeRate})`);
+}
 // ==== a rate-limited trace is waited out once, and is never reported as a TAC with too many transfers ====
 {
   const note = { txid: NOTE_TXID, vout: NOTE_VOUT, sats: NOTE_SATS, amount: NOTE_AMOUNT, blinding: NOTE_BLINDING };
@@ -2528,6 +2595,32 @@ const startMoved = async (world, ux) => {
   world.setChainTx(moved.reclaim.txid, { confirmed: true });
   const done = await ux.advance(moved.walletPub, moved.id);
   ok(done.stage === 'reclaimed', 'if an earlier pair is mined, the bridge is moved back');
+}
+// The move back's first transaction is on Bitcoin and the second is refused for a missing coin: the row says so in words.
+{
+  const world = makeWorld(), storage = makeMemStorage();
+  const outs = new Map();
+  const fetchImpl = async (url, opts) => {
+    const u = new URL(url), m = /^\/chain\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/.exec(u.pathname);
+    if (m && outs.has(`${m[1]}:${m[2]}`)) return { ok: true, status: 200, json: async () => outs.get(`${m[1]}:${m[2]}`) };
+    return world.fetchImpl(url, opts);
+  };
+  const ux = makeUx({ ...world, fetchImpl }, storage);
+  const r = await startMoved(world, ux);
+  const moved = await ux.reclaim({ rec: r, walletPriv: WALLET_PRIV });
+  world.setMigrateConfirmed(false);
+  const pass = () => ux.advance(moved.walletPub, moved.id).then(() => null, (e) => e);
+  const row = () => ux.list(moved.walletPub).find((x) => x.id === moved.id);
+  // a coin Bitcoin cannot find, with the first transaction there: plain words, and the other transaction named once the TAC is known to be moved
+  world.setChainTx(moved.reclaim.commitTxid, { confirmed: true });
+  world.chain.broadcastWithRetry = async () => { throw new Error('API 400: sendrawtransaction RPC error: {"code":-25,"message":"bad-txns-inputs-missingorspent"}'); };
+  const e2 = await pass();
+  ok(/cannot find a coin this move back uses/.test(e2?.message || '') && !/RPC|missingorspent/.test(e2?.message || '') && row().stage === 'reclaim-sent', 'a missing coin is said in plain words');
+  const taker = '7c'.repeat(32);
+  outs.set(`${r.burnHome.txid}:0`, { spent: true, txid: taker, status: { confirmed: true } });
+  const e3 = await pass();
+  ok(/can no longer go through/.test(e3?.message || '') && e3.message.includes(taker), 'TAC moved by another transaction is said, with its id');
+
 }
 // Signing a move back again is refused over anything Bitcoin has, and when Bitcoin cannot be asked; its coin gone elsewhere takes another coin.
 {

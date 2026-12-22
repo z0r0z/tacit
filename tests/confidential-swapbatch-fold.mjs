@@ -125,6 +125,24 @@ await refunds('extra unclaimed spend', (st) => foldSwapBatch(pool, st, env, txid
 // unclaimed (refund, not skip).
 await refunds('same-commitment extra spend ahead of the real one', (st) => foldSwapBatch(pool, st, env, txid, [{ cx: cInXY.cx, cy: cInXY.cy, asset: ASSET_A, outpoint: ['0x' + '98'.repeat(32), 0] }, ...spends], OPTS));
 
+// Two intents may name one refund key. The guest has no rule against it, so both refunds are onboarded here too.
+{
+  const vIn2 = 500n, rIn2 = 0x1102n, rInBjj2 = 0x9a9an, seed2 = '0x' + 'cd'.repeat(32);
+  const cIn2 = hx(pointToBytes(pedersenCommit(vIn2, rIn2))), cIn2XY = pool.decompressCommitment(cIn2);
+  const cIn2Bjj = hx(packPoint(pedersenBJJ(vIn2, rInBjj2)));
+  const sigma2 = hx(proveXCurveDeterministic({ a: vIn2, r_secp: rIn2, r_BJJ: rInBjj2, seedKey: new Uint8Array(32).fill(8), C_secp: pedersenCommit(vIn2, rIn2), C_BJJ: pedersenBJJ(vIn2, rInBjj2) }).proof);
+  const second = { direction: 0, cInSecp: cIn2, cInBjj: cIn2Bjj, inXcurveSigma: sigma2, minOut: '0', tipAmount: '0', expiryHeight: 99, traderPubkey: TRADER_PUB };
+  second.intentSig = '0x' + Buffer.from(signSchnorr(swapBatchIntentMsg({ poolId, direction: 0, inputOutpoints: [[seed2, 0]], cInSecp: cIn2, cInBjj: cIn2Bjj, inXcurveSigma: sigma2, receiveSpk: RECEIPT_SPK, minOut: '0', tipAmount: '0', tipAsset: 0, expiryHeight: 99, traderPubkey: TRADER_PUB, refundSpk: REFUND_SPK }), TRADER_PRIV)).toString('hex');
+  const one = mkEnv([mkIntent({ expiryHeight: 99 })]);
+  const two = { ...one, nIntents: 2, intents: [one.intents[0], second], receipts: [one.receipts[0], one.receipts[0]] };
+  const st = seed();
+  st.foldOutput(pool.leaf(ASSET_A, cIn2XY.cx, cIn2XY.cy, '0x' + '00'.repeat(32)), pool.outpointKey(seed2, 0), pool.commitmentHash(cIn2XY.cx, cIn2XY.cy), ASSET_A);
+  const w = await foldSwapBatch(pool, st, two, txid, [...spends, { cx: cIn2XY.cx, cy: cIn2XY.cy, asset: ASSET_A, outpoint: [seed2, 0] }], { ...OPTS, receiptSpks: [RECEIPT_SPK, RECEIPT_SPK], refundSpks: [REFUND_SPK, REFUND_SPK] });
+  ok(w && w.refundPaths.length === 2, 'one refund key for two intents → refund both');
+  eq(st.counts().note, 4, 'two refund notes onboarded');
+  eq(st.pools.get(poolId).reserveA + '', reserveA + '', 'two refunds: reserves untouched');
+}
+
 // ── fail-closed gates (skip, no mutation) ──
 const rejects = async (label, st, run) => {
   const before = st.counts().note, rA = st.pools.get(poolId) ? st.pools.get(poolId).reserveA + '' : '-';

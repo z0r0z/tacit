@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import { computeTxid, computeMerkleRoot, mineHeader, varint, cat, makeCoinbaseForEnvTx } from './btc-mini.mjs';
 import { lpAddKernelSig } from './_swapvar-kernel.mjs';
+import { assertSpendable } from './_reflection-spendable.mjs';
 
 const MODE = process.argv[2] === '--expired' ? 'expired' : 'sandwich';
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
@@ -105,4 +106,5 @@ const leaves = state._acc.notes.leaves.map((l) => pool.hx(l).toLowerCase());
 const bothRefunds = leaves.includes(refALeaf.toLowerCase()) && leaves.includes(refBLeaf.toLowerCase());
 console.error(`lp_add v0 REFUND(${MODE}): minted=${minted} floor=${floor} unchanged=${unchanged} bothRefunds=${bothRefunds} twoPaths=${!!(la && la.path0 && la.path1)} newDigest=${input.newDigest}`);
 if (!unchanged || !bothRefunds || !(la && la.path0 && la.path1)) { console.error('FATAL: variant-0 refund did not onboard both refund notes / left reserves untouched'); process.exit(1); }
+await assertSpendable({ pool, state, coords, header: header_blk, tx: txSpec, height: BLOCK_HEIGHT, vouts: [1, 2] });   // both refunds
 console.log(JSON.stringify(input));

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.37;
+
+/// A Bitcoin header chain that anyone extends. `verifyBlock` returns the merkle root of a block on it.
+interface ISignetRelay {
+    function advanceTip(bytes calldata headers) external;
+    function verifyBlock(bytes calldata headers, uint256 height, uint256 confirmations) external view returns (bytes32);
+}
+
+/// @title PraxisLocks
+/// @notice Claims on Praxis locks. A lock is a taproot output whose private key is witness-encrypted, and it is named
+/// here by its output key. One lock carries one claim: reserve the lock, pay it, show the payment. Burning the claim
+/// records the Bitcoin key that the lock is then to be opened for.
+///
+/// Whoever burns a lock's claim is to get the lock's key, and with it everything ever paid to the lock. So:
+/// - Reserve first, and pay only once the reservation is final and `locks(outputKey)` shows you as `reserver`. Never
+///   pay a lock another account reserved, or one whose claim you no longer hold. A reservation never lapses: if it
+///   did, the next account could pay a little, claim, and take what the first one paid.
+/// - Anyone may reserve any lock, so a lock can be taken before its maker's intended payer gets to it.
+/// - `sats` and `deposit` say what was shown to the relay, once. Before relying on a claim, and before a lock is
+///   opened for one, check on Bitcoin itself that the payment is there and unspent.
+///
+/// @dev The relay used on signet checks proof of work and not signet's block signature, and signet's work is small:
+/// the account that reserved a lock can make up a payment to it, and anyone can push the relay onto a made-up branch
+/// and stall claims. Claim soon after paying: a claim carries every header from its block to the relay's tip.
+contract PraxisLocks {
+    struct Lock {
+        address holder; // of the claim; zero before the claim and after the burn
+        uint64 sats; // value of the output that was shown
+        address reserver; // the one account that can claim
+        bytes32 deposit; // the shown payment's txid in internal byte order; nonzero once claimed
+        bytes32 redeemKey; // x-only key named by the burn; written once
+    }
+
+    /// blocks on top of the payment's block
+    uint256 public constant CONFIRMATIONS = 1;
+
+    ISignetRelay public immutable relay;
+
+    /// Slot 0. For a storage proof: a lock's record starts at keccak256(abi.encode(outputKey, uint256(0))), and
+    /// `redeemKey` is the word at that start plus 3.
+    mapping(bytes32 outputKey => Lock) public locks;
+
+    event Published(bytes32 indexed outputKey, address indexed maker, bytes header, bytes shares, string uri);
+    event Reserved(bytes32 indexed outputKey, address indexed by);
+    event Claimed(bytes32 indexed outputKey, address indexed holder, uint64 sats, bytes32 txid, uint256 height);
+    event Transferred(bytes32 indexed outputKey, address indexed from, address indexed to);
+    event Burned(bytes32 indexed outputKey, address indexed holder, bytes32 redeemKey, uint64 sats);
+
+    error Taken();
+    error NotReserver();
+    error AlreadyClaimed();
+    error NotHolder();
+    error NotInBlock();
+    error NotPaid();
+    error BadTx();
+    error Zero();
+
+    constructor(ISignetRelay relay_) {
+        relay = relay_;
+    }
+
+    /// What a maker puts out about a lock: the encrypted share's header, the share's point and proof of possession, and
+    /// where the ciphertext is. Anyone can send this for any lock, and nothing is checked or stored: readers check that
+    /// the shares are signed and add up to the lock's key.
+    function publish(bytes32 outputKey, bytes calldata header, bytes calldata shares, string calldata uri) external {
+        emit Published(outputKey, msg.sender, header, shares, uri);
+    }
+
+    /// Take the lock, once and for good. Do this before paying it.
+    function reserve(bytes32 outputKey) external {
+        Lock storage l = locks[outputKey];
+        if (l.reserver != address(0)) revert Taken();
+        l.reserver = msg.sender;
+        emit Reserved(outputKey, msg.sender);
+    }
+
+    /// Show your payment to a lock you reserved, and hold its claim.
+    /// @param outputKey of the lock
+    /// @param newHeaders headers to extend the relay with first, or empty
+    /// @param headers the payment's block and the blocks on it, up to within six of the relay's tip
+    /// @param height of the payment's block
+    /// @param rawTx the payment without witness data
+    /// @param proof merkle path from the txid, internal byte order
+    /// @param index of the payment in its block
+    /// @param vout the output that pays the lock
+    function claim(
+        bytes32 outputKey,
+        bytes calldata newHeaders,
+        bytes calldata headers,
+        uint256 height,
+        bytes calldata rawTx,
+        bytes32[] calldata proof,
+        uint256 index,
+        uint256 vout
+    ) external {
+        Lock storage l = locks[outputKey];
+        if (l.reserver != msg.sender) revert NotReserver();
+        if (l.deposit != 0) revert AlreadyClaimed();
+        if (newHeaders.length != 0) relay.advanceTip(newHeaders);
+        bytes32 root = relay.verifyBlock(headers, height, CONFIRMATIONS);
+
+        // an inner node of the tree is 64 bytes and must not pass for a transaction
+        if (rawTx.length <= 64) revert BadTx();
+        bytes32 txid = _hash(rawTx);
+        if (_climb(txid, proof, index) != root) revert NotInBlock();
+        uint64 sats = _paid(rawTx, vout, outputKey);
+
+        l.holder = msg.sender;
+        l.sats = sats;
+        l.deposit = txid;
+        emit Claimed(outputKey, msg.sender, sats, txid, height);
+    }
+
+    function transfer(bytes32 outputKey, address to) external {
+        Lock storage l = locks[outputKey];
+        if (l.holder != msg.sender) revert NotHolder();
+        if (to == address(0)) revert Zero();
+        l.holder = to;
+        emit Transferred(outputKey, msg.sender, to);
+    }
+
+    /// Give up the claim and name the Bitcoin key the lock is to be opened for. This cannot be undone, and the key is
+    /// not checked here: make sure it is one you hold.
+    function burn(bytes32 outputKey, bytes32 redeemKey) external {
+        Lock storage l = locks[outputKey];
+        if (l.holder != msg.sender) revert NotHolder();
+        if (redeemKey == 0) revert Zero();
+        l.holder = address(0);
+        l.redeemKey = redeemKey;
+        emit Burned(outputKey, msg.sender, redeemKey, l.sats);
+    }
+
+    /// Bitcoin's double SHA-256
+    function _hash(bytes memory data) private pure returns (bytes32) {
+        return sha256(abi.encodePacked(sha256(data)));
+    }
+
+    /// the merkle root over `node` at position `index`
+    function _climb(bytes32 node, bytes32[] calldata proof, uint256 index) private pure returns (bytes32) {
+        for (uint256 i; i < proof.length; ++i) {
+            node = _hash(index & 1 == 0 ? abi.encodePacked(node, proof[i]) : abi.encodePacked(proof[i], node));
+            index >>= 1;
+        }
+        // a position past the depth of the path
+        if (index != 0) revert NotInBlock();
+        return node;
+    }
+
+    /// The value of output `vout` of `t`, which must pay `OP_1 <outputKey>`. A read past the end of `t` reverts.
+    function _paid(bytes calldata t, uint256 vout, bytes32 outputKey) private pure returns (uint64) {
+        // after the 4 byte version: the inputs, each an outpoint (36 bytes), a script and a sequence (4)
+        (uint256 inputs, uint256 p) = _varint(t, 4);
+        for (uint256 i; i < inputs; ++i) {
+            (uint256 len, uint256 q) = _varint(t, p + 36);
+            p = q + len + 4;
+        }
+        // then the outputs, each a value (8 bytes) and a script
+        (uint256 outputs, uint256 o) = _varint(t, p);
+        if (vout >= outputs) revert NotPaid();
+        for (uint256 i; i < vout; ++i) {
+            (uint256 len, uint256 q) = _varint(t, o + 8);
+            o = q + len;
+        }
+        (uint256 n, uint256 s) = _varint(t, o + 8);
+        if (n != 34 || bytes2(t[s:s + 2]) != 0x5120 || bytes32(t[s + 2:s + 34]) != outputKey) revert NotPaid();
+        return uint64(_little(t, o, 8));
+    }
+
+    function _varint(bytes calldata t, uint256 p) private pure returns (uint256 value, uint256 next) {
+        uint8 first = uint8(t[p]);
+        if (first < 0xfd) return (first, p + 1);
+        if (first == 0xff) revert BadTx();
+        uint256 width = first == 0xfd ? 2 : 4;
+        return (_little(t, p + 1, width), p + 1 + width);
+    }
+
+    /// a little-endian number of `width` bytes at `p`
+    function _little(bytes calldata t, uint256 p, uint256 width) private pure returns (uint256 value) {
+        for (uint256 i = width; i > 0; --i) {
+            value = (value << 8) | uint8(t[p + i - 1]);
+        }
+    }
+}

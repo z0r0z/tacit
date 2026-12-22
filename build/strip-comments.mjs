@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-const KEEP = /^\/\*!|@license|@preserve|sourceMappingURL|@vite-ignore|webpackIgnore|webpackChunkName|#__PURE__|@__PURE__|@ts-|preload-(later|intent):/;     // the last two are the marks build.mjs writes its generated lines between
+const KEEP = /^\/\*!|@license|@preserve|sourceMappingURL|@vite-ignore|webpackIgnore|webpackChunkName|#__PURE__|@__PURE__|@ts-|preload-(later|intent):|front-(sheets|tac):(begin|end)/;     // the last two are the marks build.mjs writes its generated lines between
 const WORD_BEFORE_REGEX = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'instanceof', 'yield', 'await', 'extends']);
 const isIdChar = (c) => /[\w$\u0080-￿]/.test(c);
 

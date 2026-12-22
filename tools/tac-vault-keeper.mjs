@@ -133,7 +133,18 @@ const MAX_CHUNK = BigInt(process.env.LOG_CHUNK || 5000);
 let logChunk = MAX_CHUNK;
 const ONCE = process.env.ONCE === '1';
 
-const cast = (args) => execFileSync('cast', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+// Every `cast` has a time limit: one waiting on a node that never answers would otherwise hold the whole keeper, recording included. A send
+// gets longer than the five minutes it waits for its receipt. A call that is stopped reads as the provider failing, so a read moves on.
+const CAST_TIMEOUT = Number(process.env.CAST_TIMEOUT_SECONDS || 60) * 1000;
+const cast = (args) => {
+  const timeout = args[0] === 'send' ? Math.max(CAST_TIMEOUT, 330e3) : CAST_TIMEOUT;
+  try {
+    return execFileSync('cast', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, killSignal: 'SIGKILL' }).trim();
+  } catch (e) {
+    if (e.code === 'ETIMEDOUT') e.stderr = `cast ${args[0]} timed out after ${timeout / 1000} s`;
+    throw e;
+  }
+};
 const num = (s) => BigInt(s.split(' ')[0]);
 const errLine = (e) => String(e.stderr || e.message).split('\n')[0];
 const log = (...m) => console.log(new Date().toISOString(), ...m);

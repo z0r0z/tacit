@@ -7,6 +7,7 @@
 // One entry per job: true it holds nothing for the key, false it holds a credit, undefined not known (a worker failed or took too long; the page works that one out).
 // null (the whole answer): too few jobs to be worth it, no Workers, none could be made; the page works them all out, as it always did. A scan reads a page of transfers at a
 // time, so the workers are kept `idleMs` after the last batch rather than made again for each; they hold the key until then.
+import { workerCount } from './worker-count.js';
 import { startWorker } from './worker-start.js';
 
 export const CHUNK = 12;
@@ -16,7 +17,7 @@ export const IDLE_MS = 8e3;
 
 export function makeStealthWorkers({
   url = new URL('./stealth-scan-worker.js', import.meta.url),
-  count = () => Math.min(4, Math.max(1, ((globalThis.navigator && globalThis.navigator.hardwareConcurrency) || 2) - 2)),
+  count = () => workerCount(4),
   make = (u) => startWorker(u),
   available = () => typeof Worker === 'function',
   chunk = CHUNK, minJobs = MIN_JOBS, chunkMs = CHUNK_MS, idleMs = IDLE_MS,

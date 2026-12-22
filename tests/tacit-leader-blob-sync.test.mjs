@@ -44,7 +44,7 @@ const rpcServer = () => http.createServer((req, res) => {
       eth_call: () => values[sel[String(params[0].data).slice(0, 10)]] ?? word(0),
       eth_getLogs: () => (params[0].topics?.[0] === T_LANDED && parseInt(params[0].fromBlock, 16) <= 50 && 50 <= parseInt(params[0].toBlock, 16)
         ? [{ topics: [T_LANDED, word(1), pad('0x' + 'cc'.repeat(20))], data: state + root.slice(2), transactionHash: '0x' + 'dd'.repeat(32), blockNumber: '0x32' }] : []),
-      eth_getTransactionByHash: () => ({ input }),
+      eth_getTransactionByHash: () => ({ input, to: BLOCKS }),
     };
     const result = answers[method]?.();
     res.setHeader('content-type', 'application/json');

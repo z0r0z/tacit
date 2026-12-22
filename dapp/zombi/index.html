@@ -12,7 +12,7 @@
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/zombi-pixel.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="assets/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?cb=369f32c1" integrity="sha384-b0ZzrSJGHJbvytJpfuP2szWxT4Uvmrkhz+Zg4z7pXa/MXMY/GHQhCW/Cc0V92SgA">
+<link rel="stylesheet" href="assets/style.css?cb=e5e2bb15" integrity="sha384-cVGZqgSBVYD3L6tXcUgkQKs98GMkhkUEaDBWsFQYZBeQiao1uq/hlXIjYXe5/yrA">
 </head>
 <body data-evidence-sha256="6f927af9b540f02c064c07f94da1a54c21f83804b002e1f6861671c64134be03">
 <a class="skip" href="#plan">Skip to the content</a>
@@ -47,7 +47,7 @@
   <div class="wrap">
     <h1 class="title"><span class="t1">PROJECT</span> <span class="t2">ZOMBI</span></h1>
     <p class="tagline">A rescue plan for Bitcoin and Ethereum if their keys ever break. Watch it, play it, check it.</p>
-    <p class="node-live" data-node-live hidden><span class="nl-dot" aria-hidden="true"></span><span class="nl-k">Live from Tacit&rsquo;s nodes</span> <span class="nl-v"></span></p>
+    <p class="node-live" data-node-live hidden><span class="nl-dot" aria-hidden="true"></span><span class="nl-k">Live from Tacit&rsquo;s nodes</span> <span class="nl-v"></span> <a class="nl-a" href="#record">The record &rarr;</a></p>
 
     <figure class="stage">
       <div class="screen">
@@ -140,13 +140,46 @@
       <ol class="fork">
         <li class="fork-c fork-live"><span class="fork-k">Live</span><h3>Rehearse</h3><p>Weekly checkpoints from Tacit&rsquo;s own nodes, and every rule in the simulator.</p><p class="node-live node-live-card" data-node-live data-node-ckpt hidden><span class="nl-dot" aria-hidden="true"></span><span class="nl-v"></span></p>
           <details class="acc"><summary>More</summary><div class="acc-b"><p>The rules run today in the simulator, with real post-quantum signatures. Tacit&rsquo;s own Bitcoin and Ethereum nodes publish a checkpoint every week that anyone can recompute on their own node.</p></div></details>
-          <a class="fork-a" href="https://node.tacit.finance/checkpoints/latest.json" rel="noopener noreferrer">See the latest checkpoint</a></li>
+          <a class="fork-a" href="#record">See the latest checkpoint</a></li>
         <li class="fork-c fork-next"><span class="fork-k">Next</span><h3>Practice</h3><p>A public devnet where node operators, wallets and exchanges drill it.</p>
           <details class="acc"><summary>More</summary><div class="acc-b"><p>A public devnet of the Tacit (Zombi) chain: patched clients start from a checkpoint and replay every rule, so node operators, wallets and exchanges can drill it before it matters.</p></div></details></li>
         <li class="fork-c fork-need"><span class="fork-k">If needed</span><h3>Fork</h3><p>Nodes start the chain from the last checkpoint before the break.</p>
           <details class="acc"><summary>More</summary><div class="acc-b"><p>Nodes start the Tacit (Zombi) chain from the last checkpoint before the break. Balances carry over as of that block, the tripwire and freeze are on from block one, and owners recover with their post-quantum key or a seed proof. Nobody is forced onto it. It is there for anyone who wants it.</p></div></details>
           <button type="button" class="see-it" data-play="29">&#9654; See it</button></li>
       </ol>
+    </div>
+  </section>
+
+  <section class="sec sec-record" id="record" aria-labelledby="record-h">
+    <div class="wrap">
+      <h2 id="record-h">On record, before the trouble</h2>
+      <figure class="sq">
+        <blockquote cite="https://bitcointalk.org/index.php?topic=191.msg1585#msg1585"><p>&ldquo;If SHA-256 became completely broken, I think we could come to some agreement about what the honest block chain was before the trouble started, lock that in and continue from there with a new hash function.&rdquo;</p></blockquote>
+        <figcaption>satoshi &middot; <a href="https://bitcointalk.org/index.php?topic=191.msg1585#msg1585" rel="noopener noreferrer">June 14, 2010</a></figcaption>
+      </figure>
+      <p class="intro">Tacit&rsquo;s own nodes write that chain down every week: a checkpoint of Bitcoin and Ethereum, and a new hash, SHA3-256, of every Bitcoin block since genesis. Each one is where a recovery fork would start: the <a href="#fork">Tacit (Zombi) chain</a> takes the last checkpoint from before the trouble, and balances carry over as of that block. Watch it, and check it against your own node.</p>
+      <dl class="ck" data-ck hidden>
+        <div><dt>Published</dt><dd data-ck-f="date"></dd></div>
+        <div><dt>Bitcoin block</dt><dd><span data-ck-f="btc-height"></span><code data-ck-f="btc-hash"></code></dd></div>
+        <div><dt>UTXO set hash</dt><dd><code data-ck-f="utxo"></code></dd></div>
+        <div data-ck-rec hidden><dt>Every block, SHA3-256</dt><dd><span data-ck-f="rec-range"></span><code data-ck-f="rec-sha"></code></dd></div>
+        <div><dt>Ethereum finalized block</dt><dd><span data-ck-f="eth-height"></span><code data-ck-f="eth-hash"></code></dd></div>
+        <div><dt>Ethereum state root</dt><dd><code data-ck-f="eth-root"></code></dd></div>
+      </dl>
+      <p class="ck-links"><a class="fork-a" href="https://node.tacit.finance/checkpoints/latest.json" rel="noopener noreferrer">Latest checkpoint</a> <a class="fork-a" href="https://node.tacit.finance/checkpoints/index.json" rel="noopener noreferrer">Every checkpoint</a> <a class="fork-a" href="https://node.tacit.finance/checkpoints/btc-block-sha3-256.bin" rel="noopener noreferrer">Block record, 31 MB</a> <a class="fork-a" href="https://github.com/z0r0z/tacit/blob/main/own-nodes/block-hashes.py" rel="noopener noreferrer">The script</a></p>
+      <details class="acc acc-box"><summary><span class="acc-h">Check it yourself</span><span class="acc-sub">on your own nodes</span></summary><div class="acc-b">
+        <p><b>The whole record.</b> Turn on <code>rest=1</code> in your Bitcoin node, and put the record and the script in one folder.</p>
+        <pre>python3 block-hashes.py --out btc-block-sha3-256.bin --verify</pre>
+        <p>It compares your node&rsquo;s blocks with the record, one by one, and names the first height that differs.</p>
+        <p><b>One block by hand.</b> Block 170 carries Bitcoin&rsquo;s first payment, from Satoshi to Hal Finney. The two commands print the same hash.</p>
+        <pre>bitcoin-cli getblock $(bitcoin-cli getblockhash 170) 0 | xxd -r -p | openssl dgst -sha3-256 -r | cut -c1-64
+xxd -s $((32*170)) -l 32 -p -c 32 btc-block-sha3-256.bin</pre>
+        <p><b>The coins.</b> On Bitcoin Core 29 or newer, holding the blocks back to the checkpoint. Your node may pause its networking while it runs. Its <code>txoutset_hash</code> is the UTXO set hash above.</p>
+        <pre data-ck-f="cmd-btc">bitcoin-cli -rpcclienttimeout=0 -named dumptxoutset utxo.dat rollback=HEIGHT</pre>
+        <p><b>Ethereum.</b> The hash and <code>stateRoot</code> match the two above.</p>
+        <pre data-ck-f="cmd-eth">cast block NUMBER --rpc-url YOUR_NODE</pre>
+      </div></details>
+      <p class="ck-call">Run a node? Check the record and publish your own digest. Every independent copy that matches makes the honest chain easier to agree on.</p>
     </div>
   </section>
 
@@ -667,7 +700,7 @@
 </template>
 
 <script src="assets/lane.js?cb=e6276bb0" integrity="sha384-zmDYnAGjqoo6ZzSRz0YsrI321jqRLJ1leQpcaak+4mUdovCYhH9imLvbO6b7WxoI" defer></script>
-<script src="assets/page.js?cb=624e2a70" integrity="sha384-VeWK3ZJBL41nriRLEhOBYs9dgUxpzIy+wEGc8dkqRbAOYFjQ/buV047mwr3NaRmJ" defer data-sim="assets/sim.js?cb=2ada60e6" data-sim-sri="sha384-X7XEaiXc/cp9m2Q3kGh4O0+sax/Sy4inWdYXP4DgU3apAG/wm9fRymnLtryy/qHY" data-evidence="assets/evidence.js?cb=2a08c3eb" data-evidence-sri="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN" data-lab="assets/lab.js?cb=8b5634e9" data-lab-sri="sha384-q677xhg3dK1vQf4ncLnJGbIBuLJE4SshUCHjotP4iAqczx4fSii7f+EC4JZOAQeL"></script>
+<script src="assets/page.js?cb=a2a8fc9a" integrity="sha384-nABy2K7Agnc3/EsPNaf/My+wJR5XwsPdtedJ3cGvg/r50nrBQIIy3R9XC8/PWAny" defer data-sim="assets/sim.js?cb=2ada60e6" data-sim-sri="sha384-X7XEaiXc/cp9m2Q3kGh4O0+sax/Sy4inWdYXP4DgU3apAG/wm9fRymnLtryy/qHY" data-evidence="assets/evidence.js?cb=2a08c3eb" data-evidence-sri="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN" data-lab="assets/lab.js?cb=8b5634e9" data-lab-sri="sha384-q677xhg3dK1vQf4ncLnJGbIBuLJE4SshUCHjotP4iAqczx4fSii7f+EC4JZOAQeL"></script>
 <script src="assets/support.js?cb=760f1095" integrity="sha384-OktcwequKnXeJiiDbOTJoBojeGE3RIg7inlfwnt99Pii6zh2IH14UMb3slnGXDPM" defer></script>
 </body>
 </html>

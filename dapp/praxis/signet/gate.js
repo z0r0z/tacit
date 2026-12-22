@@ -1,0 +1,228 @@
+// Calls to PraxisLocks, the pool over it and their signet header relay, and what a claim takes from an Esplora API.
+// The page and tools/praxis-gate.mjs both use this.
+
+export const SELECTOR = {
+  claim: '34a7e1c1', reserve: '432ced04', burn: 'd0f52984', transfer: '79ce9fac', publish: '3831694a',
+  locks: 'ed5e8437', advanceTip: 'b09e9e05', tipHeight: '1fd4827a', tip: '2755cd2d', blockHeight: '59a53331',
+  initTestnetGenesis: 'adb2360e',
+  // PraxisPool
+  list: '13d49a8b', book: '67cdfcaa', bookedBy: '8a1964b5', deposit: '197e9c95', redeem: 'b31597ad', poolLocks: 'f557ab03', size: '949d225d',
+  totalSupply: '18160ddd', balanceOf: '70a08231', curator: 'e66f53b7', relay: 'b59589d1',
+  // the pool's canonical token
+  token: 'fc0c546a', minter: 'fe6d8124', decimals: '313ce567',
+};
+export const TOPIC = {
+  published: '0xd1d12debf2dfa2d82b1bf79bd9640d925a62fc8a9fb8b27d5561cfb9ae222047',
+  reserved: '0x4963513eca575aba66fdcd25f267aae85958fe6fb97e75fa25d783f1a091a221',
+  claimed: '0x09dc69381014d61c24bc5578732f8833eb039f947ae62129ecf9d830f25a1d1e',
+  burned: '0x40eae64ba84de4e66b25187e5fb099f317db74961a411760355a4ebed5b2810f',
+  transferred: '0x7b97c62130aa09acbbcbf7482630e756592496f1759eaf702f469cf64dfb7794',
+};
+export const CONFIRMATIONS = 1;
+// headers in one advanceTip. Each costs Sepolia about 700k gas, where new storage is dear, and one transaction
+// gets 16,777,216 (EIP-7825)
+const BATCH = 20;
+
+const strip0x = (h) => String(h).replace(/^0x/, '').toLowerCase();
+export const reverseHex = (h) => strip0x(h).match(/../g).reverse().join('');
+
+const word = (v) => BigInt(v).toString(16).padStart(64, '0');
+const fixed = (h) => {
+  const x = strip0x(h);
+  if (!/^[0-9a-f]{64}$/.test(x)) throw new Error('expected 32 bytes: ' + h);
+  return x;
+};
+const dynamic = (h) => {
+  const x = strip0x(h);
+  if (x.length % 2) throw new Error('odd hex');
+  return word(x.length / 2) + x.padEnd(Math.ceil(x.length / 64) * 64, '0');
+};
+
+// args: ['uint', v] | ['bytes32', h] | ['address', a] | ['bytes', h] | ['bytes32[]', [h]] | ['string', s]
+export function encodeCall(selector, args) {
+  const head = [], tail = [];
+  let offset = 32 * args.length;
+  const push = (body) => { head.push(word(offset)); tail.push(body); offset += body.length / 2; };
+  for (const [type, v] of args) {
+    if (type === 'uint') head.push(word(v));
+    else if (type === 'bytes32') head.push(fixed(v));
+    else if (type === 'address') head.push(strip0x(v).padStart(64, '0'));
+    else if (type === 'bytes') push(dynamic(v));
+    else if (type === 'string') push(dynamic([...new TextEncoder().encode(v)].map((b) => b.toString(16).padStart(2, '0')).join('')));
+    else if (type === 'bytes32[]') push(word(v.length) + v.map(fixed).join(''));
+    else throw new Error('type ' + type);
+  }
+  return '0x' + selector + head.join('') + tail.join('');
+}
+
+export const reserveData = (outputKey) => encodeCall(SELECTOR.reserve, [['bytes32', outputKey]]);
+export const burnData = (outputKey, redeemKey) => encodeCall(SELECTOR.burn, [['bytes32', outputKey], ['bytes32', redeemKey]]);
+export const advanceData = (headers) => encodeCall(SELECTOR.advanceTip, [['bytes', headers]]);
+export const publishData = ({ outputKey, header, shares, uri }) =>
+  encodeCall(SELECTOR.publish, [['bytes32', outputKey], ['bytes', header], ['bytes', shares], ['string', uri]]);
+const shown = (selector, c) => encodeCall(selector, [
+  ['bytes32', c.outputKey], ['bytes', c.newHeaders], ['bytes', c.headers], ['uint', c.height],
+  ['bytes', c.rawTx], ['bytes32[]', c.proof], ['uint', c.index], ['uint', c.vout],
+]);
+export const claimData = (c) => shown(SELECTOR.claim, c);
+// the pool takes the same proof of a payment
+export const depositData = (c) => shown(SELECTOR.deposit, c);
+export const listData = (outputKey) => encodeCall(SELECTOR.list, [['bytes32', outputKey]]);
+export const bookData = (outputKey) => encodeCall(SELECTOR.book, [['bytes32', outputKey]]);
+export const redeemData = (outputKey, redeemKey) => encodeCall(SELECTOR.redeem, [['bytes32', outputKey], ['bytes32', redeemKey]]);
+
+/** the struct `locks(outputKey)` returns */
+export function parseLock(result) {
+  const w = strip0x(result).match(/.{64}/g);
+  const address = (x) => '0x' + x.slice(24);
+  return {
+    holder: address(w[0]), sats: BigInt('0x' + w[1]), reserver: address(w[2]), deposit: w[3], redeemKey: w[4],
+    claimed: BigInt('0x' + w[3]) !== 0n, burned: BigInt('0x' + w[4]) !== 0n,
+  };
+}
+
+/** a transaction without its witness data, as its txid is taken over */
+export function stripWitness(raw) {
+  const x = strip0x(raw);
+  const byte = (i) => parseInt(x.slice(2 * i, 2 * i + 2), 16);
+  if (byte(4) !== 0) return x;
+  const varint = (p) => {
+    const f = byte(p);
+    if (f < 0xfd) return [f, p + 1];
+    const width = f === 0xfd ? 2 : 4;
+    let v = 0;
+    for (let i = width; i > 0; i--) v = v * 256 + byte(p + i);
+    return [v, p + 1 + width];
+  };
+  const start = 6;
+  let [inputs, p] = varint(start);
+  for (let i = 0; i < inputs; i++) { const [len, q] = varint(p + 36); p = q + len + 4; }
+  let [outputs, o] = varint(p);
+  for (let i = 0; i < outputs; i++) { const [len, q] = varint(o + 8); o = q + len; }
+  return x.slice(0, 8) + x.slice(2 * start, 2 * o) + x.slice(-8);
+}
+
+export function esplora(base, fetchImpl = (...a) => fetch(...a)) {
+  const text = async (path) => {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetchImpl(base + path, { signal: AbortSignal.timeout(20_000) });
+      if (res.ok) return (await res.text()).trim();
+      if (attempt >= 3 || (res.status !== 429 && res.status < 500)) throw new Error(`${path}: ${res.status}`);
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
+  };
+  const json = async (path) => JSON.parse(await text(path));
+  const hashAt = (height) => text(`/block-height/${height}`);
+  const header = async (height) => {
+    const h = await text(`/block/${await hashAt(height)}/header`);
+    if (!/^[0-9a-f]{160}$/.test(h)) throw new Error('bad header at ' + height);
+    return h;
+  };
+  /** the headers of heights from..to, joined */
+  const headers = async (from, to) => {
+    const out = new Array(Math.max(0, to - from + 1));
+    let next = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (next < out.length) { const i = next++; out[i] = await header(from + i); }
+    }));
+    return out.join('');
+  };
+  return {
+    text, json, hashAt, header, headers,
+    tipHeight: async () => Number(await text('/blocks/tip/height')),
+    tx: (txid) => json(`/tx/${txid}`),
+    rawTx: (txid) => text(`/tx/${txid}/hex`),
+    merkleProof: (txid) => json(`/tx/${txid}/merkle-proof`),
+    outspend: (txid, vout) => json(`/tx/${txid}/outspend/${vout}`),
+    address: (a) => json(`/address/${a}`),
+    utxos: (a) => json(`/address/${a}/utxo`),
+  };
+}
+
+/**
+ * BIP350: the address of a taproot output, which a Praxis lock's output key is. The witness v1 program takes the
+ * bech32m checksum, which the vendored bech32 encoder does not offer. hrp is 'tb' on signet and 'bc' on mainnet.
+ * The key comes as 32 bytes or as their hex, whichever the caller holds.
+ */
+export function taprootAddress(hrp, outputKey) {
+  const alphabet = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const key = outputKey instanceof Uint8Array ? outputKey : fixed(outputKey).match(/../g).map((b) => parseInt(b, 16));
+  if (key.length !== 32) throw new Error('expected 32 bytes: ' + outputKey);
+  const words = [1];
+  let acc = 0, bits = 0;
+  for (const byte of key) {
+    acc = (acc << 8) | byte;
+    for (bits += 8; bits >= 5; bits -= 5) words.push((acc >> (bits - 5)) & 31);
+  }
+  if (bits) words.push((acc << (5 - bits)) & 31);
+  const chars = [...hrp].map((c) => c.charCodeAt(0));
+  let c = 1;
+  for (const v of [...chars.map((x) => x >> 5), 0, ...chars.map((x) => x & 31), ...words, 0, 0, 0, 0, 0, 0]) {
+    const top = c >> 25;
+    c = ((c & 0x1ffffff) << 5) ^ v;
+    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((g, i) => { if ((top >> i) & 1) c ^= g; });
+  }
+  c ^= 0x2bc830a3;
+  const checksum = Array.from({ length: 6 }, (_, i) => (c >> (5 * (5 - i))) & 31);
+  return hrp + '1' + [...words, ...checksum].map((w) => alphabet[w]).join('');
+}
+
+/** what claimPlan reads from the header relay. `call(to, data)` is an eth_call. */
+export const relayView = (call, relay) => ({
+  tipHeight: async () => Number(BigInt(await call(relay, '0x' + SELECTOR.tipHeight))),
+  knows: async (hash) => BigInt(await call(relay, encodeCall(SELECTOR.blockHeight, [['bytes32', hash]]))) !== 0n,
+});
+
+/** the highest block at or below `from` that the relay holds and the explorer still has on its chain */
+export async function sharedHeight({ chain, relay, from }) {
+  for (let back = 0; !(await relay.knows(reverseHex(await chain.hashAt(from)))); back++, from--) {
+    // as far back as the proof of a payment could still fit one transaction
+    if (back >= 2016) throw new Error('the relay and the explorer share no recent block');
+  }
+  return from;
+}
+
+/** the headers of heights above..to, in the batches advanceTip is sent */
+export async function headerBatches({ chain, above, to }) {
+  const batches = [];
+  for (let at = above + 1; at <= to; at += BATCH) batches.push(await chain.headers(at, Math.min(to, at + BATCH - 1)));
+  return batches;
+}
+
+/**
+ * What it takes to claim `outputKey` with the payment `txid`.
+ * relay: { tipHeight(): Promise<number>, knows(hashInternal): Promise<boolean> }
+ * Returns { wait } while the payment lacks blocks, else { advances: [headers], claim } where each of `advances`
+ * is sent first with advanceTip and `claim` is the argument of claimData.
+ */
+export async function claimPlan({ chain, relay, txid, outputKey, confirmations = CONFIRMATIONS }) {
+  const key = fixed(outputKey);
+  const tx = await chain.tx(txid);
+  // the largest output to the lock: a pool deposit needs one of its size
+  const vout = tx.vout.reduce((best, o, i) => (o.scriptpubkey === '5120' + key && (best < 0 || o.value > tx.vout[best].value) ? i : best), -1);
+  if (vout < 0) throw new Error('this transaction does not pay the lock');
+  if (!tx.status.confirmed) return { wait: confirmations + 1 };
+  const height = tx.status.block_height;
+  const tip = await chain.tipHeight();
+  if (tip < height + confirmations) return { wait: height + confirmations - tip };
+
+  const from = await sharedHeight({ chain, relay, from: Math.min(await relay.tipHeight(), tip) });
+  const end = Math.max(height + confirmations, from);
+  const advances = await headerBatches({ chain, above: from, to: end });
+
+  const proof = await chain.merkleProof(txid);
+  if (proof.block_height !== height) throw new Error('the payment moved to another block, try again');
+  return {
+    advances: advances.slice(0, -1),
+    claim: {
+      outputKey: key,
+      newHeaders: advances.at(-1) || '',
+      headers: await chain.headers(height, end),
+      height,
+      rawTx: stripWitness(await chain.rawTx(txid)),
+      proof: proof.merkle.map(reverseHex),
+      index: proof.pos,
+      vout,
+    },
+  };
+}

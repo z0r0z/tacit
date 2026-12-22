@@ -1,0 +1,70 @@
+name: Starfish JS suites
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+    paths: &starfish
+      - 'tests/starfish-*.test.mjs'
+      - 'tests/esplora-route.test.mjs'
+      - 'tests/route-api.test.mjs'
+      - 'tests/tacit-chain-reads-route.test.mjs'
+      - 'tests/wallet-prompts.test.mjs'
+      - 'discord/panel.js'
+      - 'tests/lib/**'
+      - 'tests/_jsdom.mjs'
+      - 'tests/package.json'
+      - 'tests/package-lock.json'
+      - 'starfish-leader/**'
+      - 'tacit-leader/**'
+      - 'contracts/starfish/**'
+      # The old HOUSE() getter guard scans all of dapp, server and tools.
+      - 'dapp/**'
+      - 'server/**'
+      - 'tools/**'
+      - 'worker/src/**'
+      - 'worker-relay/src/lib/**'
+      - 'docs/V2*.md'
+      - 'docs/TACITBLOCKS-V2*.md'
+      - 'docs/TacitV2*.md'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/contracts-ci.yml'
+      - '.github/workflows/starfish-js.yml'
+  push:
+    branches: [main]
+    paths: *starfish
+  workflow_dispatch:
+
+concurrency:
+  group: starfish-js-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  starfish:
+    name: Starfish Node tests (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20'
+          package-manager-cache: false
+      # The Move relay imports @noble/hashes via worker/src/ip-bucket.js.
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      # The tracker DOM test uses the Node 20 compatible jsdom pinned in tests.
+      - run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+      # Explicit filenames bypass the runner's default worker/relay selection.
+      - name: Run Starfish, routing and wallet prompt suites
+        run: >-
+          node tools/run-js-suites.mjs --offline --jobs 2 --retries 0
+          tests/starfish-*.test.mjs
+          tests/esplora-route.test.mjs
+          tests/route-api.test.mjs
+          tests/tacit-chain-reads-route.test.mjs
+          tests/wallet-prompts.test.mjs

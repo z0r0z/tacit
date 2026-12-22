@@ -82,7 +82,7 @@ test('zapShieldPlan: the note is a whole number of the pool\'s units, and a swap
 
 // ── the card: zapOne ──
 const grab = (src, re, end = '\n}\n') => { const i = src.search(re); assert.ok(i >= 0, `${re} is in the source`); return src.slice(i, src.indexOf(end, i) + end.length); };
-const zapOneOfSrc = cardSrc.slice(cardSrc.indexOf('const zapOneOf = '), cardSrc.indexOf('// The buy as ONE transaction'));
+const zapOneOfSrc = cardSrc.slice(cardSrc.indexOf('const zapOneOf = '), cardSrc.indexOf('async function zapOne('));
 const zapOneSrc = grab(cardSrc, /^async function zapOne\(/m);
 function cardWith({ coin = { ticker: 'x:spx', id: '0xid', tdec: 8, scale: '1', sym: 'SPX' }, quote, host = {}, chainT = 1_800_000_000 } = {}) {
   const log = { said: [], quoted: [], hosted: [], requotes: 0 };

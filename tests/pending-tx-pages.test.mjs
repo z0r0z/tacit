@@ -265,7 +265,7 @@ test('front page: learnSeen keeps the sender and nonce from the wallet\'s own no
 
 test('front page: a wallet\'s transaction gets the guess for its entry, unless a real look already has it', async () => {
   const A = await import('../dapp/activity.js');
-  const body = cut(src('index.html'), 'function guessFor(hash, chainId, n0, what) {', '\n// What a transaction is, learned', 'guessFor');
+  const body = cut(src('index.html'), 'function guessFor(hash, chainId, n0, what) {', '\nasync function learnSeen(', 'guessFor');
   const make = (items) => new Function('actGet', 'actPut', 'guessSeen', `${body}\nreturn guessFor;`)((id) => items.get(id), (id, p) => Object.assign(items.get(id), p), A.guessSeen);
   const id = `tx:1:${orig.hash}`, what = { from: me, to: pool, value: 5n, data: call.input };
   let items = new Map([[id, { kind: 'tx', status: 'pending' }]]);

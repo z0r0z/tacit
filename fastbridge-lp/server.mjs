@@ -21,10 +21,13 @@ const DRY = process.argv.includes('--dry-run');
 const cfgPath = resolve(process.env.FB_LP_CONFIG || 'fastbridge-lp/config.json');
 const { applyEnv } = await import('./lib/env-config.mjs');
 const pairLib = await import('./lib/pair.mjs');
+const tethLib = await import('./lib/teth.mjs');
 let C;
-try { C = applyEnv(JSON.parse(readFileSync(cfgPath, 'utf8'))); if (pairLib.isPair(C)) C = pairLib.pairConfig(C); } catch (e) { console.error(String((e && e.message) || e)); process.exit(1); }
+try { C = applyEnv(JSON.parse(readFileSync(cfgPath, 'utf8'))); if (tethLib.isTeth(C)) C = tethLib.tethConfig(C); else if (pairLib.isPair(C)) C = pairLib.pairConfig(C); } catch (e) { console.error(String((e && e.message) || e)); process.exit(1); }
 // BTC-ETH pair mode (lib/pair.mjs): a provider of Bitcoin for ETH and ETH for Bitcoin, priced from a feed of ETH per BTC, with a key of its own
 const PAIR = pairLib.isPair(C);
+// tETH mode (lib/teth.mjs): pool ether for tETH locked on Bitcoin, with a key of its own
+const TETH = tethLib.isTeth(C);
 const keyHex = String(process.env.FB_LP_KEY || '').trim().replace(/^0x/, '');
 if (!/^[0-9a-f]{64}$/i.test(keyHex)) { console.error('FB_LP_KEY must be 64 hex characters (set it in the environment)'); process.exit(1); }
 const log = (o) => console.log(JSON.stringify({ ts: new Date().toISOString(), ...o }));
@@ -66,9 +69,11 @@ globalThis.localStorage = makeFileStorage(resolve(C.dataDir || 'fastbridge-lp/da
 const savedLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
 delete globalThis.location;
 const { prims } = makeBtcWallet({ priv: key, hrp: network === 'mainnet' ? 'bc' : 'tb', fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
-const builder = makeAdaptorBtcTx({ prims, kit: tacitKit(tacit) });
 const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, fetchImpl: (u, o) => fetch(u, o), network, logStore: makeFileLogStore(resolve(C.dataDir || 'fastbridge-lp/data', 'logs')) });
 if (savedLocation) Object.defineProperty(globalThis, 'location', savedLocation);
+const tethSide = TETH ? await import('../dapp/fastbridge-teth.js') : null;
+// a tETH provider's Bitcoin transactions are bound transfers homed to this pool
+const builder = TETH ? tethSide.tethBtcTx({ prims, kit: tacitKit(tacit), binding: ux.chainBindingHex(), claimToTaproot: true }) : makeAdaptorBtcTx({ prims, kit: tacitKit(tacit) });
 // What the relay will not send (its free settles for the day are used up, it is held, it is busy) this process sends from its own account, the
 // Ethereum address of the key, which holds the ETH for it. The settle is tried first, so one the pool would refuse costs nothing.
 const acct = ux.account(key);
@@ -98,10 +103,10 @@ const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, wal
 // bumpLock). The TAC provider keeps its three-block estimate unless its config says otherwise: its quotes ask the user for the fee of its take.
 // Our own node (when the list names it) is asked alone for a fee estimate: the shared explorers rate limit those calls and the node needs no second opinion
 const ownBtc = (C.btcBases || []).find((b) => { try { return new URL(b).hostname === 'node.tacit.finance'; } catch { return false; } }) || null;
-const btcFees = { ...(ownBtc ? { ownBase: ownBtc } : {}), feeTarget: String(C.btcFeeTarget ?? (PAIR ? '1' : '3')), minFeeRate: Number(C.btcMinFeeRate ?? (PAIR ? 2 : 1)) };
+const btcFees = { ...(ownBtc ? { ownBase: ownBtc } : {}), feeTarget: String(C.btcFeeTarget ?? (PAIR || TETH ? '1' : '3')), minFeeRate: Number(C.btcMinFeeRate ?? (PAIR || TETH ? 2 : 1)) };
 const btc = makeNodeBtcChain({
   bases: C.btcBases, tacit, prims, builder, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]),
-  poolAddress: C.poolAddress, binding: ux.chainBindingHex(), keccak256: keccak_256, secp, log, ...btcFees,
+  poolAddress: C.poolAddress, binding: ux.chainBindingHex(), keccak256: keccak_256, secp, log, ...btcFees, boundNotes: TETH,
 });
 
 // the price: read now and again every `rate.everySecs`; with none the provider quotes nothing and says so (a provider never prices from a feed it cannot read)
@@ -121,7 +126,7 @@ let leanBps = 0;
 const quoteRate = () => { const r = rateFeed && rateFeed.rate(); return r && leanBps ? applySkew(r, leanBps) : r; };
 const withMkt = (store) => (PAIR ? { ...store, put: async (rec) => { if (rec && rec.id && !rec.mkt) { const m = rateFeed.rate(); if (m) rec = { ...rec, mkt: { num: String(m.num), den: String(m.den) }, ...(leanBps ? { leanBps } : {}) }; } return store.put(rec); }, get: store.get.bind(store), list: store.list.bind(store), del: store.del ? store.del.bind(store) : undefined, problems: store.problems ? store.problems.bind(store) : () => [] } : store);
 const poolTurn = makeSerial();
-if (PAIR) for (const k of ['prepare', 'lockOp']) { const f = evm[k]; if (typeof f === 'function') evm[k] = (...a) => poolTurn(() => f(...a)); }
+if (PAIR || TETH) for (const k of ['prepare', 'lockOp']) { const f = evm[k]; if (typeof f === 'function') evm[k] = (...a) => poolTurn(() => f(...a)); }
 
 // The flat part of the fee following the provider's own network cost (lib/flatfee.mjs): off unless FB_LP_DYNAMIC_FEE=on. Reads the fee estimate the provider already
 // warms and the relay's fee for a pool note, every 30 s; a read that fails keeps the last good one for a while, then the configured flat fees apply.
@@ -151,7 +156,7 @@ const confs = (C.policy.confs || [['0', 1]]).map(([from, n]) => [BigInt(from), n
 const tacUnits = (t) => { const [whole, frac = ''] = String(t).split('.'); return BigInt(whole) * 10n ** 8n + BigInt(frac.padEnd(8, '0').slice(0, 8)); };
 const config = {
   claimPub: Buffer.from(prims.wallet.pub).toString('hex'), csvBlocks: C.csvBlocks ?? 144, alertSecs: C.alertSecs ?? 3600, reserve: C.reserve, inventory: C.inventory,
-  lowFree: (PAIR ? C.lowFreeEth : C.lowFreeTac) != null ? tacUnits(PAIR ? C.lowFreeEth : C.lowFreeTac) : null,    // what is left to lend, an amount with up to 8 places (TAC, or ETH for a pair provider)
+  lowFree: (PAIR || TETH ? C.lowFreeEth : C.lowFreeTac) != null ? tacUnits(PAIR || TETH ? C.lowFreeEth : C.lowFreeTac) : null,    // what is left to lend, an amount with up to 8 places (TAC, or ETH for a pair provider)
   lowEth: C.lowEth != null ? tacUnits(C.lowEth) * 10n ** 10n : null,        // an ETH amount ("0.002") in wei: the units helper reads up to 8 places
   quote: { ...C.quote, btcAsset: C.btcAsset, evmAsset: C.evmAsset, ...(PAIR ? { rate: () => quoteRate() } : {}), ...(flat ? { flatFee: () => flat.fwd() } : {}) },
   policy: {
@@ -161,6 +166,11 @@ const config = {
     minConfsFor: (v) => confs.reduce((n, [from, c]) => (BigInt(v) >= from ? c : n), confs[0][1]),
   },
 };
+if (TETH) {
+  // only a lock the reflection will fold is paid for (dapp/fastbridge-teth.js), and the ad says so, so a page picks notes that pass
+  config.anyTac = false;
+  config.policy.screen = tethSide.tethLockScreen({ binding: ux.chainBindingHex(), live: tethSide.liveReader({ base: process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance', network }), tacit, fetchTx: (id) => btc.fetchTx(id) });
+}
 const data = resolve(C.dataDir || 'fastbridge-lp/data');
 // a pair provider with no price quotes nothing: said, and again each alertSecs while it stays so, and once when the price is back
 if (PAIR) {
@@ -279,6 +289,37 @@ else if (ropts) {
   setInterval(async () => { if (rbusy) return; rbusy = true; try { await reverse.tick(); } catch (e) { log({ level: 'error', msg: 'reverse tick failed', error: String((e && e.message) || e).slice(0, 200) }); } finally { rbusy = false; } }, (C.tickSecs ?? 15) * 1000);
   handle = routed(service.handle, reverse.handle);
   log({ level: 'info', msg: 'the reverse side is on: the TAC and the sats at this Bitcoin address are what it sells and what it pays fees from', reverseAddress: rbtc.address, maxOpen: ropts.maxOpen, maxTac: String(ropts.maxLocked), csvBlocks: ropts.csvBlocks, feeBps: ropts.quote.feeBps });
+}
+// a tETH provider's takes go back to its pool ether by themselves (lib/teth-recycle.mjs)
+if (TETH && !DRY) {
+  const { makeTethRecycle } = await import('./lib/teth-recycle.mjs');
+  const { p2trAddress } = await import('../dapp/crossout-notes.js');
+  const { hexToBytes: bytesOf } = await import('../dapp/vendor/tacit-deps.min.js');
+  const taproot = p2trAddress(prims.wallet.xonly(), network === 'mainnet' ? 'bc' : 'tb');
+  const api = String(process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance').replace(/\/$/, '');
+  const recycle = makeTethRecycle({
+    tacit, prims, priv: key, ux, keccak256: keccak_256, hexToBytes: bytesOf, log, alert, fetchTx: (id) => btc.fetchTx(id),
+    utxos: async () => {
+      for (const b of C.btcBases) {
+        try { const r = await fetch(`${b.replace(/\/$/, '')}/address/${taproot}/utxo`, { signal: AbortSignal.timeout(20000) }); if (r.ok) return r.json(); } catch { /* the next explorer */ }
+      }
+      throw new Error('no explorer answered for the Taproot address');
+    },
+    witnessFor: async (body) => {
+      const r = await fetch(`${api}/reflection/note-witness?network=${network}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error(`the relay could not say whether a note is ready (${r.status})`);
+      return r.json();
+    },
+  });
+  setInterval(() => { recycle.step().catch((e) => log({ level: 'warn', msg: 'the takes could not be looked at', error: String((e && e.message) || e).slice(0, 160) })); }, (C.recycleEverySecs ?? 300) * 1000).unref();
+  log({ level: 'info', msg: 'takes go back to the pool by themselves', taprootAddress: taproot });
+}
+// a tETH provider's upkeep (lib/teth-upkeep.mjs): auto-shield, note merges, low-funds alerts
+if (TETH && !DRY) {
+  const { makeTethUpkeep } = await import('./lib/teth-upkeep.mjs');
+  const upkeep = makeTethUpkeep({ C, key, ux, btc, service, swapStore, asset: C.evmAsset, poolTurn, turn, data, log, alert });
+  upkeep.start();
+  handle = upkeep.wrap(handle);
 }
 if (PAIR && !DRY) {
   const { wireAutomation } = await import('./lib/automation-wire.mjs');

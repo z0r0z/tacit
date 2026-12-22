@@ -40,6 +40,16 @@ test('every service the relay depends on is declared', () => {
   for (const n of ['tacit-settle', 'tacit-eth-state', 'tacit-monitor']) ok(svc(n), `${n} is missing`);
 });
 
+test('no service lists a setting twice', () => {
+  // The 2026-12-03 blueprint sync took the first of two SETTLE_RECEIPT_WAIT_MS entries, so a value that had been changed by
+  // adding a second one went back from 24000 to 48000.
+  for (const s of relay.services) {
+    const keys = envKeys(s);
+    const twice = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))];
+    ok(!twice.length, `${s.name} lists ${twice.join(', ')} twice`);
+  }
+});
+
 test('no signing key is declared for a service that only reads', () => {
   // SETTLE_KEY is set on tacit-settle in the dashboard, never in the blueprint; the monitor is outside the shared group (which carries
   // RELAY_KEY and the prover key) and names the two wallets it watches by address.

@@ -87,13 +87,14 @@ async function readWithProgress(resp, total, progress) {
 }
 
 // base: where pin.json and the artifacts are served. readFile(name) → bytes replaces fetch (Node).
-export function makePoolClient({ api = POOL_API, relayApi = null, base = '/btc-pool/', fetchImpl = (...a) => globalThis.fetch(...a), readFile = null, store = browserStore(), scanWorkers = sharedScanWorkers } = {}) {
+// relayFetch: the fetch for the relayer's calls alone (info, quote, submit, status), which hold an exit script and a spend: the page gives the private route's here. Default: fetchImpl.
+export function makePoolClient({ api = POOL_API, relayApi = null, base = '/btc-pool/', fetchImpl = (...a) => globalThis.fetch(...a), relayFetch = null, readFile = null, store = browserStore(), scanWorkers = sharedScanWorkers } = {}) {
   const baseUrl = base.endsWith('/') ? base : base + '/';
   let pinP = null;
   const cache = new Map();
 
-  async function getJson(url, init) {
-    const r = await fetchImpl(url, { cache: 'no-store', signal: AbortSignal.timeout?.(60_000), ...init });   // never hangs a payment
+  async function getJson(url, init, send = fetchImpl) {
+    const r = await send(url, { cache: 'no-store', signal: AbortSignal.timeout?.(60_000), ...init });   // never hangs a payment
     const j = await r.json().catch(() => null);
     if (!r.ok) {
       const e = new Error(j?.error || `${url}: HTTP ${r.status}`);
@@ -355,10 +356,11 @@ export function makePoolClient({ api = POOL_API, relayApi = null, base = '/btc-p
   // The relayer can be mounted on the replay service, but both deployed networks run it as its own origin,
   // so it gets its own base. Defaults to `api`, which is the mounted-together case.
   const rApi = relayApi || api;
-  const relayInfo = async () => { try { return await getJson(`${rApi}/btc-pool/relay/info`); } catch (e) { if (e.status === 404) return null; throw e; } };
-  const quote = (body) => getJson(`${rApi}/btc-pool/relay/quote`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const submit = (body) => getJson(`${rApi}/btc-pool/relay/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const relayStatus = (id) => getJson(`${rApi}/btc-pool/relay/status/${id}`);
+  const viaRelay = (url, init) => getJson(url, init, relayFetch || fetchImpl);
+  const relayInfo = async () => { try { return await viaRelay(`${rApi}/btc-pool/relay/info`); } catch (e) { if (e.status === 404) return null; throw e; } };
+  const quote = (body) => viaRelay(`${rApi}/btc-pool/relay/quote`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const submit = (body) => viaRelay(`${rApi}/btc-pool/relay/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const relayStatus = (id) => viaRelay(`${rApi}/btc-pool/relay/status/${id}`);
 
   return { pin, system, artifactBytes, artifactsCached, status, allNotes, feedHas, path, nullifier, exit, envelope, walletNotes, scanMine, anchorAndPaths, relayInfo, quote, submit, relayStatus, api };
 }

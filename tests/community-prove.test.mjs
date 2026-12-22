@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PROVE_URL, cleanAddress, proveCommand, tacText, utcDay, mineTerms, mineLines, perPoint } from '../dapp/community-prove.js';
+import { PROVE_URL, cleanAddress, proveCommand, tacText, utcDay, mineTerms, mineLines, perPoint, paidAtProof } from '../dapp/community-prove.js';
 
 const ADDR = '0x1234567890abcdef1234567890abcdef12345678';
 const OTHER = '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd';
@@ -125,4 +125,26 @@ test('nothing is promised when mining does not pay: off, ended, no terms today, 
   // A pool that does not say the daily limit still gets the per-proof line.
   const l = mineLines({ terms: { pointsPerProof: 20 } }, MINE, { nowSec: NOW });
   assert.equal(l.pays, 'Up to 0.2 TAC a proof');
+});
+
+// The pool's two-part pay (terms.landing, terms.work), as the live pool sent it on 2026-12-06: a quarter of a proof's points at the proof, the rest when its deposit lands.
+const LAND = { landing: { windowSecs: 259200 }, work: { pct: 25, budget: 25000 } };
+test('what is paid at the proof follows the pool\'s own sum', () => {
+  assert.equal(paidAtProof(20, { ...POOL.terms, ...LAND }), 5);
+  assert.equal(paidAtProof(15, { ...POOL.terms, ...LAND }), 4, 'rounded as the pool rounds it');
+  assert.equal(paidAtProof(1, { ...POOL.terms, ...LAND }), 1, 'a work share is at least a point');
+  assert.equal(paidAtProof(20, POOL.terms), 20, 'no landing rule: every point at the proof');
+  assert.equal(paidAtProof(20, { landing: { windowSecs: 259200 } }), 0, 'a landing rule with no work share: nothing until it lands');
+  assert.equal(paidAtProof(20, { landing: { windowSecs: 259200 }, work: { pct: 100 } }), 20);
+  assert.equal(paidAtProof(0, { ...POOL.terms, ...LAND }), 0);
+  assert.equal(paidAtProof(20, { landing: { windowSecs: null }, work: { pct: null } }), 20, 'the page\'s own cleaned terms of a pool with no landing');
+});
+
+test('with a landing rule the card says both: what the proof pays, and the most once the deposit lands', () => {
+  const pool = { ...POOL, terms: { pointsPerProof: 20, proofsPerMinerDay: null, ...LAND } };
+  assert.equal(mineLines(pool, MINE, { nowSec: NOW }).pays, '0.05 TAC a proof, up to 0.2 once its deposit lands');
+  assert.equal(mineLines(pool, MINE, { dayPoints: 10000, nowSec: NOW }).pays, '0.02 TAC a proof today, up to 0.1 once its deposit lands', 'at the day\'s own rate (0.005 a point: 5 points are 0.025, said as 0.02), once the points outgrow the amount');
+  assert.equal(mineLines({ ...pool, terms: { ...pool.terms, work: { pct: 0 } } }, MINE, { nowSec: NOW }).pays, 'Up to 0.2 TAC a proof, paid when its deposit lands');
+  assert.equal(mineTerms(pool, MINE, NOW).atProofPoints, 5);
+  assert.equal(mineLines(POOL, MINE, { nowSec: NOW }).pays, 'Up to 0.2 TAC a proof, up to 30 a day', 'no landing rule: the old line');
 });

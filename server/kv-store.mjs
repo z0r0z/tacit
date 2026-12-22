@@ -45,9 +45,22 @@ function encodeValue(value) {
   throw new TypeError('KV put: unsupported value type (expected string, ArrayBuffer, or TypedArray)');
 }
 
+// A TTL's expiry, rounded UP to a step of a tenth of the TTL (at most 5 minutes), so a key lives at most 10% longer than
+// asked and never shorter. The step is what keeps a key rewritten often, such as a per-IP token bucket put on every
+// request with a one-hour TTL, writing the same expires_at again and again: postgres can then update the row in place
+// (a HOT update) instead of adding a new entry to every index on kv, which it must do whenever an indexed column such
+// as expires_at changes. Workers KV, the API this shim stands in for, never promised a key expires to the second.
+export const TTL_STEP_MAX_MS = 300_000;
+export function ttlExpiry(ttlSeconds, now = Date.now()) {
+  const ms = Number(ttlSeconds) * 1000;
+  const at = now + ms;
+  const step = Math.min(TTL_STEP_MAX_MS, Math.floor(ms / 10));
+  return step >= 1 ? Math.ceil(at / step) * step : at;
+}
+
 function expiresAtFrom(opts = {}) {
   if (opts.expiration != null) return Number(opts.expiration) * 1000; // absolute epoch seconds (import path)
-  if (opts.expirationTtl != null) return Date.now() + Number(opts.expirationTtl) * 1000;
+  if (opts.expirationTtl != null) return ttlExpiry(opts.expirationTtl);
   return null;
 }
 
@@ -113,6 +126,20 @@ export function createKVNamespace(driver, ns) {
     // capped, so it returns the true total rather than a page.
     async count({ prefix = '' } = {}) {
       return driver.count(ns, { prefix });
+    },
+
+    // Another non-Workers extension: the one safe way to read-modify-write a JSON key more than one
+    // caller can post to. fn gets the key's current parsed value, or `init` if there is none, and its
+    // return becomes both the stored value and this call's result; the driver guarantees no other
+    // withLock call on this exact key runs at the same time, no matter which process or connection it
+    // comes from. get() + put() on such a key is a race: see worker/src/qday-board.js's history.
+    async withJsonLock(key, init, fn, { expirationTtl } = {}) {
+      const expiresAt = expirationTtl == null ? null : ttlExpiry(expirationTtl);
+      const out = await driver.withLock(ns, key, async (buf) => {
+        const cur = buf ? JSON.parse(decodeValue(buf, 'text')) : init;
+        return encodeValue(JSON.stringify(await fn(cur)));
+      }, { expiresAt });
+      return JSON.parse(decodeValue(out, 'text'));
     },
   };
 }

@@ -41,12 +41,20 @@ export function payPoints(max, secs, pay) {
   return Math.max(1, Math.round(m * (s >= floor ? pct : 1 - ((1 - pct) * (s - full)) / (floor - full))));
 }
 
-// The pool's pay rule in a line, from its own terms (see payPoints): '' when the terms are not read or pay every proof the same.
-export function payRuleText(pay, points) {
+// How long a window is, in the biggest whole unit: "3 days", "12 hours".
+const windowWords = (secs) => { const s = Number(secs); if (!(s > 0)) return ''; const d = Math.round(s / 86400), h = Math.round(s / 3600); return s >= 86400 ? `${d} ${d === 1 ? 'day' : 'days'}` : `${h} ${h === 1 ? 'hour' : 'hours'}`; };
+
+// The pool's pay rule in a line, from its own terms (see payPoints): '' when the terms are not read or pay every proof the same. `land` is the pool's
+// two-part pay (`pct`: the share paid when a proof is proved, `windowSecs`: how long its deposit has to land for the rest) and adds that to the line.
+export function payRuleText(pay, points, land = null) {
   const m = Number(points), full = Number(pay?.fullSecs), floor = Number(pay?.floorSecs), pct = Number(pay?.floorPct);
   if (!(m > 0) || !(floor > full) || !(pct >= 0 && pct < 100)) return '';
   const t = (s) => (s < 120 ? `${s} s` : `${Math.round(s / 60)} min`);
-  return `A proof pays up to ${m} points: all of them within ${t(full)}, down to ${pct === 50 ? 'half' : `${pct}%`} at ${t(floor)} and after.`;
+  const speed = `A proof pays up to ${m} points: all of them within ${t(full)}, down to ${pct === 50 ? 'half' : `${pct}%`} at ${t(floor)} and after.`;
+  const share = Number(land?.pct), win = windowWords(land?.windowSecs);
+  if (!(win && share >= 0 && share < 100)) return speed;
+  const first = share === 0 ? 'None of it' : share === 25 ? 'A quarter' : share === 50 ? 'Half' : `${share}%`;
+  return `${speed} ${first} is paid when it is proved, the rest when its deposit lands on the pool, within ${win}.`;
 }
 
 // A proof's reward: its points times what a point is paid (perPoint in community-prove.js), null when nothing is paid.
@@ -126,7 +134,7 @@ export function cleanBlock(b) {
   return { height: Number(b.height), ethBlock: nat(b.ethBlock), notes: nat(b.notes), spent: nat(b.spent), deposits: nat(b.deposits), points: nat(b.points),
     hash: H32.test(String(b.hash)) ? String(b.hash) : '', tx: H32.test(String(b.tx)) ? String(b.tx) : '', prover: addrOr(b.prover) || undefined, house: b.house === true };
 }
-export const cleanProof = (p) => (p && (p.house === true || addrOr(p.miner)) ? { at: nat(p.at), miner: addrOr(p.miner) || undefined, house: p.house === true, points: nat(p.points), secs: nat(p.secs) } : null);
+export const cleanProof = (p) => (p && (p.house === true || addrOr(p.miner)) ? { at: nat(p.at), miner: addrOr(p.miner) || undefined, house: p.house === true, points: nat(p.points), pending: nat(p.pending), secs: nat(p.secs) } : null);
 export const cleanMiner = (m) => (m && addrOr(m.miner) ? { miner: addrOr(m.miner), proofs: nat(m.proofs), points: nat(m.points) } : null);
 // A day row's work, without pretending that a pool proof and a GPU-board job are the same unit. The short form fits the leaderboard;
 // the long form is for this address's own receipt. A pool-only fallback still works before the board tally has been read.
@@ -154,3 +162,40 @@ export function dayTotals(poolMiners = [], boardMiners = []) {
   }
   return out;
 }
+
+// Where an address stands in a day's work (dayTotals, the board's own order: points, then proofs): its place, how many have work, and the one
+// just above it with the points it would take to pass (or, at the top, how far ahead it is). `rank` is null when the address has no work in the day. The board draws this same order.
+// What one address earned on a paid day, cut from that day's public record (the points service's /mine/day/<n>: every address's proofs and points for the day, and what each was
+// credited). Null when the answer is not a record, so a day that failed to read is never taken for a day with nothing in it.
+export function dayOf(j, me) {
+  const r = j && j.record, a = String(me || '').toLowerCase();
+  if (!a || !r || !Array.isArray(r.tally)) return null;
+  const t = r.tally.find((x) => x && String(x.miner).toLowerCase() === a);
+  const c = Array.isArray(r.credits) ? r.credits.find((x) => x && String(x.address).toLowerCase() === a) : null;
+  return { proofs: nat(t?.proofs), points: nat(t?.points), wei: /^\d+$/.test(String(c?.wei ?? '')) ? String(c.wei) : '0' };
+}
+
+// Days in a row on which an address earned points, counting back from `day` (today, a UTC day number): `days` maps a day number to dayOf's answer for it, and `paidToday` is
+// whether the address has earned today. A day not yet earned does not end the run until it is over: with nothing today, the run is yesterday's and back, and `risk` says it ends tonight.
+export function streak(days, day, paidToday) {
+  let n = paidToday ? 1 : 0, d = day - 1;
+  while (days.get(d)?.points > 0) { n++; d--; }
+  return { days: n, risk: !paidToday && n > 0 };
+}
+
+export function standing(day, me) {
+  const a = String(me || '').toLowerCase();
+  const all = [...(day instanceof Map ? day.values() : [])].sort((x, y) => y.points - x.points || y.proofs - x.proofs);
+  const i = a ? all.findIndex((m) => String(m.miner).toLowerCase() === a) : -1;
+  if (i < 0) return { n: all.length, rank: null, above: null, share: 0 };
+  const mine = all[i], above = i > 0 ? all[i - 1] : null, below = all[i + 1] || null;
+  return { n: all.length, rank: i + 1, lead: !above && below ? mine.points - below.points : 0, above: above ? { miner: above.miner, rank: i, need: Math.max(1, above.points - mine.points + 1) } : null,
+    // how far up the climb is: this address's points against the next one's (1 at the top)
+    share: above && above.points > 0 ? Math.min(1, mine.points / above.points) : 1 };
+}
+
+// How many nodes are at work now, for the crowd row. The page can name only some of them (`named`: the proofs of the last twenty minutes, the nodes grinding salts, the GPUs
+// on the board, this page's own prover or tab). The pool counts the rest as it hands out work: every node that asked in the last thirty seconds (`asking`) and every lease
+// under way (`leased`: a node that is proving is not asking). The two overlap by an amount the page cannot see, so the count is the larger of them: never more than there are,
+// and not the few that proved in the last twenty minutes while hundreds wait for work.
+export const nodesOnline = (named, pool) => Math.max(nat(named), nat(pool?.asking) + nat(pool?.leased));

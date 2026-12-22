@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, existsSync, statSync, readdirSync, mkdirSy
 import { join, dirname, sep } from 'node:path';
 import os from 'node:os';
 import { killCheck, describeChange } from './plant.mjs';
+import { runConfined } from './sandbox.mjs';
 import { changedPaths } from './stage.mjs';
 
 // Never shown to the model (it could ask for them and put them in a PR), and never written.
@@ -269,7 +270,7 @@ export function makeHands({ repo, noweb, testsOnly = false, targets = null }) {
   }
   function runTest(rel) {
     const t0 = Date.now();
-    const r = spawnSync('node', ['--require', noweb, rel], { cwd: repo, encoding: 'utf8', timeout: 90000, killSignal: 'SIGKILL', maxBuffer: 16 << 20, env: scrubbedEnv() });
+    const r = runConfined('node', ['--require', noweb, rel], { cwd: repo, encoding: 'utf8', timeout: 90000, killSignal: 'SIGKILL', maxBuffer: 16 << 20, env: scrubbedEnv() });
     const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
     const tail = `${r.stdout || ''}\n${r.stderr || ''}`.trim().split('\n').slice(-40).join('\n');
     return { rel, ok: r.status === 0 && !timedOut, timedOut, ms: Date.now() - t0, tail, summary: `${timedOut ? 'TIMED OUT' : r.status === 0 ? 'PASSED' : 'FAILED'} (${rel}, ${Math.round((Date.now() - t0) / 100) / 10} s)\n${clip(tail, 2500)}` };

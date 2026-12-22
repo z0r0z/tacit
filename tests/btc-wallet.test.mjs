@@ -247,5 +247,32 @@ activeAccount = null;
   ok('login signs once the connected account is active again', signerCalls.length === 1 && bytesToHex(wallet.pub) === goodAnchor.tacitPubkey);
 }
 
+reset();
+{
+  globalThis.CustomEvent = dom.window.CustomEvent;
+  globalThis.customElements = dom.window.customElements;
+  customElements.define('sats-connect-wallet-provider-selector', class extends dom.window.HTMLElement {});
+  const calls = [];
+  const provider = (name) => ({
+    async request(method) {
+      calls.push(`${name}:${method}`);
+      const result = method === 'getAccounts'
+        ? [{ address: ENROLLED_ADDR, publicKey: goodAnchor.btcPubkey, purpose: 'payment', network: 'mainnet' }]
+        : { signature: b64(SIG_A) };
+      return { jsonrpc: '2.0', id: 'wallet-picker-test', result };
+    },
+  });
+  window.XverseProviders = { BitcoinProvider: provider('Xverse') };
+  window.LeatherProvider = provider('Leather');
+  await extWallet.connectSatsConnect('XverseProviders.BitcoinProvider');
+  const xverse = extWallet.state;
+  await extWallet.connectSatsConnect('LeatherProvider');
+  await btcWallet._signOnce('test', 'ecdsa');
+  extWallet.state = xverse;
+  await btcWallet._signOnce('test', 'ecdsa');
+  ok('each Bitcoin wallet row keeps account and signature requests on the selected provider',
+    calls.join(',') === 'Xverse:getAccounts,Leather:getAccounts,Leather:signMessage,Xverse:signMessage');
+}
+
 console.log(`\n${pass} passed, ${fail} failed.`);
 process.exit(fail === 0 ? 0 : 1);

@@ -10,7 +10,7 @@ import { verifySchnorr } from '../dapp/bulletproofs.js';
 import * as adaptor from '../dapp/adaptor-signature.js';
 import {
   makeTacitChainLock, lockBytes, lockOp, claimMessage, LOCK_TAG, presignClaim, verifyClaimPresign, completeClaim, secretFromClaim,
-  claimTooLate, SETTLE_CLAIM, SETTLE_REFUND, TIME_WINDOW,
+  claimTooLate, SETTLE_CLAIM, SETTLE_REFUND, TIME_WINDOW, CLAIM_MARGIN,
 } from '../dapp/tacit-chain-lock.js';
 
 const poseidon = (xs) => ({ 2: poseidon2, 3: poseidon3, 4: poseidon4 })[xs.length](xs);
@@ -62,7 +62,10 @@ test('a claim adapted to T: the chain\'s BIP-340 check takes it and the other pa
 });
 
 test('a claim too close to its deadline is not made', () => {
-  const now = 1_800_000_000;
-  assert.ok(!claimTooLate(now + 3600 + TIME_WINDOW, now, 3600));
-  assert.ok(claimTooLate(now + 3600 + TIME_WINDOW - 1, now, 3600));
+  const now = 1_800_000_000, forceDelay = 3600, window = 600;
+  const need = forceDelay + window + TIME_WINDOW + CLAIM_MARGIN;
+  assert.ok(!claimTooLate(now + need, now, forceDelay, window));
+  assert.ok(claimTooLate(now + need - 1, now, forceDelay, window));
+  assert.ok(!claimTooLate(BigInt(now + need), now, forceDelay, window), 'a u64 deadline as the lock holds it');
+  assert.throws(() => claimTooLate(now + need, now, forceDelay), /WINDOW/, 'a missing delay is not read as time to spare');
 });

@@ -182,6 +182,42 @@ test('TAC back from Ethereum (a cross-out mint at the Taproot address) is made r
   assert.equal(env.opcode, 0x39);
 });
 
+test('tETH: made ready in its own sizes, back to Ethereum with no fee (the pool takes none), and back to the trading address as a bound transfer', async () => {
+  const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
+  const rT = scalar('teth-note'), src = etchNote({ ticker: 'TETH', value: 300_000n, r: rT, script: own });
+  T._testSetScanHoldingsOverride(() => new Map([[TETH, { utxos: [{ utxo: { txid: src.txid, vout: 0, value: 546, status: { confirmed: true } }, amount: 300_000n, blinding: rT }] }]]));
+  const fees = [], ux2 = { ...ux, quoteTransferFee: async (amount, ticker) => { fees.push(ticker); return 10_000n; } };
+  const bt = await openBound({ T, withKey: async (fn) => fn(T), ux: ux2, priv, pubHex: bytesToHex(T.wallet.pub), fetchImpl, bases: ['https://explorer.test/api'], witnessBase: 'https://relay.test', hrp: 'tb', returnedNotes: async () => [], asset: TETH, ticker: 'tETH', feeTicker: null, min: 100_000n, max: 50_000_000n });
+  await assert.rejects(bt.bind({ amount: 50_000n }), /between 0\.001 and 0\.5 tETH/);
+  W.live.add(liveKey(src.txid, 0)); W.reflected.clear(); W.storage.clear(); W.posted.length = 0;
+  const { txid } = await bt.bind({ amount: 300_000n });
+  assert.ok(T.noteJustSpent(src.txid, 0), 'the wallet drops the spent note at once, so no list shows it twice');
+  const { parseTx } = await import('../worker-relay/src/lib/btc-pool-chain.js');
+  const view = (hex) => { const p = parseTx(hexToBytes(hex)).tx; return { vin: p.vin.map((i) => ({ txid: i.txid, vout: i.vout, witness: i.witness.map(bytesToHex) })), vout: p.vout.map((o) => ({ scriptpubkey: bytesToHex(o.scriptPubKey), value: Number(o.value) })) }; };
+  const bind = { txid, status: { confirmed: true, block_height: W.tip - 30 }, ...view(W.posted[1]) };
+  // the points service reads the same envelope for the pool it is bound to
+  const { boundTarget, boundNullifier } = await import('../worker-relay/src/lib/points-btchold.js');
+  assert.equal(boundTarget(bind), BINDING);
+  W.txs.set(txid, bind); W.taprootUtxos = [{ txid, vout: 0, value: 546, status: { confirmed: true, block_height: W.tip - 30 } }];
+  const [waiting] = await bt.bound();
+  assert.deepEqual([waiting.amount, waiting.state], [300_000n, 'waiting']);
+  W.reflected.add(pool.btcNoteLeafBound('0x' + TETH, ...Object.values(pool.commitXY(waiting.amount, word(waiting.blinding))), '0x' + bytesToHex(prims.wallet.xonly()), BINDING));
+  await bt.bound(); W.storage.set(slot(W.root, 78), word(1)); W.storage.set(word(79), W.spentRoot);
+  const [ready] = await bt.bound();
+  assert.equal(ready.state, 'ready');
+  assert.equal(boundNullifier({ amount: ready.amount, blinding: word(ready.blinding), authKey: '0x' + bytesToHex(prims.wallet.xonly()), binding: BINDING }), ready.lane.nullifier, 'the nullifier the service watches is the one the fast lane records');
+  await bt.move(ready);
+  const x = exits.at(-1);
+  assert.deepEqual([fees, x.fee, x.notes[0].value, x.selfRelay, x.waitOpts], [[], 0n, '300000', false, { viaRelay: true }], 'no fee is asked or bound, and the job goes unsealed');
+  W.posted.length = 0;
+  await bt.unbind(ready);
+  assert.ok(T.noteJustSpent(ready.txid, ready.vout));
+  const back = view(W.posted[1]), env = T.txOutputEnvelope(back);
+  assert.equal(env.opcode, 0x39, 'a bound transfer: only TAC folds a plain one');
+  assert.equal(back.vout[0].scriptpubkey, bytesToHex(own), 'to the trading address');
+  assert.equal(boundTarget(back), BINDING);
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log(`  ok ${name}`); } catch (e) { failed++; console.log(`  FAIL ${name}\n    ${e.stack?.split('\n').slice(0, 4).join('\n    ')}`); }

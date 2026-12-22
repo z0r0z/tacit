@@ -1,0 +1,6 @@
+name = "tacit-proofs"
+version = "0.1.0"
+defaultTargets = ["Tacit"]
+
+[[lean_lib]]
+name = "Tacit"

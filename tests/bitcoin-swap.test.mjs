@@ -141,6 +141,10 @@ console.log('\nThe fees:');
   ok('it asks for sats in whole 500s, with room beyond the fees', need % 500 === 0 && need >= 3900, String(need));
 }
 
+// Pool swaps and adds use only notes reflection tracks: every note in this file is tracked unless a case says otherwise.
+const ALL_TRACKED = { get: () => ({ tracked: true }), size: 1 };
+dapp._testSetTrackedNotes(ALL_TRACKED);
+
 console.log('\nThe swap refuses before it sends anything:');
 {
   broadcasts = [];
@@ -150,6 +154,21 @@ console.log('\nThe swap refuses before it sends anything:');
   ok('a pair with no pool', await refuses(() => dapp.bitcoinSwap({ ...ARGS, toAid: 'dd'.repeat(32) }), /no pool/));
   ok('more than the key holds', await refuses(() => dapp.bitcoinSwap({ ...ARGS, amountIn: 5000n }), /exceeds free balance/));
   ok('and nothing was broadcast by any of them', broadcasts.length === 0, `${broadcasts.length} broadcasts`);
+}
+
+console.log('\nA pool swap whose notes reflection does not track:');
+{
+  newCoins();
+  dapp._testSetTrackedNotes({ get: () => null, size: 0 });
+  ok('is refused before anything is sent, in plain words', await refuses(() => dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n }), /can't be used in the pool right now/));
+  ok('and nothing was broadcast', broadcasts.length === 0, `${broadcasts.length}`);
+  dapp._testSetTrackedNotes(ALL_TRACKED);
+}
+
+console.log('\nThe replay check reads the chain height:');
+{
+  const c = await dapp.bitcoinPoolCheck(POOL_ID);
+  ok('the pool replay gets a block height and goes on (it gave up here, silently, until 2026-12-02)', !/tip height/i.test(String(c.reason || '')), JSON.stringify(c, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 200));
 }
 
 console.log('\nA swap that goes out:');
@@ -207,6 +226,18 @@ console.log('\nWhat a swap paid to the Taproot address:');
   swapAccepted = { accepted: true, outcome: 'pass_through', delta_out_actual: null, receipt: null, pass_reason: 'floor miss', refund_amount: '2000' };
   dapp.clearValidatorCaches();
   ok('a swap that was refunded has no receipt to list', (await dapp.swapReceiptNotes()).length === 0);
+  {
+    // a refund as the pool records it: what was paid in, back in the same output, committed under the swap's own blinding
+    const rw = await import('../dapp/bulletproofs.js'), dec = (await import('../worker/src/index.js')).decodeTSwapVarPayload(new Uint8Array(env));
+    const back = Buffer.from(rw.pedersenCommit(2000n, BigInt('0x' + dec.r_receipt)).toRawBytes(true)).toString('hex');
+    swapAccepted = { accepted: true, outcome: 'passthrough', delta_out_actual: null, refund_amount: '2000', pass_reason: 'slippage', receipt: { asset_id: TETH, commitment: back } };
+    dapp.clearValidatorCaches();
+    const got = await dapp.swapReceiptNotes();
+    ok('a refunded swap\'s tokens are listed where they landed, with the token paid in', got.length === 1 && got[0].vout === 1 && got[0].amount === 2000n && got[0].assetIdHex === TETH, got.map((n) => `${n.amount} ${n.assetIdHex.slice(0, 6)}`).join());
+    swapAccepted = { ...swapAccepted, refund_amount: '2001' };
+    dapp.clearValidatorCaches();
+    ok('and not at an amount the output does not commit to', (await dapp.swapReceiptNotes()).length === 0);
+  }
   receiptUtxos = [{ txid: 'ab'.repeat(32), vout: 1, value: 546, status: { confirmed: true } }];
   ok('an output of some other transaction is not a swap\'s receipt', (await dapp.swapReceiptNotes()).length === 0);
   receiptUtxos = [];
@@ -278,6 +309,8 @@ console.log('\nWhat became of a sent swap:');
 // ── liquidity: the pool page (bitcoinPoolRead), the key's position, and the add (bitcoinPoolAdd), checked against what the pool's indexer runs on it ──
 console.log('\nThe pool, as the Pool view reads it:');
 const worker = await import('../worker/src/index.js');
+worker.AMM_HELD_POOLS?.clear();   // the scan sections below replay this pool's own transactions with no pool held
+if (worker.AMM_MAINNET_FOLLOW) worker.AMM_MAINNET_FOLLOW.all = false;
 const REAL_ID = 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79';
 const bp = await import('../dapp/bulletproofs.js');
 const RA2 = 178275n, RB2 = 20668520n, SH = 1911566n, LP_AID = '1f11752812aad46b9e5a58b0510b98493c71da53ce675284bc3e59e46d8dd8c3';
@@ -550,6 +583,24 @@ console.log('\nSats an earlier swap left at the Taproot address:');
   receiptUtxos = [];
   ok('with nothing stranded it says so and sends nothing', await refuses(() => dapp.recoverStrandedSwapSats(), /no sats from earlier swaps/) && broadcasts.length === 1);
   globalThis.fetch = net;
+}
+
+console.log('\nNotes of two kinds are never spent together:');
+{
+  const TE = TETH, n = (txid, amount) => ({ utxo: { txid: txid.padEnd(64, '0'), vout: 1 }, amount: BigInt(amount) });
+  const inSet = n('d7ca56da', 180000), outSet = n('177a1f3e', 49999), inSet2 = n('079dc4fd', 48000);
+  const set = { get: (txid) => (txid.startsWith('d7ca56da') || txid.startsWith('079dc4fd') ? { asset: TE } : null) };
+  const refuses = async (f) => { try { await f(); return false; } catch (e) { return !!e.noteMix; } };
+  // the 2026-12-02 case: a 50,000 cut from 180,000 (in the set) and 49,999 (not): the picker took the small one first and joined them
+  const p1 = await dapp._pickUnmixed(TE, [outSet, inSet], 50000n, { tracked: set });
+  ok('the cut is taken from the note in the set alone, never joined with the other', p1.length === 1 && p1[0] === inSet, p1.map((x) => String(x.amount)).join());
+  ok('an amount that needs both kinds is refused', await refuses(() => dapp._pickUnmixed(TE, [inSet, outSet], 200000n, { tracked: set })));
+  const p2 = await dapp._pickUnmixed(TE, [inSet, inSet2], 200000n, { tracked: set });
+  ok('notes all in the set still go together', p2.length === 2);
+  const p3 = await dapp._pickUnmixed(TE, [outSet, n('aaaa', 10)], 50000n, { tracked: set });
+  ok('notes all outside the set still go together', p3.length === 2);
+  ok('one note is never refused, even with no set', (await dapp._pickUnmixed(TE, [inSet], 1000n, { tracked: null })).length === 1);
+  ok('with no readable set, joining notes is refused, not done blind', await refuses(() => dapp._pickUnmixed(TE, [inSet, outSet], 200000n, { tracked: null })));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

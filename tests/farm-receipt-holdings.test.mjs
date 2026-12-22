@@ -3,6 +3,7 @@
 // harvest the worker never applied is not counted, even with an opening for it on file. Mocked chain; no network.
 //
 // Run (Node 22): node --no-experimental-global-navigator tests/farm-receipt-holdings.test.mjs
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import assert from 'node:assert/strict';
 import { JSDOM } from './_jsdom.mjs';
 import { randomBytes } from 'node:crypto';
@@ -70,6 +71,15 @@ const scan = async () => { T.invalidateHoldingsCache(); T.clearValidatorCaches()
 const bal = (h) => h.get(REWARD_ASSET)?.balance ?? 0n;
 
 const real = harvestTx('a1', 70n), forged = harvestTx('b2', 5_000_000n);
+// Where a reflection runs, a farm-minted note is also the one its checked set holds: the set here holds the true note at each farm output.
+const { keccak_256: _k256 } = await import('@noble/hashes/sha3');
+const _trackedNotes = new Map();
+const track = (txid, vout, asset, cHex) => {
+  const a = secp.ProjectivePoint.fromHex(cHex).toAffine(), be = (n) => n.toString(16).padStart(64, '0');
+  _trackedNotes.set(`${txid}:${vout}`, { asset, commitmentHash: Buffer.from(_k256(Buffer.from(be(a.x) + be(a.y), 'hex'))).toString('hex'), authKey: '00'.repeat(32), bound: false });
+};
+T._testSetTrackedNotes({ height: 10_000_000, size: 1, get: (t, v) => _trackedNotes.get(`${t}:${v}`) || null });
+track(real.txid, 1, REWARD_ASSET, real.note.commitment);
 receipts.set(real.txid, { kind: 'harvest', farm_id: '07'.repeat(32), note: real.note });
 walletUtxos = [real.utxo, forged.utxo];
 // An opening for the unapplied harvest is on file, as one rebuilt from its envelope would be.

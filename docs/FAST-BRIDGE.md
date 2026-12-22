@@ -155,7 +155,7 @@ lock), and a bridge that ends is said once. `?fast=0` turns the preference off i
   arriving together cannot both be given what is left for one. A reservation is extended once, by a transaction that pays the take, and one
   transaction stands for one quote.
 - A lock is made from a pool note of exactly the amount. When there is none, one is cut from a larger note, once, and
-  the tries that follow are spaced by growing waits, since each reads the wallet's notes.
+  the tries that follow are spaced by waits that grow to a minute, since each reads the wallet's notes.
 - No claim is built with less than `minClaimSecs` left before the deadline: a claim that is sent and misses the
   deadline still publishes `t`.
 - Time on Ethereum is the latest block's timestamp. The Ethereum locker refunds only after the deadline plus a margin,

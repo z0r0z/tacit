@@ -358,18 +358,20 @@ test('an LP with no note of the exact size has one made, once, and does not look
   assert.equal(w.evm.locks.leaves.length, 1);
 });
 
-test('an LP that cannot make a note of the exact size tries at a slowing pace and gives up when it is too late to lock', async () => {
+test('an LP that cannot make a note of the exact size tries again within a minute and gives up when it is too late to lock', async () => {
   const w = world({ funds: 0 });
   let prepares = 0, tries = 0;
+  const at = [];
   w.lEvmCtx.prepare = async () => { prepares++; throw new Error('no single note covers the amount'); };
   const lockOp = w.lEvmCtx.lockOp;
-  w.lEvmCtx.lockOp = async (a) => { tries++; return lockOp(a); };
+  w.lEvmCtx.lockOp = async (a) => { tries++; at.push(w.clock.now()); return lockOp(a); };
   await w.start();
   await w.run(async () => (await w.lp())?.phase === 'aborted');
   const lp = await w.lp();
   assert.match(lp.why, /too late to lock/);
   assert.equal(w.evm.locks.leaves.length, 0, 'nothing was locked');
-  assert.ok(tries <= 30, `${tries} tries in about three hours`);
+  const gaps = at.slice(1).map((t, i) => t - at[i]);
+  assert.ok(Math.min(...gaps) >= 30, `two tries ${Math.min(...gaps)} s apart`);   // never faster than the first retry (buildRetrySecs); the wait grows to buildRetryMaxSecs
   assert.ok(prepares >= 5 && prepares === tries, `${prepares} prepares, ${tries} tries`);
   assert.match(lp.lastError || '', /no single note covers/);
 });

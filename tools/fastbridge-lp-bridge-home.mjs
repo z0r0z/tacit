@@ -11,8 +11,8 @@
 //   tick    one pass of the page's bridge routine over every bridge this tool started (burn, wait, prove, mint). Run it every few minutes; --watch keeps going
 //   status  the bridges this tool started, and where each stands (reads the file only)
 //
-//   --count N         how many notes (plan 2, start 1)
-//   --max-fee R       refuse to start while a step would cost more than R sat/vB (20)
+//   --count N         how many notes, integer 1 to 40 (plan 2, start 1)
+//   --max-fee R       finite non-negative fee ceiling in sat/vB (20); 0 refuses positive-fee starts
 //   --inventory FILE  the inventory's results (default $TMPDIR/fastbridge-lp-inventory.json); notes in it classed `bridgeable` are the candidates
 //   --home DIR        where it keeps its state (default ~/.tacit-lp-bridge-home)
 //   EXPECT_ADDRESS    refuse to run unless the key's Bitcoin address starts with this (a wrong key moves nothing)
@@ -28,11 +28,14 @@ const args = process.argv.slice(2);
 const mode = ['plan', 'start', 'tick', 'status'].includes(args[0]) ? args[0] : 'plan';
 const flag = (n, d = null) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const SEND = args.includes('--send'), WATCH = args.includes('--watch');
-const COUNT = Number(flag('--count', mode === 'start' ? 1 : 2)), MAX_FEE = Number(flag('--max-fee', 20));
+const countArg = flag('--count', mode === 'start' ? 1 : 2), feeArg = flag('--max-fee', 20);
+const COUNT = Number(countArg), MAX_FEE = Number(feeArg);
+const die = (m, c = 1) => { console.log(m); process.exit(c); };
+// Validate before reading the key or loading wallet dependencies; NaN would disable the fee comparison.
+if (!Number.isInteger(COUNT) || COUNT < 1 || COUNT > 40) die('--count must be an integer from 1 to 40');
+if (!String(feeArg ?? '').trim() || !Number.isFinite(MAX_FEE) || MAX_FEE < 0) die('--max-fee must be a finite non-negative number');
 const HOME = resolve(flag('--home', join(homedir(), '.tacit-lp-bridge-home')));
 const INV = resolve(flag('--inventory', join(tmpdir(), 'fastbridge-lp-inventory.json')));
-const die = (m, c = 1) => { console.log(m); process.exit(c); };
-if (!(COUNT >= 1 && COUNT <= 40)) die('--count must be 1 to 40');
 
 const keyHex = String(process.env.FB_LP_KEY || '').trim().replace(/^0x/, '');
 if (mode !== 'status' && !/^[0-9a-f]{64}$/i.test(keyHex)) die('FB_LP_KEY must be 64 hex characters (set it in the environment)');

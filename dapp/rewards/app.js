@@ -2,13 +2,13 @@ import { secp, keccak_256 } from '/vendor/tacit-deps.min.js';
 import { makeConfidentialNames, makeMainnetCall, MAINNET_RPCS, NameError } from '/confidential-names.js?cb=5a3ba07b';
 import { bodyType } from '/rpc-body.js';
 import { makeTacAirdrop } from '/tac-airdrop.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
 import { rpc as readRpc } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
 import { rememberOwed } from '/trade/rewards-dot.js?cb=31450ff3';
-import { readTasks, readBtcHold } from '/rewards/earn.js?cb=766615ad';
+import { readTasks, readBtcHold, readBtcPool, readStarfish } from '/rewards/earn.js?cb=85eb2477';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
@@ -274,7 +274,7 @@ async function settledDay(address, was) {
     kept.delete('cap'); kept.delete(`points:${address}`);
     const p = await readPoints(address);
     if (out.dataset.address !== address) return;
-    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); claimedNow(address, null, p0(p)); return; }
+    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); return; }
     await sleep(60e3);   // the day's TAC is counted a little after its clock
   }
 }
@@ -335,6 +335,12 @@ async function signedIn(address) {
   if (!mine) throw new Error('Your wallet did not share an account.');
   if (mine !== address) throw new Error(`Your wallet is on ${short(mine)}. Switch it to ${short(address)} to claim.`);
 }
+// A wallet with no ETH cannot pay for the claim, and some wallets (Phantom) then fail with only "Unexpected error": say it plainly before asking the wallet.
+async function gasCheck(address) {
+  let bal = null;
+  try { bal = BigInt(await readRpc('eth_getBalance', [address, 'latest'], undefined, { health })); } catch { return; }   // unreadable: let the wallet decide
+  if (bal === 0n) throw new Error('This wallet has no ETH to pay the network fee. Send it a little ETH (about 0.003) on Ethereum, then claim.');
+}
 async function pointsTx(address) {
   const attempt = async (c) => {
     if (!c) throw new Error('Could not read your claim just now. Nothing was sent: try again in a moment.');
@@ -366,16 +372,27 @@ async function claim(kind, address, btn, to = '') {
     if (to !== '') {
       btn.textContent = 'Looking it up…'; dest = (await identify(to)).address;
       if (NO_SEND.includes(dest)) throw new Error('TAC sent to that address could not be recovered. Use another address.');
+      // a name is sent to only on a second press, once the address it points at has been shown and is still the same
+      const seen = `${to.trim().toLowerCase()}>${dest}`;
+      if (!/^0x[0-9a-fA-F]{40}$/.test(to.trim()) && btn.dataset.confirmed !== seen) {
+        const before = btn.dataset.confirmed?.startsWith(`${to.trim().toLowerCase()}>`);
+        btn.dataset.confirmed = seen; btn.textContent = label;
+        say(`<p class="note-claim st ${before ? 'warn' : 'mute'}">${esc(to.trim())} ${before ? 'now points at' : 'is'} <b>${esc(dest)}</b>. Check it, then press again.</p>`);
+        return;
+      }
     }
     await signedIn(address);
+    await gasCheck(address);
     btn.textContent = 'Confirm in your wallet…'; react('think');
     const send = (t) => wallet.sendTx({ to: t.to, data: t.data, from: address });
     const key = `${kind}:${address}`, earlier = pendingOf()[key], was0 = earlier ? await pendingState(earlier) : null, state = was0?.state ?? null;
     if (state === 'pending') { hash = earlier.hash; throw Object.assign(new Error('Your earlier claim is not confirmed yet. Wait for it, or speed it up or cancel it in your wallet, before claiming again.'), { still: true }); }
     if (earlier) pendingSet(key, null);
-    hash = state === 'confirmed' ? was0.hash : kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address);
+    // an earlier claim that went through is this press's own only for the same amount (an airdrop is claimed once): points that have accrued since are sent for
+    const went = state === 'confirmed' && (kind === 'airdrop' || earlier.wei === btn.dataset.wei);
+    hash = went ? was0.hash : kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address);
     btn.textContent = 'Claiming…'; say(`<p class="note-claim st mute">Claiming ${esc(amt)} TAC · ${txLink(hash)}</p>`);
-    const rc = await wallet.receipt(hash).catch((e) => { pendingSet(key, { hash, at: Date.now(), seen: e?.seen || null }); throw e; });   // not confirmed when the wait ran out: kept, so a press does not send it twice
+    const rc = await wallet.receipt(hash).catch((e) => { pendingSet(key, { hash, at: Date.now(), seen: e?.seen || null, wei: btn.dataset.wei }); throw e; });   // not confirmed when the wait ran out: kept, so a press does not send it twice
     if (rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was claimed.`);
     $('#done')?.querySelector('.note-claim')?.remove();
     // claimed TAC is public: the next step offered is making it private (the TAC page: one signature onto the Tacit chain)
@@ -391,7 +408,7 @@ async function claim(kind, address, btn, to = '') {
       if (!(kind === 'airdrop' ? a.claimable : !p.error && p.owed >= was)) break;
     }
     if (out.dataset.address === address) {
-      paint('#c-air', airdropRow(a, address)); paintPoints(address, p); claimedNow(address, a0(a), p0(p));
+      paint('#c-air', airdropRow(a, address)); paintPoints(address, p);
       tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || !!p.error || tot.bad; paintTotal();
     }
   } catch (e) {
@@ -400,41 +417,6 @@ async function claim(kind, address, btn, to = '') {
     say(`<p class="note-claim st ${soft ? 'mute' : 'warn'}">${esc(e.message || 'The claim did not go through.')}${hash ? ` · ${txLink(hash)}` : ''}</p>`);
     btn.textContent = label;
   } finally { claiming = false; if (btn.isConnected) btn.disabled = false; }
-}
-
-let got = { address: null, air: 0n, pts: 0n }, bwMod = null, bwSeq = 0;
-const bwQuotes = new Map();
-const a0 = (s) => (s && s.claimed && s.amountWei ? BigInt(s.amountWei) : 0n);
-const p0 = (v) => (v && !v.error && v.claimed > 0n ? v.claimed : 0n);
-const rpcOf = (method, params) => (method === 'eth_call' ? call(params[0]) : Promise.reject(new Error(`${method} is not read here`)));
-function quoteFor(wei) {
-  return keepFor(bwQuotes, String(wei), () => (bwMod ||= import('/vault/quote.js?cb=347209ee').catch((e) => { bwMod = null; throw e; })).then((m) => m.quoteBorrow({ tac: wei, rpc: rpcOf })));
-}
-function keepFor(map, key, make) {
-  const hit = map.get(key);
-  if (hit && Date.now() - hit.at < KEEP) return hit.p;
-  const p = make(); map.set(key, { at: Date.now(), p }); p.catch(() => map.delete(key));
-  return p;
-}
-const BW_DP = { usd: 2, eth: 4 };
-function borrowLine(q) {
-  const open = ['usd', 'eth'].map((k) => q?.[k]).filter((v) => v?.state === 'open'), fig = (v) => `${esc(tac(v.amount, BW_DP[v.key]))} ${v.sym}`;
-  if (!open.length) {
-    if (q && ['usd', 'eth'].every((k) => q[k]?.state === 'closed')) return '<p class="bw-l">Borrowing against TAC is not open right now. <a class="bw-alt" href="/vault/">See the vaults →</a></p>';
-    return '<p class="bw-l"><a class="bw-go" href="/vault/">Borrow TACD or TACE against the TAC you claimed →</a></p>';
-  }
-  const [a, b] = open;
-  return `<p class="bw-l"><a class="bw-go" href="${esc(a.href)}">Borrow up to <b>${fig(a)}</b> against the TAC you claimed →</a>${b ? `<a class="bw-alt" href="${esc(b.href)}">or ${fig(b)}</a>` : ''}</p>`;
-}
-function claimedNow(address, air, pts) {
-  if (got.address !== address) return;
-  if (air != null) got.air = air;
-  if (pts != null) got.pts = pts;
-  const el = $('#c-bw'), total = got.air + got.pts, my = ++bwSeq;
-  if (!el || out.dataset.address !== address) return;
-  if (total <= 0n) { el.innerHTML = ''; return; }
-  if (!$('#bw')) el.innerHTML = `<section class="card slim bw" id="bw">${borrowLine(null)}</section>`;
-  quoteFor(total).then((q) => q, () => null).then((q) => { const box = $('#bw'); if (my === bwSeq && box && out.dataset.address === address) { const h = borrowLine(q); if (box.__h !== h) { box.__h = h; box.innerHTML = h; } } });
 }
 
 const json = (url) => fetch(url, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -459,9 +441,9 @@ function paintPrivate(list) {
 }
 // The holder's own private positions (rewards/farms.js): loaded on the first press, so the page reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
-const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=362e21c4').then((m) => m.pickWalletSheet(list)); };
+const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=62b8c1b9').then((m) => m.pickWalletSheet(list)); };
 let farmsP = null;
-const openFarms = () => (farmsP ||= import('/rewards/farms.js?cb=2e889e8f').then((m) => { const f = m.mountFarms($('#pf-mine'), { pick: pickProvider, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
+const openFarms = () => (farmsP ||= import('/rewards/farms.js?cb=4d9ab9cb').then((m) => { const f = m.mountFarms($('#pf-mine'), { pick: pickProvider, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
   .catch((err) => { farmsP = null; console.warn('your positions:', err?.message || err); }));
 $('#pf-mine').addEventListener('click', (e) => {
   if (farmsP || !e.target.closest('[data-pf="open"]')) return;
@@ -494,6 +476,29 @@ function noteLiquidity(c, tacUsd = 0) {
 }
 const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
+const noteBtcPool = (h) => { if (!h) return; $('#tbl-row').hidden = false; $('#tbl-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); $('#tbl-what').textContent = `Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH${h.lastDay ? ` until ${new Date(h.lastDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''}, while it stays in`; };
+// Starfish V2 deposit points: a row of their own, hidden while the points service does not answer for them. The account shown is the one looked up, else the wallet's.
+let sfNow = null;
+const sfN = (x) => (x > 0 && x < 10 ? x.toLocaleString('en-US', { maximumFractionDigits: 2 }) : Math.round(x).toLocaleString('en-US'));
+function paintStarfishMine() {
+  const el = $('#sf-b');
+  if (!el || !sfNow) return;
+  const who = $('#out').dataset.address || (W.account ? W.account.toLowerCase() : null), list = sfNow.accounts;
+  const i = list.findIndex((a) => a.address === who), m = list[i];
+  const row = (a, k) => `<li${a.address === who ? ' class="me"' : ''}><button type="button" data-q="${esc(a.address)}"><span class="k">#${k}</span><span class="a">${addrFlat(a.address, 4, 6)}</span><b class="num">${sfN(a.points + a.unlocking)}</b></button></li>`;
+  const mine = !who ? '' : `<p class="st sf-me">${addrView(who, 4, 6)} · ${m ? `<b class="num">${sfN(m.points)}</b> points${m.unlocking > 0 ? ` · ${sfN(m.unlocking)} more unlocking` : ''} · #${i + 1}` : 'no Starfish points yet'}</p>`;
+  const h = `<p class="st mute">Deposits into Starfish earn points, unlocking daily over ${sfNow.unlockDays} days.</p>${mine}`
+    + (list.length ? `<ol class="board">${list.slice(0, 10).map((a, k) => row(a, k + 1)).join('')}${i >= 10 ? `<li class="gap" aria-hidden="true">⋯</li>${row(m, i + 1)}` : ''}</ol>` : '')
+    + '<p class="more"><a href="/starfish/">Open Starfish →</a></p>';
+  if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+}
+function noteStarfish(s) {
+  sfNow = s;
+  $('#sf-row').hidden = !s;
+  if (!s) return;
+  $('#sf-f').textContent = sfN(s.points + s.unlocking);
+  paintStarfishMine();
+}
 function farmChanged() {
   kept.delete('farm');
   farmFacts().then(noteFarm, () => {});
@@ -516,6 +521,8 @@ function readEarn() {
   Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }), spot, facts]).then(([c, px, f]) => noteLiquidity(c, (px.ethUsd || 0) * (f?.tacEth || 0)), () => noteLiquidity(null));
   readTasks(json).then(noteTasks, () => noteTasks(null));
   readBtcHold(json).then(noteBtcHold, () => {});
+  readBtcPool(json).then(noteBtcPool, () => {});
+  readStarfish(json).then(noteStarfish, () => noteStarfish(null));
 }
 
 const ETH_USD = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
@@ -524,7 +531,7 @@ let farmUi = null, farmFor = null, farmSeq = 0, ethUsd = 0, hasStake = false;
 const eth4 = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumSignificantDigits: 3 });
 const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=6111c81f'), import('/trade/util.js?cb=9c8b4133'), import('/evm-trade-venues.js?cb=9aac0fac'),
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=a9799094'), import('/trade/util.js?cb=9c8b4133'), import('/evm-trade-venues.js?cb=e517972e'),
     call({ to: ETH_USD, data: '0xfeaf968c' }).then((r) => { ethUsd = Number(BigInt(`0x${r.slice(66, 130)}`)) / 1e8; }, () => {})])
     .then(([{ mountFarm }, U, E]) => {
       const ethCall = (to, data, block = 'latest', o = {}) => U.rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
@@ -641,6 +648,7 @@ function wsay(html, bad = false) {
   if (html) wmsgTimer = setTimeout(() => { el.innerHTML = ''; }, 9000);
 }
 function paintWallet() {
+  paintStarfishMine();
   const el = $('#wl'); if (!el) return;
   const mine = W.account ? W.account.toLowerCase() : null, asked = out.dataset.address;
   el.innerHTML = !mine || !asked ? '' : mine === asked ? '<span class="ok">Your wallet is on this account</span>'
@@ -690,6 +698,7 @@ const unreserve = () => { delete document.documentElement.dataset.lookup; };
 function clear() {
   unreserve(); seq++; ctl?.abort(); last = ''; out.innerHTML = ''; delete out.dataset.address; hints.innerHTML = ''; go.disabled = false;
   input.setAttribute('aria-invalid', 'false');
+  paintStarfishMine();
   react('idle');
   try { history.replaceState(null, '', location.pathname); } catch { }
   showRecent();
@@ -706,8 +715,7 @@ async function run(raw) {
     if (my !== seq) return;
     remember(q);
     out.dataset.address = who.address;
-    out.innerHTML = `${whoLine(who, q)}${YOURS}<div id="c-bw"></div>`;
-    got = { address: who.address, air: 0n, pts: 0n };
+    out.innerHTML = `${whoLine(who, q)}${YOURS}`;
     tot = { address: who.address, air: null, pts: null, farm: null, bad: false }; stakeOf = null;
     paintWallet();
     try { history.replaceState(null, '', `?q=${encodeURIComponent(q)}`); } catch { }
@@ -720,8 +728,8 @@ async function run(raw) {
       else if (can.air === false && can.pts === false) { given = true; react('down'); said('Nothing to claim'); }
       else if (can.air !== null && can.pts !== null) { given = true; react('idle'); }
     };
-    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); claimedNow(who.address, a0(s), null); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
-    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); claimedNow(who.address, null, p0(v)); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
+    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
     const fm = readFarmFor(who.address);
     fm.then((r) => { if (my === seq) showStake(who.address, r); });
     await Promise.allSettled([a, p, fm]);
@@ -749,6 +757,7 @@ input.addEventListener('keydown', (e) => { if (e.key === 'Escape' && input.value
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/^(input|textarea|select)$/i.test(document.activeElement?.tagName || '') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); input.focus(); input.select(); } });
 $('#f').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(pause); run(input.value); });
 document.addEventListener('submit', (e) => { if (e.target.id === 'to-f') e.preventDefault(); });
+document.addEventListener('input', (e) => { if (e.target.id === 'to-q') { const b = $('#to-f [data-claim]'); if (b) delete b.dataset.confirmed; } });
 
 document.addEventListener('click', async (e) => {
   const chip = e.target.closest('[data-q]'), cp = e.target.closest('[data-copy]'), cl = e.target.closest('[data-claim]');

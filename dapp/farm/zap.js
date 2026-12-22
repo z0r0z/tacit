@@ -177,7 +177,7 @@ export async function zapSend({ t, rpc, wallet, from, pool, ready, say = () => {
   catch (e) { throw Object.assign(e, { ready }); }
   say('sent', hash);
   let rc;
-  try { rc = await wallet.receipt(hash); } catch (e) { throw Object.assign(e, { sent: hash }); }
+  try { rc = await wallet.receipt(hash); } catch (e) { throw Object.assign(e, e?.replaced ? { ready } : { sent: hash }); }
   if (rc.status !== '0x1') throw said(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee. Your share’s proof is kept: press again to send it.`, { reverted: true, ready });
   const mined = rc.transactionHash || hash;                                       // a sped-up deposit went in under another hash: that one goes to the relay
   if (ready.proven.jobId) Promise.resolve(t.relay.landed?.(ready.proven.jobId, mined)).catch(() => {});

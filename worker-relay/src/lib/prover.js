@@ -608,27 +608,14 @@ export async function proveMixed({ items, timeoutMs }) {
   const r = await stdinProver.proveBatch({ items, timeoutMs: Math.max(60_000, timeoutMs - first.spentMs), onUpdate: (u) => console.log(`${tag} ${u.requestId ? u.requestId.slice(0, 10) + ' ' : ''}${u.status}/${u.stage}${u.public ? ' (public input)' : ''}`) });
   return { ...r, lane: r.private === false ? 'network-public' : 'network-private' };
 }
-// A proof of one program input built elsewhere (a proof market order's wrap): Tacit's board first, then the prover network.
-// → { publicValues, proof, lane }
-// A proof checked on its own (the SP1 verifier, over eth_call) rather than as the pool's settle: a market order is proved before its holder's deposit lands, and the
-// pool's settle check refuses a proof whose deposit is not there yet, which sent every one of these to the slower network lane.
+// A proof checked on its own (the SP1 verifier, over eth_call) rather than as the pool's settle, which refuses a proof whose deposit has not landed yet.
 const SP1_VERIFIER = '0xb69f2584CBcFf99a58C4e7002E8b89Af54a6f4e2', POOL_PROGRAM_VKEY = '0x006cd47fd23937a6d247696cace28c22d2c6a8280447e6ac45a3571de232d6e3';
 const VERIFY_ABI = parseAbi(['function verifyProof(bytes32 programVKey, bytes publicValues, bytes proofBytes)']);
 const proofOnly = (expectPv) => async ({ publicValues, proof }) => {
-  if (expectPv && String(publicValues).toLowerCase() !== String(expectPv).toLowerCase()) return false;   // not this order's proof
+  if (expectPv && String(publicValues).toLowerCase() !== String(expectPv).toLowerCase()) return false;   // not the proof asked for
   try { await publicClient.call({ to: SP1_VERIFIER, data: encodeFunctionData({ abi: VERIFY_ABI, functionName: 'verifyProof', args: [POOL_PROGRAM_VKEY, publicValues, proof] }) }); return true; }
   catch (e) { return /revert|execution|invalid/i.test(String(e && (e.shortMessage || e.message))) ? false : 'unchecked'; }
 };
-export async function proveStdin({ stdin, type = 'wrap', memos = [], timeoutMs = 120_000, expectPublicValues = null }) {
-  const limits = LIMITS[type];
-  if (!limits) throw new Error(`proveStdin: no limits for ${type}`);
-  const first = await viaBoard({ stdin, ...limits, label: `market ${type}`, memos, timeoutMs, check: proofOnly(expectPublicValues) });
-  if (first.proof) return first.proof;
-  if (!CFG.networkPrivateKey) throw new Error('the board missed and NETWORK_PRIVATE_KEY is not set');
-  stdinProver ||= makeStdinProver({ key: CFG.networkPrivateKey, rpc: CFG.networkRpcUrl, env: process.env });
-  const r = await stdinProver.proveRaw({ stdin, ...limits, timeoutMs: Math.max(60_000, timeoutMs - first.spentMs) });
-  return { ...r, lane: r.private === false ? 'network-public' : 'network-private' };
-}
 // Where a proof was made, carried on the settle's ack so a page can say so: 'board' (Tacit's own machine; the input never
 // left Tacit), 'network-private' (the prover network, input readable only by the whitelisted prover) or 'network-public'
 // (the prover network, input readable by anyone).

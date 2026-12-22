@@ -1,0 +1,91 @@
+# Independent pass counts for pool v2 and BridgeGate, so a reviewer does not have to trust anyone's local log.
+# Runs the Foundry suites and the self-contained JavaScript tests on a clean checkout. Fork tests skip (no RPC secrets here).
+name: pool-v2
+on:
+  push:
+    branches: [pool-v2-gate, main]
+    paths:
+      - 'contracts/poolv2/**'
+      - 'tests/pool-v2-*'
+      - 'tools/pool-v2/**'
+      - 'dapp/pool-v2/**'
+      - 'dapp/circuits/pool-v2/**'
+      # Shared inputs read by the Forge and JavaScript suites.
+      - 'tests/vectors/pool-v2-poseidon2-bls.json'
+      - 'contracts/deployments/1.json'
+      - 'contracts/deployments/launch-v1-final.env'
+      - 'package.json'
+      - 'package-lock.json'
+      # Relay, worker entry point and in-memory test server.
+      - 'fulfiller/pool-v2-relay.mjs'
+      - 'worker/src/index.js'
+      - 'worker/src/pool-v2-relay.js'
+      - 'server/cache-mem.mjs'
+      - 'server/driver-mem.mjs'
+      - 'server/harness.mjs'
+      # Shared wallet, sign-in and relay code.
+      - 'dapp/evm-tx.js'
+      - 'dapp/evm-wallet.js'
+      - 'dapp/fastbridge-rate.js'
+      - 'dapp/identity-message.js'
+      - 'dapp/prf-wallet.js'
+      - 'dapp/tacit-chain-root.js'
+      - 'dapp/vendor/tacit-deps.min.js'
+      - 'dapp/vendor/tacit-pq.min.js'
+      - 'dapp/wallet-prompts.js'
+      - '.github/workflows/pool-v2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  forge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
+        with:
+          version: v1.5.1
+      - name: Dependencies (contracts/poolv2/lib is not tracked in the repository)
+        working-directory: contracts/poolv2
+        run: |
+          # Exact upstream commits whose src trees equal the ones the suite was developed against (see 04-KNOWN-GAPS.md of the review package).
+          rm -rf lib && mkdir lib
+          fetch_at() {
+            git init -q "lib/$1" && git -C "lib/$1" remote add origin "$2"
+            git -C "lib/$1" fetch -q --depth 1 origin "$3" && git -C "lib/$1" checkout -q FETCH_HEAD
+            tree=$(git -C "lib/$1" rev-parse HEAD:src)
+            echo "$1 commit $(git -C "lib/$1" rev-parse HEAD) src tree $tree"
+            test "$tree" = "$4"
+          }
+          fetch_at forge-std https://github.com/foundry-rs/forge-std c90c02ffa470b46d92ffaab093baeb296300870b f909bd92f4e46d6d4d5321b88e5b3d24b191ba6d
+          fetch_at solady https://github.com/Vectorized/solady 166f85b9576f311446b0f9b3082565bbe0c17af5 5a413c126c3be122fe878201a31e582a3fae20b8
+      - name: Foundry suites
+        working-directory: contracts/poolv2
+        run: |
+          forge --version
+          forge test -vv 2>&1 | tee forge-test.log
+          test "${PIPESTATUS[0]}" -eq 0
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: forge-test-log
+          path: contracts/poolv2/forge-test.log
+  js:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: JavaScript tests (the ones that need the built circuit skip themselves)
+        shell: bash
+        run: |
+          fail=0
+          for t in tests/pool-v2-*.test.mjs; do
+            echo "== $t"
+            node "$t" || { echo "FAILED: $t"; fail=1; }
+          done
+          exit $fail

@@ -326,11 +326,14 @@ any check changes nothing.
 3. The carrier has at least `n_in + 1` inputs.
 4. Each `vin[1..n_in]` is a valid transparent note of `asset`, and its commitment is resolved. "Valid"
    means exactly what Tacit's transparent validator `validateOutpoint` decides (full ancestry, every
-   opcode's rules), or the pool's own record for an output created by an accepted exit. For ancestry
-   through `T_CROSSOUT_MINT` or AMM outputs, the validator reads the Tacit worker's acceptance records for
-   those ops (security analysis A9).
-5. No input is a note bound to a pool deployment (an output of `T_CXFER_BOUND`, SPEC §3.4), since such a
-   note is also spendable in that deployment's fast lane (SPEC §6.3).
+   opcode's rules), or the pool's own record for an output created by an accepted exit. A cross-out mint
+   (`T_CROSSOUT_MINT`), as an input or anywhere in its history, is not a shield input: its validity rests
+   on Ethereum, which the validator here does not read. For ancestry through AMM outputs, the validator
+   reads the Tacit worker's acceptance records for those ops (security analysis A9). On mainnet, an output of an AMM or farm op confirmed after block
+   978512 is not a shield input, nor is a note with one in its history, and the validator here never reads
+   the reflection's live set: both depend only on Bitcoin, so every replay agrees whenever it is run.
+5. No input is a note bound to a pool deployment (an output of `T_CXFER_BOUND`, SPEC §3.4), nor has one
+   in its history, since such a note is also spendable in that deployment's fast lane (SPEC §6.3).
 6. `E = C_secp − ΣC_in` is not the point at infinity, and `kernel_sig` verifies.
 7. The boundary verifies (§3), yielding `depC`.
 8. The proof verifies against the pinned key with public inputs `(0, bodyHash, asset_f, 0, 0, leaves padded
@@ -376,11 +379,11 @@ applies whichever inputs carry the spends. Transparent validators, meaning the i
 and the dapp's `validateOutpoint`, apply it.
 
 **Hosted records.** Shield-input validation reads Bitcoin data, plus the Tacit worker's acceptance
-records for two ops. `T_CROSSOUT_MINT` is valid by membership in the Ethereum pool's cross-out set (SPEC
-§6.4). AMM swap outputs depend on reserves the indexer tracks from Bitcoin (SPEC §3.5), which any indexer
-running the reference worker recomputes. A shield whose inputs' ancestry includes either relies on those
-records (security analysis A9) until cross-out mints are proof-verified (§9) and the indexer tracks AMM
-state itself. A wallet crediting an exit note reads the pool's record from its own replay or an indexer it
+records for AMM ops. AMM swap outputs depend on reserves the indexer tracks from Bitcoin (SPEC §3.5),
+which any indexer running the reference worker recomputes. A shield whose inputs' ancestry includes one
+relies on those records (security analysis A9) until the indexer tracks AMM state itself. A
+`T_CROSSOUT_MINT` is valid by membership in the Ethereum pool's cross-out set (SPEC §6.4), which the
+replay does not read, so the pool takes none until cross-out mints are proof-verified (§9). A wallet crediting an exit note reads the pool's record from its own replay or an indexer it
 trusts.
 
 ## 6. Relaying and wallet defaults
@@ -477,7 +480,8 @@ replay state.
 - **The EVM confidential pool** stays unchanged. Neither pool touches the other's contracts, circuits or
   guests.
 - **Moving value between them** goes through the transparent layer. Inbound, a cBTC note crossed out of
-  the EVM pool (`T_CROSSOUT_MINT`) is shielded like any other transparent note. Outbound, an exited note
+  the EVM pool (`T_CROSSOUT_MINT`) becomes a shield input once cross-out mints are proof-verified (below);
+  until then the pool does not take it. Outbound, an exited note
   crosses to Ethereum once the reflection guest folds `T_BTC_SHIELD` and `T_BTC_SPEND`. The reflection
   guest's key is immutable in a deployment, so that fold ships in a successor deployment (SPEC §8). In the
   current deployment, exited notes stay on Bitcoin.

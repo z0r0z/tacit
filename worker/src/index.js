@@ -74,7 +74,7 @@
 // (~3000 txs each) burn far more subrequests than near-empty signet blocks.
 //
 // Secrets (set via `wrangler secret put`):
-//   PINATA_JWT     — Pinata API JWT for image uploads
+//   FILEBASE_KEY / FILEBASE_SECRET / FILEBASE_BUCKET — Filebase S3 credentials for IPFS pinning
 //   FAUCET_PRIV    — 64-hex signet wallet privkey for the auto-faucet
 //
 // All trust-bearing logic stays in the dApp (rangeproof, kernel sig, recursive
@@ -91,13 +91,15 @@ import { hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { bech32, bech32m } from '@scure/base';
 import { buildScanReflectionAttester } from './reflection-attest.js';
 import { buildTreeLevels } from './merkle-levels.js';
-import { burnsAwaitingBundle } from './pending-burns.js';
+import { burnsAwaitingBundle, burnSweepOrder, mintsHere } from './pending-burns.js';
+import { makeOwnBlockReads } from './own-blocks.js';
 import { handleFarm, farmActivityTick } from './farm-program.js';
 import { buildConfidentialSettler, FREE_POSTED_TYPES } from './confidential-settle.js';
-import { pvDeadline, pvFees, settleCalldata as openSettleCalldata, carriesPublicValues, checkPostedShape } from './confidential-open.js';
+import { pvDeadline, pvFees, settleCalldata as openSettleCalldata, carriesPublicValues, ranBy, checkPostedShape } from './confidential-open.js';
 import { passesFloor, feeAssetOf, floorInFeeUnits, totalFee, decodePoolState, ammUsdPerUnitBest, AMM_PRICE_DEFAULTS, FEELESS_TYPES } from './relay-quote.js';
 import { makeMetrics, handleMetricEvent, handleMetricsGet } from './metrics.js';
 import { makeConfidentialIndex } from './confidential-index.js';
+import { callsRan } from '../../dapp/confidential-lock-scan.js';
 import { makePoolAnonymity } from './pool-anonymity.js';
 import { makeChainAnonymity } from './chain-anonymity.js';
 import { buildFlow, appendSeries, flowPoint } from './flow-feed.js';
@@ -108,7 +110,7 @@ import { makeBoundOffers } from './bound-offers.js';
 import { makeTakePresigs } from './take-presig.js';
 import { buildGovernance } from './governance.js';
 import { buildZombiSupport } from './zombi-support.js';
-import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
+import { discordGateMessage, discordGateAccountMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
 import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
@@ -129,12 +131,15 @@ import { makeBurnDepositTracer } from '../../dapp/burn-deposit-tracer.js';
 import { buildOversight } from './governance-oversight.js';
 import { validateConsumedSource, deriveConsumedSource } from './consumed-source.js';
 import { makeConfidentialPool } from '../../dapp/confidential-pool.js';
+import { ammFollowMatch, ammFollowOpKey, ammFollowRun, ammFollowCheck } from './amm-follow.js';
+import { checkPendingSwap, followedNotes } from './amm-hint.js';
 import { makeConfidentialEvmLog } from '../../dapp/confidential-evm-log.js';
 import { opExpiry } from '../../dapp/confidential-relay.js';
 import { sanitizeLedger, sanitizeBooks, readChain, readTips, buildEconomics } from './relay-economics.js';
 import { CONFIDENTIAL_DEPLOYMENTS as _CONFIDENTIAL_DEPLOYMENTS } from '../../dapp/confidential-deployments.js';
 import { decodeCrossoutMint, CONFIDENTIAL_POOL_DEPLOYMENTS as _CROSSOUT_POOL_DEPLOYMENTS } from '../../dapp/confidential-crossout-consumer.js';
 import { parseRelayRequest, verifyClaim as verifyRelayClaim, relayKey as crossoutRelayKey, relayInfoKey as crossoutRelayInfoKey, publicStatus as crossoutRelayStatus } from './crossout-relay.js';
+import * as poolV2Relay from './pool-v2-relay.js';
 import { classifyConfidentialTx, extractInputs, makeBurnDepositKit } from '../../dapp/burn-deposit-bitcoin.js';
 import { makeScanReflectionIndexer } from '../../dapp/confidential-reflection-scan-indexer.js';
 import { makeBurndepAdmission, HEADER_CHUNK as BURNDEP_HEADER_CHUNK } from './burndep-admission.js';
@@ -155,12 +160,15 @@ import { makeShopListings } from './shop-listings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
+import { readCapped } from './read-capped.js';
 import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
 import { makeShopMarket } from './shop-market.js';
 import { edgeServe } from './edge-cache.js';
 import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE } from '../../dapp/shop/cards.js';
 import { makeGovernFeed } from './govern-feed.js';
+import { handleQday } from './qday-board.js';
+import { handlePqStats } from './pq-count.js';
 import { sendBotMessageTo as sendBotMessageToChannel, createBotThread } from './nudger.js';
 import { makeShopShelf } from './shop-shelf.js';
 import { SHOP as VANITY_SHOP, FROM_BLOCK as VANITY_FROM } from '../../dapp/shop/shelf.js';
@@ -691,7 +699,7 @@ const reverseBytes = b => { const r = new Uint8Array(b); r.reverse(); return r; 
 // caller (curl, another server) could already do. This is what lets a third-party page with no fixed
 // origin (an IPFS/web3-gateway-hosted frontend, e.g.) use the relay directly from a browser instead of
 // needing its own backend proxy or a per-deploy entry in ALLOWED_ORIGINS.
-const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/stats', '/flow', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
+const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/stats', '/flow', '/qday/top', '/qday/score', '/qday/alltime', '/pq/stats', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/pool-v2/relay/info', '/pool-v2/relay/quote', '/pool-v2/relay/submit', '/pool-v2/relay/status', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
 // Usage counts (worker/src/metrics.js): one instance per environment, writing to the same store as the rest.
 const _metricsOfEnv = new WeakMap();
 function metricsOf(env) { let m = _metricsOfEnv.get(env); if (!m) { m = makeMetrics({ kv: env.REGISTRY_KV }); _metricsOfEnv.set(env, m); } return m; }
@@ -895,8 +903,8 @@ function scanReflectionAttesterFor(env, network) {
   let lastEthContentHash = null, lastEthCandidate = null;
   const att = buildScanReflectionAttester(env, {
     deps: { secp, keccak256: keccak_256, sha256 },
-    api: apiText,
-    apiRawBytes,
+    api: _blockReads.text,
+    apiRawBytes: _blockReads.raw,
     network,
     classifyTx: ({ rawHex }) => classifyConfidentialTx(rawHex),
     ethBundleSource: async ({ from, to, blocks }) => {
@@ -1020,6 +1028,8 @@ async function recordCrossBlock(env, { jobId, attestedTo, txHash, eth }) {
 // refuses logs up to another's head), and kept newest last in tc:recent ({ to, list }).
 const TACIT_BLOCKS = '0x00000000000a9147ffd8d41d152d730ca5f84e6c', TACIT_BLOCKS_FROM = 26366005;
 const T_TACIT_LANDED = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('Landed(uint256,bytes32,bytes32,address)')));
+// Public nodes that serve debug_traceTransaction.
+const ETH_TRACE_NODES = ['https://eth.drpc.org', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
 // A week of blocks has to fit (the chain page's 7-day figures read it back; a busy day lands ~150): 1200 holds more than a week at that pace.
 export const ROLLUP_KEEP = 1200;
 // The pool and shares a landed block left (public word 18 of its land call: pool ‖ shares, 64 bits each, in units of 1e-8 TAC), from its
@@ -1086,13 +1096,18 @@ export async function rollupList(env) {
     if (missing.length) {
       for (const x of missing) {
         for (const rpc of ETH_LOG_NODES.slice(0, 3)) {
-          try { const ps = tacitPoolSharesOf((await _ethRpcOrThrow(rpc, 'eth_getTransactionByHash', [x.tx]))?.input); if (ps) Object.assign(x, ps); break; } catch { /* the next node */ }
+          try {
+            const t = await _ethRpcOrThrow(rpc, 'eth_getTransactionByHash', [x.tx]);
+            const ps = String(t?.to || '').toLowerCase() === TACIT_BLOCKS ? tacitPoolSharesOf(t.input) : null;
+            if (ps) Object.assign(x, ps);
+            break;
+          } catch { /* the next node */ }
         }
       }
       if (missing.some((x) => x.pool != null)) await kv.put('tc:recent', JSON.stringify(st));
     }
   }
-  _rollupMemo = { kv, list: st.list };
+  _rollupMemo = { kv, list: st.list, head: st.to + 2 };
   return st.list;
 }
 const rollupBlocks = async (env) => (await rollupList(env)).slice(-20).reverse();
@@ -1103,9 +1118,46 @@ export function rollupPage(list, before, limit) {
   const below = Number.isFinite(b) ? list.filter((x) => x.height < b) : list;
   return { rollup: below.slice(-n).reverse(), first: list.length ? list[0].height : null, kept: list.length };
 }
+// The chain's fee yield over the past 7 days, the figure the front page shows beside its live numbers (dapp/front/main.js chainYieldOf, the same sum): what
+// the fees of the blocks kept paid a share, over today's pool, compounded. `hist` newest first, `headEth` the Ethereum head. Null when the blocks kept do not
+// reach back 7 days unbroken, or no head is known.
+const CHY_DAY = 7200, CHY_UNIT = 100000000n;
+export function chainYieldOf(hist, headEth) {
+  if (!hist.length || !(headEth > 0)) return null;
+  const from = headEth - 7 * CHY_DAY;
+  let sum = 0n, before = null;
+  for (let i = 0; i < hist.length; i++) {
+    const b = hist[i], was = hist[i + 1];
+    if (b.ethBlock < from) { before = b; break; }
+    if ((!was && b.height > 1) || (was && was.height !== b.height - 1)) return null;
+    const bp = was ? BigInt(was.pool) : 0n, bs = was ? BigInt(was.shares) : 0n, fee = BigInt(b.pool) + CHY_UNIT - (BigInt(b.shares) + CHY_UNIT) * (bp + CHY_UNIT) / (bs + CHY_UNIT);
+    if (fee > 0n) sum += fee;
+  }
+  const pool = BigInt(hist[0].pool), secs = before ? (headEth - before.ethBlock) * 12 : 0;
+  if (!before || pool <= 0n || secs <= 0) return null;
+  const per = Number(sum) / Number(pool);
+  return { apy: Math.pow(1 + per * 86400 / secs, 365) - 1, per };
+}
+// The yield of the list rollupList last read, worked out once a pass (every page asks with the newest page): { apy, per, head } or null. A block whose pool
+// and shares are not read yet (the newest, for one pass) cannot be summed: the last figure stands until it is.
+let _rollupYieldLast = null;
+function rollupYield() {
+  const m = _rollupMemo;
+  if (!m) return null;
+  if (m.yield === undefined) {
+    let y = null;
+    try { y = chainYieldOf([...m.list].reverse(), m.head); } catch { y = undefined; }
+    m.yield = y === undefined ? _rollupYieldLast : y && { apy: y.apy, per: y.per, head: m.head };
+    if (y !== undefined) _rollupYieldLast = m.yield;
+  }
+  return m.yield;
+}
 export async function handleRollup(req, env, url, cors) {
   try {
-    return jsonResponse(rollupPage(await rollupList(env), url.searchParams.get('before'), url.searchParams.get('limit')), 200, { ...cors, 'Cache-Control': 'public, max-age=5' });
+    const list = await rollupList(env), before = url.searchParams.get('before'), page = rollupPage(list, before, url.searchParams.get('limit'));
+    // the newest page carries the week's yield, so the front page reads one page for its figure and not a week of them
+    if (before == null) page.yield = list.length ? rollupYield() : null;
+    return jsonResponse(page, 200, { ...cors, 'Cache-Control': 'public, max-age=5' });
   } catch (e) {
     return jsonResponse({ error: String((e && e.message) || e).slice(0, 200) }, 503, { ...cors, 'Cache-Control': 'no-store' });
   }
@@ -2050,7 +2102,8 @@ async function readReflectionStatus(env, network) {
   let awaiting = { count: null, oldestHeight: null };
   try {
     const norm = (t) => String(t || '').replace(/^0x/, '').toLowerCase();
-    const open = (Array.isArray(snap.pendingDepositRecords) ? snap.pendingDepositRecords : []).filter((r) => r && !r.completed && r.burnTxidDisplay);
+    const binding = burnBinding(env, network);
+    const open = (Array.isArray(snap.pendingDepositRecords) ? snap.pendingDepositRecords : []).filter((r) => r && !r.completed && r.burnTxidDisplay && mintsHere(r, binding));
     // one listing of the registered bundles, not one read per open burn
     const prefix = `reflection:burndep:${network}:`, registered = new Set();
     for (let cursor, more = open.length > 0; more;) {
@@ -2059,7 +2112,7 @@ async function readReflectionStatus(env, network) {
       cursor = page.list_complete ? undefined : page.cursor;
       more = !!cursor;
     }
-    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((r) => registered.has(norm(r.burnTxidDisplay))).map((r) => r.burnTxidDisplay));
+    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((r) => registered.has(norm(r.burnTxidDisplay))).map((r) => r.burnTxidDisplay), binding);
   } catch { /* the rest of the status stands without it */ }
   const body = {
     network,
@@ -2320,7 +2373,8 @@ async function handleReflectionDump(req, env, url, cors) {
 // GET /reflection/live?network= → { height, parts, liveTriples }: the reflection's live set (the notes it tracks) with the other
 // words of its digest, so a wallet checks the set against attestedReflectionDigest() by rebuilding only the set's root (a few
 // hundred KB and tens of milliseconds) rather than the whole state from /reflection/dump. Built once per attested state.
-const _reflectionLiveCache = new Map(); // network -> { raw, body }
+// The answer carries a tag of its bytes: a browser that holds this state already asks with it and is told 304, with no body.
+const _reflectionLiveCache = new Map(); // network -> { raw, body, tag }
 async function handleReflectionLive(req, env, url, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
@@ -2331,10 +2385,15 @@ async function handleReflectionLive(req, env, url, cors) {
     const snap = JSON.parse(raw).snapshot;
     const idx = makeScanReflectionIndexer({ secp, keccak256: keccak_256, sha256, swapBatchVk: SWAP_BATCH_VK });
     idx.load(snap);
-    hit = { raw, body: JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples }) };
+    // (the pool registry goes with them: a wallet rebuilds its root against words 11 and 12 and reads a pool from Ethereum's word rather than from a record)
+    const body = JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples, pools: snap.pools || [] });
+    hit = { raw, body, tag: `"${bytesToHex(sha256(new TextEncoder().encode(body))).slice(0, 32)}"` };
     _reflectionLiveCache.set(network, hit);
   }
-  return new Response(hit.body, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10' } });
+  // (weak: the edge compresses the answer, and a weak tag is the one that survives that)
+  const headers = { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10', ETag: `W/${hit.tag}` };
+  const held = (req.headers.get('If-None-Match') || '').split(',').some((t) => t.trim().replace(/^W\//, '') === hit.tag);
+  return new Response(held ? null : hit.body, { status: held ? 304 : 200, headers });
 }
 
 // Owned-notes / membership-witness lookup for Bitcoin-side (reflected) notes — the piece /reflection/dump
@@ -2500,10 +2559,11 @@ async function handleReflectionBurndep(req, env, url, cors) {
   if (existing !== serialized && ip !== 'anon') {
     const cap = Number(env.BURNDEP_DAILY_BYTES) > 0 ? Number(env.BURNDEP_DAILY_BYTES) : 32 * 1024 * 1024;
     const dayKey = `burndep:bytes:${new Date().toISOString().slice(0, 10)}:${ipBucket(env, ip)}`;
+    const bytes = new TextEncoder().encode(serialized).byteLength;
     const room = await withKvKeyLock(dayKey, async () => {
       const used = Number(await env.REGISTRY_KV.get(dayKey)) || 0;
-      if (used + serialized.length > cap) return false;
-      await env.REGISTRY_KV.put(dayKey, String(used + serialized.length), { expirationTtl: 90000 });
+      if (used + bytes > cap) return false;
+      await env.REGISTRY_KV.put(dayKey, String(used + bytes), { expirationTtl: 90000 });
       return true;
     });
     if (!room) return jsonResponse({ ok: false, error: 'this client has registered as much as it may today; try again tomorrow' }, 429, { ...cors, 'Cache-Control': 'no-store' });
@@ -2571,6 +2631,7 @@ async function handleReflectionConsumedSource(req, env, url, cors) {
 // an unauthenticated POST, and this names only burn txids. Callers without the box token are metered and read a
 // listing up to a minute old.
 const BURNDEP_LIST_TTL_MS = 60_000;
+const _burndepListPending = new Map();
 const _burndepListCache = new Map(); // network -> { at, body }
 async function handleReflectionBurndepList(req, env, url, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
@@ -2582,6 +2643,20 @@ async function handleReflectionBurndepList(req, env, url, cors) {
     const hit = _burndepListCache.get(network);
     if (hit && Date.now() - hit.at < BURNDEP_LIST_TTL_MS) return jsonResponse(hit.body, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
   }
+  // Public cache misses share the same walk. Operators still get a fresh list.
+  let pending = !authed && _burndepListPending.get(network);
+  if (!pending) {
+    pending = readBurndepList(env, network);
+    if (!authed) _burndepListPending.set(network, pending);
+  }
+  try {
+    const body = await pending;
+    return jsonResponse(body, 200, { ...cors, 'Cache-Control': authed ? 'no-store' : 'public, max-age=60' });
+  } finally {
+    if (_burndepListPending.get(network) === pending) _burndepListPending.delete(network);
+  }
+}
+async function readBurndepList(env, network) {
   const prefix = `reflection:burndep:${network}:`;
   const out = [];
   let cursor;
@@ -2605,7 +2680,7 @@ async function handleReflectionBurndepList(req, env, url, cors) {
   } while (cursor);
   const body = { network, count: out.length, entries: out };
   _burndepListCache.set(network, { at: Date.now(), body });
-  return jsonResponse(body, 200, { ...cors, 'Cache-Control': authed ? 'no-store' : 'public, max-age=60' });
+  return body;
 }
 // Bitcoin's own wire format stores a vin's prev-txid in the SAME internal (little-endian) byte order as the
 // hash itself, never the reversed "display" hex block explorers and esplora's REST API use — a distinct
@@ -2686,7 +2761,7 @@ async function buildBurndepBundle({ env, network, noteTxid, noteVout, asset, max
   // where a request that failed at once would be read as a failed trace. A longer rest still ends it (handleBurnDepositTrace answers 202).
   const patient = { waitCoolingMs: 12_000 };
   const res = await traceBurnDepositProvenance({
-    env, apiText: (e, p, o = {}, n) => apiText(e, p, { ...patient, ...o }, n), apiRawBytes: (e, p, n, o = {}) => apiRawBytes(e, p, n, { ...patient, ...o }),
+    env, apiText: (e, p, o = {}, n) => _blockReads.text(e, p, { ...patient, ...o }, n), apiRawBytes: (e, p, n, o = {}) => _blockReads.raw(e, p, n, { ...patient, ...o }),
     network, outpointKey: pool.outpointKey, sha256, trace, maxDepth, deadline,
     note: { txid: noteTxid, vout: noteVout },
     leaves: [{ txid: asset.etch_txid, vout: asset.etch_vout || 0 }],
@@ -3101,7 +3176,7 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
   const anchorHeight = snap && Number.isInteger(snap.attestedHeight) ? snap.attestedHeight : null;
   if (anchorHeight == null) return { status: 409, body: { ok: false, error: 'no reflection state available yet to check against' } };
 
-  const admission = makeBurndepAdmission({ env, api: apiText, apiRawBytes, network, kit, deps });
+  const admission = makeBurndepAdmission({ env, api: _blockReads.text, apiRawBytes: _blockReads.raw, network, kit, deps });
   let enriched, withHeaders;
   const t0 = Date.now();
   let tEnriched = t0, tHeaders = t0;
@@ -3149,6 +3224,9 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
   } });
 }
 
+// The configured binding is the mainnet pool's, so only mainnet burns are judged by it.
+function burnBinding(env, network) { return (network === 'mainnet' && env.REFLECTION_CHAIN_BINDING) || null; }
+
 // Auto-completes pending burn-deposits from pure on-chain data — the same two steps a holder would run
 // themselves (trace, then register), run here so a burn's completion never depends on its original
 // broadcaster's browser session coming back. burndep-broadcast.js's own journal is a convenience for THAT
@@ -3164,16 +3242,19 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
 // now runs it from the tick, on a waitUntil of its own so a slow trace never holds up the other stages.
 // Options: `checkStored: false` leaves a burn that has any registration alone (the automatic pass, which would otherwise repeat the checks of
 // registrations waiting for the next fold on every tick); `skip(txid)` passes over a burn the caller has just failed on; `build` stands in
-// for buildBurndepBundle in tests.
-async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStored = true, skip = null, build = buildBurndepBundle } = {}) {
-  const result = { network, attempted: 0, registered: 0, skipped: 0, checked: 0, errors: [] };
+// for buildBurndepBundle in tests; `lookedAt(txid)` says when a burn was last read, and
+// `looked` in the answer names those read this time (see burnSweepOrder).
+async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStored = true, skip = null, lookedAt = null, build = buildBurndepBundle } = {}) {
+  const result = { network, attempted: 0, registered: 0, skipped: 0, checked: 0, errors: [], looked: [] };
   if (!env.REGISTRY_KV) return result;
   const snap = await getReflectionSnapshotForStatus(env, network);
   if (!snap || !Number.isInteger(snap.attestedHeight)) return result;
-  for (const rec of snap.pendingDepositRecords) {
+  const txidOf = (rec) => String(rec.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase();
+  const binding = burnBinding(env, network);
+  const open = snap.pendingDepositRecords.filter((r) => r && !r.completed && r.burnedTxid && mintsHere(r, binding));
+  for (const rec of burnSweepOrder(open, lookedAt ? (r) => lookedAt(txidOf(r)) : undefined)) {
     if (result.attempted >= maxCount) break;
-    if (!rec || rec.completed || !rec.burnedTxid) continue;
-    const revealTxidDisplay = String(rec.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase();
+    const revealTxidDisplay = txidOf(rec);
     if (!/^[0-9a-f]{64}$/.test(revealTxidDisplay)) { result.skipped++; continue; }
     const regKey = `reflection:burndep:${network}:${revealTxidDisplay}`;
     if (skip && skip(revealTxidDisplay)) { result.skipped++; continue; }
@@ -3183,11 +3264,13 @@ async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStore
     if (stored) {
       if (!checkStored || result.checked >= maxCount) { result.skipped++; continue; }
       result.checked++;
+      result.looked.push(revealTxidDisplay);
       let storedBundle = null;
       try { storedBundle = JSON.parse(stored); } catch { /* replaced below */ }
       if (storedBundle && await burndepReplacementAdmitted(env, network, revealTxidDisplay, storedBundle)) { result.skipped++; continue; }
     }
     result.attempted++;
+    result.looked.push(revealTxidDisplay);
     try {
       const assetIdHex = String(rec.asset || '').replace(/^0x/, '').toLowerCase();
       const asset = await env.REGISTRY_KV.get(assetKey(network, assetIdHex), 'json');
@@ -3221,9 +3304,11 @@ async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStore
 //  - one pass at a time in this process, and a short lease in the store so the two API services that both run the cron do not trace the
 //    same burn twice (a lease that outlives a crashed pass costs four minutes);
 //  - a burn that fails is not tried again for half an hour, so a lineage that cannot be built is not read from the chain every tick;
+//  - what was read and what failed is kept in the store, so the turn passes along across restarts and between the two API services;
 //  - BURNDEP_AUTOSWEEP=0 turns it off.
-const _burnAuto = { running: false, failedAt: new Map() };
+const _burnAuto = { running: false };
 const BURN_AUTO_RETRY_MS = 30 * 60_000;
+const BURN_AUTO_SEEN_MS = 30 * 86400_000;
 async function autoSweepStrandedBurns(env, network, { now = Date.now, maxCount = 2, tickIdx = 0, checkStoredEvery = 12, sweep = sweepPendingBurnDeposits } = {}) {
   if (env.BURNDEP_AUTOSWEEP === '0' || !env.REGISTRY_KV || _burnAuto.running) return null;
   _burnAuto.running = true;
@@ -3232,12 +3317,22 @@ async function autoSweepStrandedBurns(env, network, { now = Date.now, maxCount =
     if (await env.REGISTRY_KV.get(lease)) return null;
     await env.REGISTRY_KV.put(lease, String(now()), { expirationTtl: 240 });
     const t = now();
+    // txid -> { at: last read, failedAt: last failure, absent once it has not failed }
+    const seenKey = `reflection:burndep-seen:${network}`;
+    let seen = {};
+    try { seen = JSON.parse(await env.REGISTRY_KV.get(seenKey)) || {}; } catch { /* start the turns over */ }
     const r = await sweep(env, network, {
       maxCount, checkStored: tickIdx % checkStoredEvery === 0,
-      skip: (txid) => (_burnAuto.failedAt.get(txid) || 0) > t - BURN_AUTO_RETRY_MS,
+      skip: (txid) => (seen[txid]?.failedAt || 0) > t - BURN_AUTO_RETRY_MS,
+      lookedAt: (txid) => seen[txid]?.at || 0,
     });
-    for (const e of r.errors) _burnAuto.failedAt.set(String(e.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase(), t);
-    for (const [k, at] of _burnAuto.failedAt) if (at <= t - BURN_AUTO_RETRY_MS) _burnAuto.failedAt.delete(k);
+    const failed = r.errors.map((e) => String(e.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase());
+    if (failed.length || r.looked?.length) {
+      for (const txid of r.looked || []) seen[txid] = { at: t };
+      for (const txid of failed) seen[txid] = { at: t, failedAt: t };
+      for (const [txid, v] of Object.entries(seen)) if (!(v?.at > t - BURN_AUTO_SEEN_MS)) delete seen[txid];
+      await env.REGISTRY_KV.put(seenKey, JSON.stringify(seen), { expirationTtl: BURN_AUTO_SEEN_MS / 1000 });
+    }
     if (r.attempted || r.registered || r.errors.length) {
       console.log(`[burn-autosweep] ${network}: attempted ${r.attempted}, registered ${r.registered}, checked ${r.checked}, errors ${r.errors.length}${r.errors.length ? ` (${r.errors.map((e) => `${String(e.burnTxidDisplay || '').replace(/^0x/, '').slice(0, 10)}: ${e.error}`).join('; ').slice(0, 400)})` : ''}`);
     }
@@ -3453,6 +3548,7 @@ async function weiPerFeeUnitOf(p) {
   return w > 0n ? w : null;
 }
 
+const isCethAsset = (id) => !!id && (_CONFIDENTIAL_DEPLOYMENTS?.mainnet?.assets || []).some((a) => a.ticker === 'cETH' && String(a.assetId || '').toLowerCase() === String(id).toLowerCase());
 function buildRelayFeeGate(env) {
   if (env.RELAY_FEE_FLOOR !== '1') return null;
   const marginBps = BigInt(env.RELAY_FEE_MARGIN_BPS || '1000');
@@ -3462,6 +3558,9 @@ function buildRelayFeeGate(env) {
     // An add-and-bond into a farm is the same: the relay sponsors it, and with a first asset the gate can price (tETH) the missing fee leg
     // was read as an underpaid fee, so a tETH pair join was turned back at submit (FREE_RELAY_CAP_FARM bounds it).
     if ((type === 'transfer' || type === 'lpbond') && totalFee(type, op) === 0n) return true;
+    // A fast bring-back of tETH carries no fee either: out of an escrow-backed asset leaving Bitcoin by the fast lane the pool takes none (it refuses the op,
+    // BtcHomedValueExitMustBridge), so it rides the day's free settles too. Fee-bearing assets (TAC) are still held to the floor.
+    if (type === 'fastlane' && totalFee(type, op) === 0n && isCethAsset(op?.transfer?.asset)) return true;
     const p = feeAssetRow(type, op, env) || ammFeeAsset(type, op, env);
     if (!p) return true; // can't price it — pass through
     const weiPerFeeUnit = await weiPerFeeUnitOf(p);
@@ -3690,7 +3789,7 @@ async function ethCallVerdict(env, call) {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: call }), signal: AbortSignal.timeout(10000) });
       if (!r.ok) continue;
       const j = await r.json();
-      if (j && typeof j.result === 'string') return { ok: true };
+      if (j && typeof j.result === 'string') return { ok: true, result: j.result };
       const e = j && j.error;
       if (!e) continue;
       const d = typeof e.data === 'string' ? e.data : (e.data && typeof e.data.data === 'string' ? e.data.data : '');
@@ -3777,6 +3876,8 @@ async function simulateSettle(env, { publicValues, proof, memos }) {
 }
 // A settle sent outside the relay closed this job when: its transaction succeeded, reached the pool, carries the job's
 // public values whole, and the same settle would now be refused (a settled proof cannot settle twice).
+const TACIT_RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+const RELAYED_TOPIC = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('Relayed(address,address,uint256,uint256)')));
 async function openLanded(env, job, txHash) {
   const pool = String(confPool(env) || '').toLowerCase();
   const [rc, tx] = await Promise.all([_ethRpc('mainnet', 'eth_getTransactionReceipt', [txHash]), _ethRpc('mainnet', 'eth_getTransactionByHash', [txHash])]);
@@ -3784,6 +3885,7 @@ async function openLanded(env, job, txHash) {
   if (rc.status !== '0x1') return { ok: false, error: 'that transaction reverted' };
   if (!(rc.logs || []).some((l) => String(l.address || '').toLowerCase() === pool)) return { ok: false, error: 'that transaction did not reach the pool' };
   if (!carriesPublicValues(tx.input || '', job.publicValues)) return { ok: false, error: 'that transaction does not carry this job’s proof' };
+  if (!ranBy(tx, rc, { pool, relayer: TACIT_RELAYER, relayedTopic: RELAYED_TOPIC, memos: Array.isArray(job.memos) ? job.memos : [] })) return { ok: false, error: 'that transaction does not show this job’s proof was run' };
   const sim = await simulateSettle(env, job);
   if (sim.ok) return { ok: false, error: 'this proof would still settle, so that transaction did not settle it' };
   if (!sim.reverted || !sim.definite) return { ok: false, error: sim.error || 'the chain could not be read just now; try again' };
@@ -3876,6 +3978,47 @@ async function proveRateLimit(env, ip, bucket = 'prove', burst = PROVE_RL_BURST,
     return { ok: true };
   });
 }
+// The same bucket for the polling routes (a miner asks every few seconds: lease, claim, beat), kept in this process's memory and not in KV. A poll that wrote its bucket to the
+// database cost a write each, and a swarm of places asking every 8 seconds was most of the table's writes. What a bucket holds is a few seconds of an address's history: a restart
+// only gives every place a fresh burst, and this API runs as one process, so the limit is as exact as the stored one was. A bucket full again is the same as none, so those are dropped as
+// they are met (oldest asked first), and the map holds at most POLL_BUCKETS_MAX places whatever is thrown at it.
+const _pollBuckets = new Map();
+const POLL_BUCKETS_MAX = 100_000;
+function pollRateLimit(env, ip, bucket, burst, refillMs, now = Date.now()) {
+  if (!(env.CONFIDENTIAL_KV || env.REGISTRY_KV) || !ip || ip === 'anon') return { ok: true };
+  const key = `${bucket}:${ipBucket(env, ip)}`;
+  let b = _pollBuckets.get(key);
+  if (b) _pollBuckets.delete(key); else b = { tokens: burst, ts: now, full: burst * refillMs };
+  const refill = Math.floor((now - b.ts) / refillMs);
+  if (refill > 0) { b.tokens = Math.min(burst, b.tokens + refill); b.ts = now; }
+  const ok = b.tokens > 0;
+  if (ok) b.tokens -= 1;
+  _pollBuckets.set(key, b);             // last, so the oldest asked is first
+  let looked = 0;
+  for (const [k, o] of _pollBuckets) {
+    if (looked++ >= 4 && _pollBuckets.size <= POLL_BUCKETS_MAX) break;
+    if (k === key) break;
+    if (now - o.ts >= o.full || _pollBuckets.size > POLL_BUCKETS_MAX) _pollBuckets.delete(k); else break;
+  }
+  return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, Math.ceil((refillMs - (now - b.ts)) / 1000)) };
+}
+export const _pollRateLimit = pollRateLimit, _pollBucketCount = () => _pollBuckets.size, _pollBucketsClear = () => _pollBuckets.clear();
+// A bucket that is charged for the work an answer was, not for the asking: `cost` units are taken after the answer is made (down to a debt of one burst), and the next ask is
+// refused while the bucket is empty, with the seconds until it holds one unit again. cost 0 only looks. In this process's memory like the poll buckets; a full bucket is the same as none.
+const _workBuckets = new Map();
+function workBucket(env, ip, bucket, burst, perSec, cost = 0, now = Date.now()) {
+  if (!(env.CONFIDENTIAL_KV || env.REGISTRY_KV) || !ip || ip === 'anon') return { ok: true };
+  const key = `${bucket}:${ipBucket(env, ip)}`;
+  let b = _workBuckets.get(key);
+  if (b) _workBuckets.delete(key); else b = { tokens: burst, ts: now };
+  b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.ts) / 1000 * perSec);
+  b.ts = now;
+  if (cost > 0) b.tokens = Math.max(-burst, b.tokens - cost);
+  if (b.tokens < burst || cost > 0) _workBuckets.set(key, b);
+  while (_workBuckets.size > POLL_BUCKETS_MAX) _workBuckets.delete(_workBuckets.keys().next().value);
+  return b.tokens > 0 ? { ok: true } : { ok: false, retryAfter: Math.max(1, Math.ceil((1 - b.tokens) / perSec)) };
+}
+export const _workBucket = workBucket, _workBucketCount = () => _workBuckets.size, _workBucketsClear = () => _workBuckets.clear();
 // The first thing a handler does that checks a signature or reads the explorer for an anonymous caller: the caller's allowance for that work is
 // taken before the work is done. Callers that carry the box token are not metered. → a 429 response, or null when the caller may go on.
 async function meterWork(req, env, cors, bucket = 'verify', burst = 60, refillMs = 1000) {
@@ -4148,7 +4291,8 @@ async function handleProverBoard(req, env, url, cors) {
     if (!b || typeof b.miner !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(b.miner)) return jsonResponse({ ok: false, error: 'miner must be the 0x address the points go to' }, 400, nostore);
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const claimPath = url.pathname === '/prover/community/claim', beatPath = url.pathname === '/prover/community/beat';
-    const rl = await proveRateLimit(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
+    const resultPath = !beatPath && !claimPath;
+    const rl = await (resultPath ? proveRateLimit : pollRateLimit)(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
     if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many asks, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     const worker = { name: `c-${b.miner.toLowerCase()}`, classes: ['public'], community: true, client: clientOf(queueSender(ip) || ip, env) };
     try {
@@ -4433,7 +4577,7 @@ async function handleOracleProof(req, env, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const op = buildOracleProof(env, {
-    verify: ({ publicValues, proof, vkey, verifier }) => ethCallVerdict(env, [{ to: verifier, data: verifyCalldata({ vkey, publicValues, proof }) }, 'latest']),
+    verify: (call) => ethCallVerdict(env, [call, 'latest']),
   });
   if (!op) return jsonResponse({ error: 'not found' }, 404, cors);
   if (req.method === 'GET') { const r = await op.get(); return jsonResponse(r.body, r.status, r.status === 200 ? { ...cors, 'Cache-Control': 'max-age=5' } : nostore); }
@@ -4487,7 +4631,7 @@ async function handleProofPool(req, env, url, cors) {
     // A miner asks when it is idle, every ten seconds (the prover's POOL_EVERY_SECS): a few at once and one each five seconds
     // from one place leave room for several machines behind one address, and none for a loop that asks without pause.
     if (!house) {
-      const rl = await proveRateLimit(env, ip, 'pool-lease', 6, 5000);
+      const rl = pollRateLimit(env, ip, 'pool-lease', 6, 5000);
       if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many lease requests — retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     }
     return send(await pool.lease({ miner: b.miner, client: house ? `house:${house.name}` : client, minAgeMs: Number(b.minAgeMs) || 0, house: house?.name || null }));
@@ -4502,8 +4646,23 @@ async function handleProofPool(req, env, url, cors) {
 // public and hold no secret; one leaves the board only when the contract itself says its nonce is used.
 const gasBoard = (env) => {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, relay = env.GAS_RELAY_ADDR === 'off' ? null : env.GAS_RELAY_ADDR || GAS_RELAY_ADDR;
-  return relay && kv ? makeGasBoard({ kv, relay, chainId: 1 }) : null;
+  return relay && kv ? makeGasBoard({ kv, relay, chainId: 1, funded: (o) => gasPayerFunded(env, o) }) : null;
 };
+// Whether a gas order's payer holds what it spends: amountIn of tokenIn (plus the fee when the fee is paid in tokenIn) and the fee in feeToken
+// otherwise. null when a balance could not be read. The allowance is not read: a permit in the order itself may grant it.
+async function gasPayerFunded(env, o) {
+  const need = new Map();
+  const add = (t, v) => { const k = String(t).toLowerCase(); need.set(k, (need.get(k) || 0n) + BigInt(v)); };
+  add(o.tokenIn, o.amountIn);
+  if (BigInt(o.fee) !== 0n) add(o.feeToken, o.fee);
+  const who = String(o.payer).slice(2).toLowerCase().padStart(64, '0');
+  for (const [token, amount] of need) {
+    const r = await shopRead(env, 'eth_call', [{ to: token, data: '0x' + SHOP_SEL.balanceOf + who }, 'latest']);
+    if (!r || !/^0x[0-9a-fA-F]{64}$/.test(r)) return null;
+    if (BigInt(r) < amount) return false;
+  }
+  return true;
+}
 async function gasOrderUsed(env, payer, nonce) {
   const data = '0x' + GAS_USED_SEL + payer.slice(2).toLowerCase().padStart(64, '0') + BigInt(nonce).toString(16).padStart(64, '0');
   for (const rpc of [env.CONFIDENTIAL_SIM_RPC, 'https://mainnet.gateway.tenderly.co', ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
@@ -4556,8 +4715,19 @@ async function handleGasRelay(req, env, url, cors) {
 // relay fills it (or refunds it) and an order leaves only when the chain shows its box empty. Off until SHOP_ADDR names the deployed shop.
 const shopBoard = (env) => {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR || '')) ? env.SHOP_ADDR : null;
-  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1 }) : null;
+  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1, contractSig: (seller, id, sig) => shopSellerContractSig(env, seller, id, sig) }) : null;
 };
+// A seller contract's ERC-1271 answer for a listing id (isValidSignature(bytes32,bytes) returning its own selector): true or false, null when no node answered.
+// A seller with no code answers nothing, which is false here.
+async function shopSellerContractSig(env, seller, id, sig) {
+  const b = String(sig).replace(/^0x/, '').toLowerCase(), w = (n) => n.toString(16).padStart(64, '0');
+  const data = '0x1626ba7e' + id.replace(/^0x/, '') + w(64) + w(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0');
+  const code = await shopRead(env, 'eth_getCode', [seller, 'latest']);
+  if (code == null) return null;
+  if (code === '0x' || code === '0x0') return false;
+  const r = await shopRead(env, 'eth_call', [{ to: seller, data }, 'latest']);
+  return typeof r === 'string' && r.length >= 66 && r.slice(2, 10).toLowerCase() === '1626ba7e';
+}
 const SHOP_SEL = { boxOf: '91c4e808', done: '388a3cf5', balanceOf: '70a08231' };
 const SHOP_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 async function shopRead(env, method, params) {
@@ -4642,8 +4812,9 @@ async function handleNftHoldings(req, env, url, cors) {
   if (!h) return jsonResponse({ ok: false, error: 'the holdings are still being read; try again in a few minutes' }, 503, nostore);
   // made right against the chain (a wallet that just received a card, or one the index missed, must not look empty): worker/src/nft-reconcile.js
   let out = { ...h, stale: false };
-  try { out = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile ${owner}: ${e.message}`); }
-  if (out.stale) console.log(`nft holdings stale for ${owner}`);
+  // the log names no wallet: a line with an address and the request's time would tie that wallet to the client that asked
+  try { out = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile failed: ${String(e?.message || e).replace(/0x[0-9a-fA-F]{40}/g, '0x…')}`); }
+  if (out.stale) console.log('nft holdings stale');
   return jsonResponse({ ok: true, owner, ...out }, 200, nostore);
 }
 // GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
@@ -4815,6 +4986,20 @@ async function handleShopListings(req, env, url, cors) {
   const v = await book.view({ c, seller, id, limit: limit == null ? 50 : Number(limit), cursor: cursor == null ? 0 : Number(cursor) });
   if (!v) return jsonResponse({ ok: false, error: 'the listings are still being read; try again in a minute' }, 503, nostore);
   return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+// GET /shop/cards-scan: the shop's folded events as the cards page's own scan (worker/src/shop-listings.js scan()), so a first visit does not read every event since the shop was deployed from a
+// public node. In this process's memory the limit is 10 and one more every 3 s; the answer is a few hundred KB, kept a minute by the edge and the browser.
+async function handleShopCardsScan(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const book = shopListings(env);
+  if (!book) return jsonResponse({ ok: false, error: 'the shop is not live yet' }, 404, nostore);
+  const rl = pollRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon', 'shop-cards-scan', 10, 3000);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const v = await book.scan();
+  if (!v) return jsonResponse({ ok: false, error: 'the scan is still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse(v, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
 }
 async function handleShopSales(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
@@ -5082,7 +5267,15 @@ export function queueSender(ip) {
   const a = String(ip || '').trim().toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '');
   if (!a || a === 'anon') return null;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(a);
-  return (v4 ? `${v4[1]}.${v4[2]}.${v4[3]}.0/24` : a).slice(0, 64);
+  if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;
+  // an IPv6 address (or a /64 the server already made of one) by its first four groups, so every address in one /64 is one sender here too
+  const v6 = a.replace(/\/\d+$/, '').replace(/%.*$/, '');
+  if (v6.includes(':') && /^[0-9a-f:]+$/.test(v6) && (v6.match(/::/g) || []).length <= 1) {
+    const [h, t = ''] = v6.split('::'), head = h ? h.split(':') : [], tail = t ? t.split(':') : [];
+    const full = v6.includes('::') ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+    if (full.length >= 4 && full.slice(0, 4).every((x) => /^[0-9a-f]{1,4}$/.test(x))) return `${full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+  }
+  return a.slice(0, 64);
 }
 // What a job keeps of its sender: the same grouping, as a keyed hash instead of the network itself (a mint's own key is not an address and stays).
 export const senderKey = (env, s) => (!s || /^armed:/.test(s) ? s : 'n:' + ipBucket(env, s));
@@ -5437,6 +5630,11 @@ function confIndex(env) {
       rpcs: CONFIDENTIAL_INDEX_RPCS.map((rpc) => (method, params) => _ethRpcOrThrow(rpc, method, params)),
       pool: d.pool, deployBlock: Number(d.deployBlock) || 0, keccak256: keccak_256,
       lockRootOf: (leaves) => { const t = new LockTree(); for (const l of leaves) t.insert(l); return t.root(); },
+      trace: async (hash) => {
+        let last = null;
+        for (const rpc of ETH_TRACE_NODES) { try { return callsRan(await _ethRpcOrThrow(rpc, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }])); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node could trace it');
+      },
     });
   }
   return _confIndex;
@@ -5726,7 +5924,7 @@ function _hedgedUpstreamFetch(bases, pathQuery, mkInit, hedgeMs, timeoutMs) {
           retry(); return;
         }
         _recordUpstream(base, true, Date.now() - t0);
-        st.r = r; a.ended = true; finish(a);
+        st.r = r; st.base = base; a.ended = true; finish(a);
       }, (e) => {
         clearTimeout(a.timer);
         if (done || a.ended) return;
@@ -6808,9 +7006,6 @@ const AMM_REPAIR_1 = {
       asset: '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', commitment: '03739d6b1e701ce1f25facea92b94b8e7606608815d253fddb6adfb9ef41b36076' },
     { txid: '7b6d787710d7ba7ad94a5a11205f8cc57e82554dc12fe691fa2ca3059d1a5587', h: 978339, out: '2860668934',
       asset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', commitment: '025253ae462fea83baf1101f45d19603a3bac51ca370ffc1168f6cf32775eeecda' },
-    // flipped the same way later on 12-02, by a second scanner that did not yet have the guard (the pool's own applied entry is this record)
-    { txid: '01ced38af3dd7877743586f3c1feda624e9ff96284efd68925c000ffdcc21735', h: 978462, out: '228618',
-      asset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', commitment: '0273ce26487a549a40c9ff178d4812db1543729da780b05ba43bd9cd73331f9fcd' },
   ],
 };
 async function ammRepairDoubledAdd(env, network) {
@@ -6831,6 +7026,134 @@ async function ammRepairDoubledAdd(env, network) {
     ...pool, ...r.to,
     k_last: (BigInt(r.to.reserve_a) * BigInt(r.to.reserve_b)).toString(),
     ...(ammAppliedEntry(pool, r.txid) ? {} : ammMarkApplied(pool, r.txid, r.h)),
+  });
+  return true;
+}
+
+// Pools the scan leaves as they are: no op is applied to them while they are held.
+const AMM_HELD_POOLS = new Set(['aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79']);
+// Self-custody mixer slots (T_SLOT_MINT: lock N sats, mint N raw units of the pool's asset) are a 1:1-sats mechanism
+// meant for a Bitcoin-pegged asset. On mainnet they, and new pool registrations (T_DEPOSIT pool_init), are permitted
+// only for an asset in this list; empty until one is added. Does not touch a pool or leaf registered before this gate.
+// Mainnet pools are founded only from this list, and each one's record follows reflection from its founding (amm-follow.js).
+const AMM_MAINNET_NEW_POOLS = new Set([]);
+const MIXER_MAINNET_SLOT_ASSETS = new Set([]);
+// Every mainnet pool follows reflection. (Tests that replay mainnet blocks with the scan applying ops turn this off.)
+const AMM_MAINNET_FOLLOW = { all: true };
+// The held pools follow reflection (amm-follow.js): the static set above, and any the check below has added (KV, read at most every 30 s).
+const _ammFollowedCache = new Map(); // network -> { at, set }
+async function ammFollowedSet(env, network) {
+  const c = _ammFollowedCache.get(network);
+  if (c && Date.now() - c.at < 30_000) return c.set;
+  const set = new Set([...AMM_HELD_POOLS, ...(network === 'mainnet' ? AMM_MAINNET_NEW_POOLS : [])]);
+  try { for (const id of ((await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [])) set.add(String(id).toLowerCase()); } catch { }
+  // every mainnet pool follows reflection (ammHeld below says so whatever this list holds; the list is what amm-follow settles)
+  if (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) {
+    try {
+      const prefix = `ammpool:${network}:`;
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix, cursor });
+        for (const k of page.keys) set.add(k.name.slice(prefix.length).toLowerCase());
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+    } catch { }
+  }
+  _ammFollowedCache.set(network, { at: Date.now(), set });
+  return set;
+}
+const ammHeld = async (env, network, id) => (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) || (await ammFollowedSet(env, network)).has(String(id || '').toLowerCase());
+const ammScanPoolGet = async (env, network, id) => ((await ammHeld(env, network, id)) ? null : ammPoolGet(env, network, id));
+// The scan notes an op on a followed pool for amm-follow to settle once the attested state covers its block.
+const _ammFollowPairs = new Map(); // network -> { at, pools: [{ id, a, b }] }
+async function ammFollowNote(env, network, decoded, tx, h, txIndex) {
+  let c = _ammFollowPairs.get(network);
+  if (!c || Date.now() - c.at > 60_000) {
+    const pools = [];
+    for (const id of await ammFollowedSet(env, network)) {
+      const p = await ammPoolGet(env, network, id).catch(() => null);
+      if (p && p.asset_a && p.asset_b) pools.push({ id, a: String(p.asset_a).toLowerCase(), b: String(p.asset_b).toLowerCase() });
+    }
+    c = { at: Date.now(), pools }; _ammFollowPairs.set(network, c);
+  }
+  const pid = ammFollowMatch(decoded.opcode, decoded.payload, c.pools);
+  if (!pid) return;
+  try { await env.REGISTRY_KV.put(ammFollowOpKey(network, pid, h, txIndex, tx.txid), JSON.stringify({ txid: tx.txid, h, opcode: decoded.opcode, payload: bytesToHex(decoded.payload) })); } catch { }
+}
+// One service settles followed pools: tacit-reflection-api (Render names it), or wherever AMM_FOLLOW_WRITER=1. Both read the same attested state.
+const ammFollowWriter = (env) => env.AMM_FOLLOW_WRITER === '1' || (env.AMM_FOLLOW_WRITER !== '0' && globalThis.process?.env?.RENDER_SERVICE_NAME === 'tacit-reflection-api');
+async function ammFollowTick(env, network) {
+  const kit = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+  const followed = await ammFollowedSet(env, network);
+  const deps = {
+    kv: env.REGISTRY_KV, kit, log: (m) => console.log(m),
+    scanRaw: () => env.REGISTRY_KV.get(`reflection:scan:${network}`),
+    decode: { swapVar: (b) => decodeTSwapVarPayload(b), lpAdd: (b) => decodeTLpAddPayload(b), lpRemove: (b) => decodeTLpRemovePayload(b) },
+    fetchTx: async (txid) => { try { const r = await esploraFailoverFetch(proxyBases(env, network), `/tx/${txid}`, () => _buildUpstreamInit({ timeoutMs: 10_000 })); return r.ok ? await r.json() : null; } catch { return null; } },
+    poolGet: (id) => ammPoolGet(env, network, id), poolPut: (id, v) => ammPoolPut(env, network, id, v),
+    swapAcceptedPut: (t, v) => ammSwapAcceptedPut(env, network, t, v), opAcceptedPut: (t, v) => ammOpAcceptedPut(env, network, t, v),
+    lpRefundPut: (t, v) => ammLpRefundPut(env, network, t, v),
+    markApplied: (pool, t, h) => (ammAppliedEntry(pool, t) ? {} : ammMarkApplied(pool, t, h)),
+  };
+  const res = await ammFollowRun(network, [...followed], deps);
+  // the check: every other pool against reflection; a pool that does not agree joins the followed set
+  try {
+    const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+    const snap = raw ? JSON.parse(raw).snapshot : null;
+    if (snap) {
+      const pools = [];
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix: network === 'signet' ? 'ammpool:' : `ammpool:${network}:`, cursor });
+        for (const k of page.keys) { const v = await env.REGISTRY_KV.get(k.name, 'json'); if (v && v.pool_id) pools.push(v); }
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+      const bad = ammFollowCheck(pools, snap, followed);
+      if (bad.length) {
+        for (const b of bad) console.log(`[amm-follow] MISMATCH ${b.id.slice(0, 12)}: ${b.why}; the pool now follows reflection`);
+        const cur = (await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [];
+        await env.REGISTRY_KV.put(`ammfollow:pools:${network}`, JSON.stringify([...new Set([...cur, ...bad.map((b) => b.id)])]));
+        _ammFollowedCache.delete(network); _ammFollowPairs.delete(network);
+      }
+    }
+  } catch (e) { console.log(`[amm-follow] check failed: ${String(e?.message || e).slice(0, 160)}`); }
+  return res;
+}
+
+// The tETH/TAC pool's record, set once to the state reflection holds for it (founded by 84552c02), with the records of the ops in it to match.
+const AMM_REALIGN_1 = {
+  pool: 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79',
+  state: { reserve_a: '12376', reserve_b: '123230245', lp_total_shares: '1234648', founder_shares: '1233648', locked_shares: '1000',
+    k_last: '1524358123424', protocol_fee_accrued: '0', init_txid: '84552c02c6e5b84eba39316e794f848b49d50a8607fffca42949cc754583d8eb', init_height: 968188 },
+  init: { txid: '84552c02c6e5b84eba39316e794f848b49d50a8607fffca42949cc754583d8eb', h: 968188, share: '1233648',
+    commitment: '033ce8b07bb2b14836ae5b39397e0c652e5ea431b0e1cc929d5ae689a98ebc65cf' },
+  second: { txid: '665bdd4b1b9d6220d62aa3d154a8de9870dd9a9ae92658ab03452660c2437bd5', h: 968397, da: '20000', db: '182704255',
+    ra: '8d019120a70575fbf8fc43f4af13fe1b660b14f75e39b741e74c2eed67acdd88', rb: 'c3beac97c5fc1a3758dca7cf435ad0dfa89be6abe15bf02114b823a4b4c4e43c' },
+  swap: { txid: '01ced38af3dd7877743586f3c1feda624e9ff96284efd68925c000ffdcc21735', h: 978462, out: '23681679',
+    r: '240016651c0f2c6d38b297f92fc302b219f1979b0693f068323aa5b9ecfa6b9e' },
+  dropOps: ['79f7699df48ade487514a663d7199f74a462276a1a567a1a2f1d7ffbefff87b3', '177a1f3e087f7eece2022bca924476874041c0ca4715c2fbdc9cb5de5dcacbe1',
+    '4ca2473de427336234fcf3a9428c5bc441c9a5ef961ba4f9b7dbd10909b06fea'],
+  dropSwaps: ['22ea0aec8c2069211f6f50b6f0c132fac2c4bf286f7f7f7921498db29d4f9719', 'd9f8047624d909a58152a821a5f8aafcbe5714087c0a1da9f250d2b524512f2a'],
+};
+async function ammRealignPool1(env, network) {
+  if (network !== 'mainnet') return false;
+  const r = AMM_REALIGN_1;
+  const pool = await ammPoolGet(env, network, r.pool);
+  if (!pool || pool.realigned_1 || !AMM_HELD_POOLS.has(r.pool) || pool.init_txid !== r.second.txid) return false;
+  const tac = pool.asset_b, teth = pool.asset_a;
+  await ammOpAcceptedPut(env, network, r.init.txid, { h: r.init.h, op: 'pool_init', pool_id: r.pool,
+    outputs: [{ vout: 0, asset_id: pool.lp_asset_id, amount: r.init.share, commitment: r.init.commitment }] });
+  await ammLpRefundPut(env, network, r.second.txid, { h: r.second.h, op: 'lp_add_refund', pool_id: r.pool,
+    outputs: [ammMintedNote(2, teth, BigInt(r.second.da), r.second.ra), ammMintedNote(3, tac, BigInt(r.second.db), r.second.rb)] });
+  for (const t of [r.second.txid, ...r.dropOps]) await env.REGISTRY_KV.delete(ammOpAcceptedKey(network, t));
+  for (const t of r.dropSwaps) await env.REGISTRY_KV.delete(ammSwapAcceptedKey(network, t));
+  const prior = await ammSwapAcceptedGet(env, network, r.swap.txid);
+  const m = ammMintedNote(1, tac, BigInt(r.swap.out), r.swap.r);
+  await ammSwapAcceptedPut(env, network, r.swap.txid, { h: r.swap.h, pool_id: r.pool, outcome: 'execute', delta_out_actual: r.swap.out,
+    quoted_delta_out: r.swap.out, receipt: { asset_id: tac, commitment: m.commitment }, change: prior?.change ?? null });
+  await ammPoolPut(env, network, r.pool, {
+    ...pool, ...r.state,
+    last_swap_txid: r.swap.txid, last_swap_height: r.swap.h, last_lp_add_txid: null, last_lp_add_height: null,
+    last_lp_remove_txid: null, last_lp_remove_height: null,
+    applied: [{ t: r.swap.txid, h: r.swap.h }], applied_floor: 0, realigned_1: true,
   });
   return true;
 }
@@ -6926,9 +7249,10 @@ async function ammOpAcceptedSince(env, network) {
 // projected-reserves view so wallets can quote against in-flight fills
 // (the outcome taxonomy makes quoting from projected state safe:
 // the signed min_out floor is the price consent, and a projection miss
-// resolves as a pass-through refund, never a burn). One small array per
-// pool; entries prune on read once their accepted record lands or they
-// age out. Best-effort coordination data — never consulted by the
+// resolves as a pass-through refund, never a burn). On a followed pool the
+// line takes only swaps the bridge would take (amm-hint.js). One small
+// array per pool; entries prune on read once their accepted record lands
+// or they age out. Best-effort coordination data — never consulted by the
 // validator.
 const AMM_SWAP_PENDING_MAX = 32;          // per-pool line cap
 const AMM_SWAP_PENDING_MAX_AGE_S = 7200;  // prune unconfirmed entries after 2h
@@ -6946,6 +7270,39 @@ async function ammSwapPendingPut(env, network, poolIdHex, list) {
     JSON.stringify(list),
     { expirationTtl: 6 * 3600 },
   );
+}
+// A reported swap on a followed pool, checked as the bridge would read it (amm-hint.js). The followed notes are parsed once per attested state,
+// and a refusal is remembered for a while, so the same transaction is not checked again and again.
+const _ammHintFollowed = new Map(); // network -> { raw, followed }
+const _ammHintRefused = new Map();  // network:txid -> { at, why }, oldest first
+let _ammHintKit = null;
+async function ammHintCheck(env, network, txid, status) {
+  const unread = (why) => ({ ok: false, why, later: true });
+  const key = `${network}:${txid}`, seen = _ammHintRefused.get(key);
+  if (seen && Date.now() - seen.at < 600_000) return { ok: false, why: seen.why };
+  try {
+    const raw = await reflectionScanRaw(env, network);
+    let hit = _ammHintFollowed.get(network);
+    if (raw && (!hit || hit.raw !== raw)) {
+      hit = { raw, followed: followedNotes(JSON.parse(raw).snapshot) };
+      _ammHintFollowed.set(network, hit);
+    }
+    if (!raw || !hit.followed) return unread('the bridge state cannot be read yet');
+    const rawTxOf = async (id) => (await apiText(env, `/tx/${id}/hex`, {}, network)).trim();
+    const tip = status?.confirmed ? null : await fetchTipHeight(env, network);
+    const height = status?.confirmed ? Number(status.block_height) : (tip == null ? NaN : tip + 1);
+    if (!Number.isInteger(height)) return unread('the chain height cannot be read yet');
+    _ammHintKit ||= makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+    const got = await checkPendingSwap({ kit: _ammHintKit, secp, followed: hit.followed, chainBinding: env.REFLECTION_CHAIN_BINDING || null, rawTx: await rawTxOf(txid), txid, height, rawTxOf });
+    if (!got.ok && !got.later) {
+      _ammHintRefused.delete(key);
+      _ammHintRefused.set(key, { at: Date.now(), why: got.why });
+      if (_ammHintRefused.size > 1000) _ammHintRefused.delete(_ammHintRefused.keys().next().value);
+    }
+    return got;
+  } catch {
+    return unread('the swap cannot be checked yet');
+  }
 }
 
 // Per-pair reverse index. Multiple pools can share an (assetA, assetB) pair
@@ -10827,6 +11184,8 @@ async function apiRawBytes(env, path, network = 'signet', opts = {}) {
   }
   throw new Error(`raw ${path} — all sources failed [${errs.join(', ')}]`);
 }
+// the reflection's and the burn-deposit admission's block reads: our own node first (own-blocks.js)
+const _blockReads = makeOwnBlockReads({ apiText, apiRawBytes });
 async function apiJson(env, path, opts = {}, network = 'signet') {
   const r = await apiFetch(env, network, path, opts);
   if (!r.ok) throw new Error(`${network} ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -10868,9 +11227,9 @@ const UPSTREAM_IMMUTABLE_CACHE_TTL = 3600;
 // /wrappers/* queries (rather than at scan time) to amortize cost; results are
 // cached in KV under wrapperMetaKey() with a TTL so subsequent reads hit cache.
 //
-// Gateway list ordered by reliability + cost. The worker is already a Pinata
-// pin-customer so Pinata's gateway is the canonical fetch path; the public
-// fallbacks cover gateway outages without changing wrapper-discovery liveness.
+// Gateway list ordered by reliability + cost. Pinata's gateway still serves
+// content pinned there before pinning moved to Filebase; the other gateways
+// cover outages without changing wrapper-discovery liveness.
 const WRAPPER_IPFS_GATEWAYS = [
   'https://gateway.pinata.cloud/ipfs',
   'https://ipfs.filebase.io/ipfs',
@@ -10886,24 +11245,6 @@ function extractIpfsCid(imageUri) {
   return m ? m[1] : null;
 }
 
-// The body of a response, read to at most `max` bytes: null when it is longer (the rest is not read).
-async function readCapped(resp, max) {
-  if (!resp.body || typeof resp.body.getReader !== 'function') { const b = await resp.arrayBuffer(); return b.byteLength > max ? null : b; }
-  const reader = resp.body.getReader();
-  const chunks = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > max) { try { await reader.cancel(); } catch { /* closed */ } return null; }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(n);
-  let o = 0;
-  for (const c of chunks) { out.set(c, o); o += c.byteLength; }
-  return out.buffer;
-}
 // Wrapper metadata blobs are typically < 4 KB.
 const WRAPPER_META_MAX_BYTES = 32 * 1024;
 async function fetchIpfsJson(cid, { timeoutMs = 5000 } = {}) {
@@ -10915,8 +11256,6 @@ async function fetchIpfsJson(cid, { timeoutMs = 5000 } = {}) {
     try {
       const resp = await fetch(url, { signal: controller.signal });
       if (!resp.ok) continue;
-      const declared = Number(resp.headers.get('content-length'));
-      if (Number.isFinite(declared) && declared > WRAPPER_META_MAX_BYTES) continue;
       const buf = await readCapped(resp, WRAPPER_META_MAX_BYTES);
       if (!buf) continue;
       if (await _verifyRawCid(cid, buf) === false) continue;
@@ -11056,8 +11395,39 @@ function magicMatches(bytes, mime) {
   return false;
 }
 
+// What every client together may pin in a day (PIN_DAILY_GLOBAL pins, PIN_DAILY_GLOBAL_BYTES bytes), beside each client's own DAILY_LIMIT: the pin account
+// is one budget. Taken just before a pin, so a request refused for its own reasons spends none of it. → a 429 response, or null when the pin may go on.
+async function pinGlobalGate(env, cors, bytes) {
+  const m = await globalMeter(env, cors, 'pin-all', 60, 60000);
+  if (m) return m;
+  const key = `pin-all:${new Date().toISOString().slice(0, 10)}`;
+  return withKvKeyLock(key, async () => {
+    let c; try { c = JSON.parse((await env.UPLOAD_KV.get(key)) || 'null'); } catch { c = null; }
+    if (!c || typeof c.n !== 'number' || typeof c.b !== 'number') c = { n: 0, b: 0 };
+    const maxN = safeInt(env.PIN_DAILY_GLOBAL, 500, { min: 0 }), maxB = safeInt(env.PIN_DAILY_GLOBAL_BYTES, 1024 * 1024 * 1024, { min: 0 });
+    if (c.n + 1 > maxN || c.b + bytes > maxB) {
+      if (!c.full) { c.full = true; console.warn(`pin: the day's shared pin budget is spent (${c.n} pins, ${c.b} bytes)`); await env.UPLOAD_KV.put(key, JSON.stringify(c), { expirationTtl: 90000 }); }
+      return jsonResponse({ error: 'daily upload limit reached' }, 429, cors);
+    }
+    c.n += 1; c.b += bytes;
+    await env.UPLOAD_KV.put(key, JSON.stringify(c), { expirationTtl: 90000 });
+    return null;
+  });
+}
+// A snarkjs Groth16 verifying key as snarkjs writes it, rebuilt from its own fields only (in the order they came, so a clean key pins to the same CID):
+// every curve point a list of decimal field elements. null when it is not one.
+const SNARKJS_VK_KEYS = new Set(['protocol', 'curve', 'nPublic', 'vk_alpha_1', 'vk_beta_2', 'vk_gamma_2', 'vk_delta_2', 'vk_alphabeta_12', 'IC']);
+function snarkjsVk(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const nums = (x, depth) => Array.isArray(x) && x.length > 0 && x.length <= 4096 && x.every((y) => (depth > 1 ? nums(y, depth - 1) : typeof y === 'string' && /^\d{1,78}$/.test(y)));
+  const depth = { vk_alpha_1: 1, vk_beta_2: 2, vk_gamma_2: 2, vk_delta_2: 2, vk_alphabeta_12: 3, IC: 2 };
+  for (const [k, d] of Object.entries(depth)) if (v[k] !== undefined && !nums(v[k], d)) return null;
+  if (v.nPublic !== undefined && !(Number.isInteger(v.nPublic) && v.nPublic >= 0 && v.nPublic < 4096)) return null;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => SNARKJS_VK_KEYS.has(k)));
+}
+
 async function handlePin(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) {
+  if (!_filebaseConfigured(env)) {
     return jsonResponse({ error: 'server not configured (no pin provider)' }, 500, cors);
   }
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
@@ -11090,6 +11460,7 @@ async function handlePin(req, env, cors) {
     return jsonResponse({ error: 'file content does not match declared mime' }, 415, cors);
   }
 
+  { const g = await pinGlobalGate(env, cors, bytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, bytes, file.type, 'tacit'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -11223,7 +11594,7 @@ async function _ceremonyPubkeyIndexBackfillStep(env, circuitHash) {
 
 // Magic-byte tags at offset 0 in snarkjs file formats. Validated server-side
 // before pinning so a malicious client can't waste contributors' bandwidth
-// (and our Pinata storage) on garbage that the next contributor would only
+// (and our pin storage) on garbage that the next contributor would only
 // detect after a 5-MB download + verifyFromR1cs failure.
 const _CEREMONY_MAGIC = {
   zkey: [0x7a, 0x6b, 0x65, 0x79], // "zkey"
@@ -11405,12 +11776,12 @@ async function _peekCidPrefix(cid, n) {
 }
 
 // Module-level CID validator — accepted by /ceremony/init (pre-pinned
-// artifacts) AND /ceremony/<hash>/contribute (zkey_cid path bypasses
-// the CF→Pinata upload leg). 46-80 chars covers v0 + v1 base32/58.
+// artifacts) AND /ceremony/<hash>/finalize (coordinator zkey_cid path).
+// 46-80 chars covers v0 + v1 base32/58.
 const CID_RE = /^[A-Za-z0-9]{46,80}$/;
 
 // CIDv1 raw sha2-256 helpers (`bafkrei…`). Everything the worker pins sits
-// under Pinata's 256 KiB chunk threshold, so it lands as a single raw block
+// under the 256 KiB chunk threshold, so it lands as a single raw block
 // whose CID is a direct sha-256 of the bytes — cheap to recompute on both
 // sides of the trust boundary: outbound (assert the pin provider returned
 // the CID our bytes hash to, before that CID lands in an on-chain envelope)
@@ -11467,13 +11838,13 @@ async function _expectedRawCid(buf) {
   return 'b' + _b32Encode(cidBytes);
 }
 
-// ============== Filebase (S3 CAR-import) pinning — primary, Pinata fallback ==============
+// ============== Filebase (S3) pinning ==============
 // Filebase's plain S3 upload returns a different (CIDv0 dag-pb) CID, so for a
 // single raw block (<=256 KiB) we wrap the bytes in a one-block CARv1 and PUT
 // it with `x-amz-meta-import: car`: Filebase pins the exact DAG and echoes the
 // root in `x-amz-meta-cid`, which we assert equals the byte-derived CIDv1.
-// Multi-block payloads (>256 KiB) and any Filebase failure fall through to
-// Pinata, so on-chain CIDs stay byte-stable regardless of which provider wins.
+// Multi-block payloads (>256 KiB) go up as a plain S3 object and keep the CID
+// Filebase returns.
 function _filebaseConfigured(env) {
   return !!(env.FILEBASE_KEY && env.FILEBASE_SECRET && env.FILEBASE_BUCKET);
 }
@@ -11535,8 +11906,23 @@ async function _filebaseS3(env, method, key, body, extraHeaders = {}) {
   const auth = `AWS4-HMAC-SHA256 Credential=${env.FILEBASE_KEY}/${scope}, SignedHeaders=${signedHeaders}, Signature=${sig}`;
   return fetch(`https://${host}${path}`, { method, headers: { ...headers, Authorization: auth }, body: method === 'DELETE' ? undefined : body });
 }
+// A Filebase PUT, tried up to three times with backoff when the request throws or Filebase answers 5xx or 429.
+// Each try is signed afresh so its x-amz-date stays current. Any other answer is returned as is.
+async function _filebaseS3Retry(env, method, key, body, extraHeaders = {}) {
+  const tries = 3;
+  for (let i = 1; ; i++) {
+    try {
+      const r = await _filebaseS3(env, method, key, body, extraHeaders);
+      if (i >= tries || !(r.status >= 500 || r.status === 429)) return r;
+      try { await r.body?.cancel(); } catch {}
+    } catch (e) {
+      if (i >= tries) throw e;
+    }
+    await new Promise((res) => setTimeout(res, 300 * 3 ** (i - 1)));
+  }
+}
 // Pin a single raw block (<=256 KiB) to Filebase via CAR import. Returns the
-// asserted CID on success, or null to fall back to Pinata. The object key is
+// asserted CID on success, or null when it did not pin. The object key is
 // the CID itself — content-addressed, so re-pinning the same bytes is
 // idempotent and never collides (the ticker-keyed-overwrite trap, neutralized).
 async function _tryPinFilebase(env, bytes) {
@@ -11547,97 +11933,59 @@ async function _tryPinFilebase(env, bytes) {
     const cidBytes = await _rawCidBytes(bytes);
     const cid = 'b' + _b32Encode(cidBytes);
     const car = _buildRawCarV1(cidBytes, bytes);
-    const r = await _filebaseS3(env, 'PUT', cid, car, { 'x-amz-meta-import': 'car', 'content-type': 'application/vnd.ipld.car' });
+    const r = await _filebaseS3Retry(env, 'PUT', cid, car, { 'x-amz-meta-import': 'car', 'content-type': 'application/vnd.ipld.car' });
     if (!r.ok) { try { console.error(`filebase ${r.status}: ${(await r.text()).slice(0, 200)}`); } catch {} return null; }
     const got = r.headers.get('x-amz-meta-cid');
     if (got !== cid) { console.error(`filebase returned ${got}; expected ${cid}`); return null; }
     return cid;
   } catch (e) { try { console.error('filebase pin failed:', e?.message); } catch {} return null; }
 }
-// Pin bytes to IPFS, CID-stable. Filebase primary (single raw block), Pinata
-// fallback + the multi-block path, with transient-error retry. Returns
-// { cid, size } or throws { status, msg }. For <=256 KiB the returned CID is
-// asserted byte-for-byte against the input.
+// Plain S3 upload of a whole object: Filebase chunks and pins it and returns its CID.
+async function _pinFilebaseObject(env, bytes, key, contentType) {
+  const r = await _filebaseS3Retry(env, 'PUT', key, bytes, { 'content-type': contentType || 'application/octet-stream' });
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    throw new Error(`filebase ${r.status}: ${txt.slice(0, 240)}`);
+  }
+  const cid = r.headers.get('x-amz-meta-cid');
+  if (!cid) throw new Error('filebase returned no CID');
+  return cid;
+}
+// Pin bytes to IPFS through Filebase. Returns { cid, size } or throws
+// { status, msg }. For <=256 KiB the returned CID is asserted byte-for-byte
+// against the input; larger payloads keep the CID Filebase returns, under an
+// object key derived from the bytes so a re-pin is idempotent.
 async function _pinFileToIpfs(env, bytes, contentType, filenameStem) {
   const len = bytes.byteLength ?? bytes.length;
-  const fb = await _tryPinFilebase(env, bytes);
-  if (fb) return { cid: fb, size: len };
-  if (!env.PINATA_JWT) throw { status: 500, msg: 'no pin provider configured' };
-  const ext = (contentType || '').split('/')[1] || 'bin';
-  const pinFd = new FormData();
-  pinFd.append('file', new Blob([bytes], { type: contentType || 'application/octet-stream' }), `${filenameStem || 'tacit'}-${Date.now()}.${ext}`);
-  pinFd.append('pinataOptions', JSON.stringify({ cidVersion: 1 }));
-  // Retry transient Pinata failures (network blip / 5xx / 429); 4xx is
-  // deterministic (auth / payload) and surfaces immediately.
-  const delays = [0, 500, 1500, 3500];
-  let resp = null, lastErr = '';
-  for (let attempt = 0; attempt < delays.length; attempt++) {
-    if (delays[attempt]) await new Promise((r) => setTimeout(r, delays[attempt]));
-    try {
-      resp = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', { method: 'POST', headers: { Authorization: `Bearer ${env.PINATA_JWT}` }, body: pinFd });
-    } catch (e) { lastErr = `pinata unreachable: ${e?.message || ''}`; resp = null; continue; }
-    if (resp.ok) break;
-    if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
-      try { console.error(`pinata ${resp.status}: ${(await resp.text()).slice(0, 240)}`); } catch {}
-      throw { status: 502, msg: `pinata error (status ${resp.status})` };
-    }
-    try { lastErr = `pinata ${resp.status}: ${(await resp.text()).slice(0, 240)}`; } catch { lastErr = `pinata ${resp.status}`; }
-    resp = null;
+  if (!_filebaseConfigured(env)) throw { status: 500, msg: 'no pin provider configured' };
+  if (len <= _RAW_BLOCK_MAX) {
+    const fb = await _tryPinFilebase(env, bytes);
+    if (!fb) throw { status: 502, msg: 'pin failed' };
+    return { cid: fb, size: len };
   }
-  if (!resp || !resp.ok) { if (lastErr) try { console.error(lastErr); } catch {} throw { status: 502, msg: lastErr || 'pinata unreachable after retries' }; }
-  const j = await resp.json();
-  if (!j.IpfsHash) throw { status: 502, msg: 'pinata returned no CID' };
-  if (len <= _RAW_BLOCK_MAX && j.IpfsHash !== await _expectedRawCid(bytes)) {
-    throw { status: 502, msg: 'pin provider returned a CID that does not match the uploaded bytes' };
+  try {
+    const key = `blob/${_hexLower(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))}`;
+    return { cid: await _pinFilebaseObject(env, bytes, key, contentType), size: len };
+  } catch (e) {
+    try { console.error(e?.message || e); } catch {}
+    throw { status: 502, msg: 'pin failed' };
   }
-  return { cid: j.IpfsHash, size: j.PinSize ?? len };
 }
 
 // Pin an arbitrary binary blob to IPFS. Used for zkey files (~5 MB each).
-// MAX_BYTES env var caps total upload size; we want zkeys to fit so we
-// override locally to 16 MB minimum (the env default of 2 MB is for images).
+// The CID is not the byte-derived CIDv1 a local import would give, which is
+// fine here: callers record whatever CID the provider returns, and zkey
+// consumers verify content, not the CID.
 async function pinBinaryToIpfs(env, bytes, filename, contentType = 'application/octet-stream') {
-  if (_filebaseConfigured(env)) {
-    // Plain S3 upload: Filebase chunks and pins the object and returns its CID. The CID is not the
-    // byte-derived CIDv1 a local import would give, which is fine here: callers record whatever CID
-    // the provider returns, and zkey consumers verify content, not the CID.
-    const key = `ceremony/${String(filename).replace(/[^A-Za-z0-9._-]/g, '_')}`;
-    const r = await _filebaseS3(env, 'PUT', key, bytes, { 'content-type': contentType });
-    if (!r.ok) {
-      const txt = await r.text().catch(() => '');
-      throw new Error(`filebase ${r.status}: ${txt.slice(0, 240)}`);
-    }
-    const cid = r.headers.get('x-amz-meta-cid');
-    if (!cid) throw new Error('filebase returned no CID');
-    return cid;
-  }
-  const pinFd = new FormData();
-  pinFd.append('file', new Blob([bytes], { type: contentType }), filename);
-  pinFd.append('pinataOptions', JSON.stringify({ cidVersion: 1 }));
-  const pinResp = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.PINATA_JWT}` },
-    body: pinFd,
-  });
-  if (!pinResp.ok) {
-    const txt = await pinResp.text().catch(() => '');
-    throw new Error(`pinata ${pinResp.status}: ${txt.slice(0, 240)}`);
-  }
-  const j = await pinResp.json();
-  if (!j.IpfsHash) throw new Error('pinata returned no CID');
-  const len = bytes.byteLength ?? bytes.length;
-  if (len <= _RAW_BLOCK_MAX) {
-    const want = await _expectedRawCid(bytes);
-    if (j.IpfsHash !== want) throw new Error(`pin provider returned ${j.IpfsHash}; bytes hash to ${want}`);
-  }
-  return j.IpfsHash;
+  if (!_filebaseConfigured(env)) throw new Error('no pin provider configured');
+  return _pinFilebaseObject(env, bytes, `ceremony/${String(filename).replace(/[^A-Za-z0-9._-]/g, '_')}`, contentType);
 }
 
 // POST /ceremony/init — start a new ceremony. Multipart form with three
 // files (zkey0, r1cs, ptau) + form field circuit_hash (sha256 of r1cs in hex).
 // First-write-wins per circuit_hash.
 async function handleCeremonyInit(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
   // Coordinator-only, so only the coordinator can bind the canonical
   // (asset_id, denomination) pair to a ptau.
   if (!ceremonyAuthOk(req, env)) {
@@ -11674,7 +12022,7 @@ async function handleCeremonyInit(req, env, cors) {
   // Per-artifact: coordinator passes ONE of {file, cid}, never both.
   // 100 MB = Cloudflare Workers request body ceiling. AMM swap_batch
   // genesis zkey is ~95 MB so 32 MB (prior cap) rejected the artifact
-  // outright. Operator-side scripts pre-pin via Pinata + pass *_cid
+  // outright. Operator-side scripts pre-pin to IPFS + pass *_cid
   // form fields, but raising the cap here lets the genesis init also
   // accept the file directly when smaller circuits are pinned.
   const MAX_PER_FILE = 100 * 1024 * 1024;
@@ -11711,8 +12059,8 @@ async function handleCeremonyInit(req, env, cors) {
   // paths rests on each contributor's snarkjs.zKey.verifyFromR1cs(r1cs,
   // ptau, head_zkey) — a wrong artifact makes the first verification fail
   // before any contribution lands, and the coordinator's local hash
-  // precheck (see pin-pot18.sh / pin-amm-swap-batch.sh) is the operator-
-  // side guarantee that pinned artifacts match the canonical files.
+  // precheck (see pin-pot18.sh; the swap_batch CIDs are pinned by hand) is
+  // the operator-side guarantee that pinned artifacts match the canonical files.
   let zkeyBytes = null, r1csBytes = null, ptauBytes = null;
   if (haveZkeyFile) {
     zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
@@ -11730,7 +12078,7 @@ async function handleCeremonyInit(req, env, cors) {
   // Pin filenames are derived from circuit_hash short form, not from a
   // circuit-name string the coordinator picks. This keeps the worker
   // circuit-agnostic (mixer, AMM, future ceremonies all use the same
-  // /ceremony/init endpoint) and means the Pinata dashboard distinguishes
+  // /ceremony/init endpoint) and means the pin dashboard distinguishes
   // ceremonies by the short hash an auditor can cross-reference against
   // the r1cs sha256, not by a self-asserted name.
   const shortHash = circuitHash.slice(0, 8);
@@ -12101,72 +12449,6 @@ async function handleCeremonyReserveRelease(req, env, circuitHash, cors) {
   return jsonResponse({ released: true }, 200, cors);
 }
 
-// POST /ceremony/<hash>/upload-token — mint a Pinata v3 presigned upload
-// URL so the contributor can POST zkey bytes directly to Pinata without
-// any Authorization header on the upload (the URL itself is signed).
-// That dodges the CORS preflight that killed the older scoped-JWT
-// approach (browsers won't send Authorization cross-origin without an
-// OPTIONS allowlist Pinata's /pinning/pinFileToIPFS doesn't provide).
-//
-// Security: master PINATA_JWT stays server-side. The signed URL is
-// time-limited (10 min), size-capped (200 MB), and mime-restricted to
-// the snarkjs zkey content-type; it grants one zkey-sized upload and
-// nothing else on the account.
-async function handleCeremonyUploadToken(req, env, circuitHash, cors) {
-  if (!env.PINATA_JWT) return jsonResponse({ error: 'server not configured (PINATA_JWT missing)' }, 500, cors);
-  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
-  const day = new Date().toISOString().slice(0, 10);
-  const rlKey = `ceremony:${day}:${ipBucket(env, ip)}`;
-  const state = await env.REGISTRY_KV.get(ceremonyKey(circuitHash), 'json');
-  if (!state) return jsonResponse({ error: 'ceremony chain not initialized' }, 404, cors);
-  if (state.finalized) return jsonResponse({ error: 'ceremony has been finalized; chain is locked' }, 409, cors);
-  // a contribution needs one token: a client address is given so many a day, counted before the token is asked for
-  const perDay = safeInt(env.CEREMONY_TOKENS_PER_DAY, 20, { min: 1 });
-  const room = await withKvKeyLock(rlKey, async () => {
-    const prior = safeInt(await env.UPLOAD_KV.get(rlKey), 0, { min: 0 });
-    if (prior >= perDay) return false;
-    await env.UPLOAD_KV.put(rlKey, String(prior + 1), { expirationTtl: 90000 });
-    return true;
-  });
-  if (!room) return jsonResponse({ error: `rate limited (${perDay}/day per IP)` }, 429, cors);
-
-  const filename = `ceremony-${circuitHash.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.zkey`;
-  const expiresInSec = 600;
-  let signResp;
-  try {
-    signResp = await fetch('https://uploads.pinata.cloud/v3/files/sign', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${env.PINATA_JWT}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        network: 'public',
-        date: Math.floor(Date.now() / 1000),
-        expires: expiresInSec,
-        filename,
-        max_file_size: 200 * 1024 * 1024,
-      }),
-    });
-  } catch (e) {
-    return jsonResponse({ error: 'pinata sign-url mint failed: ' + (e?.message || e) }, 502, cors);
-  }
-  if (!signResp.ok) {
-    const txt = await signResp.text().catch(() => '');
-    return jsonResponse({ error: `pinata ${signResp.status}: ${txt.slice(0, 240)}` }, 502, cors);
-  }
-  const signJson = await signResp.json().catch(() => null);
-  const signedUrl = signJson?.data;
-  if (!signedUrl || typeof signedUrl !== 'string') {
-    return jsonResponse({ error: 'pinata returned no signed url' }, 502, cors);
-  }
-  return jsonResponse({
-    upload_url: signedUrl,
-    filename,
-    expiresInSec,
-  }, 200, cors);
-}
-
 // POST /ceremony/:circuit_hash/contribute
 // Multipart form: zkey (file), contributor_name (string ≤ 64), prev_cid (string),
 // contribution_hash (string, snarkjs's "Contribution Hash" output, ≤ 256 chars).
@@ -12478,7 +12760,7 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
 }
 
 async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
   if (!/^[0-9a-f]{64}$/.test(circuitHash)) {
     return jsonResponse({ error: 'invalid circuit_hash' }, 400, cors);
   }
@@ -12544,11 +12826,6 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   try { fd = await req.formData(); }
   catch { return jsonResponse({ error: 'expected multipart form-data' }, 400, cors); }
   const zkey = fd.get('zkey');
-  // zkey_cid alternative: client pre-pinned to Pinata via the scoped-JWT
-  // path (handleCeremonyUploadToken), so worker only needs to validate
-  // + advance chain. Bypasses the CF→Pinata round-trip that exceeds
-  // wall-clock for 91MB swap_batch zkeys.
-  const zkeyCidProvided = String(fd.get('zkey_cid') || '').trim();
   const queueTokenForm = String(fd.get('queue_token') || '').trim().slice(0, 64);
   if (queueTokenForm && queueTokenForm !== headToken) return jsonResponse({ error: 'queue_token mismatch' }, 400, cors);
   const contributorName = String(fd.get('contributor_name') || 'anonymous').slice(0, 64);
@@ -12557,16 +12834,11 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   const prevCid = String(fd.get('prev_cid') || '');
   const contribHash = String(fd.get('contribution_hash') || '').slice(0, 256);
 
-  const haveZkeyFile = (zkey instanceof File);
-  const haveZkeyCid = zkeyCidProvided && CID_RE.test(zkeyCidProvided);
-  if (!haveZkeyFile && !haveZkeyCid) {
-    return jsonResponse({ error: 'expected form field "zkey" (file) OR "zkey_cid" (string) — neither supplied' }, 400, cors);
+  if (!(zkey instanceof File)) {
+    return jsonResponse({ error: 'expected form field "zkey" (file)' }, 400, cors);
   }
-  if (haveZkeyFile && haveZkeyCid) {
-    return jsonResponse({ error: 'pass zkey OR zkey_cid, not both' }, 400, cors);
-  }
-  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) {
-    return jsonResponse({ error: 'zkey too large (max 100 MB — Cloudflare Workers body ceiling). Pre-pin to IPFS via /ceremony/<hash>/upload-token and submit zkey_cid instead.' }, 413, cors);
+  if (zkey.size > 100 * 1024 * 1024) {
+    return jsonResponse({ error: 'zkey too large (max 100 MB — Cloudflare Workers body ceiling)' }, 413, cors);
   }
   if (!prevCid || prevCid !== state.head_cid) {
     return jsonResponse({
@@ -12675,90 +12947,28 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
 
   let newCid;
   let newConstHdr = null;  // extracted below; used for header-continuity check after CAS
-  if (haveZkeyFile) {
-    // File path: structural sniff before pinning + pin to Pinata
-    // (original flow; works for circuits <100MB and on networks where
-    // the CF→Pinata leg completes within wall-clock).
-    const zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
-    const shapeErr = _validateZkeyShape(zkeyBytes);
-    if (shapeErr) {
-      await _releaseClaim();
-      return jsonResponse({ error: shapeErr }, 400, cors);
-    }
-    newConstHdr = _extractZkeyConstHeader(zkeyBytes);
-    if (!newConstHdr) {
-      await _releaseClaim();
-      return jsonResponse({ error: 'zkey shape: could not extract sections 1+2 header prefix' }, 400, cors);
-    }
-    try {
-      newCid = await pinBinaryToIpfs(env, zkeyBytes, `circuit_${circuitHash.slice(0,8)}_${String(state.contribution_count + 1).padStart(4, '0')}.zkey`);
-    } catch (e) {
-      await _releaseClaim();
-      return jsonResponse({ error: 'pin failed: ' + (e.message || 'unknown') }, 502, cors);
-    }
-  } else {
-    // CID path: client pinned directly to Pinata. Two-stage validation:
-    //  (1) Confirm the CID is present in our Pinata account via the
-    //      authenticated Files API. Only uploads through our scoped
-    //      signed URL land in the account, so presence here == this
-    //      CID came through our flow.
-    //  (2) Range-fetch a small prefix from a public gateway so the
-    //      shape + Phase 2 header checks (further below) can run.
-    //      Pinata has no auth-content endpoint for raw bytes; public
-    //      gateway propagation can lag for fresh pins, so this peek
-    //      soft-skips on gateway timeout — the existence check above
-    //      remains the load-bearing assurance in that fallback path.
-    const apiUrl = `https://api.pinata.cloud/v3/files/public?cid=${encodeURIComponent(zkeyCidProvided)}&limit=1`;
-    let pinFound = false;
-    let lastErr = '';
-    for (let attempt = 0; attempt < 8 && !pinFound; attempt++) {
-      try {
-        const r = await fetch(apiUrl, {
-          method: 'GET',
-          headers: { 'Authorization': `Bearer ${env.PINATA_JWT}` },
-        });
-        if (!r.ok) {
-          lastErr = `HTTP ${r.status}`;
-        } else {
-          const j = await r.json().catch(() => null);
-          const files = j?.data?.files || j?.files || [];
-          pinFound = files.some(f => (f?.cid || '').toLowerCase() === zkeyCidProvided.toLowerCase());
-          if (!pinFound) lastErr = 'CID not yet visible in account file list';
-        }
-      } catch (e) {
-        lastErr = e?.message || String(e);
-      }
-      if (!pinFound && attempt < 7) await new Promise(r => setTimeout(r, 1000));
-    }
-    if (!pinFound) {
-      await _releaseClaim();
-      return jsonResponse({ error: `zkey_cid not found in account after 8 attempts: ${lastErr}` }, 502, cors);
-    }
-    // Header-only structural peek. The Pinata existence check above proves
-    // the CID came through our scoped upload flow but says nothing about
-    // the bytes themselves; without this peek a /upload-token holder could
-    // submit any CID of any blob in our account and the chain would advance
-    // to it. Pulling 2 KB via a gateway Range request is cheap and lets
-    // _validateZkeyShape parse the container header + first section header
-    // AND lets _extractZkeyConstHeader read sections 1+2's constant prefix
-    // for the continuity check below. Soft-skip if every gateway is
-    // unreachable so a gateway outage doesn't block legit contributions
-    // (the continuity check tolerates a null newConstHdr the same way).
-    const peek = await _peekCidPrefix(zkeyCidProvided, 2048);
-    if (peek) {
-      const shapeErr = _validateZkeyShape(peek, { headerOnly: true });
-      if (shapeErr) {
-        await _releaseClaim();
-        return jsonResponse({ error: shapeErr }, 400, cors);
-      }
-      newConstHdr = _extractZkeyConstHeader(peek);
-    }
-    newCid = zkeyCidProvided;
+  // Structural sniff before pinning.
+  const zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
+  const shapeErr = _validateZkeyShape(zkeyBytes);
+  if (shapeErr) {
+    await _releaseClaim();
+    return jsonResponse({ error: shapeErr }, 400, cors);
+  }
+  newConstHdr = _extractZkeyConstHeader(zkeyBytes);
+  if (!newConstHdr) {
+    await _releaseClaim();
+    return jsonResponse({ error: 'zkey shape: could not extract sections 1+2 header prefix' }, 400, cors);
+  }
+  try {
+    newCid = await pinBinaryToIpfs(env, zkeyBytes, `circuit_${circuitHash.slice(0,8)}_${String(state.contribution_count + 1).padStart(4, '0')}.zkey`);
+  } catch (e) {
+    await _releaseClaim();
+    return jsonResponse({ error: 'pin failed: ' + (e.message || 'unknown') }, 502, cors);
   }
 
   // Re-read state for the CAS — concurrent contributions can race here.
   // If the head moved between our initial check and the pin, reject. We
-  // accept the cost of a wasted Pinata pin in that case (cheap relative to
+  // accept the cost of a wasted pin in that case (cheap relative to
   // the social cost of dropping the contributor's actual entropy).
   const fresh = await env.REGISTRY_KV.get(ceremonyKey(circuitHash), 'json');
   if (!fresh || fresh.head_cid !== prevCid) {
@@ -13288,10 +13498,9 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
   try { fd = await req.formData(); }
   catch { return jsonResponse({ error: 'expected multipart form-data' }, 400, cors); }
   const zkey = fd.get('zkey');
-  // zkey_cid alternative: coordinator pre-pinned to Pinata directly,
-  // bypassing the CF→Pinata round-trip that exceeds worker resource
-  // limits for 91 MB swap_batch zkeys (CF error 1102). Same pattern
-  // as the contribute handler's zkey_cid path.
+  // zkey_cid alternative: coordinator pre-pinned to IPFS directly,
+  // bypassing the worker upload leg that exceeds worker resource
+  // limits for 91 MB swap_batch zkeys (CF error 1102).
   const zkeyCidProvided = String(fd.get('zkey_cid') || '').trim();
   const beaconHash = String(fd.get('beacon_block_hash') || '').toLowerCase();
   // Tightened range: snarkjs's beacon() rejects values outside [10, 63]
@@ -13335,7 +13544,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
   if (haveZkeyFile && haveZkeyCid) {
     return jsonResponse({ error: 'pass zkey OR zkey_cid, not both' }, 400, cors);
   }
-  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) return jsonResponse({ error: 'zkey too large (max 100 MB). Pre-pin to Pinata and submit zkey_cid instead.' }, 413, cors);
+  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) return jsonResponse({ error: 'zkey too large (max 100 MB). Pre-pin to IPFS and submit zkey_cid instead.' }, 413, cors);
   // 64 hex = sha256 / Bitcoin block hash — what snarkjs's beacon stage expects.
   if (!/^[0-9a-f]{64}$/.test(beaconHash)) {
     return jsonResponse({ error: 'beacon_block_hash must be exactly 64 hex chars (Bitcoin block hash)' }, 400, cors);
@@ -13357,7 +13566,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
     }
   }
 
-  // Re-read state for the CAS check — Pinata pins can take seconds and
+  // Re-read state for the CAS check — IPFS pins can take seconds and
   // a contribute landing during that window would advance state.head_cid
   // past what the beacon was applied to. Without this check, finalize
   // would silently overwrite the contribute's chain advance, leaving an
@@ -13422,7 +13631,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
 
 // POST /ceremony/:hash/repair-beacon — idempotently backfill a missing
 // beacon attestation record for an already-finalized ceremony. The file-
-// upload finalize path can hit CF's wall-clock limit during the Pinata
+// upload finalize path can hit CF's wall-clock limit during the IPFS
 // pin, killing the worker after the state KV put but before the contrib
 // KV put lands. The state shows finalized=true but the attestation list
 // has no is_beacon record — breaking the bundle's chain-walk. This
@@ -13494,12 +13703,12 @@ async function handleCeremonyRepairBeacon(req, env, circuitHash, cors, ctx) {
 // (~3-4 KB for our circuit) whose fields don't fit /pin-json's whitelist
 // (protocol, curve, vk_alpha_1, vk_beta_2, IC, etc.). This endpoint accepts
 // snarkjs's exact shape, validates it structurally (protocol == 'groth16',
-// curve == 'bn128'/'bn254'), pins to IPFS via Pinata, and returns the CID.
+// curve == 'bn128'/'bn254'), pins to IPFS, and returns the CID.
 //
 // Same daily-limit + size-cap as /pin-json — there's no privileged path here,
 // just a different field schema.
 async function handlePinMixerVk(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -13531,13 +13740,17 @@ async function handlePinMixerVk(req, env, cors) {
   if (!Array.isArray(body.IC) || body.IC.length < 2) {
     return jsonResponse({ error: 'IC must be array length >= 2' }, 400, cors);
   }
+  // only the verifying key's own fields are pinned
+  const vk = snarkjsVk(body);
+  if (!vk) return jsonResponse({ error: 'not a snarkjs verifying key' }, 400, cors);
 
-  const json = JSON.stringify(body);
+  const json = JSON.stringify(vk);
   if (json.length > 32 * 1024) {
     return jsonResponse({ error: 'vk exceeds 32 KB' }, 413, cors);
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-mixer-vk'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13568,7 +13781,7 @@ async function handlePinMixerVk(req, env, cors) {
 // Each sub-vk validated by the same shape-check as /pin-mixer-vk so a
 // malformed bundle can't get pinned and shipped as canonical.
 async function handlePinAmmVk(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -13604,9 +13817,12 @@ async function handlePinAmmVk(req, env, cors) {
     if (!Array.isArray(sub.IC) || sub.IC.length < 2) {
       return jsonResponse({ error: `${key}.IC must be array length >= 2` }, 400, cors);
     }
+    if (!snarkjsVk(sub)) return jsonResponse({ error: `${key} is not a snarkjs verifying key` }, 400, cors);
   }
+  // only the wrapper's own fields and each key's own fields are pinned, in the order they came
+  const wrapper = Object.fromEntries(Object.entries(body).filter(([k]) => ['schema', 'lp_add', 'lp_remove', 'swap_batch'].includes(k)).map(([k, v]) => [k, k === 'schema' ? v : snarkjsVk(v)]));
 
-  const json = JSON.stringify(body);
+  const json = JSON.stringify(wrapper);
   // Three vks of similar size to mixer (~10–30 KB each) plus wrapper —
   // cap at 256 KB to leave headroom but reject anything wildly malformed.
   if (json.length > 256 * 1024) {
@@ -13614,6 +13830,7 @@ async function handlePinAmmVk(req, env, cors) {
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-amm-vk'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13630,7 +13847,7 @@ async function handlePinAmmVk(req, env, cors) {
 // resulting CID goes into the CETCH envelope's image_uri field; renderers
 // dereference it to find { name, description, image, external_url }.
 async function handlePinJson(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -13675,6 +13892,7 @@ async function handlePinJson(req, env, cors) {
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-meta'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13723,6 +13941,83 @@ function _buildAirdropMerkleRoot(leaves) {
   return layer[0];
 }
 
+// A claim is checked here against the drop it names, so that a record in the queue is always one its own leaf holder signed.
+// Same bytes as the dapp's verifyAirdropMerkleProof / buildAirdropClaimMsg / fmtAssetAmountPlain (tests pin the parity).
+function _airdropVerifyProof(leaf, proof, root) {
+  if (!(leaf instanceof Uint8Array) || leaf.length !== 32 || !(root instanceof Uint8Array) || root.length !== 32) return false;
+  let h = leaf;
+  for (const s of proof) {
+    if (!(s instanceof Uint8Array) || s.length !== 32) return false;
+    h = _airdropNodeHash(h, s);
+  }
+  return h.every((b, i) => b === root[i]);
+}
+function _airdropAmountPlain(amt, decimals) {
+  if (decimals === 0) return amt.toString();
+  const div = 10n ** BigInt(decimals);
+  const frac = (amt % div).toString().padStart(decimals, '0').replace(/0+$/, '');
+  return frac ? `${amt / div}.${frac}` : (amt / div).toString();
+}
+function airdropClaimMsg({ rootHex, network, assetIdHex, ethAddrHex, leafIndex, amount, ticker, decimals, tacitPubHex }) {
+  return [
+    'tacit airdrop claim v1',
+    '',
+    `Drop:    ${rootHex}`,
+    `Network: ${network}`,
+    `Asset:   ${assetIdHex}`,
+    `Address: 0x${ethAddrHex}`,
+    `Leaf:    ${leafIndex}`,
+    `Amount:  ${_airdropAmountPlain(amount, decimals)} ${ticker} (${amount.toString()})`,
+    `Tacit:   ${tacitPubHex}`,
+    '',
+    `By signing, you authorize the airdrop issuer to send the above amount of ${ticker} to the tacit pubkey listed.`,
+  ].join('\n');
+}
+function _airdropRecoverEthAddr(msg, sigHex) {
+  const clean = String(sigHex).toLowerCase().replace(/^0x/, '');
+  if (!/^[0-9a-f]{130}$/.test(clean)) throw new Error('eth signature must be 65 bytes');
+  const v = parseInt(clean.slice(128, 130), 16);
+  const recovery = v === 27 || v === 28 ? v - 27 : v === 0 || v === 1 ? v : -1;
+  if (recovery < 0) throw new Error('unsupported recovery v');
+  const text = new TextEncoder().encode(msg);
+  const hash = keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${text.length}`), text));
+  const pub = secp.Signature.fromCompact(clean.slice(0, 128)).addRecoveryBit(recovery).recoverPublicKey(hash).toRawBytes(false);
+  return bytesToHex(keccak_256(pub.slice(1)).slice(12));
+}
+const AIRDROP_PROOF_MAX = 40;
+const AIRDROP_CLAIM_NEEDS = 'a queued claim must carry eth_address, amount, ticker, decimals and proof (the leaf it signs for): reload the page and submit again';
+// Is this claim the leaf holder's own? The leaf (address, amount, index) must sit under the drop's root, and the signature must be the address's
+// over exactly this claim, tacit pubkey included: an EOA by recovery, a contract account by its own ERC-1271 answer. Nobody else can write the slot.
+async function _airdropCheckClaim(env, { body, rootHex, network, announcement, leafIndex, tacitPubHex, ethSigHex }) {
+  const bad = (error, status = 400, code = 'claim_unverified') => ({ ok: false, error, status, code });
+  const addr = String(body.eth_address ?? '').toLowerCase().replace(/^0x/, '');
+  const amountStr = typeof body.amount === 'string' || Number.isSafeInteger(body.amount) ? String(body.amount) : '';
+  const ticker = body.ticker;
+  const decimals = body.decimals;
+  const proofIn = body.proof;
+  if (!/^[0-9a-f]{40}$/.test(addr) || !/^[0-9]{1,20}$/.test(amountStr) || typeof ticker !== 'string' || ticker.length > 32
+      || !Number.isInteger(decimals) || decimals < 0 || decimals > 8
+      || !Array.isArray(proofIn) || proofIn.length > AIRDROP_PROOF_MAX) return bad(AIRDROP_CLAIM_NEEDS);
+  const amount = BigInt(amountStr);
+  if (amount >= (1n << 64n)) return bad(AIRDROP_CLAIM_NEEDS);
+  const proof = [];
+  for (const p of proofIn) {
+    const h = String(p ?? '').toLowerCase().replace(/^0x/, '');
+    if (!/^[0-9a-f]{64}$/.test(h)) return bad(AIRDROP_CLAIM_NEEDS);
+    proof.push(hexToBytes(h));
+  }
+  const leaf = _airdropLeafHash(hexToBytes(addr), amount, leafIndex);
+  if (!_airdropVerifyProof(leaf, proof, hexToBytes(rootHex))) return bad('that leaf is not under this drop\'s root', 403, 'claim_not_in_drop');
+  const msg = airdropClaimMsg({ rootHex, network, assetIdHex: announcement.asset_id, ethAddrHex: addr, leafIndex, amount, ticker, decimals, tacitPubHex });
+  let signer = null;
+  try { signer = _airdropRecoverEthAddr(msg, ethSigHex); } catch { /* not a recoverable signature: a contract account may still accept it */ }
+  if (signer === addr) return { ok: true };
+  const yes = await erc1271Signed(env, '0x' + addr, msg, '0x' + ethSigHex);
+  if (yes === true) return { ok: true };
+  if (yes === null) return bad('could not check a contract-account signature just now: try again shortly', 503, 'claim_unchecked');
+  return bad('eth_sig is not the signature of that leaf\'s address over this claim', 403, 'claim_bad_signature');
+}
+
 // ============== /pin-airdrop-snapshot — pin a tacit-airdrop-v1 snapshot ==============
 // The dapp's Drops tab pins a snapshot JSON keyed by merkle root; recipients
 // fetch it from IPFS to verify their leaf and sign their claim. The snapshot
@@ -13733,7 +14028,7 @@ function _buildAirdropMerkleRoot(leaves) {
 // pattern as /pin-mixer-vk: dedicated endpoint with a shape validator + a
 // schema-appropriate size cap. Same daily-limit semantics.
 async function handlePinAirdropSnapshot(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -13773,7 +14068,7 @@ async function handlePinAirdropSnapshot(req, env, cors) {
   }
   // Cap row count to match the dapp's localStorage-quota-driven cap. Anything
   // larger would not be storable on a recipient's machine anyway, and burns
-  // Pinata storage for blobs no one can load.
+  // pin storage for blobs no one can load.
   if (body.rows.length > 100_000) {
     return jsonResponse({ error: 'rows length exceeds 100,000 — split into multiple drops' }, 413, cors);
   }
@@ -13918,12 +14213,13 @@ async function handlePinAirdropSnapshot(req, env, cors) {
   const json = JSON.stringify(body);
   // 16 MB cap. 100k recipients × ~110 bytes/row ≈ 11 MB; the extra headroom
   // covers source/blacklist metadata and JSON whitespace from re-pretty-printing.
-  // CF Worker body limits and Pinata both accept well over this.
+  // CF Worker body limits and Filebase both accept well over this.
   if (json.length > 16 * 1024 * 1024) {
     return jsonResponse({ error: 'snapshot exceeds 16 MB' }, 413, cors);
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', `tacit-airdrop-${body.merkle_root.slice(0, 12)}`); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -14223,10 +14519,9 @@ async function _raceIpfsGatewaysForJson(cid) {
     if (!r.ok) throw new Error(`${gw}: HTTP ${r.status}`);
     const ct = r.headers.get('Content-Type') || '';
     if (/text\/html|application\/xhtml/i.test(ct)) throw new Error(`${gw}: HTML response`);
-    const buf = await r.arrayBuffer();
-    // Asset metadata is small (≤8KB typical). Anything larger is almost
-    // certainly not metadata — bail rather than parsing megabytes.
-    if (buf.byteLength > 16 * 1024) throw new Error(`${gw}: body too large for metadata batch`);
+    // This route limits decoded metadata. Content-Length can describe the compressed body.
+    const buf = await readCapped(r, 16 * 1024, { checkLength: false });
+    if (!buf) throw new Error(`${gw}: body too large for metadata batch`);
     // A gateway serving bytes that don't hash to the CID loses the race
     // here, before its response can win and get cached for a day.
     if (await _verifyRawCid(cid, buf) === false) throw new Error(`${gw}: bytes do not hash to ${cid}`);
@@ -14244,10 +14539,20 @@ async function _raceIpfsGatewaysForJson(cid) {
 
 // One read for a batch. An answer that cannot change (a confirmed transaction, a confirmed spend) is kept in the /chain read cache, so a
 // wallet's re-scan and another wallet's scan of the same history do not go back to the public explorers.
+const _batchInflight = new Map();
 async function _batchRead(network, bases, path) {
   const key = `${network}:batch:${path}`;
   const hit = _chainCacheGet(key);
   if (hit) return JSON.parse(hit.body);
+  // A repeated outpoint or overlapping wallet scans share only the pending read.
+  // Unconfirmed answers must be read again once that request has finished.
+  if (_batchInflight.has(key)) return _batchInflight.get(key);
+  const job = _fetchBatchItem(bases, path, key);
+  _batchInflight.set(key, job);
+  try { return await job; } finally { _batchInflight.delete(key); }
+}
+
+async function _fetchBatchItem(bases, path, key) {
   const r = await esploraFailoverFetch(bases, path, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
   if (r.status === 404) return { error: 'not found' };
   if (!r.ok) return { error: `upstream ${r.status}` };
@@ -14327,18 +14632,24 @@ async function handleChainOutspendsBatch(req, env, network, cors) {
   if (ops.length === 0) return new Response(JSON.stringify({ outspends: {} }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
   if (ops.length > 64) return new Response(JSON.stringify({ error: 'batch capped at 64 outpoints per request' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } });
   const out = {};
-  const valid = [];
+  const valid = new Map();
   for (const s of ops) {
     const m = typeof s === 'string' && s.match(/^([0-9a-f]{64}):(\d+)$/i);
-    if (m) valid.push({ key: s.toLowerCase(), txid: m[1].toLowerCase(), vout: m[2] });
-    else if (typeof s === 'string') out[s] = { error: 'malformed outpoint (expected txid:vout)' };
+    if (m) {
+      const key = s.toLowerCase();
+      const vout = m[2].replace(/^0+(?=\d)/, '');
+      const path = `/tx/${m[1].toLowerCase()}/outspend/${vout}`;
+      if (!valid.has(path)) valid.set(path, new Set());
+      valid.get(path).add(key);
+    } else if (typeof s === 'string') out[s] = { error: 'malformed outpoint (expected txid:vout)' };
   }
   const bases = proxyBases(env, network);
-  const fetches = valid.map(async ({ key, txid, vout }) => {
+  const fetches = [...valid].map(async ([path, keys]) => {
     try {
-      out[key] = await _batchRead(network, bases, `/tx/${txid}/outspend/${vout}`);
+      const result = await _batchRead(network, bases, path);
+      for (const key of keys) out[key] = result;
     } catch (e) {
-      out[key] = { error: e?.message || 'fetch failed' };
+      for (const key of keys) out[key] = { error: e?.message || 'fetch failed' };
     }
   });
   await Promise.all(fetches);
@@ -14355,6 +14666,10 @@ async function handleChainOutspendsBatch(req, env, network, cors) {
 // One address may make a burst of 60 requests and then one more every 5 s (12 a minute). A page that rescans a wallet's whole shielded history (8 pages of 200 transfers, a request for
 // each 64 roots) asks about 25 times, and a second visit or a second device on the same address comes with it; the page keeps its own count under this one (dapp/tx-archive.js).
 const TAC_ANCESTRY_RL_BURST = 60, TAC_ANCESTRY_RL_REFILL_MS = 5_000;
+// The count above does not tell a 3-transaction answer from the 4,000-transaction one (about 1.3 MB, half a second of the process to make and compress): a client that asks once
+// every few seconds is under it forever and still takes a full answer each time. So an address is also charged the transactions it was sent: a burst of 12,000 (three full answers),
+// then 100 a second (a full answer every 40 s). A page that rescans a wallet's history asks for answers of tens of transactions and does not meet this.
+const TAC_ANCESTRY_WORK_BURST = 12_000, TAC_ANCESTRY_WORK_PER_S = 100;
 async function jsonMaybeGzip(req, body, headers) {
   const h = new Headers(headers);
   h.set('Content-Type', 'application/json');
@@ -14371,6 +14686,10 @@ async function handleTacAncestry(req, env, network, cors) {
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const rl = await proveRateLimit(env, ip, 'tacanc', TAC_ANCESTRY_RL_BURST, TAC_ANCESTRY_RL_REFILL_MS);
   if (!rl.ok) return jsonResponse({ error: `too many requests — retry in ~${rl.retryAfter}s` }, 429, { ...h, 'Retry-After': String(rl.retryAfter) });
+  const wBurst = Number(env.TAC_ANCESTRY_WORK_BURST) > 0 ? Number(env.TAC_ANCESTRY_WORK_BURST) : TAC_ANCESTRY_WORK_BURST;
+  const wPerS = Number(env.TAC_ANCESTRY_WORK_PER_S) > 0 ? Number(env.TAC_ANCESTRY_WORK_PER_S) : TAC_ANCESTRY_WORK_PER_S;
+  const wl = workBucket(env, ip, 'tacanc-work', wBurst, wPerS);
+  if (!wl.ok) return jsonResponse({ error: `too much asked for, retry in ~${wl.retryAfter}s` }, 429, { ...h, 'Retry-After': String(wl.retryAfter) });
   let body;
   try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, h); }
   const roots = Array.isArray(body?.roots) ? body.roots : null;
@@ -14382,6 +14701,7 @@ async function handleTacAncestry(req, env, network, cors) {
   const { txs, truncated } = await archive.ancestry(roots, { depth });
   // `fund: true` also returns the ordinary transactions that fund the roots' key-spend inputs (the second store), for a page that must know what such an input spends
   const fund = body.fund === true ? await archive.fundingOf(txs, roots) : null;
+  workBucket(env, ip, 'tacanc-work', wBurst, wPerS, txs.size + (fund ? fund.size : 0));
   return jsonMaybeGzip(req, JSON.stringify({ txs: Object.fromEntries(txs), truncated, ...(fund ? { fund: Object.fromEntries(fund) } : {}) }), h);
 }
 // POST /chain/tac/import { txs: [{ hex, h, b? }…] } (operator token): confirmed Tacit transactions from a list, each kept only if it
@@ -14426,6 +14746,18 @@ function _chainStaleGet(key) {
   if (!e) return null;
   if (Date.now() - e.at > CHAIN_STALE_MAX_AGE_MS) { _chainStale.delete(key); return null; }
   return e;
+}
+// The /chain/main/ front door answers a page's own reads (its history, its coins, whether a transaction has confirmed), so a replay of an old answer is allowed only for what cannot have
+// changed (a confirmed transaction, a spend that is confirmed); anything else is replayed for at most CHAIN_DOOR_STALE_MS. Those answers are also kept for CHAIN_DOOR_STATE_TTL_MS,
+// so one wallet's repeated reads of a script or an address (and another's) cost the explorers one call.
+const CHAIN_DOOR_STALE_MS = 60_000, CHAIN_DOOR_STATE_TTL_MS = 12_000, CHAIN_DOOR_UTXO_TTL_MS = 3_000;
+function _chainDoorStaleOk(path, e) { return Date.now() - e.at <= CHAIN_DOOR_STALE_MS || _chainCacheTtlMs(path, e.body) > 0; }
+function _chainDoorTtlMs(path, body) {
+  const ttl = _chainCacheTtlMs(path, body);
+  if (ttl > 0) return ttl;
+  // an address's coins are kept only briefly: a page that has just broadcast a spend reads them again to see what is left
+  if (/^\/address\/[^/?]+\/utxo$/.test(path)) return CHAIN_DOOR_UTXO_TTL_MS;
+  return /^\/(?:scripthash|address)\//.test(path) ? CHAIN_DOOR_STATE_TTL_MS : 0;
 }
 const _chainCacheStats = { hit: 0, miss: 0, coalesced: 0, stored: 0 };
 function _chainCacheGet(key) {
@@ -14489,15 +14821,37 @@ async function handleTacNotes(req, env, url, network, cors) {
   return jsonResponse({ height: hit.height, notes }, 200, { ...cors, 'Cache-Control': 'public, max-age=15' });
 }
 
-async function handleChainProxy(req, env, network, cors) {
+// The reads /chain/main/<path> answers (the same list the private route's gateway carries, server/sealed-api.mjs API_CARRIED): a script's history by hash, a transaction, an address's coins and history. Hex is lowercase.
+const CHAIN_MAIN_READ = /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/;
+// the most one explorer read may return (a page of 25 transactions is far below it); a larger answer is refused, so a read cannot hold a response of any size
+const CHAIN_BODY_MAX = 6 * 1024 * 1024;
+// The text of an upstream answer, read while it comes: null (and the rest left unread) once it passes `max`.
+async function _readCapped(r, max) {
+  const declared = Number(r.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) { try { await r.body?.cancel(); } catch {} return null; }
+  if (!r.body || typeof r.body.getReader !== 'function') { const t = await r.text(); return t.length > max ? null : t; }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let text = '', size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) { try { await reader.cancel(); } catch {} return null; }
+    text += dec.decode(value, { stream: true });
+  }
+  return text + dec.decode();
+}
+// `door`: the request came in by /chain/main/ (a page's reads through the private route): its answers are kept apart from the plain /chain ones, a 404 needs a second explorer to agree,
+// and an old answer is not replayed for a read that can change (see _chainDoorStaleOk).
+async function handleChainProxy(req, env, network, cors, door = false) {
   const u = new URL(req.url);
-  const key = `${network}:${u.pathname}${u.search}`;
+  const key = `${door ? 'door:' : ''}${network}:${u.pathname}${u.search}`;
   const mk = (e, how) => {
     const h = new Headers(cors);
     h.set('Content-Type', e.contentType || 'application/json');
     h.set('X-Chain-Cache', how);
     if (e.retryAfter) h.set('Retry-After', e.retryAfter);
-    if (e.status === 200 && e.ttl > 0) h.set('Cache-Control', 'public, max-age=60');
+    if (e.status === 200 && e.ttl > 0) h.set('Cache-Control', `public, max-age=${Math.min(60, Math.ceil(e.ttl / 1000))}`);
     return new Response(e.body, { status: e.status, headers: h });
   };
   const hit = _chainCacheGet(key);
@@ -14511,16 +14865,16 @@ async function handleChainProxy(req, env, network, cors) {
   const job = (async () => {
     const limited = await meterWork(req, env, cors, 'chainget', 300, 250) || await globalMeter(env, cors, 'chainget-all', 600, 100);
     if (limited) return { limited };
-    const r = await _handleChainProxyUncached(req, env, network, cors);
+    const r = await _handleChainProxyUncached(req, env, network, cors, door);
     const body = await r.text();
     const out = { body, status: r.status, contentType: r.headers.get('Content-Type'), retryAfter: r.headers.get('Retry-After'), ttl: 0 };
     if (r.status === 200) _chainStalePut(key, out);
     if (r.status === 429 || r.status >= 500) {
       const old = _chainStaleGet(key);
-      if (old) { _chainCacheStats.stale = (_chainCacheStats.stale || 0) + 1; return { ...old, ttl: 0, stale: true }; }
+      if (old && (!door || _chainDoorStaleOk(u.pathname.slice('/chain'.length), old))) { _chainCacheStats.stale = (_chainCacheStats.stale || 0) + 1; return { ...old, ttl: 0, stale: true }; }
     }
     if (r.status === 200) {
-      const ttl = _chainCacheTtlMs(u.pathname.slice('/chain'.length), body);
+      const ttl = (door ? _chainDoorTtlMs : _chainCacheTtlMs)(u.pathname.slice('/chain'.length), body);
       if (ttl > 0) { out.ttl = ttl; _chainCachePut(key, { ...out, exp: Date.now() + ttl, size: body.length }); }
     }
     return out;
@@ -14529,7 +14883,241 @@ async function handleChainProxy(req, env, network, cors) {
   _chainCacheStats.miss++;
   try { const o = await job; return o.limited ? o.limited : mk(o, o.stale ? 'stale' : 'miss'); } finally { _chainInflight.delete(key); }
 }
-async function _handleChainProxyUncached(req, env, network, cors) {
+// POST /chain/main/batch { paths: ["/chain/main/tx/<txid>", ...] } -> [{ status, body }, ...] in the order asked: many of the reads above in one request, for a wallet that reads hundreds of
+// transactions in a pass (dapp/esplora-batch.js). Each path must be one CHAIN_MAIN_READ lists, with no query; each is answered as that read would be alone (the same cache, 404 agreement, limits and
+// explorers: a read nobody has made yet is paid for from the asker's own bucket), a few at a time. `body` is the JSON the explorer sent, or its text when it was not JSON. A read whose answer
+// does not fit beside the others comes back { status: 413, alone: true } and is asked again by itself; one the batch ran out of time for comes back 504.
+const CHAIN_BATCH_MAX_PATHS = 40, CHAIN_BATCH_MAX_BODY = 16 * 1024, CHAIN_BATCH_PARALLEL = 6, CHAIN_BATCH_REPLY_MAX = 4 * 1024 * 1024, CHAIN_BATCH_DEADLINE_MS = 40_000;
+async function handleChainMainBatch(req, env, url, cors) {
+  const refuse = (status, error) => jsonResponse({ error }, status, cors);
+  if (req.method !== 'POST' || url.search) return refuse(400, 'not a read this path carries');
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type') || '')) return refuse(400, 'expected a JSON body');
+  const text = await _readCapped(req, CHAIN_BATCH_MAX_BODY);
+  if (text === null) return refuse(413, `the body is at most ${CHAIN_BATCH_MAX_BODY} bytes`);
+  let body;
+  try { body = JSON.parse(text); } catch { return refuse(400, 'expected a JSON body'); }
+  const paths = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1 ? body.paths : null;
+  if (!Array.isArray(paths) || !paths.length || paths.length > CHAIN_BATCH_MAX_PATHS) return refuse(400, `paths: 1 to ${CHAIN_BATCH_MAX_PATHS} reads`);
+  if (!paths.every((p) => typeof p === 'string' && CHAIN_MAIN_READ.test(p))) return refuse(400, 'a path in the batch is not a read this path carries');
+  // the asker's own headers go on (they name who is asking, for the limits), less the ones that describe this body
+  const headers = new Headers(req.headers);
+  for (const h of ['content-type', 'content-length', 'transfer-encoding']) headers.delete(h);
+  const started = Date.now();
+  let size = 0;
+  const answer = async (path) => {
+    const left = CHAIN_BATCH_DEADLINE_MS - (Date.now() - started);
+    if (left <= 0) return { status: 504, body: { error: 'the batch ran out of time' } };
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 504, body: { error: 'the batch ran out of time' } }), left); });
+    const read = (async () => {
+      try {
+        const r = await handleChainProxy(new Request(`${url.origin}/chain${path.slice('/chain/main'.length)}`, { method: 'GET', headers }), env, 'mainnet', cors, true);
+        const t = await r.text();
+        let b = t;
+        if (/json/i.test(r.headers.get('Content-Type') || '')) { try { b = JSON.parse(t); } catch {} }
+        const o = { status: r.status, body: b };
+        const ra = Number(r.headers.get('Retry-After'));
+        if (Number.isFinite(ra) && ra > 0) o.retry = ra;
+        if (size + t.length > CHAIN_BATCH_REPLY_MAX) return { status: 413, body: { error: 'too large to share a batch' }, alone: true };
+        size += t.length;
+        return o;
+      } catch { return { status: 502, body: { error: 'the read failed' } }; }
+    })();
+    try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
+  };
+  const out = new Array(paths.length);
+  let next = 0;
+  const lane = async () => { for (;;) { const i = next++; if (i >= paths.length) return; out[i] = await answer(paths[i]); } };
+  await Promise.all(Array.from({ length: Math.min(CHAIN_BATCH_PARALLEL, paths.length) }, lane));
+  return jsonResponse(out, 200, { ...cors, 'Cache-Control': 'no-store' });
+}
+// GET /chain/main/lock/<txid>: a transaction as two different explorers show it, for a page that is about to lock funds on another chain against it (dapp/fastbridge-btc.js lockAgreed). The same read as
+// /chain/main/tx/<txid> in what it gives (the explorer's own JSON), but asked of two sources that are not one operator's (our own node counts as one; two hosts of the same operator count as one): 200 when both
+// give the same txid, the same confirmed flag and block hash, and the same inputs (outpoints) and outputs (scripts and values); 404 when both say they do not have it; 409 when what they show differs (one
+// says it is not there, or the two views differ); 202 with the one view when only one of them could be asked (the page waits for a second); 502 when none could be. A source that fails is replaced by the
+// next one, up to four asks in all. The answer is never kept (a lock's confirmation is what is being waited on), and it costs two reads of the asker's allowance, as it asks two explorers.
+const CHAIN_MAIN_LOCK = /^\/chain\/main\/lock\/[0-9a-f]{64}$/;
+const CHAIN_LOCK_ASKS = 4, CHAIN_LOCK_EXPLORER_MS = 8_000;
+const _operatorOf = (base) => { try { return new URL(base).hostname.split('.').slice(-2).join('.'); } catch { return base; } };
+async function handleChainMainLock(req, env, url, cors) {
+  const noStore = { ...cors, 'Cache-Control': 'no-store' };
+  const said = (status, o, extra = {}) => jsonResponse(o, status, { ...noStore, ...extra });
+  if (req.method !== 'GET' || url.search || !CHAIN_MAIN_LOCK.test(url.pathname)) return said(400, { error: 'not a read this path carries' });
+  const txid = url.pathname.slice(-64), path = `/tx/${txid}`;
+  for (let i = 0; i < 2; i++) {
+    const limited = await meterWork(req, env, cors, 'chainget', 300, 250) || await globalMeter(env, cors, 'chainget-all', 600, 100);
+    if (limited) return limited;
+  }
+  // The sources, our own node first, then the explorers as the reads order them, one host of each operator.
+  const sources = [];
+  const seen = new Set();
+  if (ownEsploraServes(env, 'mainnet', path)) { sources.push({ own: true }); seen.add('own'); }
+  for (const base of _orderedUpstreams(proxyBases(env, 'mainnet'), path)) {
+    const op = _operatorOf(base);
+    if (seen.has(op)) continue;
+    seen.add(op); sources.push({ base });
+  }
+  // one source's view: { found: true, key, text }, { found: false } (it says it does not have it), or null (it could not be asked)
+  const view = async (src) => {
+    let text, status;
+    if (src.own) {
+      const o = await _ownEsplora(env, path, 'mainnet');
+      if (!o) return null;
+      text = o.body; status = 200;
+    } else {
+      try {
+        const r = await _fetchUpstreamWithAbortRetry(`${src.base}${path}`, { method: 'GET', timeoutMs: CHAIN_LOCK_EXPLORER_MS, abortRetry: false });
+        status = r.status;
+        if (status === 404) { try { await r.body?.cancel(); } catch {} return { found: false }; }
+        if (status === 429) { _markUpstreamCooling(src.base, _retryAfterMs(r.headers, 30_000), 'rate-limited'); return null; }
+        if (status >= 500) { _markUpstreamCooling(src.base, 15_000, String(status)); return null; }
+        if (status !== 200) return null;
+        text = await _readCapped(r, CHAIN_BODY_MAX);
+        if (text === null) return null;
+      } catch (e) { _markUpstreamCooling(src.base, 10_000, e?.cause?.code || e?.cause?.name || e?.name || 'network'); return null; }
+    }
+    let tx;
+    try { tx = JSON.parse(text); } catch { return null; }
+    if (!tx || typeof tx !== 'object' || String(tx.txid).toLowerCase() !== txid || !tx.status || typeof tx.status.confirmed !== 'boolean' || !Array.isArray(tx.vin) || !Array.isArray(tx.vout)) return null;
+    const key = JSON.stringify([txid, tx.status.confirmed, tx.status.confirmed ? tx.status.block_hash ?? null : null, tx.vin.map((i) => `${i.txid}:${i.vout}`), tx.vout.map((o) => `${o.value}:${o.scriptpubkey}`)]);
+    return { found: true, key, text };
+  };
+  const got = [];
+  let next = 0, asks = 0, flying = 0;
+  // two asks go together; another is made only when what has answered and what is still out do not already make two (a source that failed is replaced, one that answered is not asked twice)
+  const lane = async () => {
+    while (got.length + flying < 2 && next < sources.length && asks < CHAIN_LOCK_ASKS) {
+      const src = sources[next++]; asks++; flying++;
+      let v = null;
+      try { v = await view(src); } finally { flying--; }
+      if (v) got.push(v);
+    }
+  };
+  await Promise.all([lane(), lane()]);
+  if (got.length >= 2) {
+    const [a, b] = got;
+    if (!a.found && !b.found) return said(404, { error: 'not found' });
+    if (a.found && b.found && a.key === b.key) return new Response(a.text, { status: 200, headers: { ...noStore, 'Content-Type': 'application/json', 'X-Chain-Agree': '2' } });
+    return said(409, { error: 'the explorers do not show it alike' });
+  }
+  if (got.length === 1 && got[0].found) return new Response(got[0].text, { status: 202, headers: { ...noStore, 'Content-Type': 'application/json', 'X-Chain-Agree': '1' } });
+  return said(502, { error: got.length ? 'only one explorer could be asked, and it does not have it' : 'no explorer could be asked' });
+}
+// POST /chain/main/broadcast <the signed transaction as hex>: a page's broadcast through the private route (dapp/esplora-route.js esploraBroadcast), so the explorer sees this service and not the person.
+// The body is the transaction hex and nothing else: either as text, or as one JSON string (what the sealed route carries). No query; 120 to 400000 hex characters, an even count, and it must read as one
+// serialized transaction (version, optional witness marker, inputs, outputs, witnesses, lock time, with no byte left over): anything else is refused before it is counted against any allowance or sent anywhere.
+// The explorers that are not cooling are sent it together, each with a short time of its own; if none of them takes it the ones that are cooling are sent it too. The transaction's id is worked out here
+// (_parseRawTx), and an explorer's 200 counts as taking it only when its answer is that id. The answer is 200 and that id; an explorer's refusal is passed on with its own status and words (an "already known"
+// as it came, for the caller to read); 502 when none answered. Each sender has an allowance of its own, and all senders together one more.
+const CHAIN_BROADCAST_MIN_HEX = 120, CHAIN_BROADCAST_MAX_HEX = 400_000, CHAIN_BROADCAST_EXPLORER_MS = 9_000;
+const CHAIN_BROADCAST_KNOWN = /already[- ](?:in|known)|txn-already|already exists|duplicate/i;
+const CHAIN_BROADCAST_FEE = /min relay fee|mempool min fee|fee not met|insufficient fee|too low|below minimum/i;
+// A serialized Bitcoin transaction as { txid } (display order, lowercase hex), or null when `hex` is not exactly one: version, an optional witness marker and flag, the inputs (outpoint, script, sequence),
+// the outputs (value, script), a witness stack for each input when marked, the lock time, and nothing after it.
+function _parseRawTx(hex) {
+  let b;
+  try { b = hexToBytes(hex); } catch { return null; }
+  let p = 0;
+  const bad = () => { throw new Error('tx'); };
+  const take = (n) => { if (!(n >= 0) || p + n > b.length) bad(); const at = p; p += n; return at; };
+  const varint = () => {
+    const f = b[take(1)];
+    if (f < 0xfd) return f;
+    if (f === 0xff) bad();   // (no transaction of at most 200 kB has a count or a length that wide)
+    const n = f === 0xfd ? 2 : 4, at = take(n);
+    let v = 0;
+    for (let i = n - 1; i >= 0; i--) v = v * 256 + b[at + i];
+    return v;
+  };
+  try {
+    take(4);
+    let segwit = false;
+    if (b[4] === 0) { if (b[5] !== 1) return null; segwit = true; take(2); }
+    const bodyStart = p;
+    const nIn = varint();
+    if (nIn < 1 || nIn * 41 > b.length) return null;
+    for (let i = 0; i < nIn; i++) { take(36); take(varint()); take(4); }
+    const nOut = varint();
+    if (nOut < 1 || nOut * 9 > b.length) return null;
+    for (let i = 0; i < nOut; i++) { take(8); take(varint()); }
+    const bodyEnd = p;
+    if (segwit) {
+      let any = false;
+      for (let i = 0; i < nIn; i++) { const items = varint(); if (items * 1 > b.length) return null; if (items) any = true; for (let j = 0; j < items; j++) take(varint()); }
+      if (!any) return null;   // a witness marker with every stack empty is not a valid serialization
+    }
+    take(4);
+    if (p !== b.length) return null;
+    const stripped = segwit ? concatBytes(b.subarray(0, 4), b.subarray(bodyStart, bodyEnd), b.subarray(b.length - 4)) : b;
+    return { txid: bytesToHex(sha256(sha256(stripped)).reverse()) };
+  } catch { return null; }
+}
+async function handleChainMainBroadcast(req, env, url, cors) {
+  const noStore = { ...cors, 'Cache-Control': 'no-store' };
+  const refuse = (status, error) => jsonResponse({ error }, status, noStore);
+  if (req.method !== 'POST' || url.search) return refuse(400, 'not a request this path carries');
+  const type = String(req.headers.get('content-type') || '');
+  const asJson = /^application\/json(?:\s*;|$)/i.test(type);
+  if (!asJson && !/^text\/plain(?:\s*;|$)/i.test(type)) return refuse(400, 'expected the transaction as hex');
+  const text = await _readCapped(req, CHAIN_BROADCAST_MAX_HEX + 16);
+  if (text === null) return refuse(413, `a transaction is at most ${CHAIN_BROADCAST_MAX_HEX / 2} bytes`);
+  let hex = text.trim();
+  if (asJson) { try { hex = JSON.parse(text); } catch { return refuse(400, 'expected the transaction as hex'); } }
+  if (typeof hex !== 'string' || hex.length < CHAIN_BROADCAST_MIN_HEX || hex.length > CHAIN_BROADCAST_MAX_HEX || hex.length % 2 || !/^[0-9a-fA-F]+$/.test(hex)) return refuse(400, 'expected the transaction as hex');
+  hex = hex.toLowerCase();
+  const parsed = _parseRawTx(hex);
+  if (!parsed) return refuse(400, 'that is not a serialized transaction');
+  const { txid } = parsed;
+  // (only a request that reads as a transaction is counted: the shared allowance is for what reaches the explorers)
+  const limited = await meterWork(req, env, cors, 'chainbcast', 20, 5000) || await globalMeter(env, cors, 'chainbcast-all', 600, 250);
+  if (limited) return limited;
+  const bases = networkApis(env, 'mainnet');
+  const healthy = bases.filter((b) => _upstreamCooldownMs(b) <= 0), cooling = bases.filter((b) => _upstreamCooldownMs(b) > 0);
+  const reply = (status, t) => new Response(t, { status, headers: { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' } });
+  // one explorer's answer: { kind: 'taken' } (its 200 gave this transaction's id), { kind: 'known', status, said }, { kind: 'refused', status, said } (the explorer looked at it and said no), or { kind: 'none' }
+  const tryBase = async (base) => {
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ kind: 'none' }), CHAIN_BROADCAST_EXPLORER_MS + 1000); });
+    const run = (async () => {
+      try {
+        const r = await _fetchUpstreamWithAbortRetry(`${base}/tx`, { method: 'POST', body: hex, timeoutMs: CHAIN_BROADCAST_EXPLORER_MS, abortRetry: false });
+        const said = ((await _readCapped(r, 4096)) ?? '').trim().slice(0, 300);
+        if (r.ok && said.toLowerCase() === txid) return { kind: 'taken' };
+        if (CHAIN_BROADCAST_KNOWN.test(said)) return { kind: 'known', status: r.status < 500 && !r.ok ? r.status : 400, said };
+        if (r.ok) return { kind: 'none' };   // (a 200 that is not this transaction's id: that explorer did not say it took it)
+        if (r.status === 429 || r.status >= 500) { _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status)); return { kind: 'none' }; }
+        if (r.status === 401 || r.status === 402 || r.status === 403) { _markUpstreamCooling(base, 10 * 60_000, 'auth'); return { kind: 'none' }; }
+        return { kind: 'refused', status: r.status, said };
+      } catch (e) {
+        _markUpstreamCooling(base, 10_000, e?.cause?.code || e?.cause?.name || e?.name || 'network');
+        return { kind: 'none' };
+      }
+    })();
+    try { return await Promise.race([run, late]); } finally { clearTimeout(timer); }
+  };
+  // a wave asks its explorers together and ends at the first that took it (or knew it), or when all have answered: the refusal to give is the first one, unless it was for the fee and another is not
+  const wave = (list) => new Promise((resolve) => {
+    let left = list.length, refusal = null;
+    if (!left) return resolve(null);
+    for (const base of list) tryBase(base).then((o) => {
+      if (o.kind === 'taken' || o.kind === 'known') return resolve(o);
+      if (o.kind === 'refused' && (!refusal || (CHAIN_BROADCAST_FEE.test(refusal.said) && !CHAIN_BROADCAST_FEE.test(o.said)))) refusal = o;
+      if (--left === 0) resolve(refusal);
+    });
+  });
+  let out = await wave(healthy);
+  if (!out || out.kind === 'refused') {
+    const more = await wave(cooling);
+    if (more && (more.kind !== 'refused' || !out || (CHAIN_BROADCAST_FEE.test(out.said) && !CHAIN_BROADCAST_FEE.test(more.said)))) out = more;
+  } else if (cooling.length) {
+    // an explorer that is cooling is sent the same bytes too, without waiting on it (a mirror that took it can drop it from its mempool)
+    for (const b of cooling) { try { fetch(`${b}/tx`, { method: 'POST', body: hex }).catch(() => {}); } catch {} }
+  }
+  if (out && out.kind === 'taken') return reply(200, txid);
+  if (out) return reply(out.status, out.said);
+  return refuse(502, 'no explorer answered');
+}
+async function _handleChainProxyUncached(req, env, network, cors, door = false) {
   const u = new URL(req.url);
   const rawPath = u.pathname.slice('/chain'.length);   // strip leading "/chain"
   const path = rawPath || '/';
@@ -14614,8 +15202,22 @@ async function _handleChainProxyUncached(req, env, network, cors) {
   const { sawRateLimit: sawUpstream429, retryAfter: lastRetryAfter, lastErr, lastStatus } = res;
   if (res.r) {
     // Pass-through (2xx or non-retryable 4xx).
-    const r = res.r;
-    const body = await r.text();
+    let r = res.r;
+    // One explorer behind on the chain answers 404 for a transaction or a history the others hold, and a page reads that as "not there": on the front door a 404 stands only when a second
+    // explorer says it too (a 200 from any of the next two is the answer; none that can be reached means nothing is told).
+    if (door && r.status === 404) {
+      let agreed = 0, again = null;
+      for (const b of upstreams.filter((x) => x !== res.base).slice(0, 2)) {
+        const q = await _hedgedUpstreamFetch([b], `${path}${u.search}`, (signal) => _buildUpstreamInit({ cacheTtl, timeoutMs: 0, signal }), 0, 8_000);
+        if (!q.r) continue;
+        if (q.r.status === 404) { agreed++; try { await q.r.text(); } catch {} break; }
+        again = q.r; break;
+      }
+      if (again) r = again;
+      else if (!agreed) return new Response(JSON.stringify({ error: 'not found on the one explorer that could be asked', path, tried: res.tried }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json' } });
+    }
+    const body = await _readCapped(r, CHAIN_BODY_MAX);
+    if (body === null) return new Response(JSON.stringify({ error: 'answer too large' }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json' } });
     const respHeaders = new Headers(cors);
     respHeaders.set('Content-Type', r.headers.get('Content-Type') || 'application/json');
     if (cacheTtl > 0 && r.ok) respHeaders.set('Cache-Control', 'public, max-age=60');
@@ -14642,17 +15244,6 @@ async function _handleChainProxyUncached(req, env, network, cors) {
     status: 502,
     headers: { ...cors, 'Content-Type': 'application/json' },
   });
-}
-
-async function handleBalance(env, cors) {
-  let f;
-  try { f = faucetKeys(env); }
-  catch { return jsonResponse({ error: 'faucet unavailable' }, 500, cors); }
-  let utxos;
-  try { utxos = await apiJson(env, `/address/${f.address}/utxo`); }
-  catch { return jsonResponse({ error: 'upstream unavailable' }, 502, cors); }
-  const balance = utxos.reduce((s, u) => s + u.value, 0);
-  return jsonResponse({ address: f.address, balance, utxos: utxos.length }, 200, cors);
 }
 
 async function handleDrip(req, env, cors) {
@@ -14771,9 +15362,7 @@ function decodeEnvelopeScript(script) {
       const ln = script[p] | (script[p + 1] << 8); p += 2;
       if (p + ln > script.length) return null;
       data = script.slice(p, p + ln); p += ln;
-    } else if (op === 0x00) {
-      data = new Uint8Array(0);
-    } else { return null; }
+    } else { return null; } // an empty push (OP_0) in the body is not an envelope, matching the proving program's parser
     pushes.push(data);
   }
   if (!sawEndif || p !== script.length || pushes.length < 3) return null;
@@ -18060,12 +18649,20 @@ const crossoutTxKey = (network, txid) => `crossout-tx:${network}:${String(txid).
 // A later tx never replaces an earlier one; an earlier one replaces a later one. A tx once recorded minted stays
 // minted: finalized storage never drops a leaf, so a later read that fails or lags cannot demote it. Returns
 // { status, leaf }.
-async function recordCrossoutMint(env, network, cc, { cm, txidHex, tx, height, txIndex }) {
+// `budget` ({ left }), when given, bounds the storage reads one scan tick spends on mints: a mint that would need a read
+// once it is spent comes back 'deferred' and is decided on a later tick. A tx already decided 'rejected' is final (its
+// verdict came from complete reads, and the scan does not revisit a block it has passed), so it is not read again.
+async function recordCrossoutMint(env, network, cc, { cm, txidHex, tx, height, txIndex }, budget = null) {
   const leaf = crossoutMintLeaf(keccak_256, { ...cm, destScriptPubKey: tx?.vout?.[0]?.scriptpubkey });
   const key = crossoutMintedKey(network, cm.assetId, cm.claimId);
   const prev = await env.REGISTRY_KV.get(key, 'json').catch(() => null);
   const same = prev && String(prev.txid).toLowerCase() === txidHex;
   const settled = same && prev.status === 'minted';
+  if (!settled && (await env.REGISTRY_KV.get(crossoutTxKey(network, txidHex)).catch(() => null)) === 'rejected') return { status: 'rejected', leaf };
+  if (!settled && leaf && budget) {
+    if (budget.left <= 0) return { status: 'deferred', leaf };
+    budget.left--;
+  }
   const onChain = !settled && leaf && cc.mintStatus ? await cc.mintStatus(cm.claimId, leaf) : null;
   const recorded = !settled && leaf && onChain == null ? await cc.consumer.getRecorded(network, cm.claimId) : null;
   const status = settled ? 'minted'
@@ -18137,6 +18734,123 @@ async function handleCrossoutRelayGet(url, env, cors) {
   if (!/^[0-9a-f]{64}$/.test(claim)) return jsonResponse({ error: 'claim must be 32-byte hex' }, 400, cors);
   const rec = await env.REGISTRY_KV.get(crossoutRelayKey(network, claim), 'json');
   return rec ? jsonResponse(crossoutRelayStatus(rec), 200, { ...cors, 'Cache-Control': 'no-store' }) : jsonResponse({ error: 'not asked' }, 404, cors);
+}
+
+// ── Tacit's relayer for pool v2 (worker/src/pool-v2-relay.js): takes and keeps proven spends; fulfiller/pool-v2-relay.mjs sends them ──
+// On when POOL_V2_RELAY_ENABLED is "true" and the sender has written its terms within two minutes. A spend is simulated before it is kept, on
+// POOL_V2_RELAY_RPCS ({"<chainId>": "https://…,https://…"}).
+const poolV2RelayOn = (env) => String(env?.POOL_V2_RELAY_ENABLED ?? '') === 'true';
+const poolV2Chain = (v) => (/^\d{1,12}$/.test(String(v ?? '')) ? String(v) : null);
+function poolV2Rpcs(env, chainId) {
+  try { return String(JSON.parse(env.POOL_V2_RELAY_RPCS || '{}')[chainId] || '').split(',').map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u)); } catch { return []; }
+}
+// One JSON-RPC read, with a revert's data kept (the reason a wallet is shown). Throws { revert } when the node says it reverts, else a plain error.
+async function poolV2Rpc(env, chainId, method, params) {
+  for (const rpc of poolV2Rpcs(env, chainId)) {
+    let j = null;
+    try {
+      const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(10e3) });
+      j = r.ok ? await r.json() : null;
+    } catch {}
+    if (j && 'result' in j) return j.result;
+    if (j?.error && /revert/i.test(String(j.error.message || ''))) throw Object.assign(new Error(String(j.error.message)), { revert: true, data: j.error.data });
+  }
+  throw new Error('no Ethereum node answered');
+}
+// An asker's allowance of spends that fail their checks on chain (the simulation reverts, or an ETH exit names an account with code): read
+// before the allowance every asker shares is drawn, taken only when a spend fails. Callers that carry the box token are not counted.
+const POOL_V2_FAILS = { bucket: 'pool-v2-relay-fail', burst: 3, refillMs: 200e3 };
+async function poolV2FailsLeft(req, env) {
+  const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  if (!kv || ip === 'anon' || checkConfidentialAuth(req, env)) return { ok: true };
+  let b; try { b = JSON.parse((await kv.get(`cps:rl:${POOL_V2_FAILS.bucket}:${ipBucket(env, ip)}`)) || 'null'); } catch { b = null; }
+  if (!b || typeof b.tokens !== 'number') return { ok: true };
+  const since = Date.now() - b.ts;
+  if (b.tokens + Math.floor(since / POOL_V2_FAILS.refillMs) > 0) return { ok: true };
+  return { ok: false, retryAfter: Math.max(1, Math.ceil((POOL_V2_FAILS.refillMs - (since % POOL_V2_FAILS.refillMs)) / 1000)) };
+}
+const poolV2Failed = (req, env) => (checkConfidentialAuth(req, env) ? null
+  : proveRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon', POOL_V2_FAILS.bucket, POOL_V2_FAILS.burst, POOL_V2_FAILS.refillMs).catch(() => null));
+async function poolV2Info(env, chainId) {
+  return env.REGISTRY_KV && poolV2RelayOn(env) && chainId ? env.REGISTRY_KV.get(poolV2Relay.infoKey(chainId), 'json') : null;
+}
+const poolV2Err = (e, cors) => jsonResponse({ error: String(e?.message || e), ...(e?.needFee ? { needFee: e.needFee } : {}), ...(e?.retryAfter ? { retryAfter: e.retryAfter } : {}) },
+  e?.status || 500, { ...cors, 'Cache-Control': 'no-store', ...(e?.retryAfter ? { 'Retry-After': String(e.retryAfter) } : {}) });
+async function poolV2Body(req, max = 2 * poolV2Relay.MAX_DATA + 4096) {
+  const t = await req.text();
+  if (t.length > max) throw new poolV2Relay.RelayError(413, 'too large');
+  try { return JSON.parse(t); } catch { throw new poolV2Relay.RelayError(400, 'the body is not JSON'); }
+}
+// GET /pool-v2/relay/info?chain=
+async function handlePoolV2RelayInfo(url, env, cors) {
+  const chainId = poolV2Chain(url.searchParams.get('chain'));
+  if (!chainId) return jsonResponse({ error: 'chain must be a chain id' }, 400, cors);
+  const info = poolV2Relay.publicInfo(await poolV2Info(env, chainId));
+  return jsonResponse({ chainId, enabled: poolV2RelayOn(env), ...(info || { ready: false }) }, 200, { ...cors, 'Cache-Control': 'no-store' });
+}
+// POST /pool-v2/relay/quote { chainId, to, asset, outs? }: from the sender's terms only (no chain read).
+async function handlePoolV2RelayQuote(req, env, cors) {
+  try {
+    if (!poolV2RelayOn(env)) throw new poolV2Relay.RelayError(410, 'the pool v2 relayer is off');
+    const b = await poolV2Body(req, 4096);
+    const info = await poolV2Info(env, poolV2Chain(b?.chainId));
+    if (!info || !poolV2Relay.publicInfo(info).ready) throw new poolV2Relay.RelayError(503, 'the pool v2 relayer is not ready on that chain');
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(b.to)) || !/^\d{1,77}$/.test(String(b.asset))) throw new poolV2Relay.RelayError(400, 'a quote is { chainId, to, asset, outs? }');
+    return jsonResponse(poolV2Relay.quoteOf(info, b), 200, { ...cors, 'Cache-Control': 'no-store' });
+  } catch (e) { return poolV2Err(e, cors); }
+}
+// POST /pool-v2/relay/submit { chainId, to, data }: checked, simulated from the relayer's address, then kept for the sender. The same data twice is one job.
+async function handlePoolV2RelaySubmit(req, env, cors) {
+  try {
+    if (!env.REGISTRY_KV) throw new poolV2Relay.RelayError(500, 'no kv');
+    if (!poolV2RelayOn(env)) throw new poolV2Relay.RelayError(410, 'the pool v2 relayer is off');
+    // an asker's allowance: 10, then one every 6 s
+    { const m = await meterWork(req, env, cors, 'pool-v2-relay', 10, 6000); if (m) return m; }
+    const b = await poolV2Body(req);
+    const chainId = poolV2Chain(b?.chainId);
+    const info = await poolV2Info(env, chainId);
+    if (!info || !poolV2Relay.publicInfo(info).ready) throw new poolV2Relay.RelayError(503, 'the pool v2 relayer is not ready on that chain');
+    const job = poolV2Relay.checkSubmit(info, b);
+    const kv = env.REGISTRY_KV, key = poolV2Relay.jobKey(chainId, job.id);
+    const had = await kv.get(key, 'json');
+    if (had && had.state !== 'refused') return jsonResponse(poolV2Relay.publicStatus(had), 200, { ...cors, 'Cache-Control': 'no-store' });
+    for (const a of job.plain) if (await kv.get(poolV2Relay.heldAddrKey(chainId, a))) throw new poolV2Relay.RelayError(409, 'a payout to this account failed on chain: this relayer does not pay it again');
+    for (const nf of job.nfs) {
+      if (await kv.get(poolV2Relay.heldKey(chainId, nf))) throw new poolV2Relay.RelayError(409, 'a spend of this note failed on chain: this relayer does not send it again');
+      const holder = await kv.get(poolV2Relay.nfKey(chainId, nf));
+      if (holder && holder !== job.id) {
+        const other = await kv.get(poolV2Relay.jobKey(chainId, holder), 'json');
+        if (other && poolV2Relay.OPEN.has(other.state)) throw new poolV2Relay.RelayError(409, 'a spend of the same note is already being sent');
+      }
+    }
+    // only now does the spend cost chain reads: an asker whose spends keep failing on chain is turned away before it draws on the allowance
+    // all askers share (60, then one every 2 s; the private route's askers have their own, so a crowd asking directly cannot use theirs up)
+    { const f = await poolV2FailsLeft(req, env); if (!f.ok) throw new poolV2Relay.RelayError(429, `too many failed spends, retry in ~${f.retryAfter}s`, { retryAfter: f.retryAfter }); }
+    const sealed = /^fd00:/i.test(req.headers.get('CF-Connecting-IP') || '');
+    { const m = await globalMeter(env, cors, sealed ? 'pool-v2-relay-all-sealed' : 'pool-v2-relay-all', 60, 2000); if (m) return m; }
+    try {
+      for (const a of job.plain) {
+        if (poolV2Relay.hasCode(await poolV2Rpc(env, chainId, 'eth_getCode', [a, 'latest']))) throw new poolV2Relay.RelayError(400, 'this relayer pays ETH out only to an account without code');
+      }
+      await poolV2Rpc(env, chainId, 'eth_call', [poolV2Relay.simCall(info, job, poolV2Relay.simGas(info, job.kind, job.outs)), 'latest']);
+    } catch (e) {
+      if (e instanceof poolV2Relay.RelayError) { await poolV2Failed(req, env); throw e; }
+      if (e.revert) { await poolV2Failed(req, env); throw new poolV2Relay.RelayError(400, `the spend would fail: ${poolV2Relay.revertReason(e)}`); }
+      throw new poolV2Relay.RelayError(503, 'the chain cannot be read just now');
+    }
+    const rec = { id: job.id, chainId, kind: job.kind, to: job.to, data: job.data, nfs: job.nfs, plain: job.plain, fee: job.fee, asset: job.asset, state: 'queued', at: Date.now() };
+    await kv.put(key, JSON.stringify(rec), poolV2Relay.jobPutOpts(rec));
+    for (const nf of job.nfs) await kv.put(poolV2Relay.nfKey(chainId, nf), job.id, { expirationTtl: poolV2Relay.JOB_TTL_S });
+    return jsonResponse(poolV2Relay.publicStatus(rec), 200, { ...cors, 'Cache-Control': 'no-store' });
+  } catch (e) { return poolV2Err(e, cors); }
+}
+// GET /pool-v2/relay/status?chain=&id=
+async function handlePoolV2RelayStatus(url, env, cors) {
+  if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
+  const chainId = poolV2Chain(url.searchParams.get('chain')), id = String(url.searchParams.get('id') || '').replace(/^0x/, '').toLowerCase();
+  if (!chainId || !/^[0-9a-f]{64}$/.test(id)) return jsonResponse({ error: 'status takes chain and a job id' }, 400, cors);
+  const rec = await env.REGISTRY_KV.get(poolV2Relay.jobKey(chainId, id), 'json');
+  return rec ? jsonResponse(poolV2Relay.publicStatus(rec), 200, { ...cors, 'Cache-Control': 'no-store' }) : jsonResponse({ error: 'no such job' }, 404, cors);
 }
 
 // GET /crossout/minted?network=&asset=0x..&claim=0x..&txid=<hex>
@@ -19598,7 +20312,7 @@ function verifySchnorr(sig64, msgHash, pubXonly32) {
 // a deployment can point at its own. '' where no pool runs.
 function btcPoolApi(env, network) {
   const v = network === 'mainnet' ? env?.BTC_POOL_API_MAINNET || 'https://tacit-btc-pool-mainnet.onrender.com'
-    : network === 'signet' ? env?.BTC_POOL_API_SIGNET || 'https://tacit-btc-pool.onrender.com'
+    : network === 'signet' ? env?.BTC_POOL_API_SIGNET || ''
       : '';
   return String(v).replace(/\/+$/, '');
 }
@@ -23842,17 +24556,22 @@ async function handlePreauthBidVarDelete(assetIdHex, bidIdHex, req, env, network
 
 // ============== AIRDROP CLAIM QUEUE ==============
 // Recipients submit signed claim tuples here; issuers pull them in batches.
-// The worker performs format validation only — it doesn't have the snapshot
-// rows, so it can't (and doesn't try to) verify the merkle proof or the eth
-// signature. The issuer's dapp re-verifies before broadcast. Worker is dumb
-// dropbox; the canonical truth is on-chain after fulfilment.
+// Queued submissions require a live announcement: its issuer key authorizes
+// paid stamps and queue cleanup. Private drops can still exchange claim tuples
+// directly, but must announce before using this hosted queue.
+// The worker has no snapshot rows, so the claimant sends the leaf with the claim
+// (eth_address, amount, ticker, decimals, proof): the worker checks the leaf
+// against the drop's root and the eth signature against that leaf's address
+// (_airdropCheckClaim), so a slot can only be written by its own holder.
+// The issuer's dapp re-verifies before broadcast; the canonical truth is
+// on-chain after fulfilment.
 //
 // KV layout:
 //   airdrop:claim:<root>:<padded_leaf_index>             (signet, legacy unprefixed)
 //   airdrop:claim:<network>:<root>:<padded_leaf_index>   (other networks)
-// One record per leaf_index per drop. Re-submission overwrites (latest wins),
-// so a recipient who switches tacit identities can re-sign without manual
-// cleanup.
+// One record per leaf_index per drop. Re-submission by the leaf's holder
+// overwrites (latest wins), so a recipient who switches tacit identities can
+// re-sign without manual cleanup.
 //
 // Format limits:
 //   - leaf_index: 0 ≤ idx < 2^32 (4_294_967_296). Bounds the KV key space.
@@ -23968,13 +24687,13 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   // prevent two distinct leaves from citing the same tip (per-tx
   // nullifier), and (c) MERGE tips into the existing record on re-POST
   // rather than overwriting.
-  const incomingTxids = [];
+  const incomingTxids = new Set();
   const _pushTxid = (raw) => {
     let h = String(raw ?? '').toLowerCase();
     if (h.startsWith('0x')) h = h.slice(2);
     if (!h) return true;
     if (!/^[0-9a-f]{64}$/.test(h)) return false;
-    if (!incomingTxids.includes(h)) incomingTxids.push(h);
+    incomingTxids.add(h);
     return true;
   };
   if (Array.isArray(body.funding_txids)) {
@@ -23998,8 +24717,29 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
     return jsonResponse({ error: 'eth_sig must be 65 bytes (130 hex chars)' }, 400, cors);
   }
 
+  // Check availability before charging rate limits or changing claims/tips.
+  // Read directly: the discovery GET lazily deletes expired announcements.
+  // Missing records may have expired in KV; do not claim they never existed.
+  const announcement = await env.REGISTRY_KV.get(dropAnnounceKey(network, rootHex), 'json');
+  if (!announcement) {
+    return jsonResponse({
+      code: 'drop_unavailable',
+      error: 'This drop is not available for queued claims. Ask the issuer to publish or renew its announcement before submitting or tipping.',
+    }, 404, cors);
+  }
+  if (announcement.expires_at && announcement.expires_at <= Math.floor(Date.now() / 1000)) {
+    return jsonResponse({
+      code: 'drop_expired',
+      error: 'This drop announcement has expired. Ask the issuer to renew it before submitting or tipping.',
+    }, 410, cors);
+  }
+
   const rl = await _airdropRateLimit(req, env, tacitPubHex, rootHex);
   if (!rl.ok) return jsonResponse({ error: `airdrop limit reached: ${rl.reason}` }, 429, cors);
+
+  // Only the leaf's own holder may write its slot: nothing below is read or written for a claim that does not check out.
+  const chk = await _airdropCheckClaim(env, { body, rootHex, network, announcement, leafIndex, tacitPubHex, ethSigHex });
+  if (!chk.ok) return jsonResponse({ error: chk.error, code: chk.code }, chk.status, cors);
 
   // Read the prior claim record so we MERGE new tips into the existing
   // list instead of overwriting. Without this, a re-POST with a fresh
@@ -24009,26 +24749,25 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   // read-your-writes window in practice.
   const claimKey = airdropClaimKey(network, rootHex, leafIndex);
   const prior = await env.REGISTRY_KV.get(claimKey, 'json');
-  const priorTxids = [];
+  const priorTxids = new Set();
   if (Array.isArray(prior?.funding_txids)) {
     for (const t of prior.funding_txids) {
       const h = String(t || '').toLowerCase();
-      if (/^[0-9a-f]{64}$/.test(h) && !priorTxids.includes(h)) priorTxids.push(h);
+      if (/^[0-9a-f]{64}$/.test(h)) priorTxids.add(h);
     }
   } else if (typeof prior?.funding_txid === 'string') {
     const h = prior.funding_txid.toLowerCase();
-    if (/^[0-9a-f]{64}$/.test(h)) priorTxids.push(h);
+    if (/^[0-9a-f]{64}$/.test(h)) priorTxids.add(h);
   }
-  const mergedTxids = priorTxids.slice();
-  for (const t of incomingTxids) if (!mergedTxids.includes(t)) mergedTxids.push(t);
+  const newTxids = [...incomingTxids].filter((t) => !priorTxids.has(t));
+  const mergedTxids = [...priorTxids, ...newTxids];
 
   // Per-tx nullifier: each tip can back at most one leaf within this
   // root. Distinct roots can share a funding_txid (no cross-drop
   // interference). Only check tips NEW relative to the prior record —
   // previously-bound tips on this same leaf already passed this gate
   // when first POSTed.
-  for (const t of incomingTxids) {
-    if (priorTxids.includes(t)) continue;
+  for (const t of newTxids) {
     const existing = await env.REGISTRY_KV.get(airdropFundingKey(network, rootHex, t));
     if (existing && existing !== String(leafIndex)) {
       return jsonResponse({
@@ -24069,8 +24808,7 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   // expires. Same TTL anchors both flows
   // once expired. Only write for NEW tips to avoid burning KV writes on
   // already-bound ones.
-  for (const t of incomingTxids) {
-    if (priorTxids.includes(t)) continue;
+  for (const t of newTxids) {
     await env.REGISTRY_KV.put(
       airdropFundingKey(network, rootHex, t),
       String(leafIndex),
@@ -24316,7 +25054,7 @@ async function handleDropAnnouncePost(req, env, network, cors) {
 
   if (!/^[0-9a-f]{64}$/.test(assetIdHex)) return jsonResponse({ error: 'invalid asset_id' }, 400, cors);
   if (!/^[0-9a-f]{64}$/.test(rootHex)) return jsonResponse({ error: 'invalid merkle_root' }, 400, cors);
-  // Match dApp's `_claimNormaliseCid` regex — same shape Pinata returns.
+  // Match dApp's `_claimNormaliseCid` regex — the CID shapes pin providers return.
   if (!/^(Qm[1-9A-HJ-NP-Za-km-z]{44,}|baf[a-z0-9]{50,})$/.test(cid)) {
     return jsonResponse({ error: 'invalid ipfs_cid' }, 400, cors);
   }
@@ -25612,6 +26350,7 @@ function tacArchive(env, network) {
   let a = _tacArchives.get(network);
   if (!a || a.kv !== kv) {
     a = { kv, archive: makeTacArchive({ kv, network, dsha256: (b) => sha256(sha256(b)),
+      ...(Number.isFinite(Number(env.TAC_ARCHIVE_CACHE_MS)) && env.TAC_ARCHIVE_CACHE_MS !== undefined && env.TAC_ARCHIVE_CACHE_MS !== '' ? { cacheMs: Number(env.TAC_ARCHIVE_CACHE_MS) } : {}),
       isTacit: (w) => { try { return !!(w && w.length >= 3 && decodeEnvelopeScript(hexToBytes(w[1]))); } catch { return false; } } }) };
     _tacArchives.set(network, a);
   }
@@ -25791,6 +26530,7 @@ async function rewindLastScanned(env, from, network) {
 
 async function scanForEtches(env, network) {
   try { await ammRepairDoubledAdd(env, network); } catch { /* retried next tick */ }
+  try { await ammRealignPool1(env, network); } catch { /* retried next tick */ }
   // Distinguish "never scanned" (key absent) from "scanned through 0" (value
   // '0'). Without this distinction, `/rescan?from=1` writes '0' into the key
   // and the next tick mistakes that for "never scanned" and triggers backfill.
@@ -25849,6 +26589,8 @@ async function scanForEtches(env, network) {
   let scanned = 0, found = 0;
   let _subreqEstimate = 0;
   const _SUBREQ_BUDGET = 40;
+  // Storage reads for cross-out mints per tick (each is a few quorum RPC calls); the rest wait for the next tick.
+  const _crossoutBudget = { left: Number(env.CROSSOUT_MINT_READS_PER_TICK) > 0 ? Number(env.CROSSOUT_MINT_READS_PER_TICK) : 64 };
   // Per-scan petch lookup cache: one petch lookup per asset per scan tick
   // rather than one KV.get per T_PMINT, so a dense fair-launch block (~300
   // reveals) stays inside the 1000-subrequest budget and no T_PMINT is
@@ -25935,6 +26677,7 @@ async function scanForEtches(env, network) {
       }
       if (!decoded) continue;
       archiveTacitTx(env, network, tx, h, blockHash);
+      await ammFollowNote(env, network, decoded, tx, h, txIndex);
       if (decoded.opcode === T_CETCH) {
         const ce = decodeCEtchPayload(decoded.payload);
         if (!ce) continue;
@@ -26328,6 +27071,7 @@ async function scanForEtches(env, network) {
         if (!td || td.kind !== 'pool_init') continue;
         const k = poolInitKey(network, td.asset_id, td.pool_denom);
         const existing = await env.REGISTRY_KV.get(k);
+        if (!existing && network === 'mainnet' && !MIXER_MAINNET_SLOT_ASSETS.has(td.asset_id)) continue;
         if (!existing) {
           await env.REGISTRY_KV.put(k, JSON.stringify({
             asset_id: td.asset_id,
@@ -26351,6 +27095,7 @@ async function scanForEtches(env, network) {
         // Supply tracking falls out of leaves_count − nullifiers_consumed.
         const sm = decodeTSlotMintPayload(decoded.payload);
         if (!sm) continue;
+        if (network === 'mainnet' && !MIXER_MAINNET_SLOT_ASSETS.has(sm.asset_id)) continue;
         const initRec = await env.REGISTRY_KV.get(poolInitKey(network, sm.asset_id, sm.denomination), 'json');
         if (!initRec) continue;
         // Network-tag must match the scan network (defends against cross-net replay
@@ -27081,6 +27826,7 @@ async function scanForEtches(env, network) {
             );
           } catch { continue; }
           const poolIdHex = bytesToHex(poolIdBytes);
+          if (network === 'mainnet' && !AMM_MAINNET_NEW_POOLS.has(poolIdHex)) continue;
           const existing = await ammPoolGet(env, network, poolIdHex);
           if (existing) continue;  // first-confirmed-wins
 
@@ -27192,7 +27938,8 @@ async function scanForEtches(env, network) {
           const lpAssetId = bytesToHex(ammDeriveLpAssetId(poolIdBytes));
 
           await recordAmmOp(env, network, poolIdHex, h, txIndex, tx.txid);
-          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
+          // a mainnet pool's founding note is the one reflection tracks: no record of its own here
+          if (network !== 'mainnet') await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
           await ammPoolPut(env, network, poolIdHex, {
             pool_id: poolIdHex,
             asset_a: bytesToHex(aBytes),
@@ -27231,6 +27978,7 @@ async function scanForEtches(env, network) {
           // and T_LP_REMOVE can enumerate candidate pools at fee tiers /
           // capability_flags they don't carry in their wire format.
           await ammPairAppend(env, network, bytesToHex(aBytes), bytesToHex(bBytes), poolIdHex);
+          if (network === 'mainnet') _ammFollowPairs.delete(network);   // ops on it are noted from now on
           found++;
         } else {
           // Variant 0 standard LP add — append liquidity to existing pool.
@@ -27283,7 +28031,7 @@ async function scanForEtches(env, network) {
           let poolIdHex0 = null;
           let poolIdBytes0 = null;
           for (const candidate of v0Candidates) {
-            const cPool = await ammPoolGet(env, network, candidate);
+            const cPool = await ammScanPoolGet(env, network, candidate);
             if (!cPool) continue;
             if (cPool.validation !== 'xcurve-verified'
                 && cPool.validation !== 'verified') continue;
@@ -27426,7 +28174,7 @@ async function scanForEtches(env, network) {
         let lpSide = null;
         let expected = null;
         for (const candidate of rmCandidates) {
-          const cPool = await ammPoolGet(env, network, candidate);
+          const cPool = await ammScanPoolGet(env, network, candidate);
           if (!cPool) continue;
           if (cPool.validation !== 'xcurve-verified'
               && cPool.validation !== 'verified') continue;
@@ -27566,7 +28314,7 @@ async function scanForEtches(env, network) {
         let sbPool = null;
         let sbPoolIdBytes = null;
         for (const cand of sbCandidates) {
-          const cPool = await ammPoolGet(env, network, cand);
+          const cPool = await ammScanPoolGet(env, network, cand);
           if (!cPool) continue;
           if (cPool.fee_bps !== probeFeeBps) continue;
           let cPoolIdBytes;
@@ -27641,6 +28389,8 @@ async function scanForEtches(env, network) {
           if (!inp || typeof inp.txid !== 'string' || typeof inp.vout !== 'number') { inputsResolved = false; break; }
           try {
             const parent = await commitmentForUtxo(env, inp.txid, inp.vout, network);
+            // each input is of the asset its intent spends (direction 0 spends asset A), as for T_SWAP_VAR
+            if (String(parent.asset_id).toLowerCase() !== String(env_.intents[i].direction === 0 ? sbPool.asset_a : sbPool.asset_b).toLowerCase()) { inputsResolved = false; break; }
             const cp = compressedPointFromHex(parent.commitment);
             inputCommitmentsByIntent[i] = [cp];
           } catch { inputsResolved = false; break; }
@@ -27849,7 +28599,7 @@ async function scanForEtches(env, network) {
         //   9. Reset protocol_fee_accrued = 0; k_last already advanced by step 5.
         const cl = decodeTProtocolFeeClaimPayload(decoded.payload);
         if (!cl) continue;
-        const poolCl = await ammPoolGet(env, network, cl.pool_id);
+        const poolCl = await ammScanPoolGet(env, network, cl.pool_id);
         if (!poolCl) continue;
         if (ammSettled(poolCl, tx.txid, h)) continue;
         if (poolCl.validation !== 'xcurve-verified' && poolCl.validation !== 'verified') continue;
@@ -28064,6 +28814,7 @@ async function scanForEtches(env, network) {
         // block settles at post-earlier-fill reserves or passes through.
         // Settled once: an answered swap stays answered (a refund is not re-quoted against a later price).
         if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
+        if (await ammHeld(env, network, sv.pool_id)) continue;
         const pool = await ammPoolGet(env, network, sv.pool_id);
         const priorSv = ammAppliedEntry(pool, tx.txid);
         if (priorSv?.rec) await ammSwapAcceptedPut(env, network, tx.txid, priorSv.rec);   // the pool took it; its record did not land
@@ -28155,6 +28906,7 @@ async function scanForEtches(env, network) {
         if (!sr) { _DR('decode failed'); continue; }
         _DR(`decoded n_hops=${sr.n_hops}`);
         if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
+        { let held = false; for (const hp of sr.hops || []) if (await ammHeld(env, network, hp.pool_id)) { held = true; break; } if (held) continue; }
         // A tick that stopped between a route's pool writes left the plan on the pools it reached: write the rest from it.
         let routePlan = null;
         for (const hop of sr.hops || []) {
@@ -28390,6 +29142,7 @@ async function scanForEtches(env, network) {
         // over a registered AMM pool by consuming a reward-asset UTXO via
         // kernel-sig closure into virtual `treasury_remaining`. No on-chain
         // treasury UTXO — mirrors AMM virtual-pool custody.
+        if (network === 'mainnet') continue;   // no new farms on mainnet for now
         const fi = decodeTFarmInitPayload(decoded.payload);
         if (!fi) continue;
 
@@ -28407,7 +29160,7 @@ async function scanForEtches(env, network) {
         if (!opReturnOkFi) continue;
 
         // Pool must be a verified V1 pool.
-        const farmPool = await ammPoolGet(env, network, fi.pool_id);
+        const farmPool = await ammScanPoolGet(env, network, fi.pool_id);
         if (!farmPool) continue;
         if (farmPool.validation !== 'verified' && farmPool.validation !== 'xcurve-verified') continue;
 
@@ -29106,9 +29859,13 @@ async function scanForEtches(env, network) {
         if (!cc) continue;
         let rc;
         try {
-          rc = await recordCrossoutMint(env, network, cc, { cm, txidHex: String(tx.txid).toLowerCase(), tx, height: h, txIndex });
+          rc = await recordCrossoutMint(env, network, cc, { cm, txidHex: String(tx.txid).toLowerCase(), tx, height: h, txIndex }, _crossoutBudget);
         } catch (e) {
           _stallReason = `crossout mint ${tx.txid}: ${String(e?.message || e)}`;
+          break;
+        }
+        if (rc && rc.status === 'deferred') {
+          _stallReason = `crossout mints: read allowance for this tick used, continuing next tick at block ${h}`;
           break;
         }
         // The mint is decided once, when the scan reaches its block. It holds the cursor only while its answer
@@ -29323,7 +30080,7 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, AMM_MAINNET_FOLLOW, MIXER_MAINNET_SLOT_ASSETS, ammFollowTick, ammFollowWriter, ammFollowedSet,
   ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
@@ -29408,6 +30165,8 @@ export {
   // A regression here would silently let buggy snapshots through the pin
   // gate and surface only when recipients fail to claim.
   _airdropLeafHash, _buildAirdropMerkleRoot,
+  // The queued-claim check (leaf under the root, signature by the leaf's address): exported so tests pin its parity with the dapp.
+  _airdropVerifyProof, airdropClaimMsg, _airdropRecoverEthAddr, _airdropCheckClaim,
   // Wrapper convention — exported for parity tests against
   // the dapp side + standalone unit tests on the decoder, attestation_msg
   // construction, and metadata-blob parsing.
@@ -29564,8 +30323,28 @@ async function completeDiscordGate(env, nonce, record, holder) {
   return { ok: true };
 }
 
-// An Ethereum signature proves ownership of wallet TAC or TAC backing staked Precision LP shares.
-// The private Bitcoin proof remains available. The role goes to the Discord account the link was made for.
+// The name a smart account's signed message gives its Discord account (discordGateAccountMessage): the same on every link for it, and keyed with the
+// bot token so that nobody reading a Safe's signed messages can work out whose it is. A new bot token means a Safe signs again.
+const discordAccountTag = (env, record) => bytesToHex(hmac(sha256, new TextEncoder().encode(env.DISCORD_BOT_TOKEN),
+  new TextEncoder().encode(`tacit-discord-account-v1:${record.guild_id}:${record.discord_user_id}`))).slice(0, 32);
+
+// ERC-1271: asks the account at `address` whether `signature` is its own for the EIP-191 hash of `message`. A Safe takes its owners' signatures put
+// together, or none ('0x') for a message it has signed on chain, and reverts on anything else. Only the exact 32-byte yes counts (an address that
+// echoes what it is sent must not pass). → true, false, or null when no node answered.
+const ERC1271_YES = '0x1626ba7e' + '0'.repeat(56);
+async function erc1271Signed(env, address, message, signature) {
+  const text = new TextEncoder().encode(message);
+  const hash = bytesToHex(keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${text.length}`), text)));
+  const sig = signature.slice(2);
+  const data = '0x1626ba7e' + hash + word32(64) + word32(sig.length / 2) + sig.padEnd(Math.ceil(sig.length / 64) * 64, '0');
+  const v = await ethCallVerdict(env, [{ to: address, data }, 'latest']);
+  if (v.ok) return v.result.toLowerCase() === ERC1271_YES;
+  return v.reverted ? false : null;
+}
+
+// An Ethereum signature proves ownership of wallet TAC or TAC backing staked Precision LP shares: recovered to an account with a key, or, for a smart
+// account named as `eth_contract`, accepted by that account itself. The private Bitcoin proof remains available. The role goes to the Discord
+// account the link was made for.
 async function handleDiscordVerify(req, env, cors) {
   if (!env.DISCORD_BOT_TOKEN || !env.TAC_ROLE_ID) {
     return jsonResponse({ error: 'discord_gate: role grant not configured' }, 500, cors);
@@ -29576,7 +30355,12 @@ async function handleDiscordVerify(req, env, cors) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) return jsonResponse({ error: 'invalid nonce' }, 400, cors);
   const ethSig = String(body?.eth_sig || '');
   const envelopeHex = String(body?.envelope_hex || '');
-  if (ethSig) {
+  const ethContract = String(body?.eth_contract || '').toLowerCase();
+  if (ethContract) {
+    if (!/^0x[0-9a-f]{40}$/.test(ethContract)) return jsonResponse({ error: 'invalid eth_contract' }, 400, cors);
+    // whatever the account's own code accepts: any whole number of bytes, none for a message signed on chain
+    if (!/^0x(?:[0-9a-fA-F]{2}){0,8192}$/.test(ethSig)) return jsonResponse({ error: 'invalid eth_sig' }, 400, cors);
+  } else if (ethSig) {
     if (!/^0x[0-9a-fA-F]{130}$/.test(ethSig)) return jsonResponse({ error: 'invalid eth_sig' }, 400, cors);
   } else if (!/^[0-9a-f]+$/i.test(envelopeHex) || envelopeHex.length < 100) {
     return jsonResponse({ error: 'eth_sig or envelope_hex required' }, 400, cors);
@@ -29586,7 +30370,16 @@ async function handleDiscordVerify(req, env, cors) {
   if (record.status !== 'pending') return jsonResponse({ error: 'nonce already used' }, 409, cors);
 
   let holder;
-  if (ethSig) {
+  if (ethContract) {
+    // the asker chooses the contract and the bytes it is sent, so each one takes from their allowance
+    { const metered = await meterWork(req, env, cors, 'discordsafe', 30, 2000); if (metered) return metered; }
+    const signed = await erc1271Signed(env, ethContract, discordGateAccountMessage(discordAccountTag(env, record)), ethSig);
+    if (signed === null) return jsonResponse({ error: 'discord_gate: the signature could not be checked, try again' }, 502, cors);
+    if (!signed) return jsonResponse({ error: 'discord_gate: this account has not signed the message', code: 'unsigned' }, 403, cors);
+    const r = await _getGovernance().publicTacHolding(env, CER_ELIGIBILITY_NETWORK, ethContract, DISCORD_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
+    if (!r.ok) return jsonResponse({ error: `discord_gate: ${r.reason}` }, r.status, cors);
+    holder = `eth:${r.address}`;
+  } else if (ethSig) {
     const r = await _getGovernance().publicTacHolder(env, CER_ELIGIBILITY_NETWORK, discordGateMessage(nonce), ethSig, DISCORD_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
     if (!r.ok) return jsonResponse({ error: `discord_gate: ${r.reason}` }, r.status, cors);
     holder = `eth:${r.address}`;
@@ -29612,7 +30405,8 @@ async function handleDiscordGate(req, env, nonce, cors) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) return jsonResponse({ error: 'invalid nonce' }, 400, cors);
   const record = await env.REGISTRY_KV.get(`dgate:${nonce}`, 'json');
   if (!record) return jsonResponse({ error: 'nonce not found or expired' }, 404, { ...cors, 'Cache-Control': 'no-store' });
-  return jsonResponse({ status: record.status, username: record.username || null }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  const account_tag = env.DISCORD_BOT_TOKEN ? discordAccountTag(env, record) : null;
+  return jsonResponse({ status: record.status, username: record.username || null, account_tag }, 200, { ...cors, 'Cache-Control': 'no-store' });
 }
 async function handleDiscordStatus(req, env, nonce, cors) {
   const secret = env.DISCORD_BOT_SECRET;
@@ -29898,6 +30692,11 @@ function _getGovernance() {
         throw last || new Error('no Ethereum node answered');
       },
       ethCallAt: _ethCallAt, ethCall: _ethCall,
+      trace: async (_env, hash) => {
+        let last = null;
+        for (const rpc of ETH_TRACE_NODES) { try { return await _ethRpcOrThrow(rpc, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }]); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node could trace it');
+      },
       verify: async (env, args) => (typeof env.chainSpendVerify === 'function' ? env.chainSpendVerify(args) : null),
       verifyReady: (env) => typeof env.chainSpendVerify === 'function',
     },
@@ -29942,6 +30741,7 @@ async function _routeFetch(req, env, ctx) {
     // the shop's open reads are answered from the edge cache while fresh (no rate-limit KV read/write, no handler work)
     if (url.pathname === '/shop/sales') return edgeServe(edgeCache(), req, url, cors, () => handleShopSales(req, env, url, cors));
     if (url.pathname === '/shop/listings') return edgeServe(edgeCache(), req, url, cors, () => handleShopListings(req, env, url, cors));
+    if (url.pathname === '/shop/cards-scan') return handleShopCardsScan(req, env, url, cors);
     if (url.pathname === '/shop/market') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarket(req, env, url, cors));
     if (url.pathname === '/shop/market/history') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarketHistory(req, env, url, cors));
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
@@ -29970,6 +30770,8 @@ async function _routeFetch(req, env, ctx) {
 
     if (url.pathname === '/stats' && req.method === 'GET') return handleStats(env, cors, url);
     if (url.pathname === '/flow' && req.method === 'GET') return handleFlow(env, cors);
+    if (url.pathname === '/pq/stats' && req.method === 'GET') return handlePqStats(env, cors);
+    if (url.pathname.startsWith('/qday/')) return handleQday(req, env, url, cors, { ip: req.headers.get('CF-Connecting-IP') || 'anon' });
     if (url.pathname === '/metrics/event' && req.method === 'POST') return handleMetricEvent(req, metricsOf(env), cors);
     if (url.pathname === '/metrics' && req.method === 'GET') return handleMetricsGet(url, metricsOf(env), cors);
     if (url.pathname === '/relay/economics' && req.method === 'GET') return handleRelayEconomics(env, cors);
@@ -30057,6 +30859,11 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/pool/anonymity' && req.method === 'GET') return handlePoolAnonymity(env, cors);
     if (url.pathname === '/tacit-chain/anonymity' && req.method === 'GET') return handleChainAnonymity(env, cors);
     if (url.pathname === '/confidential/relay' && req.method === 'GET') return handleConfidentialRelay(env, cors);
+    // pool v2's relayer (worker/src/pool-v2-relay.js; the sender is fulfiller/pool-v2-relay.mjs)
+    if (url.pathname === '/pool-v2/relay/info' && req.method === 'GET') return handlePoolV2RelayInfo(url, env, cors);
+    if (url.pathname === '/pool-v2/relay/quote' && req.method === 'POST') return handlePoolV2RelayQuote(req, env, cors);
+    if (url.pathname === '/pool-v2/relay/submit' && req.method === 'POST') return handlePoolV2RelaySubmit(req, env, cors);
+    if (url.pathname === '/pool-v2/relay/status' && req.method === 'GET') return handlePoolV2RelayStatus(url, env, cors);
 
     if (url.pathname === '/pin' && req.method === 'POST')      return handlePin(req, env, cors);
     if (url.pathname === '/pin-json' && req.method === 'POST') return handlePinJson(req, env, cors);
@@ -30090,13 +30897,6 @@ async function _routeFetch(req, env, ctx) {
     {
       const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/contribute$/i);
       if (m && req.method === 'POST') return handleCeremonyContribute(req, env, m[1].toLowerCase(), cors, ctx);
-    }
-    {
-      // POST /ceremony/<hash>/upload-token — mint a single-use scoped
-      // Pinata JWT for the contributor to upload zkey bytes directly
-      // (bypassing the CF→Pinata leg that times out for large zkeys).
-      const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/upload-token$/i);
-      if (m && req.method === 'POST') return handleCeremonyUploadToken(req, env, m[1].toLowerCase(), cors);
     }
     {
       // POST/DELETE /ceremony/<hash>/reserve — soft slot reservation so
@@ -30169,7 +30969,6 @@ async function _routeFetch(req, env, ctx) {
       const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/drain$/i);
       if (m && req.method === 'POST') return handleCeremonyDrain(req, env, m[1].toLowerCase(), cors, ctx);
     }
-    if (url.pathname === '/balance' && req.method === 'GET')   return handleBalance(env, cors);
     if (url.pathname === '/drip' && req.method === 'POST')     return handleDrip(req, env, cors);
     if (url.pathname === '/discord/interaction' && req.method === 'POST') return handleDiscordInteraction(req, env, cors);
     if (url.pathname === '/discord/nonce' && req.method === 'POST')  return handleDiscordNonce(req, env, cors);
@@ -30258,9 +31057,13 @@ async function _routeFetch(req, env, ctx) {
           const nowS = Math.floor(Date.now() / 1000);
           const line = await ammSwapPendingGet(env, network, poolIdHex);
           const kept = [];
+          // a followed pool settles a swap only when the attested state covers its block (hours): its line is kept that long
+          const held = await ammHeld(env, network, poolIdHex);
+          const maxAge = held ? Math.max(AMM_SWAP_PENDING_MAX_AGE_S, 12 * 3600) : AMM_SWAP_PENDING_MAX_AGE_S;
           for (const e of line) {
             if (!e || typeof e.txid !== 'string') continue;
-            if (nowS - (e.seen_at || 0) > AMM_SWAP_PENDING_MAX_AGE_S) continue;
+            if (held && !e.checked) continue;     // a followed pool counts only checked swaps
+            if (nowS - (e.seen_at || 0) > maxAge) continue;
             const acc = await ammSwapAcceptedGet(env, network, e.txid);
             if (acc) continue;            // confirmed + resolved — reflected in pool state
             kept.push(e);
@@ -30296,6 +31099,7 @@ async function _routeFetch(req, env, ctx) {
             pending,
             fee_bps: pool.fee_bps,
             validation: pool.validation,
+            ...(pool.follow_height ? { final_height: pool.follow_height } : {}),
           }, 200, cors);
         } catch (e) {
           return jsonResponse({ error: 'amm pool head failed', detail: String(e?.message || e) }, 500, cors);
@@ -30308,10 +31112,10 @@ async function _routeFetch(req, env, ctx) {
     //
     //   POST /amm/swap-hint   { txid }
     //
-    // Structurally verified against the mempool tx (envelope decode +
-    // OP_RETURN binding + registered pool) before it enters the line;
-    // full validation still happens at scan time. Same per-IP posture as
-    // /assets/hint.
+    // Verified against the mempool tx (envelope decode + OP_RETURN binding +
+    // registered pool) before it enters the line, and on a followed pool also
+    // as a swap the bridge would take (amm-hint.js); full validation still
+    // happens at settlement. Same per-IP posture as /assets/hint.
     if (url.pathname === '/amm/swap-hint' && req.method === 'POST') {
       let body;
       try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, cors); }
@@ -30349,20 +31153,31 @@ async function _routeFetch(req, env, ctx) {
       }
       const pool = await ammPoolGet(env, network, sv.pool_id);
       if (!pool) return jsonResponse({ error: 'pool not registered', pool_id: sv.pool_id }, 404, cors);
-      const line = await ammSwapPendingGet(env, network, sv.pool_id);
-      if (!line.some(e => e && e.txid === txidHex)) {
-        line.push({
-          txid: txidHex,
-          direction: sv.direction,
-          delta_in: String(sv.delta_in),
-          min_out: String(sv.min_out),
-          expiry_height: sv.expiry_height,
-          seen_at: Math.floor(Date.now() / 1000),
-        });
-        while (line.length > AMM_SWAP_PENDING_MAX) line.shift();
-        await ammSwapPendingPut(env, network, sv.pool_id, line);
+      ctx.waitUntil(kvCredit(env.REGISTRY_KV, kvKey, 90000));   // counted before the checks below, whatever they answer
+      const held = await ammHeld(env, network, sv.pool_id);
+      const lined = (e) => e && e.txid === txidHex && (!held || e.checked);
+      const standing = await ammSwapPendingGet(env, network, sv.pool_id);
+      if (standing.some(lined)) return jsonResponse({ ok: true, pool_id: sv.pool_id, pending: standing.length }, 200, cors);
+      let spends = null;
+      if (held) {
+        const got = await ammHintCheck(env, network, txidHex, tx.status);
+        if (!got.ok) return jsonResponse({ error: got.why }, got.later ? 503 : 400, cors);
+        spends = got.spends;
       }
-      ctx.waitUntil(kvCredit(env.REGISTRY_KV, kvKey, 90000));
+      // (read again: the check takes a while.) A note is spent once, so a swap resting on the same followed note takes the other's place.
+      const line = (await ammSwapPendingGet(env, network, sv.pool_id))
+        .filter((e) => e && e.txid !== txidHex && !(spends && (e.spends || []).some((k) => spends.includes(k))));
+      line.push({
+        txid: txidHex,
+        direction: sv.direction,
+        delta_in: String(sv.delta_in),
+        min_out: String(sv.min_out),
+        expiry_height: sv.expiry_height,
+        seen_at: Math.floor(Date.now() / 1000),
+        ...(spends ? { checked: true, spends } : {}),
+      });
+      while (line.length > AMM_SWAP_PENDING_MAX) line.shift();
+      await ammSwapPendingPut(env, network, sv.pool_id, line);
       return jsonResponse({ ok: true, pool_id: sv.pool_id, pending: line.length }, 200, cors);
     }
 
@@ -30784,6 +31599,15 @@ async function _routeFetch(req, env, ctx) {
     // all colos hit the cache.
     //
     // Whitelisted prefixes only — this is NOT a generic open proxy.
+    // The same reads with the network in the path (/chain/main/<esplora path>), for a page that reads them through the private route (dapp/esplora-route.js): nothing in the request but the path,
+    // a query is refused, and only mainnet. An explorer's answer for a script's or an address's history and a transaction goes through the same whitelist, cache, limits and failover as above.
+    if (url.pathname === '/chain/main/batch') return handleChainMainBatch(req, env, url, cors);
+    if (url.pathname === '/chain/main/broadcast') return handleChainMainBroadcast(req, env, url, cors);
+    if (url.pathname.startsWith('/chain/main/lock/')) return handleChainMainLock(req, env, url, cors);
+    if (url.pathname.startsWith('/chain/main/')) {
+      if (req.method !== 'GET' || url.search || !CHAIN_MAIN_READ.test(url.pathname)) return jsonResponse({ error: 'not a read this path carries' }, 400, cors);
+      return handleChainProxy(new Request(`${url.origin}/chain${url.pathname.slice('/chain/main'.length)}`, { method: 'GET', headers: req.headers }), env, 'mainnet', cors, true);
+    }
     if (url.pathname === '/chain/tac/notes' && req.method === 'GET') return handleTacNotes(req, env, url, network, cors);
     if (url.pathname.startsWith('/chain/') && req.method === 'GET') {
       return handleChainProxy(req, env, network, cors);
@@ -32218,7 +33042,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/watchtower/bids' && req.method === 'POST')   return handleWatchtowerBidPost(req, env, network, cors);
     if (url.pathname === '/watchtower/bids' && req.method === 'GET')    return handleWatchtowerBidsList(url, env, network, cors);
     if (url.pathname === '/take-presig' && req.method === 'POST')       return takePresigs.post(req, env, network, cors);
-    if (url.pathname === '/take-presig' && req.method === 'GET')        return takePresigs.list(url, env, network, cors);
+    if (url.pathname === '/take-presig' && req.method === 'GET')        return takePresigs.list(url, env, network, cors, req);
     // Bound swap offers (bridged tokens into watchtower bids). POST off unless BOUND_OFFERS_ENABLED=true; reads stay open.
     const mbo = url.pathname.match(/^\/assets\/([0-9a-f]{64})\/bound-offers$/);
     if (mbo && req.method === 'POST')                          return _mutateAndBust(mbo[1], () => boundOffers.post(mbo[1], req, env, network, cors));
@@ -33456,6 +34280,11 @@ export default {
           await scanForEtches(env, net).catch(e => _logCronError(env, 'scanForEtches', net, e));
         }
       });
+      if (ammFollowWriter(env)) {
+        await _stage('ammFollow', async () => {
+          for (const net of _cronNets) await ammFollowTick(env, net).catch((e) => _logCronError(env, 'ammFollow', net, e));
+        });
+      }
       // Reflection attestation (full-scan model): the cron advances the confirmed TIP (the latest
       // finality-buried Bitcoin height) so the relayer's job (/reflection/job → prove → submit →
       // /reflection/ack) assembles the newly-buried blocks. The cron does NOT prove (the relayer does),

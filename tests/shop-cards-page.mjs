@@ -256,7 +256,7 @@ try {
   let mine = await tiles(s, '#mine');
   ok(mine.map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'Zorgified #1410', 'zOrg #1', 'zOrg #3', 'zOrg #4', 'zOrg #5'].sort().join() && mine.every((x) => x.small === 'Not listed' && x.buttons[0] === 'Sell'), `Your cards finds the six (from the holdings index), each Not listed with Sell (${mine.map((x) => x.name).join(', ')})`);
   ok(await s.evaluate(() => [...document.querySelectorAll('#mine .art')].every((a) => a.tagName !== 'IMG' || /^data:image\//.test(a.getAttribute('src') || ''))), 'no card ever shows an image without a source (a skeleton until the art arrives)');
-  await until(s, () => { const a = [...document.querySelectorAll('#mine .art')]; return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
+  await until(s, () => { const a = [...document.querySelectorAll('#mine .art')]; a.find((x) => x.tagName !== 'IMG')?.scrollIntoView({ block: 'center' }); return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
   ok(true, 'each card shows its own on-chain art, swapped in for its skeleton');
   await shot(s, '1-your-cards');
 
@@ -367,7 +367,7 @@ try {
   await b.click('#cards .kc[data-kind="zorgified"]');
   ok((await tiles(b, '#cards')).map((x) => x.name).join() === 'Zorgified #1410', 'Zorgified shows the transmuted one alone');
   await b.click('#cards .kc[data-kind="all"]');
-  await until(b, () => { const a = [...document.querySelectorAll('#cards .card .art')]; return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
+  await until(b, () => { const a = [...document.querySelectorAll('#cards .card .art')]; a.find((x) => x.tagName !== 'IMG')?.scrollIntoView({ block: 'center' }); return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
   await shot(b, '2-shelf');
 
   // the sales under the shelf: the newest first with each price in its own currency, and the totals

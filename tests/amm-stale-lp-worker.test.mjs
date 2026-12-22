@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import * as secp from '@noble/secp256k1';
 
 const W = await import('../worker/src/index.js');
+W.AMM_HELD_POOLS?.clear();   // these sections replay the pool's own blocks with no pool held
+if (W.AMM_MAINNET_FOLLOW) W.AMM_MAINNET_FOLLOW.all = false;
 const { scanForEtches, ammPoolGet, ammPoolPut, ammPairAppend, ammOpAcceptedGet, ammLpRefundGet, ammCollectAssetInputs } = W;
 const C = JSON.parse(readFileSync(new URL('./fixtures/amm-reread-mainnet.json', import.meta.url), 'utf8')).add;
 

@@ -49,6 +49,8 @@ contract TestnetLightRelay is BitcoinLightRelayBase {
         blockTarget[tipHash] = target;
         // RELAY-3: seed genesis timestamp for advanceTip's monotonic check.
         blockTimestamp[tipHash] = uint32(startTimestamp);
+        // the first difficulty change above the anchor measures its epoch from this
+        epochStartTs[tipHash] = uint32(startTimestamp);
         initialized = true;
     }
 }

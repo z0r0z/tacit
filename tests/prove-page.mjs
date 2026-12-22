@@ -39,6 +39,9 @@ const check = (ok, what, got = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${w
 const SALT_ADDR = '0x00000000009f12cd34ef56ab78cd90ef12ab34cd', HOUSE = '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7';
 const SALT_FINDS = () => { const at = Date.now() - 90_000; return [{ address: SALT_ADDR, bits: 44, miner: OTHER, at }, { address: SALT_ADDR, bits: 33, miner: OTHER, at },
   { address: SALT_ADDR, bits: 41, miner: HOUSE, at: Date.now() - 150_000, house: true }, { address: SALT_ADDR, bits: 32, miner: '0x' + 'ef'.repeat(20), at: Date.now() - 200_000 }, { address: SALT_ADDR, bits: 56, miner: OTHER, at: Date.now() - 2 * 86400000 }]; };
+// `n` more community GPUs on the board, each asking for work a few seconds ago (their names are `c-<address>`).
+const BOARD_GPUS = (n) => Array.from({ length: n }, (_, i) => ({ name: 'c-0x' + (i + 1).toString(16).padStart(40, '0'), community: true, programs: ['btc-state', 'tacit-block'], proved: 0, lastSeenSeconds: 5, racing: null }));
+const THIRD = '0x' + '12'.repeat(20);
 // Every banked address (GET /prover/salt/bank), the best of them a contract by now which the bank marks `spent` itself
 // (the pool reads the chain, so the page asks no RPC of its own).
 const BANK_AT = Date.now() - 3 * 86400000, DEPLOYED = '0x00000000000a9147ffd8d41d152d730ca5f84e6c';
@@ -51,7 +54,7 @@ const CHARGER = () => { const b = new EventTarget(); b.charging = true; window._
 const WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 // `more`: the node's other numbers and the checkpoint sit behind summaries, so the scenarios that read them open those first.
 // `busy`: a day whose proofs earned more points (50,000 in the pool, 10,000 on the board) than the day's 300 TAC covers at 0.01 TAC a point.
-async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, reviewPaid = true, market = false } = {}) {
+async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, asking = 0, boardGpus = 0, reviewPaid = true, market = false, landing = false, apiCtl = null, days = null } = {}) {
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' } : { viewport: { width: 1100, height: 900 }, ...(ua ? { userAgent: ua } : {}) });
   const page = await ctx.newPage();
   // The public Nostr relays are the outside world: a page under test must never post its stand-in jobs to them or read other people's, so
@@ -61,8 +64,11 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     if (d[0] === 'REQ') ws.send(JSON.stringify(['EOSE', d[1]]));
     else if (d[0] === 'EVENT') ws.send(JSON.stringify(['OK', d[1]?.id, true, '']));
   }));
+  // The page reads the relay's API through the private route: dapp/relay-route.js sets the hook with `||=`, and the route itself is tested in private-route.test.mjs. Here the hook is a
+  // pass-through that records what it carried, so the stand-in API answers and the page never sends a sealed request to a real forwarder (which would answer with the live board).
+  await page.addInitScript(() => { globalThis.__tacitRelayFetch = (u, i) => { (globalThis.__relayed ||= []).push(String(u)); return fetch(u, i); }; });
   if (init) await page.addInitScript(init);
-  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [];
+  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [], dayReads = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // a public Nostr relay that is down (the Relay tab reads several) is the outside world, not the page
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_|WebSocket connection to 'wss:\/\//.test(m.text())) errors.push(m.text()); });
@@ -86,12 +92,12 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     return json(route, { error: 'not found' }, 404);
   });
   await page.route('https://api.tacit.finance/**', (route) => {
-    if (apiDown) return route.abort('connectionrefused');
+    if (apiDown || apiCtl?.down) return route.abort('connectionrefused');
     const u = new URL(route.request().url());
-    if (u.pathname === '/prover/pool') return json(route, { ...(idle ? {} : {}), queued: idle ? 0 : 3, leased: idle ? 0 : 2, doneToday: 41, minersToday: 2, done24h: 433, miners24h: 11, top: [{ miner: ADDR, proofs: 4 }, { miner: OTHER, proofs: 1 }], terms: { pointsPerProof: 20, proofsPerMinerDay: 30 } });
+    if (u.pathname === '/prover/pool') return json(route, { ...(idle ? {} : {}), ...(asking ? { askers: { places: asking, addresses: asking, tickets: asking, top: [] } } : {}), queued: idle ? 0 : 3, leased: idle ? 0 : 2, doneToday: 41, minersToday: 2, done24h: 433, miners24h: 11, top: [{ miner: ADDR, proofs: 4 }, { miner: OTHER, proofs: 1 }], terms: { pointsPerProof: 20, proofsPerMinerDay: 30, ...(landing ? { pay: { fullSecs: 60, floorSecs: 600, floorPct: 50 }, landing: { windowSecs: 259200 }, work: { pct: 25, budget: 25000 } } : {}) } });
     if (u.pathname === '/prover/blocks') return json(route, { head: { height: chain.blocks[0].height, hash: chain.blocks[0].hash, ethHead: chain.blocks[0].ethBlock + 25 }, blocks: chain.blocks, cross: [{ digest: '0x' + '89'.repeat(32), bitcoin: 974721, ethereum: { digest: '0x' + '54'.repeat(32), slot: 15592000 }, tx: '0x' + 'ab'.repeat(32), ethBlock: chain.blocks[0].ethBlock, at: Date.now(), by: { miner: OTHER } }] });
-    if (u.pathname === '/prover/board') return json(route, { queued: 0, workers: [{ name: `c-${ADDR}`, community: true, programs: ['btc-state'], proved: 3, lastSeenSeconds: 4, racing: null }, { name: `c-${OTHER}`, community: true, programs: ['btc-state'], proved: 1, lastSeenSeconds: 2400, racing: 'btc-state' }, { name: 'c-0x' + 'cd'.repeat(20), community: true, programs: ['btc-state'], proved: 0, lastSeenSeconds: 90000, racing: null }, { name: 'c-0x' + 'ef'.repeat(20), community: true, programs: ['confidential'], proved: 5, lastSeenSeconds: 2 }, { name: 'tacit-a5000', programs: ['confidential', 'eth-state'], proved: 9, lastSeenSeconds: 0 }], pay: { pointsPerProof: 20, pointsByProgram: { 'btc-state': 1000 } } });
-    if (u.pathname === '/prover/pool/recent') return json(route, { proofs: [{ at: Date.now() - 60_000 - (idle ? 30 * 60_000 : 0), house: true, points: 0, secs: 31 }, { at: Date.now() - 120_000 - (idle ? 30 * 60_000 : 0), miner: ADDR, points: 20, secs: 552 }, ...(busy ? [{ at: Date.now() - 2 * 86400000, miner: OTHER, points: 20, secs: 300 }] : [])] });
+    if (u.pathname === '/prover/board') return json(route, { queued: 0, workers: [{ name: `c-${ADDR}`, community: true, programs: ['btc-state'], proved: 3, lastSeenSeconds: 4, racing: null }, { name: `c-${OTHER}`, community: true, programs: ['btc-state'], proved: 1, lastSeenSeconds: 2400, racing: 'btc-state' }, { name: 'c-0x' + 'cd'.repeat(20), community: true, programs: ['btc-state'], proved: 0, lastSeenSeconds: 90000, racing: null }, { name: 'c-0x' + 'ef'.repeat(20), community: true, programs: ['confidential'], proved: 5, lastSeenSeconds: 2 }, { name: 'tacit-a5000', programs: ['confidential', 'eth-state'], proved: 9, lastSeenSeconds: 0 }, ...BOARD_GPUS(boardGpus)], pay: { pointsPerProof: 20, pointsByProgram: { 'btc-state': 1000 } } });
+    if (u.pathname === '/prover/pool/recent') return json(route, { proofs: [...(landing ? [{ at: Date.now() - 30_000, miner: OTHER, points: 5, pending: 15, secs: 12 }] : []), { at: Date.now() - 60_000 - (idle ? 30 * 60_000 : 0), house: true, points: 0, secs: 31 }, { at: Date.now() - 120_000 - (idle ? 30 * 60_000 : 0), miner: ADDR, points: 20, secs: 552 }, ...(busy ? [{ at: Date.now() - 2 * 86400000, miner: OTHER, points: 20, secs: 300 }] : [])] });
     if (u.pathname === '/prover/pool/credits') return json(route, { day, over: false, miners: [{ miner: ADDR, proofs: 4, points: 80 }, busy ? { miner: OTHER, proofs: 2496, points: 49920 } : { miner: OTHER, proofs: 1, points: 20 }] });
     if (u.pathname === '/prover/board/credits') return json(route, { day, over: false, miners: busy ? [{ miner: OTHER, proofs: 10, points: 9900 }, { miner: ADDR, proofs: 1, points: 100 }] : [] });
     if (u.pathname === '/pool/snapshot') return json(route, { v: 1, cid: 'bafkreia4g6iad4ec3634pd5lsfcqsmenqcc5oyn3mm2kwezybpwv6iltom', to: 26352486, checkpoint: { eth: { block: 26352486, hash: '0x' + 'e9'.repeat(32) }, tacit: { height: 9441, hash: '0xec803dcef9a1a4c0f64a919b491a226ce22e9d30be225c76a148b0a22b62eb41' }, bitcoin: { relayTip: 974739, reflection: { height: 974721 } }, ethereum: { finalizedSlot: 13450016 } } });
@@ -131,9 +137,16 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     return json(route, {}, 404);
   });
   await page.route('https://tacit-points.onrender.com/**', (route) => json(route, { enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: { creditedWei: '6000000000000000000' }, pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } }));
+  // (registered after the catch-all above: Playwright takes the last route that matches)
+  // `days`: a paid day's public record (GET /mine/day/<n>) by its number; a day it has none for is not found (a day is a record only once it is paid)
+  await page.route('https://tacit-points.onrender.com/mine/day/*', (route) => {
+    const u = route.request().url(), n = Number(/\/mine\/day\/(\d+)/.exec(u)?.[1]), rec = days ? days(n) : null;
+    dayReads.push(u);
+    return rec ? json(route, { day: n, sha256: '0'.repeat(64), record: { v: 1, campaign: 'mine', day: n, ...rec } }) : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not paid yet' });
+  });
   await page.goto(`${ORIGIN}/prove/${hash}`);
   if (more) await page.evaluate(() => document.querySelectorAll('#desk .more, .more.cp').forEach((d) => { d.open = true; }));
-  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads, registryReads };
+  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads, registryReads, dayReads };
 }
 const text = (page, s) => page.locator(s).innerText();
 // the page's grinding threads, once their number is what is expected (the browser reports a thread started or ended a moment after the page asks)
@@ -154,6 +167,8 @@ try {
     // the stage's button says what a proof pays and goes to where proving starts: the node's card, at the address field
     await page.waitForFunction(() => document.querySelector('#net-join-pay').textContent.includes('TAC'), null, { timeout: 8000 }).catch(() => {});
     check((await text(page, '#net-join')).replace(/\s+/g, ' ').startsWith('Start proving up to 0.2 TAC a proof'), 'the stage\'s button says what a proof pays', await text(page, '#net-join'));
+    await page.waitForFunction(() => document.querySelector('#n-paid').textContent !== '—', null, { timeout: 8000 }).catch(() => {});
+    check((await text(page, '#n-paid')) === '291' && (await page.evaluate(() => document.querySelector('#n-paid').previousElementSibling.textContent)) === 'TAC paid out', 'the stage says how much TAC has been paid out so far', await text(page, '#n-paid'));
     await page.click('#net-join');
     await page.waitForFunction(() => document.querySelector('#desk').getBoundingClientRect().top < innerHeight - 200, null, { timeout: 5000 }).catch(() => {});
     check(await page.evaluate(() => document.activeElement.id === 'addr' && document.querySelector('#desk').getBoundingClientRect().top < innerHeight - 200), 'and takes the reader to the node\'s card, at the address field');
@@ -161,6 +176,14 @@ try {
     check((await text(page, '#addr-bad')).startsWith('That is not an address') && (await page.getAttribute('#addr', 'aria-invalid')) === 'true', 'a half-typed address is told so', await text(page, '#addr-bad'));
     await page.fill('#addr', 'vitalik.eth');
     check((await text(page, '#addr-bad')) === 'Use the 0x address, not the name.', 'a name is told to be an address');
+    // an address in mixed capitals has to match its checksum: one letter off is refused, before any TAC is pointed at it (EIP-55's own vector, and the same with its last letter changed)
+    await page.fill('#addr', '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAee');
+    check((await text(page, '#addr-bad')).startsWith('The capitals in that address do not match its checksum') && (await text(page, '#copy')) === 'Enter your address first', 'a mistyped checksummed address is refused, and nothing can be copied for it', await text(page, '#addr-bad'));
+    await page.fill('#addr', '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed');
+    check((await text(page, '#addr-bad')) === '' && (await text(page, '#copy')) === 'Copy, then paste in Terminal', 'the same address as its checksum has it is taken', await text(page, '#addr-bad'));
+    await page.fill('#addr', '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaee');
+    check((await text(page, '#addr-bad')) === '', 'an address in lower case claims no checksum and is taken', await text(page, '#addr-bad'));
+    await page.fill('#addr', 'vitalik.eth');
     await page.click('#copy');
     check(await page.evaluate(() => document.activeElement.id) === 'addr', 'pressing a copy button without an address moves to the field');
     await page.fill('#addr', ADDR);
@@ -174,6 +197,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#gpu-n').textContent !== '—', null, { timeout: 8000 }).catch(() => {});
     check((await text(page, '#gpu-n')) === '3 · Tacit\'s included', 'GPUs online: one asked for work just now, one is proving a batch, and Tacit\'s own; one gone a day and a settle-only machine are not', await text(page, '#gpu-n'));
     check((await text(page, '#gpu-me')) === 'waiting for its turn · 3 batches', "the address's own GPU, from its board name", await text(page, '#gpu-me'));
+    check((await page.evaluate(() => globalThis.__relayed || [])).some((u) => /\/prover\/board$/.test(u.split('?')[0])), "the board read goes through the private route's fetch, never straight to the API", JSON.stringify(await page.evaluate(() => globalThis.__relayed || [])));
     // The Bitcoin card is the coin, a short name, the pay, the command and one line of needs; the cards and Windows notes sit behind a summary.
     check((await page.locator('[data-card="gpu"] h3 use[href="#tk-btc"]').count()) === 1 && (await text(page, '#h-gpu')) === 'Prove Bitcoin', 'the Bitcoin card has the coin and a short name', await text(page, '#h-gpu'));
     check(!(await page.locator('[data-card="gpu"] .more').evaluate((d) => d.open)) && !(await page.locator('[data-card="gpu"] .more .hint').isVisible()), 'the other cards and Windows are behind a summary, closed');
@@ -320,6 +344,8 @@ try {
     const firstRow = (await page.locator('#board li').first().innerText()).replace(/\s+/g, ' ');
     check(firstRow.includes('2,496 pool · 10 GPU · 59,820 pts') && firstRow.includes('≈ 299.1 TAC'), 'and ranked by what the day pays while keeping the pool and board counts distinct', firstRow);
     check((await text(page, '#today')) === '4 pool proofs · 1 GPU job · 180 points · ≈ 0.9 TAC', 'and the address\'s own day explains its pool work, GPU work, points and estimate', await text(page, '#today'));
+    const climb = (await text(page, '#rank')).replace(/\s+/g, ' ');
+    check(climb === '#2 of 2 59,641 more points to pass #1' && (await page.locator('#rank .climb').getAttribute('style')) === '--w:0%', 'the address\'s place today, and the points to the next place up', climb);
     await page.waitForFunction(() => document.querySelector('#salt-day').textContent.includes('nothing more today'), null, { timeout: 8000 }).catch(() => {});
     check((await text(page, '#salt-day')) === 'Proofs have used today\'s TAC, so salts pay nothing more today. They pay again from 00:00 UTC. Proofs come first.', 'a day whose proofs used all its TAC says salts pay nothing more today', await text(page, '#salt-day'));
     await page.waitForFunction(() => !document.querySelector('#typ-row').hidden, null, { timeout: 8000 }).catch(() => {});
@@ -374,6 +400,37 @@ try {
     check(g.pods < 93 && g.more === `+${93 - g.pods}` && g.inside && !g.over, 'ninety-three nodes on a phone: as many as fit, the rest as a number, nothing outside the row or the page', JSON.stringify(g));
     await ph.ctx.close();
   }
+  // the pool counts nodes the page cannot name (the ones that asked for work in the last thirty seconds, and the ones proving): they are in the count and drawn as a number after
+  // the faces, so a quiet hour of proofs does not make the network look empty; the board's GPUs are named in the row, and this page's own node is in it before it has proved or sent a share
+  {
+    const box = (page) => page.evaluate(() => { const r = document.querySelector('#crowd-row'), b = r.getBoundingClientRect();
+      return { pods: r.querySelectorAll('.pod').length, more: r.querySelector('.more-n')?.textContent || '', px: r.querySelector('.pod img').width,
+        inside: [...r.children].every((c) => { const x = c.getBoundingClientRect(); return x.top >= b.top && x.bottom <= b.bottom && x.left >= b.left && x.right <= b.right; }) }; });
+    const a = await open(browser, { v: null }, { asking: 700 });
+    await a.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '702 nodes online', null, { timeout: 10000 });
+    const qa = await box(a.page);
+    check(qa.pods === 3 && qa.more === '+699' && qa.px === 28 && qa.inside, 'seven hundred nodes asking for work, two proving, three named: all counted, the three drawn, the rest a number', JSON.stringify(qa));
+    check(a.errors.length === 0, 'asking nodes: no page errors', a.errors.join(' | '));
+    await a.ctx.close();
+    const g = await open(browser, { v: null }, { boardGpus: 120 });
+    await g.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '123 nodes online', null, { timeout: 10000 });
+    const qg = await box(g.page);
+    check(qg.pods + (qg.more ? Number(qg.more.slice(1)) : 0) === 123 && qg.pods > 3 && qg.inside, 'a hundred and twenty GPUs on the board join the three: all counted, as many drawn as fit, any rest a number', JSON.stringify(qg));
+    await g.ctx.close();
+    const b = await open(browser, { v: null }, { boardGpus: 120, asking: 700 });
+    await b.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '702 nodes online', null, { timeout: 10000 });
+    const qb = await box(b.page);
+    check(qb.pods + (qb.more ? Number(qb.more.slice(1)) : 0) === 702 && qb.pods > 3 && qb.inside, 'the pool\'s count and the board\'s overlap: the larger is taken, the named ones drawn first', JSON.stringify(qb));
+    await b.ctx.close();
+    const own = await open(browser, { v: { mine: { miner: THIRD, on: true, job: null, proved: 0 } } }, { more: false });
+    await own.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '4 nodes online', null, { timeout: 10000 });
+    check(await own.page.locator('#crowd .pod[title^="0x1212"]').count() === 1, 'a prover that is mining is in the crowd before it has proved or sent a share');
+    await own.ctx.close();
+    const paused = await open(browser, { v: { mine: { miner: THIRD, on: false, job: null, proved: 0 } } }, { more: false });
+    await paused.page.waitForFunction(() => document.querySelector('#crowd-n').textContent === '3 nodes online', null, { timeout: 10000 });
+    check(await paused.page.locator('#crowd .pod[title^="0x1212"]').count() === 0, 'a prover that is paused is not');
+    await paused.ctx.close();
+  }
   // the network's API not answering: the stage says so, and keeps the places of what it could not read (nothing is taken away, so nothing moves)
   {
     const { page, ctx, errors } = await open(browser, { v: null }, { apiDown: true });
@@ -386,6 +443,85 @@ try {
     check((await text(page, '#title')) === 'Set up this computer' && (await page.locator('#setup').isVisible()), 'the node\'s card still works without it');
     check(errors.length === 0, 'and the page has no errors', errors.join(' | '));
     await ctx.close();
+  }
+  // a pool that pays a share when a proof is made and the rest when its deposit lands: the page says what is paid now and what waits, and where the address stands
+  {
+    // the paid days (GET /mine/day/<n>): yesterday ADDR and ADDR2 earned, the day before only ADDR, and the day before that neither
+    const ADDR2 = '0x' + '34'.repeat(20), DAYNO = Math.floor(Date.now() / 86400000);
+    const paid = (n) => (n === DAYNO - 1 ? { tally: [{ miner: ADDR, proofs: 9, points: 80 }, { miner: ADDR2, proofs: 2, points: 20 }, { miner: OTHER, proofs: 50, points: 900 }], credits: [{ id: 'a', address: ADDR, wei: '320000000000000000' }] }
+      : n === DAYNO - 2 ? { tally: [{ miner: ADDR, proofs: 5, points: 40 }], credits: [] } : n === DAYNO - 3 ? { tally: [{ miner: OTHER, proofs: 3, points: 10 }], credits: [] } : null);
+    const { page, ctx, errors, dayReads } = await open(browser, { v: null }, { landing: true, days: paid });
+    await page.fill('#addr', ADDR);
+    await page.waitForFunction(() => document.querySelector('#net-join-pay').textContent.includes('up to'), null, { timeout: 8000 }).catch(() => {});
+    check((await text(page, '#net-join-pay')) === '0.05 TAC a proof, up to 0.2', 'the stage\'s button says what a proof pays at once, and the most', await text(page, '#net-join-pay'));
+    await page.waitForFunction(() => document.querySelector('#pays').textContent.includes('once its deposit lands'), null, { timeout: 8000 }).catch(() => {});
+    check((await text(page, '#pays')) === '0.05 TAC a proof, up to 0.2 once its deposit lands, up to 30 a day', 'the node\'s Pays line says the same', await text(page, '#pays'));
+    await page.waitForFunction(() => !document.querySelector('#board-rule').hidden, null, { timeout: 8000 }).catch(() => {});
+    check((await text(page, '#board-rule')).endsWith('A quarter is paid when it is proved, the rest when its deposit lands on the pool, within 3 days.'), 'the pay rule says how the two parts are paid', await text(page, '#board-rule'));
+    const rows = await page.locator('#feed li:not(.salt)').allInnerTexts();
+    check(rows.some((x) => x.includes('proved in 12 s') && x.includes('+0.05 TAC') && x.includes('+0.15 when its deposit lands')), 'a proof whose deposit has not landed shows what it was paid and what is still to come', rows.join(' / '));
+    check(rows.some((x) => x.includes('proved in 9 min') && x.includes('+0.2 TAC') && !x.includes('when it lands')), 'and one with nothing waiting says nothing of it', rows.join(' / '));
+    await page.waitForFunction(() => document.querySelector('#today').textContent.includes('4 pool proofs'), null, { timeout: 8000 }).catch(() => {});
+    const rank = (await text(page, '#rank')).replace(/\s+/g, ' ');
+    check(rank === '#1 of 2 ahead by 60 points' && (await page.locator('#rank .climb').getAttribute('style')) === '--w:100%', 'the leader\'s place today, and how far ahead it is', rank);
+    await page.waitForFunction(() => document.querySelector('#streak').textContent.includes('3 days'), null, { timeout: 8000 }).catch(() => {});
+    const run = (await text(page, '#streak')).replace(/\s+/g, ' ');
+    check(run === '3 days kept today', 'days in a row, from the paid days: today and the two before it', run);
+    check(dayReads.length === 3 && dayReads.every((u) => !/0x/i.test(u)) && dayReads.some((u) => u.endsWith(`/${DAYNO - 3}`)), 'the paid days are asked for the same way for everyone (no address in a read), back to the first with nothing', dayReads.join(' '));
+    await page.fill('#addr', ADDR2);
+    await page.waitForFunction(() => document.querySelector('#streak').textContent.includes('prove today'), null, { timeout: 8000 }).catch(() => {});
+    const risk = (await text(page, '#streak')).replace(/\s+/g, ' ');
+    check(risk === '1 day prove today to keep it', 'a run that ends tonight says so', risk);
+    await page.fill('#addr', '0x' + '12'.repeat(20));
+    await page.waitForFunction(() => document.querySelector('#today').textContent.includes('No proofs yet'), null, { timeout: 8000 }).catch(() => {});
+    const none = (await text(page, '#rank')).replace(/\s+/g, ' ');
+    check(none === 'Not yet 2 provers have earned today', 'an address with no work yet is told how many have earned today', none);
+    check(await page.locator('#streak-row').isHidden(), 'and has no run to show');
+    const seen = dayReads.length;
+    await page.fill('#addr', ADDR);
+    await page.waitForFunction(() => document.querySelector('#rank').textContent.includes('#1 of 2'), null, { timeout: 8000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('#streak').textContent.includes('3 days'), null, { timeout: 8000 }).catch(() => {});
+    check(!(await page.locator('#streak-row').isHidden()) && (await page.evaluate((a) => JSON.parse(localStorage.getItem(`tacit-prove-days:${a}`) || '[]').length, ADDR)) >= 3 && dayReads.length === seen, 'coming back to an address asks for no day it has read before: they are kept in this browser', `${dayReads.length} reads, ${seen} before`);
+    await shot(page, 'prove-landing');
+    await page.fill('#addr', '');
+    check(await page.locator('#rank-row').isHidden(), 'with no address there is no place to show');
+    check(errors.length === 0, 'and the page has no errors', errors.join(' | '));
+    await ctx.close();
+  }
+  // the network stops answering while the page is open: the stage says what it shows is the last seen, and goes back to live words when it answers again
+  {
+    const apiCtl = { down: false };
+    const { page, ctx, errors } = await open(browser, { v: null }, { apiCtl });
+    await page.waitForFunction(() => document.querySelectorAll('#chain .blk:not(.next):not(.xc)').length >= 4, null, { timeout: 45000 });
+    const seen = await page.evaluate(() => ({ n: document.querySelectorAll('#chain .blk:not(.next):not(.xc)').length, tip: document.querySelector('#height').textContent }));
+    apiCtl.down = true;
+    await page.waitForFunction(() => document.querySelector('#net-say').dataset.s === 'lost', null, { timeout: 60000 });
+    check((await text(page, '#net-say-t')) === 'Lost the network. Showing what was last seen, trying again…' && (await page.locator('#chain .blk:not(.next):not(.xc)').count()) === seen.n && (await text(page, '#height')) === seen.tip, 'a network that stops answering: said so, and what was seen stays where it was', await text(page, '#net-say-t'));
+    apiCtl.down = false;
+    await page.waitForFunction(() => document.querySelector('#net-say').dataset.s !== 'lost', null, { timeout: 30000 });
+    check((await text(page, '#net-say-t')) !== 'Lost the network. Showing what was last seen, trying again…', 'and it is back to what the network is doing once it answers', await text(page, '#net-say-t'));
+    check(errors.length === 0, 'with no page errors', errors.join(' | '));
+    await ctx.close();
+  }
+  // a returning prover is found without a click when the browser has already let this site reach the computer, and not before it has been asked
+  {
+    // the browser's permission for the computer's own programs, stood in: it is not given until the scenario says (window.__lnaGive), and says so as the real one does, by a change
+    const asked = () => {
+      Object.defineProperty(navigator, 'userActivation', { value: { hasBeenActive: false }, configurable: true });
+      const st = new EventTarget(); let state = 'prompt';
+      Object.defineProperty(st, 'state', { get: () => state });
+      window.__lnaGive = () => { state = 'granted'; st.dispatchEvent(new Event('change')); };
+      navigator.permissions.query = async ({ name }) => (name === 'local-network-access' ? st : Object.assign(new EventTarget(), { state: 'prompt' }));
+    };
+    const local = { v: { mine: { miner: ADDR, on: false, job: null, proved: 0 } } };
+    const a = await open(browser, local, { init: asked });
+    await a.page.waitForTimeout(5000);
+    check((await text(a.page, '#title')) === 'Set up this computer', 'before a click, with the permission not given, the page does not look for the prover', await text(a.page, '#title'));
+    await a.page.evaluate(() => window.__lnaGive());
+    await a.page.waitForFunction(() => document.querySelector('#title').textContent === 'Paused', null, { timeout: 2500 }).catch(() => {});
+    check((await text(a.page, '#title')) !== 'Set up this computer', 'once the browser says yes, the prover is found with no click', await text(a.page, '#title'));
+    check(a.errors.length === 0, 'with no page errors', a.errors.join(' | '));
+    await a.ctx.close();
   }
   // a Windows PC: Ubuntu installed first, then the same line pasted in Ubuntu; the switch goes back to Mac or Linux
   {
@@ -460,7 +596,7 @@ try {
     check((await text(page, '#net-join span')) === 'Your node is proving', 'proving: the stage\'s button says so', await text(page, '#net-join span'));
     const forge = await page.evaluate(() => [...document.querySelectorAll('#forge li')].map((li) => { const r = li.getBoundingClientRect(); return `${Math.round(r.top - document.querySelector('#forge ol').getBoundingClientRect().top)}:${Math.round(r.height)}`; }));
     check(forge.length === 4 && new Set(forge).size === 1 && forge[0] === '0:8', 'the proof\'s four stages are four bars on one line', forge.join(' '));
-    check((await page.title()) === 'Proving · tacit prove', 'a tab left open says it is proving', await page.title());
+    check((await page.title()) === 'Proving · ≈ 0.8 TAC today · tacit prove', 'a tab left open says it is proving, and what the day has paid so far', await page.title());
     const st = await text(page, '#stage'), steps = await page.locator('#forge li').evaluateAll((ls) => ls.map((l) => l.className));
     check(st === 'Compressing · about 6 min left', 'proving: the stage and the time left', st);
     check(JSON.stringify(steps) === JSON.stringify(['done', 'now spin', '', '']), 'proving: the forge shows the first stage done and the second under way', JSON.stringify(steps));

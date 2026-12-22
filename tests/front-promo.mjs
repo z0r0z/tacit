@@ -97,6 +97,10 @@ try {
     await s.page.click('#hx [data-hxm="shield"]'); v = await settled(s.page, (x) => x.tab === 'Shield' && !x.lane && x.tile);
     ok(v.tab === 'Shield' && !v.lane && v.tile, `pressing Shield shows Shield, not the lane under its heading (${v.tab}, lane ${v.lane})`);
     ok(v.off === '1' && !v.held, 'and the promo is over in this browser');
+    await s.page.click('#hx [data-hxm="swap"]'); v = await settled(s.page, (x) => x.tab === 'Swap' && !x.lane && x.tile);
+    await s.page.waitForTimeout(800); v = await see(s.page);
+    ok(v.tab === 'Swap' && !v.lane && v.tile && !/BTC/.test(JSON.parse(v.mem || '{}').swq || ''), `back on Swap it is the Ethereum swap, and the lane was never remembered (lane ${v.lane}, ${JSON.parse(v.mem || '{}').swq})`);
+    await s.page.click('#hx [data-hxm="shield"]'); await settled(s.page, (x) => x.tab === 'Shield' && x.tile);
     await s.page.reload({ waitUntil: 'load' }); v = await settled(s.page, (x) => x.tile && x.sw);
     ok(v.tab === 'Shield' && !v.lane && v.sw, `the next visit opens where the visitor left the card, with the lane a switch away (${v.tab})`);
     ok(!s.errors.length, `with no error in the page${s.errors.length ? ': ' + s.errors.slice(0, 2).join(' | ') : ''}`);
@@ -109,19 +113,42 @@ try {
     ok(v.tab === 'Swap' && !v.lane && v.tile && v.off === '1', 'taking the card off the lane by its own switch ends it too');
     await s.ctx.close();
   }
+  {
+    const s = await open('yes'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    await settled(s.page, (x) => x.lane && /No BTC/.test(x.lead));
+    await s.page.click('#hx-lead .link'); const v = await settled(s.page, (x) => !x.lane && x.off === '1' && !/No BTC/.test(x.lead));
+    ok(v.tab === 'Swap' && !v.lane && v.tile && v.off === '1' && !/No BTC/.test(v.lead), `a visitor with no BTC has a way off the lane in its own line (${v.lead})`);
+    await s.ctx.close();
+  }
   // 3. no provider is online
   {
     const s = await open('no'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     const v = await settled(s.page, (x) => x.tile && !x.lane);
     ok(v.tab === 'Shield' && v.tile && !v.lane && !v.sw, `with no provider the card is the one it would have been (${v.tab}, lane ${v.lane})`);
     ok(v.off == null, 'and the promo is not used up');
-    // the card keeps the height it opened with until a press, so the page under it does not jump a few seconds into the visit
+    // the height held for the lane is let go once the usual card is drawn, so no empty space is left under it
+    const freed = await settled(s.page, (x) => !x.held, 3000); await s.page.waitForTimeout(500);
     const tall = await s.page.evaluate(() => Math.round(document.querySelector('#hx').getBoundingClientRect().height));
-    ok(v.held === 'lane' && tall >= 680, `it keeps the height it opened with (${tall} px), a gap under the card and not a jump`);
-    await s.page.click('#hx-swap #amt'); const after = await settled(s.page, (x) => !x.held, 3000);
-    ok(!after.held, 'which a press lets go');
+    ok(!freed.held && tall < 640, `the card comes down to its own height (${tall} px)`);
     ok(JSON.parse(v.mem || '{}').flow === 'shield', `what the card remembers is what it would have without the promo (${v.mem?.slice(0, 40)})`);
     ok(!s.errors.length, `with no error in the page${s.errors.length ? ': ' + s.errors.slice(0, 2).join(' | ') : ''}`);
+    await s.ctx.close();
+  }
+  // 3a. scrolled a little before the boards answer, the card still on screen: it comes down all the same
+  // 3a'. scrolled right past it: the height stays while it is out of sight, and goes once it is seen again
+  for (const [y, past] of [[300, false], [2400, true]]) {
+    const s = await open('never'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    await s.page.waitForSelector('#hx-body .hx-h'); await s.page.evaluate((y) => scrollTo(0, y), y);
+    await settled(s.page, (x) => x.tile && !x.lane, 12000); await s.page.waitForTimeout(1200);
+    const high = () => s.page.evaluate(() => Math.round(document.querySelector('#hx').getBoundingClientRect().height));
+    if (past) {
+      const v = await see(s.page), tall = await high();
+      ok(v.held === 'lane' && tall >= 680, `scrolled past the card, it keeps the height it opened with while out of sight (${tall} px)`);
+      await s.page.evaluate(() => scrollTo(0, 0));
+    }
+    const freed = await settled(s.page, (x) => !x.held, 3000); await s.page.waitForTimeout(500);
+    const tall = await high();
+    ok(!freed.held && tall < 640, `${past ? 'seen again' : 'scrolled a little'}, the card comes down to its own height (${tall} px)`);
     await s.ctx.close();
   }
   // 3b. a link followed before the boards answer is not undone when they do

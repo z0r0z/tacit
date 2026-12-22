@@ -23,8 +23,16 @@ export const PRE_DEFAULTS = { preWindowExtraSecs: 1800, preMinLeftSecs: 7200, pr
 export function preDeadline({ takenAt, policy }) {
   return lockDeadline({ blockTime: takenAt, windowSecs: policy.preWindowSecs ?? (policy.evmWindowSecs + PRE_DEFAULTS.preWindowExtraSecs), roundSecs: policy.roundSecs });
 }
+// The least a lock built ahead must leave: `preMinLeftSecs`, or by default two hours, cut for a window under two and a half hours to half an hour under the window
+// (a lock built at the block leaves about the window, so a lock built ahead is not held to more than that), and never under the claim time. A window of 4 h keeps 2 h.
+export function preMinLeft(policy) {
+  const claim = policy.minClaimSecs ?? 1800;
+  if (policy.preMinLeftSecs != null) return Math.max(claim, policy.preMinLeftSecs);
+  const byWindow = Number.isFinite(policy.evmWindowSecs) ? policy.evmWindowSecs - PRE_DEFAULTS.preWindowExtraSecs : PRE_DEFAULTS.preMinLeftSecs;
+  return Math.max(claim, Math.min(PRE_DEFAULTS.preMinLeftSecs, byWindow));
+}
 export function checkPreDeadline({ deadline, nowSecs, btcRefundOpens, policy }) {
-  const minLeft = Math.max(policy.minClaimSecs ?? 1800, policy.preMinLeftSecs ?? PRE_DEFAULTS.preMinLeftSecs);
+  const minLeft = preMinLeft(policy);
   const bad = X.checkEvmDeadline({ deadline, nowSecs, btcRefundOpens, minClaimSecs: minLeft, claimSlackSecs: policy.claimSlackSecs });
   if (deadline - nowSecs > (policy.preMaxLeftSecs ?? PRE_DEFAULTS.preMaxLeftSecs)) bad.push('the deadline built ahead is further out than a counterparty accepts');
   return bad;
@@ -153,7 +161,7 @@ export function makeEthereumLocker(ctx) {
     const note = sats ? null : await btc.resolveNote(offer.btc.txid, offer.btc.vout);
     if (policy.screen && !sats) {
       let s;
-      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true }); } catch { return reject('the history of the notes could not be read just now', true); }
+      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true, tx, vout: offer.btc.vout }); } catch { return reject('the history of the notes could not be read just now', true); }
       if (s) return reject(s.why, s.retry === true);
     }
     const chain = {
@@ -185,8 +193,23 @@ export function makeEthereumLocker(ctx) {
     return { T, rEvmLock: X.evmLockBlinding({ seed, swapId: sidOf(rec), T }) };
   };
 
+  // The pool offer this swap's lock makes, built from the key and the record: its nonce comes from the lock itself, so it is the same offer whenever it is built
+  async function offerOf(rec) {
+    const { T, rEvmLock } = secretsOf(rec);
+    const refund = await evm.refundKey(rec.id);
+    return X.makeEvmOffer({
+      asset: rec.offer.evm.asset, amount: BigInt(rec.offer.evm.amount), rEvmLock, T, deadline: rec.deadline,
+      recipient: rec.offer.evm.recipient, locker: hx(refund.xonly), rOut: BigInt('0x' + strip(rec.offer.evm.rOut)),
+    });
+  }
+
   async function readLock(rec) {
-    const sTilde = rec.evmOffer ? BigInt('0x' + strip(rec.evmOffer.presign.sTilde)) : null;
+    // (a record with no offer kept has it built again from the key)
+    let kept = rec.evmOffer;
+    if (!kept && rec.lock && rec.deadline != null) {
+      try { const built = await offerOf(rec); if (strip(built.lockLeaf) === strip(rec.lock.lockLeaf)) kept = built; } catch { kept = null; }
+    }
+    const sTilde = kept ? BigInt('0x' + strip(kept.presign.sTilde)) : null;
     const T = secretsOf(rec).T;
     const tOf = (z) => { const t = adaptor.evmKernelExtract(sTilde, BigInt(z)); return t !== 0n && adaptor.adaptorPoint(t).equals(T) ? t : null; };
     // `check`: a kernel read from anything but the pool's own record of the settle is taken only if it opens this swap
@@ -248,7 +271,7 @@ export function makeEthereumLocker(ctx) {
     if (!rec.pre) {
       const deadline = preDeadline({ takenAt: rec.created, policy });
       // (a deadline that could not pass at the earliest the block can come is not built at all)
-      if (deadline - (await evm.now()) < Math.max(policy.minClaimSecs ?? 1800, policy.preMinLeftSecs ?? PRE_DEFAULTS.preMinLeftSecs)) return save(rec, { preOff: true, preWhy: 'too late to build ahead' });
+      if (deadline - (await evm.now()) < preMinLeft(policy)) return save(rec, { preOff: true, preWhy: 'too late to build ahead' });
       let made = null;
       try { made = await buildLock(rec, deadline); } catch (e) { return save(rec, { preOff: true, preWhy: String((e && e.message) || e).slice(0, 160) }); }
       if (!made) return save(rec, { preRetryAt: ctx.now() + (policy.buildRetrySecs ?? 30) });
@@ -425,14 +448,19 @@ export function makeEthereumLocker(ctx) {
         return rec;
       }
       case 'locked': {
-        const { T, rEvmLock } = secretsOf(rec);
-        const refund = await evm.refundKey(rec.id);
-        const evmOffer = X.makeEvmOffer({
-          asset: rec.offer.evm.asset, amount: BigInt(rec.offer.evm.amount), rEvmLock, T, deadline: rec.deadline,
-          recipient: rec.offer.evm.recipient, locker: hx(refund.xonly), rOut: BigInt('0x' + strip(rec.offer.evm.rOut)),
-        });
+        const evmOffer = await offerOf(rec);
         if (strip(evmOffer.lockLeaf) !== strip(rec.lock.lockLeaf)) return save(rec, { phase: 'aborted', why: 'the offer and the lock disagree' });
-        await counter.publishEvmOffer(rec.id, evmOffer);
+        // kept before it is sent, so the record does not depend on how the send ends
+        if (!rec.evmOffer) await save(rec, { evmOffer });
+        try { await counter.publishEvmOffer(rec.id, evmOffer); } catch (e) {
+          // (a send that did not end well is followed by a look at the lock, so a claim is read when it lands and not once the deadline has passed)
+          if (!waiting(rec)) {
+            let r = null;
+            try { r = await readLock(rec); } catch (q) { if (!(q && q.quorum)) throw q; }
+            if (r && (r.t || r.lost)) return afterRead(rec, r);
+          }
+          throw e;
+        }
         return protect(await save(rec, { phase: 'offered', evmOffer }));
       }
       case 'offered': {

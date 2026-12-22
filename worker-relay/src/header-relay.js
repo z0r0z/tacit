@@ -29,6 +29,7 @@ import { affordableHeaders, headerBatchNeed, exceedsAllowance } from './lib/head
 import { makeEsploraReader } from './lib/esplora-reader.js';
 import { makeExplorerChain } from './lib/explorer-chain.js';
 import { pointSnapshot, POINTER, WNS_ABI } from './lib/snapshot-pointer.js';
+import { readStamp } from './lib/checkpoint-stamp.js';
 import { keccak256 as viemKeccak } from 'viem';
 
 const log = (...a) => console.log(`[header ${new Date().toISOString()}]`, ...a);
@@ -410,6 +411,11 @@ async function pointerStep() {
       apiBase: CFG.workerBase, maxGasGwei: CFG.snapshotPointerMaxGwei,
       readText: () => publicClient.readContract({ address: POINTER.wns, abi: WNS_ABI, functionName: 'text', args: [POINTER.tokenId, POINTER.key] }),
       getStorageAt: (slot) => publicClient.getStorageAt({ address: ADDR.pool, slot }).then((v) => v || '0x0'),
+      stamp: CFG.snapshotCheckpointUrl === 'off' ? null : () => readStamp({
+        url: CFG.snapshotCheckpointUrl,
+        btcHashAt: (h) => chain.hashAt(h),
+        ethBlock: (n) => publicClient.getBlock({ blockNumber: BigInt(n) }),
+      }),
       keccak256: (b) => Buffer.from(viemKeccak(b).slice(2), 'hex'),
       gasGwei: () => publicClient.getBlock({ blockTag: 'latest' }).then((b) => Number(nextBaseFee(b) ?? b.baseFeePerGas) / 1e9).catch(() => null),
       setText: (value) => withNonceRetry('snapshot record', async () => {
@@ -419,6 +425,7 @@ async function pointerStep() {
       }, { log }),
     });
     if (r.status === 'set') log(`snapshot.tacit.wei now names ${r.value} tx=${r.txHash}`);
+    if (r.ckError) log(`checkpoint not stamped: ${r.ckError}`);
     else if (r.status === 'refused') log(`snapshot record not moved: ${r.why}`);
   } catch (e) { log('snapshot record step:', String(e.message || e).slice(0, 160)); }
 }

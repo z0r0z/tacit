@@ -85,41 +85,45 @@ export function listsMatch(publicValues, l) {
   } catch { return false; }
 }
 
-/// The land call to `blocks` inside a callTracer trace (debug_traceTransaction with { tracer: 'callTracer' }): for a landing made through a
-/// contract whose calldata does not carry the land call as plain bytes. Its input is read as decodeLand reads calldata.
+/// The inputs of the calls to `blocks` that took effect in a callTracer trace (debug_traceTransaction with { tracer: 'callTracer' }).
 export function landInputFromTrace(trace, blocks) {
   const sel = hexOf(selector(LAND)), to = String(blocks).toLowerCase(), found = [];
   const walk = (c, depth) => {
-    if (!c || typeof c !== 'object' || depth > 64) return;
-    if (String(c.to || '').toLowerCase() === to && String(c.input || '').toLowerCase().startsWith(sel) && !c.error) found.push(c.input);
+    if (!c || typeof c !== 'object' || c.error || depth > 1024) return;
+    if (c.type === 'CALL' && String(c.to || '').toLowerCase() === to && String(c.input || '').toLowerCase().startsWith(sel)) found.push(c.input);
     for (const k of Array.isArray(c.calls) ? c.calls : []) walk(k, depth + 1);
   };
   walk(trace, 0);
   return found;
 }
 
-/// The arguments of a land call from its calldata: a direct call, or one made through a contract (anyone may land a block, from any contract:
-/// the land call is then inside the calldata, as the bytes the wrapper passes on, and is found by its selector).
-// `expect` ({ state, noteRoot }, the words the contract put in its Landed event): the call that landed is the one whose public values carry them as
-// words 1 and 3 (what land() stores and emits) and whose lists are the ones those public values commit, so another land-shaped call in the same
-// calldata is passed over. With none, the first is taken.
+/// The arguments of a land call, from its input.
+// `expect` ({ state, noteRoot }, the words the contract put in its Landed event): the public values must carry them as words 1 and 3 and the
+// lists must be the ones those public values commit.
 export function decodeLand(input, expect = null) {
-  const b = bytesOf(input), sel = hexOf(selector(LAND));
-  const want = expect && [hexOf(bytesOf(expect.state)), hexOf(bytesOf(expect.noteRoot))];
-  const landed = (c) => !want || (hexOf(c.publicValues.subarray(32, 64)) === want[0] && hexOf(c.publicValues.subarray(96, 128)) === want[1] && listsMatch(c.publicValues, c.lists));
-  const at = (i) => {
-    try {
-      const [publicValues, proof, lists] = decode(['bytes', 'bytes', LISTS], b.subarray(i + 4));
-      if (publicValues.length % 32 !== 0 || publicValues.length < 32 * 19) return null;
-      const [leaves, memos, nullifiers, anchors, deposits, exits, hops, claims, blobs, migrations, migrationTotals] = lists;
-      return { publicValues, proof, lists: { leaves, memos, nullifiers, anchors, deposits, exits, hops, claims, blobs, migrations, migrationTotals } };
-    } catch { return null; }
-  };
-  if (hexOf(b.subarray(0, 4)) === sel) { const c = at(0); return c && landed(c) ? c : null; }
-  for (let i = 4; i + 4 <= b.length; i++) {
-    if (hexOf(b.subarray(i, i + 4)) !== sel) continue;
-    const call = at(i);
-    if (call && landed(call)) return call;
+  const b = bytesOf(input);
+  if (hexOf(b.subarray(0, 4)) !== hexOf(selector(LAND))) return null;
+  let call;
+  try {
+    const [publicValues, proof, lists] = decode(['bytes', 'bytes', LISTS], b.subarray(4));
+    if (publicValues.length % 32 !== 0 || publicValues.length < 32 * 19) return null;
+    const [leaves, memos, nullifiers, anchors, deposits, exits, hops, claims, blobs, migrations, migrationTotals] = lists;
+    call = { publicValues, proof, lists: { leaves, memos, nullifiers, anchors, deposits, exits, hops, claims, blobs, migrations, migrationTotals } };
+  } catch { return null; }
+  if (!expect) return call;
+  const fits = hexOf(call.publicValues.subarray(32, 64)) === hexOf(bytesOf(expect.state))
+    && hexOf(call.publicValues.subarray(96, 128)) === hexOf(bytesOf(expect.noteRoot)) && listsMatch(call.publicValues, call.lists);
+  return fits ? call : null;
+}
+
+/// The land call a transaction made (`tx`: { to, input }): its own calldata when it was sent to `blocks`, else the call its trace shows
+/// (`traceOf()` → the callTracer trace). → the call, or null for a direct call that cannot be read; throws when a trace does not show it,
+/// to be asked again.
+export async function readLand(tx, expect, { blocks, traceOf }) {
+  if (String(tx.to || '').toLowerCase() === String(blocks).toLowerCase()) return decodeLand(tx.input, expect);
+  for (const input of landInputFromTrace(await traceOf(), blocks)) {
+    const call = decodeLand(input, expect);
+    if (call) return call;
   }
-  return null;
+  throw new Error('the trace does not show the land call');
 }

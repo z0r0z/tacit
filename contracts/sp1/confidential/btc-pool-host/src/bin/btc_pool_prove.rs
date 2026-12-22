@@ -102,12 +102,13 @@ fn main() {
             let client = ProverClient::builder().cpu().build();
             let (pv, report) = client
                 .execute(Elf::Static(ELF), stdin)
+                .calculate_gas(true)
                 .run()
                 .unwrap_or_else(|e| fail(&format!("guest rejected the witness: {e}")));
             if report.exit_code != 0 {
                 fail(&format!("guest rejected the witness (exit code {})", report.exit_code));
             }
-            println!("{}", json!({ "public_values": hex0x(pv.as_slice()), "cycles": report.total_instruction_count() }));
+            println!("{}", json!({ "public_values": hex0x(pv.as_slice()), "cycles": report.total_instruction_count(), "gas": report.gas() }));
         }
         "network" => {
             let rpc = std::env::var("NETWORK_RPC_URL").unwrap_or_else(|_| DEFAULT_RPC.into());

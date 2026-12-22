@@ -5,6 +5,7 @@
 // simply not used, and the wallet walks the history as before.
 
 const LIVE_ROOT_AT = 4; // the live set's root and size are words 4 and 5 of the digest (confidential-pool.js digestParts)
+const POOL_ROOT_AT = 11; // the pool registry's root and count are words 11 and 12
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const rev = (h) => strip(h).match(/../g).reverse().join('');
 function bytesOf(words) {
@@ -14,7 +15,8 @@ function bytesOf(words) {
 }
 const hexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-// → { height, get(txid, vout) → { commitmentHash, asset, authKey, bound } | null, size }, or throws when the set does not check out.
+// → { height, get(txid, vout) → { commitmentHash, asset, authKey, bound } | null, size, ammPool(poolId) → the pool as attested | null }, or throws when the
+// set does not check out. The pools are used only when the answer carries them and they rebuild to the registry words under the same digest.
 export async function loadTrackedNotes({ pool, keccak256, fetchLive, attestedDigest, treeWorkers = null }) {
   const [live, onChain] = await Promise.all([fetchLive(), attestedDigest()]);
   const parts = live && Array.isArray(live.parts) ? live.parts : null;
@@ -31,10 +33,19 @@ export async function loadTrackedNotes({ pool, keccak256, fetchLive, attestedDig
   if (!/^(0x)?[0-9a-f]{64}$/i.test(String(onChain || '')) || digest !== strip(onChain)) {
     throw new Error('tracked notes: the live set is not the one attested on Ethereum');
   }
+  let pools = null;
+  if (Array.isArray(live.pools) && parts.length > POOL_ROOT_AT + 1 && typeof pool.makePoolReserveSet === 'function') {
+    try {
+      const reg = pool.makePoolReserveSet();
+      reg.load(live.pools);
+      if (strip(reg.root()) === strip(parts[POOL_ROOT_AT]) && BigInt('0x' + strip(parts[POOL_ROOT_AT + 1])) === BigInt(reg.len())) pools = new Map(reg.list().map((p) => [strip(p.poolId), p]));
+    } catch { pools = null; }
+  }
   const byKey = new Map(triples.map(([k, v, a, ak, b]) => [strip(k).padStart(64, '0'), { commitmentHash: strip(v).padStart(64, '0'), asset: strip(a).padStart(64, '0'), authKey: strip(ak || '0').padStart(64, '0'), bound: Number(b) === 1 }]));
   return {
     height: Number(live.height),
     size: byKey.size,
+    ammPool: (poolId) => (pools && pools.get(strip(poolId))) || null,
     // txid in display order, as explorers give it; the reflection keys an outpoint by keccak(txid in internal order ‖ vout LE).
     get: (txid, vout) => byKey.get(strip(pool.outpointKey('0x' + rev(txid), Number(vout))).padStart(64, '0')) || null,
   };

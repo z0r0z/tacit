@@ -125,9 +125,9 @@ run on the same machine can be tried at `http://localhost:<port>/fast/?lp=<url>&
 | `quote.graceSecs`, `quote.lateSecs`, `quote.lateMoveBps` | how long after `validSecs` an offer is still answered at the quote. With a fixed `rate` (the TAC provider) the grace is all there is. A provider priced from the market answers after the grace only an offer whose lock it saw before the quote ran out (named to `/extend` in time, or confirmed in a block by then), up to `lateSecs` after it (6 h), and only while the price of the moment pays no more than `lateMoveBps` over the quote (100) |
 | `traceRpcs` | the Ethereum nodes asked for a transaction's trace (`debug_traceTransaction` or `trace_transaction`), to read a claim settled through a contract other than the pool or its relayer; `FB_LP_TRACE_RPCS` (comma separated) wins. An own node goes first (the public ones that answer are the default). Each node is asked first with a tracer that keeps only the calls made to the pool, then with `callTracer`, then with `trace_transaction`; a transaction no node traced is asked again later (from 15 s, doubling, to 10 minutes) and alerted with its hash. The pool records no claim's kernel apart from the call that carried it, so a claim sent through a contract of the claimer's in a form of its own is read only from a trace, and a public node may refuse a transaction made costly to trace: until the pool records claims, a node of your own that keeps state and traces without limits (an archive node) is what reads every claim. Run one and put it first |
 | `agreeRpcs` | the Ethereum nodes, of separate operators, that must agree before a swap is taken as claimed, refunded or lost: every one is asked at one block, two or more must answer and all that answer must say the same (else the read is made again and the swap waits; refunds still go out at their time). `FB_LP_AGREE_RPCS` (comma separated) wins; at least two. Default: public nodes that serve the pool's state at a block number. `traceRpcs` should name two or more as well, since a claim read from a trace is taken only once two nodes trace it alike |
-| `policy.evmWindowSecs` | the time the user has to claim in the pool, from the Bitcoin block that confirmed its lock (4 h) |
+| `policy.evmWindowSecs` | the time the user has to claim in the pool, from the Bitcoin block that confirmed its lock (4 h; 2 h in `config.btc-eth.render.json`, so a user holds the provider's ETH for less time before it is claimed or refunded). A lock built ahead must leave half an hour under it, at most 2 h, never under `minClaimSecs`. The reverse side keeps its own: `reverse.evmWindowSecs` (4 h) |
 | `policy.minClaimSecs`, `policy.claimSlackSecs` | the least time a claim may be built with (1 h), and the gap between the pool deadline and the opening of the user's refund (2 h) |
-| `policy.confs` | `[amountFrom, confirmations]` pairs: how many Bitcoin confirmations the LP waits for, by amount |
+| `policy.confs` | `[amountFrom, confirmations]` pairs: how many Bitcoin confirmations the LP waits for, by amount (a pair provider: two from 250,000 sats, the same schedule the page waits for on the provider's lock the other way) |
 | `policy.maxOfferAgeSecs` | an offer for a lock whose first confirmation is older than this is not answered (2 h in `config.render.json`; 1 h when unset). It is counted from the first confirmation, and a bridge of 1,000 TAC waits for three: with the blocks coming slowly the third can come after an hour, and an offer turned away then costs the user a day of locked Bitcoin. The pool deadline is four hours from the block that reached the confirmations, so an offer inside two hours leaves the user at least an hour and a half to claim |
 | `policy.holdAgeSecs` | a hold for a lock older than this is let go to free the room (`maxOfferAgeSecs` when unset; 1 h in `config.render.json`). A later offer is still answered if the room is there when it comes |
 | `lowFreeTac` | the provider tells its operator (an alert, below) when the TAC it holds free is under this, again each `alertSecs` while it stays low; unset for no alert |
@@ -361,6 +361,24 @@ everything it does is logged; a failure is alerted (at most hourly per kind).
 To turn it on, the owner sets `FB_LP_AUTO_SHIELD=on` and `FB_LP_ALERT_WEBHOOK=<a Slack or Discord incoming-webhook URL>` in the service's environment on Render (a redeploy
 applies them). With no webhook the alerts are in the log only.
 
+## A provider for tETH (tETH mode)
+
+`"token": "teth"` in the config makes the process a provider that pays private ETH in the pool for tETH locked on Bitcoin, and nothing else (`config.teth.render.json`).
+Run it as a process of its own with a key and a data directory of its own.
+
+- **What it needs**: ETH sent to the `poolAccount` it prints (private ETH to lend, and a little kept public for gas) and a few sats at its Bitcoin address as a
+  backup: a take is funded by the user's own lock. Quotes are in 1e-8 ETH units, 1:1.
+- **It keeps itself** (`lib/teth-upkeep.mjs`): with `FB_LP_AUTO_SHIELD=on` the public ETH over `FB_LP_SHIELD_RESERVE_ETH` is shielded (chunks of at least
+  `FB_LP_SHIELD_MIN_ETH`, no new deposit while gas is over `FB_LP_SHIELD_MAX_GWEI`); small notes are merged while nothing is under way, only as a free relayed
+  settle; low funds are alerted and shown in `/info` under `refill` (`FB_LP_ALERT_LOW_ETH`, `FB_LP_ALERT_LOW_SATS`, `FB_LP_ALERT_LOW_GAS_ETH`). While the
+  relay is not sending settles it gives no new quote and `/info` shows nothing available; swaps already quoted or locked are served.
+- **What it pays for**: a lock it will take on Bitcoin hours before the pool's proof of Bitcoin reaches it, so only one that proof will accept (`dapp/fastbridge-teth.js`):
+  a bound transfer of tETH naming this pool, every note input signing every output, every note already in the live set (`TACIT_WORKER_BASE`, `/reflection/live`) and
+  none that can leave for Ethereum by its key alone. The ad says it does not take any note (`anyTac: false`).
+- **Its takes go back by themselves** (`lib/teth-recycle.mjs`, every `recycleEverySecs`, 300): each lands at its Taproot address and, once the proof has it, moves to its
+  private balance with no fee and no Bitcoin transaction. Until then it is not there to lend, so the private ETH it starts with caps what it can pay in a few hours.
+- There is no reverse side and no treasury refill. `lowFreeEth` and `lowEth` alert when it runs short.
+
 ## Watching it
 
 `/health` for liveness. Alerts go to the log and, if `FB_LP_ALERT_WEBHOOK` is set, are POSTed there as JSON: the alert's own fields, and `text` and `content`, one readable
@@ -394,6 +412,11 @@ The same swap in the log: `swap` lines show each phase change (`accepted`, `lock
   makes another, which covers every case but a Bitcoin reorganisation of the user's lock in the same window.
 - **Restarting is safe.** The process reads its records and goes on from the stored step; a lock that was sent just before
   the stop is found by its leaf, not sent again.
+- **Update the code by pulling and restarting.** In the checkout, `git pull` (and `npm ci --omit=dev --ignore-scripts` again in `worker-relay/` and
+  `worker/` when their lock files changed), then restart. With Docker, `git pull`, build the image again with the same `docker build` line, stop the old
+  container and `run` the new image on the same volume. The records carry over, so open swaps go on. The boards and pages list
+  only ads of the current version: an ad from older code is refused with "the ad is from an older provider: update it" in the
+  log, and the provider is not shown until it is updated.
 - **Update `config.json` by restarting.** Quotes already given keep the terms they carry; a changed fee or limit applies to
   new quotes. To stop taking swaps, set `quote.maxAmount` below `quote.minAmount` and restart; open swaps finish.
 - **Do not run two processes on one key.**
@@ -420,6 +443,18 @@ node tests/fastbridge-fork.mjs          # the Ethereum side against the live poo
 ```
 
 ## TAC out of the Bitcoin shielded pool
+
+`tools/fastbridge-lp-inventory.mjs` reports the positive TAC notes it can open in the current confirmed holdings scan. Its
+`$TMPDIR/fastbridge-lp-inventory.json` remains a JSON array for `tools/fastbridge-lp-bridge-home.mjs`. A rerun reuses completed
+traces only for matching current outpoints and amounts; spent notes and notes belonging to a previously scanned wallet leave the
+report. `unknown`, unclassified `other`, malformed and duplicate cached records are traced again. The current snapshot is saved
+before tracing and after each answer using an atomic file replacement, so an interrupted run can resume; an empty scan saves `[]`.
+Notes the tool could not open are reported separately in its log, not assigned a guessed amount in the JSON totals.
+
+Use `--refresh` to retrace every current note after a classification-rule update or a change in reflection tracking. The tool still
+opens the wallet's notes afresh on every run; the cache only avoids repeating completed provenance traces. The default output path
+contains the most recent run's wallet, so use separate `TMPDIR` directories for concurrent inventories or reports you want to keep
+for multiple wallets. No transaction is signed or sent by the inventory tool.
 
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
 and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no

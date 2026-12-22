@@ -20,6 +20,7 @@
 //                        ahead of it. The intent signature names the trader's outpoint, so the extra candidate is
 //                        passed over and the swap still clears; both inputs are nullified.
 // SWAPVAR_CHANGE>0 adds a non-sentinel change note (vout 2) for the fresh/stale cases.
+// SWAPVAR_COMPACT=1 writes c_in, c_change and the range proof's points in the compact SEC1 form (05 ‖ x, even-y points).
 //   node tests/gen-reflection-swapvar-synth.mjs > /tmp/swapvar-reflect-input.json
 
 import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
@@ -31,6 +32,7 @@ import { bppRangeProve } from '../dapp/bulletproofs-plus.js';
 import { computeTxid, computeMerkleRoot, mineHeader, varint, cat, makeCoinbaseForEnvTx } from './btc-mini.mjs';
 import { swapVarKernelSig } from './_swapvar-kernel.mjs';
 import { readFileSync } from 'node:fs';
+import { assertSpendable } from './_reflection-spendable.mjs';
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const pool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
@@ -56,13 +58,31 @@ const RECEIPT_XONLY = 'e1'.repeat(32), CHANGE_XONLY = 'e2'.repeat(32), REFUND_XO
 const declA = 1000000n, declB = 2000000n, deltaIn = 1000n;
 const seedA = SCENARIO === 'stale' ? declA + 500000n : declA;
 const seedB = SCENARIO === 'stale' ? declB - 900000n : declB;
-const rIn = 0xAAA1n, rReceipt = 0xBBB2n;
+let rIn = 0xAAA1n;
+const rReceipt = 0xBBB2n;
 // `classic-change` takes its change commitment + classic m=1 proof from a committed classic-BP vector.
 const CLASSIC = SCENARIO === 'classic-change'
   ? JSON.parse(readFileSync(new URL('../contracts/sp1/confidential/fixtures/classic_bp/valid_m1_case0.json', import.meta.url), 'utf8'))
   : null;
-const CHANGE = CLASSIC ? 1n : BigInt(process.env.SWAPVAR_CHANGE || 0), rChange = 0xC3C3n;
+const CHANGE = CLASSIC ? 1n : BigInt(process.env.SWAPVAR_CHANGE || 0);
+let rChange = 0xC3C3n;
 const TIP = SCENARIO === 'tip-nonp2tr' ? 5n : BigInt(process.env.SWAPVAR_TIP || 0);   // settler tip (gasless relay) — onboarded to vout 4
+const COMPACT = process.env.SWAPVAR_COMPACT === '1' && !CLASSIC;
+const evenY = (v, r) => (BigInt(pool.commitXY(v, r).cy) & 1n) === 0n;
+if (COMPACT) {
+  while (CHANGE > 0n && !evenY(CHANGE, rChange)) rChange++;
+  while (!evenY(deltaIn + TIP + CHANGE, CHANGE > 0n ? rIn + rChange : rIn)) rIn++;
+}
+const wire = (hex) => (COMPACT && hex.startsWith('0x02') ? '0x05' + hex.slice(4) : hex);
+// Where a BP+ proof carries points: A, A1, B, then the L/R pairs after the three scalars.
+const wireProof = (proof) => {
+  const out = Buffer.from(proof);
+  if (!COMPACT) return out;
+  const at = [0, 33, 66];
+  for (let o = 195; o < out.length; o += 33) at.push(o);
+  for (const o of at) if (out[o] === 2) out[o] = 5;
+  return out;
+};
 // The amount the fold clears to against the SEEDED reserves (fee 0), and the min_out per scenario.
 const clearedOut = pool.getAmountOut(deltaIn, seedA, seedB, 0);
 const minOut = SCENARIO === 'overslip' ? clearedOut + 1n : 0n;
@@ -74,10 +94,10 @@ const willRefund = SCENARIO === 'overslip' || SCENARIO === 'expired';
 const cInXY = CLASSIC
   ? (() => { const b = pool.commitXY(deltaIn + TIP, rIn); const a = secp.ProjectivePoint.fromHex(CLASSIC.commitments[0].slice(2)).add(secp.ProjectivePoint.fromAffine({ x: BigInt(b.cx), y: BigInt(b.cy) })).toAffine(); return { cx: '0x' + a.x.toString(16).padStart(64, '0'), cy: '0x' + a.y.toString(16).padStart(64, '0') }; })()
   : (CHANGE > 0n ? pool.commitXY(deltaIn + TIP + CHANGE, rIn + rChange) : pool.commitXY(deltaIn + TIP, rIn));
-const cIn = pool.compressXY(cInXY.cx, cInXY.cy);
+const cIn = wire(pool.compressXY(cInXY.cx, cInXY.cy));
 const cReceiptXY = pool.commitXY(clearedOut, rReceipt); // the DECLARED c_receipt (ignored by the fold; wire only)
 const cReceipt = pool.compressXY(cReceiptXY.cx, cReceiptXY.cy);
-const cChangeHex = CLASSIC ? CLASSIC.commitments[0] : (CHANGE > 0n ? pool.compressXY(...Object.values(pool.commitXY(CHANGE, rChange))) : ('0x' + '00'.repeat(33)));
+const cChangeHex = CLASSIC ? CLASSIC.commitments[0] : (CHANGE > 0n ? wire(pool.compressXY(...Object.values(pool.commitXY(CHANGE, rChange)))) : ('0x' + '00'.repeat(33)));
 const SENTINEL = Buffer.alloc(33);
 const cChangeField = CHANGE > 0n ? hb(cChangeHex) : SENTINEL;
 const seedTxid = Buffer.alloc(32, 0x77), seedVout = 0;
@@ -101,11 +121,21 @@ const intentMsg = pool.swapVarIntentMsg({
 });
 const intentSig = signSchnorr(intentMsg, Uint8Array.from(Buffer.from(TRADER_PRIV_HEX, 'hex')));
 
+// Proofs are randomized: for the compact form, take one whose first point can be written that way.
+function provenRange() {
+  const [v, r] = CHANGE > 0n ? [CHANGE, rChange] : [0n, 0n];
+  let proof;
+  do proof = Buffer.from(bppRangeProve([v], [r]).proof); while (COMPACT && proof[0] !== 2);
+  return wireProof(proof);
+}
 // m=1 BP+ range proof over [C_change_or_sentinel] — the guest verify_range's it UNCONDITIONALLY (sentinel ⇒
 // value 0 ⇒ V = identity). Without it the guest skips the whole fold. Prove the actual change for a real change.
 const rangeProof = CLASSIC
   ? Buffer.from(CLASSIC.proof.slice(2), 'hex')
-  : Buffer.from(CHANGE > 0n ? bppRangeProve([CHANGE], [rChange]).proof : bppRangeProve([0n], [0n]).proof);
+  : provenRange();
+if (COMPACT && (!cIn.startsWith('0x05') || (CHANGE > 0n && !cChangeHex.startsWith('0x05')) || rangeProof[0] !== 5)) {
+  console.error('FATAL: the compact form was asked for and not written'); process.exit(1);
+}
 
 // T_SWAP_VAR envelope (layout per parse_swap_var_envelope): min_out @82, expiry_height @99, range_proof @269.
 const envelope = cat([
@@ -195,5 +225,7 @@ if (SCENARIO === 'unknown-pool') {
   if (EXTRA && state.counts().live !== 1) { console.error('FATAL: extra-input swap left a spent input live'); process.exit(1); }
   if (state.counts().note !== expectedNotes) { console.error(`FATAL: note count ${state.counts().note} != expected ${expectedNotes} (change/tip onboarding)`); process.exit(1); }
 }
+// Every note the fold left live keeps its point, and what the swap paid (or handed back) can be spent by a later transaction.
+await assertSpendable({ pool, state, coords, header, tx: txSpec, height: BLOCK_HEIGHT, vouts: SCENARIO === 'unknown-pool' ? [] : willRefund ? [3] : CHANGE > 0n ? [1, 2] : [1] });
 console.error(`swap_var[${SCENARIO}]: dIn=${deltaIn} clearedOut=${clearedOut} minOut=${minOut} refund=${willRefund} reservesPost=A:${p.reserveA} B:${p.reserveB} newDigest=${input.newDigest}`);
 console.log(JSON.stringify(input));

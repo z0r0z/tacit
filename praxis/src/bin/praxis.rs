@@ -1,0 +1,94 @@
+//! Make a share of a lock, or open a lock. Both need a large machine at full size (hundreds of GB of memory).
+//!
+//!   praxis share <Groth16Verifier.sol> <statement.json> <seed: 64 hex> <out.lock>
+//!       writes out.lock (the encrypted share) and out.lock.share (its point and signature)
+//!   praxis open <Groth16Verifier.sol> <proof.json> <a.lock> [<b.lock> ...]
+//!       opens every share with one proof and writes the lock's private key to a.lock.key
+//!
+//! statement.json needs only "public_inputs"; every maker of a lock uses the same statement and seed.
+use ark_bn254::Fr;
+use std::io::{BufReader, BufWriter, Write};
+use std::time::Instant;
+use tacit_praxis::enc::Builder;
+use tacit_praxis::file::{read, write};
+use tacit_praxis::g16::{encode, p_big};
+use tacit_praxis::lock::{header, lock_point, lock_secret, make, open, Share, TABLE4};
+use tacit_praxis::sp1::{proof_from_json, public_from_json, vk_from_solidity};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+fn unhex<const N: usize>(s: &str) -> Result<[u8; N]> {
+    let s = s.trim();
+    if s.len() != 2 * N || !s.is_ascii() { return Err(format!("expected {} hex characters", 2 * N).into()); }
+    let mut out = [0u8; N];
+    for (i, v) in out.iter_mut().enumerate() { *v = u8::from_str_radix(&s[2 * i..2 * i + 2], 16)?; }
+    Ok(out)
+}
+fn stage<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let out = f();
+    println!("{name}: {:.1} s", t.elapsed().as_secs_f64());
+    out
+}
+
+fn share(args: &[String]) -> Result<()> {
+    let [sol, statement, seed, out] = args else { return Err("share takes four arguments".into()) };
+    let vk = vk_from_solidity(&std::fs::read_to_string(sol)?);
+    let public = public_from_json(&std::fs::read_to_string(statement)?);
+    let mut b = Builder::<Fr>::new(p_big(), 8);
+    stage("encode the statement", || encode(&mut b, &vk, &public, None));
+    let (system, _) = b.finish();
+    let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
+    let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
+    let (share, ct) = stage("encrypt the share", || make(&system, &h));
+    stage("write", || write(&mut BufWriter::new(std::fs::File::create(out)?), &h, &ct))?;
+    std::fs::write(format!("{out}.share"), format!("{}\n{}\n", hex(&share.point), hex(&share.proof)))?;
+    println!("share {}", hex(&share.point));
+    Ok(())
+}
+
+fn open_all(args: &[String]) -> Result<()> {
+    let [sol, proof, locks @ ..] = args else { return Err("open takes a verifier, a proof and lock files".into()) };
+    if locks.is_empty() { return Err("no lock files".into()); }
+    let vk = vk_from_solidity(&std::fs::read_to_string(sol)?);
+    let (public, proof) = proof_from_json(&std::fs::read_to_string(proof)?);
+    if !vk.verify(&public, &proof) { return Err("the proof does not verify".into()); }
+    let mut b = Builder::<Fr>::new(p_big(), 8);
+    stage("encode the proof", || encode(&mut b, &vk, &public, Some(&proof)));
+    let (system, values) = b.finish();
+    let (mut first, mut shares, mut scalars) = (None, vec![], vec![]);
+    for path in locks {
+        let (h, ct) = stage("read", || read(&mut BufReader::new(std::fs::File::open(path)?)))?;
+        if *first.get_or_insert_with(|| h.clone()) != h { return Err(format!("{path} belongs to another lock").into()); }
+        let text = std::fs::read_to_string(format!("{path}.share"))?;
+        let mut lines = text.lines();
+        let share = Share { point: unhex(lines.next().unwrap_or(""))?, proof: unhex(lines.next().unwrap_or(""))? };
+        scalars.push(stage("open", || open(&system, &values, &h, &share, &ct))?);
+        shares.push(share);
+    }
+    let point = lock_point(&first.expect("at least one lock"), &shares).ok_or("a share does not verify")?;
+    let out = format!("{}.key", locks[0]);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    writeln!(options.open(&out)?, "{}", hex(&lock_secret(&scalars)))?;
+    println!("opened the lock {}: private key written to {out}", hex(&point));
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("share") => share(&args[1..]),
+        Some("open") => open_all(&args[1..]),
+        _ => Err("usage: praxis share|open (see the top of src/bin/praxis.rs)".into()),
+    };
+    if let Err(e) = result {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}

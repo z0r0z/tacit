@@ -264,3 +264,30 @@ test('the urgent tier does not feed the relay wallet in slivers', () => {
   assert.ok(mid.urgentWei > 0n);
   assert.ok(!mid.notes.some((n) => /before the credit is bought/.test(n)));
 });
+
+test('the cushion: ordinary moves leave it in the settle wallet however small the floor is at calm gas; a relay wallet under its minimum and an urgent credit are still fed', () => {
+  // calm gas on 2026-12-03: a floor of 0.00055 ETH, and the relay wallet short of its days
+  const at = (settle, over = {}) => planTreasury({
+    settle: { wei: E(settle), burnPerDayWei: E(0.037), floorWei: E(0.000553) },
+    relay: { wei: E(0.002), burnPerDayWei: E(0.02), floorWei: E(0.0027), hardMinWei: E(0.001) },
+    prove: { wei: P(800), burnPerDayWei: P(90), floorWei: P(60), urgentBelowWei: P(40), urgentToWei: P(80) },
+    targetDays: 3, cushionWei: E(0.03), proveWeiPerEth: PRICE, ...over,
+  });
+  const without = at(0.054, { cushionWei: 0n });
+  assert.ok(E(0.054) - without.toRelayWei - without.toProveWei < E(0.04), 'with none, the pass sends most of it away');
+  const some = at(0.054);
+  assert.ok(some.toRelayWei > 0n);
+  assert.ok(E(0.054) - some.toRelayWei - some.toProveWei >= E(0.03), 'the cushion stays');
+  const under = at(0.018);
+  assert.equal(under.toRelayWei, 0n);
+  assert.equal(under.toProveWei, 0n);
+  assert.ok(under.notes.some((n) => /cushion/.test(n)));
+  // the relay wallet under its minimum: fed to its floor from under the cushion
+  const dry = at(0.018, { relay: { wei: E(0.0002), burnPerDayWei: E(0.02), floorWei: E(0.0027), hardMinWei: E(0.001) } });
+  assert.equal(dry.toRelayWei, E(0.0025));
+  // a credit under its urgent line is bought from under the cushion, and the settle wallet's floor is kept
+  const credit = at(0.018, { prove: { wei: P(10), burnPerDayWei: P(90), floorWei: P(60), urgentBelowWei: P(40), urgentToWei: P(80) } });
+  assert.ok(credit.toProveWei > 0n);
+  assert.ok(E(0.018) - credit.toRelayWei - credit.toProveWei >= E(0.000553));
+});
+

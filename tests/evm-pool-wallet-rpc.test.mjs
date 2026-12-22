@@ -464,6 +464,26 @@ await check('a feed page is kept as soon as it checks, so a feed that fails part
   assert.deepEqual(b.asked, [], 'and a wallet made again from what was stored has nothing left to read');
 });
 
+await check('history is read only from the wallet\'s own relay: when it fails, the chain-log scan reads the blocks, not a listed relay', async () => {
+  const POOLA = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9';
+  const page = { chainId: 8453, pool: POOLA, through: 50, events: [] };
+  const fed = [], asked = [];
+  const rpc = async (m, p) => { if (m === 'eth_getLogs') asked.push(Number(p[0].fromBlock)); return m === 'eth_blockNumber' ? '0x64' : m === 'eth_getLogs' ? [] : '0x' + '2'.padStart(64, '0'); };
+  const w = makeEvmPoolWallet({
+    zk, keys: evmPoolKeys(zk, new Uint8Array(32).fill(6)), prove: null, keeper: 'https://k.test',
+    fetchImpl: async (url) => {
+      if (url.includes('/events')) fed.push(url);
+      if (url.startsWith('https://k.test')) throw new Error('own relay down');
+      return { ok: true, status: 200, headers: new Map(), json: async () => page };
+    },
+    chain: { chainId: 8453, pool: POOLA, router: '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5', rpc, deployBlock: 1, confirmations: 0,
+      keepers: [{ url: 'https://listed.test/evm-pool/keeper', relayer: '0x' + '11'.repeat(20) }] },
+  });
+  await w.sync();
+  assert.ok(fed.length > 0 && fed.every((u) => u.startsWith('https://k.test')), 'the feed was asked of the own relay only');
+  assert.equal(asked[0], 1, 'the chain-log scan read from the deploy block');
+});
+
 await check('a feed read builds the tree a transaction at a time would, in about a hash per leaf, and keeps the same note paths', async () => {
   const POOLA = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', ROUTERA = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
   const hashes = { two: 0 };

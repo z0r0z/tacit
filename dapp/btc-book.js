@@ -8,6 +8,15 @@ export async function moveSatsNeeded(feeRate) {
   const fee = (vb) => Math.max(rate * 1.5 < 1 ? 150 : 500, Math.ceil(vb * rate * 1.5));   // the 500-sat floor is for rates of 1 sat/vB and up (tacit.js feeFor)
   return Math.ceil((DUST + fee(153) + fee(435)) / 500) * 500;
 }
+// What the move actually pays: the commit and the reveal at the fee rate, with the floor and without moveSatsNeeded's margin and dust (a 1 sat/vB move
+// paid 500 + 500 on mainnet, 2026-12-02, where the balance asked for was 2,000). null when the rate cannot be read.
+export async function moveSatsCost(feeRate) {
+  let rate = 0;
+  try { rate = Number(await feeRate()); } catch {}
+  if (!(rate > 0)) return null;
+  const fee = (vb) => Math.max(rate < 1 ? 150 : 500, Math.ceil(vb * rate));
+  return fee(153) + fee(435);
+}
 // What a listing costs in sats. A whole note is listed by a signature alone, nothing on Bitcoin. When no note holds exactly the amount, the lot is cut first by
 // one commit and reveal (tacit.js carveExactAmount), and a listing of two or more pieces fans the lot out by a second pair (publishPreauthSaleChunks).
 // The sizes are tacit.js estCommitVb and estCXferRevealVb for 2, 4 and 8 outputs (tests/btc-list-fee.test.mjs holds them to those). `notes` are the base amounts of the

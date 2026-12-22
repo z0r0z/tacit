@@ -6,9 +6,15 @@
 // A note registered before the proof has reached it waits (verified = 0): it counts for nothing, shows in no total, and joins the rest only once the reflection holds
 // exactly what was registered (verifyPending, run by the service's loop and before every tally). One join is then enough, though the proof trails Bitcoin by hours.
 //
-// deps: store (its db), readers { liveSet() -> Map of live triples with `.height`, the block it is proven through; getTx(txid), outspend(txid, vout) }, endSec, nowSec,
+// A note bound to this pool (made ready to come back fast) counts too, while the pool has not recorded it taken by the fast lane (`lane_nu`, its nullifier there,
+// checked at registration and for every day paid), so the same tETH never counts on both sides.
+//
+// deps: store (its db), readers { liveSet() -> Map of live triples with `.height`, the block it is proven through; getTx(txid), outspend(txid, vout),
+// laneSpent(nullifier) -> whether the pool has recorded it spent }, binding (this pool's name in a bound note; without one no bound note counts), endSec, nowSec,
 // log, limits { maxNotes, perClient, windowSecs, maxPending, pendingPerAddress, maxChecks }
-import { parseRegistration, signatureHolds, noteRefusal, tripleRefusal, lockedByKey, heldThroughDay, outpointKey, commitmentHash, unitsOf, UNIT } from './points-btchold.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
+import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
+import { parseRegistration, signatureHolds, noteRefusal, tripleRefusal, lockedByKey, heldThroughDay, outpointKey, commitmentHash, boundNullifier, boundTarget, unitsOf, UNIT } from './points-btchold.js';
 
 const DAY = 86400;
 export const PENDING_DAYS = 7;      // a waiting note the proof still does not hold after this is dropped (a page registers it again if it is still there)
@@ -20,12 +26,12 @@ export const backPayCfg = (terms) => ({
   endSec: (terms.fromDay + 31) * DAY - 1, campaign: { name: 'tethbtcback', prefix: 'tbr:', table: 'tbr', label: 'tETH on Bitcoin back pay' },
 });
 
-export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.floor(Date.now() / 1000), log = () => {}, limits = {} }) {
+export function createBtcHold({ store, readers, binding = null, endSec = 0, nowSec = () => Math.floor(Date.now() / 1000), log = () => {}, limits = {} }) {
   const db = store.db;
   db.exec(`
     CREATE TABLE IF NOT EXISTS btchold_notes (
       outpoint TEXT PRIMARY KEY, txid TEXT NOT NULL, vout INTEGER NOT NULL, address TEXT NOT NULL, amount TEXT NOT NULL,
-      from_day INTEGER NOT NULL, registered_at INTEGER NOT NULL, spent_time INTEGER, commit_hash TEXT, verified INTEGER NOT NULL DEFAULT 1
+      from_day INTEGER NOT NULL, registered_at INTEGER NOT NULL, spent_time INTEGER, commit_hash TEXT, verified INTEGER NOT NULL DEFAULT 1, lane_nu TEXT
     );
     CREATE INDEX IF NOT EXISTS btchold_by_address ON btchold_notes (address);
   `);
@@ -33,15 +39,17 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
   const have = new Set(db.prepare('PRAGMA table_info(btchold_notes)').all().map((c) => c.name));
   if (!have.has('commit_hash')) db.exec('ALTER TABLE btchold_notes ADD COLUMN commit_hash TEXT');
   if (!have.has('verified')) db.exec('ALTER TABLE btchold_notes ADD COLUMN verified INTEGER NOT NULL DEFAULT 1');
+  if (!have.has('lane_nu')) db.exec('ALTER TABLE btchold_notes ADD COLUMN lane_nu TEXT');
   const maxNotes = limits.maxNotes ?? 20_000, perClient = limits.perClient ?? 30, windowSecs = limits.windowSecs ?? 600;
   const maxPending = limits.maxPending ?? 2000, pendingPerAddress = limits.pendingPerAddress ?? 40, maxChecks = limits.maxChecks ?? 600;
   const getNote = db.prepare('SELECT * FROM btchold_notes WHERE outpoint = ?');
   const countNotes = db.prepare('SELECT COUNT(*) AS n FROM btchold_notes WHERE spent_time IS NULL');
   const countPending = db.prepare('SELECT COUNT(*) AS n FROM btchold_notes WHERE verified = 0');
   const countPendingFor = db.prepare('SELECT COUNT(*) AS n FROM btchold_notes WHERE verified = 0 AND address = ?');
-  const upsert = db.prepare(`INSERT INTO btchold_notes (outpoint, txid, vout, address, amount, from_day, registered_at, spent_time, commit_hash, verified) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+  const upsert = db.prepare(`INSERT INTO btchold_notes (outpoint, txid, vout, address, amount, from_day, registered_at, spent_time, commit_hash, verified, lane_nu)
+    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
     ON CONFLICT(outpoint) DO UPDATE SET address = excluded.address, amount = excluded.amount, from_day = excluded.from_day, registered_at = excluded.registered_at,
-      commit_hash = excluded.commit_hash, verified = excluded.verified`);
+      commit_hash = excluded.commit_hash, verified = excluded.verified, lane_nu = excluded.lane_nu`);
   const setSpent = db.prepare('UPDATE btchold_notes SET spent_time = ? WHERE outpoint = ?');
   // both only for the very claim that was checked: one registered again while the chain was being read waits for its own check
   const setVerified = db.prepare('UPDATE btchold_notes SET verified = 1, from_day = MAX(from_day, ?) WHERE outpoint = ? AND verified = 0 AND commit_hash = ?');
@@ -56,6 +64,18 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
   // chain reads for notes the proof does not hold, across all callers: past this, they are asked again later
   const checks = { from: 0, n: 0 };
   const mayCheck = () => { const t = nowSec(); if (t - checks.from >= windowSecs) { checks.from = t; checks.n = 0; } return ++checks.n <= maxChecks; };
+
+  // The nullifier the fast lane would record for this note, when it is bound to this pool at the key's own Taproot output; null otherwise.
+  function laneOf(tx, n, pubkey) {
+    const x = pubkey.slice(2);
+    if (!binding || String(tx.vout?.[n.vout]?.scriptpubkey).toLowerCase() !== '5120' + x || boundTarget(tx) !== binding) return null;
+    return boundNullifier({ amount: n.amount, blinding: n.blinding, authKey: '0x' + x, binding });
+  }
+  // Why a bound note with an owner key does not count, or null: only one bound to this pool, whose record can be watched, and not taken by it already.
+  async function laneRefusal(nu) {
+    if (!nu) return 'can-leave';
+    try { return (await readers.laneSpent(nu)) ? 'can-leave' : null; } catch { return 'unread'; }
+  }
 
   // Why a note the proof does not hold may not wait for it, or null: only one the proof has not reached yet (unconfirmed, or in a later block) and not spent can.
   async function waitRefusal(n, tx, live) {
@@ -75,17 +95,22 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
     try { live = await readers.liveSet(); } catch (err) { log('btchold: the proven notes could not be read:', err?.message || err); return { status: 503, body: { error: 'the proven notes could not be read: try again in a minute' } }; }
     const today = Math.floor(nowSec() / DAY), accepted = [], rejected = [];
     for (const n of reg.notes) {
+      if (n.amount === 0n) { rejected.push({ outpoint: n.outpoint, why: 'empty' }); continue; }      // a transfer's padding output holds nothing
       const kept = getNote.get(n.outpoint), mine = kept?.address === reg.address;
-      let why = noteRefusal(n, live), hash = null, tx = null, pending = false;
+      let why = noteRefusal(n, live), hash = null, tx = null, pending = false, laneNu = null;
       try { hash = commitmentHash(n.amount, n.blinding); } catch { why = 'wrong-opening'; }
       // already waiting, registered just so: nothing new to read
       if (why === 'not-proven' && mine && !kept.verified && kept.commit_hash === hash) { accepted.push({ outpoint: n.outpoint, fromDay: kept.from_day, pending: true }); continue; }
-      const mayWait = why === 'not-proven' && !kept?.verified;
+      const mayWait = why === 'not-proven' && !kept?.verified, bound = why === 'can-leave';
       if (mayWait && !mayCheck()) why = 'unread';
-      else if (!why || mayWait) {
+      else if (!why || mayWait || bound) {
         try { tx = await readers.getTx(n.txid); } catch { why = 'unread'; }
         if (tx && !lockedByKey(tx.vout?.[n.vout]?.scriptpubkey, reg.pubkey)) why = 'not-yours';
-        else if (tx && mayWait) { why = await waitRefusal(n, tx, live); pending = !why; }
+        else if (tx) {
+          laneNu = laneOf(tx, n, reg.pubkey);
+          if (bound) why = await laneRefusal(laneNu);
+          else if (mayWait) { why = await waitRefusal(n, tx, live); pending = !why; }
+        }
       }
       if (why) { rejected.push({ outpoint: n.outpoint, why }); continue; }
       // the same note registered again for the same address keeps the day it earns from (a page registers what it holds on every visit)
@@ -96,7 +121,7 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
       // a note that waited and is proven now keeps its day, unless it confirmed later than that
       const confirmed = Number(tx?.status?.block_time) || 0;
       const fromDay = mine ? Math.max(kept.from_day, pending || !confirmed ? 0 : Math.floor(confirmed / DAY) + 1) : today + 1;
-      upsert.run(n.outpoint, n.txid, n.vout, reg.address, String(n.amount), fromDay, mine ? kept.registered_at : nowSec(), hash, pending ? 0 : 1);
+      upsert.run(n.outpoint, n.txid, n.vout, reg.address, String(n.amount), fromDay, mine ? kept.registered_at : nowSec(), hash, pending ? 0 : 1, laneNu);
       accepted.push({ outpoint: n.outpoint, fromDay, ...(pending ? { pending: true } : {}) });
     }
     return { status: 200, body: { ok: true, accepted, rejected } };
@@ -112,7 +137,8 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
     for (const r of rows) {
       const t = live.get(outpointKey(r.txid, r.vout));
       if (!t) { if (nowSec() - r.registered_at > PENDING_DAYS * DAY) dropped += dropPending.run(r.outpoint, r.commit_hash).changes; continue; }
-      if (tripleRefusal(t, r.commit_hash)) { dropped += dropPending.run(r.outpoint, r.commit_hash).changes; continue; }
+      const refusal = tripleRefusal(t, r.commit_hash);
+      if (refusal && !(refusal === 'can-leave' && r.lane_nu)) { dropped += dropPending.run(r.outpoint, r.commit_hash).changes; continue; }
       let at = 0;
       try { at = Number((await readers.getTx(r.txid))?.status?.block_time) || 0; } catch { /* read next time */ }
       if (at > 0) verified += setVerified.run(Math.floor(at / DAY) + 1, r.outpoint, r.commit_hash).changes;
@@ -137,6 +163,8 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
           if (held && !spend.spent) held = live.has(outpointKey(r.txid, r.vout));
           if (spend.spent && spend.status?.confirmed) setSpent.run(Number(spend.status.block_time), r.outpoint);
         }
+        // a bound note the pool has taken is on Ethereum now, whatever its Bitcoin output says
+        if (held && r.lane_nu && await readers.laneSpent(r.lane_nu)) held = false;
         const weight = held ? await weigh(r) : 0n;
         if (weight <= 0n) return;
         sums.set(r.address, (sums.get(r.address) ?? 0n) + weight);
@@ -184,8 +212,10 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
   return { register, tally, backTally, verifyPending, view };
 }
 
-// The campaign's reads: the reflection's live set from tacit-api (kept a minute), and transactions and spends from its chain proxy, then public explorers.
-export function btcHoldReaders({ api, fetchImpl = fetch, mirrors = ['https://mempool.space/api'] }) {
+// The campaign's reads: the reflection's live set from tacit-api (kept a minute), transactions and spends from its chain proxy, then public explorers, and from
+// the pool (`client`, a viem public client, and `pool`) whether a nullifier is spent: `nullifierSpent`, storage slot 70 (as the fast page reads it).
+export const NULLIFIER_SPENT_SLOT = 70n;
+export function btcHoldReaders({ api, fetchImpl = fetch, mirrors = ['https://mempool.space/api'], client = null, pool = null }) {
   const base = String(api).replace(/\/$/, '');
   const get = async (url) => {
     const r = await fetchImpl(url, { signal: AbortSignal.timeout(20_000) });
@@ -212,5 +242,10 @@ export function btcHoldReaders({ api, fetchImpl = fetch, mirrors = ['https://mem
     },
     getTx: (txid) => chain(`/tx/${txid}`),
     outspend: (txid, vout) => chain(`/tx/${txid}/outspend/${vout}`),
+    async laneSpent(nu) {
+      if (!client || !pool) throw new Error('no node to ask what the pool has recorded');
+      const slot = '0x' + bytesToHex(keccak_256(concatBytes(hexToBytes(String(nu).replace(/^0x/, '').padStart(64, '0')), hexToBytes(NULLIFIER_SPENT_SLOT.toString(16).padStart(64, '0')))));
+      return BigInt((await client.getStorageAt({ address: pool, slot })) || 0) !== 0n;
+    },
   };
 }

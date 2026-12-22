@@ -42,9 +42,13 @@ const CACHE_SHARE = 0.125;
 const CACHE_FLOOR_MB = 16;
 const CACHE_CEIL_MB = 256;
 
-const driver = process.env.DATABASE_URL
-  ? await (await import('./driver-pg.mjs')).createPgDriver(process.env.DATABASE_URL)
+const rawDriver = process.env.DATABASE_URL
+  ? await (await import('./driver-pg.mjs')).createPgDriver(process.env.DATABASE_URL, { maintain: true })
   : createMemDriver();
+// KV_STATS=1: a temporary meter of reads and writes by what asked and the key's shape, logged each minute (server/kv-stats.mjs). Off by default: the driver is then the driver.
+const kvStats = (await import('./kv-stats.mjs')).kvStatsFromEnv();
+const driver = kvStats ? kvStats.wrap(rawDriver) : rawDriver;
+kvStats?.start();
 if (!process.env.DATABASE_URL && process.env.RENDER) {
   console.warn('[tacit-api] DATABASE_URL is unset on a Render instance — running on IN-MEMORY storage; all data is lost on restart');
 }
@@ -68,7 +72,17 @@ const sealed = process.env.RELAY_API_GATEWAY_KEY
   ? (await import('./sealed-api.mjs')).makeApiSealed({ env, secret: process.env.RELAY_API_GATEWAY_KEY, forwarders: String(process.env.RELAY_API_FORWARDERS || '').split(','), log: (m) => console.log(`[tacit-api] ${m}`) })
   : null;
 if (sealed) console.log('[tacit-api] the private route for the relay API is on at POST /sealed');
-const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed });
+// The v2 node behind this service (server/v2-node.mjs), off until V2_NODE_URL names it; the node reads the caller from TACIT_NODE_CLIENT_HEADER=x-tacit-v2-client.
+// V2_PEER_NODES (optional, comma apart): other seat holders' nodes, each handed every spend the node accepts.
+const v2 = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_NODE_URL, env });
+if (v2) console.log('[tacit-api] the v2 node is served under /v2/');
+// The Starfish beta's node, under /v2-beta/, off until V2_BETA_NODE_URL names it. It takes the same proxy secret and client header; peers are named by V2_BETA_PEER_NODES.
+const v2Beta = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_BETA_NODE_URL, prefix: '/v2-beta', env: { ...env, V2_PEER_NODES: process.env.V2_BETA_PEER_NODES || '' } });
+if (v2Beta) console.log('[tacit-api] the Starfish beta node is served under /v2-beta/');
+// The relay that completes Starfish beta TAC deposit boxes, under /starfish-move/ (server/starfish-move.mjs), off until STARFISH_MOVE_RELAY_KEY is set.
+const move = (await import('./starfish-move.mjs')).makeStarfishMove({ env: process.env });
+if (move) console.log(`[tacit-api] the Starfish move relay is served under /starfish-move/ from ${move.relay}`);
+const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta, move });
 // The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
 if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
   const relays = process.env.RELAY_API_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));
@@ -83,7 +97,7 @@ if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
 }
 const cron = process.env.CRON_DISABLED === '1'
   ? null
-  : startCron({ workerModule, env, driver, ctxFactory });
+  : startCron({ workerModule, env, driver, ctxFactory, kvStats });
 
 // Reclaim the cache under pressure and recycle cleanly before the container
 // limit is hit — the platform's alternative is SIGKILL mid-request.

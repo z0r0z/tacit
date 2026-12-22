@@ -7,6 +7,7 @@
 // null (the whole answer): no Workers or none could be made; the page then searches every chunk itself, as it always did. A walk is many
 // slices one after the other, so the workers are kept for `idleMs` after the last job rather than made again for each; they hold the key until then.
 // The same job asked for twice at once (the front page and its swap card both open the balance) is run once.
+import { workerCount } from './worker-count.js';
 import { startWorker } from './worker-start.js';
 
 export const CHUNK_MS = 120e3;
@@ -34,7 +35,7 @@ const setupText = (s) => JSON.stringify([hexOf(s.p), s.values, s.roundValues, s.
 
 export function makeBridgeWorkers({
   url = new URL('./confidential-bridge-worker.js', import.meta.url),
-  count = () => Math.min(4, Math.max(1, ((globalThis.navigator && globalThis.navigator.hardwareConcurrency) || 2) - 2)),
+  count = () => workerCount(4),
   make = (u) => startWorker(u),
   available = () => typeof Worker === 'function',
   chunkMs = CHUNK_MS, idleMs = IDLE_MS,

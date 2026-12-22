@@ -1,4 +1,6 @@
 
+import { assertDepositsOpen } from './deposit-pause.js';
+
 const SLIPSTREAM_BASE = 'https://slipstream.mara.com';
 const JOURNAL_KEY = 'tacit-burndep-pending-v1';
 
@@ -105,6 +107,7 @@ export function makeBurnDepositBroadcaster({ workerBase, fetchImpl, slipstreamBa
   }
 
   async function completeBurnDepositToEthereum({ txHex, txid, burnTxidDisplay, bundle, network = 'mainnet', checkConfirmed, waitOpts } = {}) {
+    assertDepositsOpen();
     const submitResult = await submitToSlipstream(txHex);
     journalPut({ txid, txHex, burnTxidDisplay: burnTxidDisplay || txid, bundle, network, stage: 'submitted', at: Date.now() });
     await waitForBurnDepositMined({ txid, checkConfirmed, ...waitOpts });

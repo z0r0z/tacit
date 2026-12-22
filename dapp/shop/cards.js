@@ -34,10 +34,15 @@ export const COLLECTIONS = [
   { address: AEON, key: 'aeon', name: 'Project AEON', first: 1, last: 3333 },
   { address: FACE, key: 'face', name: 'FACE Contributors', first: 1, last: 1000 },   // (a scan for a holder's cards reads ids up to `last`; the holdings API reads the logs, so it finds any id)
 ];
-// Collections whose ids are 256-bit salts, not a numbered run: the vanity-address market (VanityMarket, philogy's CREATE3 address tokens: a token is the right to deploy any
-// contract to one address). They are never scanned by id (a holder's tokens come from Blockscout) and their picture is drawn from the address itself.
+// Collections that are never scanned by id (a holder's tokens come from Blockscout, each checked against the contract's own ownerOf): the vanity-address market (VanityMarket,
+// philogy's CREATE3 address tokens: a token is the right to deploy any contract to one address, its picture drawn from the address itself), the two name services whose ids are
+// 256-bit name hashes (WNS .wei, GNS .gwei: the picture and the name are in tokenURI on chain), and Normies (6,829 pixel people, the picture and traits on chain in tokenURI).
 export const VANITY_MARKET = '0x000000000000b361194cfe6312EE3210d53C15AA';
-export const WIDE = [{ address: VANITY_MARKET, key: 'vanity', name: 'Vanity addresses' }];
+export const NORMIES = '0x9eb6e2025b64f340691e424b7fe7022ffde12438';
+export const WNS = '0x0000000000696760e15f265e828db644a0c242eb';            // Wei Name Service: .wei names, id = namehash
+export const GNS = '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6';            // Gwei Name Service: .gwei names, id = namehash
+export const WIDE = [{ address: VANITY_MARKET, key: 'vanity', name: 'Vanity addresses' }, { address: NORMIES, key: 'normies', name: 'Normies' },
+  { address: WNS, key: 'wns', name: '.wei names' }, { address: GNS, key: 'gns', name: '.gwei names' }];
 export const CARD_TOPICS = {
   listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
   sold: '0x355a0781c6b4df8ad26af209e2e9b083bc0f17116f577b338b2157ceb7305cc6',      // Sold(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, bytes32 order, address recipient, bool eth, uint256 price, uint256 fee, bool shielded)
@@ -215,18 +220,72 @@ export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = fal
   return all ? every : [...newest.values()];
 }
 
+// The shop's events, kept down to what foldCards still needs from them, so a browser can keep the scan from one visit to the next and read only the blocks after it. A listing
+// that is sold, called back, past its expiry or under its seller's raised nonce can never stand again (a sale and a call only ever add to what is gone, the nonce floor and the
+// clock only rise), so its Listed log is dropped; what ended it stays as a bare mark (its block, its index, its topics) so a later replay of the same id stays gone; of a seller's
+// raised nonces only the highest is kept. foldCards of the result plus any later logs is the same as foldCards of the original plus the same later logs, at this `now` or any later.
+export function compactCards(logs, now = Math.floor(Date.now() / 1000)) {
+  const placed = [];
+  for (const l of Array.isArray(logs) ? logs : []) {
+    const at = l ? num(l.blockNumber) * 1e6 + num(l.logIndex) : NaN;
+    if (Number.isFinite(at)) placed.push({ l, at });
+  }
+  placed.sort((a, b) => a.at - b.at);
+  const gone = new Map(), floor = new Map(), listed = [];
+  for (const { l, at } of placed) {
+    const t = Array.isArray(l.topics) ? l.topics : [];
+    if (t[0] === CARD_TOPICS.listed) { const x = decodeListed(l); if (x) listed.push({ l, x }); }
+    else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS.called) && t[1]) { const id = '0x' + strip(t[1]).padStart(64, '0'); if (!gone.has(id)) gone.set(id, l); }
+    else if (t[0] === CARD_TOPICS.calledBelow && t[1]) {
+      const who = '0x' + strip(t[1]).slice(-40), n = decodeWord(l.data);
+      if (n !== null && n > (floor.get(who)?.n ?? -1n)) floor.set(who, { n, l });
+    }
+  }
+  const out = [];
+  for (const l of gone.values()) out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: '0x' });
+  for (const { l, n } of floor.values()) out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: l.data });
+  for (const { l, x } of listed) {
+    const L = x.listing;
+    if (gone.has(x.id) || L.expiry < BigInt(now) || L.nonce < (floor.get(L.seller.toLowerCase())?.n ?? 0n)) continue;
+    out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: l.topics, data: l.data });
+  }
+  return out.sort((a, b) => (num(a.blockNumber) * 1e6 + num(a.logIndex)) - (num(b.blockNumber) * 1e6 + num(b.logIndex)));    // in the chain's order, whatever order they came in
+}
+export const CARDS_SCAN_VERSION = 1;
+// What a browser keeps of the shop scan: the shop, where it began, the settled block it was read to, and the logs of compactCards.
+export const cardsScan = (shop, from, to, logs, now) => ({ v: CARDS_SCAN_VERSION, shop: String(shop).toLowerCase(), from, to, logs: compactCards(logs, now) });
+// A scan read back from the browser's storage as { to, logs } to start from, or null when it is not one for this shop and start block. It is only a head start: the listings it
+// shows are each checked against the chain before they stand (stillGood), and the last `rewind` blocks are read again, so a reorganisation of that depth cannot leave a stale log.
+export function validCardsScan(s, shop, from, { rewind = 64 } = {}) {
+  try {
+    if (!s || s.v !== CARDS_SCAN_VERSION || String(s.shop).toLowerCase() !== String(shop).toLowerCase() || s.from !== from) return null;
+    if (!Number.isSafeInteger(s.to) || s.to < from - 1 || !Array.isArray(s.logs) || s.logs.length > 20000) return null;
+    for (const l of s.logs) {
+      if (!l || !Array.isArray(l.topics) || l.topics.length < 2 || l.topics.length > 4 || !l.topics.every((x) => /^0x[0-9a-f]{64}$/i.test(x)) || typeof l.data !== 'string' || !/^0x[0-9a-f]*$/i.test(l.data)) return null;
+      if (![CARD_TOPICS.listed, CARD_TOPICS.sold, CARD_TOPICS.called, CARD_TOPICS.calledBelow].includes(l.topics[0])) return null;
+      const b = num(l.blockNumber);
+      if (!Number.isSafeInteger(b) || b < from || b > s.to || !Number.isSafeInteger(num(l.logIndex))) return null;
+    }
+    const to = Math.max(from - 1, s.to - rewind);
+    return { to, logs: s.logs.filter((l) => num(l.blockNumber) <= to) };
+  } catch { return null; }
+}
+
 // The cheaper first (TAC, then ETH), the newer first among equals.
 export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['vanity', 'Addresses']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['normies', 'Normies'], ['wns', '.wei'], ['gns', '.gwei'], ['vanity', 'Addresses']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
   if (sameAddress(collection, MILADY)) return 'milady';
   if (sameAddress(collection, AEON)) return 'aeon';
   if (sameAddress(collection, FACE)) return 'face';
   if (sameAddress(collection, VANITY_MARKET)) return 'vanity';
+  if (sameAddress(collection, NORMIES)) return 'normies';
+  if (sameAddress(collection, WNS)) return 'wns';
+  if (sameAddress(collection, GNS)) return 'gns';
   if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
   return 'other';
 }
@@ -242,6 +301,9 @@ export function cardName(collection, tokenId) {
   if (k === 'aeon') return `AEON #${id}`;
   if (k === 'face') return `FACE #${id}`;
   if (k === 'vanity') return 'Vanity address';
+  if (k === 'normies') return `Normie #${id}`;
+  if (k === 'wns') return '.wei name';
+  if (k === 'gns') return '.gwei name';
   return `#${id}`;
 }
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
@@ -426,6 +488,7 @@ export const allowedData = (collection) => '0xd63a8e11' + String(collection).rep
 
 // ── sales ──
 export const LISTINGS_API = 'https://api.tacit.finance/shop/listings';   // the validated shelf in one read (worker/src/shop-listings.js)
+export const SCAN_API = 'https://api.tacit.finance/shop/cards-scan';        // the shop's events folded by our node, the start of a first visit's scan (worker/src/shop-listings.js scan)
 export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
 // how long ago, as a short phrase (`at` and `now` in seconds)

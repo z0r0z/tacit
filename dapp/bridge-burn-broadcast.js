@@ -23,6 +23,7 @@
 // accepted per call; { fetchImpl, relayBase } — for the reflected state, GET /reflection/dump.
 
 import { secp, sha256 as vsha256, ripemd160 } from './vendor/tacit-deps.min.js';
+import { assertDepositsOpen } from './deposit-pause.js';
 import { verifySchnorr } from './bulletproofs.js';
 import { extractTaprootEnvelope, parseBurnEnvelope, extractInputs } from './burn-deposit-bitcoin.js';
 import { isProtectedOutpoint } from './confidential-deployments.js';
@@ -197,6 +198,7 @@ export function makeBridgeBurnBroadcaster({ pool, bridgeMint, prims: defaultPrim
 
   // Build and sign the commit and reveal. Nothing is broadcast.
   async function buildBridgeBurnTxs({ prims, network = 'mainnet', snapshot = null, feeRate = null, fundingUtxos = null, isSpendable = null, ...args }) {
+    assertDepositsOpen();
     const P = primsOf(prims);
     const snap = snapshot || await fetchBurnSnapshot({ network });
     const plan = planBridgeBurn({ ...args, snapshot: snap });

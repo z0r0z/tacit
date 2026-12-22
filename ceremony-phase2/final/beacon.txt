@@ -1,0 +1,8 @@
+block 978520 hash 0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214 time 1796244245 (confirmations 2)
+quicknet round 34480294
+bitcoin block hash    0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214 (display order)
+quicknet chain        52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971
+quicknet round        34480294 (signature verified against the pinned public key)
+quicknet signature    a84316e0c2f386eea18b777be180b01e42a3fa7b835bc7e0e1b4f6b3cf9dcdc81d662ad672fe4da99c1b2a7c0e7ed63b
+quicknet randomness   80787ae7b82c63e9a7bac21e8a8e7538962172d1067b7118768a4398c8d02082
+beacon                2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3

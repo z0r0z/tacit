@@ -19,7 +19,7 @@
 #
 # Re-runnable: artifacts already mirrored are skipped.
 #
-# Security pattern matches pin-bundle.sh:
+# Credential handling:
 #   - credentials read silently (no terminal echo, no shell history)
 #   - credentials never in argv (curl --config tempfile, mode 0600)
 #   - tempfiles removed via trap on EXIT

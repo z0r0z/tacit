@@ -182,7 +182,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-book-head em { text-transform: none; letter-spacing: 0; }
 .bm-book-head > span:not(:first-child), .bm-row > span:not(:first-child) { text-align: right; }
 .bm-row { position: relative; width: 100%; height: 25px; background: transparent; border: 0; text-align: left; cursor: pointer; font-size: 12px; line-height: 1; z-index: 0; }
-.bm-row::before { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: var(--w, 0%); z-index: -1; pointer-events: none; transition: width 0.25s ease-out; }
+.bm-row::before { content: ''; position: absolute; right: 0; top: 1px; bottom: 1px; width: calc(var(--w, 0%) * 0.56); border-radius: 3px 0 0 3px; z-index: -1; pointer-events: none; transition: width 0.25s ease-out; }   /* the depth stays clear of the price and the marks */
 .bm-row.ask::before { background: color-mix(in srgb, var(--sell) 9%, transparent); }
 .bm-row.bid::before { background: color-mix(in srgb, var(--buy) 9%, transparent); }
 .bm-row:hover, .bm-row:focus-visible { background: var(--bg-alt); outline: none; }
@@ -190,6 +190,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-row.ask .p { color: var(--sell); font-weight: 600; }
 .bm-row.bid .p { color: var(--buy); font-weight: 600; }
 .bm-row .a, .bm-row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bm-row .a { padding-right: 2px; }      /* (a 0 or 9 ends past its box: a cell edge on a part pixel would clip it) */
 .bm-row .t { color: var(--ink-mid); }
 .bm-tag { font-style: normal; font-size: 9px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; margin-right: 6px; vertical-align: 1px; color: var(--ink-mid); }
 .bm-tag.you { color: var(--orange); }
@@ -200,8 +201,10 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-tag.slow { color: var(--amber); }
 .bm-tag.stay { color: var(--red-warn); }
 .bm-tag.young { color: var(--amber); }
-.bm-row.bid.slow .p { opacity: 0.6; }
-.bm-row.bid.slow .a, .bm-row.bid.slow .t { color: var(--ink-faint); }
+/* in the ladder and its key a mark is a small pill tinted with its own colour, at the start of the amount column; a slow bid is marked by its pill, not dimmed */
+.bm-row .bm-tag, .bm-kinds .bm-tag { display: inline-block; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 9%, transparent); font-weight: 500; line-height: 15px; white-space: nowrap; }
+.bm-row .a.tagged { display: flex; justify-content: space-between; align-items: center; gap: 6px; } .bm-row .a.tagged .mk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-n { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid var(--bm-line); border-radius: 4px; font-style: normal; font-weight: 400; font-size: 10px; line-height: 14px; color: var(--ink-mid); vertical-align: 1px; }
 .bm-kinds { display: flex; flex-wrap: wrap; column-gap: 14px; row-gap: 2px; padding: 6px 12px 4px; font-size: 10px; line-height: 1.4; color: var(--ink-mid); }
 .bm-kinds:empty { display: none; }
 .bm-kinds .bm-tag { margin-right: 5px; }
@@ -253,6 +256,9 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
   .bm-book-head, .bm-row { padding-left: 8px; padding-right: 8px; gap: 6px; }
   .bm-row { font-size: 11px; }
   .bm-row .bm-tag:not(.you, .slow, .stay, .young) { display: none; }
+  .bm-book-head, .bm-row { grid-template-columns: 0.75fr 1.55fr 0.8fr; }
+  .bm-row .bm-tag { padding: 0 3px; margin-right: 0; letter-spacing: 0.02em; }
+  .bm-row::before { width: calc(var(--w, 0%) * 0.5); }
 }
 @media (max-width: 560px) {
   .bm-orow { grid-template-columns: 40px 1fr 1fr auto; }

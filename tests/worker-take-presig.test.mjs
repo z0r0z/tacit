@@ -16,8 +16,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`  ok - ${m}`); } else { fai
 const ctx = { waitUntil: () => {} };
 const te = (s) => new TextEncoder().encode(s);
 const scalar = (tag) => (BigInt('0x' + bytesToHex(sha256(te(tag)))) % (SECP_N - 1n)) + 1n;
-async function call(env, method, path, body, ip = '1.1.1.1') {
-  const init = { method, headers: { 'CF-Connecting-IP': ip } };
+async function call(env, method, path, body, ip = '1.1.1.1', extra = {}) {
+  const init = { method, headers: { 'CF-Connecting-IP': ip, ...extra } };
   if (body !== undefined) { init.body = typeof body === 'string' ? body : JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; }
   const resp = await worker.fetch(new Request(`https://api.test${path}`, init), env, ctx);
   let json; try { json = JSON.parse(await resp.text()); } catch { json = {}; }
@@ -31,6 +31,15 @@ function presig(label, { vout = 0, fee = 1500, deadline = NOW + 4 * 3600 } = {})
     dUser: d, claimerPub: G.multiply(d).toRawBytes(true), T: G.multiply(t), lockerXonly, csvBlocks: 144,
     lockOut: { txid: bytesToHex(sha256(te('lock/' + base))), vout, value: 200_000 }, dest: '0014' + 'ab'.repeat(20), fee,
     sTilde: bytesToHex(bigintToBytes32(scalar('s/' + label))), lockNu: bytesToHex(sha256(te('nu/' + label))), deadline,
+  });
+}
+// (a record for a lock of its own, under a small txid)
+function junk(i) {
+  const d = scalar('jd/' + i), t = scalar('jt/' + i);
+  return TP.makePresig({
+    dUser: d, claimerPub: G.multiply(d).toRawBytes(true), T: G.multiply(t), lockerXonly, csvBlocks: 144,
+    lockOut: { txid: i.toString(16).padStart(64, '0'), vout: 0, value: 200_000 }, dest: '0014' + 'ab'.repeat(20), fee: 1500,
+    sTilde: bytesToHex(bigintToBytes32(scalar('js/' + i))), lockNu: bytesToHex(sha256(te('jnu/' + i))), deadline: NOW + 4 * 3600,
   });
 }
 const env = () => buildEnv(createMemDriver(), { extra: {} });
@@ -71,9 +80,47 @@ const env = () => buildEnv(createMemDriver(), { extra: {} });
   ok((await call(e, 'POST', '/take-presig', { presig: presig('rl-other') }, '4.4.4.4')).status === 200, 'another client is not');
 }
 {
+  // More records than a page: a reader that follows the cursor reads every one.
+  const e = env(), real = presig('real');
+  for (let i = 1; i <= 520; i++) await call(e, 'POST', '/take-presig', { presig: junk(i) }, `9.9.${i >> 8}.${i & 255}`);
+  ok((await call(e, 'POST', '/take-presig', { presig: real }, '5.5.5.5')).status === 200, 'one more is taken among them');
+  let cursor = '', seen = [], pages = 0;
+  do {
+    const r = await call(e, 'GET', '/take-presig' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''));
+    seen.push(...r.json.presigs); cursor = r.json.cursor || ''; pages++;
+  } while (cursor && pages < 20);
+  ok(pages >= 2 && seen.length === 521, `every record is read across ${pages} pages (${seen.length})`);
+  ok(seen.some((x) => x.R === real.R), 'it is among them');
+  ok(new Set(seen.map((x) => x.R)).size === seen.length, 'none twice');
+  ok((await call(e, 'GET', '/take-presig?cursor=' + 'x'.repeat(600))).status === 400, 'a cursor that is too long is refused');
+}
+{
+  // The hourly limit holds for requests that arrive together, not only one after the other.
+  const e = env();
+  const rs = await Promise.all(Array.from({ length: 60 }, (_, i) => call(e, 'POST', '/take-presig', { presig: junk(1000 + i) }, '7.7.7.7')));
+  const taken = rs.filter((r) => r.status === 200).length;
+  ok(taken <= 20, `at most the hourly limit of 60 at once is taken (${taken})`);
+  ok(rs.filter((r) => r.status === 429).length === 60 - taken, 'and the rest are limited');
+  const after = [];
+  for (let i = 0; i < 25; i++) after.push((await call(e, 'POST', '/take-presig', { presig: junk(3000 + i) }, '7.7.7.7')).status);
+  ok(taken + after.filter((x) => x === 200).length <= 20, 'and the hour holds the same limit afterwards');
+  ok((await call(e, 'POST', '/take-presig', { presig: junk(2000) }, '7.7.7.8')).status === 200, 'another client is not');
+}
+{
   const e = buildEnv(createMemDriver(), { extra: { TAKE_PRESIG_ENABLED: 'false' } });
   ok((await call(e, 'POST', '/take-presig', { presig: presig('off') })).status === 410, 'off: the POST is refused');
   ok((await call(e, 'GET', '/take-presig')).status === 200, 'off: reads stay');
+}
+{
+  // With TAKE_PRESIG_READ_KEY set, posts stay open and reads need the key.
+  const e = buildEnv(createMemDriver(), { extra: { TAKE_PRESIG_READ_KEY: 'k'.repeat(64) } });
+  const p = presig('gated');
+  ok((await call(e, 'POST', '/take-presig', { presig: p })).status === 200, 'gated: a post is taken without a key');
+  ok((await call(e, 'GET', '/take-presig')).status === 401, 'gated: the list is refused without the key');
+  ok((await call(e, 'GET', `/take-presig?lock=${p.lock.txid}:${p.lock.vout}`)).status === 401, 'gated: a lock lookup is refused without the key');
+  ok((await call(e, 'GET', '/take-presig', undefined, '1.1.1.1', { 'x-take-presig-key': 'k'.repeat(63) + 'j' })).status === 401, 'gated: a wrong key is refused');
+  const r = await call(e, 'GET', '/take-presig', undefined, '1.1.1.1', { 'x-take-presig-key': 'k'.repeat(64) });
+  ok(r.status === 200 && r.json.count === 1, 'gated: the key reads the list');
 }
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

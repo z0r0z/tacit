@@ -22,6 +22,7 @@ import { buildGovernance, GOV_TIERS } from '../worker/src/governance.js';
 import { buildGovChain, govChainBodyBytes, govChainNeedShares, GOV_CHAIN_BODY_DOMAIN } from '../worker/src/gov-chain.js';
 import { makeBtcPoolVerifier } from '../worker-relay/src/lib/btc-pool-verify.js';
 import { sharesWorth } from '../dapp/tacit-chain-client.js';
+import { landCalldata, listHash, hexOf } from '../tacit-leader/abi.mjs';
 
 const fx = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/gov-chain-vote-2026-11-30.json', import.meta.url)), 'utf8'));
 const UNIT = 100_000_000n;
@@ -140,6 +141,51 @@ test('the index reads each block once: cumulative notes and nullifiers, one key 
   assert.equal(await env.REGISTRY_KV.get(`gov:cn:${NET}:${nf(5)}`), '4');
   assert.equal(await env.REGISTRY_KV.get(`gov:cn:${NET}:${nf(8)}`), '6');
   assert.equal(await env.REGISTRY_KV.get(`gov:cn:${NET}:${nf(9)}`), null);
+});
+
+test('a nullifier keeps its earliest height', async () => {
+  const spec = SPEC.map((b) => (b.h === 4 ? { ...b, nfs: [...b.nfs, nf(1)] } : b));
+  const { chain, env } = indexed(spec);
+  await chain.advance(env, NET, {});
+  assert.equal(await env.REGISTRY_KV.get(`gov:cn:${NET}:${nf(1)}`), '2');
+});
+
+test('a block landed through another contract is read from its trace', async () => {
+  const BLK = BLOCKS.toLowerCase(), OTHER = '0x' + '11'.repeat(20), te = (x) => hexToBytes(x.slice(2));
+  const w32 = (v) => te(word(v));
+  const land = (nfs) => {
+    const pv = new Uint8Array(19 * 32), none = new Uint8Array(0);
+    const set = (i, x) => pv.set(x, 32 * i);
+    set(0, w32(0)); set(1, w32(0x5001)); set(3, w32(0xaa01));
+    set(4, te(listHash(1, 0, none))); set(5, te(listHash(2, nfs.length, concatBytes(...nfs.map(te))))); set(12, te(listHash(6, 0, none)));
+    set(18, w32((POOL << 64n) | SHARES));
+    return hexOf(landCalldata(pv, none, { leaves: none, memos: none, nullifiers: nfs, anchors: [], deposits: none, exits: none, hops: none, claims: none, blobs: none }));
+  };
+  const build = (trace) => {
+    const env = { REGISTRY_KV: kv() };
+    const chain = buildGovChain({
+      tiers: GOV_TIERS, blocks: BLK, from: 90, landedTopic: TOPIC, keccak256: keccak_256, ethCallAt: async () => null, ethCall: async () => null,
+      verify: async () => true, now: () => fx.issued, trace,
+      rpc: async (_e, method) => {
+        if (method === 'eth_blockNumber') return '0x200';
+        if (method === 'eth_getLogs') return [{ topics: [TOPIC, word(1)], blockNumber: '0x64', logIndex: '0x0', transactionHash: word(7), data: word(0x5001) + word(0xaa01).slice(2) }];
+        return { to: OTHER, input: land([nf(2)]) };
+      },
+    });
+    return { chain, env };
+  };
+  const traced = build(async () => ({ type: 'CALL', to: OTHER, input: '0x', calls: [{ type: 'CALL', to: BLK, input: land([nf(1)]) }] }));
+  const ix = await traced.chain.advance(traced.env, NET, { upTo: 100 });
+  assert.equal(ix.stop, null); assert.equal(ix.rows.length, 1);
+  assert.equal(await traced.env.REGISTRY_KV.get(`gov:cn:${NET}:${nf(1)}`), '1', 'from the trace');
+  assert.equal(await traced.env.REGISTRY_KV.get(`gov:cn:${NET}:${nf(2)}`), null);
+  for (const trace of [undefined, async () => { throw new Error('no node'); }]) {
+    const down = build(trace);
+    await assert.rejects(down.chain.advance(down.env, NET, { upTo: 100 }), 'with no trace the index waits');
+    const kept = await down.chain.loadIndex(down.env, NET);
+    assert.deepEqual([kept.rows.length, kept.stop], [0, null], 'nothing taken, nothing given up');
+    assert.equal(await down.env.REGISTRY_KV.get(`gov:cn:${NET}:${nf(2)}`), null);
+  }
 });
 
 test('the index resumes where a bounded pass stopped, and reads nothing twice', async () => {

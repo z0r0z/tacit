@@ -72,7 +72,10 @@ test('the Send picker says where a token held at Taproot is, since the balance o
 });
 
 test('a token\'s portfolio rows (the held row and the Bitcoin-notes row) open its card, not the TAC page', () => {
-  ok(!/href: '#bridge'/.test(page), 'a row still links to #bridge, which the front page sends to /tac/');
+  // TAC's own row (key 'tacbridged') is meant to go to #bridge: the TAC page is TAC's bridge, as brBack('tac') says. Every OTHER token's row must not.
+  const other = page.split('\n').filter((l) => /href: '#bridge'/.test(l) && !/key: 'tacbridged'/.test(l));
+  ok(other.length === 0, 'a token row other than TAC\'s still links to #bridge, which the front page sends to /tac/');
+  ok(/key: 'tacbridged'[^\n]*href: '#bridge'/.test(page) && /k === 'tac' \? 'bridge'/.test(page), 'TAC\'s row and its way back agree on the TAC page');
   ok(/href: `#card=bridge:xb\$\{a\.key\.slice\(1\)\}`/.test(page) && /CHAIN_ASSETS\[c\] === x\)\.slice\(1\)/.test(page), 'the rows do not name the token\'s card');
 });
 

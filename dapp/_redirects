@@ -25,6 +25,7 @@
 /spx      /spx/      301
 /trade    /trade/tac/    301
 /trade/tac  /trade/tac/  301
+/trade/tac/orders  /trade/tac/orders/  301
 /teth  /teth/  301
 /trade/teth  /teth/  301
 /cbtc  /cbtc/  301
@@ -34,8 +35,14 @@
 /discord    /discord/    301
 /govern    /govern/    301
 /crowd    /crowd/    301
+/quantum    /quantum/    301
+/starfish    /starfish/    301
+/starfish/docs    /starfish/docs/    301
+/starfish/wallet  /starfish/wallet/  301
+/zombi    /zombi/    301
 /gov    /gov/    301
 /nodes    /nodes/    301
+/taxis    /taxis/    301
 /sats    /sats/    301
 /secret-sats    /secret-sats/    301
 /ceremony    /ceremony/    301
@@ -43,11 +50,13 @@
 /weld/stats    /weld/stats/    301
 /recover    /recover/    301
 /praxis     /praxis/     301
+/praxis/signet    /praxis/signet/    301
 /shop      /shop/      301
 /vanity    /shop/      301
 /face    /face/    301
 /fast       /fast/       301
 /btc        /btc/        301
+/providers  /providers/  301
 /chain      /chain/      301
 /prove      /prove/      301
 /help       /help/       301
@@ -59,6 +68,7 @@
 /swap     /     301
 /swap/*   /     301
 /splitter  /splitter/  301
+/pq  /pq/  301
 /relay  /relay/  301
 /pay      /pay/      301
 /assets   /assets/   301

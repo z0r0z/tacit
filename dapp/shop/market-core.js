@@ -37,6 +37,17 @@ export function windowText(win) {
   const tac = weiOf(win.tac), eth = weiOf(win.eth);
   return { count: String(n), tac: tac !== null && tac > 0n ? volText(win.tac) : DASH, eth: eth !== null && eth > 0n ? volText(win.eth, true) : DASH, none: false };
 }
+// The market's headline, from `totals`: what sold in the last 24 h or, when nothing did, in the last 7 d, with the volume of each currency that traded; null when nothing sold in either
+// (the page then says nothing about sales: a count of zero is not news).
+export function marketLine(t) {
+  const w24 = windowText(t?.sales24h), w7 = windowText(t?.sales7d);
+  const day = !w24.none && w24.count !== DASH;
+  const w = day ? w24 : !w7.none && w7.count !== DASH ? w7 : null;
+  if (!w) return null;
+  return { count: Number(w.count), when: day ? 'in the last 24 h' : 'this week', volume: [w.tac !== DASH ? `${w.tac} TAC` : '', w.eth !== DASH ? `${w.eth} ETH` : ''].filter(Boolean).join(' + ') };
+}
+// The collections that sold something in the last 7 d: the only rows worth a line in the market table.
+export const activeRows = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => Number(r?.sales24h?.count) > 0 || Number(r?.sales7d?.count) > 0);
 // the last sale against today's floor in the same currency: +3.2% / -10% / 'at the floor' (null when there is no floor, no sale, or the currencies differ)
 export function vsFloor(last, floor) {
   if (!last || !floor) return null;
@@ -106,20 +117,30 @@ export function pickPoints(points, days, now = Math.floor(Date.now() / 1000), ma
   for (let b = 0; b < max; b++) out.push(in_[Math.min(in_.length - 1, Math.floor((b + 1) * size) - 1)]);
   return out;
 }
+// The points from the first to the last one that has a floor (in either currency): the hours before anything was listed, and the quiet ones after the last listing went, are not part of
+// the picture (they stretch the time axis and leave the line crowded into one corner). When no point has a floor the points come back whole, so the caller can say nothing was listed.
+export function withFloors(points) {
+  const ps = points || [], has = (p) => weiOf(p.floorTac) !== null || weiOf(p.floorEth) !== null;
+  const a = ps.findIndex(has);
+  if (a < 0) return ps;
+  let b = ps.length - 1;
+  while (!has(ps[b])) b--;
+  return ps.slice(a, b + 1);
+}
 // the line for one currency: x spread over time (a lone point sits in the middle), y over that currency's own range (a flat line sits in the middle: nothing divides by zero),
 // a gap wherever the floor was null. Returns { d, area, dots: [{ i, x, y }], lo, hi } (lo/hi as BigInt wei, null when no point has a floor)
-export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12 } = {}) {
+export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12, flatAt = 0.5 } = {}) {
   const ps = points || [], vals = ps.map((p) => weiOf(p[key]));
   const have = vals.filter((v) => v !== null);
   if (!have.length) return { d: '', area: '', dots: [], lo: null, hi: null };
   const lo = have.reduce((a, b) => (b < a ? b : a)), hi = have.reduce((a, b) => (b > a ? b : a));
   const t0 = ps[0].t, t1 = ps[ps.length - 1].t, span = t1 - t0;
   const X = (i) => (ps.length === 1 || span <= 0 ? w / 2 : px + ((ps[i].t - t0) / span) * (w - 2 * px));
-  const Y = (v) => (hi === lo ? h / 2 : h - py - Number(((v - lo) * 10000n) / (hi - lo)) / 10000 * (h - 2 * py));
+  const Y = (v) => (hi === lo ? h * flatAt : h - py - Number(((v - lo) * 10000n) / (hi - lo)) / 10000 * (h - 2 * py));
   const r = (n) => Math.round(n * 10) / 10;
   const dots = [];
   let d = '', area = '', run = [];
-  const flush = () => { if (run.length > 1) { d += `M${run.map((q) => `${q.x} ${q.y}`).join('L')}`; area += `M${run[0].x} ${h}L${run.map((q) => `${q.x} ${q.y}`).join('L')}L${run[run.length - 1].x} ${h}Z`; } run = []; };
+  const flush = () => { if (run.length > 1) { d += `M${run.map((q) => `${q.x} ${q.y}`).join('L')}`; if (hi !== lo) area += `M${run[0].x} ${h}L${run.map((q) => `${q.x} ${q.y}`).join('L')}L${run[run.length - 1].x} ${h}Z`; } run = []; };
   vals.forEach((v, i) => { if (v === null) { flush(); return; } const q = { i, x: r(X(i)), y: r(Y(v)) }; dots.push(q); run.push(q); });
   flush();
   return { d, area, dots, lo, hi };
@@ -130,6 +151,14 @@ export function nearest(xs, x) {
   let best = 0;
   for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - x) < Math.abs(xs[best] - x)) best = i;
   return best;
+}
+// the two ends of the time axis, for the labels under the chart: 'Dec 21 04:00' and 'Dec 21 11:00' (UTC, like every time the page shows); [] with no points
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function axisEnds(points) {
+  const ps = points || [];
+  if (!ps.length) return [];
+  const at = (t) => { const d = new Date(t * 1000); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+  return [at(ps[0].t), at(ps[ps.length - 1].t)];
 }
 const clock = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 // what the hover says of one point

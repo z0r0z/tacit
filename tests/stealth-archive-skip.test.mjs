@@ -4,6 +4,7 @@
 // from an explorer too, a transfer that pays this key is never cleared, and anything the archive cannot show (a transfer or a parent it lacks, bytes that do not hash to the txid) is read
 // from an explorer as always. A txid does not cover witnesses, so bytes that hash to the txid but lost or changed a witness are not cleared either. Mocked chain and archive; no network.
 //   node --no-experimental-global-navigator tests/stealth-archive-skip.test.mjs      (Node 22)
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import assert from 'node:assert/strict';
 import { JSDOM } from './_jsdom.mjs';
 import { randomBytes, createHash } from 'node:crypto';

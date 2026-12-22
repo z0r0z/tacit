@@ -20,16 +20,17 @@ import { fileURLToPath } from 'node:url';
 import { makeNftHoldings } from '../worker/src/nft-holdings.js';
 
 const REPO = 'z0r0z/tacit';
-const AUTOMATED = new Set(['codex']);      // accounts GitHub calls users that are tools; its own bots are left out by their type
+const AUTOMATED = new Set(['codex', 'claude']);      // accounts GitHub calls users that are tools; its own bots are left out by their type
 const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', HELP = 'https://tacit-helpdesk.onrender.com';
 const PRAXIS = 'https://tacit-praxis-ceremony.onrender.com/api/transcript';
+const ROUTESCAN = 'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
 const GATEWAY = 'https://ipfs.filebase.io/ipfs';
 const MIXER_BUNDLE = 'bafybeidq2ahzte4sfiqjsmhqta62ufenpppzpch5ppry55tzxzlvltxy2u';
 const CIRCUITS = {
   amm: ['5a67cdcc9e432d8474147a212dabf35e65425522bac111f8a1805d9386afb701', '005a38bfe8acc4d644e600aa91d08e08dba87170f87279bfb5b087230a4399b1', '2d9db81d741e59d65e1b52ac3d37c5da521ef8c3728e9cd715c9a8a45bd495f4'],
   evm: ['b0a246d1790151c722e42ccfa89450cb96c7f5a9f4b70a2162b7d9fc79b6ddb3'],
 };
-const RPCS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://eth.llamarpc.com'];
+const RPCS = ['https://eth-mainnet.public.blastapi.io', 'https://ethereum-json-rpc.stakely.io', 'https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'];
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(ROOT, 'dapp', 'crowd');
@@ -161,7 +162,9 @@ async function swarm() {
   for (const url of feeds) {
     // back from today until the feed has been quiet for twelve days running
     for (let d = today, quiet = 0; quiet < 12 && d > today - 1000; d--) {
-      const j = await getJson(`${url}?day=${d}`);
+      // a feed keeps only its last days and answers 400 for older ones: that is the end of its records (any other failure still stops the run)
+      let j;
+      try { j = await getJson(`${url}?day=${d}`); } catch (e) { if (/HTTP 400\b/.test(e.message)) break; throw e; }
       if (!j.miners?.length) { quiet++; continue; }
       quiet = 0;
       for (const m of j.miners) { const a = String(m.miner).toLowerCase(); if (isAddress(a)) points.set(a, (points.get(a) || 0) + (Number(m.points) || 0)); }
@@ -311,17 +314,70 @@ ${all.map(([a, e]) => `  <li>${scan(a)}<span>${count(e.steps, 'step')} · ${num(
 // ── TAC holders ──
 // Ethereum: the token's holders as Blockscout lists them (each joins the crowd once). Bitcoin: tacit-api's count for the asset, which is every
 // wallet that has ever received TAC, so it is worded as that. Private balances cannot be seen on either chain.
+async function routescanEthHolders(token) {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const q = new URLSearchParams({ module: 'token', action: 'tokenholderlist', contractaddress: token, page: String(page), offset: '1000' });
+    const j = await getJson(`${ROUTESCAN}?${q}`, 5);
+    if (String(j.status) !== '1' || !Array.isArray(j.result)) throw new Error(`Routescan tokenholderlist: ${j.message || 'invalid response'}`);
+    all.push(...j.result);
+    if (j.result.length < 1000) break;
+    await sleep(250);
+  }
+  const holders = [...new Set(all.map((h) => String(h.TokenHolderAddress || '').toLowerCase()).filter(isAddress))];
+  const contracts = new Set();
+  for (let start = 0; start < holders.length; start += 250) {
+    const batch = holders.slice(start, start + 250);
+    let last;
+    for (const rpc of RPCS) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const r = await fetch(rpc, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(batch.map((address, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'eth_getCode', params: [address, 'latest'] }))),
+            signal: AbortSignal.timeout(120000),
+          });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const answers = await r.json();
+          if (!Array.isArray(answers) || answers.length !== batch.length) throw new Error('incomplete eth_getCode batch');
+          for (const answer of answers) {
+            const code = String(answer.result || '').toLowerCase();
+            // EIP-7702 delegated accounts have code but remain wallets, as Blockscout's proxy_type=eip7702 does.
+            if (code !== '0x' && !code.startsWith('0xef0100')) contracts.add(batch[answer.id - 1]);
+          }
+          last = null;
+          break;
+        } catch (e) {
+          last = e;
+          if (attempt < 3) await sleep(1000 * attempt);
+        }
+      }
+      if (!last) break;
+    }
+    if (last) throw new Error(`Routescan holder code lookup: ${last.message}`);
+    await sleep(250);
+  }
+  for (const address of holders) if (!contracts.has(address)) joins(address);
+  return holders.length;
+}
+
 async function holders() {
   const token = /export const TAC = '(0x[0-9a-fA-F]{40})'/.exec(readFileSync(join(ROOT, 'dapp', 'gas-relay.js'), 'utf8'))?.[1];
   const asset = /CANONICAL_TAC_ASSET_ID_HEX = '([0-9a-f]{64})'/.exec(readFileSync(join(ROOT, 'worker', 'src', 'index.js'), 'utf8'))?.[1];
   if (!token || !asset) throw new Error('the TAC token or asset id was not found in the source');
   const base = `https://eth.blockscout.com/api/v2/tokens/${token}`;
-  const eth = Number((await getJson(base)).holders_count);
-  for (let next = {}; next; ) {
-    const j = await getJson(`${base}/holders?${new URLSearchParams(next)}`, 5);
-    for (const h of j.items) if (!h.address.is_contract || h.address.proxy_type === 'eip7702') joins(h.address.hash);
-    next = j.next_page_params;
-    await sleep(400);
+  let eth;
+  try {
+    eth = Number((await getJson(base)).holders_count);
+    for (let next = {}; next; ) {
+      const j = await getJson(`${base}/holders?${new URLSearchParams(next)}`, 5);
+      for (const h of j.items) if (!h.address.is_contract || h.address.proxy_type === 'eip7702') joins(h.address.hash);
+      next = j.next_page_params;
+      await sleep(400);
+    }
+  } catch (e) {
+    console.warn(`Blockscout TAC holders unavailable (${e.message}); using Routescan`);
+    eth = await routescanEthHolders(token);
   }
   const btc = Number((await getJson(`${API}/assets/${asset}?network=mainnet`)).holder_count);
   if (!eth || !btc) throw new Error('a TAC holder count came back empty');

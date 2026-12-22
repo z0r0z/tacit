@@ -29,7 +29,7 @@ test('a send with the note in hand says no step at all', () => {
 test('the split line carries its step, and the lock line carries the next one', () => {
   const nf = between('async function noteFor(', 'const inUse =');
   ok(/run\.say\(status, `\$\{stepNote\}\$\{doing\}…`\);/.test(nf), 'noteFor does not put the step on its line');
-  ok(/stepNote = ''\) \{/.test(nf), 'noteFor must keep working for every other caller with no step');
+  ok(/stepNote = '', maxCut = null\) \{/.test(nf), 'noteFor must keep working for every other caller with no step');
   const sn = between('async function stealthSendNow(', 'async function assetOutNow(');
   ok(/const split = !!P\.scan\?\.\[k\]\?\.notes && !freeNotes\(P\.scan\[k\]\.notes\)\.some\(\(n\) => BigInt\(n\.value\) === units\);/.test(sn), 'the split is not worked out from the notes held');
   ok(/noteFor\(run, t, priv, units, \(n\) => BigInt\(n\.value\) === units, status, k, sendStep\(split, 1\)\)/.test(sn), 'the split step is not passed to noteFor');

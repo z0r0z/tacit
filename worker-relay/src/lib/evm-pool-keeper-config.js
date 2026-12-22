@@ -234,6 +234,12 @@ export function loadKeeperConfig(env = process.env) {
     quoteStaleMs: int(env, 'EVM_POOL_KEEPER_QUOTE_STALE_MS', 15_000),
     maxAttempts: int(env, 'EVM_POOL_KEEPER_MAX_ATTEMPTS', 5),
     receiptWaitSecs: int(env, 'EVM_POOL_KEEPER_RECEIPT_WAIT_SECS', 180),
+    // A relayed send that reverts once mined spends no note and costs the keeper its gas. Its nullifiers are refused for revertHoldSecs, and its gas
+    // counts against the chain's day of revert gas (every pool on the chain together, wei); once that is used, sends with a call wait for the day
+    // to roll. A send's receipt is looked for up to revertWatchSecs.
+    revertHoldSecs: int(env, 'EVM_POOL_KEEPER_REVERT_HOLD_SECS', 86400),
+    revertDayWei: big(env, 'EVM_POOL_KEEPER_REVERT_DAY_WEI', 20_000_000_000_000_000n),
+    revertWatchSecs: int(env, 'EVM_POOL_KEEPER_REVERT_WATCH_SECS', 900),
     // reclaim: after a box's deadline the keeper sends what the box still holds back to its refund address: the whole of a box it never completed, and what a completed
     // one holds above its amount (what a swap that paid it paid over). The second is looked for at most every sweepSurplusSecs, sweepSurplusBatch boxes at a time.
     reclaim: str(env, 'EVM_POOL_KEEPER_RECLAIM', '0') === '1',
@@ -253,6 +259,10 @@ export function loadKeeperConfig(env = process.env) {
     // and may send ten times the rate.
     gatewayKey: gatewayKeyOf(str(env, 'EVM_POOL_KEEPER_GATEWAY_KEY')),
     forwarders: list(str(env, 'EVM_POOL_KEEPER_FORWARDERS')),
+    // Pool v2 on this keeper's chain (EVM_POOL_POOLV2_ADDRS_<chainId>, addresses, comma-separated): a wallet's scan of one of them, its two events from
+    // its first block, may read EVM_POOL_POOLV2_LOG_RANGE blocks at a time through /rpc (evm-pool-keeper-rpc.js); every other log read keeps the usual range.
+    poolV2Pools: list(str(env, 'EVM_POOL_POOLV2_ADDRS')).filter((a) => isAddress(a)),
+    poolV2LogRange: int(env, 'EVM_POOL_POOLV2_LOG_RANGE', 100_000),
 
     wasm: str(env, 'EVM_POOL_WASM', BUILD + 'transact_js/transact.wasm'),
     zkey: str(env, 'EVM_POOL_ZKEY', BUILD + 'transact_dev_final.zkey'),

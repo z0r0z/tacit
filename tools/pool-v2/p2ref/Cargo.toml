@@ -1,0 +1,11 @@
+[package]
+name = "p2ref"
+version = "0.1.0"
+edition = "2018"
+
+[dependencies]
+ark-ff = { version = "=0.4.2", default-features = false }
+ark-std = { version = "=0.4.0", default-features = false, features = ["std"] }
+hex = "0.4"
+lazy_static = "1.4"
+rand = { version = "0.8", features = ["std", "std_rng"] }

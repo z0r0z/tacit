@@ -26,6 +26,17 @@ for (const fold of document.querySelectorAll('details[data-list]')) {
   });
 }
 
+// A live peek at today's Q-Day board (dapp/pq/), fetched fresh rather than held in the snapshot above: hidden unless someone has already played today.
+fetch('https://api.tacit.finance/qday/top', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+  const top = j?.top?.[0];
+  if (!top?.n || !(top.s > 0)) return;
+  const el = document.getElementById('qday');
+  if (!el) return;
+  el.querySelector('#qday-score').textContent = top.s.toLocaleString('en-US');
+  el.querySelector('#qday-line').textContent = `on today's Q-Day, led by ${top.n} — play →`;
+  el.hidden = false;
+}).catch(() => {});
+
 // A long wall of names starts short, with a button for the rest (without this script it is all there).
 for (const wall of document.querySelectorAll('.chips')) {
   if (wall.scrollHeight <= 340) continue;

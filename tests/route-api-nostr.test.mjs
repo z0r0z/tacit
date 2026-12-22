@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createTacitServer } from '../server/harness.mjs';
-import { makeApiSealed } from '../server/sealed-api.mjs';
+import { makeApiSealed, ROAD_WRITERS } from '../server/sealed-api.mjs';
 import { makeNostrRoad } from '../worker-relay/src/lib/evm-pool-keeper-nostr.js';
 import { newGatewayKey, gatewayKeys } from '../dapp/sealed-request.js';
 import { bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
@@ -18,6 +18,8 @@ const { WebSocketServer, WebSocket } = require('ws');
 globalThis.WebSocket = WebSocket;
 process.env.TRUST_PROXY = '1';
 let n = 0;
+// the network (first 64 bits) an IPv6 address is counted by, however it is written
+const net = (ip) => String(ip).split(':').slice(0, 4).map((g) => parseInt(g || '0', 16)).join(':');
 const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -69,6 +71,13 @@ await check('each envelope on the road is counted under an address of its own, n
   assert.equal(new Set(ips).size, 3, 'three envelopes, three addresses');
   assert.ok(ips.every((ip) => /^fd00:/.test(ip)), ips.join(' '));
   assert.ok(!ips.some((ip) => ip.includes('127.0.0.9') || ip.includes('127.0.0.1')));
+});
+
+await check('a request that changes state on the road is counted under one of the road\'s few shared addresses', async () => {
+  worker.length = 0; const f = apiFetch({ now: () => 1e12 });
+  for (let i = 0; i < 5; i++) await f('https://api.test/confidential/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'swap', op: {} }) });
+  const ips = worker.map((w) => w.ip), pooled = ROAD_WRITERS.map(net);
+  assert.equal(ips.length, 5); assert.ok(ips.every((ip) => pooled.includes(net(ip))), ips.join(' '));
 });
 
 await check('with the relay gone too the request still reaches the API, directly', async () => {

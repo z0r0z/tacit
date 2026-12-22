@@ -19,7 +19,7 @@ const require = createRequire(new URL('../worker-relay/package.json', import.met
 const { encodeAbiParameters, keccak256 } = require('viem');
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
 const chainId = Number(arg('--chain-id', '1')), zeros = arg('--zeros', '4');
-const DEPLOYER = arg('--deployer', '0x1C0Aa8cCD568d90d61659F060D1bFb1e6f855A20');   // the wallet that deployed ProofMarket
+const DEPLOYER = arg('--deployer', '0x1C0Aa8cCD568d90d61659F060D1bFb1e6f855A20');   // the deploy wallet
 const TARGETS = ['0x000000000000FB114709235f1ccBFfb925F600e4',   // zRouter
   '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5',   // ETH pool router
   '0x000000fA029Eaf69840C1490Bf9AA6C094794D5a',   // TAC pool router

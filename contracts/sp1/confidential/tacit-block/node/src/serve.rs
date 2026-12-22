@@ -3,7 +3,7 @@
 //! events, proving, sending `land`) is the caller's: it tells this process what landed (`POST /landed`) and asks for the next block
 //! (`POST /build`).
 //!
-//!   GET  /state                  height, state digest, note root, counts, queue position, chain binding
+//!   GET  /state                  height, state digest, note root, counts, queue position, chain binding, pqExits (true when TACIT_PQ_EXITS=1)
 //!   GET  /notes?from=N&limit=M   leaves and their memos from leaf N on (what a wallet scans)
 //!   GET  /pending-notes          the new notes of the payments this leader holds, before their block lands: { leaves, memos }, sorted by leaf
 //!                                (a wallet opens them with its key, as it does /notes, to show what is coming to it)
@@ -77,6 +77,60 @@ const FORCED_MAX: usize = FORCED_MIN + 2 * (8 + 32 + 8) + 1 + 265 + MEMO_LEN;
 /// What GET /fee holds at most (a chain address and a few numbers).
 const MAX_FEE_QUOTE: usize = 8 << 10;
 
+/// An ERC-5564 announcement a spend may carry for its exit (optional): the one-time address is the exit's own address, so all that rides
+/// along is the sender's ephemeral public key (33 bytes, compressed secp256k1) and the view tag (1 byte). The leader emits
+/// `Announcer.announce(1, exitTo, ephemeralPublicKey, metadata)` when it pays the exit out. One that does not read is refused here.
+/// With `scheme: 3` (ERC-8441, post-quantum, only when TACIT_PQ_EXITS=1) the key is epk (33) || ML-KEM-768 ciphertext (1088).
+fn clean_announce(p: &Value, pq_ok: bool) -> Result<Value, String> {
+    let bad = || "the announcement does not read".to_string();
+    let o = p.as_object().ok_or_else(bad)?;
+    let bytes = |k: &str| -> Result<Vec<u8>, String> {
+        let s = o.get(k).and_then(|v| v.as_str()).ok_or_else(bad)?;
+        hex::decode(s.trim_start_matches("0x")).map_err(|_| bad())
+    };
+    let scheme = match o.get("scheme") {
+        None => 1,
+        Some(v) => v.as_u64().ok_or_else(bad)?,
+    };
+    let eph = bytes("ephemeralPublicKey")?;
+    let tag = bytes("viewTag")?;
+    if tag.len() != 1 {
+        return Err(bad());
+    }
+    // the ephemeral key must be a point on the curve: one that is not cannot be scanned by anyone, so the exit would reach an address no
+    // recipient can find (the TAC is not lost to the protocol, but no wallet would ever show it)
+    let on_curve = |k: &[u8]| k.len() >= 33 && k256::PublicKey::from_sec1_bytes(&k[..33]).is_ok();
+    match scheme {
+        1 => {
+            if eph.len() != 33 || !(eph[0] == 2 || eph[0] == 3) || !on_curve(&eph) {
+                return Err(bad());
+            }
+            Ok(json!({ "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
+        }
+        // ERC-8441 scheme 3 (hybrid ML-KEM-768 + secp256k1): epk (33) || ct (1088). Off unless the node runs with TACIT_PQ_EXITS=1 AND
+        // its leader's fee quote says it announces them (pqExits), so a node never takes one its leader would pay out unannounced.
+        3 => {
+            if !pq_ok {
+                return Err("post-quantum exits are off on this node".into());
+            }
+            if eph.len() != 1121 || !(eph[0] == 2 || eph[0] == 3) || !on_curve(&eph) {
+                return Err(bad());
+            }
+            Ok(json!({ "scheme": 3, "ephemeralPublicKey": hx(&eph), "viewTag": hx(&tag) }))
+        }
+        _ => Err(bad()),
+    }
+}
+
+fn pq_exits() -> bool {
+    std::env::var("TACIT_PQ_EXITS").map(|v| v == "1").unwrap_or(false)
+}
+
+/// Scheme 3 is live only when this node allows it and the leader's last fee quote says the leader announces it.
+fn pq_exits_live(fee: &Value) -> bool {
+    pq_exits() && fee.get("pqExits").and_then(Value::as_bool) == Some(true)
+}
+
 /// A holder's permit as a spend carries it, read and written out in one form: the leader hands each field to the chain's ABI as it is, so
 /// one that does not read (a word that is not hex, a number that is not digits) is refused here, where it can do no more than refuse its own spend.
 fn clean_permit(p: &Value) -> Result<Value, String> {
@@ -145,6 +199,8 @@ struct Entry {
     back: Vec<String>,
     /// A holder's permit for the shield's inbox (`TacitBlocks.sweepWithPermit`): { owner, fee, deadline, v, r, s, back }.
     permit: Option<Value>,
+    /// An ERC-5564 announcement for its exit (`clean_announce`): { ephemeralPublicKey, viewTag }.
+    announce: Option<Value>,
     /// What was submitted (POST /spend's body), kept so a restart can admit it again.
     raw: Value,
     /// The client address it came from (none for the leader's own, or one admitted again after a restart).
@@ -464,6 +520,10 @@ impl Leader {
             "pending": self.pending.len(), "settles": self.settles.len(), "spends": self.spends,
             // a share is worth pool / shares units of 1e-8 TAC (each counted with the program's virtual units)
             "pool": s.pool.to_string(), "shares": s.shares.to_string(),
+            // post-quantum stealth exits (ERC-8441 scheme 3): the node takes announce.scheme = 3 only when this is true (its flag and its leader's)
+            "pqExits": pq_exits_live(&self.fee),
+            // stealth exits (ERC-5564): true when the leader's last fee quote says it announces them, so the front offers the option only then
+            "stealthExits": self.fee.get("stealthExits").and_then(Value::as_bool) == Some(true),
         })
     }
 
@@ -556,6 +616,15 @@ impl Leader {
             Some(p) if !p.is_null() => Some(clean_permit(p)?),
             _ => None,
         };
+        let announce = match b.get("announce") {
+            Some(a) if !a.is_null() => {
+                if data.op.is_some() || data.exit.is_none() || data.exit_to == [0u8; 20] {
+                    return Err("an announcement goes only with an exit to an address".into());
+                }
+                Some(clean_announce(a, pq_exits_live(&self.fee))?)
+            }
+            _ => None,
+        };
         let (hints, memos, op_memos) = match self.check_spend(&publics, &proof, &data, b) {
             Ok(x) => x,
             Err(e) => {
@@ -568,8 +637,8 @@ impl Leader {
         };
         let keys: Vec<[u8; 32]> = blk::Spend::from_publics(&tacit_block_agg_publics(&publics)?).spent_keys().iter().map(blk::fr_be).collect();
         // what is kept to admit it again is the submission's own fields and no more (a body can carry up to MAX_BODY of anything else)
-        let raw = json!({ "publics": b["publics"], "proof": b["proof"], "data": b["data"], "memos": b["memos"], "opMemos": b["opMemos"], "back": b["back"], "permit": permit });
-        let entry = Entry { id: id.clone(), spend: SpendIn { publics, proof, hints, data }, memos, op_memos, keys, back: backs, permit, raw, from };
+        let raw = json!({ "publics": b["publics"], "proof": b["proof"], "data": b["data"], "memos": b["memos"], "opMemos": b["opMemos"], "back": b["back"], "permit": permit, "announce": announce });
+        let entry = Entry { id: id.clone(), spend: SpendIn { publics, proof, hints, data }, memos, op_memos, keys, back: backs, permit, announce, raw, from };
         if entry.shield() && self.pending.iter().filter(|e| e.shield()).count() >= MAX_SHIELDS {
             return Err("too many shields wait on their deposits".into());
         }
@@ -822,6 +891,10 @@ impl Leader {
                 let deposit = p.and_then(|p| blk::deposit_record(&blk::Spend::from_publics(&p), &e.spend.data)).map(|d| hx(&d));
                 let leaves = out_leaves(&e.spend.publics);
                 let mut v = json!({ "id": e.id, "deposit": deposit, "backs": e.back, "permit": e.permit, "leaves": leaves.iter().map(|l| hx(l)).collect::<Vec<_>>() });
+                if let Some(a) = &e.announce {
+                    v["announce"] = a.clone();
+                    v["exitTo"] = json!(hx(&e.spend.data.exit_to));
+                }
                 if memos_for.contains(&e.id) {
                     let mut slot = e.memos.iter();
                     v["memos"] = json!(leaves.iter().map(|l| if *l == [0u8; 32] { Value::Null } else { slot.next().map(|m| Value::String(hx(m))).unwrap_or(Value::Null) }).collect::<Vec<_>>());

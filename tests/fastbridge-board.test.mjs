@@ -16,7 +16,7 @@ import { realFetch } from './lib/real-fetch.mjs';
 import { secp, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { signSchnorr, verifySchnorr } from '../dapp/bulletproofs.js';
 import { sealRequest, openRequest, SealedError } from '../dapp/sealed-request.js';
-import { makeBoard, signAd, checkAd, signWant, checkWant, adDigest, wantDigest, replyDigest, dropDigest, messageId, adLabel, OWN_PROVIDERS, LIMITS, AD_MEMBERS, REVERSE_MEMBERS } from '../dapp/fastbridge-board.js';
+import { makeBoard, signAd, checkAd, signWant, checkWant, adDigest, wantDigest, replyDigest, dropDigest, messageId, adLabel, OWN_PROVIDERS, LIMITS, AD_MEMBERS, REVERSE_MEMBERS, AD_VERSION } from '../dapp/fastbridge-board.js';
 import { gatewayOf, makeMailboxCall, makeMailboxServer, makeAdPublisher, makeProvider, readProviders, defaultAdName } from '../dapp/fastbridge-mailbox.js';
 import { makeFastBridgeClient } from '../dapp/fastbridge-client.js';
 import { makeBoardClient } from '../dapp/fastbridge-board-client.js';
@@ -47,6 +47,17 @@ const asNamed = (p) => NAMES.find((n) => adLabel({ claimPub: p.id, name: n }) ==
 const thrown = (fn) => { try { fn(); } catch (e) { return e; } return null; };
 
 // ── wants ──
+
+test('an ad from provider code of an earlier version is not listed, and the answer says to update', () => {
+  const ad = adOf(1, T0);
+  assert.equal(ad.v, AD_VERSION);
+  assert.equal(checkAd(ad, T0 + 1), ad);
+  const p = priv(1), { sig, ...body } = ad, old = { ...body, v: 1 };
+  const signedOld = { ...old, sig: bytesToHex(signSchnorr(adDigest(old), p)) };
+  assert.throws(() => checkAd(signedOld, T0 + 1), /older provider: update it/);
+  assert.throws(() => makeBoard({ now: () => T0 + 1 }).putAd(signedOld), /older provider/);
+  assert.throws(() => checkAd({ ...ad, v: '2' }, T0 + 1), /not an ad/);
+});
 
 test('a want: signed by its one-time key, kept a day at most, replaced only by a later one of that key, taken down by amount 0, bounded', () => {
   const c = clock(), board = makeBoard({ now: c.now, limits: { maxWants: 2 } });
@@ -219,7 +230,7 @@ test('an ad: signed by its provider\'s key and checked for shape and time; any c
   const forged = signAd({ ...adOf(1, T0), sig: undefined }, priv(2));
   assert.match(thrown(() => checkAd(forged, T0)).message, /not signed by its key/, 'signed by another key than the ad names');
   const bad = [
-    [{ v: 2 }, /not an ad/], [{ claimPub: 'zz' }, /claimPub is not a key/], [{ gateway: '03' }, /gateway is not a key/], [{ btcAsset: 'ab' }, /btcAsset is not an asset/],
+    [{ v: 3 }, /not an ad/], [{ v: 1 }, /older provider/], [{ claimPub: 'zz' }, /claimPub is not a key/], [{ gateway: '03' }, /gateway is not a key/], [{ btcAsset: 'ab' }, /btcAsset is not an asset/],
     [{ minAmount: '-5' }, /minAmount is not an amount/], [{ available: 'lots' }, /available is not an amount/], [{ feeBps: 20000 }, /feeBps is out of range/], [{ csvBlocks: 1.5 }, /csvBlocks is out of range/],
     [{ name: 'x'.repeat(41) }, /name is too long/], [{ until: T0 + 100000 }, /time is not valid/], [{ until: T0 - 5, at: T0 - 100 }, /has run out/], [{ at: T0 + 500, until: T0 + 600 }, /from the future/],
   ];
@@ -406,7 +417,12 @@ test('the reverse terms of an ad have only theirs, and every member the provider
   assert.equal(checkAd(ad, c.now()), ad); assert.equal(board.ads().length, 1);
   assert.deepEqual(Object.keys(ad).filter((k) => !AD_MEMBERS.includes(k)), [], 'nothing it posts is a member the board refuses');
   assert.deepEqual(Object.keys(ad.reverse).filter((k) => !REVERSE_MEMBERS.includes(k)), []);
-  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad)), [], 'and the list has no member the publisher never posts');
+  // a provider that screens by history posts its price for the rest (lineageBps) where the one above posts anyTac
+  const Q = providerOf(2, async (req) => (req.path === '/info' ? { status: 200, body: { ...info, anyTac: false, lineageBps: 150 } } : { status: 404, body: {} }), c);
+  const priced = await makeAdPublisher({ board, handle: Q.handle, claimPriv: Q.p, claimPub: Q.claimPub, keys: Q.keys, name: 'Priced one', now: c.now, everySecs: 60 }).publish();
+  assert.equal(priced.lineageBps, 150); assert.equal(checkAd(priced, c.now()), priced);
+  assert.deepEqual(Object.keys(priced).filter((k) => !AD_MEMBERS.includes(k)), []);
+  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad) && !(k in priced)), [], 'and the list has no member the publisher never posts');
   assert.deepEqual(REVERSE_MEMBERS.filter((k) => !(k in ad.reverse)), []);
 });
 

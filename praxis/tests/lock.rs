@@ -1,0 +1,54 @@
+//! Two makers, one lock: each share opens with the right values, and the two scalars add up to the lock's key
+use ark_bn254::{Fq, Fr};
+use ark_ff::{BigInteger, Field, PrimeField};
+use k256::elliptic_curve::sec1::ToEncodedPoint;
+use num_bigint::BigUint;
+use tacit_praxis::enc::{Builder, Lin};
+use tacit_praxis::file::{read, write};
+use tacit_praxis::lock::{header, lock_point, lock_secret, make, open, TOY};
+use tacit_praxis::system::System;
+
+/// the same system for makers (no solution known) and the opener
+fn statement(solution: bool) -> (System<Fr>, Vec<Fr>) {
+    let p = BigUint::from_bytes_le(&Fq::MODULUS.to_bytes_le());
+    let x = if solution { Fq::from(987654321u64) } else { Fq::from(2u64) };
+    let y = if solution { Fq::from(12345u64) * x.inverse().unwrap() } else { Fq::from(3u64) };
+    let big = |v: Fq| BigUint::from_bytes_le(&v.into_bigint().to_bytes_le());
+    let mut b = Builder::<Fr>::new(p.clone(), 8);
+    let (xw, yw) = (b.alloc(&big(x)), b.alloc(&big(y)));
+    b.enforce(&[(Lin::word(xw), Lin::word(yw))], &Lin::constant(&p - 12345u32));
+    b.finish()
+}
+
+#[test]
+fn two_makers_one_lock() {
+    let (blank, _) = statement(false);
+    let h = header(&blank, &TOY, [7u8; 32], [1u64, 2, 3, 4, 5].map(Fr::from));
+    let made: Vec<_> = (0..2).map(|_| {
+        let (share, ct) = make(&blank, &h);
+        let mut file = vec![];
+        write(&mut file, &h, &ct).unwrap();
+        (share, file)
+    }).collect();
+    let shares: Vec<_> = made.iter().map(|m| m.0.clone()).collect();
+    assert_ne!(shares[0].point, shares[1].point);
+    let point = lock_point(&h, &shares).expect("both shares verify");
+
+    let (system, values) = statement(true);
+    let scalars: Vec<_> = made.iter().map(|(share, file)| {
+        let (h2, ct) = read(&mut &file[..]).unwrap();
+        assert_eq!(h2, h);
+        open(&system, &values, &h2, share, &ct).expect("opens")
+    }).collect();
+    let secret = k256::SecretKey::from_slice(&lock_secret(&scalars)).unwrap();
+    assert_eq!(secret.public_key().to_encoded_point(true).as_bytes(), point);
+
+    // a share published against another maker's file is caught
+    let (_, ct) = read(&mut &made[0].1[..]).unwrap();
+    assert!(open(&system, &values, &h, &shares[1], &ct).is_err());
+    // and a point nobody can sign for is refused
+    let mut forged = shares[0].clone();
+    forged.point = shares[1].point;
+    assert!(!forged.verify(&h));
+    assert!(lock_point(&h, &[forged]).is_none());
+}

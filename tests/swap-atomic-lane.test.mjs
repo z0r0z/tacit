@@ -78,7 +78,7 @@ const FAKE = `
       if (S.mode === 'none') throw new Error('No provider can take that amount.');
       const b2e = dir === 'b2e', blocked = S.mode === 'blocked';
       const q = { dir, provider: { id: 'p1', name: 'Test provider' }, pay: amount, get: ((b2e ? (amount * 304n) / 10n : (amount * 10n) / 304n) * (S.cut ? 99n : 100n)) / 100n, rate: blocked ? 29.4 : 30.4, market: 30.62, vsMarketBps: blocked ? -410 : -72, feeBps: 40, etaSecs: 780,
-        networkFeeSats: b2e ? 1200 : 0, takeFeeSats: b2e ? null : 500, expiresAt: now() + (S.ttl || 300), highFee: S.highFee ? { sats: 1200, bps: 1200 } : null, warnings: S.warn ? ['The provider holds less than this right now.'] : [], blocked: blocked ? 'the provider quotes 4.1% under the market' : null, ref: { n: calls.quote.length } };
+        networkFeeSats: b2e ? 1200 : 0, takeFeeSats: b2e ? null : 500, expiresAt: now() + (S.ttl || 300), highFee: S.highFee ? { sats: 1200, bps: 1200, ...(S.fairPay != null ? { fairPay: S.fairPay } : {}) } : null, warnings: S.warn ? ['The provider holds less than this right now.'] : [], blocked: blocked ? 'the provider quotes 4.1% under the market' : null, ref: { n: calls.quote.length } };
       // (a swap that three providers fill: the plan beside the quote, as fastbridge-pair.js shapes it)
       if (S.mode === 'split') {
         const part = (name, pay) => ({ provider: { id: name, name }, pay, get: (pay * 304n) / 10n, ref: {} });
@@ -211,8 +211,9 @@ console.log('a provider: the switch appears, and the lane opens');
   await page.waitForFunction(() => /Sign in to swap/.test(document.querySelector('#a-go').textContent));
   ok(/From.*Bitcoin/.test(await text(page, '#a-pay')) && /To.*Ethereum, private/.test(await text(page, '#a-get')) && (await page.$$('#a-pay-coin svg use')).length === 1, 'BTC is paid from Bitcoin and ETH comes to the private balance, each with its mark');
   ok((await page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-btc' && (await page.$eval('#a-get-coin use', (u) => u.getAttribute('href'))) === '#tk-teth', 'the marks are the real BTC and tETH symbols');
+  ok(!seen.some((u) => /\/trade\/btc\.js/.test(u)), 'a visitor who only looks does not fetch the wallet\'s modules');
   await page.click('#a-go');
-  await page.waitForFunction(() => window.__btc.unlocked && /Balance 0\.5 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => window.__btc?.unlocked && /Balance 0\.5 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
   ok(true, 'opening the key reads the balance: Balance 0.5 BTC');
   const opened = await atom(page, 'A.opened');
   ok(opened.length === 1 && opened[0].priv && opened[0].hasT && opened[0].hasUx && opened[0].walletIsGetter === 'function' && opened[0].pubHex.startsWith('02ab'), 'the pair client is opened once, with tacit.js, the key, the pool wallet and the page\'s Ethereum wallet');
@@ -392,7 +393,7 @@ console.log('a failed start, and the key not open');
   const { page } = await fresh({ ads: [ad()] });
   await open(page);
   await page.click('#a-go');
-  await page.waitForFunction(() => window.__btc.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => window.__btc?.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
   await atom(page, '(A.failStart = true, 0)');
   await type(page, '0.01');
   await page.waitForFunction(() => !document.querySelector('#a-go').disabled);
@@ -408,7 +409,7 @@ console.log('the wallet locks, and another key opens in the same tab');
   const { page } = await fresh({ ads: [ad()] });
   await open(page);
   await page.click('#a-go');
-  await page.waitForFunction(() => window.__btc.unlocked && /Balance 0\.5 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => window.__btc?.unlocked && /Balance 0\.5 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
   await type(page, '0.01');
   await page.click('#a-go');
   await page.waitForFunction(() => document.querySelectorAll('#a-sent [data-rec]').length === 1, null, { timeout: 8000 });
@@ -436,7 +437,7 @@ console.log('a quote near its end is renewed before a press, and a renewed quote
   const { page } = await fresh({ ads: [ad()] });
   await open(page);
   await page.click('#a-go');
-  await page.waitForFunction(() => window.__btc.unlocked && /Balance 0\.5 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => window.__btc?.unlocked && /Balance 0\.5 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
   await atom(page, '(A.ttl = 120, 0)');
   await type(page, '0.01');
   ok((await text(page, '#a-out')) === '0.304', 'a quote with two minutes left is shown');
@@ -460,7 +461,7 @@ console.log('a provider that cannot hold its quote: a new quote is asked for and
   const { page } = await fresh({ ads: [ad()] });
   await open(page);
   await page.click('#a-go');
-  await page.waitForFunction(() => window.__btc.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => window.__btc?.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
   await type(page, '0.01');
   await atom(page, '(A.failStart = "requote", 0)');
   const asked = (await atom(page, 'A.calls.quote')).length;
@@ -475,7 +476,7 @@ console.log('a Bitcoin fee that is a large share of the amount is accepted befor
   const { page } = await fresh({ ads: [ad()] });
   await open(page);
   await page.click('#a-go');
-  await page.waitForFunction(() => window.__btc.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => window.__btc?.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
   await atom(page, '(A.highFee = true, 0)');
   await type(page, '0.01');
   await page.waitForFunction(() => /Accept the fee/.test(document.querySelector('#a-go').textContent), null, { timeout: 5000 });
@@ -487,6 +488,66 @@ console.log('a Bitcoin fee that is a large share of the amount is accepted befor
   await page.waitForFunction(() => window.__atom.calls.start.length === 1, null, { timeout: 5000 });
   ok((await atom(page, 'A.calls.start[0].feeAccepted')) === true, 'the swap starts with the fee accepted');
   await page.close();
+}
+
+console.log('a high Bitcoin fee offers the larger swap that makes it small, in one tap, when that can be made');
+{
+  const { page } = await fresh({ ads: [ad()] });
+  await open(page);
+  await page.click('#a-go');
+  await page.waitForFunction(() => window.__btc?.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  const fee = (pg = page) => pg.waitForFunction(() => /Accept the fee/.test(document.querySelector('#a-go').textContent), null, { timeout: 5000 });
+  const gone = async (amt, why, pg = page) => { await type(pg, amt); await fee(pg); const l = await text(pg, '#a-q'); ok(!(await pg.$('#a-q button.link')) && /Accept it, or swap more\./.test(l), `${why}: no button, the line is as it was (${l})`); };
+  await atom(page, '(A.highFee = true, A.fairPay = 2500000, 0)');           // the quote says 0.025 BTC is the amount at which the fee is small
+  await type(page, '0.01');
+  await fee();
+  const line = await text(page, '#a-q');
+  ok(/^Network fee ≈ 1,200 sats \(12\.0% of the amount\)\. Accept it, or swap 0\.025 BTC instead \(fee about 4\.8%\)\.$/.test(line), `the line offers the amount, and the share it would be (${line})`);
+  ok((await text(page, '#a-q button.link')) === 'swap 0.025 BTC instead' && (await page.getAttribute('#a-q button.link', 'data-quick')) === '0.025', 'on a button that carries the amount');
+  await SHOT(page, 'fee-nudge');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bx = await page.$eval('#a-q button.link', (b) => { const r = b.getBoundingClientRect(); return { l: r.left, r: r.right, w: document.documentElement.clientWidth, sw: document.documentElement.scrollWidth }; });
+  ok(bx.l >= 0 && bx.r <= bx.w && bx.sw <= bx.w, `on a phone the button is inside the screen and the page does not scroll sideways (${JSON.stringify(bx)})`);
+  await page.$eval('#a-q', (e) => e.scrollIntoView({ block: 'center' }));
+  await SHOT(page, 'fee-nudge-phone');
+  await page.setViewportSize({ width: 1100, height: 1100 });
+  ok(/Accept the fee/.test(await text(page, '#a-go')), 'and the way to accept the fee stays the main button');
+  await atom(page, '(A.highFee = false, 0)');                                // the larger swap has a small fee
+  await page.click('#a-q button.link');
+  await page.waitForFunction(() => /^Swap BTC → ETH$/.test(document.querySelector('#a-go').textContent.trim()), null, { timeout: 5000 });
+  ok((await page.inputValue('#a-amt')) === '0.025', 'one tap fills the amount in');
+  ok((await atom(page, 'A.calls.quote.at(-1).amount')) === '2500000' && (await atom(page, 'A.calls.start.length')) === 0, 'a quote is asked at it, and nothing is started by the tap');
+  // not offered: more than the provider takes (and than the balance holds), more than the balance holds but not more than the provider takes, and a quote that names no amount
+  await atom(page, '(A.highFee = true, A.fairPay = 200000000, 0)');
+  await gone('0.011', 'an amount over what any provider takes');
+  await atom(page, '(A.fairPay = 60000000, 0)');
+  await gone('0.012', 'an amount the provider takes but the balance cannot pay with its fee');
+  await atom(page, '(A.fairPay = null, 0)');
+  await gone('0.013', 'a quote that names no amount');
+  // a tidy amount: rounded up to two digits, so what is offered is never below the amount at which the fee is small
+  await atom(page, '(A.fairPay = 2510000, 0)');
+  await type(page, '0.014'); await fee();
+  ok((await text(page, '#a-q button.link')) === 'swap 0.026 BTC instead' && (await page.getAttribute('#a-q button.link', 'data-quick')) === '0.026', `0.0251 is offered as 0.026 (${await text(page, '#a-q button.link')})`);
+  // ETH for Bitcoin: the same, in ETH, against the ETH balance
+  await page.click('#a-flip');
+  await atom(page, '(A.fairPay = 2500000, 0)');
+  await type(page, '0.01'); await fee();
+  ok((await text(page, '#a-q button.link')) === 'swap 0.025 ETH instead' && (await page.getAttribute('#a-q button.link', 'data-quick')) === '0.025', `ETH for Bitcoin offers ETH (${await text(page, '#a-q')})`);
+  await atom(page, '(A.fairPay = 900000000, 0)');                          // 9 ETH of the 4 held, with nothing in the wallet to add
+  await gone('0.011', 'an amount over the ETH that can be paid');
+  await page.close();
+  // the provider's own limit, with a balance (5 BTC) that is not in the way: 1.5 BTC is more than the provider takes (1 BTC)
+  const big = await fresh({ ads: [ad()] });
+  await atom(big.page, '(A.bal = { sats: 500000000n, eth: 400000000n }, 0)');
+  await open(big.page);
+  await big.page.click('#a-go');
+  await big.page.waitForFunction(() => window.__btc?.unlocked && /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
+  await atom(big.page, '(A.highFee = true, A.fairPay = 150000000, 0)');
+  await gone('0.01', 'an amount over what the provider takes, with the balance to pay it', big.page);
+  await atom(big.page, '(A.fairPay = 90000000, 0)');
+  await type(big.page, '0.011'); await fee(big.page);
+  ok((await text(big.page, '#a-q button.link')) === 'swap 0.9 BTC instead', `and 0.9 BTC, which it takes, is offered (${await text(big.page, '#a-q button.link')})`);
+  await big.page.close();
 }
 
 console.log('links, the address and a reload');

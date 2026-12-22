@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText } from '/shop/cards.js?cb=d89ad07e';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=6223144b';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=ef216c9b';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=21d160ab';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
-import { mountMarket } from '/shop/market.js?cb=0491ec57';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=139f6e6e';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -28,9 +28,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const SUB = { addresses: null, cards: 'Buy and sell NFTs with TAC or ETH, one transaction, the card straight from the seller. Or pay privately from your shielded balance, and nobody can tie the purchase to it.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
-  // a vanity-address card is named by its address (read from the market once the picture is drawn): the shortened address, not the 77-digit token id
+  // a vanity-address card is named by its address (read from the market once the picture is drawn): the shortened address, not the 77-digit token id; a .wei or .gwei name by the
+  // name its tokenURI gives (the id is a 77-digit hash)
   const cardName = (collection, id) => {
-    const m = kindOf(collection, id) === 'vanity' ? art.get(keyOf(collection, id)) : null;
+    const m = ['vanity', 'wns', 'gns'].includes(kindOf(collection, id)) ? art.get(keyOf(collection, id)) : null;
     return m && m !== 'wait' && m.name ? m.name : cardNameBase(collection, id);
   };
   const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
@@ -97,7 +98,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const j = await (await fetch(`${SALES_API}?limit=50`, { signal: AbortSignal.timeout(8000) })).json();
       if (!j?.ok || !Array.isArray(j.sales)) return;
       C.sales = { sales: j.sales.filter((x) => collectionOf(x.c) && /^\d{1,78}$/.test(String(x.id)) && /^\d+$/.test(String(x.price))), stats: j.stats };
-      C.sales.sales.forEach((x, i) => { if (i < 8) wantArt(x.c, x.id); const k = keyOf(x.c, x.id); if (!(k in C.last)) C.last[k] = x; });
+      C.sales.sales.forEach((x) => { const k = keyOf(x.c, x.id); if (!(k in C.last)) C.last[k] = x; });
       render(); renderMine();
     } catch { /* the shelf is as it was */ }
   }
@@ -173,7 +174,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <line class="fut" x1="${xn}" y1="${yn}" x2="${x1}" y2="${y1}"/><line class="past" x1="${x0}" y1="${y0}" x2="${xn}" y2="${yn}"/>
       <circle class="end" cx="${x1}" cy="${y1}" r="3.5"/><circle class="dot" cx="${xn}" cy="${yn}" r="5.5"/>
       ${lab(x1, 14, 'end', `up to ${amountSafe(o.endPrice, o.eth ? 5 : 4)} ${sym}`)}
-      ${lab(Math.min(Math.max(xn, 24), x1 - 24), Math.max(yn - 11, 24), 'middle', 'now', 'now')}
+      ${lab(Math.min(Math.max(xn, 24), x1 - 24), c.frac > 0.7 ? yn + 20 : Math.max(yn - 11, 24), 'middle', 'now', 'now')}
       ${lab(x0, H - 2, 'start', `began ${amountSafe(o.startPrice, o.eth ? 5 : 4)}`)}${lab(x1, H - 2, 'end', `ends in ${leftText(c.left)}`)}</svg>`;
   }
   // how a holder takes an offer, said once above the offers
@@ -186,7 +187,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       : o.anyId && tokenId === null ? `<button class="btn" type="button" data-sellto="${o.id}" aria-expanded="${C.sellTo?.id === String(o.id)}" ${off ? 'disabled' : ''}>Sell a ${esc(name)} card to this offer</button>` : '';
     const note = mineBid ? '<p class="ofhow">This is your offer. Its money stays locked until a holder sells to it, it ends, or you cancel; what is not used comes back.</p>'
       : !o.anyId && !holds ? '<p class="ofhow">Only the holder of this card can sell to this offer.</p>' : '';
-    return `<div class="ofcard${o.climbs ? ' rising' : ''}">
+    return `<div class="ofcard${o.climbs ? ' rising' : ''}${mineBid ? ' mine' : ''}">
       <div class="ofhead"><span class="ofbadge">${o.climbs ? '▲ Rising offer' : 'Offer'}</span><span class="ofwhat">${o.anyId ? `for any ${esc(name)} card` : 'for this card'}</span><span class="ofwho">from ${addrLink(o.bidder)}${mineBid ? ' (you)' : ''}</span></div>
       <div class="ofbody"><div class="ofnow"><span class="ofp">${nowAmt(o)}</span><small>${o.climbs ? 'pays this now, and the price keeps rising' : `a fixed price · ${esc(left)} left`}</small></div>${o.climbs ? climbSvg(o) : ''}</div>
       ${note}${act}</div>`;
@@ -482,7 +483,29 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       return [...await logsBetween(address, topics, from, mid), ...await logsBetween(address, topics, mid + 1, to)];
     }
   }
-  const SETTLE = 12, kept = { to: CARDS_FROM_BLOCK - 1, logs: [] };
+  // The scan of the shop's events is kept in this browser (compacted: what still stands, and bare marks for what ended), so a return visit reads only the blocks after the last
+  // visit's, less 64 of them, and not every event since the shop was deployed (about 140 KB from a public node). It is a head start and no more: every listing it gives is still
+  // checked against the chain (stillGood) before it is shown, and a copy that is not whole for this shop and start block is ignored.
+  const SETTLE = 12, SCAN_KEY = 'tacit-shop-cards-scan-v1', kept = { to: CARDS_FROM_BLOCK - 1, logs: [] };
+  try { const s = SHOP && validCardsScan(JSON.parse(localStorage.getItem(SCAN_KEY) || 'null'), SHOP, CARDS_FROM_BLOCK); if (s) { kept.to = s.to; kept.logs = s.logs; } } catch { /* no copy, or not readable: read it all */ }
+  // A first visit has no copy: it starts from our node's fold of the shop's events (one read, SCAN_API) and reads from a public node only the blocks after it. The same checks apply as to
+  // the browser's own copy (validCardsScan), and each listing is still checked against the chain before it is shown; an answer that does not come or is not whole leaves the read to start
+  // from the shop's first block, as before.
+  let seeded = false;
+  async function seedScan() {
+    if (seeded || !SHOP || kept.to >= CARDS_FROM_BLOCK) return;
+    seeded = true;
+    try {
+      const s = validCardsScan(await (await fetch(SCAN_API, { signal: AbortSignal.timeout(7000) })).json(), SHOP, CARDS_FROM_BLOCK);
+      if (s && s.to > kept.to) { kept.to = s.to; kept.logs = s.logs; }
+    } catch { /* read it all from the chain */ }
+  }
+  let scanSavedAt = 0;
+  function saveScan() {
+    if (Date.now() - scanSavedAt < 60e3) return;
+    scanSavedAt = Date.now();
+    try { const j = JSON.stringify(cardsScan(SHOP, CARDS_FROM_BLOCK, kept.to, kept.logs)); if (j.length < 1.5e6) localStorage.setItem(SCAN_KEY, j); } catch { /* no room: the next visit reads it all */ }
+  }
   let shelfGen = 0;
   // The shelf as soon as it can be shown: the copy this browser kept from its last visit, then the API's validated shelf (one read), both before the chain is read. The chain
   // read (below) still runs, to confirm them and to know every live listing of each seller; it only redraws the page when it finds something different.
@@ -491,7 +514,6 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const now = BigInt(Math.floor(Date.now() / 1000));
     C.list = list.filter((x) => x.listing.expiry >= now); C.loaded = true; C.failed = false;
     render(); renderMine();
-    for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
   }
   async function fastShelf() {
     if (C.loaded || C.fastBusy) return;
@@ -516,9 +538,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!SHOP) { C.loaded = true; render(); return; }
     const gen = ++shelfGen;                               // one shelf at a time: a read that started earlier and ends later is dropped
     try {
+      await seedScan();
       const head = Number(BigInt(await rpc('eth_blockNumber', []))), settled = head - SETTLE, at = (l) => Number(BigInt(l.blockNumber));
+      if (kept.to > head) { kept.to = CARDS_FROM_BLOCK - 1; kept.logs = []; }       // a start past the chain's head is not one: read it all
       const fresh = kept.to < head ? await logsBetween(SHOP, [Object.values(CARD_TOPICS)], kept.to + 1, head) : [];
-      if (settled > kept.to) { kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.to = settled; }
+      if (settled > kept.to) { kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.logs = compactCards(kept.logs); kept.to = settled; saveScan(); }
       const logsNow = [...kept.logs, ...fresh.filter((l) => at(l) > kept.to)];
       const folded = foldCards(logsNow);
       C.allLive = foldCards(logsNow, undefined, { all: true });
@@ -534,7 +558,6 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     } catch { if (gen !== shelfGen) return; C.failed = !C.loaded; }
     if (C.sameShelf) { C.sameShelf = false; renderMine(); } else { render(); renderMine(); }
     chainCheck();
-    for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
     readHybrids(C.list.filter((x) => kindOf(x.listing.collection, x.listing.tokenId) === 'zorgz').map((x) => x.listing.tokenId));
   }
   // each listing against its collection and the shop, in one read: still the seller's card, the shop still approved, not sold or called back
@@ -644,7 +667,20 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       }
     }
   }
+  // A picture is read when its place comes near the screen, not for every card on the shelf at once: each placeholder drawn is watched (the chips' own are asked
+  // for on their own timer). Without IntersectionObserver every placeholder is read as soon as it is drawn.
+  let artSeen = null, artWatching = false;
+  function watchArt() {
+    artWatching = false;
+    const want = (el) => { const k = el.dataset.art, i = k.lastIndexOf(':'); wantArt(k.slice(0, i), BigInt(k.slice(i + 1))); };
+    const waiting = [...document.querySelectorAll('div.art.wait[data-art]')].filter((el) => !el.closest('.kcthumb'));
+    if (!('IntersectionObserver' in window)) return waiting.forEach(want);
+    artSeen?.disconnect();
+    artSeen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { artSeen.unobserve(e.target); want(e.target); } }, { rootMargin: '500px 200px' });
+    for (const el of waiting) artSeen.observe(el);
+  }
   const artTag = (collection, id) => {
+    if (!artWatching) { artWatching = true; setTimeout(watchArt, 0); }      // (once the drawing that asked is on the page)
     const k = keyOf(collection, id), m = art.get(k), name = esc(cardName(collection, id));
     if (m && m !== 'wait' && m.image) return `<img class="art" data-art="${esc(k)}" alt="${name}" src="${esc(m.image)}" decoding="async">`;
     // not read yet (a pulsing skeleton) or no art to show (a still tile): a block, not an image without a source
@@ -653,8 +689,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // a fixed, known-good card from each collection, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned from the
   // shelf (which may have none of a kind for sale right now) and never fetched more than once
   const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n], milady: [MILADY, 1n], aeon: [AEON, 1n], face: [FACE, 1n] };
-  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, vanity: VANITY_MARKET };
+  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, vanity: VANITY_MARKET, normies: NORMIES, wns: WNS, gns: GNS };
+  // the newer collections' chips are a static 64 px picture of one real card (dapp/shop/chips/, about half a kilobyte each, rendered from the card's own on-chain art): nothing is asked of
+  // the server or the chain for a chip, the picture is in the page's own files and cached with them
+  const CHIP_STATIC = { normies: ['/shop/chips/normies.webp', 'Normie #1'], wns: ['/shop/chips/wns.webp', 'x.wei'], gns: ['/shop/chips/gns.webp', 'ai.gwei'] };
   const chipThumb = (kind) => {
+    const st = CHIP_STATIC[kind];
+    if (st) return `<span class="kcthumb"><img class="art" src="${st[0]}" width="20" height="20" alt="" title="${esc(st[1])}" loading="lazy" decoding="async"></span>`;
     const c = CHIP_CARD[kind];
     if (!c) return '';
     setTimeout(() => wantArt(c[0], c[1]), 2500);        // after the cards: a 22 px circle must not take a slot from a card's picture
@@ -889,7 +930,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const status = shut ? '<p class="cm-meta">Selling this collection here opens soon.</p>' : l ? `<div class="cprices">${l.listing.priceTac > 0n ? priceLine(l.listing.priceTac, false) : ''}${l.listing.priceEth > 0n ? priceLine(l.listing.priceEth, true) : ''}</div><p class="cm-meta">On sale · ${esc(untilText(l.listing.expiry))}</p>` : '<p class="cm-meta">In your wallet, not on sale.</p>';
     return `<div class="cm">${headHtml(m.collection, m.tokenId)}
         <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>
-          ${kindOf(m.collection, m.tokenId) === 'vanity' ? '' : `<button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`}</div>
+          ${['vanity', 'wns', 'gns'].includes(kindOf(m.collection, m.tokenId)) ? '' : `<button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`}</div>
         ${offersHtml(m.collection, m.tokenId, true)}
         ${aboutHtml(m.collection, m.tokenId)}
         ${historyHtml(m.collection, m.tokenId)}
@@ -1337,15 +1378,17 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       return cards.filter((c, i) => sameAddress(decodeAddress(out[i]), who));
     } catch { return null; }
   }
-  // A wallet's vanity tokens: Blockscout lists them by holder (public, no key), then each is checked against the market's own ownerOf. Only when the shop sells the collection.
-  async function vanityMine(who) {
-    if (C.open[lcAddr(VANITY_MARKET)] === false) return [];
+  // A wallet's tokens of the collections that are not scanned by id (vanity addresses, Normies, .wei and .gwei names): Blockscout lists them by holder (public, no key), then each is checked
+  // against the collection's own ownerOf. Only for a collection the shop sells; one that fails to answer leaves only its own cards out.
+  const vanityMine = async (who) => (await Promise.all(WIDE.map((col) => wideMine(who, col.address)))).flat();
+  async function wideMine(who, collection) {
+    if (C.open[lcAddr(collection)] === false) return [];
     try {
       const out = [];
       let next = '';
       for (let page = 0; page < 5; page++) {
-        const j = await (await fetch(`https://eth.blockscout.com/api/v2/tokens/${VANITY_MARKET}/instances?holder_address_hash=${who}${next}`, { signal: AbortSignal.timeout(10000) })).json();
-        for (const x of Array.isArray(j?.items) ? j.items : []) if (/^\d{1,78}$/.test(String(x.id))) out.push({ collection: VANITY_MARKET, tokenId: BigInt(x.id) });
+        const j = await (await fetch(`https://eth.blockscout.com/api/v2/tokens/${collection}/instances?holder_address_hash=${who}${next}`, { signal: AbortSignal.timeout(10000) })).json();
+        for (const x of Array.isArray(j?.items) ? j.items : []) if (/^\d{1,78}$/.test(String(x.id))) out.push({ collection, tokenId: BigInt(x.id) });
         const np = j?.next_page_params;
         if (!np) break;
         next = '&' + new URLSearchParams(Object.entries(np).map(([k, v]) => [k, String(v)])).toString();
@@ -1365,7 +1408,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     try {
       const indexed = await fromIndex(who);
       if (stale()) return;
-      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; for (const m of C.mine) wantArt(m.collection, m.tokenId); readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
+      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
       const want = await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
       if (want.some((n) => n === null)) throw new Error('unread');
       const head = want[COLLECTIONS.findIndex((c) => c.address === ZOMBI)] > 0n ? Number(BigInt(await rpc('eth_blockNumber', []))) : 0;
@@ -1389,7 +1432,6 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (stale()) return;
       found.push(...vm);
       C.mine = found;
-      for (const m of found) wantArt(m.collection, m.tokenId);
       readHybrids(found.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId));
     } catch { if (!stale()) C.mine = 'failed'; }
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }
