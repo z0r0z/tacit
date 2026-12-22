@@ -102,7 +102,7 @@ reset();
   assert.equal(built.shares, shares); assert.equal(built.fee, DEPOSIT_FEE); assert.equal(built.refund, OWNER.slice(2));
   // the order: the node has the spend, then the wallet is asked, then (and only then) the card says accepted, and once
   const order = calls.filter((c) => c === 'POST /spend' || c === 'SEND' || c.startsWith('stage:'));
-  assert.deepEqual(order, ['stage:sending', 'stage:fee', 'stage:proof', 'POST /spend', 'stage:wallet', 'SEND', 'stage:accepted', 'stage:landed']);
+  assert.deepEqual(order, ['stage:sending', 'stage:fee', 'stage:proof', 'POST /spend', 'stage:wallet', 'SEND', 'stage:sent', 'stage:accepted', 'stage:landed']);
   assert.equal(stages.filter(([s]) => s === 'accepted').length, 1, 'two queued polls did not tell the page "accepted" again');
   assert.equal(out.txHash, `0x${'ee'.repeat(32)}`);
   assert.equal(out.receipt.status, 'landed');
@@ -426,6 +426,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   assert.equal(original[0].uncertain, true);
   assert.equal(original[0].reclaim.amount, '300000');
   assert.ok(!calls.includes('stage:accepted'));
+  assert.ok(!calls.includes('stage:sent'), 'an uncertain send is never shown as sent');
   for (const receipt of [
     null, { status: 'queued' }, { status: 'missing' }, { status: 'refused', error: 'mempool is full' },
     { status: 'refused' }, { status: 'landed', id: 'other' }, { status: 'landed', id: ID, matched: 'effects' },

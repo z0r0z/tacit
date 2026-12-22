@@ -75,6 +75,7 @@ function journey(key) {
         return arg(data, 1) * scale;
       case '0xdd62ed3e': return 2n ** 255n;
       case '0x70a08231': return arg(data, 0) === BigInt(escrow) ? chain.have : chain.thin ? 1n : 10n ** 24n;
+      case '0xa7bd6f1b': case '0xabbdf9af': return 0n;   // owed on the core, ran on the router
       case '0xf4c04d8f': return escrow;
       case '0x5e0d443f':
         if (arg(data, 0) === 0n) return arg(data, 2) / 10n ** 12n;
@@ -104,7 +105,8 @@ function journey(key) {
         return chain.outcome ? { transactionHash, blockHash: hash, status: chain.outcome === 'mined' ? '0x1' : '0x0' } : null;
       },
       intentReads: (to, data) => {
-        assert.equal(to.toLowerCase(), sourceId === 4 ? '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' : dai);
+        if (data.startsWith('0x70a08231')) assert.equal(to.toLowerCase(), sourceId === 4 ? '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' : dai);
+        else assert.match(data, /^0x(a7bd6f1b|abbdf9af)/, 'only the core credit and the router run are read besides');
         return config.readEach(to, data);
       },
       intentReceipt: async transactionHash => chain.outcome ? { transactionHash, blockHash: hash, status: chain.outcome === 'mined' ? '0x1' : '0x0' } : null,
@@ -272,7 +274,7 @@ for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold', 'eth', 'wsteth-eth'])
     assert.equal(run.act, 'run');
     chain.outcome = 'reverted';
     await ready.runSwap(run.swap, run.act);
-    assert.match(messages.at(-1), /Waiting for confirmation/);
+    assert.match(messages.at(-1), /Waiting for Ethereum to confirm it/);
     assert.equal(txs[1].data, restored.api.intentCall('execute', intent));
     chain.time = Number(intent.deadline + 1n) * 1000;
     chain.outcome = 'mined';
@@ -302,7 +304,7 @@ for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold', 'eth', 'wsteth-eth'])
     const run = await waiting.action();
     assert.equal(run.act, 'run');
     await waiting.runSwap(run.swap, run.act);
-    assert.match(messages.at(-1), /Waiting for confirmation/);
+    assert.match(messages.at(-1), /Waiting for Ethereum to confirm it/);
     assert.equal((await waiting.w.intents())[0].status, 'pending');
     // The first submission was dropped. A new session still offers the funded swap.
     chain.outcome = 'mined';
@@ -310,7 +312,7 @@ for (const key of ['usdc', 'usdt', 'usds', 'usde', 'bold', 'eth', 'wsteth-eth'])
     const next = await retry.action();
     assert.equal(next.act, 'run');
     await retry.runSwap(next.swap, next.act);
-    assert.match(messages.at(-1), /Waiting for confirmation/);
+    assert.match(messages.at(-1), /Waiting for Ethereum to confirm it/);
     assert.equal(txs[2].data, txs[1].data);
     assert.equal(txs[2].to, C.calls);
     chain.have = 0n;

@@ -26,7 +26,7 @@ function fixture() {
     getItem: () => data, setItem: (_, text) => { data = text; },
   } });
   T.configure({ owner: account, exitAndCall: true, pollMs: 0, sendTx: async () => hash,
-    intentReceipt: async () => receipt, intentReads: async () => Array(3).fill(word('0x3e8')) });
+    intentReceipt: async () => receipt, intentReads: async (to, data) => Array(3).fill(word(data.startsWith('0x70a08231') ? '0x3e8' : '0x0')) });
   return list => { data = JSON.stringify(list); };
 }
 const publish = (current) => T.publishSwap(wallet.shortAddress(), rows()[0], other, current);

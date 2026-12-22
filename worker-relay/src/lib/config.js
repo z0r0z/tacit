@@ -719,6 +719,9 @@ export const CFG = {
   // an hour). 40 blocks (~15s at that rate) comfortably outpaces mainnet's own ~5 blocks/min production.
   zrouterBlockScanChunk: num('ZROUTER_BLOCK_SCAN_CHUNK', 40),
   zrouterLogScanChunk: num('ZROUTER_LOG_SCAN_CHUNK', 0),   // blocks a log-only chain's zRouter scan reads in a cycle; 0 = POINTS_SCAN_CHUNK
+  // First block each chain's zRouter scan reads on its very first run (0 = start at the chain head, as before). A service that starts after its program's first day sets it to a block
+  // at or before that day's start, so the swaps in between are read and not lost: the cursor is stored the first time only, a later start of the same database ignores it.
+  zrouterStartBlocks: { 1: num('ZROUTER_START_BLOCK_1', 0), 8453: num('ZROUTER_START_BLOCK_8453', 0), 4663: num('ZROUTER_START_BLOCK_4663', 0) },
   zrouterLogMaxChunks: num('ZROUTER_LOG_MAX_CHUNKS', 20),   // chunks a log-only chain's zRouter scan reads in one cycle while its cursor moves
   zrouterLogBudgetSecs: num('ZROUTER_LOG_BUDGET_SECS', 90),  // and the most time it takes over them
   // Wait this many blocks behind head before scanning, so a reorg can't hand out points for a wrap that
@@ -1032,6 +1035,12 @@ export const CFG = {
   pointsTethbtcLpSchedule: opt('POINTS_TETHBTC_LP_SCHEDULE', ''),
   pointsTethbtcLpPocket: opt('POINTS_TETHBTC_LP_POCKET_WEI', ''),
   pointsTethbtcLpPool: opt('POINTS_TETHBTC_LP_POOL', 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79'),
+  // The Starfish bucket (lib/points-sfbucket.js): TAC for Starfish depositors from a pocket of its own, outside the daily pot, paid each UTC day in proportion to the points
+  // the Starfish ledger unlocks that day (POINTS_STARFISH=1 and its exclusion list must be on). Off unless the schedule, the pocket and the end time are all set, with no
+  // default size. POINTS_SFBUCKET_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off", the day's amount shared by points and no point paid more than the cap.
+  pointsSfBucketSchedule: opt('POINTS_SFBUCKET_SCHEDULE', ''),
+  pointsSfBucketPocket: opt('POINTS_SFBUCKET_POCKET_WEI', ''),
+  pointsSfBucketEndSec: opt('POINTS_SFBUCKET_END_SEC', ''),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),

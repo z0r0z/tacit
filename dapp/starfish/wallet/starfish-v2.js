@@ -194,17 +194,17 @@ export function isWholeV2Address(value) {
 
 export function classifyRecipient(value) {
   const s = String(value || '').trim();
-  if (!s) return { kind: 'empty', label: 'A .wei name or tacit2: address to pay privately, or an 0x address to withdraw.' };
+  if (!s) return { kind: 'empty', label: 'A name (.wei, .gwei, .eth) or tacit2: address to pay privately, or an 0x address to withdraw.' };
   if (shortV2Address(s)) return { kind: 'v2-short', label: 'Sends privately, after checking the whole address against this short one.' };
   if (isWholeV2Address(s)) return { kind: 'v2-whole', label: 'Sends privately to this Tacit V2 address.' };
-  if (/^tacit1[:_]/i.test(s) || /^tacit1[0-9a-z]/i.test(s)) return { kind: 'tacit1', label: 'A tacit1 address can’t be paid from here. Ask for their tacit2: address or .wei name.' };
-  if (/^st:eth:/i.test(s)) return { kind: 'stealth', label: 'A stealth address can’t be paid from here. Use a tacit2: address or a .wei name.' };
+  if (/^tacit1[:_]/i.test(s) || /^tacit1[0-9a-z]/i.test(s)) return { kind: 'tacit1', label: 'A tacit1 address can’t be paid from here. Ask for their tacit2: address or name.' };
+  if (/^st:eth:/i.test(s)) return { kind: 'stealth', label: 'A stealth address can’t be paid from here. Use a tacit2: address or a .wei, .gwei or .eth name.' };
   if (/^0x[0-9a-f]{40}$/i.test(s)) return { kind: 'ethereum', label: 'Withdraws to this Ethereum address. The amount and time are public.' };
-  if (/^[^\s.]+\.(?:wei|eth|xyz|com|org)$/i.test(s)) return { kind: 'name', label: /\.wei$/i.test(s) ? 'Sends privately, if this name has a Starfish address.' : 'Only .wei names can be paid from here.' };
-  return { kind: 'unknown', label: 'This is not an address this page can pay. Use a tacit2: address, a .wei name or an 0x address.' };
+  if (/^[^\s.]+\.(?:wei|gwei|eth|xyz|com|org)$/i.test(s)) return { kind: 'name', label: /\.(g?wei|eth)$/i.test(s) ? 'Sends privately, if this name has a Starfish address.' : 'Only .wei, .gwei and .eth names can be paid from here.' };
+  return { kind: 'unknown', label: 'This is not an address this page can pay. Use a tacit2: address, a .wei, .gwei or .eth name, or an 0x address.' };
 }
 /// A form that only withdraws (`withdrawOnly`) takes an Ethereum address; a Starfish address or a .wei name is paid privately, from Send.
-const WITHDRAW_ONLY = 'Withdraw pays an Ethereum address (0x…). To pay a tacit2: address or a .wei name privately, use Send.';
+const WITHDRAW_ONLY = 'Withdraw pays an Ethereum address (0x…). To pay a tacit2: address or a name privately, use Send.';
 export function withdrawRecipient(value) {
   const r = classifyRecipient(value);
   if (r.kind === 'empty') return { kind: 'empty', label: 'The Ethereum address (0x…) the money goes to. The amount and time are public.' };
@@ -381,6 +381,9 @@ function progressPanel(label, progress) {
   if (progress.stage === 'sending' && progress.wallet) {
     title = 'Waiting for your wallet';
     detail = `Confirm the ${noun} in your wallet. Nothing moves until you do.`;
+  } else if (progress.stage === 'sending' && progress.sent) {
+    title = 'Sent';
+    detail = `Your ${noun} is on its way to Ethereum. Nothing more to sign. Waiting for it to run, then for the leader.`;
   } else if (progress.stage === 'accepted') {
     const timing = acceptedTiming(progress);
     title = timing.title;
@@ -858,7 +861,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (ui.busy) return;
     if (!ui.amount && ui.mode !== 'move') return setStatus('Enter an amount.', true);
     if (ui.mode === 'send' && ui.withdrawOnly && classifyRecipient(ui.recipient).kind !== 'ethereum') return setStatus(WITHDRAW_ONLY, true);
-    if (ui.mode === 'send' && classifyRecipient(ui.recipient).kind === 'unknown') return setStatus('Enter a tacit2: address, a .wei name or an Ethereum (0x) address.', true);
+    if (ui.mode === 'send' && classifyRecipient(ui.recipient).kind === 'unknown') return setStatus('Enter a tacit2: address, a .wei, .gwei or .eth name, or an Ethereum (0x) address.', true);
     if (!hasRoot()) {
       // after a reload the page holds the sign-in without its Starfish key: ask for the one signature that brings it back, then go on with what was pressed
       if (!resignable()) return setStatus(NO_ROOT, true);
@@ -881,6 +884,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (stage === 'wallet') {
         ui.progress = { ...base, stage: 'sending', wallet: true };
         ui.status = 'info:Confirm the deposit in your wallet. Nothing moves until you do.';
+      } else if (stage === 'sent') {
+        ui.progress = { ...base, stage: 'sending', wallet: false, sent: true };
+        ui.status = 'info:Sent. Waiting for Ethereum to run it, then for the leader.';
       } else if (stage === 'approve') {
         ui.progress = { ...base, stage: 'sending', wallet: info.step !== 'mining' };
         ui.status = info.step === 'mining' ? 'info:Waiting for the approval to confirm on Ethereum. The deposit comes next.' : 'info:Approve this coin in your wallet (through Permit2). Nothing moves until you also confirm the deposit.';

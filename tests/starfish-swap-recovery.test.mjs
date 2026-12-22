@@ -24,7 +24,12 @@ function fixture(act) {
     setItem: (_, data) => { if (f.full) throw new Error('full'); f.saved = data; },
   } });
   w.configure({ exitAndCall: true,
-    intentReads: async () => Array(3).fill('0x' + f.have.toString(16).padStart(64, '0')),
+    intentReads: async (to, data) => {
+      const what = { '0x70a08231': 'have', '0xa7bd6f1b': 'owed', '0xabbdf9af': 'ran' }[data.slice(0, 10)];
+      assert.ok(what, data);
+      if (f.unread === what) return [null, null, null];
+      return Array(3).fill('0x' + Number(f[what] || 0).toString(16).padStart(64, '0'));
+    },
     intentReceipt: async h => { assert.equal(h, hash); return f.receipt; },
     sendTx: async ({ onWalletPhase }) => {
       onWalletPhase('prepare');
@@ -97,6 +102,65 @@ for (const act of ['run', 'refund']) {
     assert.equal((await w.intentStatus(legacy)).state, 'done');
   });
 }
+
+const withdrawal = (over = {}) => ({ id: '0x' + '5a'.repeat(32), kind: 'send', asset: 3, amount: '1000', recipient: addr, status: 'open', payload: '0x01', ...over });
+// The pending withdrawals and the saved swaps live under different keys: each keeps its own bytes here.
+function withPending(f, list) {
+  globalThis.localStorage.getItem = key => /pend/i.test(key) ? JSON.stringify(list) : f.saved;
+}
+
+test('what the core credited an escrow counts as funds, and an unread credit never reads as none', async () => {
+  for (const act of ['run', 'refund']) {
+    const f = fixture(act);
+    f.have = 0; f.owed = 1000;
+    assert.equal((await w.intentStatus(f.read())).state, act === 'run' ? 'ready' : 'refundable');
+    f.owed = 0; f.unread = 'owed';
+    await assert.rejects(w.intentStatus(f.read()), /endpoints agreed/, act + ' with nothing held');
+    f.have = 1000;
+    assert.equal((await w.intentStatus(f.read())).state, act === 'run' ? 'ready' : 'refundable', 'what is held already settles it');
+  }
+  const f = fixture('run');
+  f.have = 999; f.owed = 1;
+  assert.equal((await w.intentStatus(f.read())).state, 'ready');
+  f.unread = 'owed';
+  await assert.rejects(w.intentStatus(f.read()), /endpoints agreed/, 'part held is not called short on a failed read');
+});
+
+test('a swap the router ran elsewhere is done, and funds that land after it can only be refunded', async () => {
+  const f = fixture('run');
+  f.have = 0; f.ran = 1;
+  assert.equal((await w.intentStatus(f.read())).state, 'done');
+  f.have = 1000;
+  const st = await w.intentStatus(f.read());
+  assert.equal(st.state, 'refundable'); assert.equal(st.ran, true);
+  await assert.rejects(f.submit(), /status changed/, 'the router would refuse a second run');
+  assert.equal(f.calls, 0);
+  f.unread = 'ran';
+  await assert.rejects(w.intentStatus(f.read()), /endpoints agreed/, 'an unread router offers no action');
+  f.unread = null;
+  assert.equal(await w.settleIntent(owner, f.read(), 'refund', false, current), hash);
+  assert.equal(f.calls, 1);
+});
+
+test('an empty expired swap stays listed while its withdrawal may still land, and is never rewritten on that alone', async () => {
+  const f = fixture('refund');
+  f.have = 0;
+  withPending(f, [withdrawal()]);
+  assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'waiting');
+  withPending(f, [withdrawal({ recipient: '0x' + '34'.repeat(20) })]);
+  assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'done', 'another escrow\'s withdrawal does not hold it');
+  withPending(f, { broken: true });
+  await assert.rejects(w.refreshIntent(owner, f.read(), current), /pending history/, 'an unreadable history hides nothing');
+  withPending(f, []);
+  f.saved = JSON.stringify([{ ...JSON.parse(f.saved)[0], status: 'pending', txHash: hash }]);
+  assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'done');
+  assert.equal(f.read().status, 'pending', 'an empty escrow is no proof the refund went through');
+  f.ran = 1;
+  assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'done');
+  assert.equal(f.read().status, 'done', 'the router\'s own word is');
+  f.have = 1000;
+  assert.equal((await w.refreshIntent(owner, f.read(), current)).state, 'refundable', 'and funds that land later show again');
+});
 
 test('an empty escrow alone does not say whether the swap is pending or complete', async () => {
   const f = fixture('run');
