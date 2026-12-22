@@ -263,6 +263,8 @@ export function landingEstimateSeconds(quote, state, receipt) {
 }
 
 // the status line of an accepted submission; its card says the same, with the time so far
+const CONFIRMING = 'The leader says it landed. Confirming on Ethereum…';
+const POSTED = 'Posted to Ethereum. It is waiting for a block to take it.';
 const WAITING = 'Accepted. Waiting for confirmation.';
 function acceptedTiming(progress) {
   // a deposit's proof is accepted before its wallet prompt: its wait starts once it is sent
@@ -382,7 +384,7 @@ function progressPanel(label, progress) {
     if (progress.payload) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
-    detail = 'Posted to Ethereum. It is waiting for a block to take it.';
+    detail = POSTED;
   } else if (progress.stage === 'superseded') {
     title = 'Input already spent';
     detail = 'The wallet found a spent input but could not verify this payment. Check activity before trying again.';
@@ -516,7 +518,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (!landed && ui.progress?.id && !['sending', 'landed'].includes(ui.progress.stage)) landed = ui.landed.get(String(ui.progress.id));
       const showLanded = () => {
         ui.progress = { ...ui.progress, id: landed.id, stage: 'landed', seen: landed.seen === true, receipt: landed, height: landed.height, txHash: txHashOf(landed) };
-        ui.status = 'info:' + (landed.matched === 'effects' ? effectsText(landed) : landed.seen ? 'Final on Ethereum.' : 'The leader says it landed. Confirming on Ethereum…');
+        ui.status = 'info:' + (landed.matched === 'effects' ? effectsText(landed) : landed.seen ? 'Final on Ethereum.' : CONFIRMING);
       };
       const landedCard = landed && !ui.busy && wallet === binding() && (ui.progress === card || ui.progress?.id === landed.id);
       // An older queued read must not undo a landing reported during that read.
@@ -554,7 +556,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
             ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
           } else {
             ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : WAITING}`;
+            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? CONFIRMING : WAITING}`;
           }
         } else if (landedCard && !next) showLanded();
       }
@@ -648,7 +650,11 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const echoed = ui.progress && (ui.status === 'info:' + WAITING || /^error:The node refused this submission/.test(ui.status));
     const recoveries = ui.pending.filter(row => row.revertedTx || unsure(row));
     if (ui.progress?.stage === 'uncertain' && !recoveries.some(row => row.id === ui.progress.id)) recoveries.push(ui.progress);
+    // Keep the active card and its recovery controls. A different send may have been superseded.
+    const otherSpent = ui.progress && ui.progress.stage !== 'superseded' && ui.pending.some(row => row.id === ui.progress.id) &&
+      [...(scanResults.get(binding())?.values() ?? [])].some(result => result.stage === 'superseded');
     const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '')
+      + (otherSpent ? '<p class="v2-note" role="status"><strong>Input already spent.</strong> The wallet could not verify an earlier payment. Check activity before trying it again.</p>' : '')
       + (ui.mode === 'deposit' && signed && hasRoot() && coverage() ? `<p class="v2-note" data-coverage>${esc(coverage())}</p>` : '')
       + (recoveries.length ? `<div id="deposit-recovery">${recoveries.map(depositRecovery).join('')}</div>` : '');
     // a draw that comes while the user types keeps the field, the caret and the selection
@@ -769,10 +775,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         ui.status = 'info:Checking the same signed spend again.';
       } else if (stage === 'landed') {
         ui.progress = { ...base, stage, receipt: info.receipt || info, txHash: txHashOf(info.receipt || info), height: info.receipt?.height ?? info.height };
-        ui.status = 'info:The leader says it landed. Confirming on Ethereum…';
+        ui.status = 'info:' + CONFIRMING;
       } else if (stage === 'forced') {
         ui.progress = { ...base, stage, txHash: txHashOf(info.result || info) };
-        ui.status = 'info:Posted to Ethereum. It is waiting for a block to take it.';
+        ui.status = 'info:' + POSTED;
       }
       render();
     };
@@ -824,7 +830,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     try {
       const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
       const result = await w.force(p.payload, { confirmAnyway, refusal });
-      ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Posted to Ethereum. It is waiting for a block to take it.'; render(); }
+      ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:' + POSTED; render(); }
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
     finally { ui.busy = false; render(); }
   };
@@ -908,11 +914,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!enabled()) { ui.root && (ui.root.innerHTML = ''); const host = ui.accountRoot?.querySelector('#v2-account'); if (host) host.hidden = true; return; }
     if (!styles()) return;
     const result = ui.progress?.id && scanResults.get(binding())?.get(String(ui.progress.id));
-    if (result && ui.progress.stage !== 'sending' &&
-        !ui.progress.seen && ui.progress.stage !== 'superseded') {
+    if (result && ui.progress.stage !== 'sending') {
       const { stage, receipt } = result;
-      ui.progress = { ...ui.progress, stage, receipt, seen: stage === 'landed', height: receipt?.height };
-      if (!ui.busy || ui.status.includes('Confirming on Ethereum')) {
+      const changed = !ui.progress.seen && ui.progress.stage !== 'superseded';
+      if (changed || ui.progress.stage !== stage) ui.progress = { ...ui.progress, stage, receipt, seen: stage === 'landed', height: receipt?.height };
+      // A late reply can replace just the status line. Leave unrelated notices alone.
+      if ((changed && !ui.busy) || ui.status === 'info:' + CONFIRMING || ui.status === 'info:' + POSTED || ui.status === 'info:' + WAITING) {
         ui.status = receipt ? 'info:Final on Ethereum.' : 'info:Check activity before trying again.';
       }
     }

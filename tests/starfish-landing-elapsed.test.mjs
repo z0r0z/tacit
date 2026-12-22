@@ -60,3 +60,27 @@ try {
   assert.match(m.html(), /Accepted · less than 1 min so far/);
   assert.doesNotMatch(m.html(), /Accepted\.|Waiting for confirmation/);
 } finally { Date.now = clock; m.ui.state.progress = null; m.ui.render(); m.end(); }
+
+// The superseded send and the next recoverable row must both stay visible.
+{
+  const spent = { id: 'old', kind: 'send', status: 'queued', payload: '0x01' };
+  const pending = { id: 'next', kind: 'send', status: 'queued', payload: '0x02', acceptedAt: Date.now() - 7200000 };
+  let first = true;
+  const original = { pending: async ({ onStage }) => {
+    if (first) { first = false; onStage('superseded', spent); }
+    return [pending];
+  } };
+  let active = original;
+  const page = mount({ getWallet: () => wallet, getBinding: () => active });
+  try {
+    await page.ui.refresh();
+    assert.equal(page.ui.state.progress.id, pending.id);
+    assert.match(page.html(), /Input already spent/);
+    assert.match(page.html(), /Send it yourself/);
+    page.ui.state.readAt = 0; await page.ui.refresh();
+    assert.match(page.html(), /Input already spent/);
+    active = {};
+    page.ui.render();
+    assert.doesNotMatch(page.html(), /Input already spent/);
+  } finally { page.end(); }
+}

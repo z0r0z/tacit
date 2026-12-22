@@ -422,3 +422,37 @@ for (const kind of ['deposit', 'send']) {
     } finally { m.end(); }
   }
 }
+
+// A scan can finish before the outstanding send poll or forced submission returns.
+for (const end of ['landed', 'timeout', 'force']) {
+  const row = { id: 'late', kind: 'send', status: 'queued', acceptedAt: Date.now() - 7200000, payload: '0x01' };
+  let finish, scanned = false;
+  const binding = {
+    pending: async ({ onStage }) => {
+      if (!scanned) return end === 'force' ? [row] : [];
+      onStage('landed', { ...row, seen: true, scannedSend: true });
+      return [];
+    },
+    send: async (_, amount, to, { onStage }) => {
+      onStage('accepted', row);
+      return new Promise(resolve => { finish = resolve; });
+    },
+    force: async () => new Promise(resolve => { finish = resolve; }),
+  };
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  try {
+    await m.ui.refresh();
+    Object.assign(m.ui.state, { mode: 'send', amount: '0.003', recipient: '0x' + '11'.repeat(20) });
+    m.press(end === 'force' ? 'data-v2-force' : 'data-v2-go'); await tick();
+    assert.equal(typeof finish, 'function');
+    scanned = true;
+    m.ui.state.readAt = 0; await m.ui.refresh();
+    finish(end === 'landed' ? { id: row.id, receipt: { id: row.id, status: 'landed' } } : { id: row.id });
+    await tick();
+    assert.match(m.html(), /Final on Ethereum/);
+    assert.doesNotMatch(m.html(), /Confirming on Ethereum|waiting for a block to take it|Send it yourself/);
+    m.ui.state.status = 'error:Separate wallet warning';
+    m.ui.render();
+    assert.match(m.html(), /Separate wallet warning/);
+  } finally { m.end(); }
+}
