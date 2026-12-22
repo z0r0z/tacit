@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=8a009f67';
+} from '/starfish/wallet/starfish-v2.js?cb=ff8a789f';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -717,7 +717,17 @@ const EXODUS_SEL = Object.freeze({ bindings: '2680c7d8', hasher: '568781a1', own
 const ALREADY_EXITED = /AlreadyExited|f6596278/i;
 async function exodusStatus(wallet, payout = null) {
   const stored = storageGet(exodusPayoutKey(wallet.shortAddress()));
-  const to = bytes(stored || payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentAddresses(deployments.slice(1));
+  let who = stored || payout;
+  if (!who) { try { who = owner(); } catch { who = null; } }
+  const deployments = exodusDeployments();
+  if (!who) {
+    // No payout is known yet: a recovery-phrase account that has not connected a wallet. What an exit has committed depends on the payout, but whether
+    // the chain is frozen does not, so that much is read; the exit asks for the payout wallet when it starts, and the status is read again with it.
+    const d = deployments[0], settled = await settledBlock(d, 0n, Number(cfg.exodusConfirmations ?? 2));
+    const core = hex(d.lander), frozen = readWord(await readAt(core, `0x${SEL.frozen}`, settled.tag, d.chainId)) !== 0n;
+    return { payout: null, core, chainId: Number(d.chainId), frozen, committed: 0n, now: blockTime(settled.block), owed: {}, stage: frozen ? 'frozen' : 'open' };
+  }
+  const to = bytes(who, 20), elsewhere = deploymentAddresses(deployments.slice(1));
   const calls = json(wallet.exodusCommitCalls(to, elsewhere)).map((call, i) => ({ ...call, chainId: deployments[i]?.chainId }));
   if (!calls.length || calls.length !== deployments.length) throw new Error('The Starfish wallet could not build its exodus commit calls.');
   const core = calls[0].to, chainId = Number(calls[0].chainId), confirmations = Number(cfg.exodusConfirmations ?? 2);
@@ -938,9 +948,17 @@ async function depositOnChain(r) {
   depositReads.set(id, { at: Date.now(), value });
   return value;
 }
+// Whether the chain is frozen now: `frozen()`, read by quorum. A frozen chain takes no more blocks and no forced entries (a forced entry reverts), and gives every
+// pending deposit back at once. A read that fails leaves the last answer standing (false before there is one), and is made again at the next pass.
+let lastFrozen = false;
+async function chainFrozen() {
+  try { lastFrozen = readWord(await readWordQuorum(configuredContracts().chain, SEL.frozen)) !== 0n; } catch { /* the last answer stands */ }
+  return lastFrozen;
+}
 const DEPOSIT_NOT_MADE = /not made on Ethereum in time|may be reclaimed now/i;
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
+  const frozen = rows.length ? await chainFrozen() : false;
   const seen = (record) => { try { return !!record.payload && scannedSpend(wallet, bytes(record.payload)); } catch { return false; } };
   for (const row of rows) {
     const record = { ...row, short };
@@ -990,7 +1008,8 @@ async function reconcilePending(wallet, options = {}) {
     const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
     if (current) out.push(pendingInfo(current));
   }
-  return out;
+  // (not kept with the row: whether the chain is frozen is the chain's, read again each pass)
+  return out.map((x) => ({ ...x, frozen }));
 }
 /// "Resend now": the row's wait is cleared and it is sent at once.
 async function resendNow(wallet, id) {
@@ -1617,7 +1636,15 @@ async function reclaim(wallet, id) {
       throw said(/3c8046cf/i.test(String(e?.data || e?.message || '')) ? 'A forced entry for this deposit is queued, so it cannot be taken back now. It comes back if a block does not take it. Nothing was sent.' : 'Ethereum would refuse the reclaim right now, so nothing was sent. Try again later.');
     }
   }
-  return { txHash: await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a Starfish deposit' }) };
+  const txHash = sentHash(await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a Starfish deposit' }));
+  // the result is Ethereum's, not the wallet's: the transaction is waited for, and only a mined reclaim takes the deposit's rows away
+  const outcome = await txOutcome(txHash);
+  if (outcome === 'reverted') throw said('Ethereum refused the reclaim, so your deposit is still held. Only the gas was spent. Try again later.', { txHash });
+  if (outcome === 'mined') {
+    pendingDrop(wallet.shortAddress(), row.id);
+    try { dropRow(activityStore(), wallet.shortAddress(), row.id); } catch { /* the row stays, the scan shows no deposit */ }
+  }
+  return { txHash, outcome, asset: Number(BigInt(`0x${strip(r.asset)}`)), amount: String(r.amount), refund: String(r.refund) };
 }
 // The beta chain's `force` is payable: it needs msg.value >= the chain's least forced-entry escrow, a whole number of 1e10-wei units, held for the leader that lands the block
 // taking the entry. The chain says what that is now: `forceFeeNow()` (a view that follows the base fee, at least `FORCE_FEE()`, at most 0.01 ETH) or, on a build without it,

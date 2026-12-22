@@ -87,6 +87,22 @@ test('an open chain, a frozen one with no commit, and a commit an hour has not p
   assert.equal(st.stage, 'committed'); assert.equal(st.bindAt, 1_000_000n + 3_600n);
 });
 
+test('with no payout known yet (a phrase account before a wallet is connected) the status reads only whether the chain is frozen', async () => {
+  try {
+    T.configure({ owner: () => null });
+    reset({ frozen: false }); store.clear();
+    let st = await T.exodusStatus(wallet);
+    assert.equal(st.stage, 'open'); assert.equal(st.payout, null);
+    reset({ frozen: true }); store.clear();
+    st = await T.exodusStatus(wallet);
+    assert.equal(st.stage, 'frozen'); assert.equal(st.payout, null);
+    // a payout the account already committed to (kept on this device) is read as before, with no wallet
+    reset({ committed: 1_000_000n, now: 1_000_000n + 100n });
+    st = await T.exodusStatus(wallet);
+    assert.equal(st.stage, 'committed'); assert.equal(st.payout, TO);
+  } finally { T.configure({ owner: () => TO }); }
+});
+
 test('bound less than a day ago: the payout is refused with its opening time, and nothing is sent', async () => {
   reset();
   const st = await T.exodusStatus(wallet);
