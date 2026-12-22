@@ -424,7 +424,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   assert.deepEqual(await T.reconcilePending(wallet, { startup: true }), original);
   assert.deepEqual(T.pendingRead(SHORT), original);
   const events = [];
-  keptLanding(await T.reconcilePending(wallet, { onStage: s => events.push(s) }));
+  keptLanding(await T.reconcilePending(wallet, { onStage: (s, r) => { assert.equal(r.uncertain, true); events.push(s); } }));
   assert.deepEqual(events, ['landed']);
   keptLanding(T.pendingRead(SHORT));
   assert.equal(T.pendingRead(SHORT)[0].uncertain, false);

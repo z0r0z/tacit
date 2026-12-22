@@ -137,3 +137,26 @@ test('a queued reply followed by repeated 404s does not post every second', asyn
   finally { Date.now = clock; }
   assert.equal(posts, 1);
 });
+
+test('a contradicted landing only reopens when the contract still holds the deposit', async () => {
+  const word = value => BigInt(value).toString(16).padStart(64, '0');
+  const reclaim = { asset: word(1), shares: '123', amount: '123', body: word(2), refund: '11'.repeat(20) };
+  for (const action of ['missing', 'refused', 'manual', 'absent', 'offline']) {
+    store = new Map(); posts = 0;
+    const receipt = { id: 'aa11', status: 'landed' };
+    T.pendingPut('d00d', row('aa11', { reclaim, receipt, status: 'landed' }));
+    T.configure({ read: async (_, data) => {
+      if (action === 'offline') throw Error('offline');
+      return '0x' + (data.startsWith('0x1808eeb8') ? word(action === 'absent' ? 0 : 1) + word(1) + word(0) : word(2));
+    } });
+    leader = { receipt: () => action === 'refused' ? reply(200, { id: 'aa11', status: 'refused', error: 'not takeable now' }) : reply(404, {}),
+      spend: () => reply(200, { id: 'aa11', status: 'queued' }) };
+    const stages = [];
+    if (action === 'manual') await T.resendNow(wallet, 'aa11');
+    else await T.reconcilePending(wallet, { onStage: stage => stages.push(stage) });
+    assert.equal(posts, ['missing', 'manual'].includes(action) ? 1 : 0, action);
+    assert.equal(rows()[0].status, posts ? 'queued' : action === 'refused' ? 'refused' : 'landed', action);
+    assert.equal(stages.includes('held'), ['missing', 'refused'].includes(action));
+    assert.deepEqual(rows()[0].reclaim, reclaim);
+  }
+});

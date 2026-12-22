@@ -69,3 +69,18 @@ test('a leader that accepts replaces the early copy with its own id', async () =
   await T.announce(spent, { short: 'cafe', pending: { kind: 'send' } }, false);
   assert.deepEqual(rows().map((r) => r.id), ['cc33']);
 });
+
+test('a send that could not be stored can still retry in the open tab', async () => {
+  store = new Map();
+  const set = localStorage.setItem, stages = [];
+  let posts = 0;
+  localStorage.setItem = () => { throw Error('full'); };
+  answer = { receipt: null, spend: () => { posts++; return reply(200, { id: 'cc33', status: 'queued' }); } };
+  try {
+    await T.announce({ payload: () => new Uint8Array(400).fill(0xab) },
+      { short: 'cafe', pending: { kind: 'send' }, timeoutMs: 0, onStage: stage => stages.push(stage) });
+    assert.ok(stages.includes('warning'));
+    assert.equal(posts, 2);
+    assert.deepEqual(rows(), []);
+  } finally { localStorage.setItem = set; }
+});

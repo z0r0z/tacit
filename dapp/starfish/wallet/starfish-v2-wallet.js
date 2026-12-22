@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=e36899d3';
+} from '/starfish/wallet/starfish-v2.js?cb=7c3d01fc';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -726,9 +726,10 @@ const STALLED_MS = 15 * 60_000;
 // Serialize retries for a wallet row in this page. Re-read after receipt and
 // transaction lookups: another refresh may already have sent or settled it.
 const posting = new Set();
-function canRetry(short, record, at = Date.now()) {
+function canRetry(short, record, at = Date.now(), unsaved = false) {
   if (!short) return true;
   const live = pendingRead(short).find(r => r.id === record.id);
+  if (!live && unsaved && record.kind === 'send') return !posting.has(short + ':' + record.id);
   return !!live && live.payload === record.payload && live.depositTx === record.depositTx && !live.uncertain && !live.revertedTx &&
     !(live.kind === 'deposit' && exactLanding(live.receipt, live.id)) &&
     !posting.has(short + ':' + record.id) && at >= Number(live.retryAt || 0);
@@ -810,7 +811,7 @@ async function waitReceipt(recordOrId, options = {}) {
         if (retry && (!saved || saved.payload !== record.payload || saved.uncertain || exactLanding(saved.receipt, id))) return { status: 'waiting', id };
       }
     }
-    if (retry && canRetry(short, record)) {
+    if (retry && canRetry(short, record, Date.now(), options.unsaved)) {
       const key = short + ':' + id;
       posting.add(key);
       nextRetry = Date.now() + resendDelay(1);
@@ -864,10 +865,10 @@ function exactLanding(receipt, id) {
 // is built from). -> { held, madeAt, reclaimAt } (seconds), or null when the endpoints did not agree.
 const RECLAIM_AFTER_SECONDS = 7 * 24 * 3600;
 const depositReads = new Map();
-async function depositOnChain(r) {
+async function depositOnChain(r, fresh = false) {
   const c = configuredContracts(), id = `${strip(r.asset)}:${r.shares}:${r.amount}:${strip(r.body)}:${String(r.refund).toLowerCase()}`;
   const kept = depositReads.get(id);
-  if (kept && Date.now() - kept.at < 60_000) return kept.value;
+  if (!fresh && kept && Date.now() - kept.at < 60_000) return kept.value;
   const key = await readWordQuorum(c.chain, `0aea3f4f${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`);
   const words = [];
   if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(c.chain, `0x1808eeb8${key}`)) if (x != null && strip(x).length >= 192) words.push(strip(x).slice(0, 192).toLowerCase()); }
@@ -878,6 +879,16 @@ async function depositOnChain(r) {
   const value = { held, madeAt, reclaimAt: held ? madeAt + RECLAIM_AFTER_SECONDS : 0 };
   depositReads.set(id, { at: Date.now(), value });
   return value;
+}
+// An earlier leader receipt is provisional. Only reopen it if a fresh read
+// confirms this exact deposit is still held and the row has not changed.
+async function reopenHeld(short, row) {
+  const held = row.reclaim && await depositOnChain(row.reclaim, true).catch(() => null);
+  const live = pendingRead(short).find(x => x.id === row.id);
+  if (!held?.held || !live || live.payload !== row.payload || live.depositTx !== row.depositTx ||
+      live.uncertain || live.revertedTx || JSON.stringify(live.receipt) !== JSON.stringify(row.receipt)) return null;
+  const reopened = { ...live, status: 'missing', receipt: null, onChain: true, reclaimAt: held.reclaimAt };
+  return pendingPut(short, reopened) ? reopened : null;
 }
 const DEPOSIT_NOT_MADE = /not made on Ethereum in time|may be reclaimed now/i;
 async function reconcilePending(wallet, options = {}) {
@@ -909,14 +920,22 @@ async function reconcilePending(wallet, options = {}) {
     }
     // A proof can already be queued without an Ethereum transaction. Until an exact
     // landing, keep the original reclaim bytes and never repost on refresh.
+    if (!exact && !record.uncertain && record.kind === 'deposit' && exactLanding(record.receipt, record.id) &&
+        (receipt?.status === 'missing' || receipt?.status === 'refused')) {
+      const reopened = await reopenHeld(short, record);
+      if (reopened) {
+        Object.assign(record, reopened);
+        options.onStage?.('held', record);
+      }
+    }
     if (!exact && (record.uncertain || (record.kind === 'deposit' && exactLanding(record.receipt, record.id)))) {
       const current = pendingRead(short).find(x => x.id === record.id);
       if (current) out.push(current);
       continue;
     }
     if (receipt?.status === 'landed') {
-      if (exact && record.uncertain) record.uncertain = false;
-      pendingPut(short, pendingInfo(record, receipt));
+      // Clear the saved warning but tell a newly opened page which attempt just resolved.
+      pendingPut(short, pendingInfo(exact && record.uncertain ? { ...record, uncertain: false } : record, receipt));
       options.onStage?.('landed', { ...record, receipt });
       const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
       if (current) out.push(pendingInfo(current));
@@ -961,10 +980,12 @@ async function reconcilePending(wallet, options = {}) {
 }
 /// "Resend now": the row's wait is cleared and it is sent at once.
 async function resendNow(wallet, id) {
-  const short = wallet.shortAddress(), row = pendingRead(short).find((x) => String(x.id) === String(id));
+  const short = wallet.shortAddress();
+  let row = pendingRead(short).find((x) => String(x.id) === String(id));
   if (!row?.payload) throw new Error('This browser does not hold that spend any more.');
   if (row.uncertain || row.revertedTx || await revertedDeposit(short, row)) throw new Error('Check this deposit in your wallet before trying again.');
-  if (!canRetry(short, row, Infinity)) throw new Error('This spend changed or is already being resent. Check its status first.');
+  if (row.kind === 'deposit' && exactLanding(row.receipt, row.id)) row = await reopenHeld(short, row);
+  if (!row || !canRetry(short, row, Infinity)) throw new Error('This spend changed or is already being resent. Check its status first.');
   pendingPut(short, { id: row.id, retryAt: 0 });
   const reposted = await resendRow(short, row);
   if (!reposted) return { status: 'restarting' };
@@ -1060,7 +1081,7 @@ async function announce(spent, options = {}, wait = true) {
   // what the card shows until the block is scanned; a deposit's row is made only once its Ethereum transaction is out
   if (short && options.activity) addRow(activityStore(), short, { ...options.activity, id: record.id, at: record.acceptedAt, marks: marksOf(bytes(payload)) });
   options.onStage?.('accepted', { ...record, receipt: posted });
-  const receipt = wait ? await waitReceipt(record, options) : null;
+  const receipt = wait ? await waitReceipt(record, { ...options, unsaved: !saved }) : null;
   return { ...posted, receipt, payload, pending: record };
 }
 // The landing contract's own `Published(height indexed, publicValues, lists)` log is what a block's lists are held to: its public values

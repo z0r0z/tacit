@@ -706,6 +706,16 @@ try {
     assert.equal(await page.evaluate(() => confirmations.length), 1);
     assert.equal(await page.evaluate(() => proofs), 0);
 
+    // A mined revert can be returned before the card ever hears 'accepted'.
+    await page.reload();
+    await page.waitForFunction(() => window.reads?.length === 1);
+    await finish(0, 4);
+    await amount.fill('0.1');
+    await submit();
+    await page.evaluate(() => deposits[0].finish('reverted'));
+    assert.match(await notice(), /Ethereum transaction reverted/);
+    assert.equal(await page.locator('#sfc-say a').getAttribute('href'), '/starfish/wallet/#deposit-recovery');
+
     // A late resend or reclaim must not write to a different session.
     for (const action of ['resend', 'reclaim']) {
       await page.reload();

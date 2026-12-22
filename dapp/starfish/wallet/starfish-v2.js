@@ -474,6 +474,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const onStage = (stage, { id, receipt, uncertain, message, scannedDeposit }) => {
       // The wallet verified this deposit body independently of the leader.
       if (scannedDeposit && (receipt?.status !== 'landed' || receipt.id !== id || receipt.matched === 'effects')) receipt = { id, status: 'landed' };
+      if (stage === 'held') ui.landed.delete(String(id));
       if (stage === 'dropped') dropped = { id: String(id), message };
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
       // the wallet reports a landing once, then its row is gone: remembered, in case this read is out of date when it ends
