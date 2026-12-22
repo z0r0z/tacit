@@ -250,7 +250,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     ['payments/links', 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2', 'Send via link'],
     ['/pay/'],
   ]);
-  group('', [['menu', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'More'], ['/starfish/']]);
+  group('', [['/shop/', 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4', 'NFT shop'], ['menu', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'More'], ['/starfish/']]);
   const promo = links.get('/starfish/').link.cloneNode(true);
   promo.className = 'ts-starfish';
   promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span>';
