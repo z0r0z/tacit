@@ -915,15 +915,18 @@ function repeatLive(short, record) {
     live.status !== 'landed' && live.status !== 'refused';
 }
 const forceOutstanding = row => row.forced && row.forcedOutcome !== 'reverted';
-function canRetry(short, record, at = Date.now(), { unsaved = false, manual = false } = {}) {
+function canRetry(short, record, at = Date.now(), { unsaved = false, manual = false, missing = false } = {}) {
   if (!short) return true;
   const live = pendingRead(short).find(r => r.id === record.id);
   if (!live && unsaved && record.kind === 'send') return !posting.has(short + ':' + record.id);
-  return !!live && live.payload === record.payload && live.depositTx === record.depositTx && !live.uncertain && !live.revertedTx &&
-    // A lost wallet reply is not proof of a queued entry. Background recovery
-    // can replay the saved proof to the leader without paying another escrow.
-    !(forceOutstanding(live) && (manual || live.forcedOutcome === 'mined' || live.status === 'landed')) &&
-    !(live.kind === 'deposit' && exactLanding(live.receipt, live.id)) &&
+  if (!live || live.payload !== record.payload || live.depositTx !== record.depositTx || live.uncertain || live.revertedTx) return false;
+  if (forceOutstanding(live)) {
+    if (manual || live.forcedOutcome === 'mined') return false;
+    // A leader's landing is provisional until our scan retires the proof.
+    // Only a missing receipt can reopen it, and only for the same saved send.
+    if (live.status === 'landed' && !(missing && live.kind === 'send' && record.status === 'landed')) return false;
+  }
+  return !(live.kind === 'deposit' && exactLanding(live.receipt, live.id)) &&
     !posting.has(short + ':' + record.id) && at >= Number(live.retryAt || 0);
 }
 // Ignore only refresh bookkeeping. A paused withdrawal, a changed receipt or
@@ -970,6 +973,18 @@ const TAKEABLE_LATER = /no longer takeable|not takeable now/i;
 function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refused' && EVICTED.test(String(r.error || ''))); }
 function pendingInfo(record, receipt = null) {
   return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || record.receipt || undefined };
+}
+// The leader reports a receipt, not the result of a force on Ethereum. A
+// wallet prompt or confirmation may have finished since the read began.
+function saveLeaderReceipt(short, record, receipt, { resolve = false, unsaved = false } = {}) {
+  const live = pendingRead(short).find(row => row.id === record.id);
+  if (!live) {
+    if (unsaved) pendingPut(short, pendingInfo(record, receipt));
+    return;
+  }
+  if (record.payload && live.payload !== record.payload) return;
+  const { status, forceReady } = pendingInfo(live, receipt);
+  pendingPut(short, { id: live.id, status, receipt, forceReady, ...(resolve ? { uncertain: false } : {}) });
 }
 // A single endpoint cannot retire the recovery record. Require the same
 // failed transaction and block from two readers, and prefer a mined success.
@@ -1053,11 +1068,11 @@ async function waitReceipt(recordOrId, options = {}) {
     }
     // The poll may have started before the wallet posted the force. Check the
     // saved attempt, then recheck its eligibility after the chain read.
-    if (retry && short) {
-      const saved = pendingRead(short).find(row => row.id === id);
-      if (saved?.forced && saved.forcedOutcome !== 'mined' && await chainFrozen()) return { status: 'waiting', id };
-    }
-    if (retry && canRetry(short, record, Date.now(), { unsaved: options.unsaved })) {
+    const eligible = () => canRetry(short, record, Date.now(), { unsaved: options.unsaved, missing: r?.status === 'missing' });
+    if (retry && eligible()) {
+      if (short && pendingRead(short).find(row => row.id === id)?.forced) {
+        if (await chainFrozen() || !eligible()) return { status: 'waiting', id };
+      }
       const key = short + ':' + id;
       posting.add(key);
       nextRetry = Date.now() + resendDelay(1);
@@ -1097,13 +1112,13 @@ async function waitReceipt(recordOrId, options = {}) {
     } else if (r?.status === 'landed') {
       // a leader's word that it landed: the row (the spend's only copy for a forced send) stays, marked landed, until the wallet's own scan of
       // blocks checked against Ethereum sees its inputs spent (reconcilePending drops it then)
-      if (short) pendingPut(short, pendingInfo({ ...record, id }, r));
+      if (short) saveLeaderReceipt(short, { ...record, id }, r, { unsaved: options.unsaved });
       tell('landed', { ...record, receipt: r });
       return r;
     } else if (r?.status === 'refused' && !(record.payload && needsRepost(r))) {
       // the record stays (as refused): a deposit's spend is the only copy of what the contract holds for it, and a send refused by one leader may be
       // taken by another or forced; the user drops it (clearPending) or a scan that sees it spent does
-      if (short) pendingPut(short, pendingInfo({ ...record, id }, r));
+      if (short) saveLeaderReceipt(short, { ...record, id }, r, { unsaved: options.unsaved });
       return r;
     } else if (r?.status === 'queued' || r?.status === 'pending' || r?.status === 'waiting') {
       tell('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
@@ -1227,13 +1242,13 @@ async function reconcilePending(wallet, options = {}) {
     }
     if (receipt?.status === 'landed') {
       // Clear the saved warning but tell a newly opened page which attempt just resolved.
-      pendingPut(short, pendingInfo(exact && record.uncertain ? { ...record, uncertain: false } : record, receipt));
+      saveLeaderReceipt(short, record, receipt, { resolve: exact && record.uncertain });
       options.onStage?.('landed', { ...record, receipt });
       const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
       if (current) out.push(pendingInfo(current));
       continue;
     }
-    if (receipt?.status === 'refused' && !needsRepost(receipt)) pendingPut(short, pendingInfo(record, receipt));   // kept: one leader's refusal is not the chain's, and Force stays possible
+    if (receipt?.status === 'refused' && !needsRepost(receipt)) saveLeaderReceipt(short, record, receipt);   // kept: one leader's refusal is not the chain's, and Force stays possible
     if (record.kind === 'deposit' && record.reclaim) {
       // a deposit's spend means something only while the contract holds its deposit: read that, and drop a row whose deposit never reached Ethereum
       const held = await depositOnChain(record.reclaim).catch(() => null);
@@ -1248,7 +1263,7 @@ async function reconcilePending(wallet, options = {}) {
     }
     if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting' });
     else if (receipt && !needsRepost(receipt) && record.leader) pendingPut(short, { id: record.id, leader: null, tries: 0, retryAt: 0 });
-    if (!frozen && needsRepost(receipt) && record.payload && canRetry(short, record, options.now || Date.now())) {
+    if (!frozen && needsRepost(receipt) && record.payload && canRetry(short, record, options.now || Date.now(), { missing: receipt.status === 'missing' })) {
       options.onStage?.('retrying', record);
       pendingPut(short, { id: record.id, leader: 'resending' });
       const unchanged = resendGuard(short, record);

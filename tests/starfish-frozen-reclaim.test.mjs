@@ -377,3 +377,128 @@ test('a retry during the wallet prompt cannot detach the escrow from the proof',
   assert.deepEqual(rows().map(x => [x.id, x.forcedTx, x.forcedOutcome]), [['bb22', hash, 'mined']]);
   await assert.rejects(T.force(wallet, row.payload), /already forced/);
 });
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+const forceRow = () => ({ id: 'fc11', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 7200000, kind: 'send', status: 'refused', forced: true,
+  forcedTx: '0x' + w('1'), forcedAt: 1, forcedOutcome: 'reverted' });
+
+for (const path of ['refresh', 'poll']) {
+  const read = row => path === 'refresh' ? T.reconcilePending(wallet)
+    : T.waitReceipt({ ...row }, { short: 'beef', timeoutMs: 0 });
+
+  test(path + ': a delayed leader reply cannot restore a reverted force over a new escrow', async t => {
+    const route = globalThis.__tacitV2.routeFetch;
+    t.after(() => {
+      globalThis.__tacitV2.routeFetch = route;
+      T.configure({ sendTx: async () => '0x' + w(String(++sent)), txStatus: async () => receipts.shift() ?? null });
+    });
+    for (const status of ['refused', 'landed']) {
+      const row = forceRow(), hash = '0x' + w('2');
+      store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
+      const started = deferred(), reply = deferred(), submitted = deferred(), mined = deferred();
+      let reading, sends = 0;
+      globalThis.__tacitV2.routeFetch = async url => {
+        if (!url.endsWith('/receipt/' + row.id)) return route(url);
+        started.resolve();
+        return reply.promise;
+      };
+      T.configure({
+        sendTx: async () => {
+          if (++sends > 1) throw Error('duplicate escrow');
+          reading = read(row);
+          await started.promise;
+          return hash;
+        },
+        txStatus: async () => { submitted.resolve(); return mined.promise; },
+      });
+      const force = T.force(wallet, row.payload);
+      await submitted.promise;
+      const pending = rows()[0];
+      assert.equal(pending.forcedTx, hash);
+      reply.resolve({ ok: true, json: async () => ({ id: row.id, status }) });
+      await reading;
+      const afterReply = rows()[0];
+      mined.resolve('mined');
+      await force;
+      await assert.rejects(T.force(wallet, row.payload), /already forced/);
+      assert.equal(sends, 1);
+      assert.equal(afterReply.status, status);
+      assert.equal(afterReply.forcedTx, hash);
+      assert.equal(afterReply.forcedAt, pending.forcedAt);
+      assert.equal(afterReply.forcedOutcome, null);
+      assert.equal(rows()[0].forcedOutcome, 'mined');
+    }
+  });
+
+  test(path + ': a stale receipt preserves both final force outcomes', async t => {
+    const route = globalThis.__tacitV2.routeFetch;
+    t.after(() => { globalThis.__tacitV2.routeFetch = route; });
+    for (const status of ['landed', 'refused']) for (const forcedOutcome of ['mined', 'reverted']) {
+      const row = { ...forceRow(), forcedOutcome: null };
+      store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
+      const started = deferred(), reply = deferred();
+      globalThis.__tacitV2.routeFetch = async () => { started.resolve(); return reply.promise; };
+      const reading = read(row);
+      await started.promise;
+      T.pendingPut('beef', { id: row.id, forcedOutcome });
+      reply.resolve({ ok: true, json: async () => ({ id: row.id, status }) });
+      await reading;
+      assert.equal(rows()[0].status, status);
+      assert.equal(rows()[0].forcedOutcome, forcedOutcome);
+    }
+  });
+
+  test(path + ': only a missing provisional landing reopens an unresolved forced send', async t => {
+    const route = globalThis.__tacitV2.routeFetch;
+    t.after(() => { globalThis.__tacitV2.routeFetch = route; frozen = false; });
+    for (const mode of ['positive', 'missing', 'mined', 'frozen', 'unreachable', 'evicted', 'backoff']) {
+      const row = { ...forceRow(), status: 'landed', receipt: { id: 'fc11', status: 'landed' },
+        forcedOutcome: mode === 'mined' ? 'mined' : null };
+      if (mode === 'backoff') row.retryAt = Date.now() + 60000;
+      store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
+      frozen = mode === 'frozen';
+      const posts = [];
+      globalThis.__tacitV2.routeFetch = async (url, init) => {
+        if (url.endsWith('/spend')) {
+          posts.push(JSON.parse(init.body));
+          return { ok: true, json: async () => ({ id: row.id, status: 'queued' }) };
+        }
+        if (mode === 'evicted') return { ok: true, json: async () => ({ id: row.id, status: 'refused', error: 'mempool is full' }) };
+        if (mode === 'positive') return { ok: true, json: async () => row.receipt };
+        if (mode === 'unreachable') return { ok: false, status: 503 };
+        return route(url, init);
+      };
+      await read(row);
+      assert.deepEqual(posts, mode === 'missing' ? [{ payload: row.payload }] : [], mode);
+      assert.equal(rows()[0].status, mode === 'missing' ? 'queued' : 'landed');
+      assert.equal(rows()[0].forcedTx, row.forcedTx);
+      await assert.rejects(T.resendNow(wallet, row.id), /changed or is already/);
+    }
+  });
+}
+
+test('late wallet and settlement replies cannot replace another hash or a final result', async t => {
+  t.after(() => T.configure({ sendTx: async () => '0x' + w(String(++sent)), txStatus: async () => receipts.shift() ?? null }));
+  for (const stage of ['prompt', 'settlement']) {
+    const row = forceRow(), hash = '0x' + w('2'), other = '0x' + w('3');
+    store = new Map([['tacit-v2-pending:beef', JSON.stringify([row])]]);
+    T.configure({
+      sendTx: async () => {
+        if (stage === 'prompt') T.pendingPut('beef', { id: row.id, forcedTx: other, forcedOutcome: null });
+        return hash;
+      },
+      txStatus: async () => {
+        if (stage === 'settlement') T.pendingPut('beef', { id: row.id, forcedOutcome: 'reverted' });
+        return 'mined';
+      },
+    });
+    await T.force(wallet, row.payload);
+    assert.equal(rows()[0].forcedTx, stage === 'prompt' ? other : hash);
+    assert.equal(rows()[0].forcedOutcome, stage === 'prompt' ? null : 'reverted');
+  }
+});

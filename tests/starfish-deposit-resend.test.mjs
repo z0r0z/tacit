@@ -196,4 +196,16 @@ test('home activity explains a forced entry without offering a blocked manual re
     assert.doesNotMatch(calmLine(due), /data-resend/);
   }
   assert.match(calmLine(T.standing(activity, { ...pending, forcedOutcome: 'reverted' })), /data-resend/);
+  const paused = T.standing({ ...activity, kind: 'send' }, { ...pending, leader: 'paused' });
+  assert.match(calmLine(paused), /Automatic retries paused/);
+  const local = row('local:freeze');
+  store = new Map([['tacit-v2-pending:d00d', JSON.stringify([local])]]);
+  T.configure({ read: async () => '0x' + '1'.padStart(64, '0') });
+  assert.equal((await T.reconcilePending(wallet))[0].frozen, true);
+  assert.match(calmLine(T.standing(activity, pending)), /data-reclaim/);
+  for (const onChain of [false, undefined]) {
+    const frozen = calmLine(T.standing(activity, { ...pending, onChain }));
+    assert.match(frozen, /chain is frozen/);
+    assert.doesNotMatch(frozen, /data-reclaim|data-resend/);
+  }
 });
