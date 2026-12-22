@@ -700,8 +700,20 @@ const askedWait = (e, fallback) => (Number(e?.retryAfter) > 0 ? Math.min(Math.ma
 /// How long a new spend is resent to a leader that is starting before the page gives up (a leader replaying its queue took about 2.5 minutes).
 const POST_WINDOW_MS = 5 * 60_000;
 const STALLED_MS = 15 * 60_000;
+// Serialize retries for a wallet row in this page. Re-read after receipt and
+// transaction lookups: another refresh may already have sent or settled it.
+const posting = new Set();
+function canRetry(short, record, at = Date.now()) {
+  if (!short) return true;
+  const live = pendingRead(short).find(r => r.id === record.id);
+  return live?.payload === record.payload && !live.uncertain && !live.revertedTx &&
+    !(live.kind === 'deposit' && exactLanding(live.receipt, live.id)) &&
+    !posting.has(short + ':' + record.id) && at >= Number(live.retryAt || 0);
+}
 /// Sends a kept spend again. -> the leader's answer, or null after a failure that passes (the row records it, with when to try next); a refusal throws.
 async function resendRow(short, record) {
+  const key = short + ':' + record.id;
+  posting.add(key);
   try {
     const reposted = await postV2Spend(record.payload, record.announce);
     pendingPut(short, { id: record.id, tries: 0, retryAt: 0, leader: null });
@@ -711,7 +723,7 @@ async function resendRow(short, record) {
     const tries = Number(record.tries || 0) + 1;
     pendingPut(short, { id: record.id, tries, retryAt: Date.now() + askedWait(e, resendDelay(tries)), leader: 'restarting' });
     return null;
-  }
+  } finally { posting.delete(key); }
 }
 // A node that evicted a spend for a richer one, or a receipt it no longer has, did not refuse it for good: it is posted again.
 const EVICTED = /took its place|mempool is full/i;
@@ -757,14 +769,14 @@ async function waitReceipt(recordOrId, options = {}) {
   if (!id) return null;
   const short = record.short || options.short;
   const deadline = Date.now() + Number(options.timeoutMs ?? 180_000);
-  let lastRetry = 0, waitTries = 0;
+  let nextRetry = 0, waitTries = 0;
   // the page is told of a stage when it changes, not at every poll (the caller has shown 'accepted' by the time it waits here)
   let told = options.told ?? 'accepted';
   const tell = (stage, info) => { if (told === stage) return; told = stage; options.onStage?.(stage, info); };
   for (;;) {
     const r = await readReceipt(id);
     if (r?.status === 'unreachable') tell('restarting', { ...record, receipt: r });
-    const retry = needsRepost(r) && record.payload && Date.now() - lastRetry >= resendDelay(waitTries);
+    const retry = needsRepost(r) && record.payload && Date.now() >= nextRetry;
     if (short && record.kind === 'deposit') {
       const exact = r?.status === 'landed' && r.id === id && r.matched !== 'effects';
       if (!exact) {
@@ -775,14 +787,17 @@ async function waitReceipt(recordOrId, options = {}) {
         if (retry && (!saved || saved.payload !== record.payload || saved.uncertain || exactLanding(saved.receipt, id))) return { status: 'waiting', id };
       }
     }
-    if (retry) {
-      lastRetry = Date.now();
-      tell('retrying', { ...record, receipt: r });
+    if (retry && canRetry(short, record)) {
+      const key = short + ':' + id;
+      posting.add(key);
+      nextRetry = Date.now() + resendDelay(1);
       try {
+        tell('retrying', { ...record, receipt: r });
         let reposted;
         try { reposted = await postV2Spend(record.payload, record.announce); waitTries = 0; }
-        catch (e) { if (!transientError(e)) throw e; waitTries++; if (short) pendingPut(short, { id, tries: waitTries, retryAt: Date.now() + resendDelay(waitTries), leader: 'restarting' }); tell('restarting', { ...record, receipt: r }); continue; }
-        if (short) pendingPut(short, { id, tries: 0, retryAt: 0, leader: null });
+        catch (e) { if (!transientError(e)) throw e; waitTries++; nextRetry = Date.now() + askedWait(e, resendDelay(waitTries)); if (short) pendingPut(short, { id, tries: waitTries, retryAt: nextRetry, leader: 'restarting' }); tell('restarting', { ...record, receipt: r }); continue; }
+        nextRetry = Date.now() + resendDelay(1);
+        Object.assign(record, { tries: 0, retryAt: nextRetry, leader: null });
         if (reposted?.status === 'landed') {
           if (short) pendingPut(short, pendingInfo({ ...record, id }, reposted));   // kept until a scan sees it: see reconcilePending
           tell('landed', { ...record, receipt: reposted });
@@ -794,6 +809,7 @@ async function waitReceipt(recordOrId, options = {}) {
         pendingPut(short, pendingInfo(record, reposted));
         tell('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
       } catch { /* the next poll retries without turning an accepted spend into an error */ }
+      finally { posting.delete(key); }
     } else if (r?.status === 'landed') {
       // a leader's word that it landed: the row (the spend's only copy for a forced send) stays, marked landed, until the wallet's own scan of
       // blocks checked against Ethereum sees its inputs spent (reconcilePending drops it then)
@@ -864,12 +880,13 @@ async function reconcilePending(wallet, options = {}) {
     }
     // A proof can already be queued without an Ethereum transaction. Until an exact
     // landing, keep the original reclaim bytes and never repost on refresh.
-    if (record.uncertain && !exact) {
+    if (!exact && (record.uncertain || (record.kind === 'deposit' && exactLanding(record.receipt, record.id)))) {
       const current = pendingRead(short).find(x => x.id === record.id);
       if (current) out.push(current);
       continue;
     }
     if (receipt?.status === 'landed') {
+      if (exact && record.uncertain) record.uncertain = false;
       pendingPut(short, pendingInfo(record, receipt));
       options.onStage?.('landed', { ...record, receipt });
       const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
@@ -891,7 +908,7 @@ async function reconcilePending(wallet, options = {}) {
     }
     if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting' });
     else if (receipt && !needsRepost(receipt) && record.leader) pendingPut(short, { id: record.id, leader: null, tries: 0, retryAt: 0 });
-    if (needsRepost(receipt) && record.payload && (options.now || Date.now()) >= Number(record.retryAt || 0)) {
+    if (needsRepost(receipt) && record.payload && canRetry(short, record, options.now || Date.now())) {
       options.onStage?.('retrying', record);
       pendingPut(short, { id: record.id, leader: 'resending' });
       try {
@@ -904,7 +921,7 @@ async function reconcilePending(wallet, options = {}) {
         }
         const nextId = statusId(reposted?.id) || record.id;
         if (nextId !== record.id) { pendingDrop(short, record.id); renameRow(activityStore(), short, record.id, nextId); }
-        pendingPut(short, pendingInfo({ ...record, id: nextId, leader: null, tries: 0, retryAt: 0 }, reposted));
+        pendingPut(short, pendingInfo({ ...record, id: nextId, leader: null, tries: 0, retryAt: Date.now() + resendDelay(1) }, reposted));
         options.onStage?.('accepted', { ...record, receipt: reposted });
       } catch (e) { if (e?.status === 400) pendingPut(short, pendingInfo({ ...record, leader: null }, { status: 'refused', id: record.id, error: String(e.nodeReason || '').slice(0, 240) })); /* else: keep the bytes, a later pass tries again */ }
     }
@@ -917,13 +934,14 @@ async function reconcilePending(wallet, options = {}) {
 async function resendNow(wallet, id) {
   const short = wallet.shortAddress(), row = pendingRead(short).find((x) => String(x.id) === String(id));
   if (!row?.payload) throw new Error('This browser does not hold that spend any more.');
-  if (row.uncertain || row.revertedTx) throw new Error('Check this deposit in your wallet before trying again.');
+  if (row.uncertain || row.revertedTx || await revertedDeposit(short, row)) throw new Error('Check this deposit in your wallet before trying again.');
+  if (!canRetry(short, row, Infinity)) throw new Error('This spend changed or is already being resent. Check its status first.');
   pendingPut(short, { id: row.id, retryAt: 0 });
   const reposted = await resendRow(short, row);
   if (!reposted) return { status: 'restarting' };
   const nextId = statusId(reposted?.id) || row.id;
   if (nextId !== row.id) { pendingDrop(short, row.id); renameRow(activityStore(), short, row.id, nextId); }
-  pendingPut(short, pendingInfo({ ...row, id: nextId, leader: null }, reposted));
+  pendingPut(short, pendingInfo({ ...row, id: nextId, leader: null, tries: 0, retryAt: 0 }, reposted));
   return reposted;
 }
 // The contract refuses a forced entry above MAX_FORCED_LEN (and the node refuses to queue one), so a proven spend over it could never be forced
@@ -1960,6 +1978,18 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   const short = wallet.shortAddress();
   const rows = intentsReadWhole(short);
   if (rows.some(r => String(r.escrow).toLowerCase() === escrow)) throw new Error('This swap is already saved. Check its status before trying again.');
+  // A fresh nonce gives a retry a different escrow and another publication fee.
+  // Compare the original withdrawal amount, not a quote that may have moved.
+  const previous = pendingRead(short).find(p => p.kind === 'send' && p.status === 'unsent' &&
+    p.asset === Number(asset) && p.amount === String(value) && p.payload &&
+    rows.some(r => r.escrow.toLowerCase() === String(p.recipient).toLowerCase() &&
+      r.intent.to.toLowerCase() === intent.to.toLowerCase()));
+  if (previous) {
+    const before = storageGet(intentKey(short));
+    if (await options.confirmNewSwap?.() !== true) throw said('Check the unsent withdrawal in the Starfish wallet first. No new withdrawal was sent.');
+    if (!current()) throw new Error('Wallet changed before the withdrawal.');
+    if (storageGet(intentKey(short)) !== before) throw said('Saved swaps changed. Review them before trying again.');
+  }
   rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
   const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
   if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');

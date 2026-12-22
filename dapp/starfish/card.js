@@ -1302,6 +1302,7 @@ async function go() {
     if (sp) { options.payToken = sp.key; if (payExact != null) options.payExact = payExact; }
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, {
       ...options, current: () => !stale(),
+      confirmNewSwap: () => !stale() && globalThis.confirm('A withdrawal for this amount and address is saved without a leader reply. Cancel to review it in the Starfish wallet. Starting a new swap can cost another publication fee. Start a new swap anyway?'),
       publishIntent(info) {
         if (stale()) throw new Error('Wallet changed before swap publication.');
         return publishIntent(info);
@@ -1355,9 +1356,13 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (swapBtn && !S.lock) runSwap(swapBtn.dataset.swap, swapBtn.dataset.act);
     const resendBtn = e.target.closest('[data-resend]'), takeBtn = e.target.closest('[data-reclaim]');
     if ((resendBtn || takeBtn) && !S.lock && S.root) {
-      const w = wallet(), id = (resendBtn || takeBtn).dataset[resendBtn ? 'resend' : 'reclaim'];
-      (resendBtn ? w.resend(id).then((r) => say(r?.status === 'restarting' ? 'The leader is still restarting. It will be resent automatically.' : 'Resent. Waiting for the next block.')) : w.reclaim(id).then(() => say('Sent. Your deposit goes back to its refund address once Ethereum confirms.')))
-        .catch((err) => say(plain(err), { bad: true })).finally(() => balances());
+      const session = reads, w = wallet(), id = (resendBtn || takeBtn).dataset[resendBtn ? 'resend' : 'reclaim'];
+      (resendBtn ? w.resend(id) : w.reclaim(id)).then(r => {
+        if (session !== reads) return;
+        if (takeBtn) say('Sent. Your deposit goes back to its refund address once Ethereum confirms.');
+        else say(r?.status === 'restarting' ? 'The leader is still restarting. It will be resent automatically.' : 'Resent. Waiting for the next block.');
+      }).catch(err => { if (session === reads) say(plain(err), { bad: true }); })
+        .finally(() => { if (session === reads) balances(); });
     }
     const toolBtn = e.target.closest('[data-swap-tool]');
     if (toolBtn && !S.lock) swapTool(toolBtn.dataset.swapTool);

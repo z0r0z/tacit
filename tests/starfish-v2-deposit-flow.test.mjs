@@ -396,6 +396,10 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   keptLanding(await T.reconcilePending(wallet, { onStage: s => events.push(s) }));
   assert.deepEqual(events, ['landed']);
   keptLanding(T.pendingRead(SHORT));
+  assert.equal(T.pendingRead(SHORT)[0].uncertain, false);
+  receipts = [{ status: 'missing' }];
+  keptLanding(await T.reconcilePending(wallet));
+  assert.equal(T.pendingRead(SHORT)[0].uncertain, false);
   assert.equal(broadcasts.length, 1);
   assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
 }

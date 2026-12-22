@@ -706,6 +706,27 @@ try {
     assert.equal(await page.evaluate(() => confirmations.length), 1);
     assert.equal(await page.evaluate(() => proofs), 0);
 
+    // A late resend or reclaim must not write to a different session.
+    for (const action of ['resend', 'reclaim']) {
+      await page.reload();
+      await page.waitForFunction(() => window.reads?.length === 1);
+      await finish(0, 4);
+      await page.evaluate(action => {
+        mockWallet[action] = () => new Promise((resolve, reject) => {
+          window.finishAction = () => action === 'resend' ? resolve({}) : reject(Error('old session'));
+        });
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset[action] = 'abcd';
+        document.querySelector('#sfc-acts').append(button);
+        button.click();
+      }, action);
+      await disconnect();
+      const before = await notice();
+      await page.evaluate(() => finishAction());
+      assert.equal(await notice(), before);
+    }
+
     // A cached module has the original exports, without checkedPrompt.
     await page.route('https://test.invalid/wallet-prompts.js', route => route.fulfill({
       contentType: 'text/javascript',

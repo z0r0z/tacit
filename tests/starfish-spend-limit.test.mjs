@@ -38,7 +38,11 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
     maxTip: undefined,
     keccak: () => '0x' + word(1),
     read: async (_, data) => {
-      if (data.startsWith('0xf4c04d8f')) return '0x' + '34'.repeat(20).padStart(64, '0');
+      if (data.startsWith('0xf4c04d8f')) {
+        // The fixture router returns distinct escrows for distinct intent nonces.
+        const nonce = data.slice(10 + 10 * 64, 10 + 11 * 64);
+        return '0x' + (nonce === word(2) ? '35' : '34').repeat(20).padStart(64, '0');
+      }
       if (!data.startsWith('0xb5217bb4')) return '0x' + word(1);
       calls.push('pool');
       return '0x' + word(pool) + word(100000000);
@@ -195,8 +199,8 @@ function swapFixture() {
   W.configure({ owner: eth, exitAndCall: true, pollMs: 0,
     sendTx: async () => { calls.push('publish'); return hash; },
     depositReceipt: async () => receipt });
-  function swap(options = {}, amount = 1000000000n, to = eth) {
-    return W.exitAndCall(wallet, 3, amount, { nonce: 1n, to, refund: eth, deadline: Math.floor(Date.now()/1000) + 3600 }, options);
+  function swap(options = {}, amount = 1000000000n, to = eth, nonce = 1n) {
+    return W.exitAndCall(wallet, 3, amount, { nonce, to, refund: eth, deadline: Math.floor(Date.now()/1000) + 3600 }, options);
   }
   return { calls, rows, swap, receipt };
 }
@@ -281,4 +285,19 @@ test('publication removes only a known unsent draft and preserves an ambiguous s
     assert.deepEqual(rows().map(r => r.status), phase === 'prepare' ? [] : ['saved']);
     assert.equal(calls.some(Array.isArray), false);
   }
+});
+
+test('a new nonce cannot silently republish a saved unsent withdrawal', async () => {
+  const { calls, rows, swap } = swapFixture();
+  await assert.rejects(swap(), /stop at build/);
+  W.pendingPut('tacit2:test', { id: 'local:old', status: 'unsent', kind: 'send', asset: 3,
+    amount: '1000000000', recipient: rows()[0].escrow, payload: '0x01' });
+  for (const options of [{}, { confirmNewSwap: () => false }, { confirmNewSwap: async () => false }]) {
+    await assert.rejects(swap(options, undefined, eth, 2n), /unsent withdrawal/);
+  }
+  assert.equal(calls.filter(x => x === 'publish').length, 1);
+  assert.equal(rows().length, 1);
+  await assert.rejects(swap({ confirmNewSwap: () => true }, undefined, eth, 2n), /stop at build/);
+  assert.equal(calls.filter(x => x === 'publish').length, 2);
+  assert.equal(rows().length, 2);
 });
