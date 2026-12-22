@@ -274,7 +274,7 @@ async function settledDay(address, was) {
     kept.delete('cap'); kept.delete(`points:${address}`);
     const p = await readPoints(address);
     if (out.dataset.address !== address) return;
-    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); claimedNow(address, null, p0(p)); return; }
+    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); return; }
     await sleep(60e3);   // the day's TAC is counted a little after its clock
   }
 }
@@ -408,7 +408,7 @@ async function claim(kind, address, btn, to = '') {
       if (!(kind === 'airdrop' ? a.claimable : !p.error && p.owed >= was)) break;
     }
     if (out.dataset.address === address) {
-      paint('#c-air', airdropRow(a, address)); paintPoints(address, p); claimedNow(address, a0(a), p0(p));
+      paint('#c-air', airdropRow(a, address)); paintPoints(address, p);
       tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || !!p.error || tot.bad; paintTotal();
     }
   } catch (e) {
@@ -417,41 +417,6 @@ async function claim(kind, address, btn, to = '') {
     say(`<p class="note-claim st ${soft ? 'mute' : 'warn'}">${esc(e.message || 'The claim did not go through.')}${hash ? ` · ${txLink(hash)}` : ''}</p>`);
     btn.textContent = label;
   } finally { claiming = false; if (btn.isConnected) btn.disabled = false; }
-}
-
-let got = { address: null, air: 0n, pts: 0n }, bwMod = null, bwSeq = 0;
-const bwQuotes = new Map();
-const a0 = (s) => (s && s.claimed && s.amountWei ? BigInt(s.amountWei) : 0n);
-const p0 = (v) => (v && !v.error && v.claimed > 0n ? v.claimed : 0n);
-const rpcOf = (method, params) => (method === 'eth_call' ? call(params[0]) : Promise.reject(new Error(`${method} is not read here`)));
-function quoteFor(wei) {
-  return keepFor(bwQuotes, String(wei), () => (bwMod ||= import('/vault/quote.js?cb=81d2ae32').catch((e) => { bwMod = null; throw e; })).then((m) => m.quoteBorrow({ tac: wei, rpc: rpcOf })));
-}
-function keepFor(map, key, make) {
-  const hit = map.get(key);
-  if (hit && Date.now() - hit.at < KEEP) return hit.p;
-  const p = make(); map.set(key, { at: Date.now(), p }); p.catch(() => map.delete(key));
-  return p;
-}
-const BW_DP = { usd: 2, eth: 4 };
-function borrowLine(q) {
-  const open = ['usd', 'eth'].map((k) => q?.[k]).filter((v) => v?.state === 'open'), fig = (v) => `${esc(tac(v.amount, BW_DP[v.key]))} ${v.sym}`;
-  if (!open.length) {
-    if (q && ['usd', 'eth'].every((k) => q[k]?.state === 'closed')) return '<p class="bw-l">Borrowing against TAC is not open right now. <a class="bw-alt" href="/vault/">See the vaults →</a></p>';
-    return '<p class="bw-l"><a class="bw-go" href="/vault/">Borrow TACD or TACE against the TAC you claimed →</a></p>';
-  }
-  const [a, b] = open;
-  return `<p class="bw-l"><a class="bw-go" href="${esc(a.href)}">Borrow up to <b>${fig(a)}</b> against the TAC you claimed →</a>${b ? `<a class="bw-alt" href="${esc(b.href)}">or ${fig(b)}</a>` : ''}</p>`;
-}
-function claimedNow(address, air, pts) {
-  if (got.address !== address) return;
-  if (air != null) got.air = air;
-  if (pts != null) got.pts = pts;
-  const el = $('#c-bw'), total = got.air + got.pts, my = ++bwSeq;
-  if (!el || out.dataset.address !== address) return;
-  if (total <= 0n) { el.innerHTML = ''; return; }
-  if (!$('#bw')) el.innerHTML = `<section class="card slim bw" id="bw">${borrowLine(null)}</section>`;
-  quoteFor(total).then((q) => q, () => null).then((q) => { const box = $('#bw'); if (my === bwSeq && box && out.dataset.address === address) { const h = borrowLine(q); if (box.__h !== h) { box.__h = h; box.innerHTML = h; } } });
 }
 
 const json = (url) => fetch(url, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -750,8 +715,7 @@ async function run(raw) {
     if (my !== seq) return;
     remember(q);
     out.dataset.address = who.address;
-    out.innerHTML = `${whoLine(who, q)}${YOURS}<div id="c-bw"></div>`;
-    got = { address: who.address, air: 0n, pts: 0n };
+    out.innerHTML = `${whoLine(who, q)}${YOURS}`;
     tot = { address: who.address, air: null, pts: null, farm: null, bad: false }; stakeOf = null;
     paintWallet();
     try { history.replaceState(null, '', `?q=${encodeURIComponent(q)}`); } catch { }
@@ -764,8 +728,8 @@ async function run(raw) {
       else if (can.air === false && can.pts === false) { given = true; react('down'); said('Nothing to claim'); }
       else if (can.air !== null && can.pts !== null) { given = true; react('idle'); }
     };
-    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); claimedNow(who.address, a0(s), null); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
-    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); claimedNow(who.address, null, p0(v)); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
+    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
     const fm = readFarmFor(who.address);
     fm.then((r) => { if (my === seq) showStake(who.address, r); });
     await Promise.allSettled([a, p, fm]);
