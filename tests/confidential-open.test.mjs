@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
 import { makeConfidentialSettler, OPEN_TYPES } from '../worker/src/confidential-settle.js';
+import { ETH, makeLedger } from '../worker-relay/src/lib/income-ledger.js';
 import { pvDeadline, pvFees, settleCalldata, carriesPublicValues, ranBy, checkPostedShape, SETTLE_SELECTOR } from '../worker/src/confidential-open.js';
 
 const hash = (s) => '0x' + Buffer.from(keccak_256(new TextEncoder().encode(s))).toString('hex');
@@ -56,6 +57,50 @@ test('public values: fee legs and deadline read from a real settle, and settle()
 
 const PV = real.publicValues, PROOF = real.proof, MEMOS = real.memos;
 const transferOp = { spendRoot: '0x01', chainBinding: '0x02', inputs: [{ x: 1 }] };
+
+test('the private claims carry the priced asset all the way to the books', async () => {
+  const stable = '0x' + '11'.repeat(20), tac = '0x' + '22'.repeat(20);
+  let cases = 0;
+  for (const path of ['single', 'batch', 'mixed', 'open']) {
+    for (const [feeToken, feeAsset, kind, base] of [
+      [ETH, null, 'eth', 1], [stable, null, 'converted', 1], [tac, ETH, 'tac', 0], [null, ETH, 'other', 0],
+    ]) {
+      const { q } = setup({ priceFee: async () => ({ feeUnits: '41000', feeUsd: 1, feeToken }) });
+      const { jobId } = await q.submitJob({ type: 'transfer', op: transferOp, memos: MEMOS, feeAsset });
+      let job;
+      if (path === 'batch' || path === 'mixed') [job] = await q.nextBatch({ mixed: path === 'mixed' });
+      else job = await q.nextJob();
+      if (path === 'open') {
+        await q.ackJob(jobId, { publicValues: PV, proof: PROOF, open: true });
+        assert.equal('feeToken' in (await q.openList())[0], false);
+        job = await q.nextOpen({ id: jobId });
+      }
+      const books = makeLedger({ converted: [stable], tac });
+      books.settled(job);
+      assert.equal(Object.values(books.snapshot().days)[0].feeUsd[kind], 1, path + ' ' + kind);
+      assert.equal(books.peekBuybackBase(), base);
+      cases++;
+    }
+  }
+  assert.equal(cases, 16);
+});
+
+test('a job stored before feeToken still carries its fee asset', async () => {
+  const storage = freshStore(), { q } = setup({ storage, priceFee: async () => ({ feeUsd: 1 }) });
+  const { jobId } = await q.submitJob({ type: 'transfer', op: transferOp, memos: [], feeAsset: ETH });
+  const old = await storage.getJob(jobId);
+  delete old.feeToken;
+  await storage.putJob(jobId, old);
+  assert.equal((await q.nextJob()).feeAsset, ETH);
+});
+
+test('only a wrap marked paid by the API keeps that mark when claimed for proving', async () => {
+  for (const paid of [true, false]) {
+    const { q } = setup();
+    await q.submitJob({ type: 'wrap', mode: 'prove', op: { paid: true }, memos: [], paid });
+    assert.equal(!!(await q.nextJob({ mode: 'prove' })).paid, paid);
+  }
+});
 
 test('a relayed job the relay proved but cannot send goes on the board, and reads open with what a sender needs', async () => {
   const { q } = setup();

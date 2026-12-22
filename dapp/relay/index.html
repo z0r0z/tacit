@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://api.tacit.finance wss://relay.walletconnect.org wss://relay.primal.net wss://nos.lol wss://offchain.pub https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit relay</title>
-<meta name="description" content="What the relay earns, what it spends keeping settles and the bridge running, and the tenth of its fee income that buys TAC. Send a settle it has proved, or pay for its proofs.">
+<meta name="description" content="What the relay earns, what it spends keeping settles and the bridge running, and how fee income helps buy TAC. Send a settle it has proved, or pay for its proofs.">
 <link rel="canonical" href="https://tacit.finance/relay/">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /relay/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/relay/app.js?cb=d9928756">
+<link rel="modulepreload" href="/relay/app.js?cb=6e333d04">
 <link rel="modulepreload" href="/relay-route.js?cb=adb55cbb">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
@@ -40,6 +40,7 @@
 <link rel="modulepreload" href="/relay/abi.js?cb=190ea12d">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/relay/prove.js?cb=183a70ec">
+<link rel="modulepreload" href="/splitter/abi.js?cb=1e9e23d8">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <!-- preload:end -->
 <style>
@@ -575,7 +576,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <main>
     <section class="hero">
       <h1>The relay, <em>in the open</em></h1>
-      <p class="sub">What the relay earns, what it costs and the tenth of its fee income that buys TAC.</p>
+      <p class="sub">What the relay earns, what it costs and how fee income helps buy TAC.</p>
       <p class="jump"><a href="#open">Send a settle</a><a href="#prove">Pay for proofs</a></p>
     </section>
 
@@ -590,7 +591,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <section class="panel" id="p-flow">
           <p class="eyebrow">Where it goes</p>
           <ol class="flow">
-            <li>Fees in ETH or converted tokens land in the settle wallet. <b>A tenth goes to the TAC buyback</b> each pass; the rest pays for settles and proving.</li>
+            <li>Fees in ETH or converted tokens land in the settle wallet. The configured share goes towards <b>TAC buybacks</b>. The wallet keeps funds for network fees and proofs.</li>
             <li>Fees paid in TAC are never sold. They go to the protocol reserve.</li>
             <li id="flow-tips">A wrap’s tip pays for settling it.</li>
             <li>The buyback buys TAC on the public market and sends it to the reserve.</li>
@@ -647,6 +648,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/relay/app.js?cb=d9928756"></script>
+<script type="module" src="/relay/app.js?cb=6e333d04"></script>
 </body>
 </html>
