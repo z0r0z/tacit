@@ -7,6 +7,7 @@
 
 import { createServer } from 'node:http';
 import { rateLimiter } from './lib/rate-limit.js';
+import { withNotFoundFallback } from './lib/not-found-retry.js';
 import { readFileSync } from 'node:fs';
 import { createPublicClient, createWalletClient, http, decodeEventLog, keccak256, toBytes, formatEther } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -2484,7 +2485,11 @@ async function main() {
   try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; btcholdBack = b?.back ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = btcholdBack = null; }
   try { const b = setupBtcPool(store); btcpool = b?.service ?? null; btcpoolPay = b?.campaign ?? null; } catch (err) { log('tETH in the Bitcoin pool campaign not started:', err?.message || err); btcpool = btcpoolPay = null; }
   starfishPoints = startStarfishPoints({
-    client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
+    // A public RPC sometimes says a real receipt "could not be found": ask the other endpoints before the scan gives up.
+    client: withNotFoundFallback(
+      process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
+      CFG.rpcUrls.slice(1).map((u) => createPublicClient({ transport: http(u) })),
+    ),
     pointsDbPath: CFG.pointsDbPath, also: CFG.evmPoolPointsExclude, log,
   });
   try { sfbucket = setupSfBucket(store); } catch (err) { log('Starfish bucket not started:', err?.message || err); sfbucket = null; }
