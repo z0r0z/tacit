@@ -47,7 +47,7 @@ try {
     return route.fulfill({ status: 200, contentType: 'text/html', body: html });
   });
   await page.goto('https://count.test/');
-  await page.addScriptTag({ url: '/chrome.js' });
+  await page.addScriptTag({ type: 'module', url: '/chrome.js' });
   await page.waitForFunction(() => typeof window.tacitBridges === 'function');
 
   const out = await page.evaluate(async ({ cases, keys }) => {
