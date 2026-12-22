@@ -34,6 +34,16 @@ export function durText(s) {
   return `${Math.round(s / 86400)}d`;
 }
 
+// The ticks on the time axis: round steps from now (15m, 2h, 1d, ...) with at most four gaps, so each label is a number a person would say. Quarters of a
+// 6 h axis would be 1h 30m and 4h 30m, which a rounded label turns into "2h" and "5h": the wrong time under the right tick.
+const STEPS = [300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
+export function axisTicks(horizon) {
+  const step = STEPS.find((x) => horizon / x <= 4) || STEPS[STEPS.length - 1], out = [];
+  for (let t = 0; t <= horizon + 1e-6; t += step) out.push(t);
+  return out;
+}
+export const axisText = (t) => (t <= 0 ? 'now' : t % 86400 === 0 ? `+${t / 86400}d` : t % 3600 === 0 ? `+${t / 3600}h` : t % 60 === 0 ? `+${t / 60}m` : `+${durText(t)}`);
+
 // The time axis: a round horizon past the latest end that matters, so a one-hour curve and a month-long one are both readable.
 export function horizonFor(series, min = 3600, max = 30 * 86400) {
   const ends = series.map((s) => (s.fixed ? 0 : s.t1)).filter((t) => t > 0);
@@ -69,9 +79,8 @@ export function drawCurves(host, opts) {
         grid.append(el('text', { x: L - 8, y: y(v) + 11, class: 'cv-t2', 'text-anchor': 'end' }, [document.createTextNode(pctLbl)]));
       } else grid.append(el('text', { x: L - 8, y: y(v) + 4, class: 'cv-t', 'text-anchor': 'end' }, [document.createTextNode(pctLbl)]));
     }
-    for (const f of [0, 0.25, 0.5, 0.75, 1]) {
-      const t = horizon * f;
-      grid.append(el('text', { x: x(t), y: H - 8, class: 'cv-t', 'text-anchor': f === 0 ? 'start' : f === 1 ? 'end' : 'middle' }, [document.createTextNode(f === 0 ? 'now' : `+${durText(t)}`)]));
+    for (const t of axisTicks(horizon)) {
+      grid.append(el('text', { x: x(t), y: H - 8, class: 'cv-t', 'text-anchor': t === 0 ? 'start' : t >= horizon ? 'end' : 'middle' }, [document.createTextNode(axisText(t))]));
     }
     svg.append(grid);
     svg.append(el('rect', { x: L, y: y(0), width: W - L - R, height: H - B - y(0), class: 'cv-below' }));

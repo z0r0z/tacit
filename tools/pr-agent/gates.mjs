@@ -8,6 +8,7 @@ import { NO_WRITE, NO_READ, isTestPath, isRunnableTest, makeHands, scrubbedEnv }
 import { applyMutant } from './mutants.mjs';
 import { killCheck, describeChange } from './plant.mjs';
 import { stageChanged } from './stage.mjs';
+import { runConfined } from './sandbox.mjs';
 
 export const DEFAULTS = { maxFiles: 5, maxLines: 150, maxTestFiles: 3, maxTestLines: 300, maxRelated: 6, requireFailBefore: true };
 
@@ -106,7 +107,7 @@ export function checkPatch({ repo, noweb, buildCmd = '', limits = {}, say = () =
   add('new tests fail without the fix', !newTests.length ? !L.requireFailBefore : !weak.length, !newTests.length ? (L.requireFailBefore ? 'no test was added for the change' : 'no test added') : weak.length ? `${weak[0]} also passes without the change: it needs a check that fails first` : `${newTests.length} test(s) fail on the base`);
   // 4. a change to the dapp must still build (the build restamps cache-bust tokens and CSP hashes, which become part of the patch)
   if (buildCmd && snap.names.some((p) => p.startsWith('dapp/') && !isTestPath(p))) {
-    const b = spawnSync('sh', ['-c', buildCmd], { cwd: repo, encoding: 'utf8', timeout: 300000, maxBuffer: 32 << 20, env: scrubbedEnv() });
+    const b = runConfined('sh', ['-c', buildCmd], { cwd: repo, encoding: 'utf8', timeout: 300000, maxBuffer: 32 << 20, env: scrubbedEnv() });
     add('build', b.status === 0, b.status === 0 ? 'built and verified' : `exit ${b.status}: ${(b.stderr || b.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)}`);
     snap = snapshot();
   } else add('build', true, buildCmd ? 'no dapp change' : 'not run');

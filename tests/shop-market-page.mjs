@@ -82,7 +82,7 @@ try {
   ok(/Best offer/.test(strip), 'the best offer cell is there');
   ok(/≈ \$\d/.test(strip), 'dollar value shown when the page has a price');
   ok(await page.locator('#cards .mk-plot path.l.t').count() === 1 && await page.locator('#cards .mk-plot path.l.e').count() === 1, 'the chart draws a TAC line and an ETH line');
-  ok(await page.locator('#cards .mk-plot circle.dt').count() === 10, `ten TAC points (${await page.locator('#cards .mk-plot circle.dt').count()})`);
+  ok(await page.locator('#cards .mk-plot path.dt').count() === 10, `ten TAC points (${await page.locator('#cards .mk-plot path.dt').count()})`);
   const sum = await text('#cards .mk-sum');
   ok(/Floor over the last 7 d: TAC floor 14 then 12\.97, low 12\.5, high 14; ETH floor 0\.005 then 0\.009, low 0\.005, high 0\.009/.test(sum), `the text summary: ${sum}`);
   ok((await page.locator('#cards .mk-plot svg').getAttribute('aria-label')).startsWith('Floor over the last 7 d'), 'the chart has the summary as its label');
@@ -98,7 +98,7 @@ try {
   await hover(box.x + box.width - 2);
   const last = await text('#cards [data-mk-tip]');
   ok(/TAC floor 12\.97 TAC · ETH floor 0\.009 ETH · 49 listed$/.test(last), `hover at the right: ${last}`);
-  ok(await page.locator('#cards .mk-plot circle.hv').count() === 2 && await page.locator('#cards .mk-plot line.x').getAttribute('visibility') === 'visible', 'a marker on each line and a crosshair');
+  ok(await page.locator('#cards .mk-plot path.hv:not(.core)').count() === 2 && await page.locator('#cards .mk-plot line.x').getAttribute('visibility') === 'visible', 'a marker on each line and a crosshair');
   // keys
   await page.mouse.move(5, 5);
   await page.focus('#cards .mk-plot svg');

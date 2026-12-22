@@ -257,7 +257,7 @@ try {
   { const root = mkRepo(); script = [call('create_file', { path: 'tests/env-probe.test.mjs', content: "console.log('SECRETS=' + [process.env.AGENT_SECRET, process.env.NUDGER_SECRET, process.env.GH_TOKEN].filter(Boolean).length);\nprocess.exit(1);\n" }), call('run_test', { file: 'tests/env-probe.test.mjs' }), call('finish', { summary: 'SUGGEST: probing' })];
     const r = await cli(root, req('probe'), ['--dry-run'], { NUDGER_SECRET: 'n'.repeat(40), GH_TOKEN: 'ghp_x' });
     const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
-    check('a test the model wrote cannot read the runner\'s tokens from its environment', /SECRETS=0/.test(tr) && !/SECRETS=[1-9]/.test(tr), tr.slice(0, 160)); }
+    check('a test the model wrote cannot read the runner\'s tokens from its environment', !/SECRETS=[1-9]/.test(tr) && (/SECRETS=0/.test(tr) || /no sandbox is available/.test(tr)), tr.slice(0, 160)); }
 
   // a gateway that restarts mid-run is waited out; one that goes away for good does not throw away a patch that already passes every gate
   { const root = mkRepo(); okCalls = 0; failAfter = Infinity; flaky = 2;

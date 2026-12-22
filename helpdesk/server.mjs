@@ -358,7 +358,7 @@ async function nodeApi(req, res) {
 
 if (process.argv[2] === 'serve') startDense(); else await initDense();   // a running service answers at once, on keyword search until the vectors are in
 if (process.argv[2] === 'serve') {
-  http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const ip = clientIp(req); const pathname = req.url.split('?')[0];
     if (req.method === 'OPTIONS' && (pathname === '/ask' || pathname === '/health' || pathname === '/stats' || pathname === '/helpdesk/credits')) { cors(req, res); res.writeHead(204); return res.end(); }
     if (pathname === '/ask' || pathname === '/health' || pathname === '/stats') cors(req, res);   // /stats feeds the review card on /prove/
@@ -378,7 +378,12 @@ if (process.argv[2] === 'serve') {
       return;
     }
     res.writeHead(404); res.end();
-  }).listen(Number(process.env.PORT || 8787), process.env.HOST || '127.0.0.1', () => console.log(`help desk PoC on http://${process.env.HOST || '127.0.0.1'}:${process.env.PORT || 8787}`));
+  });
+  server.headersTimeout = 30_000; server.requestTimeout = 120_000; server.keepAliveTimeout = 65_000;   // a client that dawdles over its request does not hold a socket; the long polls are answered, not requested, slowly
+  server.listen(Number(process.env.PORT || 8787), process.env.HOST || '127.0.0.1', () => console.log(`help desk PoC on http://${process.env.HOST || '127.0.0.1'}:${process.env.PORT || 8787}`));
+  // one bad request must not take the whole desk down, and a restart lets the requests in flight finish
+  process.on('unhandledRejection', (e) => console.log(`help desk: unhandled rejection: ${e?.message || e}`));
+  process.once('SIGTERM', () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 10_000).unref(); });
   // the plant pool is topped up a plant a second until full, then one in ten seconds (new commits come in that way); the windows looked at are written once a minute
   if (pool) { let n = 0; setInterval(() => { try { if (!pool.full() || ++n % 10 === 0) pool.fill(1); } catch { /* a commit not fetched yet: next time */ } }, Number(process.env.PLANT_EVERY_MS || 1000)).unref(); }
   if (scanFeed) setInterval(() => scanFeed.flush(), 60_000).unref();

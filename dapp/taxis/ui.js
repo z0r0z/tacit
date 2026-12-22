@@ -1,14 +1,13 @@
-// The /taxis/ page's parts, drawn into the page's own HTML: the tracker, the demo cards (from demos.json), the statement decoder, the step-through, the tabs and the
+// The /taxis/ page's parts, drawn into the page's own HTML: the demo rows (from demos.json) and the pool line, the statement decoder, the step-through, the tabs and the
 // copy buttons. Every function takes the document it draws into and its data, so the page's logic runs without a network (tests/taxis-page.test.mjs). Every string from the
 // data file is written as text, never as markup, and a link is built only from an id that has the shape of one.
 
-import { view as trackerView } from '/taxis/tracker.js?cb=fe8c3213';
-import { watchRows, overlay } from '/taxis/btc-live.js?cb=2c31bae8';
-import { STAGES, runView } from '/taxis/life.js?cb=fcd73c2c';
-import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9a831591';
+import { fmtEth } from '/taxis/tracker.js?cb=4af59123';
+import { STAGES, runView } from '/taxis/life.js?cb=2e86a5e6';
+import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9978c37e';
 
-// A link to the sources (the gate programs, the checker scripts and the rebuild script). Empty: nothing that names it is shown. Set it when they are published.
-export const SOURCES_URL = '';
+// The public gist of the runs: the gate sources, the checker scripts, the lock tool, and every run's statement, proof, key and lock file. Empty: nothing that names it is shown.
+export const SOURCES_URL = 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76';
 
 export function el(doc, tag, attrs = {}, ...kids) {
   const e = doc.createElement(tag);
@@ -17,11 +16,16 @@ export function el(doc, tag, attrs = {}, ...kids) {
   return e;
 }
 const n = (x) => Number(x).toLocaleString('en-US');
+// the address of a part of the page is made from its name; a demo whose name could not be one has no link to itself
+const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const SAFE_ID = /^[a-z0-9_-]{1,60}$/i;
 export const short = (s, a = 8, b = 6) => (String(s).length > a + b + 1 ? `${String(s).slice(0, a)}\u2026${String(s).slice(-b)}` : String(s));
-const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
+// "20 Dec 14:27 UTC": the day is shown because a lock's steps can fall on different days
+const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${d.getUTCDate()} ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
 
 const SHAPES = {
-  btcTx: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
+  btcTx: /^[0-9a-f]{64}$/, btcTxScan: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
+  gist: /^[a-z0-9_-]{1,80}$/,
 };
 // the explorer address of an id, or null when the template is not an https one or the id does not have the shape it should
 export function explorer(links, kind, id) {
@@ -33,75 +37,14 @@ function ext(doc, href, text, attrs = {}) {
   return href ? el(doc, 'a', { href, target: '_blank', rel: 'noopener noreferrer', ...attrs }, text) : el(doc, 'span', {}, text);
 }
 
-// ---- the tracker ---------------------------------------------------------------------------------------------------------------------------------------------
-
-const CTA = 'Add ETH on Starfish to help it cross';
-const stateTexts = (th) => ({
-  loading: 'Reading Ethereum', error: 'Cannot read Ethereum right now', below: `Below ${th} ETH`, reached: `${th} ETH reached, not final yet`, final: 'Final: a proof can be made',
-});
-export function mountTracker({ root, threshold, thresholdText, every = 45, read, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, hidden = () => (root.ownerDocument || root).hidden }) {
-  const doc = root.ownerDocument || root, $ = (id) => doc.getElementById(id);
-  const S = { latest: null, finalized: null, read: null, error: false, busy: false, timer: null };
-  const chip = $('tk-state'), msg = $('tk-msg'), bar = $('tk-bar'), panel = $('tk'), STATE_TEXT = stateTexts(thresholdText);
-  const text = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };   // only a changed text is written: a live region is not read out again for the same figure
-  const say = (t) => { if (msg.textContent !== t) msg.textContent = t; };
-  const fill = (w) => { const e = $('st-fill'); if (e && e.style.width !== w) e.style.width = w; };   // the live tile in the hero shows the same bar
-  text('tk-of', thresholdText); text('st-of', thresholdText); text('tk-of2', `${thresholdText} ETH`); text('tk-every', String(every));
-
-  function paint() {
-    const v = trackerView({ threshold, latest: S.latest, finalized: S.finalized, error: S.error });
-    panel.dataset.state = v.state; panel.classList.toggle('skel', v.state === 'loading' || v.state === 'error');
-    chip.textContent = v.stale && v.state !== 'error' ? `${STATE_TEXT[v.state]} \u00b7 last read` : STATE_TEXT[v.state];
-    chip.classList.toggle('live', v.state === 'loading' || v.state === 'reached' || v.state === 'final');
-    msg.classList.toggle('err', v.state === 'error' || !!v.stale);
-    if (v.state === 'loading' || v.state === 'error') {
-      text('tk-eth', '\u2013'); text('tk-togo', '\u2013'); text('tk-final', '\u2013'); text('tk-upd', '\u2013'); text('tk-blk', '\u00a0'); text('tk-pct', '\u00a0');
-      bar.setAttribute('aria-valuenow', '0'); bar.setAttribute('aria-valuetext', v.state === 'loading' ? 'Loading' : 'Not available'); $('tk-fill').style.width = '0'; text('st-eth', '\u2013'); fill('0');
-      say(v.state === 'loading' ? '' : 'Ethereum could not be read just now. Trying again shortly; the Refresh button tries now.');
-      return v;
-    }
-    text('tk-eth', v.latestText); text('tk-togo', v.toGoText); text('tk-final', v.finalText ?? 'not read'); text('tk-pct', v.pctText);
-    text('tk-cta-t', v.atLine ? 'See Starfish' : CTA);   // once the pool has crossed the line there is nothing left to help it cross
-    $('tk-fill').style.width = `${v.pct}%`; text('st-eth', v.latestText); fill(`${v.pct}%`);
-    bar.setAttribute('aria-valuenow', String(Math.floor(v.pct))); bar.setAttribute('aria-valuetext', `${v.latestText} of ${thresholdText} ETH, ${v.pctText}`);
-    const r = S.read;
-    if (r) {
-      const t = new Date(r.at);
-      text('tk-upd', t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      text('tk-blk', r.block ? `Ethereum block ${n(r.block)}` : '\u00a0');
-    }
-    say(v.stale ? 'The last read failed; this is the previous figure.'
-      : v.state === 'below' ? `${v.toGoText} ETH more would reach ${thresholdText} ETH.`
-      : v.state === 'reached' ? `The pool holds ${thresholdText} ETH or more. The lock counts a finalized balance, which takes about 13 minutes.`
-      : `A finalized Ethereum state holds ${thresholdText} ETH or more: a proof of it can now be made.`);
-    return v;
-  }
-
-  async function refresh() {
-    if (S.busy) return;
-    S.busy = true; $('tk-refresh')?.setAttribute('aria-busy', 'true');
-    try { const r = await read(); S.read = r; S.latest = r.latest; S.finalized = r.finalized; S.error = false; }
-    catch { S.error = true; }
-    S.busy = false; $('tk-refresh')?.removeAttribute('aria-busy');
-    paint();
-  }
-  function schedule() {
-    clearTimer(S.timer);
-    S.timer = setTimer(async () => { if (!hidden()) await refresh(); schedule(); }, every * 1000);
-  }
-  $('tk-refresh')?.addEventListener('click', refresh);
-  doc.addEventListener?.('visibilitychange', () => { if (!doc.hidden && (!S.read || now() - S.read.at > every * 1000)) refresh(); });
-  paint();
-  return { refresh, start: async () => { await refresh(); schedule(); }, stop: () => clearTimer(S.timer), state: () => ({ ...S }) };
-}
-
-// ---- the demo cards ------------------------------------------------------------------------------------------------------------------------------------------
+// ---- the demos --------------------------------------------------------------------------------------------------------------------------------------------
 
 function stepLi(doc, s, links) {
   const refs = el(doc, 'span', { class: 'refs' });
   if (s.state !== 'pending') {
     if (s.btc?.block) refs.append(ext(doc, explorer(links, 'btcBlock', s.btc.block), `block ${n(s.btc.block)}`));
     if (s.btc?.tx) refs.append(ext(doc, explorer(links, 'btcTx', s.btc.tx), `tx ${short(s.btc.tx)}`, { title: s.btc.tx }));
+    if (s.btc?.tx && s.scan !== false) { const scan = explorer(links, 'btcTxScan', s.btc.tx); if (scan) refs.append(ext(doc, scan, 'on tacitscan', { title: 'What this transaction did, explained on tacitscan' })); }
     if (s.eth?.block) refs.append(ext(doc, explorer(links, 'ethBlock', s.eth.block), `Ethereum block ${n(s.eth.block)}`));
     if (s.eth?.address) refs.append(ext(doc, explorer(links, 'ethAddress', s.eth.address), short(s.eth.address, 6, 4), { title: s.eth.address }));
     const t = s.at && UTC(s.at); if (t) refs.append(el(doc, 'span', {}, t));
@@ -119,85 +62,181 @@ const durText = (sec) => (sec < 60 ? `${Math.round(sec * 10) / 10} s` : sec < 60
 
 function factDd(doc, f, links) {
   const dd = el(doc, 'dd', {});
-  const href = (f.eth && explorer(links, 'ethAddress', f.eth)) || (f.addr && explorer(links, 'btcAddress', f.addr)) || (f.btcTx && explorer(links, 'btcTx', f.btcTx));
-  dd.append(href ? ext(doc, href, f.v) : f.v);
+  const href = (f.eth && explorer(links, 'ethAddress', f.eth)) || (f.addr && explorer(links, 'btcAddress', f.addr)) || (f.btcTx && explorer(links, 'btcTx', f.btcTx))
+    || (f.ethBlock && explorer(links, 'ethBlock', f.ethBlock)) || (f.btcBlock && explorer(links, 'btcBlock', f.btcBlock)) || (f.gist && explorer(links, 'gist', f.gist));
+  const here = typeof f.page === 'string' && SAFE_ID.test(f.page) ? `#${f.page}` : null;
+  dd.append(href ? ext(doc, href, f.v) : here ? el(doc, 'a', { href: here }, f.v) : f.v);
   return dd;
 }
 
-export function demoCard(doc, d, links) {
-  const steps = el(doc, 'ol', { class: 'steps' });
-  const paintSteps = (list) => steps.replaceChildren(...list.map((s) => stepLi(doc, s, links)));
-  paintSteps(d.steps || []);
-  const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
-  const badge = el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, d.statusText || status);
-  const facts = el(doc, 'dl', { class: 'facts' });
-  for (const f of d.facts || []) facts.append(el(doc, 'dt', {}, f.k), factDd(doc, f, links));
-  let live = null, liveRows = null, liveWhen = null, shown = '';
-  if (d.watch && status !== 'done') {
-    liveWhen = el(doc, 'span', {}, 'reading\u2026');
-    liveRows = el(doc, 'div', { 'aria-live': 'polite' });
-    live = el(doc, 'div', { class: 'live-box' }, el(doc, 'h4', {}, el(doc, 'span', {}, 'Live check on the Bitcoin chain'), liveWhen), liveRows);
+// "2026-12-20" -> "20 Dec"
+const DAY = (iso) => {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? new Date(`${iso}T00:00:00Z`) : null;
+  return d && !Number.isNaN(d.getTime()) ? `${d.getUTCDate()} ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })}` : null;
+};
+
+// A logo or an icon from the page's own sprite, drawn as <svg><use href="#id"/></svg>: only an id the sprite has is ever used.
+const LOGO = { btc: 'tk-btc', eth: 'tk-eth' };
+const SPRITE = new Set(['tk-btc', 'tk-eth', 'i-lock', 'i-unlock', 'i-proof']);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function icon(doc, id, cls = 'tk') {
+  const s = doc.createElementNS(SVG_NS, 'svg'), u = doc.createElementNS(SVG_NS, 'use');
+  s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true');
+  u.setAttribute('href', `#${SPRITE.has(id) ? id : 'i-proof'}`);
+  s.append(u);
+  return s;
+}
+
+// The link to a step's proof: its Bitcoin transaction, or the Ethereum block whose state it read. Nothing for a step that has not happened.
+function proofLinks(doc, s, links) {
+  if (!s || s.state === 'pending') return [];
+  const out = [];
+  const tx = s.btc?.tx && explorer(links, 'btcTx', s.btc.tx);
+  if (tx) out.push(ext(doc, tx, 'Transaction \u2197', { title: s.btc.tx }));
+  const blk = s.eth?.block && explorer(links, 'ethBlock', s.eth.block);
+  if (blk) out.push(ext(doc, blk, 'Ethereum block \u2197'));
+  return out;
+}
+
+// One of the three nodes of a demo: the chain's logo (with a lock or an unlock on the Bitcoin that moves), what happened, the figure, and the link to its proof.
+function railNode(doc, n, steps, links, last) {
+  const s = steps[n.step], state = s?.state === 'done' || s?.state === 'active' ? s.state : 'pending';
+  const ic = el(doc, 'span', { class: 'ic' }, icon(doc, LOGO[n.chain === 'eth' ? 'eth' : 'btc']));
+  if (n.badge === 'lock' || n.badge === 'unlock') ic.append(icon(doc, `i-${n.badge}`, 'badge line'));
+  const pf = proofLinks(doc, s, links);
+  return el(doc, 'li', { class: state === 'done' ? null : state },
+    el(doc, 'div', { class: 'top' }, ic, last ? null : el(doc, 'span', { class: 'ln', 'aria-hidden': 'true' })),
+    el(doc, 'div', { class: 'txt' },
+      el(doc, 'b', { class: 'lbl' }, state === 'pending' ? el(doc, 'span', { class: 'sr' }, 'Not yet: ') : null, n.label),
+      n.fig ? el(doc, 'span', { class: 'fig' }, n.fig) : null,
+      pf.length ? el(doc, 'span', { class: 'pf' }, pf) : null));
+}
+
+// A demo that sits inside another's card as one quiet line (the balance gate's first run sits in the 75 ETH lock's): its story, and a link to the proof of each node.
+function foldLine(doc, f, links) {
+  const steps = Array.isArray(f.steps) ? f.steps : [], flow = (Array.isArray(f.flow) ? f.flow : []).slice(0, 3);
+  const pf = el(doc, 'span', { class: 'pf' });
+  for (const node of flow) {
+    const word = node.badge === 'lock' ? 'Lock funded' : node.badge === 'unlock' ? 'Spent' : 'Ethereum block';
+    for (const a of proofLinks(doc, steps[node.step], links)) { a.textContent = `${word} \u2197`; pf.append(a); }
   }
-  const card = el(doc, 'article', { class: 'panel demo', id: `demo-${d.id}`, 'data-status': status, 'aria-labelledby': `demo-${d.id}-h` },
-    el(doc, 'div', { class: 'demo-h' }, el(doc, 'span', { class: 'chip' }, d.route), badge),
-    el(doc, 'h3', { id: `demo-${d.id}-h` }, d.title, d.tag ? ' ' : null, d.tag ? el(doc, 'em', {}, d.tag) : null),
-    d.summary ? el(doc, 'p', { class: 'sum' }, d.summary) : null,
-    live, steps,
-    d.headline ? el(doc, 'p', { class: 'headline' }, d.headline) : null,
-    el(doc, 'details', {}, el(doc, 'summary', {}, 'Details'), el(doc, 'div', { class: 'more-body' },
-      d.shows ? el(doc, 'p', { class: 'shows' }, el(doc, 'b', {}, 'What it shows. '), d.shows) : null, facts)));
-  return {
-    card,
-    // lay a live read over the steps and show it; `r` is btc-live.js checkWatch's answer
-    setLive(r) {
-      const steps = overlay(d.steps || [], r, d.watch), rows = watchRows(r, d.watch);
-      // the card is drawn again only when what it says has changed (a check every minute that finds the same would be read out again and again)
-      const key = JSON.stringify([rows.map((x) => [x.text, x.ref?.tx]), steps.map((s) => [s.state, s.note, s.btc?.tx, s.btc?.block])]);
-      if (key !== shown) {
-        shown = key;
-        paintSteps(steps);
-        if (live) liveRows.replaceChildren(...rows.map((row) => el(doc, 'div', { class: 'live-row' }, el(doc, 'span', {}, row.label),
-          el(doc, 'span', {}, row.text, row.ref?.tx ? ' ' : null, row.ref?.tx ? ext(doc, explorer(links, 'btcTx', row.ref.tx), `${short(row.ref.tx, 6, 4)} \u2197`, { title: row.ref.tx }) : null))));
-      }
-      if (live) liveWhen.textContent = `checked ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
-    },
-    setLiveDown() { if (live) liveWhen.textContent = 'cannot check right now'; },
-    hasLive: !!live,
-  };
+  return el(doc, 'p', { class: 'first', id: `demo-${f.id}` }, el(doc, 'b', {}, 'First run. '), f.summary || f.plain || '', pf.childNodes.length ? [' ', pf] : null);
+}
+
+// One demo: its route (the two chains' logos), its title and one plain sentence, the three nodes with a link to each proof, and every step behind "All steps".
+// A demo with a `live` entry (the 75 ETH lock) also has a line for the pool's balance now, which mountPool fills in and shows once it has read it. `inside` are the demos
+// that sit in this card as a line of their own.
+export function demoCard(doc, d, links, inside = []) {
+  const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
+  const steps = Array.isArray(d.steps) ? d.steps : [];
+  const ledger = el(doc, 'ol', { class: 'steps' }, steps.map((s) => stepLi(doc, s, links)));
+  const facts = el(doc, 'dl', { class: 'facts' }), taken = new Set([`demo-${d.id}`, `demo-${d.id}-h`, `demo-${d.id}-steps`]);
+  // each row has an address of its own (`#demo-eth-75-verify`): a link to it opens "All steps" and lands on the row
+  const rowId = (k) => { const base = `demo-${d.id}-${slug(k) || 'row'}`; let id = base, i = 2; while (taken.has(id)) id = `${base}-${i++}`; taken.add(id); return id; };
+  for (const f of d.facts || []) facts.append(el(doc, 'dt', { id: rowId(f.k) }, f.k), factDd(doc, f, links));
+  const chains = [...new Set((Array.isArray(d.chains) ? d.chains : []).filter((c) => c === 'btc' || c === 'eth'))];
+  const flow = (Array.isArray(d.flow) ? d.flow : []).slice(0, 3);
+  const when = [d.statusText || status, DAY(d.date)].filter(Boolean).join(' \u00b7 ');
+  let pool = null;
+  if (d.live && typeof d.live === 'object') {
+    const href = typeof d.live.href === 'string' && /^\/[a-z0-9\/-]*$/i.test(d.live.href) ? d.live.href : null;
+    pool = el(doc, 'p', { class: 'pool', hidden: true }, el(doc, 'span', {}, d.live.label || 'Now'), ' ', el(doc, 'b', {}, '\u2013'), ' ', el(doc, 'span', {}, 'ETH'),
+      href ? [' ', el(doc, 'a', { href }, `${d.live.cta || 'See more'} \u2192`)] : null);
+  }
+  const card = el(doc, 'article', { class: 'demo', id: `demo-${d.id}`, 'data-status': status, 'aria-labelledby': `demo-${d.id}-h` },
+    el(doc, 'div', { class: 'demo-h' },
+      el(doc, 'span', { class: 'route' }, chains.length ? el(doc, 'span', { class: 'ic' }, chains.map((c) => icon(doc, LOGO[c]))) : null, d.route || null),
+      el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, when)),
+    el(doc, 'h3', { id: `demo-${d.id}-h` }, SAFE_ID.test(String(d.id)) ? el(doc, 'a', { class: 'self', href: `#demo-${d.id}` }, d.title) : d.title),
+    d.plain ? el(doc, 'p', { class: 'plain' }, d.plain) : null,
+    flow.length ? el(doc, 'ol', { class: 'nodes rail', 'aria-label': 'What happened' }, flow.map((n, i) => railNode(doc, n, steps, links, i === flow.length - 1))) : null,
+    pool,
+    ...inside.map((f) => foldLine(doc, f, links)),
+    el(doc, 'details', {}, el(doc, 'summary', { id: `demo-${d.id}-steps` }, 'All steps'), el(doc, 'div', { class: 'more-body' },
+      d.summary ? el(doc, 'p', { class: 'sum' }, d.summary) : null,
+      ledger,
+      d.headline ? el(doc, 'p', { class: 'headline' }, d.headline) : null,
+      d.shows ? el(doc, 'p', { class: 'shows' }, el(doc, 'b', {}, 'What it shows. '), d.shows) : null,
+      facts.childNodes.length ? facts : null)));
+  return { card, pool };
 }
 
 export function renderDemos(root, data) {
   const doc = root.ownerDocument || root, list = root.id === 'demo-list' ? root : doc.getElementById('demo-list');
-  const handles = {};
+  const handles = {}, all = Array.isArray(data.demos) ? data.demos : [], ids = new Set(all.map((d) => d.id));
+  // a demo that names a parent (`fold`) which is on the page is drawn inside the parent's card; without its parent it is a card of its own
+  const inside = (d) => typeof d.fold === 'string' && d.fold !== d.id && ids.has(d.fold);
   list.replaceChildren();
-  for (const d of data.demos || []) { const h = demoCard(doc, d, data.links); handles[d.id] = h; list.append(h.card); }
+  for (const d of all) {
+    if (inside(d)) continue;
+    const h = demoCard(doc, d, data.links, all.filter((x) => inside(x) && x.fold === d.id)); handles[d.id] = h; list.append(h.card);
+  }
   if (!list.childNodes.length) list.append(el(doc, 'div', { class: 'panel' }, el(doc, 'p', { class: 'mute' }, 'No demos are listed yet.')));
   return handles;
 }
 
-// the strip under the hero: one tile per demo, drawn from the same data file as the cards (the live tile for the 75 ETH lock is in the page itself)
-export function renderStrip(root, data) {
-  if (!root) return;
-  const doc = root.ownerDocument || root;
-  for (const old of [...root.querySelectorAll('[data-demo]')]) old.remove();
-  for (const d of data.demos || []) {
-    const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
-    const last = [...(d.steps || [])].reverse().find((s) => s.state === 'done' && s.btc?.block);
-    root.append(el(doc, 'a', { class: 'st', href: `#demo-${d.id}`, 'data-demo': d.id },
-      el(doc, 'span', { class: 'r' }, el(doc, 'span', {}, d.route), el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, d.statusText || status)),
-      el(doc, 'b', {}, d.short || d.title),
-      last ? el(doc, 'span', { class: 'm' }, `${last.label} \u00b7 block ${n(last.btc.block)}`) : null));
+// The pool line of the 75 ETH lock: the balance now, read from Ethereum about every `every` seconds while the tab is open and shown once there is a first reading.
+// Never two reads at once; none while the tab is hidden; a read that fails keeps the last figure and says so. `read` returns { latest } in wei (BigInt).
+export function mountPool({ box, read, every = 45, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, hidden = () => (box.ownerDocument || box).hidden }) {
+  const doc = box.ownerDocument || box, fig = box.querySelector('b');
+  const S = { at: null, busy: false, timer: null };
+  async function refresh() {
+    if (S.busy) return;
+    S.busy = true;
+    try {
+      const r = await read(), t = fmtEth(r.latest);
+      if (fig.textContent !== t) fig.textContent = t;   // only a changed figure is written
+      S.at = now(); box.hidden = false; box.removeAttribute('data-stale'); box.removeAttribute('title');
+    } catch {
+      if (S.at != null) { box.setAttribute('data-stale', 'true'); box.setAttribute('title', 'The last read failed; this is the previous figure.'); }
+    }
+    S.busy = false;
   }
+  function schedule() {
+    clearTimer(S.timer);
+    S.timer = setTimer(async () => { if (!hidden()) await refresh(); schedule(); }, every * 1000);
+  }
+  doc.addEventListener?.('visibilitychange', () => { if (!doc.hidden && (S.at == null || now() - S.at > every * 1000)) refresh(); });
+  return { refresh, start: async () => { await refresh(); schedule(); }, stop: () => clearTimer(S.timer), state: () => ({ ...S }) };
 }
 
-// the result block under the tracker, filled by the data file when the production lock has an outcome to show (steps like a demo's); empty until then
-export function renderResult(doc, host, result, links) {
-  host.replaceChildren();
-  if (!result || !Array.isArray(result.steps) || !result.steps.length) { host.hidden = true; return; }
-  const ol = el(doc, 'ol', { class: 'steps' });
-  ol.replaceChildren(...result.steps.map((s) => stepLi(doc, s, links)));
-  host.append(el(doc, 'h3', { class: 'k' }, result.title || 'Result'), ol);
-  host.hidden = false;
+// The tech and the lab sit in one closed section. It opens when the address, a link on the page, or a change of the address names something inside it.
+export function mountDeep(doc, { hash = () => doc.defaultView?.location?.hash || '' } = {}) {
+  const deep = doc.getElementById('deep');
+  if (!deep) return null;
+  const target = (h) => { let id = ''; try { id = decodeURIComponent(String(h).slice(1)); } catch { return null; } const e = id ? doc.getElementById(id) : null; return e && e !== deep && deep.contains(e) ? e : null; };
+  const open = (h) => { const e = target(h); if (e) deep.open = true; return e; };
+  const first = open(hash());
+  if (first) first.scrollIntoView?.();   // the browser could not scroll to it while it was closed
+  doc.defaultView?.addEventListener('hashchange', () => open(hash())?.scrollIntoView?.());
+  for (const a of doc.querySelectorAll('a[href^="#"]')) a.addEventListener('click', () => open(a.getAttribute('href')));   // opened before the browser follows the link
+  return { open: (h) => !!open(h) };
+}
+
+// ---- a link to a part of the page ----------------------------------------------------------------------------------------------------------------------------
+
+// A link to a part of the page (`#demo-eth-75`, `#demo-eth-75-verify`, `#verify`) has to land on it and show it. The demo list is drawn from data after the page has loaded, so the browser
+// cannot scroll to a card that is not there yet, and what it scrolled to below the list is pushed down when the list comes in; the rows behind "All steps" sit in a closed fold. So the
+// page follows the link itself: when it starts, when the list is in (unless the reader has already moved: `moved`) and when the address changes. `force` scrolls even where the
+// browser has already done so; without it only a target the browser could not reach is scrolled to (the browser's own scroll is smooth, and is left alone).
+const TAB_HASH = /^(decode|life|compare|verify)$/;
+export function landOn(doc, { moved = () => false, force = true } = {}) {
+  if (moved()) return null;
+  let id = ''; try { id = decodeURIComponent(String(doc.defaultView?.location?.hash || '').slice(1)); } catch { return null; }
+  if (!id) return null;
+  const tab = TAB_HASH.test(id), e = doc.getElementById(tab ? 'lab' : id);
+  if (!e) return null;
+  const reachable = e.getClientRects().length > 0;
+  if (e.localName === 'details') e.open = true;
+  for (let p = e.parentElement; p; p = p.parentElement) if (p.localName === 'details') p.open = true;
+  if (tab) doc.getElementById(`t-${id}`)?.click();
+  if (force || tab || !reachable) e.scrollIntoView?.({ block: e.localName === 'dt' ? 'center' : 'start', behavior: force ? 'instant' : 'smooth' });
+  return e;
+}
+
+export function mountLanding(doc) {
+  doc.defaultView?.addEventListener('hashchange', () => landOn(doc, { force: false }));
+  return (opts) => landOn(doc, opts);
 }
 
 // ---- the decoder ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -340,24 +379,38 @@ export function mountTabs(root) {
       if (on && focus) t.focus();
     }
   };
-  root.addEventListener('click', (e) => { const t = e.target.closest?.('[role="tab"]'); if (t) select(t.dataset.tab); });
+  // a tab chosen by the reader goes into the address, so that the address always links to what is on screen (`#verify`); a page that cannot change its address keeps it
+  const remember = (id) => { try { doc.defaultView.history.replaceState(null, '', `#${id}`); } catch { /* left as it is */ } };
+  root.addEventListener('click', (e) => { const t = e.target.closest?.('[role="tab"]'); if (t) { select(t.dataset.tab); remember(t.dataset.tab); } });
   root.addEventListener('keydown', (e) => {
     const i = tabs.indexOf(doc.activeElement); if (i < 0) return;
     const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
     if (to == null) return;
-    e.preventDefault(); select(tabs[(to + tabs.length) % tabs.length].dataset.tab, true);
+    e.preventDefault(); const id = tabs[(to + tabs.length) % tabs.length].dataset.tab; select(id, true); remember(id);
   });
   for (const a of doc.querySelectorAll('[data-tab-link]')) a.addEventListener('click', () => select(a.dataset.tabLink));
   return { select };
 }
 
 export const COMMANDS = [
-  { title: 'The canary\u2019s Bitcoin output exists, is a Taproot output, and pays the lock\u2019s address.',
+  { title: 'The pool held 76.24385364 ETH at Ethereum block 26,671,834, the state the 75 ETH proof read. A past block needs an archive node.',
+    cmd: 'cast balance 0x000000000000001a8f86d612db457d7c0252a282 --block 26671834 --rpc-url https://eth.drpc.org',
+    out: '76243853640000000000' },
+  { title: 'The 75 ETH lock\u2019s Bitcoin output exists, holds 7,000 sats and is a Taproot output.',
+    cmd: 'curl -s https://mempool.space/api/tx/4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682 \\\n | jq -c \'{block: .status.block_height, out0: (.vout[0] | {value, scriptpubkey_type})}\'',
+    out: '{"block":980811,"out0":{"value":7000,"scriptpubkey_type":"v1_p2tr"}}' },
+  { title: 'It was spent on the key path, by one 64-byte signature (a refund through the leaf would show three witness items).',
+    cmd: 'curl -s https://mempool.space/api/tx/e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513 \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
+    out: '{"block":980938,"spends":{"txid":"4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682","vout":0},"witness_item_bytes":[64],"out0":{"value":6850}}' },
+  { title: 'The first run\u2019s Bitcoin output exists, is a Taproot output, and pays the lock\u2019s address.',
     cmd: 'curl -s https://mempool.space/api/tx/b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f \\\n | jq -c \'{block: .status.block_height, out0: (.vout[0] | {value, scriptpubkey_address, scriptpubkey_type})}\'',
     out: '{"block":980808,"out0":{"value":700,"scriptpubkey_address":"bc1pqswn9wmk8u93ywd92tpth0quk46w3avnmc92yqlyqug4gk96fvvq99ctwx","scriptpubkey_type":"v1_p2tr"}}' },
-  { title: 'It was spent on the key path, by one 64-byte signature (a refund through the leaf would show three witness items).',
+  { title: 'The first run was spent the same way.',
     cmd: 'curl -s https://mempool.space/api/tx/b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
     out: '{"block":980811,"spends":{"txid":"b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f","vout":0},"witness_item_bytes":[64],"out0":{"value":550}}' },
+  { title: 'Its Ethereum condition still holds: the first run\u2019s account holds the 0.003453 ETH (threshold 0.001).',
+    cmd: 'cast balance 0x57b2632A0B312F584A4a00D7d404eF375afCe8b2 --rpc-url https://ethereum-rpc.publicnode.com',
+    out: '3453000000000000' },
   { title: 'The vending lock was swept the same way.',
     cmd: 'curl -s https://mempool.space/api/tx/97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175 \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
     out: '{"block":980826,"spends":{"txid":"915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664","vout":0},"witness_item_bytes":[64],"out0":{"value":850}}' },
@@ -367,9 +420,6 @@ export const COMMANDS = [
   { title: 'The tripwire lock was swept on the key path too.',
     cmd: 'curl -s https://mempool.space/api/tx/90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7 \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
     out: '{"block":980841,"spends":{"txid":"ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef","vout":0},"witness_item_bytes":[64],"out0":{"value":850}}' },
-  { title: 'The Ethereum condition holds: the canary account still holds the 0.003453 ETH (threshold 0.001).',
-    cmd: 'cast balance 0x57b2632A0B312F584A4a00D7d404eF375afCe8b2 --rpc-url https://ethereum-rpc.publicnode.com',
-    out: '3453000000000000' },
   { title: 'The light-client anchor is the real mainnet checkpoint: ask any beacon node for slot 15,900,448.',
     cmd: 'curl -s https://ethereum-beacon-api.publicnode.com/eth/v1/beacon/headers/15900448 \\\n | jq -c \'.data | {root, canonical, state_root: .header.message.state_root}\'',
     out: '{"root":"0xa3dafdce30c0ecfa1a49309fa350b94b25a2deb1438874e6e874a4dda8e653df","canonical":true,"state_root":"0x9f7774c7db11dbf262f2920493202820a027a28da7527f1d064b134507abc592"}' },
@@ -394,11 +444,38 @@ export function mountCommands({ root, commands = COMMANDS, writeText = (t) => na
   }));
 }
 
+// the quick start: the gist's address into its clone line, a Copy button on every command block, and the prompt for an agent
+const AGENT_FILE = '/taxis/llms.txt';
+export function agentPrompt(origin) {
+  const o = /^https?:\/\//.test(origin || '') ? origin : 'https://tacit.finance';
+  return `Read ${o}${AGENT_FILE} and follow it to help me lock sats to an Ethereum balance with Taxis. Do not read or send my key files, and show me each Bitcoin transaction before anything is sent.`;
+}
+export function mountQuickstart(doc, { url = SOURCES_URL, writeText = (t) => navigator.clipboard?.writeText(t) } = {}) {
+  const root = doc.getElementById('quickstart');
+  if (!root) return false;
+  const ok = /^https:\/\//.test(url);
+  for (const c of root.querySelectorAll('code[data-clone]')) c.textContent = ok ? `git clone ${url}.git taxis && cd taxis` : '';
+  const press = (btn, label, text) => btn.addEventListener('click', async () => {
+    try { await writeText(text()); btn.textContent = 'Copied'; } catch { btn.textContent = 'Select and copy'; }
+    setTimeout(() => { btn.textContent = label; }, 1600);
+  });
+  for (const box of root.querySelectorAll('.cmd')) {
+    const code = box.querySelector('code');
+    if (!code || box.querySelector('button')) continue;
+    const btn = el(doc, 'button', { type: 'button', class: 'btn ghost small copy', 'aria-label': 'Copy this command' }, 'Copy');
+    press(btn, 'Copy', () => code.textContent);
+    box.prepend(btn);
+  }
+  for (const b of root.querySelectorAll('[data-agent-prompt]')) press(b, b.textContent, () => agentPrompt(doc.defaultView?.location?.origin));
+  return true;
+}
+
 // reveal whatever names the sources, once there is somewhere to send the reader
 export function showSources(doc, url = SOURCES_URL) {
   if (!/^https:\/\//.test(url)) return false;
   for (const e of doc.querySelectorAll('[data-sources]')) e.hidden = false;
-  for (const a of doc.querySelectorAll('[data-sources-link]')) a.setAttribute('href', url);
+  // a link may name a page of the gist (`data-sources-link="file-3-verify-md"`); a name of any other shape opens the gist itself
+  for (const a of doc.querySelectorAll('[data-sources-link]')) { const at = a.getAttribute('data-sources-link') || ''; a.setAttribute('href', /^[a-z0-9_-]{1,80}$/.test(at) ? `${url}#${at}` : url); }
   return true;
 }
 

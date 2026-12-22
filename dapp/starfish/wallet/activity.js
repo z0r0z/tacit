@@ -33,6 +33,12 @@ export function renameRow(storage, short, from, to) {
   if (!storage) return;
   writeRows(storage, short, readRows(storage, short).map((r) => (String(r.id) === String(from) ? { ...r, id: to } : r)));
 }
+/// A deposit whose Ethereum transaction never went through: shown once ("nothing was taken"), then it goes by itself after NOTMADE_SHOWN_MS.
+export function markNotMade(storage, short, id, now = Date.now()) {
+  if (!storage) return;
+  writeRows(storage, short, readRows(storage, short).map((r) => (String(r.id) === String(id) ? { ...r, state: 'notmade', endedAt: now } : r)));
+}
+export const NOTMADE_SHOWN_MS = 10 * 60_000;
 export function dropRow(storage, short, id) {
   if (!storage) return;
   writeRows(storage, short, readRows(storage, short).filter((r) => String(r.id) !== String(id)));
@@ -50,6 +56,7 @@ export async function settleRows(rows, seen, { txStatus, receipt, now = Date.now
       if (now - landedAt < LANDED_SHOWN_MS) out.push({ ...r, state: 'landed', landedAt });
       continue;
     }
+    if (r.state === 'notmade') { if (now - Number(r.endedAt || now) < NOTMADE_SHOWN_MS) out.push(r); continue; }
     if (!r.marks.body && r.marks.nf.some((n) => seen.nullifiers.has(n))) { out.push({ ...r, state: 'superseded' }); continue; }
     let { mined = false } = r;
     if (r.txHash && !mined) {
