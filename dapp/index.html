@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=bb8c2c66">
+<link rel="modulepreload" href="/front/main.js?cb=eea0b353">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -102,7 +102,7 @@
 <link rel="modulepreload" href="/private-route.js">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
-<link rel="modulepreload" href="/swap/card.js?cb=42e5d4d1">
+<link rel="modulepreload" href="/swap/card.js?cb=f0ec04e6">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -1536,6 +1536,8 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .cpg-a:not(:has(.tk)) b, .cpg-a:not(:has(.tk)) small { grid-column: 1 / -1; }
 .cpg-go { display: flex; flex-wrap: wrap; gap: 6px; }
 .cpg-opt { flex: 1 1 140px; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; color: inherit; text-decoration: none; background: color-mix(in srgb, var(--ink) 3%, var(--card)); border: 1px solid var(--hair); border-radius: 12px; transition: border-color .15s, background-color .15s; }
+/* a way that waits for Tacit V2: still opens its page, where the swaps already made are kept */
+.cpg-opt.soon { opacity: .55; }
 .cpg-opt b { font-weight: 500; font-size: 13.5px; } .cpg-opt b::after { content: ' →'; color: var(--mute); }
 .cpg-opt small, .cpg-sub { font: 400 11.5px/1.4 var(--mono); color: var(--mute); }
 .cpg-chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
@@ -3083,7 +3085,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
-<script type="module" src="/chrome.js?cb=2461634b"></script>
+<script type="module" src="/chrome.js?cb=338a6f04"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -3256,7 +3258,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <header><h2 id="cpg-in-h"><span class="cpg-m"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><i aria-hidden="true">→</i><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>Bitcoin to Ethereum</h2><p>Arrives private on Ethereum.</p></header>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><b>BTC</b><small>for private ETH</small></span>
-          <div class="cpg-go"><a class="cpg-opt" href="/btc/"><b>Swap</b><small>about 15–30 min · a provider’s rate</small></a></div>
+          <div class="cpg-go"><a class="cpg-opt soon" href="/btc/"><b>Swap</b><small>back with Tacit V2</small></a></div>
         </div>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small>as private TAC</small></span>
@@ -3271,7 +3273,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <header><h2 id="cpg-out-h"><span class="cpg-m"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><i aria-hidden="true">→</i><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>Ethereum to Bitcoin</h2><p>Arrives at your Bitcoin address.</p></header>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><b>ETH</b><small>for BTC</small></span>
-          <div class="cpg-go"><a class="cpg-opt" href="/btc/?dir=e2b"><b>Swap</b><small>about 15–30 min · a provider’s rate</small></a></div>
+          <div class="cpg-go"><a class="cpg-opt soon" href="/btc/?dir=e2b"><b>Swap</b><small>back with Tacit V2</small></a></div>
         </div>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small>from private TAC</small></span>
@@ -3832,6 +3834,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=bb8c2c66"></script>
+<script type="module" src="/front/main.js?cb=eea0b353"></script>
 </body>
 </html>
