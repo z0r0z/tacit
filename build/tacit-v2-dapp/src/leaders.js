@@ -63,11 +63,15 @@ export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = 
     // OPTIONS request (a preflighted POST fails before it is sent). The leader reads the body as JSON either way.
     if (post) init = { ...init, headers: { ...Object.fromEntries(new Headers(init.headers || {})), 'content-type': 'text/plain;charset=UTF-8' } };
     if (post && (path === '/spend' || path === '/forced') && on.length > 1) {
-      const all = (await Promise.allSettled(on.map((l) => call(l, rel, init)))).filter((r) => r.status === 'fulfilled').map((r) => r.value);
-      // taken by one is taken; else a leader that is starting (it will be asked again) over one that refused
-      let good = null;
-      for (const r of all) if (await took(r)) { good = r; break; }
-      good ||= all.find(transient) || all[0];
+      // every leader is asked at once with the same bytes, and the first to take the spend is the wallet's answer at once: a slow leader does not hold it up (it is given up
+      // on at the timeout, and its answer is still counted). `tacit:v2-post` then says how many took it, for the card.
+      const asked = on.map((l) => call(l, rel, init).then(async (r) => ({ r, took: await took(r) }), () => null));
+      const counted = Promise.all(asked).then((all) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-post', { detail: { path, taken: all.filter((x) => x?.took).length, of: on.length } })); } catch { /* no events here */ } return all; });
+      const first = await new Promise((resolve) => { let left = asked.length; const miss = () => { if (--left === 0) resolve(null); }; for (const p of asked) p.then((x) => (x?.took ? resolve(x.r) : miss()), miss); });
+      if (first) return first;
+      // none took it: a leader that is starting (it will be asked again) over one that refused
+      const all = (await counted).filter(Boolean).map((x) => x.r);
+      const good = all.find(transient) || all[0];
       if (good) return good;
       throw new Error('No leader answered.');
     }
