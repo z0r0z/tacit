@@ -73,8 +73,10 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       block INTEGER NOT NULL, log_index INTEGER NOT NULL, time INTEGER NOT NULL, caps_json TEXT NOT NULL, prices_json TEXT NOT NULL,
       PRIMARY KEY (block, log_index)
     );
+    CREATE INDEX IF NOT EXISTS sf_deposits_refund ON sf_deposits (refund);
     CREATE TABLE IF NOT EXISTS sf_binds (box TEXT PRIMARY KEY, address TEXT NOT NULL, signature TEXT NOT NULL, time INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sf_claims (tx_hash TEXT PRIMARY KEY, box TEXT NOT NULL, payer TEXT NOT NULL, source TEXT NOT NULL, time INTEGER NOT NULL, block INTEGER);
+    CREATE INDEX IF NOT EXISTS sf_claims_box ON sf_claims (box);
   `);
   // A claim stored before its funds were checked has no block, and counts for nothing until it is checked (reviewBoxes, or a claim of the same transaction).
   if (!db.prepare('PRAGMA table_info(sf_claims)').all().some((c) => c.name === 'block')) db.exec('ALTER TABLE sf_claims ADD COLUMN block INTEGER');

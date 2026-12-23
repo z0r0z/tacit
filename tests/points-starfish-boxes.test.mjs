@@ -198,5 +198,7 @@ old.exec('CREATE TABLE sf_claims (tx_hash TEXT PRIMARY KEY, box TEXT NOT NULL, p
 createStarfish({ db: old, client, params: p, excluded: loadExcluded({ inline: addr(0xee) }) });
 assert.ok(old.prepare('PRAGMA table_info(sf_claims)').all().some((c) => c.name === 'block'));
 
+assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('sf_deposits_refund', 'sf_claims_box') ORDER BY name").all().map((r) => r.name), ['sf_claims_box', 'sf_deposits_refund'], 'the box lookups are indexed');
+
 rmSync(dir, { recursive: true, force: true });
 console.log('points-starfish-boxes: ok');
