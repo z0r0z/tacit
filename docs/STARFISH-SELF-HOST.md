@@ -115,7 +115,9 @@ The first section of Settings, "If Tacit goes away", gathers the ways out and sh
 
 1. **Send to a different leader.** Add its address as above and switch the house leader off. The page reads the chain from Ethereum, so nothing else
    changes.
-2. **Post a spend yourself.** If no leader answers for about five minutes, the card says "Not accepted" and offers "Send it yourself": the spend is posted
+2. **Post a spend yourself.** This is for leaders that are down and for leaders that are up but refuse or ignore a spend. If a leader refuses it, or none
+   answers for about five minutes, the card says "Not accepted" and offers "Send it yourself". The main site's card also has "Skip leaders: post it to
+   Ethereum yourself" under Send, which proves the spend on your device and posts it without asking a leader. The spend is posted
    to the core contract (`force(bytes)`) with an ETH escrow, at least 0.001 ETH, paid to the leader whose block takes it. The spend is then public and
    linked to your address. Settings offers the same for a spend a leader took that no block has taken after an hour. Blocks must then take posted
    spends in order.
