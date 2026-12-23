@@ -795,6 +795,227 @@ test('a leader reservation arriving during wallet preparation stops dispatch and
   assert.equal(T.sendLocked(wallet), true);
 });
 
+// A second tab may post the saved local proof while the leader is restarting.
+async function leaderDraft(t, short) {
+  const T = (await import('../dapp/starfish/wallet/starfish-v2-wallet.js?leader-tab')).__test;
+  const fetch = globalThis.__tacitV2.routeFetch;
+  t.after(() => { globalThis.__tacitV2.routeFetch = fetch; });
+  const id = 'ee'.repeat(32);
+  let entered, accept, attempts = 0;
+  const ready = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { accept = resolve; });
+  globalThis.__tacitV2.routeFetch = async url => {
+    if (url.endsWith('/spend')) {
+      if (++attempts === 1) return reply(503, { error: 'starting' });
+      entered();
+      await gate;
+      return reply(200, { id, status: 'queued' });
+    }
+    if (url.endsWith('/receipt/' + id)) return reply(200, { id, status: 'refused' });
+    return reply(404, {});
+  };
+  const sent = T.announce({ payload: () => new Uint8Array(640).fill(0x54) }, {
+    short, pending: { kind: 'send', asset: 1, amount: '9' }, postDelayMs: 0, postTries: 1,
+  }, false);
+  await ready;
+  const local = T.pendingRead(short).find(r => !r.direct);
+  const finish = async () => { accept(); return sent; };
+  return { id, local, finish };
+}
+
+for (const during of [false, true]) test('first leader acceptance retains the Ethereum attempt ' +
+  (during ? 'while the wallet is open' : 'after the hash was saved'), async t => {
+  const short = during ? 'dc01' : 'dc02', wallet = { shortAddress: () => short }, T = wm.__test;
+  const { id, local, finish } = await leaderDraft(t, short);
+  // Simulate a late reply from an older tab without Web Locks after
+  // the draft's usual retry window. The same proof can now be posted.
+  T.pendingPut(short, { id: local.id, acceptedAt: Date.now() - 3600_000 });
+  let requests = 0, postedAt;
+  T.configure({ read: async () => '0x' + '0'.repeat(64), depositReceipt: undefined, txStatus: async () => 'mined',
+    sendTx: async ({ onWalletPhase }) => {
+      onWalletPhase('prepare'); onWalletPhase('submit'); requests++;
+      postedAt = T.pendingRead(short)[0].forcedAt;
+      if (during) await finish();
+      return postHash;
+    } });
+  const post = () => T.force(wallet, local.payload, { confirmAnyway: () => true, confirmPost: () => true });
+  try { assert.equal((await post()).outcome, 'mined'); } finally { await finish(); }
+  const [accepted] = T.pendingRead(short);
+  assert.equal(T.pendingRead(short).length, 1);
+  assert.equal(accepted.id, id);
+  assert.equal(accepted.payload, local.payload);
+  assert.equal(accepted.forcedAt, postedAt);
+  assert.equal(accepted.forcedTx, postHash);
+  assert.equal(accepted.forcedOutcome, 'mined');
+  const { u, root } = open({ ...wallet, pending: opts => T.reconcilePending(wallet, opts), force: post });
+  await u.refresh();
+  assert.equal(T.pendingRead(short)[0].status, 'refused');
+  assert.equal(T.sendLocked(wallet), true);
+  assert.equal(root.querySelector('[data-v2-force]'), null);
+  await assert.rejects(post(), /already forced/);
+  assert.equal(requests, 1);
+});
+
+test('a direct draft waits for another tab to finish asking a leader, including the retry', async t => {
+  const short = 'dc03', { T, post } = await directDraft(t, short);
+  const { local, finish } = await leaderDraft(t, short);
+  assert.equal(local.status, 'unsent');
+  let sends = 0;
+  T.configure({ sendTx: async () => { sends++; return postHash; } });
+  try { await assert.rejects(post(), /earlier spend|leader/i); }
+  finally { await finish(); }
+  await assert.rejects(post(), /earlier spend/i);
+  assert.equal(sends, 0);
+});
+
+test('a live leader request excludes a direct post even beyond the retry window, then releases the guard', async t => {
+  const short = 'dc04', { T, post } = await directDraft(t, short);
+  let asking = false, sends = 0;
+  installLocks(t, async (key, options, run) => {
+    assert.equal(key, 'tacit-v2-pending:' + short);
+    assert.deepEqual(options, { ifAvailable: true });
+    if (asking) return run(null);
+    asking = true;
+    try { return await run({ name: key }); } finally { asking = false; }
+  });
+  const { local, id, finish } = await leaderDraft(t, short);
+  T.pendingPut(short, { id: local.id, acceptedAt: Date.now() - 3600_000 });
+  T.configure({ sendTx: async () => { sends++; return postHash; } });
+  try {
+    assert.equal(asking, true);
+    await assert.rejects(post(), /leader/);
+    assert.equal(sends, 0);
+  } finally { await finish(); }
+  assert.equal(asking, false);
+  await assert.rejects(post(), /earlier spend/);
+  T.pendingPut(short, { id, status: 'refused' });
+  await post();
+  assert.equal(sends, 1);
+});
+
+test('an abandoned unsent draft does not hold an unrelated direct draft forever', async t => {
+  const short = 'dc05', { T, post } = await directDraft(t, short);
+  const id = 'local:closed';
+  T.pendingPut(short, { id, payload: '0x31', kind: 'send', status: 'unsent', acceptedAt: Date.now() });
+  await assert.rejects(post(), /earlier spend/);
+  T.pendingPut(short, { id, acceptedAt: Date.now() - 3600_000 });
+  await post();
+  assert.equal(T.pendingRead(short).find(x => x.id === id).payload, '0x31');
+});
+
+test('a fresh leader draft stops payment for that same proof before confirmation', async t => {
+  const short = 'dc06', T = wm.__test, wallet = { shortAddress: () => short };
+  const { local, finish } = await leaderDraft(t, short);
+  let prompts = 0, requests = 0;
+  T.configure({ read: async () => '0x' + '0'.repeat(64), sendTx: async () => { requests++; return postHash; } });
+  try {
+    await assert.rejects(T.force(wallet, local.payload, { confirmAnyway: () => true, confirmPost: () => ++prompts > 0 }), /leader/);
+    assert.equal(prompts, 0);
+    assert.equal(requests, 0);
+  } finally { await finish(); }
+});
+
+test('first leader acceptance cannot overwrite a replacement, a different id owner or a scanned draft', async t => {
+  const T = wm.__test;
+  for (const short of ['dc07', 'dc08', 'dc09']) {
+    const { id, local, finish } = await leaderDraft(t, short);
+    if (short === 'dc07') T.pendingPut(short, { id: local.id, payload: '0x99' });
+    if (short === 'dc08') T.pendingPut(short, { id, kind: 'send', payload: '0x11', forced: true, forcedTx: postHash });
+    if (short === 'dc09') store.delete('tacit-v2-pending:' + short);
+    const before = T.pendingRead(short);
+    await assert.rejects(finish(), /saved proof changed/);
+    assert.deepEqual(T.pendingRead(short), before);
+  }
+});
+
+test('a failed leader rename leaves the original proof, hash and spend lock together', async t => {
+  const short = 'dc0a', T = wm.__test;
+  const { local, finish } = await leaderDraft(t, short);
+  T.pendingPut(short, { id: local.id, forced: true, forcedTx: postHash, forcedAt: Date.now(), forcedOutcome: 'mined' });
+  const before = T.pendingRead(short), storage = globalThis.localStorage;
+  globalThis.localStorage = { ...storage, setItem() { throw Error('quota'); } };
+  try { await finish(); } finally { globalThis.localStorage = storage; }
+  assert.deepEqual(T.pendingRead(short), before);
+  assert.equal(T.sendLocked({ shortAddress: () => short }), true);
+});
+
+for (const mined of ['on revert', 'on refresh', 'during confirmation']) test('a late reviewed hash still protects the proof after a reverted retry, ' + mined, async t => {
+  const short = ({ 'on revert': 'dd81', 'on refresh': 'dd82', 'during confirmation': 'dd83' })[mined];
+  const { T, wallet, post, payload, row, activity } = await directDraft(t, short);
+  const second = '0x' + 'b8'.repeat(32);
+  let firstResult = null, sends = 0;
+  T.configure({ txStatus: undefined, sendTx: async () => { sends++; return postHash; } });
+  await post();
+  const at = row().forcedAt;
+  T.configure({
+    txStatus: async hash => hash === postHash ? firstResult : 'reverted',
+    sendTx: async () => { sends++; if (mined === 'on revert') firstResult = 'mined'; return second; },
+  });
+  await T.reviewForce(wallet, row(), () => true);
+  await assert.rejects(post(), /revert|refused/i);
+  if (mined !== 'on revert') {
+    assert.equal(row().forcedOutcome, 'reverted');
+    assert.equal(activity().length, 0);
+    assert.equal(T.sendLocked(wallet), false);
+    if (mined === 'on refresh') firstResult = 'mined';
+    else await assert.rejects(T.force(wallet, payload, { direct: true, confirmPost: () => {
+      firstResult = 'mined'; return true;
+    } }), /earlier post|Ethereum result/);
+  }
+  await T.reconcilePending(wallet);
+  assert.equal(row().forcedTx, postHash);
+  assert.equal(row().forcedAt, at);
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(T.sendLocked(wallet), true);
+  await assert.rejects(post(), /already forced/);
+  assert.equal(activity().length, 1);
+  assert.equal(sends, 2);
+});
+
+test('reviewing a second uncertain post cannot unlock a mined first attempt or discard the second hash', async t => {
+  const { T, wallet, post, row } = await directDraft(t, 'dd84');
+  const second = '0x' + 'cc'.repeat(32);
+  T.configure({ txStatus: undefined });
+  await post();
+  await T.reviewForce(wallet, row(), () => true);
+  T.configure({ sendTx: async () => second });
+  await post();
+  T.configure({ txStatus: async hash => hash === postHash ? 'mined' : null });
+  await assert.rejects(T.reviewForce(wallet, row(), () => true), /earlier post/);
+  assert.equal(T.sendLocked(wallet), true);
+  assert.equal(row().forcedTx, second);
+  assert.equal(row().reviewedPosts[0].hash, postHash);
+});
+
+test('declining a retry restores the original reviewed hash without creating history', async t => {
+  const { T, wallet, post, row } = await directDraft(t, 'dd85');
+  T.configure({ txStatus: undefined });
+  await post();
+  await T.reviewForce(wallet, row(), () => true);
+  const before = row();
+  T.configure({ sendTx: async () => { throw Object.assign(new Error('no'), { code: 4001 }); } });
+  await assert.rejects(post(), /declined/);
+  assert.deepEqual(row(), before);
+});
+
+test('the spend lock is checked again after acquiring the leader submission lock', async t => {
+  const short = 'dd86', T = wm.__test;
+  let calls = 0;
+  const fetch = globalThis.__tacitV2.routeFetch;
+  t.after(() => { globalThis.__tacitV2.routeFetch = fetch; });
+  globalThis.__tacitV2.routeFetch = async () => { calls++; return reply(400, {}); };
+  installLocks(t, (name, options, run) => {
+    assert.equal(options.ifAvailable, true);
+    T.pendingPut(short, { id: 'from-other-tab', kind: 'send', payload: '0x42', forced: true, status: 'unsent' });
+    return run({ name });
+  });
+  await assert.rejects(T.announce({ payload: () => new Uint8Array(640) }, {
+    short, pending: { kind: 'send', amount: '9', asset: 1 },
+  }, false), /earlier spend/);
+  assert.equal(calls, 0);
+  assert.deepEqual(T.pendingRead(short).map(r => r.id), ['from-other-tab']);
+});
+
 test('a different wallet taking over during the direct readiness check stops the old send', async () => {
   let release, sends = 0;
   const b = {
