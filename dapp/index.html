@@ -388,20 +388,6 @@ main:focus { outline: none; }
 /* ── hero ── */
 .hero { padding: 48px 0 28px; }
 /* What is new, under the count: the chain and, while it is open, the airdrop. Two quiet pills of one make, each opening its page; side by side where they fit. */
-.says { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 12px; margin: 36px 0 0; }
-.says:not(:has(.news:not([hidden]))) { display: none; }
-.news { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; min-height: 34px; padding: 6px 16px; border: 1px solid var(--hair-2); border-radius: 17px; font-size: 12.5px; line-height: 1.4; color: var(--mute); text-decoration: none; transition: border-color .15s; }
-.newsl { display: flex; justify-content: center; }
-.qdn { margin: 0 0 18px; }
-/* the Bitcoin pool's note: a pill of the same make, with a way to put it away for good */
-.pooln { align-items: center; gap: 4px; max-width: 100%; }
-.pooln[hidden] { display: none; }
-.pooln .news { min-width: 0; }
-.pooln .news .tk + .tk { margin-left: -8px; }
-.news-x { flex: none; position: relative; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--mute); font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
-.news-x::after { content: ''; position: absolute; inset: -6px; }
-.news-x:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-@media (hover: hover) { .news-x:hover { color: var(--ink); } }
 .pxs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; min-height: 20px; margin: 14px 0 0; font-size: 12px; line-height: 20px; color: var(--mute); opacity: 0; transition: opacity .35s; }
 .pxs.on { opacity: 1; }
 .pxs .px { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; white-space: nowrap; }
@@ -409,10 +395,6 @@ main:focus { outline: none; }
 .pxs b { font-weight: 500; font-size: 11px; letter-spacing: .08em; }
 .pxs .num { color: var(--ink); }
 @media (hover: hover) { .pxs a.px:hover b { color: var(--ink); } .pxs a.px:hover .num { text-decoration: underline; text-underline-offset: 3px; } }
-@media (hover: hover) { .news:hover { border-color: var(--ink); } }
-@media (prefers-reduced-motion: reduce) { .news { transition: none; } }
-/* the airdrop's pill goes when its chip does: once the airdrop closes, or signed in, where the Airdrop card in Your Tacit already shows it */
-.newsl.below:not(:has(> .news:not([hidden]))), .hero:has(~ #dash:not([hidden]) [data-dash-open="airdrop"]) .newsl.below { display: none; }
 /* the front page under the card: the farms and their APR, and of the pills only the airdrop's;
    the card's pool line waits for an amount, and its Bitcoin and Ethereum switch is the Swap tab's (Shield's From lists Bitcoin's coins) */
 :root:not([data-page]) #hx .swc:has(#amt:placeholder-shown) #homes:has(> .one) { display: none; }
@@ -454,34 +436,10 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
   .fms .fms-grp { padding: 6px 6px 6px 6px; border-radius: 18px; }
   .fms .fms-grp .fms-g { flex-basis: 100%; margin: 0 0 2px; text-align: center; }
 }
-.news b { font-weight: 500; color: var(--ink); }
-/* A dot says one thing: grey is nothing for you (and is not drawn), orange is something to claim, green is something you hold. Only the Live tape pulses. */
-.news .dot { width: 6px; height: 6px; }
-.news .dot:not(.on):not(.live) { display: none; }
-.news .tk { display: inline-block; width: 16px; height: 16px; vertical-align: -.2em; }       /* a token's own logo in a pill (SPX's) */
-.news .go { font-weight: 500; color: var(--ink); transition: transform .3s var(--spring); }
-@media (hover: hover) { .news:hover .go { color: var(--ink); transform: translateX(4px); } }
 .hero h1 { font: 400 clamp(40px, 12.4vw, 54px)/1.02 var(--serif); letter-spacing: -.03em; margin: 0 auto 18px; text-wrap: balance; }
 .hero h1 em { font-style: italic; }
 /* The two coins the headline names, round and side by side: as tall as its capitals and a hair more (a circle reads smaller than a letter of its height), centred on them. */
 /* the hero coin: the TAC mark in ascii that flips to Bitcoin, back to TAC, then Ethereum; it spins on hover too */
-.hero h1 .hc { display: block; width: 190px; height: 150px; margin: 0 auto -6px; perspective: 700px; cursor: pointer; font-size: 0; }
-.hc-c { display: block; position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
-.hc-f { position: absolute; inset: 0; display: grid; place-items: center; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
-.hc-b { transform: rotateY(180deg); }
-.hc-x { grid-area: 1 / 1; display: grid; place-items: center; }
-.hc pre { grid-area: 1 / 1; margin: 0; font: 500 6.4px/1 var(--mono); letter-spacing: 0; white-space: pre; color: var(--ink); opacity: .42; user-select: none; }
-.hc .a-g { opacity: .95; font-weight: 700; color: #f7931a; }
-.hc-eth .a-g { color: #8ea0f5; }
-.hc-eth { opacity: 0; }
-@media (prefers-reduced-motion: no-preference) {
-  .hc-c { animation: hc-flip 12s infinite; }
-  .hc-btc { animation: hc-a 12s infinite; }
-  .hc-eth { animation: hc-b 12s infinite; }
-}
-@keyframes hc-flip { 0%, 14% { transform: rotateY(0); } 25%, 39% { transform: rotateY(180deg); } 50%, 64% { transform: rotateY(360deg); } 75%, 89% { transform: rotateY(540deg); } 100% { transform: rotateY(720deg); } }
-@keyframes hc-a { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
-@keyframes hc-b { 0%, 49.9% { opacity: 0; } 50%, 100% { opacity: 1; } }
 .hero h1 .hero-pair { display: inline-flex; gap: .09em; vertical-align: -.02em; margin-left: .19em; }
 .hero h1 .hero-pair .tk { width: .73em; height: .73em; }
 /* the line under a headline is a statement, so it is set in the headline's serif; a name that is code (tacit1) keeps the mono */
@@ -548,8 +506,8 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hx-amt::placeholder { color: var(--faint); opacity: 1; }
 .hx-unit { font: 12px var(--mono); color: var(--mute); white-space: nowrap; }
 /* Small links keep their look and get a taller hit area (the box around them, not their size). */
-.pxs .px, .news, .kept-h a { position: relative; }
-.pxs .px::after, .news::after, .kept-h a::after { content: ''; position: absolute; inset: -7px -4px; }
+.pxs .px { position: relative; }
+.pxs .px::after { content: ''; position: absolute; inset: -7px -4px; }
 /* What the amount typed earns in the points program (a receipt row, the one right under the receipt), and the nudge toward more of it; a held key's TAC on Bitcoin. */
 .hx-pts, .hx-have { display: grid; gap: 3px; margin: 14px 2px 0; padding: 0; border: 0; font-size: 12px; line-height: 1.55; color: var(--mute); }
 .hx-pts[hidden], .hx-have[hidden] { display: none; }
@@ -741,34 +699,13 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 
 /* ── live: what happened lately, as a tape under the hero. It stops under the pointer and stands still under reduced motion
    (the tape can then be scrolled by hand). ── */
-.tape { display: flex; align-items: center; gap: 14px; margin-top: 20px; padding: 8px 0; font-size: 12px; color: var(--mute); }
-.tape-l { flex: none; display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--ink); }
-.tape-l .dot { animation: tape-pulse 3.2s ease-in-out infinite; }
-.tape-v { flex: 1; min-width: 0; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 120px), transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 120px), transparent); }
-.tape-run { display: flex; width: max-content; margin: 0; padding: 0; list-style: none; will-change: transform; animation: tape var(--tape-s, 120s) linear infinite; }
-.tape-v:hover .tape-run, .tape-v:focus-within .tape-run { animation-play-state: paused; }
-.tape-run li { display: inline-flex; align-items: center; gap: 8px; padding-right: 32px; white-space: nowrap; }
-.tape-run .tk { flex: none; width: 16px; height: 16px; }
-.tape-run .pair .tk + .tk { margin-left: -6px; box-shadow: 0 0 0 1.5px var(--paper); }
-.tape-run b { font-weight: 500; color: color-mix(in srgb, var(--ink) 80%, var(--mute)); }
-.tape-run time::before { content: '· '; }
 @keyframes tape { to { transform: translateX(-50%); } }
-@keyframes tape-pulse { 50% { opacity: .45; } }
-@media (max-width: 640px) { .tape-run { animation: none; } .tape-v { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); } }
-@media (prefers-reduced-motion: reduce) { .tape-v { overflow-x: auto; } }
 #pts-lb { scroll-margin-top: 18px; }
 
 /* ── the sections under the hero: one idea each, a centred title, then its picture ── */
 .sx, .pi { content-visibility: auto; contain-intrinsic-size: auto 900px; }
 .sx { padding: 128px 0 0; }
 @media (max-width: 720px) { .sx { padding-top: 88px; } .sx.fm { padding-top: 28px; } }
-.sx-h { display: grid; justify-items: center; gap: 12px; margin: 0 0 48px; text-align: center; }
-.sx-h h2 { font: 400 clamp(32px, 4.4vw, 50px)/1.06 var(--serif); letter-spacing: -.025em; margin: 0; text-wrap: balance; }
-.sx-h h2 em { font-style: italic; }
-.sx-h p { margin: 0; max-width: 30em; font: 400 clamp(18px, 2.2vw, 22px)/1.3 var(--serif); letter-spacing: -.005em; color: color-mix(in srgb, var(--ink) 72%, var(--mute)); text-wrap: balance; }
-#how .sx-h p { max-width: none; }
-#how .sx-h p span { white-space: nowrap; }
 
 /* One ID, two chains: Bitcoin left, Ethereum right, the key between them, one lane for each thing that crosses. */
 .wd { --end: 340px; overflow: hidden; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
@@ -819,71 +756,13 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 /* What is live and what is coming, told with the scroll: Starfish (the page's own story, drawn by /starfish/glyphs.js), the V2 bridge pool and Taxis (front/story.js).
    Each is a tall box with a picture that stays put while its words pass. */
 #more { --fs-bg: #0c0d0f; --fs-fg: #eef1ed; --fs-dim: #a3aba6; --fs-or: #f7931a; --fs-blue: #7f8cf0; }
-.fsh { max-width: 64ch; padding: 6px 0 30px; }
-.fs-k { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
-.fs-dot { width: 8px; height: 8px; border-radius: 50%; background: #3aa66a; box-shadow: 0 0 0 0 rgba(58, 166, 106, .45); }
-.fs-tag { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid var(--hair-2); border-radius: 999px; }
-.fsh h2, .sb h2 { margin: 0 0 12px; font: 400 clamp(32px, 4.6vw, 50px)/1.02 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
-.fsh h2 em, .sb h2 em { font-style: italic; }
-.fs-sub { margin: 0 0 18px; max-width: 54ch; color: var(--mute); font-size: 14px; line-height: 1.65; }
-.fs-go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 4px; }
-.fs-go .btn { display: inline-flex; align-items: center; justify-content: center; width: auto; min-height: 46px; margin-top: 0; padding: 10px 26px; }
 #more .wd { margin-top: 56px; }
-.sb { padding-bottom: 44px; }
-.fs-go .tl { color: var(--ink); }
-.sfb .fs-go .btn, .txb .fs-go .btn { background: #eef1ed; color: #0c0d0f; border-color: #eef1ed; }
-@media (prefers-reduced-motion: no-preference) { .fs-dot { animation: fs-pulse 2.4s ease-out infinite; } }
-@keyframes fs-pulse { 70% { box-shadow: 0 0 0 9px rgba(58, 166, 106, 0); } 100% { box-shadow: 0 0 0 0 rgba(58, 166, 106, 0); } }
 /* the V2 bridge pool and Taxis: words on the left that light in turn, one picture held on the right */
-.sb { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 0 36px; margin: 56px 0 0; padding: 0 clamp(18px, 3vw, 34px); border-radius: 24px; min-height: 190vh; }
-.v2b { background: var(--card); border: 1px solid var(--hair); }
-.sfb, .txb { background: var(--fs-bg); color: var(--fs-fg); color-scheme: dark; --mute: #a3aba6; --ink: #eef1ed; --hair: rgba(238, 241, 237, .16); --hair-2: rgba(238, 241, 237, .09); }
-.sb-parts { position: sticky; top: 14vh; align-self: start; padding: 8vh 0 0; }
-.sb-stage { position: sticky; top: 0; align-self: start; height: 100vh; height: 100svh; display: grid; place-items: center; }
-.sb-steps { list-style: none; margin: 8px 0 22px; padding: 0; counter-reset: st; }
-.sb-steps li { counter-increment: st; position: relative; padding: 14px 0 14px 40px; border-top: 1px solid var(--hair); opacity: .38; transition: opacity .35s; }
-.sb-steps li[data-on], [data-still] .sb-steps li { opacity: 1; }
-.sb-steps li::before { content: counter(st); position: absolute; left: 0; top: 14px; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--hair-2); border-radius: 50%; font: 500 11px/1 var(--mono); color: var(--mute); }
-.sb-steps li[data-on]::before { background: var(--ink); border-color: var(--ink); color: var(--card, #0c0d0f); }
-.sfb .sb-steps li[data-on]::before, .txb .sb-steps li[data-on]::before { color: #0c0d0f; }
-.sb-steps b { display: block; font: 400 21px/1.2 var(--serif); letter-spacing: -.005em; }
-.sb-steps span { display: block; margin-top: 6px; color: var(--mute); font-size: 13px; line-height: 1.65; }
-.sb-foot { margin: 0; color: var(--mute); font-size: 12.5px; }
-.v2-svg, .tx-svg { width: 100%; max-width: 640px; height: auto; max-height: 86vh; overflow: visible; }
-.sf-canvas { display: block; width: 100%; max-width: 560px; height: auto; }
-.v2-rail path { stroke: var(--hair-2); stroke-width: 1.5; stroke-dasharray: 3 7; fill: none; }
-.v2-rail text, .v2-layer text { fill: var(--mute); font: 500 15px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
-.v2-layer { opacity: .35; }
-.v2-layer rect { fill: color-mix(in srgb, var(--ink) 4%, transparent); stroke: var(--ink); stroke-opacity: .35; stroke-width: 1.4; stroke-dasharray: 5 6; }
-.v2-both { fill: var(--ink); font: italic 400 30px var(--serif); opacity: 0; }
-.v2-coin circle { fill: var(--card); stroke: var(--hair-2); stroke-width: 1.5; }
 .v2-note rect { stroke-width: 2; fill: var(--card); }
 .v2-note path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .v2-note.eth rect, .v2-note.eth path { stroke: var(--fs-blue); }
 .v2-note.btc rect, .v2-note.btc path { stroke: var(--fs-or); }
-.v2-coin, .v2-note { opacity: 0; }
-#v2-ce, #v2-cb { opacity: 1; }
-.tx-svg { color: var(--fs-or); }
-.tx-end circle { fill: #15171a; stroke: #0c0d0f; stroke-width: 7; paint-order: stroke; }
-.tx-end .rim { fill: none; stroke: rgba(238, 241, 237, .22); stroke-width: 1.5; }
-.tx-proof { fill: var(--mute); font: 500 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; opacity: 0; }
-#tx-open { opacity: 0; }
-@media (max-width: 899px) {
-  .sb { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 22px 18px 26px; margin-top: 40px; }
-  .sb-parts { position: static; padding: 0; order: 2; }
-  .sb-stage { position: sticky; top: 0; height: auto; z-index: 2; order: 1; padding: 6px 0 16px; background: linear-gradient(var(--card) 90%, transparent); }
-  .sfb .sb-stage, .txb .sb-stage { background: linear-gradient(var(--fs-bg) 90%, transparent); }
-  .v2-svg, .tx-svg { max-height: 40vh; }
-  .sf-canvas { max-width: 200px; margin: 0 auto; }
-  .sb-steps li { opacity: 1; }
-}
-
-.kept-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 6px; font: 400 17px/1.2 var(--serif); letter-spacing: -.01em; }
-.kept-h a { font: 500 12px var(--mono); letter-spacing: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
-#kept-v { min-height: 148px; }
-#kept-v .fl-foot, #kept-v .fl-clock, #kept-v .fl-mode button { font-size: 12px; opacity: 1; }
-#kept-v .fl-s, #kept-v .fl-n small { opacity: 1; }
-
+.v2-note { opacity: 0; }
 
 /* Points: one column like the card above it. */
 /* the card's side links (earn points too, join with both) are secondary, so they stay quiet */
@@ -944,173 +823,16 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .boost { padding: 1px 5px; font: 500 10.5px var(--mono); font-style: normal; letter-spacing: .04em; color: var(--ink); background: color-mix(in srgb, var(--orange) 26%, transparent); }
 
 /* TAC: one calm coin above its title; it turns to show Bitcoin on its back, then Ethereum. */
-.tc { display: flex; flex-direction: column; align-items: center; text-align: center; }
-.tc .sx-h { margin-bottom: 26px; }
-/* the row is the stage's height: the coin's box is 200px whatever its scale, and a row of that size would hang it from the stage's top, over the line below */
-/* the TAC logo in characters, large and faint behind the coin: its ring in ink, its t in the logo's orange, drawn in from the top once and then breathing */
-.tc-ascii { position: absolute; inset: -50px 0 -34px; z-index: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity .45s; }
-.tc-ascii-x { opacity: 0 !important; }
-.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-ascii:not(.tc-ascii-x), .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-ascii-x { opacity: 1 !important; }
-.tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-tac[aria-selected="true"]) .tc-shadow, .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-hand, .tc-card:has(#tc-t-txbtc[aria-selected="true"]) .tc-shadow { opacity: 0; pointer-events: none; }
-.tc-as .tc-v2 { font: 500 9px/1 var(--mono); letter-spacing: .08em; padding: 3px 5px; border: 1px solid var(--hair); border-radius: 5px; color: var(--mute); align-self: center; }
-.tc-as button:disabled { opacity: .4; cursor: not-allowed; }
-.tc-as button:disabled .tk { filter: grayscale(1); }
-.tc-hand, .tc-shadow { transition: opacity .35s; }
-.tc-ascii pre { grid-area: 1 / 1; margin: 0; font: 500 clamp(9px, 1vw, 12px)/1 var(--mono); letter-spacing: 0; white-space: pre; color: var(--ink); opacity: .42; user-select: none; }
-.tc-ascii .a-t { color: #f7931a; opacity: .95; font-weight: 700; }
-.tc-hand, .tc-shadow { z-index: 1; }
-@media (prefers-reduced-motion: no-preference) {
-  .tc-ascii pre { animation: tc-scan 2.2s cubic-bezier(.3, .7, .2, 1) both; }
-  .tc-ascii .a-t { animation: tc-scan 2.2s cubic-bezier(.3, .7, .2, 1) .25s both, tc-breathe 5s ease-in-out 2.6s infinite; }
-}
-@keyframes tc-scan { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
-@keyframes tc-breathe { 50% { opacity: .62; text-shadow: 0 0 14px rgba(247, 147, 26, .55); } }
-.tc-stage { position: relative; width: 100%; height: 168px; margin-bottom: 14px; display: grid; grid-template-rows: 100%; place-items: center; perspective: 900px; }
-.tc-tilt { scale: .62; transform-style: preserve-3d; animation: tc-bob 7s ease-in-out infinite; }
-@keyframes tc-bob { 0%, 100% { transform: rotateX(8deg) rotateZ(-4deg) translateY(-3px); } 50% { transform: rotateX(8deg) rotateZ(-4deg) translateY(3px); } }
-.tc-coin { --t: 14px; --cyc: 14s; position: relative; width: 200px; height: 200px; transform-style: preserve-3d; animation: tc-spin var(--cyc) infinite; }
-@keyframes tc-spin {
-  0%, 14% { transform: rotateY(0deg); animation-timing-function: cubic-bezier(.65, 0, .25, 1); }
-  25%, 39% { transform: rotateY(180deg); animation-timing-function: cubic-bezier(.65, 0, .25, 1); }
-  50%, 64% { transform: rotateY(360deg); animation-timing-function: cubic-bezier(.65, 0, .25, 1); }
-  75%, 89% { transform: rotateY(540deg); animation-timing-function: cubic-bezier(.65, 0, .25, 1); }
-  100% { transform: rotateY(720deg); }
-}
-.tc-edge, .tc-edge i { position: absolute; inset: 0; border-radius: 50%; transform-style: preserve-3d; }
-.tc-face { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); backface-visibility: hidden; -webkit-backface-visibility: hidden; }
-.tc-face svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.tc-front { transform: translateZ(calc(var(--t) / 2 + .5px)); }
-.tc-back { transform: rotateY(180deg) translateZ(calc(var(--t) / 2 + .5px)); }
-/* The back shows Bitcoin on the first turn and Ethereum on the next, swapped while the front faces out. */
-.tc-btc { animation: tc-first var(--cyc) steps(1, end) infinite; }
-.tc-eth { animation: tc-second var(--cyc) steps(1, end) infinite; }
-@keyframes tc-first { 0% { opacity: 1; } 50% { opacity: 0; } }
-@keyframes tc-second { 0% { opacity: 0; } 50% { opacity: 1; } }
-.tc-face::after { content: ''; position: absolute; inset: 0 -100%; background: linear-gradient(105deg, transparent 40%, rgba(255, 246, 225, .22) 50%, transparent 60%); transform: translateX(-40%); animation: tc-sheen var(--cyc) infinite; }
-@keyframes tc-sheen {
-  0%, 14% { transform: translateX(-40%); } 25% { transform: translateX(40%); } 25.1%, 39% { transform: translateX(-40%); }
-  50% { transform: translateX(40%); } 50.1%, 64% { transform: translateX(-40%); } 75% { transform: translateX(40%); }
-  75.1%, 89% { transform: translateX(-40%); } 100% { transform: translateX(40%); }
-}
-.tc-shadow { position: absolute; bottom: 10px; width: 136px; height: 16px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .22), transparent); animation: tc-shade var(--cyc) infinite; }
-@keyframes tc-shade {
-  0%, 14%, 25%, 39%, 50%, 64%, 75%, 89%, 100% { transform: scaleX(1); opacity: 1; }
-  19.5%, 44.5%, 69.5%, 94.5% { transform: scaleX(.42); opacity: .65; }
-}
-.tc-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px 72px; margin: 0; padding: 0; }
-.tc-facts div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; }
-.tc-facts dt { font-size: 12px; color: var(--mute); }
-.tc-facts dd { margin: 0; font: 400 40px/1.1 var(--serif); letter-spacing: -.01em; white-space: nowrap; }
-.tc-facts dd small { margin-right: 6px; font: 400 12px var(--mono); letter-spacing: 0; color: var(--mute); }
 /* The line under the coin. */
-.tc-idea { margin: 0 0 18px; max-width: 52ch; text-align: center; font-size: 14px; line-height: 1.5; color: var(--mute); text-wrap: balance; }
-.tc-idea a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-/* The panel's actions: the main one with the page that shows its market, then the quieter links under them. */
-.tc-links { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 12px 26px; margin-top: 40px; }
-.tc-links .tl { font-size: 14px; }
-.tc-links .btn { width: auto; min-height: 48px; margin: 0; padding: 0 24px; color: var(--card); background: var(--ink); border-color: var(--ink); border-radius: 16px; }
-.tc-links button.tl { padding: 0; background: none; border: 0; font-size: 14px; cursor: pointer; }
-.tc-links a.btn { text-decoration: none; }
-.tc-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 22px; margin: 14px 0 0; font-size: 12px; }
-.tc-ix { align-self: center; color: var(--mute); }
-.tc-more .tc-ix a { display: inline; min-height: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
-.tc-more a, .tc-more button { display: inline-flex; align-items: center; min-height: 28px; padding: 0; font: inherit; color: var(--mute); background: none; border: 0; text-decoration: none; cursor: pointer; transition: color .15s; }
-@media (hover: hover) { .tc-more a:hover, .tc-more button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } }
-.tc-more a:focus-visible, .tc-more button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
-/* The other assets: a switch under the coin. The coin turns to the one picked, leans toward a pointer and turns over when pressed;
-   each asset's story sits in the same grid cell, so a switch never moves what is below. */
-.tc-hand { transform-style: preserve-3d; transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)); transition: transform .6s var(--ease); cursor: pointer; }
-.tc-as { position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 26px; margin: 0 0 32px; }
-.tc-as button { display: inline-flex; align-items: center; gap: 8px; padding: 6px 2px 5px; font: italic 400 20px/1 var(--serif); letter-spacing: -.01em; color: var(--mute); background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; cursor: pointer; transition: color .15s, border-color .15s; }
-.tc-as .tk { width: 24px; height: 24px; opacity: .55; transition: opacity .15s, transform .35s var(--spring); }
-.tc-as [aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
-.tc-as [aria-selected="true"] .tk { opacity: 1; }
-.tc-as button:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
-@media (hover: hover) { .tc-as button:not([aria-selected="true"]):hover { color: var(--ink); } .tc-as button:hover .tk { opacity: 1; transform: rotate(-14deg); } }
-.tc-sets { display: grid; width: 100%; }
-.tc-set { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: center; min-width: 0; }
-.tc-set:not(.on) { visibility: hidden; }
-@media (prefers-reduced-motion: reduce) { .tc-eth { opacity: 0; } }
 .rest, .rest *, .rest *::before, .rest *::after { animation-play-state: paused !important; }
 
-/* Integrations: other apps that read the same names and keys, as two quiet rows under a rule. */
-/* features: four quiet lines under the hero; the press card sits above the integrations */
-@media (max-width: 640px) {
-}
-.ig { padding-top: 128px; }
 .pi { display: block; }
-.ig-p { margin: 18px 0 0; font-size: 13px; line-height: 1.5; color: var(--mute); }
-.ig-p a { color: var(--ink); text-underline-offset: 3px; }
-/* quiet: small logos, small names; the press rows carry a thumbnail of each article's art */
-.ig-l a { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 14px; padding: 14px 0; }
-.ig-lg { width: 28px; height: 28px; border-radius: 8px; filter: grayscale(1); opacity: .78; transition: transform .3s var(--spring), filter .2s, opacity .2s; }
-.ig-l .ig-n b { font-size: 20px; }
-.ig-l .ig-d { font-size: 13px; }
-.ig-l a:hover .ig-lg { filter: none; opacity: 1; }
-.ig-pr { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; }
-.ig-pr a { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 10px 0; color: inherit; text-decoration: none; }
-.ig-pr img { width: 112px; height: 58px; object-fit: cover; border-radius: 7px; display: block; filter: grayscale(.55); opacity: .8; transition: filter .2s, opacity .2s; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); }
-.ig-pr .ig-n b { font: 400 16px/1.25 var(--serif); letter-spacing: -.005em; }
-.ig-pr .ig-d { font: 400 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; }
-.ig-pr a:hover img, .ig-pr a:focus-visible img { filter: none; opacity: 1; }
-.ig-pr a:hover .ig-go { transform: translate(2px, -2px); color: var(--ink); }
-.ig-pr a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (max-width: 900px) { .ig-pr { grid-template-columns: minmax(0, 1fr); gap: 0; } }
-@media (max-width: 640px) {
-  .hero h1 .hc { margin: 4px 0 -4px; }
-  .tc-as .tc-v2 { display: none; }
-  .tc-ascii { inset: 0 0 -24px; }
-}
-
-.pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 40px; }
 @media (max-width: 900px) {
   .pi { grid-template-columns: minmax(0, 1fr); gap: 56px; }
-  .pi .ig-l { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .pi .ig-l li:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 640px) {
   .pi { gap: 48px; }
-  .pi .ig-l { grid-template-columns: minmax(0, 1fr); }
 }
-.ig-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; border-top: 1px solid var(--hair); }
-.ig-l li { border-bottom: 1px solid var(--hair); }
-.ig-l a { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 20px 0; color: inherit; text-decoration: none; }
-.ig-lg { width: 44px; height: 44px; display: block; overflow: hidden; border-radius: 11px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); transition: transform .3s var(--spring); }
-.ig-t { display: grid; gap: 3px; min-width: 0; }
-.ig-n { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; }
-.ig-n b { font: 400 26px/1.1 var(--serif); letter-spacing: -.01em; }
-.ig-n small { font: 400 12px var(--mono); color: var(--mute); transition: color .15s; }
-.ig-d { font-size: 14px; line-height: 1.4; color: var(--mute); text-wrap: balance; }
-@media (prefers-color-scheme: dark) { .ig-lg { filter: grayscale(1) brightness(.88); } }
-.ig-go { font-size: 16px; color: var(--mute); transition: transform .3s var(--spring), color .15s; }
-@media (hover: hover) { .ig-l a:hover .ig-go { transform: translate(2px, -2px); color: var(--ink); } .ig-l a:hover .ig-n small { color: var(--ink); } .ig-l a:hover .ig-lg { transform: translateY(-2px); } }
-.ig-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-/* Community: a glimpse of /crowd/ under the integrations, four cards that each open their part of it */
-.cw { padding-top: 72px; }
-.cw-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 0 0 14px; }
-.cw-h h2 { margin: 0; }
-.cw-h > a { font-size: 13px; color: var(--ink); text-underline-offset: 3px; }
-.cw-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.cw-l li { display: flex; min-width: 0; }
-.cw-l a { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 18px; color: inherit; text-decoration: none; border: 1px solid var(--hair); border-radius: 16px; transition: border-color .15s, transform .3s var(--spring); }
-.cw-art { display: flex; height: 36px; margin-bottom: 6px; }
-.cw-art img { width: 36px; height: 36px; flex: 0 1 36px; min-width: 0; object-fit: cover; border-radius: 9px; image-rendering: pixelated; box-shadow: 0 0 0 2px var(--paper); }
-.cw-art img + img { margin-left: -3px; }
-.cw-l li:nth-child(2) .cw-art img + img { margin-left: 8px; }
-.cw-art img.round { border-radius: 50%; image-rendering: auto; }
-.cw-l b { font: 400 34px/1 var(--serif); letter-spacing: -.01em; font-variant-numeric: lining-nums tabular-nums; }
-.cw-w { font-size: 13px; line-height: 1.4; color: var(--mute); }
-@media (hover: hover) { .cw-l a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
-.cw-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (max-width: 900px) { .cw-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .cw { padding-top: 48px; } .cw-l { gap: 10px; } .cw-l a { padding: 14px; } .cw-l b { font-size: 28px; } }
-@media (max-width: 640px) {
-  .ig { padding-top: 88px; }
-  .ig-l { grid-template-columns: minmax(0, 1fr); }
-  .ig-l a { gap: 14px; padding: 18px 0; }
-  .ig-n b { font-size: 24px; }
-}
-
 
 /* ── TAC's price, where it trades ── */
 .card-acts { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 6px; }
@@ -1140,7 +862,7 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .pair .tk:nth-child(2) { transition-delay: .03s; }
 .pair .tk:nth-child(3) { transition-delay: .06s; }
 @media (hover: hover) { .brand:hover .tk { animation: coin .7s var(--ease); } }
-.news:active, .proof:active { transform: scale(.99); transition-duration: .08s; }
+.proof:active { transform: scale(.99); transition-duration: .08s; }
 .btn:active:not(:disabled), .chip:active { transform: scale(.98); }
 
 /* ── sheets ── */
@@ -1510,8 +1232,9 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   & .as-l li { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   & .as-c { display: block; width: 150px; max-width: 100%; aspect-ratio: 1; margin-left: -8px; }
   & .as-l h3 { margin: 14px 0 0; font: 400 28px/1.1 var(--serif); letter-spacing: -.02em; }
+  & .as-l h3 a { color: inherit; text-decoration: none; }
   & .as-l p { flex: 1; margin: 8px 0 12px; font: 400 14px/1.5 var(--sans); color: var(--mute); text-wrap: pretty; }
-  & .as-l :is(a, button) { min-height: 36px; padding: 0; font: 500 14px/36px var(--sans); color: var(--ink); text-decoration: none; background: none; border: 0; cursor: pointer; }
+  & .as-l li > :is(a, button) { min-height: 36px; padding: 0; font: 500 14px/36px var(--sans); color: var(--ink); text-decoration: none; background: none; border: 0; cursor: pointer; }
   @media (hover: hover) { & .as-l :is(a, button):hover { text-decoration: underline; text-underline-offset: 4px; } }
   & .as-l :is(a, button):focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; border-radius: 4px; }
   & .ld-end { padding-top: 140px; }
@@ -1521,7 +1244,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
     & .as-l { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 20px; }
     & .as-l li { display: grid; grid-template-columns: 92px minmax(0, 1fr); column-gap: 18px; padding: 16px 0; border-top: 1px solid var(--hair-2); }
     & .as-c { grid-row: 1 / 4; width: 92px; margin: 0; align-self: center; } & .as-l h3 { margin: 0; font-size: 25px; } & .as-l p { margin: 4px 0 2px; }
-    & .as-l :is(a, button) { justify-self: start; min-height: 44px; }
+    & .as-l li > :is(a, button) { justify-self: start; min-height: 44px; }
   }
 }
 @media (prefers-color-scheme: light) { .as-c { filter: invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72); } }
@@ -1623,8 +1346,6 @@ html[data-menu="top"] .ld-c { --ld-from: 30%; --ld-to: 39%; }
 .ld-open { width: auto; min-width: 200px; margin: 0; border-radius: 14px; font: 500 16px var(--sans); text-decoration: none; }
 .ld-open:not(.ghost) { color: var(--card); background: var(--ink); border-color: var(--ink); }
 .ld-v2 .ld-note { font-size: 13px; }
-.ld-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; padding-bottom: 28px; font: 400 13px/1.5 var(--sans); }
-.ld-more a { padding: 4px 0; color: var(--mute); text-decoration: none; } .ld-more a:hover { color: var(--ink); }
 /* the picture's glyphs are pale on dark; on the light ground they are turned to ink on paper, their hues kept */
 @media (prefers-color-scheme: light) { .ld-c { filter: invert(1) hue-rotate(180deg); } }
 @media (max-width: 820px) {
@@ -1634,7 +1355,6 @@ html[data-menu="top"] .ld-c { --ld-from: 30%; --ld-to: 39%; }
   .ld-steps { width: 100%; align-items: end; }
   .ld-step h3 { font-size: 46px; } .ld-step h3 em { font-size: 24px; margin-top: 4px; } .ld-step p { margin-top: 10px; font-size: 15px; }
   .ld-step dl { margin-top: 12px; font-size: 13px; } .ld-step dl div { padding: 6px 0; } .ld-to { margin-top: 6px; }
-  .ld-more a { padding: 8px 0; }
   .ld-go { flex-direction: column; } .ld-open { width: 100%; }
 }
 @media (scripting: none) { .ld, .ld-in { position: static; height: auto; } .ld-c { display: none; } .ld-steps { gap: 40px; } .ld-step, .ld-step > * { grid-area: auto; opacity: 1; transform: none; } }
@@ -2520,13 +2240,6 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
   .wd-end { padding: 16px; }
 }
 @media (max-width: 640px) {
-  .news .w { display: none; }
-  /* a long line flows as centred text, its arrow on the last word */
-  .news { display: block; max-width: 100%; text-align: center; }
-  .news > * + * { margin-left: 8px; }
-  .news .go { margin-left: 6px; }
-  .news .dot:is(.on, .live) { display: inline-block; vertical-align: .08em; }
-  .says { gap: 8px; margin-top: 32px; }
   .proof-row { margin-top: 48px; }
   .hero-t { margin-bottom: 18px; }
   .proof { gap: 12px 26px; }
@@ -2536,7 +2249,6 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
   .hx-b { padding: 12px; }
   .hx-b.swc .act, .hx-b .swc .act { margin-left: -12px; margin-right: -12px; padding-left: 12px; padding-right: 12px; }
   .hx-amt { font-size: 38px; }
-  .tape { margin-top: 16px; }
   .sx { padding-top: 88px; }
   .wd { --end: 1fr; }
   .wd-top, .wd-lane { grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr); }
@@ -2555,16 +2267,6 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
   .wd-wl { left: 6px; right: 6px; }
   .hx-mode button { flex: 1; }
   .kept { padding: 12px 12px 10px; }
-  .tc-stage { height: 150px; margin-bottom: 24px; }
-  .tc-tilt { scale: .54; }
-  .tc-shadow { width: 112px; bottom: 12px; }
-  .tc-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; }
-  .tc-facts dd { font-size: 24px; }
-  .tc-facts dt { font-size: 11px; text-wrap: balance; }
-  .tc-as { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; width: 100%; max-width: 400px; margin-bottom: 26px; }
-  .tc-as button { flex-direction: column; gap: 5px; padding: 4px 0 5px; font-size: clamp(14px, 4.4vw, 16px); }
-  .tc-as .tk { width: 22px; height: 22px; }
-  .tc-links { margin-top: 28px; }
 }
 /* six tabs on the narrowest phones: a little smaller, so Withdraw keeps clear of its neighbours */
 @media (max-width: 370px) { .hx-h button { font-size: 14.5px; letter-spacing: -.02em; } }
@@ -2644,7 +2346,6 @@ html:not([data-page="spx"]) {
 }
 /* ── the page under the card, laid out as /crowd/ is: its serif, each section headed on the left over a rule with its way on at the right,
    and what a section holds set on cards of one make. The SPX page keeps its own look: the heads' links are not shown there. */
-html[data-page="spx"] .sec-a { display: none; }
 html:not([data-page="spx"]) {
   --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
   &.mobile-home { --serif: 'Newsreader', 'Newsreader Fallback', 'Newsreader Fallback T', Georgia, serif; }
@@ -3517,7 +3218,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="dash-go" id="dash-go"></div>
   </section>
 
-
   <section class="ld" id="how" aria-labelledby="ld-h">
     <div class="ld-in">
       <h2 class="sr" id="ld-h">How Tacit works</h2>
@@ -3552,7 +3252,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <section class="sx as" id="tac" aria-labelledby="as-h">
     <h2 id="as-h">What you can hold</h2>
     <ul class="as-l">
-      <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3>TAC</h3><p>Private money, born on Bitcoin. 21 million, no sale, no VC.</p><button type="button" data-hx="swap:ether:tac">Buy TAC <span aria-hidden="true">→</span></button></li>
+      <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/trade/tac/?src=lander" title="TAC’s price and chart">TAC</a></h3><p>Private money, born on Bitcoin. 21 million, no sale, no VC.</p><button type="button" data-hx="swap:ether:tac">Buy TAC <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>ETH that stays private and earns, on either chain.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against bitcoin you never sell.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
