@@ -76,7 +76,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     CREATE TABLE IF NOT EXISTS sf_binds (box TEXT PRIMARY KEY, address TEXT NOT NULL, signature TEXT NOT NULL, time INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sf_claims (tx_hash TEXT PRIMARY KEY, box TEXT NOT NULL, payer TEXT NOT NULL, source TEXT NOT NULL, time INTEGER NOT NULL, block INTEGER);
   `);
-  // A claim stored before its funds were checked has no block, and counts for nothing until it is checked (recheckBoxes, or a claim of the same transaction).
+  // A claim stored before its funds were checked has no block, and counts for nothing until it is checked (reviewBoxes, or a claim of the same transaction).
   if (!db.prepare('PRAGMA table_info(sf_claims)').all().some((c) => c.name === 'block')) db.exec('ALTER TABLE sf_claims ADD COLUMN block INTEGER');
   const getMeta = (k) => db.prepare('SELECT value FROM sf_meta WHERE key = ?').get(k)?.value ?? null;
   const setMeta = (k, v) => db.prepare('INSERT INTO sf_meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(k, v);
@@ -204,9 +204,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
 
   // ---- boxes: a deposit a box made has no signer to credit, so its payer is who bound the box before it was funded, or who paid for it (a claim by
   // transaction, or the explorer's list of what the box was sent). A bind comes first, then the earliest funding.
-  // A transfer pays for a box's deposit only if it moved the deposit's own asset, was mined no later than the deposit, and moved at least 99% of its
-  // amount (the rest allows for dust that rode along into the same deposit). A 1 wei send, a worthless token, or anything sent after the deposit pays
-  // for nothing, so none of them can take the credit: whoever takes it has paid for it. Claims count in the order their funds arrived.
+  // A box's deposit is matched to the transfer that funded it: the deposit's own asset, mined no later than the deposit, and at least 99% of its
+  // amount (the rest allows for small extra sends that landed in the same deposit). Claims count in the order their funds arrived.
   const COVER_NUM = 99n, COVER_DEN = 100n;
   const firstDeposit = (box) => db.prepare(`SELECT block, log_index AS logIndex, time, asset, amount FROM sf_deposits WHERE refund = ? AND why LIKE 'box%' ORDER BY block, log_index LIMIT 1`).get(box) ?? null;
   const covers = (dep, asset, amount, block) => !!dep && asset === dep.asset && Number(block) <= dep.block && BigInt(amount) * COVER_DEN >= BigInt(dep.amount) * UNIT * COVER_NUM;
@@ -223,7 +222,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     }
     return [...sums].map(([k, amount]) => { const [box, asset] = k.split(':'); return { box, asset: Number(asset), amount }; });
   };
-  // Only a claim whose funds were checked (it has the block they arrived in) counts. A claim stored before that check has none until recheckBoxes
+  // Only a claim whose funds were checked (it has the block they arrived in) counts. A claim stored before that check has none until reviewBoxes
   // or a new claim of the same transaction checks it.
   const claimOrder = (a, b) => a.block - b.block || a.time - b.time || (a.tx_hash < b.tx_hash ? -1 : 1);
   const boxPayer = (box) => db.prepare('SELECT address FROM sf_binds WHERE box = ?').get(box)?.address
@@ -297,7 +296,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
 
   /// Who paid for a box's deposit, from the explorer's list of what it was sent, for a box that has deposited and has no payer. It adds up what each
   /// account sent in the deposit's asset up to the deposit's block, and credits an account only when exactly one of them covers the deposit's amount:
-  /// dust from anyone else changes nothing. (What contracts sent a box is not in the ETH list: a Tornado withdrawal or a move from the old chain is
+  /// small sends from other accounts are not counted. (What contracts sent a box is not in the ETH list: a Tornado withdrawal or a move from the old chain is
   /// never credited this way. A token's transfers must all be in transactions the account signed itself.)
   const looked = new Map();
   let lookSeq = 0;
@@ -336,12 +335,12 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     }
   }
 
-  /// Looks again at the boxes' credits under the rule above, for credits given before it. Every stored claim is read from the chain again: one that
+  /// Goes over the boxes' credits again under the rule above. Every stored claim is read from the chain again: one that
   /// paid for the deposit is kept (and stamped with the block its funds arrived in, so it counts), one that did not is dropped, and an explorer claim
   /// is dropped to be worked out again by fromExplorer. A deposit credited by a claim that no longer stands goes to the claim that does, or back to
   /// no one. By default it only reports; `apply` writes it. Binds are listed, never changed: a bind is a signature, and whether the box already held
   /// funds when it was made is for a person to look at (the report gives its time against the deposit's).
-  async function recheckBoxes({ apply = false } = {}) {
+  async function reviewBoxes({ apply = false } = {}) {
     const claims = db.prepare('SELECT tx_hash, box, payer, source, time, block FROM sf_claims').all();
     const report = { claims: [], deposits: [], binds: [] };
     const kept = [];
@@ -398,7 +397,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
   }
 
   // params and excluded: what the ledger scores with, for lib/points-sfbucket.js, which pays from the same dayRows rows under the same terms.
-  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer, recheckBoxes, params: p, excluded };
+  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer, reviewBoxes, params: p, excluded };
 }
 
 // The service's part: opens the ledger, runs the scan on its own timer and answers GET /starfish (totals and every account) and

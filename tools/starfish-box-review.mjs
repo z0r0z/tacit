@@ -1,6 +1,6 @@
-// Looks again at the Starfish box credits in a COPY of the points-starfish database, under the rule in lib/points-starfish-service.js (a transfer pays for
+// Goes over the Starfish box credits in a COPY of the points-starfish database, under the rule in lib/points-starfish-service.js (a transfer pays for
 // a deposit only if it moved the deposit's own asset, no later than the deposit, and nearly all of its amount). Reports by default; --apply writes.
-//   ETH_RPC_URL=<node> POINTS_STARFISH_EXCLUDE_FILE=<private list> node tools/starfish-box-recheck.mjs <db copy> [--apply]
+//   ETH_RPC_URL=<node> POINTS_STARFISH_EXCLUDE_FILE=<private list> node tools/starfish-box-review.mjs <db copy> [--apply]
 // Run it on a copy, and put the copy back only after reading the report: a day that was paid keeps what it was paid from, so a deposit the report moves
 // from one address to another in a day already paid needs a decision first. Boxes the explorer credited are dropped and worked out again by the service.
 import Database from '../worker-relay/node_modules/better-sqlite3/lib/index.js';
@@ -10,13 +10,13 @@ const { createStarfish, loadExcluded } = await import('../worker-relay/src/lib/p
 const { parseParams } = await import('../worker-relay/src/lib/points-starfish.js');
 
 const [path, ...flags] = process.argv.slice(2);
-if (!path || !process.env.ETH_RPC_URL) { console.error('usage: ETH_RPC_URL=... POINTS_STARFISH_EXCLUDE_FILE=... node tools/starfish-box-recheck.mjs <db copy> [--apply]'); process.exit(2); }
+if (!path || !process.env.ETH_RPC_URL) { console.error('usage: ETH_RPC_URL=... POINTS_STARFISH_EXCLUDE_FILE=... node tools/starfish-box-review.mjs <db copy> [--apply]'); process.exit(2); }
 const sf = createStarfish({
   db: new Database(path), client: createPublicClient({ chain: mainnet, transport: http(process.env.ETH_RPC_URL) }),
   params: parseParams(process.env.POINTS_STARFISH_PARAMS), excluded: loadExcluded({ file: process.env.POINTS_STARFISH_EXCLUDE_FILE, inline: process.env.POINTS_STARFISH_EXCLUDE }),
 });
 const apply = flags.includes('--apply');
-const rep = await sf.recheckBoxes({ apply });
+const rep = await sf.reviewBoxes({ apply });
 const n = (v) => rep.claims.filter((c) => c.verdict === v).length;
 console.log(`${apply ? 'APPLIED' : 'dry run'}: ${rep.claims.length} claims (ok ${n('ok')}, invalid ${n('invalid')}, explorer to redo ${n('rederive')}, could not read ${n('unknown')})`);
 console.log(`${rep.deposits.length} deposits change payer:`);

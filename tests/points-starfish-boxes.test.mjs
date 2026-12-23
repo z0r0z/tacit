@@ -89,7 +89,7 @@ assert.equal(payerOf(vBox).payer, null);
 const r = await sf.claim({ tx: ethTx(A, vBox, ETH, 10) });
 assert.equal(r.status, 200);
 assert.deepEqual(payerOf(vBox), { payer: A, why: 'box-claim' });
-// dust that rode along into the deposit does not stop her: 1 ETH sent, 1 ETH + 0.5% deposited
+// a small extra send that rode along into the deposit does not stop her: 1 ETH sent, 1 ETH + 0.5% deposited
 const dBox = addr(0xc2);
 deposit(30, dBox, { amount: 100500000n });
 assert.equal((await sf.claim({ tx: ethTx(A, dBox, ETH, 28) })).status, 200, 'a send covering 99% of the deposit counts');
@@ -100,7 +100,7 @@ assert.equal((await sf.claim({ tx: ethTx(M, oBox, ETH, 38) })).status, 200);
 assert.equal((await sf.claim({ tx: ethTx(A, oBox, ETH, 35) })).status, 200);
 await sf.resolveBoxes();
 assert.equal(db.prepare('SELECT payer FROM sf_claims WHERE box = ? ORDER BY block LIMIT 1').get(oBox).payer, A);
-assert.equal(payerOf(oBox).payer, M, 'a deposit already credited is not moved by a later claim (recheck does that)');
+assert.equal(payerOf(oBox).payer, M, 'a deposit already credited is not moved by a later claim (the review does that)');
 
 // a contract cannot claim, a transaction that funded nothing cannot, and an excluded address earns nothing
 const cBox = addr(0xc4);
@@ -121,34 +121,34 @@ deposit(61, tokenBox2, { asset: 2, amount: 100n });
 assert.equal((await sf.claim({ tx: tokTx(addr(0xf0), tokenBox2, TAC, 10n ** 12n, 55, A) })).status, 404, 'a transfer another account sent');
 assert.equal((await sf.claim({ tx: tokTx(A, tokenBox2, TAC, 1n, 55) })).status, 404, 'one unit of the token');
 
-// ---- the explorer: dust changes nothing, and a funding in several transfers is added up
+// ---- the explorer: a small extra send changes nothing, and a funding in several transfers is added up
 const fetchFor = (eth, tok) => async (url) => ({ json: async () => ({ result: url.includes('action=tokentx') ? tok : eth }) });
 const e = (hash, from, to, value, blockNumber, extra = {}) => ({ hash, from, to, value: String(value), blockNumber: String(blockNumber), isError: '0', ...extra });
-// Alice sent the ETH, Mallory sent dust (before and after): Alice is credited
+// Alice sent the ETH, Mallory sent small extras (before and after): Alice is credited
 const eBox = addr(0xe1);
 deposit(70, eBox);
 await sf.fromExplorer('KEY', fetchFor([e(hex32(1), A, eBox, ETH, 65), e(hex32(2), M, eBox, 1, 66), e(hex32(3), M, eBox, 1, 80)], []));
 await sf.resolveBoxes();
-assert.equal(payerOf(eBox).payer, A, 'dust does not stop the owner being credited');
+assert.equal(payerOf(eBox).payer, A, 'a small extra send does not stop the owner being credited');
 // funded in two halves by one account: added up
 const sBox = addr(0xe2);
 deposit(71, sBox);
 await sf.fromExplorer('KEY', fetchFor([e(hex32(4), A, sBox, ETH / 2n, 60), e(hex32(5), A, sBox, ETH / 2n, 61)], []));
 await sf.resolveBoxes();
 assert.equal(payerOf(sBox).payer, A, 'a funding in two transfers is credited');
-// funded by a contract (not in the list), with dust: the dust sender is NOT credited
+// funded by a contract (not in the list), with a small extra send: the sender of the extra is NOT credited
 const cdBox = addr(0xe3);
 deposit(72, cdBox);
 await sf.fromExplorer('KEY', fetchFor([e(hex32(6), M, cdBox, 1, 71)], []));
 await sf.resolveBoxes();
-assert.equal(payerOf(cdBox).payer, null, 'dust alone is not the funding');
+assert.equal(payerOf(cdBox).payer, null, 'a small extra send alone is not the funding');
 // two accounts each covering the deposit: left alone
 const twoBox = addr(0xe4);
 deposit(73, twoBox);
 await sf.fromExplorer('KEY', fetchFor([e(hex32(7), A, twoBox, ETH, 60), e(hex32(8), M, twoBox, ETH, 61)], []));
 await sf.resolveBoxes();
 assert.equal(payerOf(twoBox).payer, null);
-// a box funded with a token: ETH dust is not looked at, the deposit's token is. Signed by the sender itself, from an ordinary account.
+// a box funded with a token: ETH extras are not looked at, the deposit's token is. Signed by the sender itself, from an ordinary account.
 const tBox = addr(0xe5), rBox = addr(0xe6), xBox = addr(0xe7), wBox = addr(0xe8);
 deposit(74, tBox, { asset: 2, amount: 100n }); deposit(75, rBox, { asset: 2, amount: 100n }); deposit(76, xBox, { asset: 2, amount: 100n }); deposit(77, wBox, { asset: 2, amount: 100n });
 const router = addr(0xc7);
@@ -163,34 +163,34 @@ await sf.resolveBoxes();
 assert.equal(payerOf(tBox).payer, A, 'a token box sent by one signing account is credited');
 assert.equal(payerOf(rBox).payer, null, 'a contract transfer is not credited');
 assert.equal(payerOf(xBox).payer, null, 'a transfer in a transaction somebody else signed is not credited');
-assert.equal(payerOf(wBox).payer, A, 'a worthless token and ETH dust change nothing');
+assert.equal(payerOf(wBox).payer, A, 'a worthless token and ETH extras change nothing');
 
-// ---- recheck: credits made before the rule (a claim row with no block) count for nothing, and a deposit they credited is looked at again
+// ---- review: rows made before the rule (a claim row with no block) count for nothing, and a deposit they credited is looked at again
 const lBox = addr(0xf1), l2Box = addr(0xf2), l3Box = addr(0xf3);
 deposit(90, lBox); deposit(91, l2Box); deposit(92, l3Box);
-const dust = ethTx(M, lBox, 1n, 95), real = ethTx(A, lBox, ETH, 85), dust2 = ethTx(M, l2Box, 1n, 95), real3 = ethTx(A, l3Box, ETH, 85);
+const small = ethTx(M, lBox, 1n, 95), real = ethTx(A, lBox, ETH, 85), small2 = ethTx(M, l2Box, 1n, 95), real3 = ethTx(A, l3Box, ETH, 85);
 const legacy = db.prepare(`INSERT INTO sf_claims (tx_hash, box, payer, source, time, block) VALUES (?, ?, ?, ?, ?, NULL)`);
-legacy.run(dust, lBox, M, 'claim', 10); legacy.run(real, lBox, A, 'claim', 20);
-legacy.run(dust2, l2Box, M, 'claim', 10);
+legacy.run(small, lBox, M, 'claim', 10); legacy.run(real, lBox, A, 'claim', 20);
+legacy.run(small2, l2Box, M, 'claim', 10);
 legacy.run(real3, l3Box, A, 'claim', 20);
 legacy.run(hex32(0x99), l3Box, A, 'explorer', 5);
 const cred = db.prepare(`UPDATE sf_deposits SET payer = ?, why = 'box-claim' WHERE refund = ?`);
 cred.run(M, lBox); cred.run(M, l2Box); cred.run(A, l3Box);
 assert.equal(boxPayerOf(lBox), null, 'an unchecked claim does not count');
 function boxPayerOf(b) { return db.prepare('SELECT payer FROM sf_claims WHERE box = ? AND block IS NOT NULL ORDER BY block, time LIMIT 1').get(b)?.payer ?? null; }
-let rep = await sf.recheckBoxes();
-const verdicts = Object.fromEntries(rep.claims.filter((c) => [dust, real, dust2, real3, hex32(0x99)].includes(c.tx)).map((c) => [c.tx, c.verdict]));
-assert.deepEqual(verdicts, { [dust]: 'invalid', [real]: 'ok', [dust2]: 'invalid', [real3]: 'ok', [hex32(0x99)]: 'rederive' });
+let rep = await sf.reviewBoxes();
+const verdicts = Object.fromEntries(rep.claims.filter((c) => [small, real, small2, real3, hex32(0x99)].includes(c.tx)).map((c) => [c.tx, c.verdict]));
+assert.deepEqual(verdicts, { [small]: 'invalid', [real]: 'ok', [small2]: 'invalid', [real3]: 'ok', [hex32(0x99)]: 'rederive' });
 assert.deepEqual(rep.deposits.filter((d) => [lBox, l2Box, l3Box].includes(d.box)).map((d) => [d.box, d.from, d.to]).sort(), [[lBox, M, A], [l2Box, M, null]].sort());
 assert.equal(payerOf(lBox).payer, M, 'a report only reports');
-rep = await sf.recheckBoxes({ apply: true });
+rep = await sf.reviewBoxes({ apply: true });
 assert.deepEqual(payerOf(lBox), { payer: A, why: 'box-claim' });
 assert.deepEqual(payerOf(l2Box), { payer: null, why: 'box' });
 assert.deepEqual(payerOf(l3Box), { payer: A, why: 'box-claim' });
-assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sf_claims WHERE tx_hash IN (?, ?, ?)').get(dust, dust2, hex32(0x99)).n, 0, 'the claims that did not pay are dropped');
-assert.equal((await sf.recheckBoxes()).deposits.length, 0, 'and a second look finds nothing more');
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sf_claims WHERE tx_hash IN (?, ?, ?)').get(small, small2, hex32(0x99)).n, 0, 'the claims that did not pay are dropped');
+assert.equal((await sf.reviewBoxes()).deposits.length, 0, 'and a second look finds nothing more');
 // the binds that have deposited are listed for a person to look at
-assert.ok((await sf.recheckBoxes()).binds.some((b) => b.box === box && b.address === A));
+assert.ok((await sf.reviewBoxes()).binds.some((b) => b.box === box && b.address === A));
 
 // ---- a database from before the rule gets its block column
 const old = new Database(':memory:');
