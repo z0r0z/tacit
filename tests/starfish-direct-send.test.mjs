@@ -155,3 +155,15 @@ test('wallet: a direct announce saves the spend and asks no leader', async () =>
   assert.equal(rows[0].payload.toLowerCase(), '0x' + '07'.repeat(70000));
   await assert.rejects(wm.__test.announce(spent, { direct: true, pending: { kind: 'send' } }), /could not save the spend/);
 });
+
+test('main-site card: a quiet hidden link, shown only for Send and Withdraw to an address, and it uses the wallet\'s own force call', () => {
+  const html = read('../dapp/starfish/index.html'), card = read('../dapp/starfish/card.js');
+  assert.match(html, /<button type="button" class="sfc-v1" id="sfc-direct" hidden>Skip leaders: post it to Ethereum yourself<\/button>/);
+  // shown by the shared rule: a send or withdraw to an address, not a swap out, not a move, not the alpha, not a frozen chain
+  assert.match(card, /function directOn\(\) \{ return !S\.move && directAvailable\(\{ mode: \(S\.tab === 'send' \|\| S\.tab === 'withdraw'\) && !stableOutPick\(\) \? 'send' : S\.tab, alpha: V2_ALPHA, frozen: S\.frozen === true \}\); \}/);
+  assert.match(card, /\$\('sfc-direct'\)\.hidden = !\(S\.root && directOn\(\)\)/);
+  // the same wallet calls as the existing path: send (told to skip leaders), then `force` with the direct confirm
+  assert.match(card, /options = \{ kind, onStage, confirm: confirmSpend, \.\.\.\(direct === true \? \{ direct: true \} : \{\}\) \}/);
+  assert.match(card, /await w\.force\(r\.payload, \{ direct: true, confirmPost: \(info\) => confirm\(directConfirmText\(info\)\) \}\)/);
+  assert.match(card, /w\.frozen\?\.\(\)/);
+});
