@@ -145,6 +145,8 @@ details.inner { margin-top: 12px; }
 .v2-form > .v2-pay-field { grid-column: 1 / -1; min-width: 0; }
 @media (max-width: 520px) { .pane.app { padding: 12px 14px 16px; } }
 #p-leaders, #p-force { width: auto; margin: 0; padding: 0 0 10px; border: 0; border-radius: 0; background: none; }
+#p-walkaway { width: auto; margin: 0; padding: 0 0 10px; }
+#p-walkaway .wk-t { flex: 1 1 100%; margin: 0; }
 details p, .hint, .fine { overflow-wrap: anywhere; }
 #card #p-out { grid-column: 1 / -1; min-width: 0; margin: 0; }
 .v2-pay, .out-chips { flex-wrap: wrap; overflow: visible; padding-right: 0; -webkit-mask-image: none; mask-image: none; }
