@@ -189,9 +189,9 @@ test('balances and what is arriving, asked for together, read the chain once for
 });
 
 // ---- the card's polling ----------------------------------------------------------------------------------------------------------------------
-test('the card reads every minute, every 15 s while a spend waits for its block, and not at all while the tab is hidden', () => {
-  assert.equal(U.pollDelayMs({}), 60_000);
-  assert.equal(U.pollDelayMs({ waiting: true }), 15_000);
+test('the card reads by itself every 30 s while a spend waits for its block, and not while the tab is hidden or when nothing waits', () => {
+  assert.equal(U.pollDelayMs({ waiting: true }), 30_000);
+  assert.equal(U.pollDelayMs({}), null, 'nothing waits: the card reads when the visitor acts, as before');
   assert.equal(U.pollDelayMs({ hidden: true }), null);
   assert.equal(U.pollDelayMs({ hidden: true, waiting: true }), null);
 });

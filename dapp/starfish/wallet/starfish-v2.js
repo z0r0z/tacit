@@ -269,9 +269,9 @@ export function estimateGiven(quote, state, receipt) {
   return estimateNumber(receipt?.estimateSeconds, receipt?.seconds, receipt?.etaSeconds, quote?.estimateSeconds, quote?.blockEstimateSeconds, quote?.etaSeconds, estimate.seconds, estimate.secondsToBlock, estimate.etaSeconds, state?.estimateSeconds, state?.blockEstimateSeconds) != null;
 }
 
-/// How long until the card reads again by itself: never while the tab is hidden (null: it reads when the tab is shown again), every 15 s while a spend waits for its block,
-/// else every minute. (A block lands every few minutes, and the node limits how often one page may ask.)
-export const pollDelayMs = ({ hidden = false, waiting = false } = {}) => (hidden ? null : waiting ? 15_000 : 60_000);
+/// How long until the card reads again by itself: only while a spend waits for its block (every 30 s: a block lands every few minutes, and the node limits how often one
+/// page may ask), never while the tab is hidden (it reads when the tab is shown again), and not at all when nothing waits (as before: the card then reads when the visitor acts).
+export const pollDelayMs = ({ hidden = false, waiting = false } = {}) => (hidden || !waiting ? null : 30_000);
 
 function minutesFor(seconds) {
   return Math.max(1, Math.ceil(Number(seconds || V2_DEFAULT_BLOCK_SECONDS) / 60));
@@ -510,10 +510,10 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     }
     return false;
   };
-  // The card keeps itself current without being asked: a read about every minute, every 15 s while a spend waits for its block, none while the tab is hidden, and
-  // one when it is shown again if the last read is over 20 s old. `refresh` keeps its own 10 s gate, so no pass of this can make two reads closer than that.
+  // While a spend waits for its block the card keeps itself current: a read every 30 s, none while the tab is hidden, and one when it is shown again if the last read
+  // is over 20 s old. A spend nobody took (refused, or kept unsent) waits for no block. `refresh` keeps its own 10 s gate, so no pass of this can make two reads closer than that.
   let pollTimer = null;
-  const waitingOnBlock = () => ui.pending.length > 0 || (!!ui.progress && !['refused', 'sending'].includes(ui.progress.stage) && !(ui.progress.stage === 'landed' && ui.progress.seen));
+  const waitingOnBlock = () => ui.pending.some((x) => !['refused', 'unsent'].includes(x.status) && !x.frozen) || (!!ui.progress && !['refused', 'sending'].includes(ui.progress.stage) && !(ui.progress.stage === 'landed' && ui.progress.seen) && !ui.progress.frozen);
   const schedulePoll = () => {
     clearTimeout(pollTimer); pollTimer = null;
     if (typeof document === 'undefined' || !enabled() || !signedIn()) return;
