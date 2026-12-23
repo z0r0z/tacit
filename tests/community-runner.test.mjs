@@ -24,7 +24,7 @@ test('configuration: modes, defaults, and what is refused', () => {
   assert.equal(c.sendRpcUrl, 'https://rpc.flashbots.net/fast?hint=hash');
   assert.equal(c.api, 'https://api.tacit.finance');
   assert.deepEqual(c.secs, { headers: 300, attest: 60, settles: 15, board: 5, mirror: 60 });
-  assert.throws(() => readConfig({ DRY_RUN: '1' }, ['prove']), /unknown mode/, 'the proof market is gone: prove is no mode');
+  assert.throws(() => readConfig({ DRY_RUN: '1' }, ['prove']), /unknown mode/, 'prove is no mode');
   assert.equal(c.marginBps, 2000n);
   assert.equal(c.maxGasWei, 5n * 10n ** 9n);
   assert.equal(c.priorityWei, 10n ** 8n);
@@ -268,4 +268,81 @@ test('settles: a TAC fee counts at the TAC/tETH pool\'s price, taken at 80%', as
   const r = makeRunner(cfgOf({ RUNNER_KEY: ANVIL0 }), { fetchImpl, log: () => {} });
   assert.equal(await r.passes.settles(), true, '100 TAC (~0.004 ETH) pays 400k gas at 1.1 gwei');
   assert.equal(seen.sent.length, 1);
+});
+
+// A send endpoint that takes transactions and includes only the ones `include` picks, on a clock the waits move.
+function dropping({ include, revertsAfter = Infinity }) {
+  const { fetchImpl: base, seen } = world({ board: [boardJob(2n * 10n ** 15n)] });
+  let t = Date.now();
+  const t0 = t, mined = new Set(), times = [];
+  let nonce = 5;
+  const json = (result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1, result }) });
+  const fetchImpl = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : {};
+    if (body.method === 'eth_getTransactionCount') return json(hex(nonce));
+    if (body.method === 'eth_getTransactionReceipt') return json(mined.has(body.params[0]) ? { status: '0x1', blockNumber: '0x10' } : null);
+    if (body.method === 'eth_sendRawTransaction') {
+      times.push(t - t0);
+      if (include(times.length)) { mined.add(keccakHex(body.params[0])); nonce++; }
+    }
+    if (body.method === 'eth_call' && body.params[0].data.startsWith('0x717fd7f2') && t - t0 >= revertsAfter) {
+      return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted' } }) };
+    }
+    return base(url, init);
+  };
+  const lines = [];
+  const r = makeRunner(cfgOf({ RUNNER_KEY: ANVIL0, ONCE: '0' }), { fetchImpl, log: quiet(lines), now: () => t, sleep: async (ms) => { t += ms; } });
+  const mine = (i) => { mined.add(keccakHex(seen.sent[i])); nonce++; };
+  return { r, seen, lines, times, mine, pass: (ms) => { t += ms; return r.passes.settles(); }, elapsed: () => t - t0 };
+}
+// The nonce and the tip of a signed type-2 transaction: the second and third items of its RLP list.
+function parseTransaction(raw) {
+  const b = Buffer.from(raw.slice(4), 'hex');                      // past 0x and the type byte
+  let i = 0;
+  const item = () => {
+    const x = b[i++];
+    if (x < 0x80) return BigInt(x);
+    const long = x >= 0xf8 ? x - 0xf7 : x >= 0xb8 && x < 0xc0 ? x - 0xb7 : 0;
+    const n = long ? Number(BigInt('0x' + b.subarray(i, i += long).toString('hex'))) : x - (x >= 0xc0 ? 0xc0 : 0x80);
+    if (x >= 0xc0) return null;                                    // the outer list: its items follow
+    const v = BigInt('0x' + (b.subarray(i, i += n).toString('hex') || '0'));
+    return v;
+  };
+  item();
+  item();                                                          // chain id
+  return { nonce: item(), maxPriorityFeePerGas: item() };
+}
+const tipOf = (raw) => parseTransaction(raw).maxPriorityFeePerGas;
+
+test('a settle the endpoint never includes is said to be skipped, and a minute later is sent again at the same nonce with a higher tip', async () => {
+  const w = dropping({ include: (n) => n === 2 });
+  await w.pass(0);
+  assert.ok(w.lines.some((l) => /not included within 3 minutes/.test(l)), w.lines.join('\n'));
+  assert.ok(w.lines.some((l) => /skipped here until \d\d:\d\d:\d\d UTC/.test(l)), w.lines.join('\n'));
+  assert.equal(await w.pass(15_000), false);
+  assert.equal(w.seen.sent.length, 1);
+  assert.ok(w.lines.some((l) => /pays but is skipped here until .*its send was not included/.test(l)), w.lines.join('\n'));
+  assert.ok(!w.lines.some((l) => /none pays its gas/.test(l)), w.lines.join('\n'));
+  await w.pass(60_000);
+  assert.equal(w.seen.sent.length, 2, 'no restart');
+  assert.equal(parseTransaction(w.seen.sent[1]).nonce, parseTransaction(w.seen.sent[0]).nonce);
+  assert.ok(tipOf(w.seen.sent[1]) * 10n >= tipOf(w.seen.sent[0]) * 11n);
+  assert.deepEqual(w.seen.landed, [{ jobId: '0x' + word(1), txHash: keccakHex(w.seen.sent[1]) }]);
+});
+
+test('a settle someone else lands first is not waited out', async () => {
+  const w = dropping({ include: () => false, revertsAfter: 10_000 });
+  const real = w.elapsed();
+  await w.pass(0).catch(() => {});
+  assert.ok(w.lines.some((l) => /would revert now .*not waiting for it/.test(l)), w.lines.join('\n'));
+  assert.ok(w.elapsed() - real < 60_000, `${w.elapsed() - real}`);
+});
+
+test('a settle given up on that lands afterwards is still reported', async () => {
+  const w = dropping({ include: () => false });
+  await w.pass(0);
+  assert.equal(w.seen.landed.length, 0);
+  w.mine(0);
+  await w.pass(15_000);
+  assert.deepEqual(w.seen.landed, [{ jobId: '0x' + word(1), txHash: keccakHex(w.seen.sent[0]) }]);
 });

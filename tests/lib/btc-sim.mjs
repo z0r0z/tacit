@@ -71,14 +71,14 @@ export const validate = async (fetchTx, txid, vout) => {
 
 export const C = (v, r) => pedersenCommit(v, r).toRawBytes(true);
 
-// A confidential transfer reveal: ins [{ txid, vout, value, spk, sign, sequence?, r }] -> outs [{ value, r, script }].
+// A confidential transfer reveal: ins [{ txid, vout, value, spk, sign, sequence?, r }] -> outs [{ value, r, script, enc? }] (enc: the encrypted amount; zeros when not given).
 export function cxfer(asset, ins, outs, { signerD, kernelKey, extra = [], height } = {}) {
   const Cs = outs.map((o) => C(o.value, o.r));
   const { proof } = bpRangeAggProve(outs.map((o) => o.value), outs.map((o) => o.r));
   const msg = tacit.computeKernelMsg(asset, ins.map((i) => ({ txid: i.txid, vout: i.vout })), Cs, 0n);
   const d = modN(outs.reduce((a, o) => a + o.r, 0n) - ins.reduce((a, i) => a + i.r, 0n));
   const kernelSig = signSchnorr(msg, bigintToBytes32(kernelKey ?? d));
-  const payload = tacit.encodeCXferPayload({ assetId: asset, kernelSig, outputs: Cs.map((commitment) => ({ commitment, encryptedAmount: noAmount })), rangeproof: proof });
+  const payload = tacit.encodeCXferPayload({ assetId: asset, kernelSig, outputs: Cs.map((commitment, i) => ({ commitment, encryptedAmount: outs[i].enc || noAmount })), rangeproof: proof });
   const op = buildOp({ payload, signerD: signerD ?? scalar('signer' + seq), inputs: ins, outputs: [...outs.map((o) => ({ script: o.script })), ...extra], height });
   return { ...op, kernelSig };
 }

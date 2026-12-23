@@ -19,6 +19,7 @@ import { ripemd160 } from '@noble/hashes/ripemd160';
 import { sha256 } from '@noble/hashes/sha256';
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
 import { createMemDriver } from '../server/driver-mem.mjs';
+import { TTL_STEP_MAX_MS } from '../server/kv-store.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
 import { buildEnv } from '../server/harness.mjs';
 import * as wtc from '../fulfiller/watchtower-crypto.mjs';
@@ -90,7 +91,7 @@ await test('service key decrypts what the dapp encrypted (custody round-trip)', 
 const bidKey = dapp.deriveWatchtowerBidKey(MAIN_SK, ASSET, BID);
 const bidPub = secp.getPublicKey(bidKey, true);
 const enc = dapp.encryptWatchtowerBidKey(bidKey, MAIN_SK, SERVICE_PUB, ASSET, BID);
-const expiry = 2_000_000_000;
+const expiry = Math.floor(Date.now() / 1000) + 30 * 86400;   // the page's longest order: the worker refuses an expiry past 40 days
 const regFields = {
   network: 'signet', assetIdHex: ASSET, bidIdHex: BID, bidPubHex: bytesToHex(bidPub),
   ownerPubHex: bytesToHex(MAIN_PUB), encBidPrivkeyHex: enc, bidPriceSats: 50000,
@@ -129,7 +130,10 @@ await test('GET returns the stored registration (slimmed of the ciphertext key)'
 await test('the registry keeps a registration as long past expiry as the orchestrator does when it rewrites one', async () => {
   const list = await env.REGISTRY_KV.list({ prefix: 'wtbid:signet:' });
   const k = list.keys.find((x) => x.name.endsWith(BID));
-  return !!k && Math.abs(k.expiration - recordExpiration(expiry)) <= 2;
+  // The server shim rounds a key's expiry UP to a coarse step (TTL_STEP_MAX_MS, so a rewrite doesn't move expires_at
+  // every time); a registration is therefore kept at least as long as the orchestrator keeps it, and at most a step more.
+  const want = recordExpiration(expiry);
+  return !!k && k.expiration >= want - 2 && k.expiration <= want + TTL_STEP_MAX_MS / 1000 + 2;
 });
 
 await test('worker ACCEPTS a cancel signed with the dapp cancel message', async () => {

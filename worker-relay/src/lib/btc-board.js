@@ -40,7 +40,8 @@ export function btcWaitMs({ bytes, minMs, maxMs = 0, perMBSecs = 0 }) {
   return Math.min(maxMs, Math.max(minMs, Math.ceil((bytes / 1e6) * perMBSecs * 1000)));
 }
 
-export function makeBtcBoard({ capable, buildInput, lane, verify, cycleLimit, gasLimit, waitMs, maxWaitMs = 0, perMBSecs = 0, maxBytes = 0, now = Date.now, log = () => {} } = {}) {
+// `unclaimedMs`: a batch no worker has taken after this long goes to the network, however long the wait for a claimed one is (0 = the whole wait either way).
+export function makeBtcBoard({ capable, buildInput, lane, verify, cycleLimit, gasLimit, waitMs, maxWaitMs = 0, perMBSecs = 0, maxBytes = 0, unclaimedMs = 0, now = Date.now, log = () => {} } = {}) {
   // → { ok: true, publicValues, proofBytes, worker, jobId, ms }, or { ok: false, reason, ms } for the network to take over. An input
   // over the board's `maxBytes` is not posted (the board would refuse it) and also carries `tooBig: { bytes, maxBytes }`, so the
   // caller can ask for a smaller batch instead.
@@ -55,9 +56,9 @@ export function makeBtcBoard({ capable, buildInput, lane, verify, cycleLimit, ga
       return { ...out(`the input (${stdin.length} bytes) is over the board's ${maxBytes}-byte limit`), tooBig: { bytes: stdin.length, maxBytes } };
     }
     const budgetMs = btcWaitMs({ bytes: stdin.length, minMs: waitMs, maxMs: maxWaitMs, perMBSecs });
-    log(`btc-state: input built (${stdin.length} bytes); asking the board, which has up to ${Math.round(budgetMs / 60_000)} min for it`);
+    log(`btc-state: input built (${stdin.length} bytes); asking the board, which has up to ${Math.round(budgetMs / 60_000)} min for it${unclaimedMs > 0 && unclaimedMs < budgetMs ? ` (${Math.round(unclaimedMs / 60_000)} min if nobody has claimed it)` : ''}`);
     try {
-      const r = await lane.prove({ stdin, cycleLimit, gasLimit, cls: 'public', program: 'btc-state', mode: 'groth16', label: 'btc-state', timeoutMs: budgetMs,
+      const r = await lane.prove({ stdin, cycleLimit, gasLimit, cls: 'public', program: 'btc-state', mode: 'groth16', label: 'btc-state', timeoutMs: budgetMs, unclaimedMs,
         check: btcCheck({ priorDigest, newDigest, verify }) });
       return { ok: true, publicValues: r.publicValues, proofBytes: r.proof, worker: r.worker, jobId: r.jobId, ms: now() - t0 };
     } catch (e) {

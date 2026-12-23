@@ -14,6 +14,10 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
+import { makeGuard, isMicro, snapshot, replayConditional } from './guard.mjs';
+import { makeDiskGuard } from './disk-guard.mjs';
+import { ipBucket } from '../worker/src/ip-bucket.js';
+import { workerOf } from '../worker/src/prover-board.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_TOML = path.join(__dirname, '..', 'worker', 'wrangler.toml');
@@ -65,10 +69,13 @@ export function buildEnv(driver, { tomlPath = WRANGLER_TOML, extra = {} } = {}) 
 //   2. True-Client-IP when TRUST_PROXY=1 (Render). Render sits behind its own
 //      Cloudflare, which sets that header to the address it accepted the
 //      connection from. Render forwards X-Forwarded-For as
-//      `<client-sent…>, <client>, <edge>, <internal>`, so without True-Client-IP
-//      the third hop from the right is Render's own record of the client.
+//      `<client-sent…>, <client>, <edge>` (it used to add an internal hop as well; read from the live service on 2026-12-01 with /healthz's
+//      `client.seen`), so without True-Client-IP the second hop from the right is Render's own record of the client, and everything left of it is
+//      the client's to write. TRUST_PROXY_HOPS (1 to 6, default 2) says how far from the right that is if the platform changes again; a count that is too
+//      small gives the edge's address (every client one bucket, safe), one that is too big gives an address the client wrote.
 //   3. Socket peer address (direct/local).
 const trustProxy = (env) => (env.TRUST_PROXY ?? process.env.TRUST_PROXY) === '1';
+const proxyHops = (env) => { const n = Number(env.TRUST_PROXY_HOPS ?? process.env.TRUST_PROXY_HOPS); return Number.isInteger(n) && n >= 1 && n <= 6 ? n : 2; };
 
 // An IPv6 client is counted by its /64, the block a single subscriber is given (worker-relay/src/lib/token-bucket.js does the same for the points service).
 export function ipKey(addr) {
@@ -80,6 +87,15 @@ export function ipKey(addr) {
 }
 
 export function clientIpFrom(nodeReq, env) { return ipKey(rawClientIp(nodeReq, env)); }
+// How the client address of a request was found, without the address: whether the proxy is trusted, whether the edge's True-Client-IP and how many X-Forwarded-For hops
+// came with it, what kind of address the connection itself is from, and a keyed hash of the address the limiters will use (it differs from one process to the next, so it
+// compares two requests and names no one). /healthz carries it, so the answer to "are clients told apart?" can be read from outside.
+export function describeClient(nodeReq, env) {
+  const h = nodeReq.headers, peer = String(nodeReq.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  const kind = !peer ? 'none' : /^(127\.|::1$)/.test(peer) ? 'loopback' : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|fe80:)/i.test(peer) ? 'private' : 'public';
+  const hops = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').filter((x) => x.trim()).length : 0;
+  return { trusted: trustProxy(env), trueClientIp: !!h['true-client-ip'], forwardedHops: hops, peer: kind, key: ipBucket(env, clientIpFrom(nodeReq, env)).slice(0, 8) };
+}
 function rawClientIp(nodeReq, env) {
   const h = nodeReq.headers;
   const trustKey = env.PROXY_TRUST_KEY || process.env.PROXY_TRUST_KEY;
@@ -91,7 +107,7 @@ function rawClientIp(nodeReq, env) {
     const tc = String(h['true-client-ip'] || '').trim();
     if (tc && tc.length <= 45 && /^[0-9a-f:.]+$/i.test(tc)) return tc;
     const hops = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').map((x) => x.trim()).filter(Boolean) : [];
-    if (hops.length >= 3) return hops[hops.length - 3];
+    if (hops.length >= proxyHops(env)) return hops[hops.length - proxyHops(env)];
   }
   return nodeReq.socket?.remoteAddress || 'anon';
 }
@@ -151,6 +167,19 @@ function carriesBoxToken(nodeReq, env) {
   const a = Buffer.from(m[1]);
   return [env?.CONFIDENTIAL_BOX_TOKEN ?? process.env.CONFIDENTIAL_BOX_TOKEN, env?.DEBUG_TOKEN ?? process.env.DEBUG_TOKEN]
     .some((t) => typeof t === 'string' && t.length >= 16 && Buffer.byteLength(t) === a.length && crypto.timingSafeEqual(a, Buffer.from(t)));
+}
+
+// The secrets a caller can show as `Authorization: Bearer ...`: the boxes and the operator, the Discord bot, the executor of passed proposals, the two watchers.
+// (The prover workers' own tokens are a list in PROVER_WORKER_TOKENS.) Each of them is 16 characters or more where the worker takes it.
+const BEARER_SECRETS = ['CONFIDENTIAL_BOX_TOKEN', 'DEBUG_TOKEN', 'DISCORD_BOT_SECRET', 'GOV_EXEC_TOKEN', 'MOD_WATCH_SECRET', 'NUDGER_SECRET'];
+// Does this request carry one of them? A header alone is not enough: anyone can write `Authorization: x`. What the disk guard lets through is the caller that proves it is ours.
+export function carriesCredential(nodeReq, env) {
+  const m = String(nodeReq.headers.authorization || '').match(/^Bearer (.+)$/);
+  if (!m) return false;
+  const a = Buffer.from(m[1]);
+  const secret = (k) => env?.[k] ?? process.env[k];
+  const same = (t) => typeof t === 'string' && t.length >= 16 && Buffer.byteLength(t) === a.length && crypto.timingSafeEqual(a, Buffer.from(t));
+  return BEARER_SECRETS.some((k) => same(secret(k))) || !!workerOf(nodeReq.headers.authorization, secret('PROVER_WORKER_TOKENS'));
 }
 
 export function maxRequestBytes(env, nodeReq) {
@@ -297,15 +326,30 @@ const memTraceBytes = (() => {
 
 // `sealed(nodeReq, nodeRes, handle)`: a gateway in front of the handler (server/sealed-api.mjs). It takes the requests meant for it and returns true, and it runs
 // the requests it carries through `handle`, the handler below, as if they had come in on their own.
-export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null }) {
+// Every answer the harness itself writes (shed, busy, too large, storage down, internal error) carries the same CORS headers the worker's answers do,
+// so a browser reads the status and Retry-After instead of reporting a CORS failure for what is really a 503.
+const CORS_HEAD = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Expose-Headers': 'Retry-After' };
+
+// `v2`: the v2 node's proxy (server/v2-node.mjs), which answers every request under /v2/.
+export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null, kvStats = null, v2 = null, v2Beta = null, move = null }) {
   // `srv` is named so the handler can read `srv.memGuard`, which the caller attaches
   // after construction — the guard needs the shutdown routine, which needs
   // the server, so one of the two has to be wired up late.
+  // Load shedding and a short shared cache for the polled summaries (server/guard.mjs); API_GUARD=off removes both.
+  const guard = makeGuard({ env: { ...process.env, ...env } });
+  // Anonymous writes that grow the database are refused as it nears its disk (server/disk-guard.mjs); DISK_GUARD=off removes it.
+  const disk = makeDiskGuard({ env: { ...process.env, ...env }, size: () => driver.databaseSize?.() ?? null, sweep: () => driver.sweepExpired?.() ?? 0 });
+  // The health check must answer inside the platform's five seconds even when the loop is busy, so the storage probe runs at most every five seconds in the
+  // background and the answer is the last result: a probe that is slow is not a reason to be restarted, one that failed is.
+  let dbOk = true, dbAt = 0, dbProbe = null;
+  const probeDb = () => (dbProbe ||= driver.get('REGISTRY_KV', '__health__').then(() => { dbOk = true; }, () => { dbOk = false; }).finally(() => { dbAt = Date.now(); dbProbe = null; }));
   const handle = async (nodeReq, nodeRes) => {
+    let adm = null;
     try {
       if (nodeReq.url === '/healthz') {
-        await driver.get('REGISTRY_KV', '__health__'); // cheap PK probe; throws if storage is down
-        nodeRes.writeHead(200, { 'Content-Type': 'application/json' });
+        if (Date.now() - dbAt > 5000) await Promise.race([probeDb(), new Promise((r) => setTimeout(r, 2500))]); // cheap PK probe; fails if storage is down
+        if (!dbOk) { nodeRes.writeHead(503, { ...CORS_HEAD, 'Content-Type': 'application/json' }); nodeRes.end(JSON.stringify({ ok: false, error: 'storage is down' })); return; }
+        nodeRes.writeHead(200, { ...CORS_HEAD, 'Content-Type': 'application/json' });
         nodeRes.end(JSON.stringify({
           ok: true,
           pending: ctxFactory.pending.size,
@@ -314,10 +358,34 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           // looks the same as a large collection and misses anything that comes
           // and goes between them entirely.
           uptimeSec: Math.round(process.uptime()),
+          // which commit this process was built from (Render sets it), so a deploy can be checked from outside
+          commit: String(process.env.RENDER_GIT_COMMIT || '').slice(0, 9) || null,
           mem: srv.memGuard?.snapshot?.() ?? null,
+          guard: { lagMs: guard.state.lagMs, shedding: guard.state.shedding, shed: guard.state.shed },
+          client: describeClient(nodeReq, env),
+          disk: disk.snapshot(),
         }));
         return;
       }
+      // a poll the service can do without while it is behind: told to come back later, ahead of any work
+      // an anonymous write that would grow a database near its disk is turned away, before any work (a request that carries one of our secrets is not anonymous; the secrets are only compared once the disk is nearly full)
+      const full = disk.check(nodeReq.method, nodeReq.url, { authed: disk.state !== 'ok' && carriesCredential(nodeReq, env) });
+      if (full) {
+        nodeReq.resume();
+        nodeRes.writeHead(full.status, { ...CORS_HEAD, 'Content-Type': 'application/json', 'Retry-After': String(full.retryAfter), 'Cache-Control': 'no-store' });
+        nodeRes.end(JSON.stringify({ error: 'the service is not taking new writes of this kind just now: try again later', retryAfter: full.retryAfter }));
+        return;
+      }
+      adm = guard.admit(nodeReq.method, nodeReq.url, `${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`);
+      if (!adm.ok) {
+        nodeReq.resume();
+        nodeRes.writeHead(adm.status, { ...CORS_HEAD, 'Content-Type': 'application/json', 'Retry-After': String(adm.retryAfter), 'Cache-Control': 'no-store' });
+        nodeRes.end(JSON.stringify({ error: 'busy: try again later', retryAfter: adm.retryAfter }));
+        return;
+      }
+      if (v2Beta && /^\/v2-beta\//.test(nodeReq.url)) { await v2Beta(nodeReq, nodeRes); return; }
+      if (v2 && /^\/v2\//.test(nodeReq.url)) { await v2(nodeReq, nodeRes); return; }
+      if (move && /^\/starfish-move\//.test(nodeReq.url)) { await move(nodeReq, nodeRes); return; }
       // Reject an oversize body on its declared length, before a byte of it is
       // read — the streaming cap in `toWebRequest` is the backstop for a body
       // that arrives chunked or under-declares itself.
@@ -325,7 +393,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const declared = declaredBodyBytes(nodeReq);
       if (declared !== null && declared > bodyLimit) {
         nodeReq.resume(); // drain so the socket closes cleanly instead of stalling the client
-        nodeRes.writeHead(413, { 'Content-Type': 'application/json' });
+        nodeRes.writeHead(413, { ...CORS_HEAD, 'Content-Type': 'application/json' });
         nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
         return;
       }
@@ -338,7 +406,10 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const before = memTraceBytes ? process.memoryUsage().heapUsed : 0;
       let resp;
       try {
-        resp = await workerModule.fetch(req, env, ctxFactory.makeCtx());
+        const serve = () => isMicro(nodeReq.method, nodeReq.url)
+          ? guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))).then((s) => replayConditional(s, nodeReq.headers['if-none-match']))
+          : workerModule.fetch(req, env, ctxFactory.makeCtx());
+        resp = await (kvStats ? kvStats.run(`${nodeReq.method} ${kvStats.shapeOfPath(nodeReq.url)}`, serve) : serve());
       } catch (e) {
         if (!overBody()) throw e;
         resp = null; // the streaming cap tripped mid-read; answered as 413 below
@@ -349,7 +420,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       // the flag wins and the client is told plainly.
       if (overBody()) {
         if (!nodeRes.headersSent) {
-          nodeRes.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+          nodeRes.writeHead(413, { ...CORS_HEAD, 'Content-Type': 'application/json', Connection: 'close' });
         }
         if (!nodeRes.writableEnded) {
           nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
@@ -369,11 +440,12 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       // the socket. Routine under any concurrent load, not a handler bug; nothing to write back to either.
       if (e?.code === 'ERR_STREAM_UNABLE_TO_PIPE') { console.log('[harness] client disconnected mid-response', nodeReq.method, logPath(nodeReq.url)); return; }
       console.error('[harness]', nodeReq.method, logPath(nodeReq.url), e?.stack || e);
-      if (!nodeRes.headersSent) nodeRes.writeHead(500, { 'Content-Type': 'application/json' });
+      if (!nodeRes.headersSent) nodeRes.writeHead(500, { ...CORS_HEAD, 'Content-Type': 'application/json' });
       if (!nodeRes.writableEnded) nodeRes.end(JSON.stringify({ error: 'internal error' }));
-    }
+    } finally { if (adm?.ok) adm.done(); }
   };
   const srv = http.createServer((nodeReq, nodeRes) => (sealed && sealed(nodeReq, nodeRes, handle) ? undefined : handle(nodeReq, nodeRes)));
+  srv.diskGuard = disk;   // for a test, and for shutdown
   srv.handle = handle;   // for a road that is not this server's own socket (a Nostr relay, server/index.mjs)
   return srv;
 }
@@ -384,7 +456,7 @@ export const CRON_INTERVAL_MS = 5 * 60 * 1000;
 export const nextTickDelay = (now = Date.now(), interval = CRON_INTERVAL_MS) =>
   interval - (now % interval);
 
-export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = CRON_INTERVAL_MS }) {
+export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = CRON_INTERVAL_MS, kvStats = null }) {
   let timer = null;
   let running = false;
   let stopped = false;
@@ -400,7 +472,7 @@ export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = 
     running = true;
     const ctx = ctxFactory.makeCtx();
     try {
-      await workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx);
+      await (kvStats ? kvStats.run('cron', () => workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx)) : workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx));
       let drainTimer;
       const timedOut = await Promise.race([
         ctx._drain().then(() => false),

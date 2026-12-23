@@ -1,0 +1,138 @@
+/* TacitBlocks v2 uses the front page's ink, paper and card tokens. */
+.v2-shell { padding: 0 16px 16px; text-align: left; }
+.v2-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 0 14px; }
+.v2-head h2 { margin: 2px 0 0; font: 400 30px/1.02 var(--serif); letter-spacing: -.02em; }
+.v2-kicker { color: var(--mute); font: 11px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.v2-mark { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--kem, var(--ink)); }
+.v2-mark svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.v2-mode { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border: 1px solid var(--hair); border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.v2-mode button { min-height: 36px; padding: 5px 4px; border: 0; border-radius: 8px; color: var(--mute); background: transparent; font: 12px var(--mono); cursor: pointer; }
+.v2-mode button[aria-selected="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 8%, transparent); }
+.v2-form { display: grid; gap: 10px; padding-top: 14px; }
+.v2-assets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; grid-column: 1 / -1; }
+.v2-assets button { display: grid; justify-items: center; gap: 7px; padding: 12px 4px 10px; border: 1px solid var(--hair); border-radius: 12px; color: var(--mute); background: transparent; font: 12px var(--mono); cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.v2-assets button:hover { border-color: var(--hair-2); color: var(--ink); }
+.v2-assets button[aria-pressed="true"] { border-color: var(--hair-2); color: var(--ink); background: color-mix(in srgb, var(--kem, #3f6b5a) 9%, transparent); }
+.v2-assets svg { width: 27px; height: 27px; border-radius: 50%; }
+.v2-field { display: grid; gap: 5px; color: var(--mute); font: 11px var(--mono); }
+.v2-field input, .v2-field select { width: 100%; min-height: 46px; padding: 9px 12px; border: 1px solid var(--hair-2); border-radius: 10px; color: var(--ink); background: var(--paper); font: 14px var(--mono); outline: none; }
+.v2-field input:focus, .v2-field select:focus { border-color: var(--ink); }
+.v2-amount { display: flex; align-items: center; gap: 8px; min-height: 62px; padding: 0 13px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--paper); }
+.v2-amount input { min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; font: 400 34px/1 var(--serif); letter-spacing: -.02em; }
+.v2-amount input:focus { border: 0; }
+.v2-amount b { color: var(--mute); font: 12px var(--mono); }
+.v2-pay-stable-row { display: flex; align-items: center; gap: 8px; }
+.v2-pay-stable-row svg { width: 22px; height: 22px; border-radius: 50%; flex: none; }
+.v2-pay-stable-row select { flex: 1; min-width: 0; }
+.v2-field small { color: var(--mute); font-size: 11px; line-height: 1.45; }
+.v2-fee { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 10px 0 2px; color: var(--mute); font-size: 12px; }
+.v2-fee b { color: var(--ink); font-weight: 500; }
+.v2-fee b .v2-fee-on { color: var(--mute); font-weight: 400; }
+.v2-fee small { grid-column: 1 / -1; color: var(--mute); font-size: 11px; }
+.v2-avail { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+.v2-fee .v2-fee-more { grid-column: 1 / -1; margin: 6px 0 0; color: var(--ink); font-size: 12px; line-height: 1.45; }
+.v2-info { position: relative; display: inline-block; width: 18px; height: 18px; margin: -3px 0 -3px 6px; padding: 0; vertical-align: middle; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); background: transparent; font-size: 0; line-height: 0; cursor: pointer; }
+.v2-info::before, .v2-info::after { content: ""; position: absolute; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: currentColor; }
+.v2-info::before { top: 4px; height: 2px; }
+.v2-info::after { top: 7.5px; height: 5px; }
+.v2-go { width: 100%; min-height: 54px; margin-top: 2px; padding: 10px 16px; border: 1px solid var(--kem); border-radius: 16px; color: #fff; background: var(--kem); font: 500 15px/1.3 var(--mono); cursor: pointer; transition: background .15s; }
+.v2-go:not(:disabled):hover { background: color-mix(in srgb, var(--kem) 88%, #000); }
+.v2-go:disabled { cursor: progress; color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); }
+@media (prefers-color-scheme: dark) {
+  .v2-go:not(:disabled) { color: #0f1512; background: #9bd0b0; border-color: #9bd0b0; }
+  .v2-go:not(:disabled):hover { background: #addcbf; border-color: #addcbf; }
+}
+.v2-check { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; min-height: 40px; color: var(--mute); font-size: 12px; line-height: 1.45; cursor: pointer; }
+.v2-check input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--kem); }
+.v2-note, .v2-public { margin: 0; color: var(--mute); font-size: 11px; line-height: 1.5; }
+.v2-public { padding: 13px 0 0; }
+.v2-status { margin: 0; padding: 9px 10px; border-radius: 8px; color: var(--mute); background: color-mix(in srgb, var(--kem, #3f6b5a) 10%, transparent); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.v2-error { color: #a33f30 !important; background: color-mix(in srgb, #a33f30 8%, transparent); }
+.v2-nudge { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border: 1px solid var(--hair); border-radius: 9px; color: var(--mute); font-size: 11px; line-height: 1.4; }
+.v2-nudge span { min-width: 0; }
+.v2-nudge button, .v2-account-actions button { flex: none; padding: 0; border: 0; color: var(--ink); background: transparent; font: 500 11px var(--mono); text-decoration: underline; cursor: pointer; }
+.v2-progress-card { display: grid; gap: 7px; margin-top: 1px; padding: 10px; border: 1px solid var(--hair); border-radius: 9px; background: color-mix(in srgb, var(--ink) 2%, transparent); }
+.v2-progress-title { margin: 0; color: var(--ink); font: 500 12px var(--mono); }
+.v2-progress-detail { margin: 0; color: var(--mute); font-size: 11px; line-height: 1.45; }
+.v2-progress-track { height: 7px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.v2-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--kem, var(--ink)); transition: width .35s ease; }
+.v2-landing-link a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.v2-force, .v2-reclaim { justify-self: start; }
+.v2-progress-card .v2-link { min-height: 32px; color: var(--ink); }
+.v2-force-copy { color: var(--mute); font-size: 10.5px; line-height: 1.45; }
+
+#v2-account { margin: 0; padding: 18px; border: 1px solid var(--hair); border-radius: 18px; background: var(--card); text-align: left; }
+.v2-account-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.v2-account-head h2 { margin: 3px 0 0; font: 400 25px/1.05 var(--serif); }
+.v2-link { padding: 0; border: 0; color: var(--mute); background: transparent; font: 11px var(--mono); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.v2-account-copy { max-width: 58ch; margin: 10px 0 15px; color: var(--mute); font-size: 11px; line-height: 1.5; }
+.v2-account-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--hair); }
+.v2-account-list > li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 11px 0; border-bottom: 1px solid var(--hair); }
+.v2-account-list svg { width: 26px; height: 26px; border-radius: 50%; }
+.v2-token { display: grid; gap: 1px; min-width: 0; }
+.v2-token b { font: 500 13px var(--mono); }
+.v2-token small, .v2-muted { color: var(--mute); font-size: 10px; }
+.v2-account-value { align-self: center; font: 14px var(--mono); }
+.v2-account-actions:empty { display: none; }
+.v2-account-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; color: var(--mute); font-size: 11px; }
+.v2-account-actions .v2-earlier { margin-right: auto; }
+.v2-recover { margin-top: 13px; color: var(--mute); font-size: 11px; }
+.v2-recover summary { padding: 6px 0; color: var(--ink); cursor: pointer; }
+.v2-freeze { margin-top: 12px; }
+.v2-freeze summary { padding: 6px 0; }
+.v2-freeze input { max-width: 100%; min-height: 38px; margin: 6px 0; padding: 6px 10px; border: 1px solid var(--hair-2); border-radius: 10px; color: var(--ink); background: var(--paper); font: 16px var(--mono); }
+.v2-recover p { margin: 7px 0 0; }
+.v2-exodus-local { display: flex; align-items: center; gap: 8px; margin: 9px 0 2px; color: var(--mute); font-size: 11px; cursor: pointer; }
+.v2-exodus-local input, .v2-freeze .v2-exodus-local input { flex: none; width: 16px; min-height: 0; height: 16px; margin: 0; padding: 0; accent-color: currentColor; }
+
+@media (min-width: 600px) {
+  .v2-shell { padding: 0 20px 20px; }
+  .v2-form { grid-template-columns: 1fr 1fr; align-items: end; }
+  .v2-form > :is(.v2-fee, .v2-nudge, .v2-note, .v2-go, .v2-status, .v2-progress-card) { grid-column: 1 / -1; }
+  .v2-field.v2-amount-field { grid-column: 1 / -1; }
+}
+
+.v2-mode[hidden] { display: none; }
+/* the serif's 1 reads as an l: V1 in the mono face */
+#move h2 .v1 { font: 500 .72em/1 var(--mono); letter-spacing: .02em; vertical-align: .08em; }
+/* every control answers: a hover where there is a pointer, a press, and a ring for the keyboard */
+.v2-mode button, .v2-assets button, .v2-go, .v2-link, .v2-info, .v2-nudge button, .v2-account-actions button { transition: color .15s ease, background-color .15s ease, border-color .15s ease, transform .1s ease; -webkit-tap-highlight-color: transparent; }
+.v2-mode button:not(:disabled):active, .v2-assets button:not(:disabled):active, .v2-info:active { transform: scale(.96); }
+.v2-go:not(:disabled):active { transform: scale(.99); }
+@media (hover: hover) {
+  .v2-mode button:not([aria-selected="true"]):hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .v2-link:hover, .v2-nudge button:hover, .v2-account-actions button:hover { color: var(--kem); }
+  .v2-info:hover { color: var(--ink); border-color: var(--kem); }
+}
+.v2-mode button:focus-visible, .v2-assets button:focus-visible, .v2-go:focus-visible, .v2-link:focus-visible, .v2-info:focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
+.v2-pay-field > span { color: var(--mute); }
+.v2-pay { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px 18px 1px 1px; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.v2-pay::-webkit-scrollbar { display: none; }
+.v2-pay button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 11px 6px 7px; border: 1px solid var(--hair); border-radius: 999px; color: var(--mute); background: transparent; font: 12px/1 var(--mono); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color .15s ease, background-color .15s ease, border-color .15s ease; }
+.v2-pay button:hover { border-color: var(--hair-2); color: var(--ink); }
+.v2-pay button[aria-pressed="true"] { border-color: var(--hair-2); color: var(--ink); background: color-mix(in srgb, var(--kem, #3f6b5a) 9%, transparent); }
+.v2-pay button:focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
+.v2-pay svg { width: 20px; height: 20px; border-radius: 50%; flex: none; }
+.v2-pay-field small { overflow-wrap: anywhere; }
+.v2-fee > * { min-width: 0; } .v2-fee b { text-align: right; }
+@media (max-width: 520px) { .v2-pay button { min-height: 40px; } }
+.v2-form > .v2-pay-field { grid-column: 1 / -1; min-width: 0; }
+
+/* ---- progress steps: what a pending action is at (one block, kept at the end of the file) ---- */
+.v2-steps { display: flex; flex-wrap: wrap; gap: 3px 13px; margin: 0; padding: 0; list-style: none; color: var(--mute); font: 11px/1.4 var(--mono); }
+.v2-steps li { position: relative; padding-left: 12px; }
+.v2-steps li::before { content: ''; position: absolute; left: 0; top: .42em; box-sizing: border-box; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; opacity: .5; }
+.v2-steps li[data-done]::before { background: currentColor; opacity: .75; }
+.v2-steps li[aria-current="step"] { color: var(--ink); }
+.v2-steps li[aria-current="step"]::before { border-color: var(--kem, var(--ink)); background: var(--kem, var(--ink)); opacity: 1; }
+.v2-steps li[data-stopped] { color: var(--ink); }
+.v2-steps li[data-stopped]::before { opacity: 1; }
+.v2-progress-track span[data-working] { will-change: transform; animation: v2-working 1.6s ease-in-out infinite alternate; }
+@keyframes v2-working { from { transform: translateX(0); } to { transform: translateX(600%); } }
+@media (prefers-reduced-motion: reduce) { .v2-progress-track span[data-working] { animation: none; } }
+/* the emergency-exit consent and stage notes (the one-file page styled them in its own sheet; the main site card had no rules for them) */
+.v2-exodus-consent { margin: 8px 0; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: color-mix(in srgb, #d9904a 9%, transparent); }
+.v2-exodus-consent p { margin: 0 0 8px; color: var(--ink); } .v2-exodus-consent ul { margin: 0 0 10px; padding-left: 18px; color: var(--mute); font-size: 12.5px; line-height: 1.55; } .v2-exodus-consent li { margin: 3px 0; }
+.v2-exodus-consent [data-v2-exodus-confirm] { padding: 9px 14px; border-radius: 10px; color: #fff; background: var(--kem); text-decoration: none; font-weight: 500; }
+@media (prefers-color-scheme: dark) { .v2-exodus-consent [data-v2-exodus-confirm] { color: #10231b; } }
+.v2-exodus-warning, .v2-exodus-stage { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, #d9904a 12%, transparent); color: var(--ink); }

@@ -64,6 +64,9 @@ so a failed prove or submit is a safe retry.
 **Settle**: `GET /confidential/job` → `feeGate` → skip inputs already spent on chain → prove with
 the per-op `exec-<type>` binary (per-job wall-clock timeout) → check the memos match the proof's
 memo root → `settle` over the private submission endpoints → `POST /confidential/ack`.
+A copy of the settle that another sender lands first still settles the job: it is acked with that
+transaction, found as one sent to the pool or a relayer batch that ran every call, or one whose pool
+logs carry the job's memos.
 
 ## Prover binaries
 

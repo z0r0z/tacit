@@ -41,18 +41,18 @@ function mount(over = {}) {
     root, keyS: key, refreshMs: over.refreshMs ?? 5000,
     open: async () => { state.opens++; return stub.session; }, hasOpen: over.hasOpen || (() => false),
     settings: { get: (p) => kept.get(p) || null, set: (p, v) => { kept.set(p, v); saved.push(v); } },
-    waiting: over.waiting || null, notify: over.notify, ask: over.ask, waitMs: over.waitMs ?? 60000, signIn: over.signIn || null,
+    waiting: over.waiting || null, market: over.market || null, notify: over.notify, ask: over.ask, waitMs: over.waitMs ?? 60000, signIn: over.signIn || null,
   });
   return { dom, doc, root, key, stub, ui, state, saved, $: (id) => doc.getElementById(id), load: async () => { key.open(); root.open = true; root.dispatchEvent(new dom.window.Event('toggle')); await until(() => !root.querySelector('#pv-go').hidden, 'the panel'); } };
 }
 const text = (e) => { const out = [], w = e.ownerDocument.createTreeWalker(e, 4); for (let n = w.nextNode(); n; n = w.nextNode()) if (n.nodeValue.trim()) out.push(n.nodeValue.trim()); return out.join(' '); };
 
-test('with a way to open the key, the panel is there before a key too: Open wallet, then what the key can provide', async () => {
+test('with a way to open the key, the panel is there before a key too: Sign in, then what the key can provide', async () => {
   let asked = 0;
   const key = keyStub();
   const m = mount({ key, signIn: async () => { asked++; key.open(); } });
   assert.equal(m.root.hidden, false, 'a visitor finds that anyone can provide');
-  assert.equal(m.$('pv-go').hidden, false); assert.equal(m.$('pv-go').textContent, 'Open wallet'); assert.equal(m.$('pv-go').disabled, false);
+  assert.equal(m.$('pv-go').hidden, false); assert.equal(m.$('pv-go').textContent, 'Sign in'); assert.equal(m.$('pv-go').disabled, false);
   assert.equal(m.$('pv-set').hidden, true, 'no fee or size before a key');
   m.root.open = true; m.root.dispatchEvent(new m.dom.window.Event('toggle'));
   assert.equal(m.state.opens, 0, 'nothing is read before a key');
@@ -61,7 +61,7 @@ test('with a way to open the key, the panel is there before a key too: Open wall
   assert.equal(asked, 1); assert.equal(m.$('pv-go').textContent, 'Start providing');
   assert.equal(m.stub.calls.starts.length, 0, 'opening the key starts nothing');
   key.lock();
-  assert.equal(m.root.hidden, false); assert.equal(m.$('pv-go').textContent, 'Open wallet');
+  assert.equal(m.root.hidden, false); assert.equal(m.$('pv-go').textContent, 'Sign in');
   // the sheet closed without a key: nothing said, nothing read
   const n = mount({ signIn: async () => { throw Object.assign(new Error('Cancelled.'), { unlockCancelled: true }); } });
   n.$('pv-go').click(); await new Promise((r) => setTimeout(r, 10));
@@ -160,6 +160,39 @@ test('Bridgers see you: the panel says whether the offer stands on a board, why 
   Object.assign(m.stub.st, { accepting: true, taking: true, listed: { name: '<img src=x onerror=alert(1)>', until: 9e9 } });
   await until(() => /Bridgers see you yes/.test(text(m.$('pv-run'))), 'the row again');
   assert.equal(m.$('pv-run').querySelector('img'), null);
+});
+
+test('a price for TAC that came out of the shielded pool: the field shows only while that TAC is refused, blank keeps refusing, a bad one is said, a good one is kept for the key and sent with the start', async () => {
+  const m = mount({ refreshMs: 20 });
+  await m.load();
+  assert.equal(m.$('pv-lin-f').hidden, true, 'taking any TAC needs no price');
+  m.$('pv-any').checked = false; m.$('pv-any').dispatchEvent(new m.dom.window.Event('change', { bubbles: true }));
+  assert.equal(m.$('pv-lin-f').hidden, false, 'refusing it, the price can be named');
+  assert.match(text(m.$('pv-set')), /Leave it blank to keep refusing/);
+  for (const bad of ['abc', '0', '0.001', '51', '-2']) {
+    m.$('pv-lin').value = bad; m.$('pv-go').click();
+    await until(() => /The extra fee is a percentage from 0\.01 to 50/.test(m.$('pv-st').textContent), `refused: ${bad}`);
+    assert.equal(m.stub.calls.starts.length, 0, `nothing started for ${bad}`);
+  }
+  m.$('pv-lin').value = '2'; m.$('pv-go').click();
+  await until(() => m.stub.calls.starts.length === 1, 'the start');
+  assert.equal(m.stub.calls.starts[0].settings.anyTac, false);
+  assert.equal(m.stub.calls.starts[0].settings.lineageBps, 200);
+  assert.equal(m.saved.at(-1).lineageBps, 200, 'kept for the key');
+  const again = mount({ refreshMs: 20, kept: [['03' + 'cd'.repeat(32), { feeBps: 30, maxAmount: String(100n * TAC), anyTac: false, lineageBps: 150 }]] });
+  await again.load();
+  assert.equal(again.$('pv-lin').value, '1.50'); assert.equal(again.$('pv-lin-f').hidden, false);
+  // a price kept from before the key took any TAC is not sent: it has no use then
+  const back = mount({ refreshMs: 20, kept: [['03' + 'cd'.repeat(32), { feeBps: 30, maxAmount: String(100n * TAC), anyTac: true, lineageBps: 150 }]] });
+  await back.load();
+  assert.equal(back.$('pv-lin').value, ''); back.$('pv-go').click();
+  await until(() => back.stub.calls.starts.length === 1, 'the start');
+  assert.ok(!('lineageBps' in back.stub.calls.starts[0].settings));
+  // blank while refusing is no price: the key refuses, as it did
+  const none = mount({ refreshMs: 20 }); await none.load();
+  none.$('pv-any').checked = false; none.$('pv-go').click();
+  await until(() => none.stub.calls.starts.length === 1, 'the start');
+  assert.ok(!('lineageBps' in none.stub.calls.starts[0].settings));
 });
 
 test('taking TAC that came out of the shielded pool is on unless it is switched off: the panel says what it means, keeps the choice for the key and sends it with the start', async () => {
@@ -288,6 +321,34 @@ test('a waiting bridge that names the most its holder will pay is shown with it 
   assert.deepEqual(told, ['A bridge of 300 TAC is waiting for a provider you can be.'], 'not of the one whose price this fee does not meet');
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(told.length, 1, 'told once');
+});
+
+test('a new provider is told what the others keep, beside the fee it asks, and the line follows the fee it types', async () => {
+  const them = (bps, flat) => ({ id: 'p' + bps, name: 'P', terms: { feeBps: bps, flatFee: BigInt(flat) * TAC, minAmount: 10n * TAC, maxAmount: 1000n * TAC } });
+  const m = mount({ market: async () => [them(20, 1), them(150, 5)] });
+  await m.load();
+  await until(() => !m.$('pv-market').hidden, 'the market line');
+  // at 100 TAC: 0.2% + 1 = 1.20 TAC, 1.5% + 5 = 6.50 TAC; this key at the default 0.30% + 0.1 TAC = 0.40 TAC
+  assert.match(m.$('pv-market').textContent, /At 100 TAC, the 2 other providers keep 1\.20% to 6\.50%; you would keep 0\.40% \(less than any of them\)\. A bridge goes to the provider that keeps the least of its amount\./);
+  m.$('pv-fee').value = '2'; m.$('pv-fee').dispatchEvent(new m.dom.window.Event('input'));
+  assert.match(m.$('pv-market').textContent, /you would keep 2\.10% \(more than the least\)/, 'it follows what is typed');
+  m.$('pv-fee').value = '0.1'; m.$('pv-fee').dispatchEvent(new m.dom.window.Event('input'));
+  assert.match(m.$('pv-market').textContent, /you would keep 0\.20% \(less than any of them\)/);
+  // the same as the cheapest says so
+  m.$('pv-fee').value = '0.1'; 
+  const one = mount({ market: async () => [{ id: 'q', name: 'Q', terms: { feeBps: 10, flatFee: 10_000_000n, minAmount: 10n * TAC, maxAmount: 1000n * TAC } }] });
+  await one.load(); await until(() => !one.$('pv-market').hidden, 'one other');
+  assert.match(one.$('pv-market').textContent, /At 100 TAC, the other provider keeps 0\.20%; you would keep 0\.40% \(more than the least\)/);
+  // this key's own listing is not "another provider"; with no one else, it says a bridge goes to it
+  const alone = mount({ market: async () => [{ id: '03' + 'cd'.repeat(32), name: 'Me', terms: { feeBps: 30, flatFee: 0n, minAmount: 10n * TAC, maxAmount: 1000n * TAC } }] });
+  await alone.load(); await until(() => !alone.$('pv-market').hidden, 'alone');
+  assert.match(alone.$('pv-market').textContent, /No other provider is online right now, so a bridge that fits your size goes to you\./);
+  // a market that cannot be read leaves the line out and the panel as it was; so does a panel with no market to ask
+  const down = mount({ market: async () => { throw new Error('boards down'); } });
+  await down.load(); assert.equal(down.$('pv-market').hidden, true); assert.equal(down.$('pv-go').hidden, false);
+  const none = mount(); await none.load(); assert.equal(none.$('pv-market').hidden, true);
+  // providing: the line is for choosing a fee, so it goes while the panel is running
+  m.$('pv-go').click(); await until(() => m.stub.st.accepting, 'providing'); await until(() => m.$('pv-market').hidden, 'the line goes');
 });
 
 test('the key\'s pairing link is offered with what it can provide, and Start providing asks leave to tell it of waiting bridges', async () => {

@@ -1,0 +1,17 @@
+{
+  "name": "tacit-discord-watch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Watches the community Discord for scams and spam and reports them to the API. It never acts on Discord itself.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "test": "node ../tests/mod-watch-rules.test.mjs && node ../tests/mod-watch-service.test.mjs && node ../tests/bugspot.test.mjs"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1"
+  }
+}

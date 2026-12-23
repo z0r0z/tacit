@@ -42,7 +42,8 @@ test('FB_LP_KEY wins, writes nothing, and a bad one is refused', () => {
 test('the backup notice shows the key; nothing else in setup\'s texts contains it', () => {
   const k = 'cd'.repeat(32);
   assert.match(S.backupNotice(k, '/data/provider.key'), new RegExp(k));
-  for (const t of [S.explainFee(S.DEFAULT_TERMS), S.earnRiskText(), S.statusHelp({ port: 8788 })]) assert.ok(!t.includes(k));
+  for (const t of [S.explainFee(S.DEFAULT_TERMS), S.earnRiskText(), S.statusHelp({ port: 8788 }), S.keptNotice('/data/provider.key')]) assert.ok(!t.includes(k));
+  assert.match(S.keptNotice('/data/provider.key'), /\/data\/provider\.key.*setup show-key/s, 'what is printed where there is no terminal says where the key is and how to see it');
 });
 
 test('terms: validated in words, and the fee explained with a sum', () => {

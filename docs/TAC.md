@@ -15,7 +15,7 @@ your browser and recomputes every check, with no Tacit server or indexer asked.
   [Tacit chain](./TACIT-BLOCKS.md), a validity rollup, which needs no ETH. There a payment to anyone costs about a
   cent of TAC and lands in about a minute. A balance there is a number of shares of the chain's pool. Every payment leaves
   0.002 TAC in the pool and every withdrawal 0.1% (at least 0.002 TAC), so each share is worth a little more after
-  each one. The same TAC moves between the two chains by proof, and into the private pool to swap, farm and borrow.
+  each one. The same TAC moves between the two chains by proof, and into the private pool to swap and farm.
   [tacit.finance/tac](https://tacit.finance/tac/), with a guide at [tacit.finance/docs/chain](https://tacit.finance/docs/chain/).
 - **Pays for gas.** A public swap or pool entry can be paid in TAC (or the token being spent) instead of ETH.
   The holder signs one order and a solver submits it through
@@ -23,8 +23,9 @@ your browser and recomputes every check, with no Tacit server or indexer asked.
   solver's fee in that same token. The contract is immutable and calls only the routers it was deployed with.
 - **Pays for proofs.** Anyone with a computer can prove for the network and earn TAC
   ([tacit prove](https://tacit.finance/prove/)).
-- **Collateral.** [Borrow TACD (a dollar) or TACE (ether) against TAC](https://tacit.finance/vault/) and keep
-  the TAC: no interest, one fee when you borrow, and prices that move slowly. The fee goes to the reserve.
+- **Collateral.** TAC is the collateral for the TACD (a dollar) and TACE (ether) vaults.
+  The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw
+  at [tacit.finance/vault](https://tacit.finance/vault/).
 - **Cheaper exits.** The dapp lowers the relayed exit fee for holders from 0.30% to 0.25% / 0.20% / 0.15% at
   100 / 1,000 / 10,000 TAC, counting private TAC notes, the public TAC on the wallet's own Ethereum account and
   TAC in a connected wallet. The relay's cost floor still applies, so small exits pay the floor either way.
@@ -89,11 +90,38 @@ and pool succession. `GET https://api.tacit.finance/governance/oversight?network
 its live on-chain values, who holds the role, and anything queued to change.
 
 - **Proposing** takes proof of at least 100 TAC. Proposals and final results are pinned to IPFS.
+  An Ethereum holder under 100 TAC (with what is delegated to them to propose with) can count Tacit chain TAC toward
+  it: the page proves a tier from their chain notes, and the proposal records that tier, not the amount or the notes.
 - **Voting.** Bitcoin TAC holders vote by proving a balance tier (1 / 10 / 100 / 1,000 / 10,000 / 100,000 TAC)
-  without revealing the exact balance. Holders of the public ERC-20 vote by signing with their Ethereum
-  wallet, and their exact balance counts.
+  without revealing the exact balance. A proposal records a step when it opens (`tier_step`, 1 TAC), and a
+  Bitcoin vote on it may prove any whole multiple of the step as well, so 45,000 TAC can count as 45,000 and not
+  as 10,000. The holder picks the threshold: the page offers round marks (1 / 10 / 100 / 1,000 / 2,500 / 5,000 /
+  10,000 / 25,000 / 50,000 / 75,000 / 100,000 TAC) and a box for any other whole amount, up to what the 8 largest
+  coins hold (one proof combines at most 8). The amount proved is public, so a holder who types all they hold
+  shows it; the page starts on a round mark. A proposal opened before the step existed keeps the six tiers, as
+  does the classic app's Govern tab. Holders of the public ERC-20 vote by signing with their Ethereum wallet,
+  and their exact balance counts. TAC held on the [Tacit chain](./TACIT-BLOCKS.md#voting-with-chain-tac) votes
+  with a zero-knowledge proof made on the holder's device: it shows the six tiers, never the amount, and
+  nothing is spent or moved. A vote may combine up to four proofs of two notes each.
 - **Snapshots.** Weight is fixed when a proposal opens: TAC counts only if it was held then and not yet
-  spent, so TAC moved afterwards cannot vote again.
+  spent, so TAC moved afterwards cannot vote again. Ethereum and Tacit-chain TAC are read at the same Ethereum
+  block (TAC on the chain is held by the TacitBlocks contract, so it is in no wallet's ERC-20 balance and
+  cannot be counted twice); Bitcoin TAC at the Bitcoin tip when the proposal opened.
+- **Delegation.** A holder can sign, with their Ethereum wallet, to let another address vote with the TAC in
+  that wallet, and optionally open proposals with it. It is one hop (a delegate's own delegation is not followed)
+  and counts on proposals that open after it is signed (one already open is voted from the holder's own wallet). The holder can vote on any proposal themselves, which
+  takes their TAC back from the delegate on that proposal, or take the delegation back at any time. It covers
+  the Ethereum wallet's TAC; TAC on Bitcoin or on the Tacit chain votes from its own key. `GET /governance/delegation?address=0x…&network=mainnet`
+  lists who an address delegates to and who delegates to it; add `&proposal=<id>` of an open proposal for what
+  delegation does there (`on_proposal`: the TAC a vote from that address carries, and who is not carried).
+- **Choices and the result.** A proposal's choices are a Yes side, a No side and `Abstain`: `Yes` or `Yes: …`, `No` or
+  `No: …`, each at least once, and `Abstain` exactly once, eight choices at most. A side may hold several options
+  (`Yes: at 10%`, `Yes: at 15%`). A side's TAC is the sum of its options. A proposal passes when its quorum is met and
+  Yes holds more TAC than No; the outcome is then the Yes option with the most TAC. When No holds more, or the two are
+  level, it has not passed. Abstain counts toward the quorum and nowhere else. Two options that read the same (by
+  letter case, or by characters a reader cannot see) are refused. A proposal is counted by the rule it opened under
+  and by no other: a server that does not know a proposal's rule leaves it open. A proposal opened before this rule
+  (its record has no `choice_rule`) is counted as it was: the choice with the most TAC, whatever it says.
 - **Execution.** Results are advisory. The ops multisig carries out passed proposals, and each one's page links
   the multisig transaction that did it, checked on-chain, or shows it as still awaiting execution.
 
@@ -138,11 +166,11 @@ A checklist for listing it (quoting, routing, prices, metadata) is in the
 | wTAC | [`0x2018139a8FDd3666855BE3315C7683b4D6aB7AEf`](https://etherscan.io/address/0x2018139a8FDd3666855BE3315C7683b4D6aB7AEf) |
 | TacitBlocks (the Tacit chain) | [`0x00000000000A9147fFd8d41D152d730cA5F84E6c`](https://etherscan.io/address/0x00000000000A9147fFd8d41D152d730cA5F84E6c) |
 | TacitGasRelay | [`0x000000197E8f0B64463B2010e568fF42090Af88d`](https://etherscan.io/address/0x000000197E8f0B64463B2010e568fF42090Af88d) |
-| ProofMarket | [`0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609`](https://etherscan.io/address/0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609) |
 | TacBuyback | [`0x6919cbEf0e70AFFA02Ae02c86c532A137154f250`](https://etherscan.io/address/0x6919cbEf0e70AFFA02Ae02c86c532A137154f250) |
 | TacBuyback keeper | [`0x1eeb713E6EAfbcFADb217664d53CF8DBDEc45fda`](https://etherscan.io/address/0x1eeb713E6EAfbcFADb217664d53CF8DBDEc45fda) |
 | Reserve (ops multisig) | [`0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2`](https://etherscan.io/address/0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2) |
-| PointsDistributor | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (season 1) | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (season 2) | [`0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0`](https://etherscan.io/address/0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0) |
 
 Source: [`TacBuyback.sol`](../contracts/src/TacBuyback.sol), the keeper
 [`buyback-keeper.js`](../worker-relay/src/buyback-keeper.js), the points boost

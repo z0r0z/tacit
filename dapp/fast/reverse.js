@@ -17,9 +17,9 @@ const cost = (t, units) => t.flatFee + (units * BigInt(t.feeBps)) / 10000n;
 const room = (t) => (t.available != null && t.available < t.maxAmount ? t.available : t.maxAmount);
 const hours = (blocks) => { const h = Math.max(1, Math.round((blocks * 10) / 60)); return h === 1 ? 'about an hour' : `about ${h} hours`; };
 
-export function mountReverse({ root, keyS, open, providers, signIn = () => {}, quoteDelayMs = 350, refreshMs = 60000, tendMs = 15000 }) {
+export function mountReverse({ root, keyS, open, providers, signIn = () => {}, quoteDelayMs = 350, refreshMs = 60000, tendMs = 15000, hedgeMs = 4000, askMs = 20000, coolMs = 120000 }) {
   const doc = root.ownerDocument;
-  const S = { sess: null, pub: null, bal: null, list: [], recs: [], quote: null, loading: false, busy: false, seq: 0, timer: 0, stop: null, qtimer: 0, quoting: false, shown: false };
+  const S = { sess: null, pub: null, bal: null, list: [], recs: [], quote: null, loading: false, busy: false, seq: 0, timer: 0, stop: null, qtimer: 0, quoting: false, shown: false, bad: new Map() };
 
   root.hidden = true;
   root.innerHTML = `
@@ -84,8 +84,11 @@ export function mountReverse({ root, keyS, open, providers, signIn = () => {}, q
 
   async function refresh() {
     if (!S.sess) return;
-    try { const bal = await S.sess.available(); if (S.sess) S.bal = bal; } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); }
-    try { const l = await providers(); S.list = l; } catch { /* the list stays as it was */ }
+    // the balance and the provider list are read together: neither waits for the other
+    await Promise.all([
+      (async () => { try { const bal = await S.sess.available(); if (S.sess) S.bal = bal; } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); } })(),
+      (async () => { try { const l = await providers(); S.list = l; } catch { /* the list stays as it was */ } })(),
+    ]);
     paint();
   }
 
@@ -116,19 +119,39 @@ export function mountReverse({ root, keyS, open, providers, signIn = () => {}, q
     if (units == null) { paint(); return; }
     const opts = options(units);
     if (!opts.length) { say('rv-quote', noRoom(units), true); paint(); return; }
-    S.quoting = true; say('rv-quote', `Asking ${opts[0].name}…`); paint();
-    let last = null;
-    for (const p of opts.slice(0, 3)) {
-      try {
-        const q = await S.sess.quote({ provider: p, units });
-        if (my !== S.seq) return;
-        S.quote = { p, q }; S.quoting = false; paintQuote(); paint();
-        return;
-      } catch (e) { last = e; if (my !== S.seq) return; }
-    }
+    // a provider that failed to quote a moment ago goes to the back (the order by cost is kept otherwise)
+    const cool = (p) => Date.now() - (S.bad.get(p.id) || 0) < coolMs;
+    const order = [...opts.filter((p) => !cool(p)), ...opts.filter(cool)].slice(0, 3);
+    S.quoting = true; say('rv-quote', `Asking ${order[0].name}…`); paint();
+    const got = await firstQuote(order, units, () => my !== S.seq);
+    if (my !== S.seq) return;
     S.quoting = false;
-    say('rv-quote', last ? `${String((last && last.message) || last).slice(0, 160)}` : 'No provider gave a quote.', true);
+    if (got.q) { S.quote = { p: got.p, q: got.q }; paintQuote(); } else say('rv-quote', got.error ? `${String((got.error && got.error.message) || got.error).slice(0, 160)}` : 'No provider gave a quote.', true);
     paint();
+  }
+  // The cheapest provider is asked first. If it has not answered within `hedgeMs` the next is asked as well (and the next after that), and one that fails is
+  // followed by the next at once; the first good quote wins. A dead provider so costs a few seconds, not its whole timeout, and in the usual case only one is asked.
+  function firstQuote(list, units, stale) {
+    return new Promise((resolve) => {
+      let next = 0, live = 0, last = null, done = false, hedge = 0;
+      const end = (v) => { done = true; clearTimeout(hedge); resolve(v); };
+      const launch = () => {
+        clearTimeout(hedge);
+        if (done) return;
+        if (stale()) return end({ stale: true });
+        if (next >= list.length) { if (!live) end({ error: last }); return; }
+        const p = list[next++];
+        live++;
+        if (next < list.length) hedge = setTimeout(launch, hedgeMs);
+        let t;
+        const late = new Promise((_, no) => { t = setTimeout(() => no(new Error(`${p.name} did not answer in time`)), askMs); });
+        Promise.race([S.sess.quote({ provider: p, units }), late]).finally(() => clearTimeout(t)).then(
+          (q) => { S.bad.delete(p.id); if (!done) end({ p, q }); },
+          (e) => { S.bad.set(p.id, Date.now()); last = e; live--; launch(); },
+        );
+      };
+      launch();
+    });
   }
   const requoteSoon = () => { clearTimeout(S.qtimer); S.quote = null; S.sure = null; say('rv-quote', ''); paint(); S.qtimer = setTimeout(requote, quoteDelayMs); };
 
@@ -157,6 +180,9 @@ export function mountReverse({ root, keyS, open, providers, signIn = () => {}, q
 
   $('rv-amt').addEventListener('input', () => { note(''); S.sure = null; requoteSoon(); });
   $('rv-go').addEventListener('click', go);
+  // the key's session is opened as the panel is reached for, so the balance is often there when it opens
+  const warm = () => { if (keyS.unlocked && !S.sess) load(); };
+  root.addEventListener('pointerenter', warm); root.addEventListener('focusin', warm); root.addEventListener('touchstart', warm, { passive: true });
   root.addEventListener('toggle', () => { if (root.open) { if (keyS.unlocked) load(); } });
   keyS.onChange(() => {
     if (!keyS.unlocked || (S.pub && keyS.key.pubHex !== S.pub)) {

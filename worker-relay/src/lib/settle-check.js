@@ -27,6 +27,10 @@ export const DEPOSIT_NOT_PENDING = '0x070d817c';
 // the prover network, which would cost PROVE and minutes to prove the doomed op again (lib/board-prover.js, lib/prover.js). They read as 'stale' before,
 // which sent exactly those jobs to the network. Read as 'bad' they marked a good worker six times between 2026-11-02 and 11-04 (its refused count went from
 // 83 to 89) and the monitor warned of it on every run.
+// ChainMismatch: the proof's public values bind another chain or pool address than this pool (CHAIN_BINDING = keccak256(chainid, pool)), so the op was built for a different
+// deployment: 15 board proofs in the 24 h to 2026-12-01 10:40Z read as 'bad', each sent to the prover network (about 100 s and PROVE) to prove the same op into the same revert, and each
+// counted against a worker that had done its job. BadCdpController: the op names a CDP controller that is not a deployed contract (or a position leaf of 2 or less), a fact about the op.
+// Not here: UnknownRoot (a node a block behind the pool recovers from it).
 // Only reverts that are permanent for the op are here: a TooEarly or Locked clears with time, and a missing position can appear, so those are not.
 // They are NOT in the lane's list of selectors that send an op back to be proved again from its witness (open-board.js STALE_PROOF_SELECTORS): those
 // are roots the op can be proved against again, and a spent note proved again would only fail again.
@@ -40,6 +44,8 @@ export const EFFECT_REVERTS = Object.freeze([
   { selector: '0x73f11ff4', name: 'CdpPositionAlreadySpent' },
   { selector: '0xd590960c', name: 'HarvestReplayed' },
   { selector: '0x4868d53b', name: 'BtcHomedValueExitMustBridge' },
+  { selector: '0xa6226dc5', name: 'ChainMismatch' },
+  { selector: '0x7d7f9f79', name: 'BadCdpController' },
 ].map((x) => Object.freeze(x)));
 
 // A node's refusal to run a call the account cannot pay for.

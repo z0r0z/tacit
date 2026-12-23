@@ -1,0 +1,229 @@
+//! A lock as a file, so one person can make it and another open it: a header (parameters, the forms seed and the five
+//! public inputs it encrypts to), then every group element, compressed. Points are read without curve-order checks: the
+//! file's maker can only make it fail to open.
+use crate::grid::{Ciphertext, Grid};
+use crate::pairing::{Bn254, G1, G2, GT};
+use ark_bn254::{Fr, G1Affine, G1Projective, G2Affine, G2Projective};
+use ark_ec::{pairing::PairingOutput, CurveGroup};
+use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
+use std::io::{self, Read, Write};
+
+const MAGIC: &[u8; 8] = b"PXLOCK01";
+const CHUNK: usize = 1 << 16;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Header {
+    pub unknowns: usize,
+    /// the extension degree n of the grid, with K1 K2 = n/2
+    pub n: usize,
+    pub k1: usize,
+    pub k2: usize,
+    pub jq: usize,
+    pub jr: usize,
+    /// the forms: k ring rows of degree d_r
+    pub k: usize,
+    pub d_r: usize,
+    pub g: u64,
+    pub seed: [u8; 32],
+    pub public: [Fr; 5],
+}
+
+impl Header {
+    pub fn grid(&self) -> Grid {
+        Grid::new(self.n, self.k1, self.k2).chunks(self.jq, self.jr)
+    }
+    fn words(&self) -> [usize; 9] {
+        [self.unknowns, self.n, self.k1, self.k2, self.jq, self.jr, self.k, self.d_r, self.g as usize]
+    }
+}
+
+fn bad(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why.to_string())
+}
+
+fn put_len(w: &mut impl Write, n: usize) -> io::Result<()> {
+    w.write_all(&(n as u64).to_le_bytes())
+}
+fn get_len(r: &mut impl Read) -> io::Result<usize> {
+    let mut b = [0u8; 8];
+    r.read_exact(&mut b)?;
+    let n = u64::from_le_bytes(b);
+    // no list in a lock is near this long; refuse before allocating
+    if n > 1 << 32 { return Err(bad("length out of range")); }
+    Ok(n as usize)
+}
+fn put<T: CanonicalSerialize>(w: &mut impl Write, t: &T) -> io::Result<()> {
+    t.serialize_compressed(w).map_err(|_| bad("write"))
+}
+fn get<T: CanonicalDeserialize>(r: &mut impl Read) -> io::Result<T> {
+    T::deserialize_compressed(r).map_err(|_| bad("not a field or group element"))
+}
+
+/// points of one group, converted to affine a chunk at a time (one inversion per chunk)
+fn put_points<P: CurveGroup>(w: &mut impl Write, v: impl ExactSizeIterator<Item = P>) -> io::Result<()> {
+    let n = v.len();
+    put_len(w, n)?;
+    let mut it = v;
+    let mut done = 0;
+    while done < n {
+        let chunk: Vec<P> = it.by_ref().take(CHUNK).collect();
+        done += chunk.len();
+        for a in P::normalize_batch(&chunk) { put(w, &a)?; }
+    }
+    Ok(())
+}
+
+/// the same points, decompressed on every core
+fn get_points<A, P>(r: &mut impl Read, wrap: impl Fn(A) -> P) -> io::Result<Vec<P>>
+where
+    A: CanonicalDeserialize + CanonicalSerialize + Send + Default,
+    P: Send,
+{
+    let n = get_len(r)?;
+    let size = A::default().compressed_size();
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    let mut out = Vec::new();
+    let mut buf = Vec::new();
+    let mut done = 0;
+    while done < n {
+        let m = (n - done).min(CHUNK);
+        buf.resize(m * size, 0);
+        r.read_exact(&mut buf)?;
+        let per = m.div_ceil(threads) * size;
+        let parts: Vec<Option<Vec<A>>> = std::thread::scope(|s| {
+            let hs: Vec<_> = buf.chunks(per).map(|part| s.spawn(move || {
+                part.chunks(size).map(|b| A::deserialize_with_mode(b, Compress::Yes, Validate::No).ok()).collect::<Option<Vec<A>>>()
+            })).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for p in parts {
+            out.extend(p.ok_or_else(|| bad("not a group element"))?.into_iter().map(&wrap));
+        }
+        done += m;
+    }
+    Ok(out)
+}
+
+fn g1s(r: &mut impl Read) -> io::Result<Vec<G1>> {
+    get_points(r, |a: G1Affine| G1(a.into()))
+}
+fn g2s(r: &mut impl Read) -> io::Result<Vec<G2>> {
+    get_points(r, |a: G2Affine| G2(a.into()))
+}
+fn w1(w: &mut impl Write, v: &[G1]) -> io::Result<()> {
+    put_points::<G1Projective>(w, v.iter().map(|p| p.0))
+}
+fn w2(w: &mut impl Write, v: &[G2]) -> io::Result<()> {
+    put_points::<G2Projective>(w, v.iter().map(|p| p.0))
+}
+
+pub fn write(w: &mut impl Write, h: &Header, ct: &Ciphertext<Fr, Bn254>) -> io::Result<()> {
+    assert!(ct.n == h.unknowns && ct.g == h.g, "header and ciphertext disagree");
+    write_header(w, h)?;
+
+    put_len(w, ct.f.len())?;
+    for row in &ct.f { for i in 0..2 { put_points::<G1Projective>(w, row.iter().map(|p| p[i].0))?; } }
+    w1(w, &ct.quo)?;
+    put_len(w, ct.rem.len())?;
+    for (k, _) in &ct.rem { put_len(w, *k)?; }
+    put_points::<G1Projective>(w, ct.rem.iter().map(|(_, p)| p.0))?;
+    w1(w, &ct.ycol)?;
+    for legs in [&ct.h, &ct.ah] {
+        put_len(w, legs.len())?;
+        for row in legs { for i in 0..2 { put_points::<G2Projective>(w, row.iter().map(|p| p[i].0))?; } }
+    }
+    w2(w, &ct.s)?;
+    w2(w, &ct.as_)?;
+    for cube in [&ct.bquo, &ct.abquo, &ct.brem, &ct.abrem] {
+        put_len(w, cube.len())?;
+        for row in cube {
+            put_len(w, row.len())?;
+            for v in row { w2(w, v)?; }
+        }
+    }
+    for tie in [&ct.btie, &ct.abtie] {
+        put_len(w, tie.len())?;
+        for (a, iota, v) in tie {
+            put_len(w, *a)?;
+            w.write_all(&[*iota as u8])?;
+            w2(w, v)?;
+        }
+    }
+    put(w, &ct.akappa.0)?;
+    w.write_all(&ct.masked)?;
+    w.flush()
+}
+
+pub fn write_header(w: &mut impl Write, h: &Header) -> io::Result<()> {
+    w.write_all(MAGIC)?;
+    for x in h.words() { w.write_all(&(x as u64).to_le_bytes())?; }
+    w.write_all(&h.seed)?;
+    for x in &h.public { put(w, x)?; }
+    Ok(())
+}
+fn get_u64(r: &mut impl Read) -> io::Result<u64> {
+    let mut b = [0u8; 8];
+    r.read_exact(&mut b)?;
+    Ok(u64::from_le_bytes(b))
+}
+
+pub fn read_header(r: &mut impl Read) -> io::Result<Header> {
+    let mut magic = [0u8; 8];
+    r.read_exact(&mut magic)?;
+    if &magic != MAGIC { return Err(bad("not a lock file")); }
+    let mut x = [0u64; 9];
+    for v in &mut x { *v = get_u64(r)?; }
+    let mut seed = [0u8; 32];
+    r.read_exact(&mut seed)?;
+    let mut public = [Fr::from(0u64); 5];
+    for v in &mut public { *v = get(r)?; }
+    let u = |i: usize| x[i] as usize;
+    Ok(Header { unknowns: u(0), n: u(1), k1: u(2), k2: u(3), jq: u(4), jr: u(5), k: u(6), d_r: u(7), g: x[8], seed, public })
+}
+
+pub fn read(r: &mut impl Read) -> io::Result<(Header, Ciphertext<Fr, Bn254>)> {
+    let h = read_header(r)?;
+    let pairs1 = |r: &mut _| -> io::Result<Vec<Vec<[G1; 2]>>> {
+        (0..get_len(r)?).map(|_| {
+            let (a, b) = (g1s(r)?, g1s(r)?);
+            if a.len() != b.len() { return Err(bad("uneven pair")); }
+            Ok(a.into_iter().zip(b).map(|(x, y)| [x, y]).collect())
+        }).collect()
+    };
+    let f = pairs1(r)?;
+    let quo = g1s(r)?;
+    let keys: Vec<usize> = (0..get_len(r)?).map(|_| get_len(r)).collect::<io::Result<_>>()?;
+    let rem_points = g1s(r)?;
+    if keys.len() != rem_points.len() { return Err(bad("uneven remainder")); }
+    let rem = keys.into_iter().zip(rem_points).collect();
+    let ycol = g1s(r)?;
+    let mut legs = || -> io::Result<Vec<Vec<[G2; 2]>>> {
+        (0..get_len(r)?).map(|_| {
+            let (a, b) = (g2s(r)?, g2s(r)?);
+            if a.len() != b.len() { return Err(bad("uneven pair")); }
+            Ok(a.into_iter().zip(b).map(|(x, y)| [x, y]).collect())
+        }).collect()
+    };
+    let (hh, ah) = (legs()?, legs()?);
+    let (s, as_) = (g2s(r)?, g2s(r)?);
+    let mut cube = || -> io::Result<Vec<Vec<Vec<G2>>>> {
+        (0..get_len(r)?).map(|_| (0..get_len(r)?).map(|_| g2s(r)).collect()).collect()
+    };
+    let (bquo, abquo, brem, abrem) = (cube()?, cube()?, cube()?, cube()?);
+    let mut tie = || -> io::Result<Vec<(usize, i8, Vec<G2>)>> {
+        (0..get_len(r)?).map(|_| {
+            let a = get_len(r)?;
+            let mut i = [0u8; 1];
+            r.read_exact(&mut i)?;
+            Ok((a, i[0] as i8, g2s(r)?))
+        }).collect()
+    };
+    let (btie, abtie) = (tie()?, tie()?);
+    let akappa = GT(PairingOutput(get(r)?));
+    let mut masked = [0u8; 32];
+    r.read_exact(&mut masked)?;
+    let ct = Ciphertext {
+        n: h.unknowns, g: h.g, f, quo, rem, ycol, h: hh, ah, s, as_, bquo, abquo, brem, abrem, btie, abtie, akappa, masked,
+    };
+    Ok((h, ct))
+}

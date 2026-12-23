@@ -31,6 +31,7 @@ import { proveReflection, proverCredit } from './lib/prover.js';
 import { creditShort, creditRefusal, makeProvePause } from './lib/prove-pause.js';
 import { nextBlockCap } from './lib/block-cap.js';
 import { makeHeldProof } from './lib/held-proof.js';
+import { reachesJob, pvNewDigest, makeBuyHold } from './lib/proof-digest.js';
 import { jobCounts, proofCounts, countsBehind } from './lib/attest-counts.js';
 import { staleAttestRevert } from './lib/attest-revert.js';
 import { revertSelector } from './lib/revert-data.js';
@@ -62,6 +63,8 @@ const heldProof = makeHeldProof();
 // Set while the network is refusing requests for want of credit: the stage then does nothing but read the credit every few minutes
 // (no job assembled, no input built) and goes on once it covers what a request reserves.
 let creditPause = null;
+// Set by a proof that did not reach its job's state (lib/proof-digest.js): nothing more is bought on that prior state for a while.
+const buyHold = makeBuyHold();
 
 // A few matured blocks wait for company before an attest (lib/gas-pace.js): an attest pays the same proof base fee and about the same
 // gas whatever number of blocks it covers, at any gas price. They go at once when someone waits on them (lib/attest-demand.js).
@@ -234,6 +237,10 @@ async function cycle() {
   if (heldBehind) { log(`the proof held for this batch carries ${heldBehind} — letting it go`); heldProof.clear(); proved = null; }
   if (proved) {
     log(`job attestedTo=${attestedTo} blocks=${job.blocks ?? '?'} — the proof bought for this batch is still held, not buying another`);
+  } else if (buyHold.holds(job.priorDigest)) {
+    say('differs', `batch ${attestedTo}: the last proof on this state did not reach its job's — not buying another yet`);
+    await heartbeat('reflection', 'held: the last proof did not reach the state its job expects');
+    return false;
   } else {
     log(`job attestedTo=${attestedTo} pending=${job.pending ?? '?'} blocks=${job.blocks ?? '?'} ask=${blockCap ?? 'none'} — proving (groth16)...`);
     await heartbeat('reflection', `proving ${newDigest}`);
@@ -271,6 +278,12 @@ async function cycle() {
       }
       blockCap = next;
       throw e;
+    }
+    if (!reachesJob(proved.publicValues, newDigest)) {
+      buyHold.note(job.priorDigest);
+      log(`ALERT: the proof reaches ${pvNewDigest(proved.publicValues)}, the job expects ${newDigest} — not sending it`);
+      await heartbeat('reflection', `proof not sent: batch ${attestedTo} reached another state than its job expects`);
+      return false;
     }
     heldProof.keep(newDigest, proved);
     const grown = nextBlockCap(blockCap, { proved: true, blocks: job.blocks });

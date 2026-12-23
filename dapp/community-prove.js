@@ -46,6 +46,18 @@ export function perPoint(mine, dayPoints, nowSec = Date.now() / 1000) {
   return share < c ? share : c;
 }
 
+// The part of a proof's `points` the pool pays when the proof is made, from its terms (GET /prover/pool: terms.landing says a proof's deposit has to land on the
+// pool, terms.work.pct is the share paid before that). With no landing rule every point is paid at the proof; with one and no work share, none is, and a work
+// share is paid at least one point (the pool's own sum, workOf in worker/src/proof-pool.js). The rest is paid when the deposit lands.
+export function paidAtProof(points, terms) {
+  const p = Number(points);
+  if (!(p > 0)) return 0;
+  if (!(Number(terms?.landing?.windowSecs) > 0)) return p;
+  const pct = Number(terms?.work?.pct);
+  if (!(pct > 0)) return 0;
+  return pct >= 100 ? p : Math.min(p, Math.max(1, Math.round((p * pct) / 100)));
+}
+
 // What mining pays now, or null when it is not paying: `pool` is GET /prover/pool (terms.pointsPerProof, terms.proofsPerMinerDay) and
 // `mine` is GET /mine (enabled, endSec, terms.capWeiPerPoint for today, null or off when none). The service shares a day's amount between
 // the day's points and pays no point more than the cap, so a proof pays up to its points times the cap, and less once the provers make
@@ -59,6 +71,7 @@ export function mineTerms(pool, mine, nowSec = Date.now() / 1000) {
   if (perProofWei <= 0n) return null;
   return {
     pointsPerProof: points,
+    atProofPoints: paidAtProof(points, p),
     proofsPerDay: perDay > 0 ? perDay : null,
     perProofWei,
     perDayWei: perDay > 0 ? perProofWei * BigInt(perDay) : null,
@@ -77,7 +90,12 @@ export function mineLines(pool, mine, { tally = null, address = null, dayPoints 
   const t = mineTerms(pool, mine, nowSec), rate = t ? perPoint(mine, dayPoints, nowSec) : null;
   const now = rate != null && rate < BigInt(capOf(mine, nowSec)) ? BigInt(t.pointsPerProof) * rate : null;
   const most = t?.proofsPerDay ? `, up to ${t.proofsPerDay} a day` : '';
+  // A pool that pays a share at the proof and the rest when the deposit lands says both, in what a point is paid now (the most, until the day's points are read).
+  const part = t && t.atProofPoints < t.pointsPerProof;
+  const unit = now != null ? rate : t ? BigInt(capOf(mine, nowSec)) : 0n;
   const pays = !t ? null
+    : part && t.atProofPoints > 0 ? `${tacText(BigInt(t.atProofPoints) * unit)} TAC a proof${now != null ? ' today' : ''}, up to ${tacText(BigInt(t.pointsPerProof) * unit)} once its deposit lands${most}`
+    : part ? `Up to ${tacText(BigInt(t.pointsPerProof) * unit)} TAC a proof, paid when its deposit lands${most}`
     : now != null ? `${tacText(now)} TAC a proof today (up to ${tacText(t.perProofWei)})${most}`
     : `Up to ${tacText(t.perProofWei)} TAC a proof${most}`;
   const me = cleanAddress(address)?.toLowerCase();

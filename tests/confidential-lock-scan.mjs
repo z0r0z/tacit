@@ -9,7 +9,7 @@ import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
 import * as secp from '../node_modules/@noble/secp256k1/index.js';
 import { createHash } from 'node:crypto';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
-import { makeConfidentialLockScan } from '../dapp/confidential-lock-scan.js';
+import { makeConfidentialLockScan, sentStraight, relayedAll, callsRan } from '../dapp/confidential-lock-scan.js';
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const keccak256 = (b) => keccak_256(b);
@@ -553,6 +553,134 @@ function encodePublicValuesPrefix({ leaves, lockSetRoot, lockLeaves, nullifiers 
   const small = await scan.scanLockLeaves({ events: [nullEv, lockEv, leavesEv(mixed)], getTxInput: async () => settle(mixed) });
   assert.deepStrictEqual(lowerAll(small.lockMemoCandidates), [[own, RECIPIENT_ONLY].map((m) => m.toLowerCase())], 'the 145-byte memo is offered after the lock\'s own; the empty one is not');
   ok('scanLockLeaves: a stealth-sized memo on another leaf of the settle is offered for the lock after its own place\'s memo; an ordinary settle offers nothing more');
+}
+
+// ── a count or a length in calldata is only as large as the bytes there are ──
+// (A transaction's input is whatever its sender made it: a wrapper contract can forward one valid settle and carry any words in front. Every visitor's lock scan reads that input.)
+{
+  const SETTLE_SEL = selector('settle(bytes,bytes,bytes[])'), TIP_SEL = selector('settleWithTip(bytes,bytes,bytes[],address)');
+  const relaySel = selector('relaySettle((bytes,bytes,bytes[])[],address[],uint256[],address[],uint256[])');
+  const heads = (offPv, offProof, offMemos) => word(offPv) + word(offProof) + word(offMemos);
+  const crafted = (sel, tail) => '0x' + sel + tail;
+  const quick = (f) => { const t = Date.now(); const r = f(); assert.ok(Date.now() - t < 500, 'it is refused at once'); return r; };
+
+  // memos: a count of billions after a 200-byte input, behind each selector a settle is read from
+  for (const [sel, name] of [[SETTLE_SEL, 'settle'], [TIP_SEL, 'settleWithTip']]) {
+    const input = crafted(sel, heads(96, 128, 160) + word(0) + word(0) + word(4_000_000_000));
+    assert.strictEqual(quick(() => scan.decodeSettleCalls(input)), null, `${name}: a memo count the input cannot hold is not a settle`);
+    assert.throws(() => scan.decodeSettleCalldata(input), /memo count does not fit/);
+  }
+  // the same through a count that is not a safe integer
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(0) + word(0) + word(2n ** 200n)))), null);
+  // a length of megabytes in a few hundred bytes, for each of the two bytes fields
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(40_000_000) + word(0) + word(0)))), null, 'public values longer than the input');
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(0) + word(40_000_000) + word(0)))), null, 'a proof longer than the input');
+  // a memo whose own length is past the end
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(0) + word(0) + word(1) + word(32) + word(900_000_000)))), null, 'one memo longer than the input');
+  // relaySettle: a call count the input cannot hold, and a tuple inside it with a memo count that it cannot hold
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(relaySel, word(160) + word(0) + word(0) + word(0) + word(0) + word(4_000_000_000)))), null, 'a call count the input cannot hold');
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(relaySel, word(160) + word(0) + word(0) + word(0) + word(0) + word(1) + word(32) + heads(96, 128, 160) + word(0) + word(0) + word(4_000_000_000)))), null, 'a memo count inside a call');
+  ok('settle calldata: a memo count, a call count or a byte length larger than the input is refused at once, behind each selector, with no loop and no allocation to the size it claims');
+
+  // what is real still decodes: every fixture above does, and a last memo short of its padding (up to 31 bytes) is filled with zeros as before
+  const m33 = '0x' + 'ab'.repeat(33);
+  const full = encodeSettleCall({ publicValues: '0x' + '11'.repeat(40), proof: '0x' + '22'.repeat(70), memos: ['0x' + 'cd'.repeat(5), m33] });
+  const cut = full.slice(0, full.length - 62);          // the last memo's 31 bytes of padding are not there
+  const a = scan.decodeSettleCalls(full), b = scan.decodeSettleCalls(cut);
+  assert.ok(a && b, 'a settle with its padding, and one without the last word\'s padding, both decode');
+  assert.deepStrictEqual(b.calls[0].memos, a.calls[0].memos, 'to the same memos');
+  assert.strictEqual(scan.decodeSettleCalls(full.slice(0, full.length - 126)), null, 'but a memo missing more than the padding of the last word (here 32 of its own bytes besides) is not one');
+  ok('settle calldata: a real settle decodes as before, with or without the padding of its last word');
+}
+
+// ── the bytes read in all are bounded by the bytes there are: memos that point at one payload are not each read in full ──
+{
+  const SETTLE_SEL = selector('settle(bytes,bytes,bytes[])'), relaySel = selector('relaySettle((bytes,bytes,bytes[])[],address[],uint256[],address[],uint256[])');
+  const refused = (input) => { const t = Date.now(); let r; try { r = scan.decodeSettleCalls(input) === null; } catch { r = true; } assert.ok(Date.now() - t < 1000, 'refused at once'); return r; };
+  const big = '0x' + 'ee'.repeat(4096), pvEnc = encBytes('0x00'), proofEnc = encBytes('0x00'), payload = encBytes(big);
+  const offMemos = 96 + pvEnc.length / 2 + proofEnc.length / 2, N = 100;
+  const overlapping = '0x' + SETTLE_SEL + word(96) + word(96 + pvEnc.length / 2) + word(offMemos) + pvEnc + proofEnc + word(N) + Array.from({ length: N }, () => word(N * 32)).join('') + payload;
+  assert.ok(refused(overlapping), 'a hundred memos on one 4 KB payload are refused');
+  const fair = { publicValues: '0x00', proof: '0x00', memos: [big, big] };
+  assert.deepStrictEqual(scan.decodeSettleCalldata(encodeSettleCall(fair)), fair, 'two honest memos of that size are read');
+  // the same inside a relay's array of calls: the bytes of all the calls together are bounded, not each call alone
+  const tuple = (memoCount) => word(96) + word(96 + pvEnc.length / 2) + word(offMemos) + pvEnc + proofEnc + word(memoCount) + Array.from({ length: memoCount }, () => word(memoCount * 32)).join('') + payload;
+  const calls = 50, tupleBytes = tuple(1).length / 2;
+  const relayOverlap = '0x' + relaySel + word(160) + word(0) + word(0) + word(0) + word(0) + word(calls) + Array.from({ length: calls }, () => word(calls * 32)).join('') + tuple(1);
+  assert.ok(scan.decodeSettleCalls('0x' + relaySel + word(160) + word(0) + word(0) + word(0) + word(0) + word(1) + word(32) + tuple(1)), 'a call that is honest by itself is read alone');
+  assert.ok(refused(relayOverlap), `${calls} calls on one tuple are refused`);
+  assert.ok(tupleBytes > 4096);
+  assert.deepStrictEqual(scan.decodeSettleCalls(encodeRelaySettleCall([fair, fair])).calls, [fair, fair], 'two honest calls are read');
+  ok('settle calldata: parts that lie on the same bytes are not each read in full, in a settle or in a relay\'s calls; honest ones are read as before');
+}
+
+// ── createPairAndSettle(assetA, assetB, feeBps, publicValues, proof, memos) ──
+{
+  const zero = '0x' + '00'.repeat(32), L = ['0x' + '9d'.repeat(32)], MEMO = '0x' + '41'.repeat(6);
+  const call = { publicValues: encodePublicValuesPrefix({ leaves: [], lockSetRoot: zero, lockLeaves: L }), proof: '0x01', memos: [MEMO] };
+  const body = encodeSettleCall(call).slice(10), w = (v) => BigInt(v).toString(16).padStart(64, '0');
+  const input = '0x6adfa454' + w('0x' + 'a1'.repeat(32)) + w('0x' + 'b2'.repeat(32)) + w(30) + [0, 1, 2].map((i) => w(BigInt('0x' + body.slice(i * 64, (i + 1) * 64)) + 96n)).join('') + body.slice(192);
+  const got = scan.decodeSettleCalls(input);
+  assert.deepStrictEqual([got.direct, got.calls.map((c) => c.memos)], [true, [[MEMO]]]);
+  assert.deepStrictEqual(scan.decodeSettleCalls('0x12345678' + w(32) + w((input.length - 2) / 2) + input.slice(2)).calls.map((c) => c.memos), [[MEMO]], 'inside another call');
+  const events = [{ type: 'LockLeavesInserted', txHash: '0xp', blockNumber: 90, logIndex: 0, firstLockIndex: 0, lockLeaves: L }];
+  const set = await scan.scanLockLeaves({ events, getTx: async () => ({ input, to: '0x000000000ed1eabd231be41d93b719056f7febfc' }) });
+  assert.deepStrictEqual(set.lockMemoCandidates, [[MEMO]]);
+  ok('decodeSettleCalls: createPairAndSettle is read like settle');
+}
+
+// ── A lock's transaction sent through another contract is read from its trace; one sent to the pool needs none ──
+{
+  const zero = '0x' + '00'.repeat(32);
+  const L = ['0x' + '8c'.repeat(32)];
+  const RAN = '0x' + '31'.repeat(6), OUTER = '0x' + '32'.repeat(6);
+  const POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3', OTHER = '0x' + '77'.repeat(20);
+  const call = (memo) => ({ publicValues: encodePublicValuesPrefix({ leaves: [], lockSetRoot: zero, lockLeaves: L }), proof: '0x01', memos: [memo] });
+  const mk = (memo) => encodeSettleCall(call(memo));
+  const events = [{ type: 'LockLeavesInserted', txHash: '0xt', blockNumber: 80, logIndex: 0, firstLockIndex: 0, lockLeaves: L }];
+  let traced = 0;
+  const trace = async () => { traced++; return [{ to: OTHER, input: mk(OUTER) }, { to: POOL.toLowerCase(), input: mk(RAN) }]; };
+  const read = async (input, to, t = trace) => (await scan.scanLockLeaves({ events, getTx: async () => ({ input, to }), trace: t })).lockMemoCandidates;
+  assert.deepStrictEqual(await read(mk(OUTER), OTHER), [[RAN]], 'sent elsewhere: the settle the pool was given');
+  assert.deepStrictEqual(await read(mk(OUTER), null), [[RAN]], 'a creation too');
+  assert.strictEqual(traced, 2);
+  assert.deepStrictEqual(await read(mk(RAN), POOL), [[RAN]], 'sent to the pool');
+  assert.deepStrictEqual(await read(mk(RAN), undefined), [[RAN]], 'an input already known to be sent straight');
+  assert.deepStrictEqual(await read(encodeRelaySettleCall([call(RAN)]), RELAYER), [[RAN]], 'a relayer batch');
+  assert.strictEqual(traced, 2, 'none of those is traced');
+  assert.deepStrictEqual(await read(mk(RAN), OTHER, null), [[RAN]], 'with no tracer the input is read as before');
+  assert.deepStrictEqual(await read(mk(RAN), OTHER, async () => { throw new Error('no node'); }), [[RAN]], 'and while no node can trace it');
+  assert.ok(sentStraight(mk(RAN), POOL.toLowerCase()) && !sentStraight(mk(RAN), RELAYER) && !sentStraight(mk(RAN), OTHER) && !sentStraight(mk(RAN), null));
+  assert.ok(sentStraight(encodeRelaySettleCall([call(RAN)]), RELAYER) && !sentStraight(encodeRelaySettleCall([call(RAN)]), OTHER));
+  const frame = (type, to, more = {}) => ({ type, to, input: '0x', ...more });
+  const tree = frame('CALL', '0x1', { calls: [frame('DELEGATECALL', '0x2'), frame('STATICCALL', '0x3'), frame('CALL', '0x4', { error: 'execution reverted', calls: [frame('CALL', '0x5')] }), frame('CALL', '0x6')] });
+  assert.deepStrictEqual(callsRan(tree).map((c) => c.to), ['0x1', '0x6'], 'plain calls that took effect');
+  ok('scanLockLeaves: a lock\'s transaction sent through another contract is read from its trace');
+}
+
+// ── A relayer batch says what ran only when every call of it did, and only for the locks one of its calls appended ──
+{
+  const zero = '0x' + '00'.repeat(32), L = ['0x' + '5e'.repeat(32)];
+  const POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3', TOPIC = '0x' + 'aa'.repeat(32);
+  const RAN = '0x' + '31'.repeat(6), LISTED = '0x' + '32'.repeat(6);
+  const call = (memo, lockLeaves = L) => ({ publicValues: encodePublicValuesPrefix({ leaves: [], lockSetRoot: zero, lockLeaves }), proof: '0x01', memos: lockLeaves.length ? [memo] : [] });
+  const w = (v) => BigInt(v).toString(16).padStart(64, '0');
+  const receipt = (submitted, landed, address = RELAYER) => ({ logs: [{ address, topics: [TOPIC], data: '0x' + w(submitted) + w(landed) }] });
+  assert.ok(relayedAll(receipt(2, 2), 2, TOPIC) && !relayedAll(receipt(2, 1), 2, TOPIC) && !relayedAll(receipt(1, 1), 2, TOPIC));
+  assert.ok(!relayedAll(receipt(2, 2, '0x' + '12'.repeat(20)), 2, TOPIC) && !relayedAll({ logs: [] }, 0, TOPIC) && !relayedAll(null, 1, TOPIC));
+  let asked = 0;
+  const batch = encodeRelaySettleCall([call(LISTED)]);
+  const straight = (input, to, r) => scan.readsStraight(input, to, async () => { asked++; return r; }, TOPIC);
+  assert.deepStrictEqual([await straight(encodeSettleCall(call(RAN)), POOL), asked], [true, 0], 'sent to the pool: no receipt needed');
+  assert.deepStrictEqual([await straight(batch, RELAYER, receipt(1, 1)), await straight(batch, RELAYER, receipt(1, 0)), await straight(batch, '0x' + '77'.repeat(20), receipt(1, 1))], [true, false, false]);
+  const events = [{ type: 'LockLeavesInserted', txHash: '0xb', blockNumber: 70, logIndex: 0, firstLockIndex: 0, lockLeaves: L }];
+  let traced = 0;
+  const trace = async () => { traced++; return [{ to: POOL.toLowerCase(), input: encodeSettleCall(call(RAN)) }]; };
+  const read = async (tx) => (await scan.scanLockLeaves({ events, getTx: async () => tx, trace })).lockMemoCandidates;
+  assert.deepStrictEqual([await read({ input: batch }), traced], [[[LISTED]], 0], 'known to say what ran');
+  assert.deepStrictEqual([await read({ input: batch, to: RELAYER, straight: false }), traced], [[[RAN]], 1], 'a call did not run');
+  assert.deepStrictEqual([await read({ input: encodeRelaySettleCall([call(LISTED, [])]) }), traced], [[[RAN]], 2], 'no call of it appended the lock');
+  ok('scanLockLeaves: a relayer batch is read from its input only while that says what ran');
 }
 
 console.log(`\n${n}/${n} confidential-lock-scan checks passed`);

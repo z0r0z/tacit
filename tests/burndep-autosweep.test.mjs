@@ -92,17 +92,19 @@ try {
   }
   {
     let t = 1_000_000_000; const failFor = txid(42); let skipFn = null;
+    // one store across the passes, as in service; its lease is cleared since the real one lapses between ticks
+    const store = kv(); const tick = () => { store.m.delete('reflection:burndep:autosweep-lease:mainnet'); return { REGISTRY_KV: store }; };
     // like the real sweep, a burn the pass is told to skip is not attempted, so it reports nothing
     const sweep = async (e, net, opts) => {
       skipFn = opts.skip;
       return opts.skip(failFor) ? noSweep() : { attempted: 1, registered: 0, checked: 0, skipped: 0, errors: [{ burnTxidDisplay: '0x' + failFor, error: 'dangling lineage' }] };
     };
-    await autoSweepStrandedBurns({ REGISTRY_KV: kv() }, 'mainnet', { now: () => t, sweep });
+    await autoSweepStrandedBurns(tick(), 'mainnet', { now: () => t, sweep });
     t += 10 * 60_000;
-    await autoSweepStrandedBurns({ REGISTRY_KV: kv() }, 'mainnet', { now: () => t, sweep });
+    await autoSweepStrandedBurns(tick(), 'mainnet', { now: () => t, sweep });
     ok(skipFn(failFor) === true && skipFn(txid(43)) === false, 'a burn that failed ten minutes ago is passed over; another is not');
     t += 25 * 60_000;
-    await autoSweepStrandedBurns({ REGISTRY_KV: kv() }, 'mainnet', { now: () => t, sweep: async (e, net, opts) => { skipFn = opts.skip; return noSweep(); } });
+    await autoSweepStrandedBurns(tick(), 'mainnet', { now: () => t, sweep: async (e, net, opts) => { skipFn = opts.skip; return noSweep(); } });
     ok(skipFn(failFor) === false, 'and tried again once half an hour has passed');
   }
   {

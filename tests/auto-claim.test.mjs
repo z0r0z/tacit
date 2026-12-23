@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeldByFee, autoClaimFeeShare, AUTO_CLAIM_SHARE, AUTO_CLAIM_MAX, AUTO_CLAIM_KEY, AUTO_CLAIM_TOLD } from '../dapp/auto-claim.js';
+import { frontPage } from './lib/front-page.mjs';
 const HINT = ' Claiming is automatic: you can stop it in your wallet.';
 
-const page = readFileSync(new URL('../dapp/index.html', import.meta.url), 'utf8'), sheets = readFileSync(new URL('../dapp/front/sheets.js', import.meta.url), 'utf8');
+const page = frontPage(new URL('../dapp/index.html', import.meta.url)), sheets = readFileSync(new URL('../dapp/front/sheets.js', import.meta.url), 'utf8');
 const cut = (src, a, b) => { const s = src.indexOf(a), e = src.indexOf(b, s + a.length); assert.ok(s >= 0 && e > s, `the source has ${a}`); return src.slice(s, e); };
 
 const lock = (n, amount = 200000n, deadline = 4102444800n + BigInt(n)) => ({ leaf: '0x' + String(n).padStart(2, '0').repeat(32), asset: '0xc0', amount: String(amount), deadline: String(deadline) });
@@ -45,6 +46,14 @@ test('each payment is tried once a sitting, the most four are claimed, the soone
   assert.equal(autoClaimPick({ locks: [upper], fee: feeOf(0n), tried: new Set(['0x' + 'ab'.repeat(32)]) }).held[0].why, 'tried', 'a leaf is matched without its case');
 });
 
+test('a payment whose claimed flag could not be read is never claimed unasked, and is claimed once it reads unclaimed', () => {
+  const a = lock(1), unread = { ...a, spent: null }, open = { ...a, spent: false };
+  assert.deepEqual(autoClaimPick({ locks: [unread], fee: feeOf(0n) }), { claim: [], held: [{ lock: unread, why: 'unread' }] }, 'it may have been claimed already');
+  assert.deepEqual(autoClaimPick({ locks: [open], fee: feeOf(0n) }).claim, [open], 'read as unclaimed');
+  const b = { ...lock(2), spent: false };
+  assert.deepEqual(autoClaimPick({ locks: [unread, b], fee: feeOf(0n), max: 1 }).claim, [b], 'one that could not be read takes no place from the next');
+});
+
 test('the switch: off in this browser stops it, anything else leaves it on, a browser with no storage leaves it on', () => {
   assert.equal(AUTO_CLAIM_KEY, 'tacit-auto-claim-v1');
   assert.equal(autoClaimOff((k) => (k === AUTO_CLAIM_KEY ? 'off' : null)), true);
@@ -57,12 +66,12 @@ test('the switch: off in this browser stops it, anything else leaves it on, a br
 const html = (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ''), '');
 function memStore() { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; }
 const noStore = { getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('SecurityError'); }, removeItem() { throw new Error('SecurityError'); } };
-function harness({ locks = [lock(1)], fee = 23000n, self = false, off = false, lp = false, settle = null, loadSwitchesKey = false, storage = memStore() } = {}) {
+function harness({ locks = [lock(1)], fee = 23000n, self = false, off = false, lp = false, ticker = 'cETH', settle = null, loadSwitchesKey = false, storage = memStore() } = {}) {
   const log = { settle: [], toasts: [], fails: [], ended: 0, loads: 0, rerenders: 0, runs: [], quotes: 0 };
   const ctx = {
     S: { key: { pubHex: '02aa' } }, LK: { pub: '02aa', mine: locks },
     lockList: () => ctx.LK.mine, loadLocks: async () => { log.loads++; if (loadSwitchesKey) ctx.LK.pub = 'other'; return ctx.LK; },
-    getUx: async () => ({ quoteOpFee: async () => { log.quotes++; return fee; } }), proveOwn: async () => self, tickerOf: (t, asset) => (lp ? null : 'cETH'), lpPoolFor: async () => (lp ? { pid: 1 } : null),
+    getUx: async () => ({ quoteOpFee: async () => { log.quotes++; return fee; }, relayFeeEligible: (tk) => ['cETH', 'cUSDC', 'cUSDT', 'cUSD', 'cBTC', 'cTAC'].includes(tk) }), proveOwn: async () => self, tickerOf: (t, asset) => (lp ? null : ticker), lpPoolFor: async () => (lp ? { pid: 1 } : null),
     newRun: (sheet) => { const r = { sheet, away: false, fail: (el, e) => log.fails.push(e.message) }; log.runs.push(r); return r; }, endRun: () => { log.ended++; },
     toast: (m) => log.toasts.push(String(m)), html, lockWhat: (ls) => ls.map((l) => `${Number(l.amount) / 1e8} tETH`).join(' and '), rerender: () => { log.rerenders++; },
     autoClaimPick, autoClaimOff: (read) => (off ? true : autoClaimOff(read)), autoClaimSet, autoClaimHint,
@@ -112,6 +121,26 @@ test('autoClaim: a payment the fee takes much of is left to the Claim button, an
   const h2 = harness({ fee: null });
   await h2.autoClaim();
   assert.equal(h2.log.settle.length, 0, 'a fee that could not be read: not guessed');
+});
+
+test('autoClaim: a token the relay takes no fee in (one anyone registered) is left to the Claim button, even with the key\'s own prover', async () => {
+  for (const self of [false, true]) {
+    const h = harness({ ticker: 'x:0x00000000000000000000000000000000000000aa', fee: 0n, self });
+    await h.autoClaim();
+    assert.deepEqual([h.log.settle.length, h.log.runs.length, h.log.toasts.length, h.log.quotes], [0, 0, 0, 0], `nothing claimed or quoted (own prover ${self})`);
+  }
+  const tac = harness({ ticker: 'cTAC', fee: 0n });
+  await tac.autoClaim();
+  assert.equal(tac.log.settle.length, 1, 'TAC, which the relay takes fees in, is still claimed');
+});
+
+test('autoClaim: a payment whose claimed flag could not be read is left alone, and claimed in the same sitting once it reads unclaimed', async () => {
+  const h = harness({ locks: [{ ...lock(1), spent: null }] });
+  await h.autoClaim();
+  assert.deepEqual([h.log.settle.length, h.log.runs.length, h.log.toasts.length, h.log.fails.length], [0, 0, 0, 0], 'nothing runs, nothing is said');
+  h.ctx.LK.mine[0].spent = false;
+  await h.autoClaim();
+  assert.equal(h.log.settle.length, 1, 'it was not counted as tried');
 });
 
 test('autoClaim: off in this browser, another wallet opened meanwhile, no key, or nothing waiting: nothing is claimed', async () => {
@@ -277,12 +306,31 @@ test('a payment claimed for the key, or one with no fee known, or the key claimi
   assert.equal(banner({ feeBy: { [feeKey(a)]: 90000n }, off: true })([a], 'claim'), plain, 'with claiming switched off every payment waits for the press, so the share is not an explanation');
 });
 
+test('a claimed flag is read from the 32-byte word the node answers, and an empty answer is no answer', async () => {
+  const src = cut(readFileSync(new URL('../dapp/confidential-pool-ux.js', import.meta.url), 'utf8'), 'async function _mappingFlag(slot, key) {', 'async function _openSentLocks(');
+  const flag = (v) => new Function('_hex', 'keccak256', '_b32b', 'cfg', 'ownRpc', `${src}\nreturn _mappingFlag;`)(() => '00', (x) => x, () => [0], { pool: '0x00' }, async () => v)(119n, '0x00');
+  assert.equal(await flag('0x' + '0'.repeat(63) + '1'), true);
+  assert.equal(await flag('0x' + '0'.repeat(64)), false);
+  for (const v of [null, undefined, '', '0x']) await assert.rejects(flag(v), `${v} is not "unclaimed"`);
+});
+
 test('several payments: one held says its fee; more than one say how many', () => {
   const a = lock(1, 200000n), b = lock(2, 150000n), c = lock(3, 150000n);
   const one = banner({ feeBy: { [feeKey(a)]: 23000n, [feeKey(b)]: 30000n } })([a, b], 'claim');
   assert.equal(one, '2 private payments of 0.002 tETH and 0.0015 tETH were sent to you. Claim them within 91 days. The relay’s fee for one of them is 0.0003 tETH, 20% of it: over the 15% that is claimed for you without a press, so it waits for your press.');
   const two = banner({ feeBy: { [feeKey(a)]: 23000n, [feeKey(b)]: 30000n, [feeKey(c)]: 40000n } })([a, b, c], 'claim');
   assert.match(two, /^3 private payments of .* were sent to you\. Claim them within 91 days\. 2 of them have a relay fee over 15% of the payment, so they wait for your press\.$/);
+});
+
+test('a payment whose claimed flag could not be read says so, and not its fee', () => {
+  const a = { ...lock(1, 200000n), spent: null }, b = { ...lock(2, 150000n), spent: false }, c = { ...lock(3, 200000n), spent: null };
+  const one = 'A private payment of 0.002 tETH was sent to you. Claim it within 91 days. Whether it was already claimed could not be checked, so it waits for your press.';
+  assert.equal(banner()([a], 'claim'), one);
+  assert.equal(banner({ feeBy: { [feeKey(a)]: 40000n } })([a], 'claim'), one, 'its fee is not the reason it waits');
+  assert.equal(banner({ off: true })([a], 'claim'), 'A private payment of 0.002 tETH was sent to you. Claim it within 91 days. Whether it was already claimed could not be checked.', 'with claiming switched off it waits for the press anyway');
+  assert.match(banner({ off: true })([a, c], 'claim'), /Whether they were already claimed could not be checked\.$/);
+  assert.match(banner()([a, b], 'claim'), /within 91 days\. Whether one of them was already claimed could not be checked, so it waits for your press\.$/);
+  assert.match(banner()([a, b, c], 'claim'), /within 91 days\. Whether 2 of them were already claimed could not be checked, so they wait for your press\.$/);
 });
 
 test('with the sheets not loaded yet the share is still said, without the amount', () => {
@@ -310,6 +358,6 @@ test('the wiring: the page asks when payments have been read, the sheets module 
   assert.match(sheets, /mine = lockList\(kind\)\.filter\(\(l\) => !only \|\| only\.has\(String\(l\.leaf\)\.toLowerCase\(\)\)\)/);
   assert.match(sheets, /return \{ renderProve, renderAct, autoClaim \};/, 'and autoClaim is offered to the page');
   const names = 'newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint';
-  assert.ok(page.includes(`pubHexOf, ${names}, get PTSINFO()`), 'the page hands the sheets module its names');
-  assert.ok(sheets.includes(`pubHexOf, ${names} } = ctx;`), 'and the sheets module takes them');
+  assert.ok(page.includes(`pubHexOf, ${names}`) && page.includes('get PTSINFO()'), 'the page hands the sheets module its names');
+  assert.ok(sheets.includes(`pubHexOf, ${names}`), 'and the sheets module takes them');
 });

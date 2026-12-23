@@ -135,7 +135,7 @@ export function makeTabMiner({ api, makeWorker, fetchImpl = (...a) => fetch(...a
     if (batch.length && miner) {
       sending = true;
       try {
-        const r = await fetchImpl(`${api}/prover/salt/share`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ miner, salts: batch.map(spell), client: gpuWorker ? `${CLIENT}+gpu` : CLIENT }), keepalive });
+        const r = await fetchImpl(`${api}/prover/salt/share`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ miner, salts: batch.map(spell), client: gpuWorker ? `${CLIENT}+gpu` : CLIENT }), keepalive, signal: AbortSignal.timeout(30_000) });
         const j = await r.json().catch(() => null);
         if (r.status === 429) { found.push(...batch); wait = Math.min(60_000, Number(j?.retryMs) || 5000) + jitter(); }     // another miner behind this connection sent first: these wait
         else if (r.ok && j?.ok) { accepted += Number(j.accepted) || 0; if (j.today) today = { day: utcDay(now()), ...j.today }; error = null; }

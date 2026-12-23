@@ -18,6 +18,12 @@ envVarGroups:
         value: mainnet
       - key: CHAIN_ID
         value: "1"
+      - key: PRAXIS_URL
+        value: https://tacit-praxis-ceremony.onrender.com
+      - key: PRAXIS_STALL_WARN_SECS
+        value: "7200"
+      - key: PRAXIS_STALL_CRITICAL_SECS
+        value: "10800"
       - key: POOL_ADDR
         value: "0x000000000Ed1eabD231Be41d93b719056F7febFC"
       - key: HEADER_RELAY_ADDR
@@ -224,12 +230,6 @@ services:
       # nearly every op for about the gap (an unwrap sat 46 s before it was offered to a GPU) for a saving of one settle's gas on the few that did share one.
       - key: SETTLE_BATCH_WAIT_MAX_SECS
         value: "15"
-      # How long a submitted settle is given to land before the next round repeats it with three times the tip. Measured over
-      # 37 settles (2026-10-16): the ones that land at the first tip do so inside ~50 s, the rest sat out the whole 90 s and
-      # landed within seconds of the repeat, so a shorter round brings a third of settles forward by ~40 s for the few that
-      # would have landed late at the low tip paying the higher one.
-      - key: SETTLE_RECEIPT_WAIT_MS
-        value: "48000"
       # Tacit's prover board first (lib/board-prover.js): a settle proof is offered to the workers pulling from the API's
       # /prover/* routes (worker/src/prover-board.js, tokens in the API's PROVER_WORKER_TOKENS) for PROVER_BOARD_WAIT_SECS,
       # then goes to the prover network as before. Off until a worker runs.
@@ -241,7 +241,9 @@ services:
       # the public mempool; several endpoints mean one refusing a valid tx does not discard a paid proof.
       - key: SETTLE_RPC_URLS
         value: "https://rpc.flashbots.net/fast?hint=hash,https://rpc.mevblocker.io/fullprivacy,https://rpc.beaverbuild.org,https://rpc.titanbuilder.xyz,https://rpc.lightspeedbuilder.info"
-      # Rounds of a few blocks, not a minute: with five routes a settle that is going to be included is, within two or three blocks.
+      # How long a submitted settle is given to land before the next round repeats it with three times the tip. Rounds of a few
+      # blocks, not a minute: with five routes a settle that is going to be included is, within two or three blocks. Listed once:
+      # of two entries for a key, the 2026-12-03 blueprint sync took the first.
       - key: SETTLE_RECEIPT_WAIT_MS
         value: "24000"
       - key: SETTLE_LATE_WAIT_MS
@@ -429,7 +431,7 @@ services:
         value: "1790121600"
       - key: POINTS_PROGRAM_DAYS
         value: "90"
-      - key: POINTS_PROGRAM_TOTAL_WEI       # 100,000 TAC
+      - key: POINTS_PROGRAM_TOTAL_WEI       # 9,000 TAC: the .wei names' pot (the only base activity still weighted), 100 TAC a day
         value: "100000000000000000000000"
       # From UTC day 20729 (2026-10-03) a day's pot is the lesser of its budget and 0.03 TAC per point earned
       # that day, so a quiet day cannot pay far more per point than a busy one. Applies forward only: days
@@ -494,94 +496,323 @@ services:
       - key: POINTS_LP_FROM_BLOCK
         sync: false
 
+  # Second points program: another instance of the same indexer (src/points-indexer.js), with its own database, its own program window and its own
+  # PointsDistributor, so that tacit-points (whose users' unclaimed TAC depends on it until its distributor stops taking roots) is left as it is.
+  # Window: UTC days 20809 to 20898 (from 2026-12-22T00:00:00Z, 90 days), a base pot of 100,000 TAC, scored as tacit-points scores. It scans the same chains
+  # again, so it doubles tacit-points' read load on its node, the explorer, Base and Robinhood Chain. Each setting says whether it differs from tacit-points.
+  # Before the first start:
+  #   - Deploy before 2026-12-22T00:00Z and wait until /health shows a cursor for every zRouter chain: a zRouter scan begins at the head of its first cycle and
+  #     cannot read back, so a swap made before that is never counted.
+  #   - Settings marked TODO(z) are `sync: false`: set them in the dashboard. The six bonus pockets are decided and written in this file (the pocket table below);
+  #     a value set in the dashboard for a setting this file gives a value is put back at the next blueprint sync, so change those here.
+  #   - POINTS_BASE_PER_ETH, POINTS_BONUS_SCALE, POINTS_BONUS_HALF_LIFE, POINTS_PROGRAM_START_SEC, POINTS_PROGRAM_DAYS and POINTS_PROGRAM_TOTAL_WEI are recorded
+  #     when the first day settles (a day settles after it has ended); changing one afterwards stops settlement (see settleCycle), and so does changing a
+  #     POINTS_BUDGETS entry for a day that has settled. Fix them before the first day settles.
+  #   - Starfish: this service runs a ledger of its own (it replays the chain from day 20803). POINTS_STARFISH_PARAMS is written here with the value tacit-points has live (rounds
+  #     included): keep the two the same. Deploy this service from a build that includes the rounds change (a65f8eca3, on main). Upload the exclusion list as a Secret File, on
+  #     this service, at the path POINTS_STARFISH_EXCLUDE_FILE gives.
+  #   - The Starfish bucket (POINTS_SFBUCKET_*, below the pocket table) is on: 20,000 TAC more than the six pockets, so the distributor must in the end hold 147,500 TAC.
+  #   - The distributor must hold TAC (a plain transfer from the ops multisig) before a root can be published; until it does, credits wait and a funding alert is logged.
+  - type: web
+    name: tacit-points-s2
+    runtime: docker
+    rootDir: worker-relay
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    dockerCommand: node src/points-indexer.js
+    autoDeploy: false
+    disk:
+      name: points-s2-db
+      mountPath: /var/lib/tacit-points-s2
+      sizeGB: 1
+    envVars:
+      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`, for the reason given on tacit-points: this service listens on the public internet and
+      # that group carries the relay's signing key, the control-plane token and the prover balance.
+      - key: NETWORK
+        value: mainnet                      # same as tacit-points
+      - key: CHAIN_ID
+        value: "1"                          # same
+      - key: POOL_ADDR
+        value: "0x000000000Ed1eabD231Be41d93b719056F7febFC"   # same: the pool whose Wrap events are scored
+      # Its own database, on its own disk. Must differ: the default path is tacit-points' mount, which does not exist on this disk (the service would not start).
+      - key: POINTS_DB_PATH
+        value: /var/lib/tacit-points-s2/points.db
+      # The first mainnet block the wrap scan reads (required: without it the service stops at start). The ETH wraps counted from it set the early-adopter bonus,
+      # 1 + POINTS_BONUS_SCALE / (1 + wraps so far / POINTS_BONUS_HALF_LIFE). Default (z has not decided): tacit-points' own start block, 26039038. The scan then reads every
+      # block since and this service counts the wraps tacit-points has counted (9,205 by its /health on 2026-12-19), so the bonus stays where it has got to: about 1.09x on a new
+      # wrap (1 + 4 / (1 + 9205 / 200)), falling slowly. A block from just before 2026-12-22T00:00Z restarts the count instead: the first wrap earns 5x, the 200th 3x, the 1,000th
+      # about 1.67x, and the scan costs almost nothing. Nothing else is built from this block (no balance or other category is rebuilt from it), and a wrap before the program's
+      # first day is never credited whichever block is chosen. Once the cold scan is done this service's /health ethDepositCount should equal tacit-points' at the same block.
+      - key: POINTS_START_BLOCK
+        value: "26039038"                   # same as tacit-points (the default; see above for the other outcome)
+      - key: POINTS_POLL_SECS
+        value: "60"                         # same
+      - key: POINTS_CONFIRMATIONS
+        value: "12"                         # same
+      # Scoring settings, at tacit-points' present values (the same scoring). The early-adopter curve is the next three.
+      - key: POINTS_BASE_PER_ETH
+        value: "1000"                       # same
+      - key: POINTS_BONUS_SCALE
+        value: "4"                          # same
+      - key: POINTS_BONUS_HALF_LIFE
+        value: "200"                        # same
+      # The program: 90 UTC days from 2026-12-22T00:00:00Z (day 20809) and a base pot of 100,000 TAC. Must differ from tacit-points'.
+      - key: POINTS_PROGRAM_START_SEC       # 2026-12-22T00:00:00Z, UTC day 20809
+        value: "1797897600"
+      - key: POINTS_PROGRAM_DAYS            # the last day is 20898
+        value: "90"
+      - key: POINTS_PROGRAM_TOTAL_WEI       # 9,000 TAC: the .wei names' pot (the only base activity still weighted), 100 TAC a day
+        value: "9000000000000000000000"
+      # The day-keyed rules tacit-points has in its blueprint block, as they are there (more come from tacit-points' dashboard, below). Each entry names a UTC day from which
+      # it holds; these are keyed before 2026-12-22, so they hold from this program's first day. Left out, a rule is not applied: with POINTS_CBTC_HOLD_RATE 0 or
+      # POINTS_CBTC_HOLD_FROM_DAY unset nothing is paid for a cBTC bond that stays posted, and with POINTS_BOND_HOLD_FROM_DAY unset a bond counts even if its escrow is taken back.
+      - key: POINTS_RATE_CAP_SCHEDULE
+        value: "20729:0.03"
+      - key: POINTS_CATEGORY_WEIGHTS
+        value: "20730:off;20809:wrap=0,evmpooldeposit=0,btcpool=0,holding=0,zswapeth=0,cbtcmint=0,cbtchold=0,cusdmint=0,pmbet=0,pmcreate=0"
+      - key: POINTS_ENGAGEMENT
+        value: "20730:0.25,0.25,2,25"
+      - key: POINTS_BOND_HOLD_FROM_DAY
+        value: "20730"
+      - key: POINTS_CBTC_HOLD_RATE
+        value: "500"
+      - key: POINTS_CBTC_HOLD_FROM_DAY
+        value: "20730"
+      # The distributor: must differ. The second PointsDistributor (same code as the first; its guardian is the ops multisig). Its root setter is the same
+      # hot wallet as tacit-points', so POINTS_ROOT_SETTER_KEY holds the same key in both services and the two share one nonce: a publish that loses a
+      # race retries (lib/nonce-retry.js). The distributor must hold TAC (a plain transfer from the ops multisig) before a root can be published.
+      - key: POINTS_DISTRIBUTOR_ADDR
+        value: "0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0"
+      # Task rewards (docs/TASKS.md): off unless the budget and the end are both set. With both set on both services, each could credit the same step (from its own
+      # distributor), so leave them unset unless this program runs tasks of its own. Dashboard only, as on tacit-points.
+      - key: POINTS_TASKS_BUDGET_WEI
+        sync: false
+      - key: POINTS_TASKS_END_SEC
+        sync: false
+      - key: POINTS_TASKS_ADMIN_SECRET
+        sync: false
+      # Wallets whose TAC is not circulating (GET /supply, lib/tac-circulating.js): each service subtracts its own distributor, the ops multisig and the airdrop on its own, and
+      # POINTS_SUPPLY_EXCLUDED names the rest, so the other program's distributor goes here. Dashboard only. Set on THIS service: tacit-points' list, with the first distributor
+      # (0x000000C918e44A3a443937fA7594eA4f7C95D6b9) added. Set on tacit-points: its present list, with this one (0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0) added. Either left
+      # out, the supply that service publishes counts the other distributor's unclaimed TAC as circulating.
+      - key: POINTS_SUPPLY_EXCLUDED
+        sync: false
+      # >>> pocket table (written by tools/points-s2-pocket-burn.mjs)
+      # Bonus pockets: six, decided by z on 2026-12-19, each at the size tacit-points gave it at the start: 27,500 TAC on top of the 100,000 TAC base pot, so the distributor must in the end hold 127,500 TAC.
+      # Each pays over the program's 90 days (UTC days 20809 to 20898): daily = size / 90, cut (never rounded up) at cents, so no pocket can overspend and what the cut leaves stays unspent; cap is tacit-points' latest per-unit cap;
+      # every schedule starts at day 20809; END is 1805673600 (2027-03-22T00:00:00Z, the start of day 20899) for every pocket but the liquidity campaign, whose END is 1805695200 (6 hours later, see Rules). Rows, with what tacit-points' own pocket did (public /rewards, UTC days 20799 to 20805 for the 7-day average):
+      # - proof mining (POINTS_MINE_*), decided by z: 14,200 TAC. POINTS_MINE_SCHEDULE 20809:daily=157.77,cap=0.004, POINTS_MINE_POCKET_WEI 14200000000000000000000, POINTS_MINE_END_SEC 1805673600.
+      #     tacit-points: sized 14,200 TAC, 13,912.37 paid, 287.63 left, ends 2030-01-01, now daily=400,cap=0.004; paid 269.5 TAC a day over its last 7 days, 249 over 14 (14 of 14 days paid); this daily is 58% of that.
+      # - ceremony points (POINTS_CEREMONY_*), decided by z: 1,550 TAC. POINTS_CEREMONY_SCHEDULE 20809:daily=17.22,cap=0.0333, POINTS_CEREMONY_POCKET_WEI 1550000000000000000000, POINTS_CEREMONY_END_SEC 1805673600.
+      #     tacit-points: sized 1,550 TAC, 1,323.93 paid, 226.07 left, ends 2027-01-01, now daily=100,cap=0.0333; paid 10.6 TAC a day over its last 7 days, 5.3 over 14 (3 of 14 days paid); this daily is 163% of that.
+      # - tETH held on Bitcoin (POINTS_TETHBTC_*), decided by z: 1,250 TAC. POINTS_TETHBTC_SCHEDULE 20809:daily=13.88,cap=0.01, POINTS_TETHBTC_POCKET_WEI 1250000000000000000000, POINTS_TETHBTC_END_SEC 1805673600.
+      #     tacit-points: sized 1,250 TAC, 572.06 paid, 677.94 left, ends 2026-12-27, now daily=50,cap=0.01, off from day 20815; paid 30 TAC a day over its last 7 days, 36.6 over 14 (14 of 14 days paid); this daily is 46% of that.
+      # - tETH in the Bitcoin pool (POINTS_TETHBTC_LP_*), decided by z: 1,000 TAC. POINTS_TETHBTC_LP_SCHEDULE 20809:daily=11.11,cap=0.015, POINTS_TETHBTC_LP_POCKET_WEI 1000000000000000000000 (its end is POINTS_TETHBTC_END_SEC).
+      #     tacit-points: sized 1,000 TAC, 0 paid, 1,000 left, ends 2026-12-27, now daily=40,cap=0.015, off from day 20815; paid nothing in its last 14 days.
+      # - token pools (POINTS_TOKPOOL_*), decided by z: 3,500 TAC. POINTS_TOKPOOL_SCHEDULE 20809:daily=38.88,cap=0.006, POINTS_TOKPOOL_POCKET_WEI 3500000000000000000000, POINTS_TOKPOOL_END_SEC 1805673600.
+      #     tacit-points: sized 3,500 TAC, 1,807.15 paid, 1,692.85 left, ends 2026-12-22, now daily=60,cap=0.006, off from day 20808; paid 60 TAC a day over its last 7 days, 60 over 14 (14 of 14 days paid); this daily is 64% of that.
+      # - liquidity campaign (POINTS_LP_*), decided by z: 6,000 TAC. POINTS_LP_SCHEDULE 20809:daily=66.66,create=0,cap=0.05, POINTS_LP_POCKET_WEI 6000000000000000000000, POINTS_LP_END_SEC 1805695200.
+      #     tacit-points: sized 6,000 TAC, 2,505.78 paid, 3,494.22 left, ends 2026-12-21, now daily=90,cap=0.05; paid 90 TAC a day over its last 7 days, 90 over 14 (14 of 14 days paid); this daily is 74% of that.
+      # Most the pockets credit in a day: 305.52 TAC (the six dailies added); with the base pot's 1,111.11 TAC a day, 1,416.63 TAC a day at most. Over 90 days the pockets can pay 27,496.8 of their 27,500 TAC.
+      # Funding: a root is published only while what the distributor holds plus what was claimed covers everything allocated, and a pocket credit waits while the funding would cover fewer than 2 days of the base pot.
+      # Day 20809's first root settles on 2026-12-23 at about 00:30 UTC (the day's end plus the 30 minutes' settle grace): send the distributor TAC from the ops multisig before then, 15,000 TAC for a start, and top it up weekly.
+      # The balance monitor reads tacit-points' /rewards only, so its low-funding warning (under 3 covered days) does not watch this service until a monitor is pointed at it (POINTS_API_BASE); GET /rewards of this service reports the same figures.
+      # Rules. A campaign pays from the later of the day the service first ran it and its schedule's first entry, and a day before the schedule's first entry has no terms and pays nothing: with every schedule starting at day 20809, no day before it
+      # is credited whenever the service was deployed. A day is paid once over; mining, ceremony, both tETH campaigns and token pools ask END of the day's START (a day is paid if it starts no later than END_SEC, so day 20899, which
+      # starts at END, is paid too if its pocket has room left), the liquidity campaign asks it of the time of payment: its last day, 20898, is paid no sooner than about 30 minutes after END (the settle grace), so its END is 6 hours later,
+      # 1805695200 (2027-03-22T06:00:00Z): day 20898 is paid if it is settled by then (the pools' transfers read through the day's end, then the credit made), which leaves 5.5 hours after the first moment it can be; day 20899 is paid no sooner than 30 minutes after its own end, a day later, and is held as ended.
+      # tETH held on Bitcoin and tETH in the Bitcoin pool keep their registered notes and deposits in the service's own database, so a holder registers again on this service (POST /tethbtc/register of this service). The back payment (POINTS_TETHBTC_BACK) was a
+      # one-off and is not carried. A pocket of tacit-points whose END is after 2026-12-22 and that still has room (ceremony and the two tETH ones; mining's left is under one of its days) keeps crediting days from 20809 out of what is left of it while its distributor
+      # takes roots: a feed day can then be paid by both services, unless tacit-points' END_SEC for it is lowered to 1797897600 (2026-12-22T00:00:00Z).
+      # <<< pocket table
+      # The Starfish bucket (lib/points-sfbucket.js), decided by z on 2026-12-19: a pocket of 20,000 TAC for the Starfish depositors, on top of the 100,000 TAC base pot and the 27,500 TAC of the six pockets above
+      # (so the distributor must in the end hold 147,500 TAC). 222.22 TAC a day for the 90 days (19,999.80 TAC), shared each UTC day by the points the Starfish ledger unlocks that day, and no point is paid more than
+      # cap TAC. z raised the pot from 444.44 to 666 TAC a day (pocket 59,940 TAC, +19,940 over the first 40,000) and the cap to 0.03 on 2026-12-22 to pull depositors in; before that he raised the cap from 0.0125 to 0.02 the same day to pull depositors in: at the day's 24,000 or so unlocking points 0.0125 left about a third of the day's 444.44 TAC unpaid, and 0.02 pays the whole day (up to 22,222 points; above that the pot is shared) while still stopping a shrinking book from paying a few addresses more per point than that. What is not paid stays in the pocket. Off if any of the three is
+      # blank; it also needs POINTS_STARFISH=1 and the exclusion file.
+      - key: POINTS_SFBUCKET_SCHEDULE
+        value: "20809:daily=666,cap=0.03;20899:off"
+      - key: POINTS_SFBUCKET_POCKET_WEI
+        value: "59940000000000000000000"
+      - key: POINTS_SFBUCKET_END_SEC
+        value: "1805673600"
+      # >>> generated settings (written by tools/points-s2-env-from-settings.mjs: run it again, do not edit between these lines)
+      # Endpoints and keys: secrets, set in the dashboard
+      # mainnet read endpoint. May be the same provider as tacit-points; one of its own keeps the two services' reads from sharing a quota
+      - key: RPC_URL
+        sync: false
+      # Base read endpoint (zRouter swaps, EVM pool deposits on chain 8453)
+      - key: BASE_RPC_URL
+        sync: false
+      # Robinhood Chain read endpoint (chain 4663)
+      - key: ROBINHOOD_RPC_URL
+        sync: false
+      # extra mainnet endpoints tried when RPC_URL refuses or fails a call; unset, lib/config.js's four public endpoints are used instead
+      - key: RPC_URLS_FALLBACK
+        sync: false
+      # the holding scan's mainnet endpoint
+      - key: HOLDING_RPC_1
+        sync: false
+      # the holding scan's Base endpoint
+      - key: HOLDING_RPC_8453
+        sync: false
+      # secret, never in this file. The root setter of the second distributor is the same hot wallet as tacit-points' (0x5c1aBec44465f305f2F1AE492eEd191327EbdF3f): the same key, so
+      # the two services share one nonce, and a publish that loses a race retries (lib/nonce-retry.js)
+      - key: POINTS_ROOT_SETTER_KEY
+        sync: false
+      # Etherscan key for the Starfish scan
+      - key: POINTS_STARFISH_ETHERSCAN_KEY
+        sync: false
+      # Day-keyed scoring rules, as tacit-points has them. Each entry names a UTC day from which it holds, and the one in force on a day is the last whose day is not after it
+      # (excluded addresses add up instead: every entry whose day has come applies). tools/points-s2-terms-check.mjs shows what is in force on this program's first day, 20809.
+      # TODO(z): copy tacit-points' value (728 characters; only the first 500 were available when this was written, and a cut-off value would be a different rule). Unset, the rule is
+      # off here
+      - key: POINTS_BUDGETS
+        sync: false
+      - key: POINTS_CATEGORY_SHARE_CAPS
+        value: "20741:evmpooldeposit=0.5"
+      - key: POINTS_ADDRESS_DAY_CAPS
+        value: "20741:off;20781:wrap=5,evmpooldeposit=5,zswapeth=5;20796:wrap=2,evmpooldeposit=5,zswapeth=2"
+      - key: POINTS_SWAP_FEE_WEIGHT
+        value: "20787:500"
+      - key: POINTS_NET_OF_PAYOUTS
+        value: "20782:evmpooldeposit"
+      # a list of wallets that earn nothing: dashboard only, as on tacit-points. Copy tacit-points' whole list; unset, none of them is excluded here
+      - key: POINTS_EXCLUDE_ADDRESSES
+        sync: false
+      # Rates and the TAC holder boost
+      # unset, the holding category scores nothing (the default is 0)
+      - key: POINTS_HOLDING_RATE
+        value: "1000"
+      - key: TAC_BOOST_TIERS
+        value: "100:1.25,1000:1.5,10000:2"
+      # must stay tacit-points' block: a holder's balance is the sum of the transfers read from here, so a later block would undercount it
+      - key: TAC_BOOST_START_BLOCK
+        value: "26061220"
+      # Starfish: a ledger of its own beside the points program (it neither reads nor writes this service's store, so its settings do not change this program's root)
+      - key: POINTS_STARFISH
+        value: "1"
+      # the Starfish rule, the same as tacit-points has live (read from it on 2026-12-19 after the cap-rounds deploy, which added `rounds`): this service replays the ledger from the
+      # chain from day 20803, so it must carry the same value to give the same rows. Change both together or neither. Needs a worker-relay build that includes the rounds change
+      # (a65f8eca3, on main)
+      - key: POINTS_STARFISH_PARAMS
+        value: "{\"minEth\":0.001,\"bonusScale\":4,\"bonusHalfEth\":50,\"rounds\":{\"day\":20807,\"ladder\":[2,1.75,1.6,1.5]}}"
+      - key: POINTS_STARFISH_SWAP_ZAPS
+        value: "0x000000A04402Bf4D29ba783Fd385DFA1c7cFD836,0x00000231f50079dB98ACd691211f2C64aCaA42b2"
+      # the path of a Secret File on THIS service: upload the same list there (the service reads it at start; Starfish scoring does not start without a private list)
+      - key: POINTS_STARFISH_EXCLUDE_FILE
+        value: "/etc/secrets/points-starfish-exclude.txt"
+      # EVM pool deposits. A deposit counts on the day it is made, net of what the pool paid the same address that day, so each chain's scan needs only blocks from before this program's
+      # first day: set each start block, in the dashboard, to the chain's head at the first deploy (reading back from tacit-points' blocks, 26069692, 51866806 and 74046345, takes far longer and
+      # counts nothing before UTC day 20809). Unset, deposits on that chain earn nothing here.
+      - key: EVM_POOL_POINTS_EXCLUDE
+        value: "0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7,0x7a0F0511E1DcF399C2F7bbe8414b6a0D1ABc4331"
+      # TODO(z): the head of mainnet at the first deploy (tacit-points: 26069692)
+      - key: EVM_POOL_POINTS_START_BLOCK_1
+        sync: false
+      # TODO(z): the head of Base at the first deploy (tacit-points: 51866806)
+      - key: EVM_POOL_POINTS_START_BLOCK_8453
+        sync: false
+      # TODO(z): the head of Robinhood Chain at the first deploy (tacit-points: 74046345)
+      - key: EVM_POOL_POINTS_START_BLOCK_4663
+        sync: false
+      # The first block each chain's zRouter (swap) scan reads. This service starts after the program's first day, and without these the scan starts at the chain head
+      # and the swaps since 2026-12-22T00:00Z are lost. Set each to a block at or before that instant (the same blocks as the three above will do).
+      - key: ZROUTER_START_BLOCK_1
+        sync: false
+      - key: ZROUTER_START_BLOCK_8453
+        sync: false
+      - key: ZROUTER_START_BLOCK_4663
+        sync: false
+      # Holding (proven notes)
+      - key: HOLDING_ENABLED
+        value: "1"
+      - key: HOLDING_SPAN_1
+        value: "1000"
+      - key: HOLDING_SPAN_8453
+        value: "50000"
+      - key: HOLDING_VKEY_FILE
+        value: "src/data/holding_vk.json"
+      - key: HOLDING_VKEY_SHA256
+        value: "eb6ec425be8219e9d217bcd8d0caeb63f2d7b1ede7496460b694ad0b49fdc25f"
+      # Other scans
+      - key: WEINAME_ENABLED
+        value: "1"
+      - key: ZROUTER_BLOCK_SCAN_CHUNK
+        value: "150"
+      - key: ZROUTER_LOG_SCAN_CHUNK
+        value: "0"
+      # Bonus pockets: a pot of its own beside the daily pot, paid as ledger adjustments (`pm:` mining, `pc:` ceremony, `tb:`/`tbl:` tETH, `tp:` token pools, `lp:` liquidity). Each is off unless its
+      # schedule, pocket and end are all set. Size, schedule and end are decided by z (see the table above); every schedule starts at UTC day 20809, so no day before the program is credited whenever
+      # the service is first started. The feeds and scan settings below are tacit-points'.
+      # proof mining
+      # 4 feed(s), as tacit-points' public /mine lists them (their points are summed)
+      - key: POINTS_MINE_FEED
+        value: "https://api.tacit.finance/prover/pool/credits,https://api.tacit.finance/prover/board/credits,https://api.tacit.finance/prover/salt/credits,https://tacit-helpdesk.onrender.com/helpdesk/credits"
+      # decided by z (see the table)
+      - key: POINTS_MINE_SCHEDULE
+        value: "20809:daily=133.33,cap=0.004"
+      - key: POINTS_MINE_POCKET_WEI
+        value: "12000000000000000000000"
+      - key: POINTS_MINE_END_SEC
+        value: "1805673600"
+      # ceremony points
+      # 3 feed(s), as tacit-points' public /ceremony lists them (their points are summed)
+      - key: POINTS_CEREMONY_FEED
+        value: "https://tacit-p1-ceremony.onrender.com/api/credits,https://tacit-p2-pool.onrender.com/api/credits,https://tacit-p2-wrap.onrender.com/api/credits"
+      # decided by z (see the table)
+      - key: POINTS_CEREMONY_SCHEDULE
+        value: "20809:daily=17.22,cap=0.0333"
+      - key: POINTS_CEREMONY_POCKET_WEI
+        value: "1550000000000000000000"
+      - key: POINTS_CEREMONY_END_SEC
+        value: "1805673600"
+      # tETH held on Bitcoin
+      # decided by z (see the table)
+      # tETH in the Bitcoin pool
+      # decided by z (see the table)
+      # token pools
+      - key: POINTS_TOKPOOL_POOLS
+        value: "0x6C0be904750Fe1b50cd7207cc94731642d99e908/0xe77D82b9A7B686ADc5F31F4cb83286981AC55FE4=usd,0x73872ceEaADd2C603BD057073D403f08DCB31EB9/0x5650c850872bc89FC6E22CBB7a51b0e0DAC97198=usd,0x0000007F401114398b8fa67b4Bf1e1CFEcd28ffe/0x000000fA029Eaf69840C1490Bf9AA6C094794D5a=tac"
+      - key: POINTS_TOKPOOL_ADDRESS_USD
+        value: "2500"
+      - key: POINTS_TOKPOOL_MIN_USD
+        value: "10"
+      # tacit-points' block, carried: it is before 2026-12-21T00:00Z (a deposit does not count when the pool paid its sender in the day before it, so a block one day before the first
+      # paid day is enough; a later block is safe up to the block of 2026-12-21T00:00Z)
+      - key: POINTS_TOKPOOL_FROM_BLOCK
+        value: "26264000"
+      # decided by z (see the table)
+      # liquidity campaign
+      # TODO(z): copy tacit-points' (pool, weight and /spot flag as it has them). Its public /lp lists four pools, with weights 1, 0.5, 1 and 0.5: this service's /lp must list the
+      # same four
+      - key: POINTS_LP_POOLS
+        sync: false
+      # TODO(z): tacit-points' block, copied, never a recent one: it must be before any of the pools was opened (a pool whose share transfers do not add up to its supply is not
+      # counted)
+      - key: POINTS_LP_FROM_BLOCK
+        sync: false
+      # decided by z (see the table)
+      - key: POINTS_LP_SCHEDULE
+        value: "20809:daily=333,create=0,cap=0.005;20839:daily=166,create=0,cap=0.005"
+      - key: POINTS_LP_POCKET_WEI
+        value: "19950000000000000000000"
+      # the program's end (1805673600) plus 6 hours: this campaign asks its end of the time a day is paid, and its last day is paid about 30 minutes after it ends (see the table)
+      - key: POINTS_LP_END_SEC
+        value: "1805695200"
+      # The old TAC/ETH farm contract holds the shares staked in it: it is not paid as a holder.
+      - key: POINTS_LP_EXCLUDE
+        value: "0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0"
+      # ...but the people who staked in it are paid as if the shares were in their wallets: the farm's Staked and Withdrawn events are read beside the pool's transfers (<pool>=<farm>).
+      - key: POINTS_LP_STAKED_IN
+        value: "0x0155358241411dB868BA714aE7c83A27087e3D6E=0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0"
+      # <<< generated settings
+
   # Always-on web service: Bitcoin-native shielded pool replay (src/btc-pool-indexer.js). Replays 0x6C/0x6D
   # envelopes from raw blocks and serves roots, Merkle paths, the note feed, nullifier and exit status.
   # Client proofs are verified natively in process against the key pinned in dapp/btc-pool/pin.json; without
-  # it the service halts at the first pool envelope rather than diverge.
-  #
+  # it the service halts at the first pool envelope rather than diverge. Keyless, public, flagged experimental.
   # Built from the repo root with its own Dockerfile: the image needs worker/ and dapp/ files that the
   # worker-relay context cannot reach.
-  - type: web
-    name: tacit-btc-pool
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.btc-pool
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/btc-pool-indexer.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: btc-pool-db
-      mountPath: /var/lib/tacit-btc-pool
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: public, read-only, signs nothing. It must not carry
-      # RELAY_KEY, BOX_TOKEN or NETWORK_PRIVATE_KEY.
-      - key: BTC_POOL_NETWORK
-        value: signet
-      # Replay starts here; set to the first block that can carry a pool envelope. Changing it requires a
-      # fresh database.
-      - key: BTC_POOL_START_HEIGHT
-        value: "323699"
-      - key: BTC_POOL_ESPLORA
-        value: https://mempool.space/signet/api
-      - key: BTC_POOL_CONFIRMATIONS
-        value: "1"
-      - key: BTC_POOL_POLL_SECS
-        value: "30"
-      - key: BTC_POOL_DB
-        value: /var/lib/tacit-btc-pool/btc-pool-halo2-323699.db
-      - key: PORT
-        value: "10000"
-
-  # Always-on web service: the same replay plus the pool relayer (src/lib/btc-pool-relayer.js), mounted at
-  # /btc-pool/relay because BTC_POOL_RELAYER_* keys are set. Kept separate from tacit-btc-pool so the public
-  # indexer stays keyless. The relayer key holds only its own signet coins: one confirmed coin is reserved as
-  # each batch's carrier bind, the rest fund commits.
-  - type: web
-    name: tacit-btc-pool-relay
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.btc-pool
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/btc-pool-indexer.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: btc-pool-relay-db
-      mountPath: /var/lib/tacit-btc-pool
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: it holds only its own signet relayer keys.
-      - key: BTC_POOL_NETWORK
-        value: signet
-      - key: BTC_POOL_START_HEIGHT
-        value: "323699"
-      - key: BTC_POOL_ESPLORA
-        value: https://mempool.space/signet/api
-      - key: BTC_POOL_CONFIRMATIONS
-        value: "1"
-      - key: BTC_POOL_POLL_SECS
-        value: "30"
-      - key: BTC_POOL_DB
-        value: /var/lib/tacit-btc-pool/btc-pool-relay-halo2-323699.db
-      - key: BTC_POOL_RELAYER_MEMPOOL
-        value: esplora
-      # <asset hex>:<fee units>, comma-separated. Signet cBTC.
-      - key: BTC_POOL_RELAYER_FEES
-        value: "17619b4c65ad462481b74a59dbd566730a4376f07fb0e6ff8beca216044466c5:10"
-      - key: BTC_POOL_RELAYER_BTC_KEY      # signet P2WPKH key, hex — set in the Render dashboard
-        sync: false
-      - key: BTC_POOL_RELAYER_POOL_SEED    # 32-byte hex pool wallet seed — set in the Render dashboard
-        sync: false
-      - key: PORT
-        value: "10000"
-
-  # Mainnet counterpart of tacit-btc-pool, above: same replay, keyless, public, flagged experimental.
   # The replay itself is asset-blind and indexes every asset it sees; which assets are offered is a dapp
   # decision (MAINNET_POOL_ASSETS in dapp/sats/secret.js): TAC and cBTC today.
   - type: web
@@ -622,7 +853,9 @@ services:
       - key: PORT
         value: "10000"
 
-  # Mainnet counterpart of tacit-btc-pool-relay, above. Starts once BTC_POOL_RELAYER_BTC_KEY and
+  # Always-on web service: the same replay plus the pool relayer (src/lib/btc-pool-relayer.js), mounted at
+  # /btc-pool/relay because BTC_POOL_RELAYER_* keys are set. Kept separate from the indexer above so that one
+  # stays keyless. Starts once BTC_POOL_RELAYER_BTC_KEY and
   # BTC_POOL_RELAYER_POOL_SEED are set in the Render dashboard with a freshly generated mainnet keypair,
   # funded with real BTC. Shield works self-funded without this service (the depositor's own wallet
   # broadcasts the commit/reveal, same as any other Tacit Bitcoin op); this is only for gasless relay.
@@ -686,6 +919,9 @@ services:
         sync: false
       - key: BTC_POOL_RELAYER_POOL_SEED    # 32-byte hex pool wallet seed — generate offline, set in the Render dashboard
         sync: false
+      # The private route for the relayer (src/lib/btc-pool-relay-sealed.js), set in the Render dashboard when it is switched on: BTC_POOL_RELAY_GATEWAY_KEY (the secret
+      # of `node src/sealed-keygen.js`; its public key goes in dapp/private-route.js ROUTE.btcPool.gateway) and BTC_POOL_RELAY_FORWARDERS (comma separated: the
+      # addresses of the forwarders whose caller tokens it believes). Optional: BTC_POOL_RELAY_NOSTR_RELAYS (wss://…,wss://…).
       - key: PORT
         value: "10000"
 
@@ -728,43 +964,9 @@ services:
       - key: PORT
         value: "10000"
 
-  # Always-on web service: Secret Sats signet faucet (src/sats-faucet.js). Keeps FAUCET_TARGET_LISTINGS
-  # pre-authorized cBTC sales listed on the control-plane worker (relisting before expiry and after takes), serves
-  # GET /faucet/status, and drips signet sats on POST /faucet/sats. Signet only.
-  #
-  # Built from the repo root: it loads dapp/tacit.js headlessly. The disk keeps the lot ledger and drip history
-  # (per-address/per-client limits) across restarts; with an empty disk it rebuilds lots from the key's holdings.
-  - type: web
-    name: tacit-sats-faucet
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.sats-faucet
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/sats-faucet.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: sats-faucet-state
-      mountPath: /var/lib/tacit-sats-faucet
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: public, signet-only. It holds only its own signet key.
-      - key: FAUCET_NETWORK
-        value: signet
-      - key: FAUCET_ASSET_ID
-        value: "17619b4c65ad462481b74a59dbd566730a4376f07fb0e6ff8beca216044466c5"
-      - key: FAUCET_STATE
-        value: /var/lib/tacit-sats-faucet/state.json
-      - key: FAUCET_KEY            # signet P2WPKH key, hex — set in the Render dashboard
-        sync: false
-      - key: PORT
-        value: "10000"
-
   # Background worker: sends TAC back for bridges that did not complete (src/bridge-recover.js). Reads the claims the
   # API took in (POST /bridge/recover), checks each again against public chain data and the attested reflection state,
-  # and sends the claimed amount from its own key to the claim's key. Built from the repo root like the faucet (it
+  # and sends the claimed amount from its own key to the claim's key. Built from the repo root (it
   # loads dapp/tacit.js headlessly). No disk: each claim's progress is kept by the API and resolved from chain data.
   - type: worker
     name: tacit-bridge-recover
@@ -788,75 +990,6 @@ services:
         sync: false
       - key: RECOVER_FEE_KEY         # optional: a key whose plain sats top up the fee money — set in the Render dashboard
         sync: false
-
-  # Always-on web service: BIP-352 silent-payment tweak index for signet (src/sp-tweak-index.js). Publishes, per
-  # block, input_hash·A_sum for every transaction with a taproot output; wallets match outputs locally with their
-  # scan key, so the index holds no keys and never learns which outputs matched. Serves GET /sp/tip,
-  # /sp/tweaks/:height, /sp/tweaks?from=&to= and /health. Reads signet from Esplora (block txs pages carry
-  # prevouts, scriptSig and witness). The disk keeps the SQLite index; START_HEIGHT applies to an empty database.
-  - type: web
-    name: tacit-sp-index
-    runtime: docker
-    rootDir: .
-    dockerfilePath: ./worker-relay/Dockerfile.sp-index
-    dockerContext: .
-    plan: starter
-    region: oregon
-    dockerCommand: node src/sp-tweak-index.js
-    healthCheckPath: /health
-    autoDeploy: false
-    disk:
-      name: sp-index-db
-      mountPath: /var/lib/tacit-sp-index
-      sizeGB: 1
-    envVars:
-      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`: public, read-only, holds no secrets.
-      - key: SP_NETWORK
-        value: signet
-      - key: START_HEIGHT
-        value: "322688"
-      - key: PREFETCH
-        value: "8"
-      - key: SP_DB
-        value: /var/lib/tacit-sp-index/index.db
-      - key: PORT
-        value: "10000"
-
-  # Mainnet tweak index: NOT CREATED. Same service against bitcoind v25+ over BTC_RPC_URL: getblock
-  # verbosity 3 reads each input's prevout from the node's undo data, so the node must be unpruned (or still
-  # hold the blocks being indexed); txindex is not needed. Public Esplora is not used on mainnet: ~3,000 transactions a block means ~120 page
-  # requests per block, well past public rate limits. A full index from taproot activation (709632) needs
-  # roughly 10-20 GB of SQLite; wallets only scan back from their birth height, so a later START_HEIGHT works.
-  # - type: web
-  #   name: tacit-sp-index-mainnet
-  #   runtime: docker
-  #   rootDir: .
-  #   dockerfilePath: ./worker-relay/Dockerfile.sp-index
-  #   dockerContext: .
-  #   plan: standard
-  #   region: oregon
-  #   dockerCommand: node src/sp-tweak-index.js
-  #   healthCheckPath: /health
-  #   autoDeploy: false
-  #   disk:
-  #     name: sp-index-mainnet-db
-  #     mountPath: /var/lib/tacit-sp-index
-  #     sizeGB: 20
-  #   envVars:
-  #     - key: SP_NETWORK
-  #       value: mainnet
-  #     - key: START_HEIGHT         # mainnet tip at creation minus the scan window (e.g. 1008 blocks)
-  #       sync: false
-  #     - key: BTC_RPC_URL          # http://host:8332 of a bitcoind — set in the Render dashboard
-  #       sync: false
-  #     - key: BTC_RPC_USER
-  #       sync: false
-  #     - key: BTC_RPC_PASS
-  #       sync: false
-  #     - key: SP_DB
-  #       value: /var/lib/tacit-sp-index/index.db
-  #     - key: PORT
-  #       value: "10000"
 
   # Always-on web service, one per chain: the EVM pool keeper and relayer (src/evm-pool-keeper.js), serving
   # /evm-pool/keeper/{info,quote,relay,receive,deposit,wrap,status}. Enable once the suite is deployed on the chain

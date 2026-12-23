@@ -54,6 +54,7 @@ async function serve(dir, { pool, mine } = {}) {
   const assets = {
     'tacit-prover-macos-arm64.tar.gz': tarball(dir, 'mac.tgz'),
     'tacit-prover-linux-x86_64.tar.gz': tarball(dir, 'linux.tgz'),
+    'tacit-prover-linux-aarch64.tar.gz': tarball(dir, 'linux-arm.tgz', FAKE_PROVER + '# arm64\n'),
   };
   const lies = new Map();     // asset → the checksum the .sha256 file claims instead
   const seen = [];
@@ -176,6 +177,16 @@ test('each machine gets its own asset, and the ones with none are told why', wit
   assert.match(r.out, /sudo loginctl enable-linger/, 'a server login is told how to keep it running after logout');
   assert.match(w.read('system.log'), /systemctl --user restart tacit-prover/, 'an update on systemd is restarted, as it leaves a running unit alone');
 
+  // arm64 Linux (a VM on an Apple-silicon Mac, or a server) gets its own build, whichever way uname spells the machine, and not the Mac's.
+  const linuxArm = sha(w.srv.assets['tacit-prover-linux-aarch64.tar.gz']);
+  for (const arch of ['aarch64', 'arm64']) {
+    w.srv.seen.length = 0;
+    r = await w.run([ADDR], { FAKE_OS: 'Linux', FAKE_ARCH: arch, TACIT_PROVER_SHA256: linuxArm });
+    assert.equal(r.code, 0, `${arch}: ${r.err}`);
+    assert.deepEqual(w.srv.seen.filter((p) => p.startsWith('/rel/')), ['/rel/tacit-prover-linux-aarch64.tar.gz'], arch);
+    assert.match(r.out, /sudo loginctl enable-linger/, `${arch}: it is a Linux install, so it is told how to keep it running after logout`);
+  }
+
   // An x86_64 shell on an Apple-silicon Mac (Rosetta) still gets the arm64 build.
   w.srv.seen.length = 0;
   const systemBefore = w.read('system.log');
@@ -188,9 +199,9 @@ test('each machine gets its own asset, and the ones with none are told why', wit
 
   for (const [env, why] of [
     [{ FAKE_OS: 'Darwin', FAKE_ARCH: 'x86_64', FAKE_ARM64: '0' }, /needs an Apple-silicon Mac.*x86_64/],
-    [{ FAKE_OS: 'Linux', FAKE_ARCH: 'aarch64' }, /no Linux build for aarch64/],
+    [{ FAKE_OS: 'Linux', FAKE_ARCH: 'riscv64' }, /no Linux build for riscv64, only for x86-64 and arm64/],
     [{ FAKE_OS: 'MINGW64_NT-10.0', FAKE_ARCH: 'x86_64' }, /wsl --install/],
-    [{ FAKE_OS: 'FreeBSD', FAKE_ARCH: 'amd64' }, /builds for Apple-silicon Macs and x86-64 Linux; this is FreeBSD amd64/],
+    [{ FAKE_OS: 'FreeBSD', FAKE_ARCH: 'amd64' }, /builds for Apple-silicon Macs and x86-64 and arm64 Linux; this is FreeBSD amd64/],
   ]) {
     w.srv.seen.length = 0;
     r = await w.run([ADDR], env);
@@ -528,6 +539,7 @@ test('the pins are well formed, and the pages that offer the install name the sc
   assert.match(pins.PIN_TAG, /^tacit-prover-v\d+\.\d+\.\d+$/);
   assert.match(pins.PIN_MACOS_ARM64, /^[0-9a-f]{64}$/);
   assert.match(pins.PIN_LINUX_X86_64, /^[0-9a-f]{64}$/);
+  assert.match(pins.PIN_LINUX_AARCH64, /^[0-9a-f]{64}$/);
   const dapp = new URL('../dapp/', import.meta.url).pathname;
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'vendor' ? [] : walk(join(dir, e.name))) : /\.(html|js)$/.test(e.name) ? [join(dir, e.name)] : []));
   for (const f of walk(dapp)) {
@@ -538,7 +550,7 @@ test('the pins are well formed, and the pages that offer the install name the sc
 
 test('the pins are the real release\'s checksums', { skip: !process.env.LIVE }, async () => {
   const tag = SCRIPT.match(/^PIN_TAG=(\S+)$/m)[1];
-  for (const [plat, key] of [['macos-arm64', 'PIN_MACOS_ARM64'], ['linux-x86_64', 'PIN_LINUX_X86_64']]) {
+  for (const [plat, key] of [['macos-arm64', 'PIN_MACOS_ARM64'], ['linux-x86_64', 'PIN_LINUX_X86_64'], ['linux-aarch64', 'PIN_LINUX_AARCH64']]) {
     const res = await fetch(`https://github.com/src-company/tacit/releases/download/${tag}/tacit-prover-${plat}.tar.gz.sha256`);
     assert.equal(res.status, 200);
     assert.equal((await res.text()).split(/\s+/)[0], SCRIPT.match(new RegExp(`^${key}=(\\S+)$`, 'm'))[1], plat);
@@ -546,12 +558,13 @@ test('the pins are the real release\'s checksums', { skip: !process.env.LIVE }, 
 });
 
 test('tools/prove-pins.mjs writes a release\'s tag and sums into the script and touches nothing else', () => {
-  const sums = { PIN_MACOS_ARM64: 'a'.repeat(64), PIN_LINUX_X86_64: 'b'.repeat(64) };
+  const sums = { PIN_MACOS_ARM64: 'a'.repeat(64), PIN_LINUX_X86_64: 'b'.repeat(64), PIN_LINUX_AARCH64: 'c'.repeat(64) };
   const next = rewrite(SCRIPT, 'tacit-prover-v0.3.1', sums);
   assert.deepEqual(pinsIn(next), { PIN_TAG: 'tacit-prover-v0.3.1', ...sums });
   const strip = (t) => t.replace(/^PIN_[A-Z0-9_]+=\S+$/gm, '');
-  assert.equal(strip(next), strip(SCRIPT), 'only the three pin lines changed');
-  assert.equal(rewrite(next, pinsIn(SCRIPT).PIN_TAG, { PIN_MACOS_ARM64: pinsIn(SCRIPT).PIN_MACOS_ARM64, PIN_LINUX_X86_64: pinsIn(SCRIPT).PIN_LINUX_X86_64 }), SCRIPT, 'and it goes back');
+  assert.equal(strip(next), strip(SCRIPT), 'only the four pin lines changed');
+  const old = pinsIn(SCRIPT);
+  assert.equal(rewrite(next, old.PIN_TAG, { PIN_MACOS_ARM64: old.PIN_MACOS_ARM64, PIN_LINUX_X86_64: old.PIN_LINUX_X86_64, PIN_LINUX_AARCH64: old.PIN_LINUX_AARCH64 }), SCRIPT, 'and it goes back');
   assert.throws(() => rewrite(SCRIPT, 'v0.3.1', sums), /not a release tag/);
   assert.throws(() => rewrite(SCRIPT, 'tacit-prover-v0.3.1', { ...sums, PIN_LINUX_X86_64: 'xyz' }), /no sha256 for PIN_LINUX_X86_64/);
 });

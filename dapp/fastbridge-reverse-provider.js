@@ -46,6 +46,14 @@ const MAX_INPUTS = 6, MAX_OFFER_BYTES = 12000, FAILURE_MEMORY_SECS = 10;
 export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmOffers, inventory, config, now = () => Math.floor(Date.now() / 1000), log = () => {}, alert = () => {} }) {
   const q = config.quote, min = BigInt(q.minAmount), max = BigInt(q.maxAmount), validSecs = q.validSecs ?? 600;
   const maxOpen = config.maxOpen ?? 2, maxOpenPerKey = config.maxOpenPerKey ?? Infinity, maxLocked = config.maxLocked == null ? null : BigInt(config.maxLocked);
+  // The sends one client address holds at once (the user chooses its key, so `maxOpenPerKey` limits no one): a start costs the user nothing, and each lock holds this
+  // side's coins for its timelock. The requests that come with no address of their own (a board's, with no tag) share one allowance, `maxOpenPerBoard`.
+  const maxOpenPerClient = config.maxOpenPerClient ?? Infinity, maxOpenPerBoard = config.maxOpenPerBoard ?? maxOpenPerClient;
+  // The pool offers one swap may ask this side to look at (each is a read of the pool): an honest user asks until its lock is in, which can take a while
+  const maxOfferLooks = config.maxOfferLooks ?? 200;
+  // The fee of the user's take of a note is locked with the lock (a second output of its own script) and not paid to the user's address: the user has it when the swap
+  // is done, and this side has it back with the note when it is not, so a start that is never finished costs this side its fees and not the take as well.
+  const takeInLock = config.takeInLock !== false;
   const refreshSecs = config.refreshSecs ?? 60, alertSecs = config.alertSecs ?? 3600;
   const pol = config.policy || {};
   const lockerPub = bytesToHex(btc.wallet.pub);
@@ -168,13 +176,14 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       lockerPub, lockerXonly: lockerPub.slice(2), csvBlocks: config.csvBlocks ?? 96, evmWindowSecs: config.evmWindowSecs, minConfs: config.minConfsFor ? config.minConfsFor(btcValue) : 1,
       takeSats: await takeSats(), created: now(), validUntil: now() + validSecs,
     };
+    if (takeInLock && rec.takeSats > 0) rec.takeInLock = true;
     await quotes.put(rec);
     return rec;
   }
 
   // The provider locks: a note of the exact size is not needed (the rest of the note comes back as change once the lock confirms). One at a time, so
   // two starts never pick one note or one fee coin.
-  function startSwap({ quoteId }) {
+  function startSwap({ quoteId, client = null }) {
     return exclusive(async () => {
       const rec = isId(quoteId) ? await quotes.get(quoteId) : null;
       if (!rec) return no('unknown quote');
@@ -183,9 +192,15 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       const p = await picture(), btcValue = BigInt(rec.btcValue), why = roomFor(p, btcValue);
       if (why) return no(why, true);
       // one key asks for at most `maxOpenPerKey` locks at a time (the pair provider: 1): a start costs the user nothing, and each lock holds this side's coins for its timelock
-      let mine = 0;
-      for (const r of await swaps.list()) if (!TERMINAL.has(r.phase) && strip(r.counterClaimPub || '') === strip(rec.claimPub)) mine++;
+      const who = client ? String(client) : 'board', cap = client ? maxOpenPerClient : maxOpenPerBoard;
+      let mine = 0, byWho = 0;
+      for (const r of await swaps.list()) {
+        if (TERMINAL.has(r.phase)) continue;
+        if (strip(r.counterClaimPub || '') === strip(rec.claimPub)) mine++;
+        if (r.client === who) byWho++;
+      }
       if (mine >= maxOpenPerKey) return no('this key already has a send under way with this provider: finish it first', true);
+      if (byWho >= cap) return no('this address already has a send under way with this provider: finish it first', true);
       // a lock of sats picks its own coins, from the address's, leaving alone those that open swaps hold; a lock of a note is built from the notes picked here
       const pick = sats ? null : pickNotes(p.free, btcValue);
       const avoid = sats ? new Set(p.feeCoins) : new Set([...p.all.map(key), ...p.feeCoins]);
@@ -193,7 +208,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       try {
         swap = await bl.start({
           asset: hexToBytes(rec.btcAsset), amount: btcValue, notes: pick ? pick.notes : [], counterClaimPub: hexToBytes(rec.claimPub),
-          evmAsset: rec.evmAsset, evmAmount: BigInt(rec.evmAmount), quoteId: rec.id, takeSats: Number(rec.takeSats ?? 0), avoid,
+          evmAsset: rec.evmAsset, evmAmount: BigInt(rec.evmAmount), quoteId: rec.id, takeSats: Number(rec.takeSats ?? 0), takeInLock: rec.takeInLock === true, avoid,
         });
       } catch (e) {
         const m = String((e && e.message) || e);
@@ -201,6 +216,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
         if (/already part of a swap/.test(m)) return no('that note is already in a swap', true);
         throw e;
       }
+      swap.client = who; await swaps.put(swap);                     // (whose send it is, for the allowance above; every later step keeps it)
       await quotes.put({ ...rec, swapId: swap.id });
       stale();
       log({ level: 'info', msg: 'reverse swap started', id: swap.id, amount: String(btcValue) });
@@ -212,6 +228,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
 
   // The user's pool offer, kept only if it is the offer this swap is waiting for: so a stranger who learns a swap id cannot post one that sends the swap
   // to its refund. (The machine checks it again before it claims.)
+  const offerLooks = new Map();
   async function keepEvmOffer(id, body) {
     const swap = await swaps.get(id);
     if (!swap) return reply({ error: 'unknown swap' }, 404);
@@ -220,6 +237,10 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
     if (!offer || typeof offer !== 'object' || JSON.stringify(offer).length > MAX_OFFER_BYTES) return no('malformed offer');
     if (!['broadcast', 'offered'].includes(swap.phase)) return no(`this swap is ${swap.phase}`);
     if (!/^[0-9a-f]{64}$/.test(strip(offer.lockLeaf || ''))) return no('malformed offer: lock leaf');
+    const looked = (offerLooks.get(id) || 0) + 1;
+    if (offerLooks.size >= 2048 && !offerLooks.has(id)) for (const [k] of offerLooks) { offerLooks.delete(k); if (offerLooks.size < 1024) break; }
+    offerLooks.set(id, looked);
+    if (looked > maxOfferLooks) return no('this swap has looked at enough offers');
     const position = await evm.lockPosition(offer.lockLeaf);
     if (!position) return no('the lock is not in the pool yet', true);
     const sid = hexToBytes(id), sec = X.deriveSwapSecrets({ seed, swapId: sid }), recipient = await evm.recipient(id);
@@ -255,16 +276,22 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
     }));
   }
 
-  async function handle({ method, path, body }) {
+  async function handle({ method, path, body, client = null }) {
     try {
       if (method === 'GET' && path === '/reverse/info') return reply(await info());
       if (method === 'POST' && path === '/reverse/quote') {
         if (!body || !/^\d+$/.test(String(body.amount))) return reply({ error: 'amount must be a whole number' }, 400);
-        return reply(await exclusive(() => quote({ amount: body.amount, claimPub: String(body.claimPub || '').toLowerCase() })));
+        // Every quote asked for is said, and every one refused with its reason: what this side is asked for is how its operator learns whether anyone wants this direction
+        // (a page that sees nothing to take never asks, so asks are the demand there is).
+        try {
+          const made = await exclusive(() => quote({ amount: body.amount, claimPub: String(body.claimPub || '').toLowerCase() }));
+          log({ level: 'info', msg: 'reverse quote', amount: String(body.amount), receive: String(made.btcValue) });
+          return reply(made);
+        } catch (e) { if (e && e.status) log({ level: 'info', msg: 'reverse quote refused', amount: String(body.amount), why: String(e.message).slice(0, 100) }); throw e; }
       }
       if (method === 'POST' && path === '/reverse/start') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
-        return await startSwap({ quoteId: body.quoteId });
+        return await startSwap({ quoteId: body.quoteId, client });
       }
       const m = /^\/reverse\/swap\/([0-9a-f]{72})(\/offer|\/evm-offer|\/early-offer)?$/.exec(path);
       if (m && isSwapId(m[1])) {

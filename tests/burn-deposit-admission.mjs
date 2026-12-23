@@ -63,6 +63,14 @@ for (const [name, env] of valid) {
     ok(!admit(f, { provHeaders: [] }).admitted, 'refuses an empty header chain');
     ok(!admit(f, { blobHex: '0x' }).admitted, 'refuses an empty blob');
     ok(!admit(f, { blobHex: tx.burnDeposit.blob + '00' }).admitted, 'refuses a blob with a trailing byte (exact consumption)');
+    // The etch index is a position in its block.
+    {
+      const blob = Buffer.from(tx.burnDeposit.blob.replace(/^0x/, ''), 'hex');
+      const at = 4 + blob.readUInt32LE(0); // etchIndex follows the length-prefixed etch tx
+      blob.writeUInt32LE((blob.readUInt32LE(at) | 0x80000000) >>> 0, at);
+      const r3 = admit(f, { blobHex: '0x' + blob.toString('hex') });
+      ok(!r3.admitted && r3.reason === 'etch witness not committed', `refuses an etch index outside its block (${r3.reason})`);
+    }
     // A blob that carries a pool-membership shortcut leaf is refused outright (its outpoint is prover-asserted).
     {
       const blob = Buffer.from(tx.burnDeposit.blob.replace(/^0x/, ''), 'hex');

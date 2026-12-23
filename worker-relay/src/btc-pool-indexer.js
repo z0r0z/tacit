@@ -6,6 +6,8 @@
 // set, does.
 
 import { createServer } from 'node:http';
+import { withRateLimit } from './lib/rate-limit.js';
+import { makeTokenBucket, clientKey } from './lib/token-bucket.js';
 import { pathToFileURL } from 'node:url';
 import {
   BtcPoolState, ReorgTooDeepError, VerifierUnavailableError, parseEnvelope, carrierPoolEnvelopes,
@@ -402,9 +404,15 @@ export function createHandler(ix, store) {
           ? { exists: true, txid: r.txid, vout: r.vout, height: r.height, asset: pre(r.asset), Cx: pre(r.cx), Cy: pre(r.cy) }
           : { exists: false, height: st.tip });
       }
+      if ((m = p.match(/^\/btc-pool\/envelope\/(?:0x)?([0-9a-fA-F]{64})$/))) {
+        // What the replay made of the pool envelopes in one transaction: each taken, or refused with the reason the replay logs. `seen: false` is a transaction in which it
+        // found no pool envelope (or one in a block it has not read: compare `height` with the block's).
+        const txid = m[1].toLowerCase(), rows = store.envelopes(txid);
+        return send(200, { txid, height: st.tip, seen: rows.length > 0, envelopes: rows.map((r) => ({ height: r.height, vin: r.vin, opcode: r.opcode, accepted: r.accepted === 1, reason: r.reason ?? null })) });
+      }
       return send(404, { error: 'not found' });
     } catch (e) {
-      return send(500, { error: String(e?.message || e) });
+      return send(500, { error: 'internal error' });
     }
   };
 }
@@ -440,9 +448,14 @@ async function main() {
   const ix = createIndexer({ store, esplora: makeEsplora(esploraBases, { hashQuorum, log, keep: { get: store.cacheGet, put: store.cachePut } }), verifier, network, startHeight, confirmations, log, chain });
   log(`resuming at ${ix.state.tip ?? `(empty, start ${startHeight})`}; verifier ${verifier.enabled ? 'enabled' : `DISABLED: ${verifier.reason}`}`);
 
-  let handler = await withRelayer(createHandler(ix, store), { ix, store, verifier, network, esploraBases: esploraBases.join(','), log });
+  let handler = await withRelayer(createHandler(ix, store), { ix, store, verifier, network, esploraBases: esploraBases.join(','), log, env });
   if (env.BTC_POOL_SP_HINTS === '1') handler = (await import('./lib/sp-hints.js')).makeSpHints({ db: store.db }).wrap(handler);
-  createServer(handler).listen(Number(env.PORT || 10000), () => log(`listening on ${env.PORT || 10000}`));
+  // Flood backstop for every route (the relayer and sp-hints keep their own, tighter limits): BTC_POOL_RATE_PER_MIN per client, default 1200.
+  const perMin = Number(env.BTC_POOL_RATE_PER_MIN) || 1200;
+  handler = withRateLimit(handler, { allow: makeTokenBucket({ perMin, burst: Math.max(60, Math.round(perMin / 4)) }), key: clientKey, exempt: ['/health', '/btc-pool/status'] });
+  const server = createServer(handler);
+  server.headersTimeout = 10_000; server.requestTimeout = 30_000; server.keepAliveTimeout = 5_000; server.maxConnections = 2000;
+  server.listen(Number(env.PORT || 10000), () => log(`listening on ${env.PORT || 10000}`));
 
   let failures = 0;
   for (;;) {
@@ -470,8 +483,30 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
 }
 
 // ── relayer hook (lib/btc-pool-relayer.js): mounts /btc-pool/relay/* only when its keys are set ──
-async function withRelayer(handler, ctx) {
+// With BTC_POOL_RELAY_GATEWAY_KEY also set (a gateway key: node src/sealed-keygen.js), the relayer is reachable over the private route too (lib/btc-pool-relay-sealed.js):
+// POST /sealed takes a request sealed to that key, carried by a forwarder, and runs the relayer's info, quote, submit and status for it. BTC_POOL_RELAY_FORWARDERS lists, comma
+// separated, the addresses of the forwarders whose caller tokens are believed; BTC_POOL_RELAY_NOSTR_RELAYS (wss://…,wss://…) also takes the same envelopes over public Nostr relays.
+// The direct /btc-pool/relay/* routes are unchanged.
+export async function withRelayer(handler, ctx) {
   const { startBtcPoolRelayerFromEnv } = await import('./lib/btc-pool-relayer.js');
+  const env = ctx.env || process.env, log = ctx.log || console.log;
+  const secret = env.BTC_POOL_RELAY_GATEWAY_KEY;
+  delete env.BTC_POOL_RELAY_GATEWAY_KEY;
   const relayer = startBtcPoolRelayerFromEnv(ctx);
-  return relayer ? relayer.wrap(handler) : handler;
+  if (!relayer) { if (secret) log('BTC_POOL_RELAY_GATEWAY_KEY is set but the relayer is not enabled: no private route'); return handler; }
+  const wrapped = relayer.wrap(handler);
+  if (!secret) return wrapped;
+  const { makeBtcPoolRelaySealed } = await import('./lib/btc-pool-relay-sealed.js');
+  const take = makeBtcPoolRelaySealed({ secret, forwarders: String(env.BTC_POOL_RELAY_FORWARDERS || '').split(','), log });
+  log('the private route for the relayer is on at POST /sealed');
+  const relays = String(env.BTC_POOL_RELAY_NOSTR_RELAYS || '').split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));
+  if (relays.length) {
+    try {
+      if (typeof WebSocket !== 'function') throw new Error('this Node has no WebSocket');
+      const [{ gatewayKeys }, { bytesToHex }, { makeNostrRoad }] = await Promise.all([import('../../dapp/sealed-request.js'), import('../../dapp/vendor/tacit-deps.min.js'), import('./lib/evm-pool-keeper-nostr.js')]);
+      makeNostrRoad({ take: (rq, rs) => take(rq, rs, relayer.handle), kidHex: bytesToHex(gatewayKeys(secret).kid), relays, WS: WebSocket, minBits: Number(env.BTC_POOL_RELAY_NOSTR_BITS || 12), log }).start();
+      log(`the private route for the relayer is on over Nostr: ${relays.length} relays`);
+    } catch (e) { log(`the Nostr road did not start: ${String(e?.message || e).slice(0, 120)}`); }
+  }
+  return (req, res) => (take(req, res, relayer.handle) ? undefined : wrapped(req, res));
 }

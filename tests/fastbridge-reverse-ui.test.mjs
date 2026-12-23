@@ -51,10 +51,10 @@ function sessionStub({ bal = 500n * TAC, quoteFor = null, startError = null } = 
   return { calls, session, setRecs: (r) => { recs = r; onChange(recs); } };
 }
 
-function mount({ providers = [seller('A')], sess = sessionStub(), unlocked = true, signIn = () => {} } = {}) {
+function mount({ providers = [seller('A')], sess = sessionStub(), unlocked = true, signIn = () => {}, extra = {} } = {}) {
   const { dom, doc, root } = page(), keyS = keyStub();
   let list = providers;
-  const panel = mountReverse({ root, keyS, signIn, quoteDelayMs: 1, refreshMs: 600000, tendMs: 600000, providers: async () => list, open: async () => { sess.calls.opened++; return sess.session; } });
+  const panel = mountReverse({ root, keyS, signIn, quoteDelayMs: 1, refreshMs: 600000, tendMs: 600000, providers: async () => list, open: async () => { sess.calls.opened++; return sess.session; }, ...extra });
   const $ = (id) => doc.getElementById(id);
   const t = {
     dom, doc, root, keyS, panel, sess, $, setList: (l) => { list = l; },
@@ -198,6 +198,32 @@ test('a key that locks takes the session away: the tending stops, the balance an
   t.keyS.open('02' + '11'.repeat(32));
   await until(() => t.sess.calls.opened === 2, 'a session is opened again, for the new key');
   await until(() => t.sess.calls.runs === 2, 'and tended');
+});
+
+test('a provider that is slow to quote is hedged by the next within the hedge time, the first good quote wins, and a provider that just failed is asked last next time', async () => {
+  const never = new Promise(() => {});
+  const quoteFor = async (p, units) => { if (p.name === 'Dead') await never; const fee = units / 100n; return { id: 'q' + p.name, evmAmount: units, btcValue: units - fee, fee, highFee: false, csvBlocks: 72, takeSats: 1000 }; };
+  const t = await ready({ providers: [seller('Dead', { feeBps: 1 }), seller('Live', { feeBps: 50 })], sess: sessionStub({ quoteFor }), extra: { hedgeMs: 40, askMs: 150 } });
+  const t0 = Date.now();
+  await t.type('100'); await until(() => /Live keeps/.test(t.$('rv-quote').textContent), 'the hedge quotes');
+  assert.ok(Date.now() - t0 < 140, 'well before the dead provider\'s own timeout');
+  assert.deepEqual(t.sess.calls.quotes.map((q) => q.name), ['Dead', 'Live']);
+  await tick(200);   // the dead one times out and is marked
+  await t.type('101'); await until(() => /You send 101 TAC/.test(t.$('rv-quote').textContent), 'quoted again');
+  assert.deepEqual(t.sess.calls.quotes.slice(2).map((q) => q.name), ['Live'], 'the one that failed is behind now, and the one asked first answers: only it is asked');
+});
+
+test('only the cheapest is asked when it answers: the others are not asked as well', async () => {
+  const t = await ready({ providers: [seller('A', { feeBps: 1 }), seller('B', { feeBps: 50 }), seller('C', { feeBps: 90 })], extra: { hedgeMs: 500 } });
+  await t.type('100'); await until(() => /A keeps/.test(t.$('rv-quote').textContent), 'quoted');
+  await tick(30);
+  assert.deepEqual(t.sess.calls.quotes.map((q) => q.name), ['A']);
+});
+
+test('reaching for the panel opens the key\'s session before it is opened', async () => {
+  const t = mount({ providers: [seller('A')] }); await tick(10);
+  assert.equal(t.sess.calls.opened, 0);
+  t.root.dispatchEvent(new t.dom.window.Event('pointerenter')); await until(() => t.sess.calls.opened === 1, 'the session is read ahead');
 });
 
 let passed = 0;

@@ -37,7 +37,8 @@ export function makeNoteOpener(p) {
     };
 
     // Sent to this key: the amount channel is ECDH between this key and the sender's key, which the first asset input reveals.
-    const senderHex = first.witness && first.witness.length === 2 && first.witness[1].length === 66 ? first.witness[1] : null;
+    // (tacit.js hands in firstInputSenderKey, which also names the sender of a Taproot key-path spend; without it, a P2WPKH witness only)
+    const senderHex = p.firstInputSenderKey ? p.firstInputSenderKey(first) : first.witness && first.witness.length === 2 && first.witness[1].length === 66 ? first.witness[1] : null;
     if (senderHex) {
       try {
         const sender = p.hexToBytes(senderHex);

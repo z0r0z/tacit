@@ -1,0 +1,27 @@
+[package]
+name = "tacit-praxis"
+version = "0.1.0"
+edition = "2021"
+description = "Tacit's implementation of Praxis-style witness encryption (core)"
+publish = false
+
+[dependencies]
+ark-ff = "0.5"
+ark-std = "0.5"
+ark-bn254 = "0.5"
+ark-ec = "0.5"
+ark-poly = "0.5"
+ark-serialize = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+num-bigint = "0.4"
+# the Bitcoin side of a lock: key shares and their proofs of possession
+k256 = { version = "0.13", default-features = false, features = ["arithmetic", "schnorr", "std"] }
+
+[profile.test]
+opt-level = 2
+
+[features]
+default = []
+# multi-threaded MSMs, fixed-base tables, FFTs and pairings (arkworks with rayon); for the full-parameter runs
+parallel = ["ark-ec/parallel", "ark-ff/parallel", "ark-poly/parallel", "ark-std/parallel"]

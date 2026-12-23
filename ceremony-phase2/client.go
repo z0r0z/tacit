@@ -25,14 +25,15 @@ const PinnedCoordinatorKey = "c22b59ae8acf7a1c2b78c4da8cfd2a3e7a21f2d2809a4d35e3
 
 // ClientOptions for a contributor.
 type ClientOptions struct {
-	Coordinator    string        // the coordinator's URL
-	CoordinatorKey string        // hex ed25519 public key the receipt must be signed with
-	Name, Handle   string        // as they will appear in the transcript
-	Lane           string        // "" for a person; "pool" for a prover-pool machine, which waits behind every person
-	Workdir        string        // where the head and the contribution are written (removed by Cleanup)
-	Poll           time.Duration // how often to poll; zero: as the coordinator asks
-	Log            func(string)  // status lines
-	Progress       io.Writer     // progress lines (nil: none)
+	Coordinator    string            // the coordinator's URL
+	CoordinatorKey string            // hex ed25519 public key the receipt must be signed with
+	Name, Handle   string            // as they will appear in the transcript
+	Lane           string            // "" for a person; "pool" for a prover-pool machine, which waits behind every person
+	Community      *CommunityOptions // nil: the ordinary line; set: prove a wallet's TAC, .wei or zOrgz for the community lane (people only, not the pool)
+	Workdir        string            // where the head and the contribution are written (removed by Cleanup)
+	Poll           time.Duration     // how often to poll; zero: as the coordinator asks
+	Log            func(string)      // status lines
+	Progress       io.Writer         // progress lines (nil: none)
 }
 
 // Client is one contributor's session with a coordinator: a place in the queue kept alive by polling, the slot, the
@@ -345,7 +346,10 @@ func (c *Client) Contribute(ctx context.Context) (*Receipt, string, error) {
 	if err := c.join(ctx); err != nil {
 		return nil, "", err
 	}
-	if err := c.waitTurn(ctx); err != nil {
+	stopCommunity := c.startCommunity(ctx)
+	err = c.waitTurn(ctx)
+	stopCommunity()
+	if err != nil {
 		return nil, "", err
 	}
 	slot, err := c.claim(ctx)
@@ -417,7 +421,10 @@ func (c *Client) UploadFile(ctx context.Context, in, out string) (*Receipt, erro
 	if err := c.join(ctx); err != nil {
 		return nil, err
 	}
-	if err := c.waitTurn(ctx); err != nil {
+	stopCommunity := c.startCommunity(ctx)
+	err = c.waitTurn(ctx)
+	stopCommunity()
+	if err != nil {
 		return nil, err
 	}
 	slot, err := c.claim(ctx)

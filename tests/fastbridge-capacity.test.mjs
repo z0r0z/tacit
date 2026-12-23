@@ -7,9 +7,9 @@ import { makeCounter } from '../dapp/fastbridge-http.js';
 import { pairWorld, SATS, UNITS } from './lib/pair-world.mjs';
 import { memStore } from './lib/fastbridge-world.mjs';
 import { sealRequest } from '../dapp/sealed-request.js';
-import { signSchnorr } from '../dapp/bulletproofs.js';
+import { signSchnorr, bigintToBytes32 } from '../dapp/bulletproofs.js';
 import { gatewayOf, makeMailboxServer } from '../dapp/fastbridge-mailbox.js';
-import { makeBoard, signAd, replyDigest, LIMITS } from '../dapp/fastbridge-board.js';
+import { makeBoard, signAd, replyDigest, dropDigest, LIMITS } from '../dapp/fastbridge-board.js';
 import { secp, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 
 const tests = [];
@@ -85,6 +85,34 @@ test('page: an ETH-for-Bitcoin quote is asked with the quote\'s own wait, and th
   assert.deepEqual(waits.filter(([p]) => p === '/reverse/quote'), [['/reverse/quote', 777]]);
 });
 
+test('page: a provider that never answers does not hold a quote past the grace after the first good one, in either direction; with no grace it waits its whole ask', async () => {
+  const w = pairWorld();
+  await w.ready();
+  w.lEvm.fund(10n * UNITS, 'inv0');
+  const real = await w.discover();
+  let fakesAsked = 0, round = 0;
+  // a second provider the site names, which never answers
+  const dead = { ...real[0], id: 'dead', pinned: true, own: true, ref: { ...real[0].ref, dead: true } };
+  const make = (policy) => w.makePair({
+    discover: async () => [...real, dead],
+    counterFor: (ref) => (ref.dead ? never(() => fakesAsked++) : toFwd(w, () => {})),
+    reverseCallFor: (ref) => (ref.dead ? () => (fakesAsked++, new Promise(() => {})) : toRev(w, () => {})),
+    policy,
+  });
+  const quick = make({ askMs: 3000, quoteGraceMs: 30, split: false });
+  for (const dir of ['b2e', 'e2b']) {
+    round++; const before = fakesAsked, t0 = Date.now();
+    const q = await quick.quote({ dir, amount: dir === 'b2e' ? SATS : UNITS });
+    assert.equal(q.provider.id, 'lp1');
+    assert.ok(fakesAsked > before, `${dir}: a provider that never answers was asked`);
+    assert.ok(Date.now() - t0 < 1500, `${dir}: the quote came in ${Date.now() - t0} ms, not after the ask's 3000`);
+  }
+  const slow = make({ askMs: 400, quoteGraceMs: Infinity, split: false });
+  round++; const t1 = Date.now();
+  await slow.quote({ dir: 'e2b', amount: UNITS });
+  assert.ok(Date.now() - t1 >= 380, 'with no grace every provider asked is waited for');
+});
+
 const board9 = (c) => {
   const board = makeBoard({ now: c.now });
   const p = priv(9), keys = gatewayOf(p), gateway = bytesToHex(keys.pub);
@@ -111,6 +139,37 @@ test('board: one address that posts requests the provider cannot open turns away
   assert.match(String(refused && refused.message), /from this address/);
   assert.ok(board.post(gateway, rand(LIMITS.minMsg), { claimPub: pubOf(p), client: 'ip:user' }).id, 'another address is taken at once');
   assert.ok(board.post(gateway, rand(LIMITS.minMsg), { claimPub: pubOf(p) }).id, 'and a request with no address');
+});
+
+test('board: a request posted under another ad that names the provider\'s gateway is still the provider\'s to set aside and to answer, by the gateway key, and by no one else', async () => {
+  const c = { t: T0, now: () => c.t };
+  const { board, p, keys, gateway } = board9(c);
+  // a second key, with an ad of its own that names the provider's gateway
+  const squatter = priv(7);
+  board.putAd(signAd({ claimPub: pubOf(squatter), gateway, btcAsset: '00'.repeat(32), evmAsset: 'cd'.repeat(32), minAmount: '1', maxAmount: '9', available: '9', feeBps: 20, flatFee: '0', csvBlocks: 144, evmWindowSecs: 14400, name: 'other', at: c.t, until: c.t + 360 }, squatter));
+  const junk = [];
+  for (let i = 0; i < 10; i++) junk.push(board.post(gateway, rand(LIMITS.minMsg), { claimPub: pubOf(squatter), client: `ip:${i % 3}` }).id);
+  assert.equal(board.stats().queued, 10);
+  // the claim key does not reach them (they are under the other ad), a stranger's key does not either; the gateway key does
+  const sign = (digest, key) => bytesToHex(signSchnorr(digest, key));
+  assert.throws(() => board.drop(junk[0], sign(dropDigest(junk[0]), p)), /not signed by the provider/, 'the provider\'s claim key is not the other ad\'s');
+  assert.throws(() => board.drop(junk[0], sign(dropDigest(junk[0]), priv(5))), /not signed by the provider/, 'a stranger\'s key is not either');
+  board.drop(junk[0], sign(dropDigest(junk[0]), bigintToBytes32(keys.g)));
+  assert.equal(board.stats().queued, 9, 'the gateway key sets a request aside');
+  // an answer: signed by the claim key of the ad it was posted under, as it was, or by the gateway key; not by a stranger
+  const reply = rand(1200), id = junk[1];
+  assert.throws(() => board.putReply(id, reply, sign(replyDigest(id, reply), priv(5))), /not signed by the provider/);
+  assert.equal(board.putReply(id, reply, sign(replyDigest(id, reply), bigintToBytes32(keys.g))).ok, true, 'the gateway key answers');
+  assert.equal(board.putReply(junk[2], reply, sign(replyDigest(junk[2], reply), squatter)).ok, true, 'and the key of the ad it was posted under still does, as before');
+  // the provider's own pump sets the rest aside, with no change on its side but the one the mailbox makes
+  const mail = makeMailboxServer({ board, keys, handle: async () => ({ status: 200, body: {} }), signReply: (d) => signSchnorr(d, p), now: c.now });
+  await mail.pump();
+  assert.equal(board.stats().queued, 0, 'what the provider cannot open is set aside whoever it was posted under');
+  // a provider whose key is a claim key alone (it has no gateway scalar to give) behaves as before
+  const lone = makeMailboxServer({ board, keys: { pub: keys.pub }, handle: async () => ({ status: 200, body: {} }), signReply: (d) => signSchnorr(d, p), now: c.now });
+  board.post(gateway, rand(LIMITS.minMsg), { claimPub: pubOf(p) });
+  await lone.pump();
+  assert.equal(board.stats().queued, 0);
 });
 
 test('board: the bytes waiting in all the providers\' queues together are bounded, and the requests it keeps known are forgotten oldest first once answered', async () => {

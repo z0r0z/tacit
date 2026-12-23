@@ -41,7 +41,7 @@ test('the credit top-up and the PROVE deposit take the wallet turn once due, not
 
 test('main runs CFG.settleConcurrency loops (capped at 4), loop 0 does the upkeep, and the process exits only after every loop has left', () => {
   assert.match(relay, /Math\.max\(1, Math\.min\(4, Math\.floor\(CFG\.settleConcurrency\) \|\| 1\)\)/);
-  assert.match(relay, /await runLoops\(\{\s*count,\s*stopping: \(\) => stopping,\s*stopped: async \(\) => \{ log\('stopped cleanly'\); process\.exit\(0\); \}/);
+  assert.match(relay, /await runLoops\(\{\s*count: count \+ \(sender \? 1 : 0\),\s*stopping: \(\) => stopping,\s*stopped: async \(\) => \{ log\('stopped cleanly'\); process\.exit\(0\); \}/);
   assert.match(relay, /if \(i > 0\) \{ if \(!worked\) await idleWait\(\); return; \}/);
   // the old loop's direct exit is gone: one loop leaving must not cut another's job off
   assert.ok(!/if \(stopping\) \{ log\('stopped cleanly'\); process\.exit\(0\); \}/.test(relay));
@@ -60,4 +60,17 @@ test('the fallback prover works through its files one proof at a time, and frees
   assert.match(prover, /try \{ return await attempts\(\); \} finally \{ await rm\(opFile, \{ force: true \}\); releaseFiles\(\); \}/);
   // only the file-based section is inside the turn: the board lane runs before it
   assert.ok(prover.indexOf('viaBoard({ stdin, ...LIMITS[type]') < at, 'the board lane is inside the file turn');
+});
+
+test('a loop that only sends from the open board runs beside the proving loops, and never proves', () => {
+  assert.match(config, /openSenderLoop:\s*num\('OPEN_SENDER_LOOP',\s*1\)\s*!==\s*0/);
+  assert.match(relay, /count:\s*count \+ \(sender \? 1 : 0\)/);
+  assert.match(relay, /if \(sender && i === count\) return openSenderStep\(\);/);
+  const step = relay.slice(relay.indexOf('async function openSenderStep()'), relay.indexOf('async function cycle()'));
+  assert.match(step, /await openCycle\(\)/);
+  assert.match(step, /fundsShort\(\)/);
+  // the sender never claims or proves a job, and never takes the upkeep that only loop 0 does
+  assert.ok(!/confidentialJob\(|proveSettle\(|pickJob|batchCycle|maybeReplenish|gasCycle/.test(step), 'the sender loop touches proving or upkeep');
+  // its sends are the same sends: the one place a transaction is written is still inside the wallet turn
+  assert.equal(relay.split('wallet.writeContract(').length - 1, 1);
 });

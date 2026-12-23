@@ -45,7 +45,8 @@ export function makeEvmTx({ secp, keccak256 }) {
     const sig = secp.sign(sigHash, hexToBytes(priv));
     const signed = [...fields, minBE(BigInt(sig.recovery)), minBE(sig.r), minBE(sig.s)];
     const raw = concat([u8(0x02), rlp(signed)]);
-    return { raw: '0x' + bytesToHex(raw), hash: '0x' + bytesToHex(sigHash) };
+    // `hash` is what was signed (a signature recovers against it); `txHash` is the id the network and a receipt know the transaction by
+    return { raw: '0x' + bytesToHex(raw), hash: '0x' + bytesToHex(sigHash), txHash: '0x' + bytesToHex(keccak256(raw)) };
   }
 
   return { rlp, signEip1559 };

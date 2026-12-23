@@ -111,3 +111,29 @@ test('a large batch is posted with its longer wait, and the lane gives it that l
   assert.deepEqual([cancels[0][0], cancels[0][1], cancels[0][2] - t0], ['pb_big', 'timeout', 4800_000], 'it gave up at 80 minutes, not at the flat hour');
   assert.match(r.reason, /within 4800 s/);
 });
+
+test('a large batch nobody claims goes to the network after unclaimedMs, not after its long wait; a claimed one is not cut', async () => {
+  let clock = 1_700_000_000_000;
+  const cancels = [], logs = [];
+  let claimed = false;
+  const lane = makeBoardProver({
+    post: async () => ({ ok: true, jobId: 'pb_idle' }),
+    status: async () => (claimed ? { status: 'claimed', worker: 'c-0x01', race: [] } : { status: 'queued', race: [] }), cancel: async (id, why) => { cancels.push([id, why, clock]); },
+    verify: () => false, waitMs: 7200_000, pollMs: 60_000, now: () => clock, sleep: async (ms) => { clock += ms; },
+  });
+  const mk = () => makeBtcBoard({ capable: async () => true, buildInput: async () => new Uint8Array(16e6), lane, verify: async () => true, cycleLimit: 1e11, gasLimit: 1e11,
+    waitMs: 3600_000, maxWaitMs: 7200_000, perMBSecs: 300, unclaimedMs: 600_000, now: () => clock, log: (m) => logs.push(m) });
+  const t0 = clock;
+  const r = await mk().prove({ priorDigest: PRIOR, newDigest: NEW });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /nobody claimed it within 600 s/);
+  assert.deepEqual([cancels[0][1], cancels[0][2] - t0], ['timeout', 600_000], 'it gave up at 10 minutes, not at 80');
+  assert.match(logs[0], /up to 80 min for it \(10 min if nobody has claimed it\)/);
+  // the same batch, claimed: the whole 80 minutes
+  claimed = true; cancels.length = 0;
+  const t1 = clock;
+  const r2 = await mk().prove({ priorDigest: PRIOR, newDigest: NEW });
+  assert.equal(r2.ok, false);
+  assert.match(r2.reason, /within 4800 s/);
+  assert.equal(cancels[0][2] - t1, 4800_000);
+});

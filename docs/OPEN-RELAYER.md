@@ -72,6 +72,10 @@ complete one. It:
    until it lands;
 5. reports the landing.
 
+A send is waited on for up to 3 minutes, and no longer once the settle would revert (another sender got there
+first). A job whose send was not included is skipped for a minute, then sent again at the same nonce with higher
+fees. The relayer logs which job it is skipping and until when; it needs no restart.
+
 ```sh
 cd worker-relay && npm ci
 RELAYER_KEY=0x… RPC_URL=https://… node src/open-relayer.js     # MARGIN_BPS=2000 POLL_SECS=15 ONCE=1

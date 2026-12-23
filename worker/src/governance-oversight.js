@@ -15,6 +15,8 @@ const MAINNET = {
   tac: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279',
   buyback: '0x6919cbEf0e70AFFA02Ae02c86c532A137154f250',
   pointsDistributor: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9',
+  // The second points season's distributor: the same contract, its own address; unclaimed TAC stays in each until claimed.
+  pointsDistributorS2: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0',
   relay: '0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7',
   // The points program: 100,000 TAC over 90 days (README "Points and farms").
   pointsTacPerDay: 100_000 / 90,
@@ -127,7 +129,7 @@ export function buildOversight({ ethCall, ethGetBalance, keccak256, jsonResponse
       farmGov, farmPendingGov, farmRate, farmFinish, farmPools, farmUnitScale,
       airdropGuardian, airdropPaused, airdropDeadline, airdropTac,
       successor,
-      opsTac, opsEth, buybackEth, lastBuyAt, pointsTac,
+      opsTac, opsEth, buybackEth, lastBuyAt, pointsTac, pointsTacS2,
       queue,
     ] = await Promise.all([
       addr(network, c.engine, 'owner()'), uint(network, c.engine, 'escrowRatioBps()'), uint(network, c.engine, 'cdpRatioBps()'),
@@ -143,6 +145,7 @@ export function buildOversight({ ethCall, ethGetBalance, keccak256, jsonResponse
       addr(network, c.pool, 'successor()'),
       uint(network, c.tac, 'balanceOf(address)', c.ops), ethGetBalance(network, c.ops), ethGetBalance(network, c.buyback),
       uint(network, c.buyback, 'lastBuyAt()'), uint(network, c.tac, 'balanceOf(address)', c.pointsDistributor),
+      uint(network, c.tac, 'balanceOf(address)', c.pointsDistributorS2),
       farmQueue(network, c),
     ]);
     const flows = await tacFlows(c);
@@ -177,7 +180,10 @@ export function buildOversight({ ethCall, ethGetBalance, keccak256, jsonResponse
           { label: 'ETH held', value: opsEth === null ? null : `${units(opsEth, 18, 4)} ETH` },
           { label: 'TacBuyback ETH waiting to buy', value: buybackEth === null ? null : `${units(buybackEth, 18, 4)} ETH`, address: c.buyback },
           { label: 'Last buyback', value: lastBuyAt === null ? null : (lastBuyAt === 0n ? 'none yet' : date(lastBuyAt)) },
-          { label: 'Points rewards held for claims', value: pointsTac === null ? null : `${units(pointsTac, 18, 0)} TAC`, address: c.pointsDistributor },
+          // Both distributors' balances, summed (unknown when either read failed: a sum with a term missing would be a wrong number), then each with its address.
+          { label: 'Points rewards held for claims', value: pointsTac === null || pointsTacS2 === null ? null : tac0(pointsTac + pointsTacS2) },
+          { label: 'Points season 1 distributor', value: tac0(pointsTac), address: c.pointsDistributor },
+          { label: 'Points season 2 distributor', value: tac0(pointsTacS2), address: c.pointsDistributorS2 },
         ],
       },
       {

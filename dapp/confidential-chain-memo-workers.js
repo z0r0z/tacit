@@ -6,6 +6,7 @@
 // One entry per memo: null it is not the key's, { value, s } it is, undefined not known (a worker failed or took too long; the wallet opens that one).
 // null (the whole answer): too few memos to be worth it, no Workers, none could be made; the wallet opens them all, as it always did. A scan reads the chain a
 // page at a time, so the workers are kept `idleMs` after the last page rather than made again for each; they hold the key until then.
+import { workerCount } from './worker-count.js';
 import { startWorker } from './worker-start.js';
 
 export const CHUNK = 20;
@@ -15,7 +16,7 @@ export const IDLE_MS = 8e3;
 
 export function makeChainMemoWorkers({
   url = new URL('./confidential-chain-memo-worker.js', import.meta.url),
-  count = () => Math.min(4, Math.max(1, ((globalThis.navigator && globalThis.navigator.hardwareConcurrency) || 2) - 2)),
+  count = () => workerCount(4),
   make = (u) => startWorker(u),
   available = () => typeof Worker === 'function',
   chunk = CHUNK, minMemos = MIN_MEMOS, chunkMs = CHUNK_MS, idleMs = IDLE_MS,

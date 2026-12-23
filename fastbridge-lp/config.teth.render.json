@@ -1,0 +1,57 @@
+{
+  "token": "teth",
+  "network": "mainnet",
+  "dataDir": "/var/lib/tacit-fastbridge-teth",
+  "port": 10000,
+  "name": "Tacit tETH",
+  "boards": [
+    "https://tacit-fast-board.onrender.com"
+  ],
+  "origins": [
+    "https://tacit.finance"
+  ],
+  "trustProxy": true,
+  "clientIp": { "header": "x-forwarded-for", "hops": 2, "proxies": "cloudflare" },
+  "tickSecs": 15,
+  "alertSecs": 3600,
+  "lowFreeEth": "0.01",
+  "lowEth": "0.002",
+  "btcBases": [
+    "https://mempool.space/api",
+    "https://blockstream.info/api",
+    "https://mempool.emzy.de/api",
+    "https://mempool.bitaroo.net/api"
+  ],
+  "poolAddress": "0x000000000Ed1eabD231Be41d93b719056F7febFC",
+  "csvBlocks": 144,
+  "reserve": {
+    "reserveSecs": 300,
+    "extendSecs": 7200,
+    "maxUnbackedShare": 0.5,
+    "perClient": 1,
+    "perBoard": 2
+  },
+  "inventory": {
+    "refreshSecs": 60
+  },
+  "quote": {
+    "minAmount": "300000",
+    "maxAmount": "2000000",
+    "feeBps": 30,
+    "flatFee": "20000",
+    "validSecs": 600,
+    "graceSecs": 21600,
+    "takeInLock": true
+  },
+  "policy": {
+    "minCsv": 72,
+    "evmWindowSecs": 14400,
+    "minClaimSecs": 3600,
+    "claimSlackSecs": 7200,
+    "roundSecs": 600,
+    "refundMarginSecs": 600,
+    "maxOfferAgeSecs": 7200,
+    "holdAgeSecs": 3600
+  },
+  "mailboxPollSecs": 1
+}

@@ -1,16 +1,16 @@
 // What a key and its wallet hold, as the Portfolio groups it. The front page keeps one row for each thing held (its "Your Tacit"
 // items); this sorts those rows into the places they are held, splits TAC into its private and its public part, and counts a pool's
 // liquidity once whether it is farming or not. Pure: no DOM and no network, so it runs in a test.
-const PLACES = [['private', 'Private'], ['pay', 'Pay pool'], ['lp', 'Liquidity'], ['public', 'Public'], ['bitcoin', 'On Bitcoin'], ['earned', 'Rewards'], ['owed', 'Loans']];
+export const PLACES = [['private', 'Private'], ['pay', 'Pay pool'], ['lp', 'Liquidity'], ['public', 'Public'], ['bitcoin', 'On Bitcoin'], ['earned', 'Rewards'], ['owed', 'Loans']];
 const EARNED = new Set(['pts', 'air', 'farm', 'rtac']);
-const ON_BITCOIN = /^(btc|btc-.+|sats-.+|tethbtc|usdtbtc|tacbridged)$/;
+const ON_BITCOIN = /^(btc|btc-.+|sats-.+|tethbtc|usdtbtc|tacbridged|xbtc-.+)$/;
 // The order of a group's rows: the asset a place is known for first, the rest as the page lists them.
 const FIRST = ['teth', 'tac', 'ctac', 'dev', 'devtac', 'tacpub', 'btc', 'pts', 'farm', 'rtac', 'air'];
-const rank = (r) => { const i = FIRST.indexOf(r.key); return i < 0 ? FIRST.length + (/^(tethbtc|usdtbtc|tacbridged)$/.test(r.key) ? 1 : 0) : i; };
+const rank = (r) => { const i = FIRST.indexOf(r.key); return i < 0 ? FIRST.length + (/^(tethbtc|usdtbtc|tacbridged|xbtc-.+)$/.test(r.key) ? 1 : 0) : i; };
 
 export function placeOf(it) {
   const k = it.key;
-  if (/^lpf?-/.test(k) || k === 'pubf') return 'lp';
+  if (/^(lpf?|publ)-/.test(k) || k === 'pubf') return 'lp';
   if (EARNED.has(k)) return 'earned';
   if (k === 'loans') return 'owed';
   if (ON_BITCOIN.test(k)) return 'bitcoin';
@@ -25,6 +25,30 @@ function noteOf(it, place) {
   if (typeof m !== 'string') return m || '';
   if (place === 'bitcoin') return m.replace(/^Secret Sats, private on Bitcoin$/, 'Secret Sats').replace(/^(?:bridged to|on) Bitcoin(?: · )?/, '');
   return m.replace(/^(?:private|public)(?: on this device)?(?:,\s*|\s+(?=on )|$)/, '');
+}
+
+// The liquidity a wallet holds in a vault token's markets, the Precision pools the vault page lists (dapp/vault/pools.js): one row for each pool it
+// has shares in, worth its part of both sides in the pool's quote, the vault's token counted at its peg (one of the quote), the way the page counts
+// that token held loose. `pools`: what was read of each, { pool, vault: 'usd' | 'eth' | 'tac', synthIs0, r0, r1, supply, mine }. A row's key is `publ-`
+// and the pool's address, so it is liquidity and never a public token; a pool whose vault tracks no asset here has no peg and is left out. The TAC / ETH
+// pool ('tac', r0 its ether) is one row, `publ-tac`, worth twice its ether: the shares the wallet keeps out of the farm.
+const MARKET = {
+  usd: { label: 'TACD / USDC', icons: ['tk-tacd', 'tk-usdc'], kind: 'usd', unit: 'USDC', dec: 6, max: 2 },
+  eth: { label: 'TACE / ETH', icons: ['tk-tace', 'tk-eth'], kind: 'eth', unit: 'ETH', dec: 18, max: 4 },
+  // the TAC / ETH pool: worth twice its ether. Season 2 pays its holders points for being a liquidity provider (no staking), so the row says so; it opens the farm page
+  tac: { label: 'TAC / ETH', icons: ['tk-tac', 'tk-eth'], kind: 'eth', unit: 'ETH', dec: 18, max: 4, key: 'publ-tac', open: 'farm/public', meta: 'public, earning points', where: 'public, earning points' },
+};
+export function marketRows(pools) {
+  const out = [];
+  for (const p of pools || []) {
+    const m = MARKET[p.vault];
+    if (!m || !(p.supply > 0n) || !(p.mine > 0n)) continue;
+    if (p.vault === 'tac') { out.push({ key: m.key, icons: m.icons, label: m.label, kind: m.kind, unit: m.unit, dec: m.dec, max: m.max, v: p.mine * p.r0 * 2n / p.supply, noDelta: true, show: true, open: m.open, meta: m.meta, where: m.where }); continue; }
+    const [tok, quote] = p.synthIs0 ? [p.r0, p.r1] : [p.r1, p.r0], scale = 10n ** BigInt(18 - m.dec);
+    out.push({ key: `publ-${p.pool.toLowerCase()}`, icons: m.icons, label: m.label, kind: m.kind, unit: m.unit, dec: m.dec, max: m.max,
+      v: p.mine * (quote * scale + tok) / (p.supply * scale), noDelta: true, show: true, href: `/vault/#v=${p.vault}&pools`, meta: 'public', where: 'public' });
+  }
+  return out;
 }
 
 // `usd(row)`: what a row is worth in dollars, null when it is not counted or not known; `amount(v, dec, max)` writes an amount;
@@ -85,7 +109,8 @@ export function byAsset(groups, { kind = () => null } = {}) {
         a = { id, name: one ? one[0] : r.label, icon: one ? one[1] : r.icon, icons: one ? undefined : r.icons, mark: one ? undefined : r.mark, markId: one ? undefined : r.markId, rows: [], v: 0n, dec: 18, max: 0, usd: null };
         seen.set(id, a); out.assets.push(a);
       }
-      a.rows.push({ ...r, placeName: g.name });
+      // the Tacit chain is private too, and is named so that its part is not read as a second helping of "Private"
+      a.rows.push(r.key === 'ctac' ? { ...r, placeName: 'Tacit chain', note: '' } : { ...r, placeName: g.name });
       a.max = Math.max(a.max, r.max ?? 0);
       if (r.usd != null) a.usd = (a.usd ?? 0) + r.usd;
       if (r.v == null || r.num || a.v == null) a.v = null; else a.v += r.v * 10n ** BigInt(18 - (r.dec ?? 18));

@@ -101,19 +101,12 @@ export function mount(host, ctx) {
   amt.addEventListener('input', recompute);
   priceEl.addEventListener('input', recompute);
 
-  // An address with history still works; a new one keeps the sats apart from everything else it ever held.
-  payout.addEventListener('change', async () => {
+  // The payout is checked here only for its form: asking an explorer about it would tie it to this wallet by IP and timing.
+  payout.addEventListener('change', () => {
     const a = payout.value.trim();
     payHint.textContent = '';
-    if (!a || !ctx.T?.NET?.api) return;
-    if (!ctx.S) return;
-    try { payoutScript(a); } catch (e) { payHint.textContent = e.message; return; }
-    try {
-      const r = await fetch(`${ctx.T.NET.api}/address/${a}`);
-      const j = r.ok ? await r.json() : null;
-      const used = j && [j.chain_stats, j.mempool_stats].some((x) => x?.tx_count > 0);
-      if (payout.value.trim() === a && used) payHint.textContent = 'This address has been used before. A new one keeps these sats apart.';
-    } catch {}
+    if (!a || !ctx.S) return;
+    try { payoutScript(a); } catch (e) { payHint.textContent = e.message; }
   });
 
   // The TAC already taken out to sale keys, read from the chain and opened from the pool seed, so it shows on any device.
@@ -243,7 +236,7 @@ export function mount(host, ctx) {
       if (!ctx.T.wallet.priv) throw new Error('Open your Tacit wallet first.');
       return S.shieldFromSaleKey(ctx.T, { key: n.key, note: n, asset: S.TAC_ASSET_MAINNET, poolWallet: pw, say: (m) => say('st-sats-2', m) });
     });
-    say('st-sats-2', `${fmt(n.value)} TAC put back in the pool in `, txLink(r.revealTxid), '. It joins your shielded balance after one confirmation.');
+    say('st-sats-2', `${fmt(n.value)} TAC put back in the pool in `, txLink(r.revealTxid), '. It joins your shielded balance after three Bitcoin confirmations (about 30 minutes), and shows as joining until then.');
     try { ctx.T.invalidateHoldingsCache?.(); } catch {}
     await loadShielded();
     await looking?.catch(() => {});   // a read already under way began before this and would still see the note

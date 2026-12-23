@@ -2285,7 +2285,7 @@ await test('a bad envelope is refused the same way whatever is wrong with it, on
     assert.deepEqual(answers, Array(5).fill([400, 'bad request']));
     assert.equal((await post(good)).status, 200);
     assert.equal((await post(good)).status, 400, 'the same envelope twice');
-    assert.equal((await post(new Uint8Array(70000))).status, 413);
+    assert.equal((await post(new Uint8Array(2200000))).status, 413);
     assert.equal((await fetch(`${r.base}/sealed`)).status, 404, 'only POST');
   } finally { r.close(); }
 });
@@ -2308,7 +2308,7 @@ await test('the forwarder serves only its chains, limits each caller, and says p
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get('content-type'), 'application/octet-stream');
     assert.deepEqual([...new Uint8Array(await ok.arrayBuffer())], [1, 2, 3]);
-    assert.equal((await post('/f/1', new Uint8Array(70000), '6.6.6.6')).status, 413);
+    assert.equal((await post('/f/1', new Uint8Array(2200000), '6.6.6.6')).status, 413);
     up = { status: 400, body: new Uint8Array(1) };
     assert.equal((await post('/f/1', undefined, '7.7.7.7')).status, 400);
     up = { status: 503, body: new Uint8Array(1) };
@@ -2347,7 +2347,7 @@ function fakeService({ perMin = 1000, big = 0 } = {}) {
   const limit = new Map();
   const serve = (req, res) => {
     const [path, query = ''] = req.url.split('?');
-    const m = /^\/(\d+(?:-x[0-9a-f]+)?)\/evm-pool\/keeper(\/.*)$/.exec(path);
+    const m = /^\/(\d+(?:-[a-z][a-z0-9]*)?)\/evm-pool\/keeper(\/.*)$/.exec(path);
     const send = (code, body, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (!m) return send(404, { error: 'no such chain' });
     const [, id, route] = m;
@@ -2382,7 +2382,7 @@ async function serviceRoute({ perMin, big, forwarders = [], ratePerMin = 20, sfO
 await test('the service route carries any pool\'s routes, and a burst of reads for a dozen pools is a few envelopes, each answer its keeper\'s own', async () => {
   const r = await serviceRoute();
   try {
-    const ids = ['1', '8453', '4663', '1-xdac17f958d', '1-xa0b86991c6', '8453-x833589fcd6'];
+    const ids = ['1', '8453', '4663', '1-tac', '1-tacd', '1-xdac17f958d', '1-xa0b86991c6', '8453-x833589fcd6'];
     const paths = ids.flatMap((id) => [`/${id}/evm-pool/keeper/quote`, `/${id}/evm-pool/keeper/head`]);
     const answers = await Promise.all(paths.map((p) => r.sf(`${r.base}${p}`).then((x) => x.json())));
     assert.deepEqual(answers.map((a) => `/${a.id}/evm-pool/keeper${a.route}`), paths, 'each caller has its own pool\'s answer');

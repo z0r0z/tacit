@@ -6,7 +6,7 @@
 //   · the public key: the key's compressed secp256k1 point, in full, and Copy puts it on the clipboard;
 //   · the Bitcoin address: the key's own bc1q…, the same one Receive shows; the Ethereum address: the key's own 0x, the one Add ETH shows;
 //   · Balances: the Bitcoin address's BTC (and what is arriving) is a row under Bitcoin, read when the sheet opens, matching the landing card;
-//   · Receive carries the public key and a folded Tacit address too;
+//   · Receive carries the public key, the Ethereum address (Copy puts it on the clipboard) and a folded Tacit address too;
 //   · the Bitcoin address has a QR code (the same drawing as the page's other codes), in the sheet and in Receive;
 //   · Refresh reads the Bitcoin address again; a row goes to its sheet and puts the Wallet sheet away; the old "connects when you lock BTC" row is gone;
 //   · the Balances box has an id of its own: the ETH form's balance (#w-bal) lands in that form, not in Balances.
@@ -156,12 +156,15 @@ try {
   // Receive, from the Bitcoin sheet the row opened
   await page.click('[data-btcm="receive"]');
   await page.waitForSelector('#btc-form .keyrow', { timeout: 20000 });
-  await page.waitForFunction(() => document.querySelectorAll('#btc-form .keyrow code').length >= 4, null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelectorAll('#btc-form .keyrow code').length >= 5, null, { timeout: 20000 });
   const labels = await page.$$eval('#btc-form .keyrow > .kv:first-child > span:first-child', (es) => es.map((e) => e.textContent.trim()));
-  ok(labels.join('|') === 'Bitcoin address|Tacit address|Public key|Silent payments', `Receive lists the addresses and the public key: ${labels.join(', ')}`);
-  ok((await page.$eval('#btc-form .keyrow:nth-of-type(3) code', (e) => e.textContent.trim())) === PUB, 'its public key is the same one');
+  ok(labels.join('|') === 'Bitcoin address|Ethereum address|Tacit address|Public key|Silent payments', `Receive lists the addresses and the public key: ${labels.join(', ')}`);
+  ok((await page.$eval('#btc-form .keyrow:nth-of-type(4) code', (e) => e.textContent.trim())) === PUB, 'its public key is the same one');
   ok((await page.$eval('#btc-form .keyrow:nth-of-type(1) code', (e) => e.textContent.trim())) === bc, 'and its Bitcoin address the same one');
-  ok(!!(await page.$('#btc-form .keyrow:nth-of-type(1) [data-qr]')) && !(await page.$('#btc-form .keyrow:nth-of-type(2) [data-qr]')), 'with a QR code on the Bitcoin address only');
+  ok((await page.$eval('#btc-form .keyrow:nth-of-type(2) code', (e) => e.textContent.trim())) === acct, 'and its Ethereum address the key\'s own 0x, the one the Wallet sheet and Add ETH show');
+  await page.click('#btc-form .keyrow:nth-of-type(2) [data-copy-addr]');
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === acct && (await page.$$eval('#toast-container .toast', (es) => es.map((e) => e.textContent))).some((t) => t.includes('Ethereum address copied')), 'Copy puts the Ethereum address on the clipboard and says which thing was copied');
+  ok(!!(await page.$('#btc-form .keyrow:nth-of-type(1) [data-qr]')) && (await page.$$('#btc-form [data-qr]')).length === 1, 'with a QR code on the Bitcoin address only');
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors[0] : ''}`);
   await ctx.close();
 } finally { await browser.close(); server.close(); }

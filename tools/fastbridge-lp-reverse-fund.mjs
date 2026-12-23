@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
-const ONE = 10n ** 8n, MAX_TAC = 25n * ONE, DUST = 546;
+const ONE = 10n ** 8n, MAX_TAC = 500n * ONE, DUST = 546;
 export const COIN_MIN = 3000, COIN_MAX = 20000;
 export const tacText = (v) => { const n = BigInt(v), f = (n % ONE).toString().padStart(8, '0').replace(/0+$/, ''); return `${(n / ONE).toString()}${f ? '.' + f : ''}`; };
 export const parseTac = (t) => {
@@ -25,7 +25,7 @@ export const parseTac = (t) => {
   if (!m) throw new Error('--tac must be a decimal amount of TAC, such as 3 or 2.5');
   const n = BigInt(m[1]) * ONE + BigInt((m[2] || '').padEnd(8, '0'));
   if (n <= 0n) throw new Error('--tac must be more than 0');
-  if (n > MAX_TAC) throw new Error(`--tac is held to ${tacText(MAX_TAC)} TAC: this is for a small funding, not a move of stock`);
+  if (n > MAX_TAC) throw new Error(`--tac is held to ${tacText(MAX_TAC)} TAC a run: this funds the reverse side, it is not a move of stock`);
   return n;
 };
 export const parseOutpoint = (s, what) => {

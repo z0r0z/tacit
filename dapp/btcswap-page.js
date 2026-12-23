@@ -8,22 +8,23 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=82196961';
-import { makeLocalStore } from '/fastbridge-client.js?cb=00d4b6bc';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
+import { makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
+import { esploraBtcRoute } from '/esplora-route.js';
 import { makeBtcSwapHolder, holderDone } from '/btcswap-holder.js?cb=ec8dc7eb';
 import { deskClient } from '/btcswap-desk.js?cb=e511951b';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 
 // The desk's URL. None is running yet, so the page offers no swap and asks nothing until this is set.
 export const DESK = null;
-const EXPLORERS = ['https://mempool.space/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api', 'https://mempool.ninja/api', 'https://btcscan.org/api', 'https://mempool.emzy.de/api'];
+const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api', 'https://mempool.ninja/api', 'https://btcscan.org/api', 'https://mempool.emzy.de/api'];
 const enc = new TextEncoder();
 
 export function openBtcSwap({ T, withKey, ux, priv, pubHex, desk = DESK || 'http://localhost:0', fetchImpl = (...a) => fetch(...a), bases = EXPLORERS, hrp = 'bc' }) {
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   if (prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
   const btc = makeEsploraBtcChain({
-    bases, prims, builder: makeAdaptorBtcTx({ prims, kit: tacitKit(T) }), fetchImpl,
+    bases, prims, builder: makeAdaptorBtcTx({ prims, kit: tacitKit(T) }), fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null,
     tacit: T, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]), poolAddress: ux.cfg.pool, binding: ux.chainBindingHex(), keccak256: keccak_256, secp,
   });
   const api = deskClient({ base: desk, fetchImpl });

@@ -295,20 +295,24 @@ test('the TAC bought: the provider\'s share of each buy, pro rata to its part of
 const kvMem = () => { const m = new Map(); return { get: async (id) => (m.has(id) ? JSON.parse(m.get(id)) : null), put: async (r) => { m.set(r.id, JSON.stringify(r)); }, m }; };
 const autoCfg = (env = {}) => ({ recycle: recycleConfig({}, env), skew: skewConfig({}, env), notes: notesConfig({}, env), buyback: buybackConfig({}, env), target: targetConfig({}, env) });
 test('a look: swaps that ended before it began are not counted; then each new one is, the lean follows what is held, and /info carries it all', async () => {
-  const fwd = [{ id: 'old', phase: 'done', quoteId: 'q0', takes: [] }];
+  const fwd = [{ id: 'old', phase: 'done', quoteId: 'q0', amount: '17', takes: [], offer: { evm: { amount: '29000' } } }];
   const rev = [];
   const kv = kvMem();
   let eth = 2n * 10n ** 8n, sats = 30_000_000n;           // 2 ETH and 0.3 BTC (0.009 ETH at this rate): ETH heavy
   const a = makeAutomation({
-    cfg: autoCfg(), kv, rate: () => RATE, fwd: store(fwd), rev: store(rev), fwdQuote: async (id) => (id === 'q1' ? { btcValue: '1000000', evmAmount: '29000', mkt: { num: String(RATE.num), den: String(RATE.den) } } : null),
+    cfg: autoCfg(), kv, rate: () => RATE, fwd: store(fwd), rev: store(rev), fwdQuote: async (id) => (/^q[01]$/.test(id) ? { btcValue: '1000000', evmAmount: '29000', mkt: { num: String(RATE.num), den: String(RATE.den) } } : null),
     ethFree: async () => eth, btcSats: async () => sats, txFee: async () => 700, relayFee: async () => 0n, feeAtMin: { fwd: 87, rev: 95 }, now: () => 5000,
   });
   await a.tick();
-  assert.equal(a.info().stats.swaps, 0, 'the old swap is not counted'); assert.equal(a.skew(), 15);
+  assert.equal(a.info().stats.swaps, 0, 'the old swap is not counted in P&L');
+  assert.equal(a.info().stats.volumeSats, '1000000', 'the old swap is still counted in traversed volume from its canonical quote, not record.amount'); assert.equal(a.skew(), 15);
   fwd.push({ id: 'new', phase: 'done', quoteId: 'q1', takes: [T('t')], offer: { evm: { amount: '29000' } } });
   await a.tick();
   const i = a.info();
   assert.equal(i.stats.swaps, 1); assert.equal(i.stats.feesEarnedSats, String(1000000n - 966667n)); assert.equal(i.stats.networkCostSats, '700');
+  assert.equal(i.stats.volumeSats, '2000000'); assert.equal(i.stats.volumeEth, '58000');
+  assert.equal(i.stats.volumeSwaps, 2); assert.equal(i.stats.volumeForward, 2); assert.equal(i.stats.volumeReverse, 0);
+  assert.deepEqual(i.stats.volumeCoverage, { btcQuoted: 2, ethQuoted: 2, ethKnown: 2, swaps: 2 });
   assert.equal(i.target.reached, false); assert.equal(i.buyback.on, false); assert.equal(i.buyback.routedEth, '0'); assert.equal(i.skewBps, 15);
   assert.ok(i.stats.capacity && i.stats.capacity.eth === String(eth));
   eth = 1000n; sats = 10n ** 9n; await a.tick(); assert.equal(a.skew(), -15, 'BTC heavy: the rate falls');
@@ -381,6 +385,11 @@ test('the daemon\'s wiring: /info gains the totals, the target, the lean and the
     assert.deepEqual((await h({ method: 'GET', path: '/swap/x' })).body, { error: 'not found' });
     const bad = w.wrap(async () => ({ status: 503, body: { error: 'down' } }));
     assert.deepEqual((await bad({ method: 'GET', path: '/info' })).body, { error: 'down' });
+    // an upkeep view that cannot be built leaves /info as the terms alone: it still answers
+    w.auto.info = () => { throw new TypeError("Cannot read properties of null (reading 'first')"); };
+    const unread = await h({ method: 'GET', path: '/info' });
+    assert.equal(unread.status, 200);
+    assert.deepEqual(unread.body, { v: 1, minAmount: '1' });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -388,16 +397,23 @@ test('the daemon\'s wiring: /info gains the totals, the target, the lean and the
 const E = (s) => BigInt(Math.round(Number(s) * 1e8)) * 10n ** 10n;         // ETH -> wei
 const memStore = () => { let rec = null; return { load: async () => rec, save: async (r) => { rec = JSON.parse(JSON.stringify(r)); }, get: () => rec }; };
 function shieldUx(o = {}) {
-  const c = { sent: [], settled: 0, history: 0, checks: 0 };
+  const c = { sent: [], settled: 0, history: 0, checks: 0, status: 0 };
   const ux = {
-    rpc: async (m) => {
+    cfg: { pool: '0xpool' },
+    rpc: async (m, p) => {
       if (m === 'eth_getBalance') return '0x' + o.bal().toString(16);
+      if (m === 'eth_call' && String(p[0].data).startsWith('0x7da9874f')) {          // depositStatus(bytes32): 0 none, 1 pending (the default), 2 consumed
+        c.status++; c.asked = String(p[0].data).slice(10);
+        if (o.statusFails) throw new Error('rpc down');
+        return '0x' + String(typeof o.status === 'function' ? o.status(c) : o.status ?? 1).padStart(64, '0');
+      }
       if (m === 'eth_call') { c.checks++; if (o.dup) throw new Error('execution reverted: 0xad2fa98e'); return '0x'; }
       if (m === 'eth_getTransactionCount') return '0x' + (o.nonce ?? 5).toString(16);
+      if (m === 'eth_gasPrice') return '0x' + (o.gasPrice ?? 10n ** 9n).toString(16);
       if (m === 'eth_getTransactionReceipt') return o.receipt === undefined ? { status: '0x1' } : o.receipt;
       throw new Error('rpc ' + m);
     },
-    buildRouterWrap: async ({ index }) => ({ to: '0xrouter', value: '1', calldata: '0x01', index, permitType: 'native' }),
+    buildRouterWrap: async ({ index }) => ({ to: '0xrouter', value: '1', calldata: '0x01', index, permitType: 'native', depositId: '0x' + String(index).padStart(64, '0') }),
     routerWrap: async ({ amountWei, index }) => { c.sent.push({ amountWei, index }); return { txHash: '0x' + 'aa'.repeat(32), index }; },
     nextWrapIndex: async () => { c.history++; return 7; },
     relay: { state: async () => ({ state: 'ok' }) },
@@ -431,16 +447,21 @@ test('auto-shield waits for a quiet address', async () => {
   assert.equal((await m.s.step()).did, 'shielded'); assert.equal(m.c.sent.length, 1);
 });
 
-test('auto-shield never touches the gas reserve and sends nothing under the smallest chunk', async () => {
+test('auto-shield never touches the gas reserve, keeps back the deposit\'s own gas, and sends nothing under the smallest chunk', async () => {
+  // at 1 gwei the deposit's gas is at most 300000 x (2 x 1 + 1.5) gwei = 0.00105 ETH, kept back with the reserve: the address is never left under the reserve
   let m = mkShield({ bal: () => E('0.5') });
   assert.equal((await m.s.step()).did, 'shielded');
-  assert.equal(m.c.sent[0].amountWei, E('0.48'), 'the balance less the 0.02 reserve');
+  assert.equal(m.c.sent[0].amountWei, E('0.47895'), 'the balance less the 0.02 reserve and the deposit\'s gas');
   m = mkShield({ bal: () => E('0.0399') });
   assert.equal((await m.s.step()).did, 'low'); assert.equal(m.c.sent.length, 0);
   m = mkShield({ bal: () => E('0.04') });
+  assert.equal((await m.s.step()).did, 'low', 'the reserve and the chunk, but not the gas'); assert.equal(m.c.sent.length, 0);
+  m = mkShield({ bal: () => E('0.04105') });
   assert.equal((await m.s.step()).did, 'shielded'); assert.equal(m.c.sent[0].amountWei, E('0.02'));
+  m = mkShield({ bal: () => E('0.5'), gasPrice: 20n * 10n ** 9n });
+  await m.s.step(); assert.equal(m.c.sent[0].amountWei, E('0.46755'), 'more kept back when gas is dearer (300000 x 41.5 gwei)');
   m = mkShield({ bal: () => E('1') }, { FB_LP_AUTO_SHIELD: 'on', FB_LP_SHIELD_RESERVE_ETH: '0.5' });
-  await m.s.step(); assert.equal(m.c.sent[0].amountWei, E('0.5'));
+  await m.s.step(); assert.equal(m.c.sent[0].amountWei, E('0.49895'));
 });
 
 test('auto-shield keeps one deposit in flight and waits the gap before the next', async () => {
@@ -453,6 +474,29 @@ test('auto-shield keeps one deposit in flight and waits the gap before the next'
   const both = await Promise.all([slow.s.step(), slow.s.step()]);
   assert.deepEqual(both.map((x) => x.did).sort(), ['busy', 'shielded']);
   assert.equal((await slow.s.step()).did, 'wait', 'the least gap between deposits');
+});
+
+test('auto-shield from a fresh address: the deposit is sent from that address through the same counter, a restart settles it, and one address cannot shield while another\'s deposit is pending', async () => {
+  const store = memStore(), froms = [];
+  const m = mkShield({ bal: () => E('0.3') }, undefined, store, { sendFrom: async ({ amountWei, index, priv }) => { froms.push({ amountWei, index, priv }); return { txHash: '0x' + 'bb'.repeat(32) }; } });
+  const fresh = { address: '0xfresh1', priv: new Uint8Array(32).fill(2), reserveWei: E('0.002'), minWei: E('0.01') };
+  const r = await m.s.shieldFrom(fresh);
+  assert.equal(r.did, 'shielded');
+  assert.equal(froms.length, 1); assert.equal(froms[0].amountWei, E('0.298'), 'the balance less the gas it keeps'); assert.equal(froms[0].index, 7);
+  assert.equal(m.c.sent.length, 0, 'the address\'s own account sent nothing'); assert.equal(m.c.settled, 1);
+  assert.equal(store.get().nextIndex, 8, 'the one counter moved on');
+  assert.equal((await m.s.shieldFrom({ ...fresh, reserveWei: E('0.3') })).did, 'low', 'nothing under the least');
+  // a deposit from one address is pending: another address waits, the same one carries it on
+  const store2 = memStore();
+  const a = mkShield({ bal: () => E('0.3'), receipt: null }, undefined, store2, { sendFrom: async () => ({ txHash: '0x' + 'cc'.repeat(32) }) });
+  assert.equal((await a.s.shieldFrom(fresh)).did, 'pending');
+  assert.equal((await a.s.shieldFrom({ ...fresh, address: '0xfresh2' })).did, 'busy');
+  assert.equal(store2.get().pending.src, '0xfresh1');
+  const b = mkShield({ bal: () => E('0.3') }, undefined, store2, { sendFrom: async () => { throw new Error('not again'); } });
+  assert.equal((await b.s.step()).did, 'shielded', 'after a restart the address\'s own step settles it, nothing sent again');
+  assert.equal(b.c.settled, 1);
+  const off = mkShield({ bal: () => E('0.3') }, {}, undefined, { sendFrom: async () => ({ txHash: '0x' + 'dd'.repeat(32) }) });
+  assert.equal((await off.s.shieldFrom(fresh)).did, 'off');
 });
 
 test('auto-shield: a restart settles the pending deposit and does not send it again', async () => {
@@ -489,16 +533,61 @@ test('auto-shield: a used index stops it before anything is sent, and says so', 
   assert.equal((await m.s.step()).did, 'halted'); assert.equal(m.c.checks, 1);
 });
 
-test('auto-shield: a settle that fails stops it and is alerted; the deposit is not repeated, a restart settles it', async () => {
+test('auto-shield: a settle that fails is alerted and asked again later, the deposit never repeated; a restart settles it too', async () => {
   const store = memStore();
-  const a = mkShield({ bal: () => E('1'), settleFails: true }, undefined, store);
-  assert.equal((await a.s.step()).did, 'halted'); assert.equal(a.c.sent.length, 1);
-  assert.match(a.alerts[0].msg, /settle did not go through/); assert.equal(a.alerts[0].error, 'relay said no');
-  assert.equal((await a.s.step()).did, 'halted'); assert.equal(a.c.sent.length, 1);
-  const b = mkShield({ bal: () => E('1') }, undefined, store);
+  let t = 1_000_000;
+  const o = { bal: () => E('1'), settleFails: true };
+  const a = mkShield(o, undefined, store, { now: () => t });
+  assert.equal((await a.s.step()).did, 'settle-retry'); assert.equal(a.c.sent.length, 1);
+  assert.match(a.alerts[0].msg, /settle did not go through; the settle is asked again/); assert.equal(a.alerts[0].error, 'relay said no');
+  assert.equal((await a.s.step()).did, 'wait', 'not asked again at once'); assert.equal(a.c.sent.length, 1, 'and no second deposit');
+  t += 601; assert.equal((await a.s.step()).did, 'settle-retry', 'asked again after the wait'); assert.equal(a.alerts.length, 1, 'alerted once, not every try');
+  o.settleFails = false; t += 1300;
+  assert.equal((await a.s.step()).did, 'shielded', 'the relay takes it: shielded, with the deposit made once'); assert.equal(a.c.sent.length, 1);
+  const store2 = memStore();
+  const a2 = mkShield({ bal: () => E('1'), settleFails: true }, undefined, store2, { now: () => t });
+  assert.equal((await a2.s.step()).did, 'settle-retry');
+  const b = mkShield({ bal: () => E('1') }, undefined, store2);
   assert.equal((await b.s.step()).did, 'shielded'); assert.equal(b.c.sent.length, 0);
   const r = mkShield({ bal: () => E('1'), receipt: { status: '0x0' } });
   assert.equal((await r.s.step()).did, 'halted'); assert.match(r.alerts[0].msg, /reverted/);
+});
+
+test('auto-shield: a deposit the pool shows settled already is counted as shielded, not asked to settle again for good', async () => {
+  const store = memStore();
+  let t = 1_000_000;
+  const o = { bal: () => E('1'), settleFails: true };
+  const a = mkShield(o, undefined, store, { now: () => t });
+  assert.equal((await a.s.step()).did, 'settle-retry'); assert.equal(a.c.sent.length, 1); assert.equal(a.alerts.length, 1);
+  assert.equal(a.c.status, 2, 'the pool was asked before the settle and once more when it failed');
+  assert.equal(a.c.asked, '0'.repeat(63) + '7', 'about the deposit of the wrap number the record names');
+  o.status = 2;                                                  // settled some other way: by hand, say
+  t += 1300;
+  const settledBefore = a.c.settled;
+  const r = await a.s.step();
+  assert.deepEqual([r.did, r.amount], ['shielded', 978950000000000000n], 'counted at the amount of the deposit');
+  assert.equal(a.c.settled, settledBefore, 'no settle was asked of the relay for a deposit that is settled');
+  assert.equal(a.c.sent.length, 1, 'and no second deposit');
+  const info = a.s.info(); assert.equal(info.pending, null, 'the record is struck'); assert.deepEqual([info.shielded.count, info.shielded.eth], [1, '0.9789']);
+  assert.equal(a.alerts.length, 2); assert.deepEqual([a.alerts[1].level, a.alerts[1].index], ['info', 7]); assert.match(a.alerts[1].msg, /settled in the pool; the shield goes on/);
+  assert.ok(a.logs.some((x) => /the pool shows the deposit settled already/.test(x.msg)));
+  const kept = store.get(); assert.equal(kept.pending, null); assert.equal(kept.nextIndex, 8, 'the next wrap number is the one after it'); assert.equal(kept.count, 1);
+  assert.notEqual((await a.s.step()).did, 'settle-retry', 'and it does not stay on that record');
+});
+
+test('auto-shield: a settle that errors but that the pool took all the same is counted once, and a status that cannot be read, or says pending, changes nothing', async () => {
+  const taken = mkShield({ bal: () => E('1'), settleFails: true, status: (c) => (c.status >= 2 ? 2 : 1) });
+  assert.equal((await taken.s.step()).did, 'shielded', 'the relay said no, the pool shows it consumed: done, no retry');
+  assert.equal(taken.alerts.length, 0, 'nothing was said before, so nothing is said now'); assert.equal(taken.s.info().shielded.count, 1); assert.equal(taken.s.info().pending, null);
+  const blind = mkShield({ bal: () => E('1'), settleFails: true, statusFails: true });
+  assert.equal((await blind.s.step()).did, 'settle-retry', 'a status that cannot be read: the settle goes on being asked');
+  assert.equal(blind.s.info().shielded.count, 0); assert.equal(blind.alerts.length, 1);
+  const waiting = mkShield({ bal: () => E('1'), settleFails: true, status: 1 });
+  assert.equal((await waiting.s.step()).did, 'settle-retry', 'pending in the pool: still asked again');
+  assert.equal(waiting.s.info().shielded.count, 0);
+  const none = mkShield({ bal: () => E('1'), settleFails: true, status: 0 });
+  assert.equal((await none.s.step()).did, 'settle-retry', 'not a deposit the pool knows: not counted as shielded');
+  assert.equal(none.s.info().shielded.count, 0);
 });
 
 test('auto-shield: ETH that falls with nothing of the provider\'s under way is alerted and nothing is sent that time', async () => {
@@ -523,6 +612,8 @@ test('low-balance alerts: each says what to send where, once per few hours, and 
   assert.equal(watchConfig({}).lowEthUnits, 5_000_000n); assert.equal(watchConfig({}).lowSats, 100000n);
   assert.equal(watchConfig({ FB_LP_ALERT_LOW_ETH: '0.1', FB_LP_ALERT_LOW_SATS: '5' }).lowEthUnits, 10_000_000n);
   assert.throws(() => watchConfig({ FB_LP_ALERT_LOW_SATS: 'x' }), /sats/);
+  assert.equal(watchConfig({}).lowGasWei, undefined, 'half the gas reserve unless set');
+  assert.equal(watchConfig({ FB_LP_ALERT_LOW_GAS_ETH: '0.015' }).lowGasWei, E('0.015'));
   const { w, v, alerts } = mkWatch();
   await w.check(); assert.equal(alerts.length, 0);
   v.free = 1_000_000n; await w.check();
@@ -534,8 +625,10 @@ test('low-balance alerts: each says what to send where, once per few hours, and 
   await w.check(); assert.equal(alerts.length, 3);
   v.sats = 99999n; await w.check();
   assert.match(alerts[3].msg, /Bitcoin is low.*Send BTC to bc1qmain or bc1qrev/);
-  v.pub = E('0.01'); await w.check();
-  assert.match(alerts[4].msg, /gas reserve.*Send ETH to 0xPOOL/);
+  v.pub = E('0.0199'); await w.check();
+  assert.equal(alerts.length, 4, 'a little under the reserve (what a deposit\'s gas leaves) is not low on gas');
+  v.pub = E('0.0099'); await w.check();
+  assert.match(alerts[4].msg, /low on gas: 0\.0099 ETH, under 0\.0100 \(its reserve is 0\.0200\)\. Send ETH to 0xPOOL/);
   assert.deepEqual(w.info().alerting, ['gas', 'sats']);
 });
 
@@ -555,7 +648,7 @@ test('low-balance alerts: /info shows the same facts, and no secret', async () =
   const { w } = mkWatch({ free: 1_000_000n, sats: 7n, pub: E('0.3') });
   await w.check();
   const i = w.info();
-  assert.deepEqual({ ...i, alerting: undefined }, { poolAccount: '0xPOOL', btcAddresses: ['bc1qmain', 'bc1qrev'], freeEth: '0.0100', lowEth: '0.0500', sats: '7', lowSats: '100000', publicEth: '0.3000', gasReserveEth: '0.0200', minChunkEth: '0.0200', alerting: undefined, autoShield: { on: false } });
+  assert.deepEqual({ ...i, alerting: undefined }, { poolAccount: '0xPOOL', btcAddresses: ['bc1qmain', 'bc1qrev'], freeEth: '0.0100', lowEth: '0.0500', sats: '7', lowSats: '100000', publicEth: '0.3000', gasReserveEth: '0.0200', lowGasEth: '0.0100', minChunkEth: '0.0200', alerting: undefined, autoShield: { on: false } });
   assert.deepEqual(i.alerting, ['freeEth', 'sats']);
 });
 

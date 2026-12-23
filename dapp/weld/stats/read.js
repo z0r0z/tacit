@@ -11,6 +11,7 @@ export const A = {
   tacusd: '0x23cACFFAc2674514A6d4F6cD420B4cc2aC921564',
   airdrop: '0x4b4cb98D0C836c2783Ac46f0078b904dab533AE8',
   points: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9',
+  points2: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0',
   evmPool: '0x000000c2A20657CE25f2Ba99737933D031AFBEE9',
 };
 export const ID = { ceth: '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', tac: '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b' };
@@ -45,7 +46,7 @@ export const CHAINS = {
   4663: { rpc: ['https://rpc.mainnet.chain.robinhood.com'], bs: null, final: 3600, slot: 0.1 },
 };
 export const API = 'https://api.tacit.finance';
-const ESPLORA = ['https://mempool.space/api', 'https://blockstream.info/api'];
+const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 const TX_FINAL = 300;
 const BOARD_MAX = 500;
 const TIMED_MAX = 300;
@@ -390,9 +391,11 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     }
 
     async function readPoints() {
-      const [board, [allocated, claimed]] = await Promise.all([api(`/leaderboard?limit=${BOARD_MAX}`), calls(1, [[A.points, SEL.totalAllocated], [A.points, SEL.totalClaimed]])]);
+      // TAC allocated and claimed are the two seasons' distributors' together; season 2's is read on its own, so one that cannot be read leaves season 1's figures as they were
+      const [board, [allocated, claimed], [allocated2, claimed2]] = await Promise.all([api(`/leaderboard?limit=${BOARD_MAX}`), calls(1, [[A.points, SEL.totalAllocated], [A.points, SEL.totalClaimed]]),
+        calls(1, [[A.points2, SEL.totalAllocated], [A.points2, SEL.totalClaimed]]).then(([a, c]) => [BigInt(a), BigInt(c)]).catch(() => [0n, 0n])]);
       const list = Array.isArray(board) ? board : [];
-      return { participants: list.length, full: list.length >= BOARD_MAX, points: list.reduce((s, x) => s + (Number(x.points) || 0), 0), allocated: BigInt(allocated), claimed: BigInt(claimed) };
+      return { participants: list.length, full: list.length >= BOARD_MAX, points: list.reduce((s, x) => s + (Number(x.points) || 0), 0), allocated: BigInt(allocated) + allocated2, claimed: BigInt(claimed) + claimed2 };
     }
 
     async function readLink() {

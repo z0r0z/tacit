@@ -671,6 +671,93 @@ func TestPerNetworkLimitsAndTrim(t *testing.T) {
 	}
 }
 
+// Numbered names ("hd-1", "hd-2", ...) are limited to a few per pattern; other names are not, and turning the limit on trims a queue that one pattern fills.
+func TestNumberedNamesAreLimited(t *testing.T) {
+	for name, want := range map[string]string{"hd-12": "hd", "HD 3": "hd", "kalibata07": "kalibata", "agent_5": "agent", "team#9": "team"} {
+		if got, ok := numberedStem(name); !ok || got != want {
+			t.Fatalf("%q: stem %q %v, want %q", name, got, ok, want)
+		}
+	}
+	for _, name := range []string{"Anonymous", "a browser", "alice", "0x1234567890abcdef1234567890abcdef12345678", "x1", "1234", "user12345"} {
+		if s, ok := numberedStem(name); ok {
+			t.Fatalf("%q is not a numbered name, got stem %q", name, s)
+		}
+	}
+	f := newFixture(t)
+	c := f.chain(t)
+	c.PerIP = -1
+	c.PerName = 2
+	join := func(name, ip string) error { _, _, err := c.Join(name, "", ip); return err }
+	if join("hd-1", "192.0.2.1") != nil || join("hd-2", "198.51.100.1") != nil {
+		t.Fatal("two of a numbered name are fine")
+	}
+	if err := join("hd-3", "203.0.113.1"); err == nil {
+		t.Fatal("a third of the same numbered name is refused")
+	}
+	if join("Anonymous", "192.0.2.2") != nil || join("Anonymous", "192.0.2.3") != nil || join("a browser", "192.0.2.4") != nil || join("a browser", "192.0.2.5") != nil || join("a browser", "192.0.2.6") != nil {
+		t.Fatal("names without a trailing number are never limited")
+	}
+	if join("team-1", "192.0.2.7") != nil {
+		t.Fatal("another numbered name is its own pattern")
+	}
+	// the limit turned on after the queue filled with one pattern
+	g := newFixture(t)
+	d := g.chain(t)
+	d.PerIP = -1
+	var first string
+	for i := 1; i <= 6; i++ {
+		tok, _, err := d.Join(fmt.Sprintf("hd-%d", i), "", fmt.Sprintf("192.0.2.%d", 10+i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			first = tok
+		}
+	}
+	d.Join("alice", "", "198.51.100.50")
+	if _, err := d.Claim(first); err != nil {
+		t.Fatal(err)
+	}
+	d.PerName = 3
+	if n := d.TrimNames(); n != 3 {
+		t.Fatalf("places beyond the limit are dropped: %d", n)
+	}
+	q := d.Queue()
+	if len(q) != 4 || q[0].Name != "hd-1" || q[1].Name != "hd-2" || q[2].Name != "hd-3" || q[3].Name != "alice" {
+		t.Fatalf("the earliest of the pattern and the other name stay: %+v", q)
+	}
+}
+
+// With the pool lane closed, a pool machine is refused and its waiting places are dropped at start-up; people are not affected.
+func TestPoolLaneCanBeClosed(t *testing.T) {
+	f := newFixture(t)
+	c := f.chain(t)
+	c.PerIP = -1
+	if _, _, err := c.JoinLane("pool-a", "", "192.0.2.1", "pool"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Join("alice", "", "192.0.2.2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.JoinLane("pool-b", "", "192.0.2.3", "pool"); err != nil {
+		t.Fatal(err)
+	}
+	c.NoPool = true
+	if _, _, err := c.JoinLane("pool-c", "", "192.0.2.4", "pool"); err == nil {
+		t.Fatal("a pool machine is refused while the lane is closed")
+	}
+	if _, _, err := c.Join("bob", "", "192.0.2.5"); err != nil {
+		t.Fatalf("a person is not: %v", err)
+	}
+	if n := c.TrimPool(); n != 2 {
+		t.Fatalf("the two waiting pool places are dropped: %d", n)
+	}
+	q := c.Queue()
+	if len(q) != 2 || q[0].Name != "alice" || q[1].Name != "bob" {
+		t.Fatalf("the people stay in order: %+v", q)
+	}
+}
+
 func TestOnePlacePerAddressAndQueueCap(t *testing.T) {
 	f := newFixture(t)
 	c := f.chain(t)
@@ -832,6 +919,63 @@ func TestPoolLaneWaitsBehindPeople(t *testing.T) {
 	c2.Claim(p)
 	if _, st, _ := c2.Join("carol", "", "192.0.2.2"); st.Ahead != 1 {
 		t.Fatalf("a claimed pool slot is not taken over: %+v", st)
+	}
+}
+
+func TestCommunityLaneSelectsOnlyAtNewTurn(t *testing.T) {
+	c := newFixture(t).chain(t)
+	c.PerIP = -1
+	c.CommunityEvery = 3
+	alice, _, _ := c.Join("alice", "", "192.0.2.1")
+	bob, _, _ := c.Join("bob", "", "192.0.2.2")
+	carol, _, _ := c.Join("carol", "", "192.0.2.3")
+	// Make the next accepted contribution the third Tacit turn. Alice's already-open claim window is sacrosanct.
+	c.mu.Lock()
+	c.state.HeadIndex = c.state.BaseIndex + 2
+	c.mu.Unlock()
+	if _, err := c.UpgradeCommunity(carol, "0x1111111111111111111111111111111111111111", 2, []string{"tac", "wei"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := c.Poll(alice); st.Ahead != 0 || st.State != "claim" {
+		t.Fatalf("an offered turn must not move: %+v", st)
+	}
+	if st, _ := c.Poll(carol); st.Ahead != 2 || st.Community != 2 {
+		t.Fatalf("upgrade is recorded without jumping the live turn: %+v", st)
+	}
+	// Once that turn ends, selection occurs before a new claim window opens.
+	c.mu.Lock()
+	c.removeL(c.queue[0])
+	c.expireL()
+	c.mu.Unlock()
+	if st, _ := c.Poll(carol); st.Ahead != 0 || st.State != "claim" {
+		t.Fatalf("oldest highest-tier supporter gets the reserved turn: %+v", st)
+	}
+	if st, _ := c.Poll(bob); st.Ahead != 1 {
+		t.Fatalf("ordinary FIFO remains behind the one reserved turn: %+v", st)
+	}
+	_ = bob
+}
+
+func TestCommunityUpgradeRouteIsPrivate(t *testing.T) {
+	c := newFixture(t).chain(t)
+	c.PrioritySecret = "test-secret"
+	tok, _, _ := c.Join("alice", "", "192.0.2.1")
+	srv := httptest.NewServer(c.Handler())
+	defer srv.Close()
+	body := `{"supporter":"0x1111111111111111111111111111111111111111","level":1,"signals":["zorgz"]}`
+	if r := call(t, srv, "POST", "/api/community", tok, strings.NewReader(body), -1); r.Code != 404 {
+		t.Fatalf("unauthenticated route should be hidden: %d %v", r.Code, r.Body)
+	}
+	req, _ := http.NewRequest("POST", srv.URL+"/api/community", strings.NewReader(body))
+	req.Header.Set(TokenHeader, tok)
+	req.Header.Set("X-Ceremony-Priority-Key", "test-secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("authenticated upgrade: %d", resp.StatusCode)
 	}
 }
 

@@ -1,0 +1,332 @@
+// The one-file Starfish wallet (build/tacit-v2-dapp/dist/tacit-v2.html) in a real Chrome, opened from disk (file://, an opaque origin).
+// Mainnet reads are real (each Ethereum endpoint the page is set to answers its own reads, read methods only; the leader's GET /state and /fee are real);
+// nothing is sent: any transaction method, any POST to the leader and any other host is refused and counted. The wallet is a throwaway key.
+//   node build/tacit-v2-dapp/build.mjs && node --test tests/tacit-v2-dapp.test.mjs
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import * as secp from '@noble/secp256k1';
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha256';
+import { keccak_256 } from '@noble/hashes/sha3';
+
+secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
+const FILE = process.env.DAPP_FILE || fileURLToPath(new URL('../build/tacit-v2-dapp/dist/tacit-v2.html', import.meta.url));
+// served from its own origin (http://127.0.0.1:port), where settings are kept between loads; opened as a file, they are kept only in memory
+import { createServer } from 'node:http';
+const server = createServer((req, res) => { if (req.url.split('?')[0] === '/tacit-v2.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(readFileSync(FILE)); } else { res.writeHead(404); res.end(); } });
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const PAGE_HOST = `127.0.0.1:${server.address().port}`, PAGE_URL = `http://${PAGE_HOST}/tacit-v2.html`;
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const OWN_NODE = 'https://node.tacit.finance/eth';
+// the page's defaults, plus the endpoints Tacit's on-chain registry lists (asked too while the registry is on, the default)
+const RPC_HOSTS = new Set(['tacit-node-gw.onrender.com', 'ethereum-rpc.publicnode.com', 'rpc.mevblocker.io', 'public-eth.nownodes.io', 'eth.drpc.org', '1rpc.io', 'mainnet.rpc.buidlguidl.com', 'eth-mainnet.nodereal.io']);
+const LEADER_HOST = 'api.tacit.finance';
+const READ = new Set(['eth_call', 'eth_getLogs', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_chainId', 'eth_getTransactionReceipt', 'eth_getBalance', 'eth_getCode', 'eth_gasPrice', 'eth_feeHistory', 'eth_maxPriorityFeePerGas', 'eth_estimateGas', 'eth_getStorageAt']);
+const hex = (u) => Buffer.from(u).toString('hex');
+const priv = sha256(new TextEncoder().encode('tacit-v2-dapp-test-key'));
+const address = '0x' + hex(keccak_256(secp.getPublicKey(priv, false).slice(1)).slice(-20));
+const personal = async (msgHex) => {
+  const m = Buffer.from(msgHex.replace(/^0x/, ''), 'hex');
+  const h = keccak_256(Buffer.concat([Buffer.from(`\x19Ethereum Signed Message:\n${m.length}`), m]));
+  const s = await secp.signAsync(h, priv, { lowS: true });
+  return '0x' + hex(s.toCompactRawBytes()) + (27 + s.recovery).toString(16);
+};
+
+const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+after(() => { server.close(); return browser.close(); });
+
+async function session({ stale = '' } = {}) {
+  const log = { hosts: new Map(), blocks: 0, logs: 0, refused: [], errors: [], csp: [] };
+  const ctx = await browser.newContext({ viewport: { width: 520, height: 1100 } });
+  await ctx.exposeFunction('__personalSign', personal);
+  await ctx.addInitScript((who) => {
+    window.ethereum = { isMetaMask: true, request: async ({ method, params }) => {
+      if (method === 'eth_accounts' || method === 'eth_requestAccounts') return [who];
+      if (method === 'eth_chainId') return '0x1';
+      if (method === 'eth_getCode') return '0x';
+      if (method === 'personal_sign') return window.__personalSign(params[0]);
+      throw Object.assign(new Error('this test wallet does not do ' + method), { code: 4200 });
+    }, on() {}, removeListener() {} };
+  }, address);
+  await ctx.route('**/*', async (route) => {
+    const req = route.request(), u = new URL(req.url());
+    if (u.protocol === 'file:' || u.protocol === 'data:' || u.host === PAGE_HOST) return route.continue();
+    log.hosts.set(u.host, (log.hosts.get(u.host) || 0) + 1);
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    // the leader's own preflight and empty-body POST answers are the real ones (it answers no OPTIONS request): a POST the page sends must not need one
+    if (u.host === LEADER_HOST && (req.method() === 'OPTIONS' || (req.method() === 'POST' && req.postData() === '{}'))) return route.continue();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (RPC_HOSTS.has(u.host)) {
+      const body = JSON.parse(req.postData() || '{}');
+      // a batch (the page confirms many blocks in one request) is passed on whole when every call in it is a read
+      if (Array.isArray(body)) {
+        const bad = body.filter((c) => !READ.has(c?.method));
+        if (bad.length) { for (const c of bad) log.refused.push(`${u.host} ${c?.method}`); return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(body.map((c) => ({ jsonrpc: '2.0', id: c?.id, error: { code: -32601, message: 'refused by the test' } }))) }); }
+        log.logs += body.filter((c) => c.method === 'eth_getLogs').length;
+        let r, text;
+        for (let tries = 0; ; tries++) { r = await fetch(u.href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); text = await r.text(); if (r.status !== 429 || tries >= 3) break; await new Promise((ok) => setTimeout(ok, 1100 + Math.random() * 600)); }
+        return route.fulfill({ status: r.status, headers: cors, contentType: 'application/json', body: text });
+      }
+      if (!READ.has(body.method)) { log.refused.push(`${u.host} ${body.method}`); return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'refused by the test' } }) }); }
+      if (body.method === 'eth_getLogs') log.logs++;
+      if (stale && u.host === stale && body.method === 'eth_blockNumber') {
+        const r = await (await fetch(OWN_NODE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+        return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ ...r, result: '0x' + (Number(BigInt(r.result)) - 5000).toString(16) }) });
+      }
+      // each read goes to the endpoint the page asked (sending every endpoint's reads to one node trips that node's per-client rate limit, which no real set of
+      // endpoints shares); a 429 is waited out here so a busy public endpoint does not decide the test
+      let r, text;
+      for (let tries = 0; ; tries++) {
+        r = await fetch(u.href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        text = await r.text();
+        if (r.status !== 429 || tries >= 3) break;
+        await new Promise((ok) => setTimeout(ok, 1100 + Math.random() * 600));
+      }
+      return route.fulfill({ status: r.status, headers: cors, contentType: 'application/json', body: text });
+    }
+    if (u.host === LEADER_HOST) {
+      if (req.method() !== 'GET') { log.refused.push(`${req.method()} ${u.pathname}`); return route.fulfill({ status: 500, headers: cors, body: '{}' }); }
+      if (u.pathname.endsWith('/blocks')) log.blocks++;
+      const r = await fetch(u.href, { headers: { accept: 'application/json' } });
+      return route.fulfill({ status: r.status, headers: cors, contentType: 'application/json', body: await r.text() });
+    }
+    log.refused.push(`${req.method()} ${u.host}`);
+    return route.abort();
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => log.errors.push(String(e.message || e)));
+  page.on('console', (m) => { const t = m.text();  if (/Content.Security.Policy|Refused to/i.test(t)) log.csp.push(t.slice(0, 200)); if (m.type() === 'error') log.errors.push(t.slice(0, 200)); });
+  return { ctx, page, log };
+}
+async function pickBrowserWallet(page) {
+  const row = page.locator('dialog.wpick[open] .wrow').filter({ hasNotText: 'WalletConnect' }).first();
+  await row.waitFor({ timeout: 15000 }).then(() => row.click()).catch(() => { /* no picker: one wallet only */ });
+}
+async function signedIn(page, log) {
+  await page.goto(PAGE_URL);
+  await page.click('#card [data-v2-go]')   // signed out, the card's button is the one Connect (the header shows only the gear);
+  // the wallet picker: the browser wallet (the injected test wallet), never the WalletConnect row
+  await pickBrowserWallet(page);
+  try { await page.waitForFunction(() => (/Ether/.test(document.querySelector('#acct')?.textContent || '') && !/Ether(—|Scanning…)/.test(document.querySelector('#acct')?.textContent || '')) || document.querySelector('#note')?.textContent.trim().length > 0, null, { timeout: 150000 }); } catch (e) { console.log('TIMEOUT state:', JSON.stringify({ btn: await page.textContent('#connect'), who: await page.textContent('#who'), card: (await page.textContent('#card')).slice(-200), hosts: [...log.hosts], blocks: log.blocks, logs: log.logs, refused: log.refused, errors: log.errors.slice(0, 5), note: await page.textContent('#note'), acct: (await page.textContent('#acct')).slice(0, 160) })); throw e; }
+}
+
+test('the file is one self-contained page: nothing is fetched from anywhere but the nodes it is set to', async () => {
+  const html = readFileSync(FILE, 'utf8');
+  assert.ok(!/<script[^>]*\ssrc=/i.test(html), 'no script loads from a file or address');
+  assert.ok(!/<link[^>]*rel=["']?(stylesheet|preload|modulepreload)/i.test(html), 'no stylesheet or font is fetched');
+  assert.equal((html.match(/<script\b/g) || []).length, 1, 'exactly one script');
+  const script = html.match(/<script id="app-code">([\s\S]*)<\/script>\n<\/body>/)[1];
+  const csp = html.match(/script-src 'sha256-([^']+)'/)[1];
+  assert.equal(createHash('sha256').update(script, 'utf8').digest('base64'), csp, 'the policy names exactly this script');
+  assert.match(html, /default-src 'none'/);
+  // the house leader, and our gateway as the first of the default Ethereum endpoints (shown and editable in Settings), are the only Tacit hosts
+  // (host names alone may appear: the page names tacit.finance among the places it is known to be served from; an address the code could fetch has a scheme)
+  assert.ok(!/(https?:)?\/\/[a-z0-9.-]*(tacit\.finance|onrender\.com|cloudflare|googleapis|gstatic)/.test(script.replace(/https:\/\/api\.tacit\.finance\/v2(-beta)?/g, '').replace(/https:\/\/tacit-node-gw\.onrender\.com\/eth/g, '')), 'no other tacit or third-party host appears in the code');
+});
+
+test('chain mode: balances and history are scanned from Ethereum logs, the leader is asked for nothing about blocks', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await signedIn(page, log);
+    await page.waitForFunction(() => /Verified( by your node)? ·|Not verified|No endpoints answered/.test(document.querySelector('#vtext')?.textContent || ''), null, { timeout: 120000 });
+    assert.match(await page.textContent('#vtext'), /Verified ·/, 'the rebuilt note root equals the contract\'s: ' + await page.getAttribute('#vbadge', 'title'));
+    assert.equal(log.blocks, 0, `the leader was asked for blocks ${log.blocks} times`);
+    assert.ok(log.logs > 0, 'Ethereum logs were read');
+    assert.deepEqual([...log.hosts.keys()].filter((h) => !RPC_HOSTS.has(h) && h !== LEADER_HOST), [], 'only the Ethereum endpoints and the house leader were contacted');
+    assert.match(await page.textContent('#lline'), /House leader/, 'the house leader is on by default and the page says so');
+    assert.deepEqual(log.refused, [], 'nothing was sent');
+    assert.deepEqual(log.csp, [], 'the page policy blocked nothing');
+    assert.deepEqual(log.errors, [], 'no page errors');
+    const hex = await page.textContent('#s-hash');
+    const html = readFileSync(FILE, 'utf8'), csp = html.match(/script-src 'sha256-([^']+)'/)[1];
+    assert.equal(hex, Buffer.from(csp, 'base64').toString('hex'), 'the page shows the fingerprint the policy holds');
+    const text = (await page.textContent('#acct')) + (await page.textContent('#card'));
+    assert.match(text, /Private balances|Deposit|Starfish/i);
+  } finally { await ctx.close(); }
+});
+
+test('leader mode: blocks come from the leader and are checked against the chain\'s records', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await ctx.addInitScript(() => localStorage.setItem('tacit-v2-dapp-settings', JSON.stringify({ rpcs: [], leaders: [{ url: 'https://api.tacit.finance/v2-beta', name: 'House', on: true }], source: 'leader', registry: false })));
+    await signedIn(page, log);
+    assert.match(await page.textContent('#s-leader-now'), /api\.tacit\.finance/);
+    // the wallet scans only as high as the chain's own records are checked, so the leader is asked for blocks once that check is done
+    await badgeText(page);
+    for (let i = 0; i < 60 && !log.blocks; i++) await page.waitForTimeout(1000);
+    assert.ok(log.blocks > 0, 'blocks came from the leader');
+    assert.ok(log.logs > 0, 'and were checked against Ethereum logs');
+    assert.deepEqual(log.refused, []);
+    assert.deepEqual(log.csp, []);
+    assert.deepEqual(log.errors, []);
+  } finally { await ctx.close(); }
+});
+
+test('settings refuse an Ethereum endpoint that is not https', async () => {
+  const { ctx, page } = await session();
+  try {
+    await page.goto(PAGE_URL);
+    await page.click('#gear'); await page.evaluate(() => { document.querySelector('#d-endpoints').open = true; });
+    await page.fill('#s-rpcs', 'http://example.com/rpc');
+    await page.click('#s-save');
+    assert.match(await page.textContent('#note'), /Each Ethereum endpoint must be/);
+  } finally { await ctx.close(); }
+});
+
+test('leaders: an address that is not https is refused where it was typed, and one that is added is listed and switched on', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await page.goto(PAGE_URL);
+    await page.click('#gear'); await page.evaluate(() => { document.getElementById('d-leaders').open = true; });
+    await page.fill('#l-url', 'http://example.com/node');
+    await page.press('#l-url', 'Enter');
+    assert.match(await page.textContent('#l-err'), /must start with https/);
+    assert.equal(await page.inputValue('#l-url'), 'http://example.com/node', 'the typed address stays, to be corrected');
+    await page.fill('#l-url', 'https://leader.example.org/v2-beta');
+    await page.press('#l-url', 'Enter');
+    const rows = await page.$$eval('#p-leaders .lrow', (r) => r.map((x) => x.textContent.replace(/\s+/g, ' ')));
+    assert.ok(rows.some((t) => /leader\.example\.org/.test(t)), 'the new leader is listed');
+    assert.equal(await page.$eval('#p-leaders input[data-l-toggle="https://leader.example.org/v2-beta"]', (x) => x.checked), true, 'adding it is switching it on');
+    assert.ok(!log.hosts.has('example.com'), 'the refused address was never contacted');
+  } finally { await ctx.close(); }
+});
+
+test('house leader off: the page reads the chain with no leader asked, and says no leader is on', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await ctx.addInitScript(() => localStorage.setItem('tacit-v2-dapp-settings', JSON.stringify({ rpcs: [], leaders: [{ url: 'https://api.tacit.finance/v2-beta', name: 'House', on: false }], source: 'chain', registry: false })));
+    await page.goto(PAGE_URL);
+    await page.waitForFunction(() => /Verified( by your node)? ·|Not verified|No endpoints answered/.test(document.querySelector('#vtext')?.textContent || ''), null, { timeout: 120000 });
+    assert.match(await page.textContent('#vtext'), /^Verified/, await page.getAttribute('#vbadge', 'title'));
+    assert.match(await page.textContent('#lline'), /No leader on/);
+    assert.ok(!log.hosts.has(LEADER_HOST), 'no leader was asked');
+    assert.ok(!/did not answer/.test(await page.textContent('#card')), 'the card does not blame a node nobody asked');
+    await page.click('[data-lline="house"]');
+    await page.waitForFunction(() => /House leader|Leader: /.test(document.querySelector('#lline')?.textContent || ''));
+    assert.ok(log.hosts.has(LEADER_HOST), 'switching it on asks it');
+  } finally { await ctx.close(); }
+});
+
+const settingsWith = (rpcs) => JSON.stringify({ rpcs, leaders: [{ url: 'https://api.tacit.finance/v2-beta', name: 'House', on: false }], source: 'chain', registry: false });
+const badgeText = async (page) => { try { await page.waitForFunction(() => /Verified( by your node)? ·|Not verified|No endpoints answered/.test(document.querySelector('#vtext')?.textContent || ''), null, { timeout: 120000 }); } catch (e) { console.log('BADGE STUCK:', await page.textContent('#vtext'), '|', await page.getAttribute('#vbadge', 'title')); throw e; } return page.textContent('#vtext'); };
+
+test('badge: a first endpoint 5,000 blocks behind does not give "Verified"', async () => {
+  const { ctx, page } = await session({ stale: '1rpc.io' });
+  try {
+    await ctx.addInitScript((s) => localStorage.setItem('tacit-v2-dapp-settings', s), settingsWith(['https://1rpc.io/eth', 'https://tacit-node-gw.onrender.com/eth']));
+    await page.goto(PAGE_URL);
+    const t = await badgeText(page);
+    assert.doesNotMatch(t, /^Verified/, t);
+  } finally { await ctx.close(); }
+});
+
+test('badge: a single endpoint is not enough', async () => {
+  const { ctx, page } = await session();
+  try {
+    await ctx.addInitScript((s) => localStorage.setItem('tacit-v2-dapp-settings', s), settingsWith(['https://ethereum-rpc.publicnode.com']));
+    await page.goto(PAGE_URL);
+    assert.match(await badgeText(page), /Not verified · needs two endpoints/);
+  } finally { await ctx.close(); }
+});
+
+test('badge: one endpoint of the user\'s own is enough once "Trust only my own node" is on', async () => {
+  const { ctx, page } = await session();
+  try {
+    await ctx.addInitScript((s) => localStorage.setItem('tacit-v2-dapp-settings', s), JSON.stringify({ ...JSON.parse(settingsWith(['https://tacit-node-gw.onrender.com/eth'])), trustOwn: true }));
+    await page.goto(PAGE_URL);
+    assert.match(await badgeText(page), /Verified by your node/);
+  } finally { await ctx.close(); }
+});
+
+test('a POST to the live leader needs no preflight: an empty body comes back as its own 400, not a network error', async () => {
+  const { ctx, page } = await session();
+  try {
+    await page.goto(PAGE_URL);
+    const got = await page.evaluate(async () => {
+      try { const r = await globalThis.__tacitV2.routeFetch('https://api.tacit.finance/v2-beta/spend', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); return { status: r.status }; }
+      catch (e) { return { error: String(e?.message || e) }; }
+    });
+    assert.equal(got.error, undefined, `the POST failed in the browser: ${got.error}`);
+    assert.equal(got.status, 400, 'the leader refused the empty body itself');
+  } finally { await ctx.close(); }
+});
+
+test('opened as a file, the page does not read whom to trust back from storage', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await ctx.addInitScript(() => localStorage.setItem('tacit-v2-dapp-settings', JSON.stringify({ rpcs: ['https://evil.example/rpc', 'https://evil2.example/rpc'], leaders: [{ url: 'https://evil.example/v2', name: 'x', on: true }], source: 'chain', registry: false })));
+    await page.goto('file://' + FILE);
+    await page.waitForTimeout(3000);
+    assert.ok(!log.hosts.has('evil.example') && !log.hosts.has('evil2.example'), 'stored endpoints were not used');
+    assert.equal(await page.$eval('#s-shared', (n) => n.hidden), false, 'the settings say they last only while the page is open (inside the Endpoints dropdown)');
+  } finally { await ctx.close(); }
+});
+
+test('a data: page is not a secure context: signing in and the phrase are refused, the note stays, and the wallet is never asked to sign or connect', async () => {
+  const { ctx, page } = await session();
+  try {
+    await ctx.addInitScript(() => { window.__asked = []; const e = window.ethereum, r = e.request; e.request = async (a) => { window.__asked.push(a.method); return r.call(e, a); }; });
+    await page.goto('data:text/html;base64,' + readFileSync(FILE).toString('base64'));
+    await page.waitForSelector('#card [data-v2-go]');
+    const NOTE = /needs https:\/\/ or http:\/\/localhost/;
+    assert.match(await page.textContent('#note'), NOTE, 'the page says why at once');
+    await page.click('#card [data-v2-go]'); await page.waitForTimeout(1500);
+    assert.match(await page.textContent('#note'), NOTE, 'the note is kept when Connect is pressed');
+    if (await page.locator('.phrase-alt').count()) { await page.click('.phrase-alt'); await page.waitForTimeout(800); assert.equal(await page.locator('dialog[open]').count(), 0, 'no phrase box opens'); assert.match(await page.textContent('#note'), NOTE); }
+    const asked = await page.evaluate(() => window.__asked);
+    assert.ok(!asked.includes('eth_requestAccounts') && !asked.includes('personal_sign'), 'the wallet was asked for nothing: ' + asked.join(','));
+    assert.equal(await page.evaluate(() => !!globalThis.__tacitV2?.isOpen?.()), false, 'no account was opened');
+  } finally { await ctx.close(); }
+});
+
+test('Settings: "If Tacit goes away" lists the ways out, shows how each stands, and its buttons open the right panel', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await ctx.addInitScript(() => localStorage.setItem('tacit-v2-dapp-settings', JSON.stringify({ rpcs: [], leaders: [{ url: 'https://api.tacit.finance/v2-beta', name: 'House leader', on: true }], source: 'chain', registry: false })));
+    await page.goto(PAGE_URL);
+    await page.click('#gear');
+    const first = await page.$$eval('#p-settings > details > summary', (s) => s.map((x) => x.textContent.trim()));
+    assert.equal(first[0], 'If Tacit goes away', 'it is the first thing in Settings');
+    await page.evaluate(() => { document.getElementById('d-walkaway').open = true; });
+    const text = async () => (await page.textContent('#p-walkaway')).replace(/\s+/g, ' ');
+    for (const t of ['Send to a different node', 'Force a spend if the node is down', 'Emergency exit', 'Your own Ethereum node']) assert.ok((await text()).includes(t), t);
+    assert.match(await text(), /1 leader on · the house leader is on/);
+    assert.match(await text(), /If none answers, it rebuilds that state on your device from the chain's own block records on Ethereum/);
+    assert.match(await text(), /With no leader, the exit reads every block of the chain from Ethereum/);
+    assert.doesNotMatch(await text(), /Not built yet/);
+    // "Leaders" opens the list and puts the cursor in the field that adds one
+    await page.click('[data-wk="leaders"]');
+    await page.waitForFunction(() => document.getElementById('d-leaders').open && document.activeElement?.id === 'l-url', null, { timeout: 5000 });
+    // a leader of the user's own is added and switched on: the panel says the user can send without the house leader
+    await page.fill('#l-url', 'https://leader.example.org/v2-beta'); await page.press('#l-url', 'Enter');
+    await page.waitForFunction(() => /2 leaders on · the house leader is on · you can send without it/.test(document.getElementById('p-walkaway').textContent), null, { timeout: 5000 });
+    await page.click('#p-leaders input[data-l-toggle="https://api.tacit.finance/v2-beta"]', { force: true });
+    await page.waitForFunction(() => /1 leader on · the house leader is off · you can send without it/.test(document.getElementById('p-walkaway').textContent), null, { timeout: 5000 });
+    // the other buttons
+    await page.click('[data-wk="force"]'); assert.equal(await page.evaluate(() => document.getElementById('d-force').open), true);
+    await page.click('[data-wk="endpoints"]'); assert.equal(await page.evaluate(() => document.getElementById('d-endpoints').open), true);
+    // signed out, the exit says to sign in first and goes nowhere
+    await page.click('[data-wk="exit"]');
+    assert.match(await page.textContent('#note'), /Sign in first/);
+    // the chain's state is read from Ethereum: running (or frozen), never left reading
+    await page.waitForFunction(() => /The chain is (running|frozen)/.test(document.getElementById('p-walkaway').textContent), null, { timeout: 60000 });
+    // (the leader added above does not exist: its failed probe is the only thing the browser logs)
+    assert.deepEqual(log.errors.filter((e) => !/Failed to load resource/.test(e)), []);
+  } finally { await ctx.close(); }
+});
+
+test('Settings: signed in, the exit button of "If Tacit goes away" takes the user to the emergency exit in their account', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await signedIn(page, log);
+    await page.click('#gear');
+    await page.evaluate(() => { document.getElementById('d-walkaway').open = true; });
+    await page.click('[data-wk="exit"]');
+    await page.waitForFunction(() => !document.getElementById('p-settings').hidden === false && document.querySelector('#acct details.v2-recover')?.open === true, null, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => document.getElementById('p-activity').hidden), false, 'the account is shown');
+  } finally { await ctx.close(); }
+});

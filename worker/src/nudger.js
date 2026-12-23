@@ -6,6 +6,8 @@
 // digest went out, so a retried digest posts nothing twice and a half-posted one still shows in the report).
 
 export const NUDGE_PREFIX = 'nudge:';
+// Every message the bot posts to the review channel is SILENT: no previews (SUPPRESS_EMBEDS, 4) and no push or desktop notification for anyone (SUPPRESS_NOTIFICATIONS, 4096). Members can still read it; their own notification settings no longer matter.
+export const SILENT = 4 | 4096;
 export const NUDGE_LABELS = Object.freeze({ useful: 'Useful', noise: 'Noise', known: 'Already known' });
 
 const MAX_FINDINGS = 8, MAX_BODY = 40_000, KEEP_SECONDS = 120 * 86400, MAX_REPORT_DAYS = 120;
@@ -56,7 +58,26 @@ export function parseDigest(b) {
   return { digest: { day, reviewed, unit: UNITS.includes(b.unit) ? b.unit : 'commit', findings } };
 }
 
-export function renderFinding(f) {
+export const sendBotMessage = (env, message, fetchImpl = fetch) => sendMessage(env, message, fetchImpl);
+export const sendBotMessageTo = (env, channelId, message, fetchImpl = fetch) => sendMessage(env, message, fetchImpl, channelId);   // (a reply under a report in #bugs)
+
+// A public thread on a message (POST /channels/{channel}/messages/{message}/threads): { ok, id }, or { ok: false, status, error }. The name is cut to Discord's 100 characters. It stays open for a week
+// (7 days is tried first; a server that does not take that is asked for a day).
+export async function createBotThread(env, channelId, messageId, name, fetchImpl = fetch) {
+  const url = `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}/threads`;
+  for (const days of [10080, 1440]) {
+    let res;
+    try { res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: String(name || 'thread').replace(/\s+/g, ' ').trim().slice(0, 100) || 'thread', auto_archive_duration: days }), signal: AbortSignal.timeout(8000) }); }
+    catch { return { ok: false, status: 0, error: 'discord did not answer' }; }
+    let data = {}; try { data = await res.json(); } catch {}
+    if (res.ok) return { ok: true, id: String(data?.id || '') };
+    if (res.status !== 400 || days === 1440) return { ok: false, status: res.status, error: String(data?.message || 'discord refused').slice(0, 120) };
+  }
+  return { ok: false, status: 400, error: 'discord refused' };
+}
+
+// opts.fix adds a "Prepare a fix" button (only when the code agent is switched on: see pr-agent.js)
+export function renderFinding(f, opts = {}) {
   const where = f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\`` : '';
   const lines = [
     `**${f.severity} · ${STATUS_TEXT[f.status]}**${f.by ? ` · by ${f.by}` : ''} ${where}${f.commit ? ` · \`${f.commit.slice(0, 7)}\`` : ''}${f.subject ? ` ${f.subject}` : ''}`,
@@ -67,26 +88,29 @@ export function renderFinding(f) {
   return {
     content: lines.join('\n').slice(0, 1900),
     allowed_mentions: { parse: [] },
-    flags: 4,
-    components: [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${f.id}` })) }],
+    flags: SILENT,
+    components: [{ type: 1, components: [...Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${f.id}` })),
+      ...(opts.fix ? [{ type: 2, style: 1, label: 'Prepare a fix', custom_id: `${NUDGE_PREFIX}fix:${f.id}` }] : [])] }],
   };
 }
 
 export const renderQuiet = (day, reviewed, unit = 'commit') => ({
   content: `Nothing worth a look today: ${reviewed} ${unit}${reviewed === 1 ? '' : 's'} reviewed (${day}).`,
   allowed_mentions: { parse: [] },
-  flags: 4,
+  flags: SILENT,
 });
 
-export const renderPing = () => ({ content: 'The review channel is connected.', allowed_mentions: { parse: [] }, flags: 4 });
+export const renderPing = () => ({ content: 'The review channel is connected.', allowed_mentions: { parse: [] }, flags: SILENT });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // POST one message as the bot; a rate-limited reply is waited out once.
-async function sendMessage(env, message, fetchImpl) {
-  const url = `https://discord.com/api/v10/channels/${env.NUDGER_CHANNEL_ID}/messages`;
+async function sendMessage(env, message, fetchImpl, channelId = env.NUDGER_CHANNEL_ID) {   // (exported below as sendBotMessage, for the code agent's reports)
+  const url = `https://discord.com/api/v10/channels/${channelId}/messages`;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
+    let res;
+    try { res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message), signal: AbortSignal.timeout(8000) }); }
+    catch { return { ok: false, status: 0, error: 'discord did not answer' }; }
     if (res.status === 429 && attempt === 0) {
       let wait = 1;
       try { wait = Number((await res.json())?.retry_after) || 1; } catch {}
@@ -100,6 +124,31 @@ async function sendMessage(env, message, fetchImpl) {
   }
   return { ok: false, status: 429, error: 'rate limited' };
 }
+
+// Read, or change, one message the bot posted in the review channel (the code agent's report is edited when its pull request closes). A rate-limited reply is waited out once.
+// -> { ok, content } for a read, { ok } for an edit; { ok: false, status, error } otherwise (status 404: the message is gone).
+async function botMessageCall(env, id, method, body, fetchImpl, channelId = env.NUDGER_CHANNEL_ID) {
+  if (!/^\d{17,20}$/.test(String(id || '')) || !/^\d{17,20}$/.test(String(channelId || ''))) return { ok: false, status: 0, error: 'no message id' };
+  const url = `https://discord.com/api/v10/channels/${channelId}/messages/${id}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let res;
+    try { res = await fetchImpl(url, { method, headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(8000) }); }
+    catch { return { ok: false, status: 0, error: 'discord did not answer' }; }
+    if (res.status === 429 && attempt === 0) {
+      let wait = 1;
+      try { wait = Number((await res.json())?.retry_after) || 1; } catch {}
+      await sleep(Math.min(5, Math.max(0, wait)) * 1000);
+      continue;
+    }
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) return { ok: false, status: res.status, error: String(data?.message || 'discord refused').slice(0, 120) };
+    return { ok: true, content: String(data?.content ?? ''), author: data?.author ? { id: String(data.author.id || ''), bot: !!data.author.bot } : null, type: Number(data?.type ?? 0), replyTo: data?.message_reference?.message_id ? String(data.message_reference.message_id) : null };
+  }
+  return { ok: false, status: 429, error: 'rate limited' };
+}
+export const getBotMessage = (env, id, fetchImpl = fetch, channelId) => botMessageCall(env, id, 'GET', null, fetchImpl, channelId);
+export const editBotMessage = (env, id, patch, fetchImpl = fetch, channelId) => botMessageCall(env, id, 'PATCH', patch, fetchImpl, channelId);
 
 // One line to show the channel is wired up end to end; it records nothing, so it never takes a day's place.
 export async function postPing(env, fetchImpl = fetch) {
@@ -124,7 +173,7 @@ export async function postDigest(env, digest, fetchImpl = fetch) {
   for (const f of digest.findings) {
     const key = `nudge:f:${f.id}`;
     if (await env.REGISTRY_KV.get(key)) { posted.push(f.id); continue; }
-    const r = await sendMessage(env, renderFinding(f), fetchImpl);
+    const r = await sendMessage(env, renderFinding(f, { fix: !!env.GITHUB_DISPATCH_TOKEN && !!(env.IMPROVE_USER_IDS || env.IMPROVE_ROLE_IDS) }), fetchImpl);
     if (!r.ok) return { status: 502, body: { ok: false, error: r.error, posted } };
     await env.REGISTRY_KV.put(key, JSON.stringify({ ...f, day: digest.day, message: r.id, posted_at: Date.now(), label: null }), { expirationTtl: KEEP_SECONDS });
     posted.push(f.id);
@@ -160,15 +209,17 @@ export async function labelsReport(env, since, now = new Date()) {
   const start = Number.isNaN(asked.getTime()) ? new Date(now.getTime() - 30 * 86400_000) : new Date(Math.max(asked.getTime(), oldest));
   const rows = [];
   for (let d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())), n = 0; d.getTime() <= now.getTime() + 86400_000 && n <= MAX_REPORT_DAYS; d = new Date(d.getTime() + 86400_000), n++) {
-    const day = d.toISOString().slice(0, 10), raw = await env.REGISTRY_KV.get(`nudge:day:${day}`);
-    if (!raw) continue;
-    for (const id of JSON.parse(raw).ids) {
+    const day = d.toISOString().slice(0, 10), raw = await env.REGISTRY_KV.get(`nudge:day:${day}`), agentRaw = await env.REGISTRY_KV.get(`pra:day:${day}`);
+    if (!raw && !agentRaw) continue;
+    for (const id of [...(raw ? JSON.parse(raw).ids : []), ...(agentRaw ? JSON.parse(agentRaw) : [])]) {
       const f = await env.REGISTRY_KV.get(`nudge:f:${id}`);
-      if (f) { const r = JSON.parse(f); rows.push({ id, day, file: r.file, line: r.line, commit: r.commit, severity: r.severity, status: r.status, by: r.by || null, label: r.label || null, by_name: r.by_name || null }); }
+      if (f) { const r = JSON.parse(f); rows.push({ id, day, file: r.file, line: r.line, commit: r.commit, severity: r.severity, status: r.status, by: r.by || null, label: r.label || null, by_name: r.by_name || null, ...(r.unit === 'agent' ? { agent: true, pr: r.pr || null } : {}) }); }
     }
   }
   const count = (k) => rows.filter((r) => r.label === k).length;
-  return { findings: rows, totals: { posted: rows.length, labelled: rows.filter((r) => r.label).length, useful: count('useful'), noise: count('noise'), known: count('known') } };
+  const ag = rows.filter((r) => r.agent), agCount = (k) => ag.filter((r) => r.label === k).length;
+  return { findings: rows, totals: { posted: rows.length, labelled: rows.filter((r) => r.label).length, useful: count('useful'), noise: count('noise'), known: count('known') },
+    agent: { posted: ag.length, labelled: ag.filter((r) => r.label).length, useful: agCount('useful'), noise: agCount('noise'), known: agCount('known') } };
 }
 
 export async function findingById(env, id) {

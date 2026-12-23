@@ -3,6 +3,8 @@ import { makeConfidentialAdaptor } from './confidential-adaptor.js';
 import * as X from './adaptor-xswap.js';
 import { G, SECP_N, signSchnorr } from './bulletproofs.js';
 
+// settle and createPairAndSettle
+const SETTLE_SELECTORS = ['717fd7f2', '6adfa454'];
 const LOCK_SPENT_SLOT = 119n;
 const LOCK_COUNT_SLOT = '0x54';
 const LOCK_ROOT_SLOT = '0x55';
@@ -12,7 +14,6 @@ const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const lc = (h) => '0x' + strip(h);
 
 const MAINNET_RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
-const SETTLE_SELECTOR = '717fd7f2';
 const TRACE_PER_LOOK = 24;
 const TX_READS_AT_ONCE = 4;                              // findClaim's reads of the window's transactions, at once
 const TRACE_RETRY_MS = 15000, TRACE_RETRY_MAX_MS = 60 * 1000;     // (a trace no node gave is asked again within a minute: a claim's secret may be in it)
@@ -22,7 +23,9 @@ const UNREAD_SAY_MS = 30 * 60 * 1000;
 // `quorum` (makeNodeQuorum): the nodes that must agree before a read ends a swap (findClaim, spentAgreed, lockAbsent); with none, one node's answer is taken as before
 // `onUnread(o)`: told (with the lock and a transaction hash) when a spent lock's claim cannot be read because no node traced a transaction it may be in; a provider
 // alerts its operator with it. Default: the log.
-export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv, seed, asset, poolAddress, relayerAddress = MAINNET_RELAYER, policy = {}, adaptor = null, selfSettle = null, ownAccount = null, openGraceMs = 45000, selfRetryMs = 120000, clock = () => Date.now(), log = () => {}, trace = null, quorum = null, onUnread = null }) {
+// `ownRead(method, params)`: a JSON-RPC reader on the private route (a page passes the pool module's ux.ownRpc: the wallet-read gateway, never a node in the open). The
+// lock's spent flag, read on every look until the swap ends, is asked of it (see mappingFlag); with none, of `ux.rpc` as before.
+export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv, seed, asset, poolAddress, relayerAddress = MAINNET_RELAYER, policy = {}, adaptor = null, selfSettle = null, ownAccount = null, openGraceMs = 45000, selfRetryMs = 120000, clock = () => Date.now(), log = () => {}, trace = null, quorum = null, onUnread = null, ownRead = null }) {
   if (!onUnread) onUnread = (o) => log(o);
   const te = new TextEncoder();
   const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -98,8 +101,24 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   }
 
   const flagSlot = (slot, key) => '0x' + hex(keccak256(cat(bytes(key), bytes('0x' + slot.toString(16).padStart(64, '0')))));
+  // The lock's spent flag names this swap's lock, and a swap asks it on every look until the lock is spent: with `ownRead` it goes to the private route, so the
+  // nodes the page reads the chain from do not see one address ask after one lock again and again. It is read there at a block number a little under the shared
+  // reader's head, so a gateway whose node is behind answers an error and never an old "not spent". Any error (the route resting or down, a node that has not
+  // that block) reads it from the shared reader as before: the swap's deadlines do not wait on the route. (The nodes of `quorum` are still asked at the end.)
+  const FLAG_BEHIND = 2;
   async function mappingFlag(slot, key, tag = 'latest') {
-    return BigInt((await rpc('eth_getStorageAt', [poolAddress, flagSlot(slot, key), tag])) || '0x0') !== 0n;
+    const at = flagSlot(slot, key);
+    if (ownRead) {
+      try {
+        const block = tag === 'latest' ? parseInt(await rpc('eth_blockNumber', []), 16) - FLAG_BEHIND : null;
+        if (tag !== 'latest' || block > 0) {
+          const v = await ownRead('eth_getStorageAt', [poolAddress, at, tag === 'latest' ? '0x' + block.toString(16) : tag]);
+          // (only a word is an answer: a null or anything else is read again from the shared reader)
+          if (typeof v === 'string' && /^0x[0-9a-f]{1,64}$/i.test(v)) return BigInt(v) !== 0n;
+        }
+      } catch { /* read from the shared reader below */ }
+    }
+    return BigInt((await rpc('eth_getStorageAt', [poolAddress, at, tag])) || '0x0') !== 0n;
   }
   const blocks = new Map();
   async function blockTs(n) {
@@ -126,7 +145,7 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   // Windows that start at different times are cut at the same blocks (a multiple of WINDOW_STEP below the start), so the pool's events for them are one read that every
   // swap's scan takes from the cache instead of one read each (a few swaps' scans each fetched ~600k blocks of logs, overlapping, from a node that takes 45k at a time).
   const WINDOW_STEP = 100_000;
-  const windowFrom = async (secs) => Math.floor((await blockAtOrAfter(Math.max(0, secs - 3600))) / WINDOW_STEP) * WINDOW_STEP;
+  const windowStart = (secs) => blockAtOrAfter(Math.max(0, secs - 3600));
   const inputs = new Map();
   async function txOf(h) {
     // (a transaction a node does not have yet is not kept as one that is not there: only what was read is kept, and a miss is asked again next time)
@@ -141,8 +160,10 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   const claims = new Map(), traced = new Map(), ran = new Map();
   // A transaction's settle calls, and a call's adaptor fields, are decoded once and kept: every look at a long window reads the same transactions again
   const decodes = new Map(), fields = new WeakMap();
+  // (a claim needs only a settle's public values)
+  const settleIn = (input) => ux.lockScan.decodeSettleCalls(input) || ux.lockScan.decodeSettlePublicValues?.(input) || null;
   const decodedOf = (h, input) => {
-    if (!decodes.has(h)) { let d = null; try { d = ux.lockScan.decodeSettleCalls(input); } catch { d = null; } decodes.set(h, d); cap(decodes, 4096); }
+    if (!decodes.has(h)) { let d = null; try { d = settleIn(input); } catch { d = null; } decodes.set(h, d); cap(decodes, 4096); }
     return decodes.get(h);
   };
   const fieldsOf = (call) => {
@@ -181,8 +202,8 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
     return ran.get(txHash);
   }
   // the settles the pool itself ran in a transaction, read from its trace (a call that reverted, or sits under one that did, ran nothing)
-  const poolSettlesOf = (calls) => calls.filter((c) => String(c.to || '').toLowerCase() === poolTo && strip(c.input || '').startsWith(SETTLE_SELECTOR))
-    .map((c) => { try { return ux.lockScan.decodeSettleCalls(c.input); } catch { return null; } }).filter(Boolean).flatMap((d) => d.calls);
+  const poolSettlesOf = (calls) => calls.filter((c) => String(c.to || '').toLowerCase() === poolTo && SETTLE_SELECTORS.includes(strip(c.input || '').slice(0, 8).toLowerCase()))
+    .map((c) => { try { return settleIn(c.input); } catch { return null; } }).filter(Boolean).flatMap((d) => d.calls);
   // A transaction no node traced is asked again later, each time a while later than the last (from TRACE_RETRY_MS, doubling, to TRACE_RETRY_MAX_MS)
   const traceMiss = new Map();
   async function pooledSettles(txHash) {
@@ -293,7 +314,12 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
     const known = claims.get(key);
     if (known) { const j = judge(known); if (j !== undefined) return out(j, known.src); }
     const keep = (r, src) => { claims.set(key, { s: r.s, mixed: r.mixed, src }); cap(claims, 1024); };
-    const events = await ux.fetchEvents({ fromBlock: sinceSecs ? await windowFrom(sinceSecs) : undefined, toBlock: 'latest' });
+    // The events are read from the shared window's start (so every swap's scan takes the one cached read), but only those from the hour before this swap are walked: a claim
+    // cannot come before its lock, and the window can reach back two weeks, whose settles are hundreds of transactions to read again on every look (13,000 reads in 8 minutes,
+    // 2026-11-26).
+    const exact = sinceSecs ? await windowStart(sinceSecs) : 0;
+    const all = await ux.fetchEvents({ fromBlock: sinceSecs ? Math.floor(exact / WINDOW_STEP) * WINDOW_STEP : undefined, toBlock: 'latest' });
+    const events = exact ? all.filter((e) => e.blockNumber == null || Number(e.blockNumber) >= exact) : all;
     // The window's transactions are read a few at a time before they are walked in order: a swap found again from the key a day after its lock has a day of the pool's
     // settles to read, one request each, which one at a time took over a minute (2026-11-25). A read that fails here is made again in the walk, as before.
     const hashes = [...new Set(events.filter((e) => e.txHash && (e.type === 'LeavesInserted' || e.type === 'NullifiersSpent')).map((e) => e.txHash))];
@@ -841,11 +867,13 @@ export function makeOwnLockFinder({ ux, hmacSha256, walletPriv }) {
   return async ({ events = null } = {}) => {
     const set = (!events && (await shared())) || await (async () => {
       const evs = events || (await ux.fetchEvents({ toBlock: 'latest' }));
-      const need = [...new Set(evs.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => e.txHash))].filter((h) => !inputs.has(h));
+      // (the pool module says how a lock's transaction is read, where it can; else the input is read here)
+      const reads = typeof ux.lockReaders === 'function' ? await ux.lockReaders(evs) : null;
+      const need = reads ? [] : [...new Set(evs.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => e.txHash))].filter((h) => !inputs.has(h));
       if (need.length > 1 && typeof ux.readTxs === 'function') {
         try { const m = await ux.readTxs(need); for (const h of need) { const t = m.get(String(h).toLowerCase()); if (t && t.input) inputs.set(h, t.input); } } catch { /* one by one in the scan */ }
       }
-      return ux.lockScan.scanLockLeaves({ events: evs, getTxInput });
+      return ux.lockScan.scanLockLeaves({ events: evs, getTxInput, ...(reads || {}) });
     })();
     const out = [];
     set.lockLeaves.forEach((leaf, i) => {

@@ -8,6 +8,7 @@
 // leaf). null for the whole answer: too few leaves to be worth it, no Workers, none could be made; the page reads them all, as it always did. `wallet` is the wallet's keys (the
 // view keys, and the nullifier and spend keys when it has them); only the fields the pool's receive reads are sent. A page reads feeds more than once (a wallet, a claim, the kept
 // notes of a record), so the workers are kept `idleMs` after the last job rather than made again for each; they hold the keys until then.
+import { workerCount } from './worker-count.js';
 import { startWorker } from './worker-start.js';
 
 export const CHUNK = 12;
@@ -18,7 +19,7 @@ const KEYS = ['v', 'vInt', 'A', 'N', 'n', 'a'];
 
 export function makeBtcScanWorkers({
   url = new URL('./btc-pool-scan-worker.js', import.meta.url),
-  count = () => Math.min(4, Math.max(1, ((globalThis.navigator && globalThis.navigator.hardwareConcurrency) || 2) - 2)),
+  count = () => workerCount(4),
   make = (u) => startWorker(u),
   available = () => typeof Worker === 'function',
   chunk = CHUNK, minLeaves = MIN_LEAVES, chunkMs = CHUNK_MS, idleMs = IDLE_MS,

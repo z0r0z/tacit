@@ -2,6 +2,7 @@
 // and goes the house leader's way when that one does not answer, asks too much or the route says nothing. Stubbed network, no proofs.
 //   node tests/tacit-chain-client-route.test.mjs
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { makeChainClient, chainSeed, FEE_CEILING, SWEEP_FEE_CEILING } from '../dapp/tacit-chain-client.js';
 import { makeChainWallet } from '../dapp/tacit-chain-wallet.js';
@@ -27,13 +28,14 @@ const pub = (n) => '0x' + (n.toString(16).padStart(2, '0')).repeat(32).repeat(12
 const spent = (n) => ({ submission: { publics: pub(n), proof: '0x', data: '0x' + '00'.repeat(96), memos: [], opMemos: [] }, nullifiers: ['0x' + n.toString(16).padStart(2, '0').repeat(32)] });
 
 // a network of two leaders: what each was asked
-function net({ seatFee = { fee: '5000', address: leaderAddr }, seatDown = false } = {}) {
+function net({ seatFee = { fee: '5000', address: leaderAddr }, seatDown = false, houseFee = { fee: '0' }, houseDown = false } = {}) {
   const asked = [];
   const f = async (url, o = {}) => {
     asked.push(`${o.method || 'GET'} ${url}`);
     const seat = url.startsWith(SEAT);
     if (seat && seatDown) throw new Error('unreachable');
-    if (url.endsWith('/fee')) return res(200, seat ? seatFee : { fee: '0' });
+    if (!seat && houseDown) throw new Error('unreachable');
+    if (url.endsWith('/fee')) return res(200, seat ? seatFee : houseFee);
     if (o.method === 'POST') return res(200, { id: 'rid', status: 'queued' });
     if (url.includes('/receipt/')) return res(200, { id: 'rid', status: 'landed', height: 3 });
     if (url.includes('/pending-notes')) return res(200, { leaves: [], memos: [] });
@@ -138,5 +140,78 @@ const toSeat = { target: async () => ({ base: SEAT, until: Date.now() + 60e3 }) 
   const t0 = Date.now();
   assert.deepEqual(await c.leaderNow(), { base: HOUSE, routed: false });
   assert.ok(Date.now() - t0 < 2000, 'answered without waiting on the route');
+}
+// 9. a stealth exit goes only to a leader whose quote says it announces (stealthExits; pqExits for scheme 3): a routed leader that does not is passed over
+// for the house, and when the house does not say so either nothing is quoted, prepared or sent. The page's switch reads only the house leader's /state, so
+// the leader a spend is routed to is asked itself. A plain withdrawal, a payment and a shield need no such word.
+{
+  const terms = (sweep, flags = {}) => ({ fee: '0', sweepFee: String(sweep), ...flags });
+  const seatTerms = (sweep, flags = {}) => ({ fee: '5000', address: leaderAddr, sweepFee: String(sweep), ...flags });
+  const quote = async (n, route, kind = 'withdraw-stealth') => { const { c } = await mk(n.f, route); return c.quote(kind, 25n * 10n ** 8n); };
+  const noAnnounce = (re) => (e) => e.noAnnounce === true && re.test(e.message);
+  const SEAT_SWEEP = 111n, HOUSE_SWEEP = 222n;
+
+  // the routed leader announces: its terms are the quote (the fee, and the sweep fee its recipient will pay)
+  let q = await quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: true }), houseFee: terms(HOUSE_SWEEP) }), toSeat);
+  assert.deepEqual([q.fee, q.move.sweepFee], [5000n, SEAT_SWEEP], 'the routed leader that announces is used');
+  // the routed leader does not say so and the house does: passed over, the house's terms are the quote
+  q = await quote(net({ seatFee: seatTerms(SEAT_SWEEP), houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) }), toSeat);
+  assert.deepEqual([q.fee, q.move.sweepFee], [0n, HOUSE_SWEEP], 'a routed leader that does not announce is passed over for the house');
+  q = await quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: false }), houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) }), toSeat);
+  assert.equal(q.move.sweepFee, HOUSE_SWEEP, 'an explicit no is a no');
+  // a word or a number is not a yes
+  for (const yes of ['true', 1, 'yes', {}, [true]]) {
+    await assert.rejects(quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: yes }), houseFee: terms(HOUSE_SWEEP, { stealthExits: yes }) }), toSeat), noAnnounce(/announcing stealth exits/), JSON.stringify(yes));
+  }
+  // neither announces, with a route or without, or the house says nothing at all: refused, and the message says so
+  await assert.rejects(quote(net({ seatFee: seatTerms(SEAT_SWEEP), houseFee: terms(HOUSE_SWEEP) }), toSeat), noAnnounce(/No leader is announcing stealth exits/));
+  await assert.rejects(quote(net({ houseFee: terms(HOUSE_SWEEP) }), null), noAnnounce(/nothing was sent/));
+  await assert.rejects(quote(net({ houseDown: true }), null), noAnnounce(/announcing/), 'a house that does not answer announces nothing');
+  await assert.rejects(quote(net({ seatDown: true, houseDown: true }), toSeat), noAnnounce(/announcing/));
+  // the house's flag counts when the route says nothing or fails
+  q = await quote(net({ houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) }), null);
+  assert.equal(q.move.sweepFee, HOUSE_SWEEP);
+  q = await quote(net({ houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) }), { target: async () => { throw new Error('rpc'); } });
+  assert.equal(q.move.sweepFee, HOUSE_SWEEP);
+  // the same terms for a routed leader over the ceiling are still the house's
+  q = await quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: true, fee: String(FEE_CEILING + 1n) }), houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) }), toSeat);
+  assert.equal(q.move.sweepFee, HOUSE_SWEEP);
+
+  // post-quantum (scheme 3): pqExits, which counts only with stealthExits
+  q = await quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: true, pqExits: true }), houseFee: terms(HOUSE_SWEEP) }), toSeat, 'withdraw-stealth-pq');
+  assert.equal(q.move.sweepFee, SEAT_SWEEP);
+  q = await quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: true }), houseFee: terms(HOUSE_SWEEP, { stealthExits: true, pqExits: true }) }), toSeat, 'withdraw-stealth-pq');
+  assert.equal(q.move.sweepFee, HOUSE_SWEEP, 'a routed leader that announces only scheme 1 is passed over for scheme 3');
+  await assert.rejects(quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: true }), houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) }), toSeat, 'withdraw-stealth-pq'), noAnnounce(/post-quantum/));
+  await assert.rejects(quote(net({ houseFee: terms(HOUSE_SWEEP, { pqExits: true }) }), null, 'withdraw-stealth-pq'), noAnnounce(/post-quantum/), 'pqExits without stealthExits is no exit at all');
+  // scheme 1 does not need the PQ flag
+  q = await quote(net({ houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) }), null);
+  assert.equal(q.move.sweepFee, HOUSE_SWEEP);
+
+  // the send itself asks before it touches a note (the notes of a send are combined first, and a combine is paid for): this wallet has no notes at all,
+  // and is told no leader announces, not that it holds too little. With a leader that announces, the same call gets as far as its notes.
+  const META = 'st:eth:0x023be430d8668638a68ff14b443d0751feb962baac1ef8b19f7689b98ab7372672021e1d22fe68906d331fbf56d8d377da2c5ee96af9ff18773cdd62ba0e997282a3';
+  const quiet = net({ seatFee: seatTerms(SEAT_SWEEP), houseFee: terms(HOUSE_SWEEP) }), loud = net({ houseFee: terms(HOUSE_SWEEP, { stealthExits: true }) });
+  await assert.rejects((await mk(quiet.f, toSeat)).c.withdrawStealth(META, 25n * 10n ** 8n), noAnnounce(/announcing stealth exits/), 'withdrawStealth refuses first');
+  await assert.rejects((await mk(quiet.f, toSeat)).c.prepareWithdraw('0x' + '00'.repeat(20), 25n * 10n ** 8n, { stealth: META }), noAnnounce(/announcing stealth exits/), 'so does prepareWithdraw');
+  assert.ok(!quiet.asked.some((a) => a.startsWith('POST ')), 'nothing was handed to any leader');
+  await assert.rejects((await mk(loud.f, null)).c.withdrawStealth(META, 25n * 10n ** 8n), (e) => e.noAnnounce !== true, 'with an announcing leader it is the notes it lacks');
+  // (a combine returns at once for a wallet with no notes, and for one that has them it needs a prover this stub has not got, so the ORDER is read from the code:
+  // the check that a leader announces comes before the notes are combined, which is paid for in proofs and fees)
+  const src = readFileSync(new URL('../dapp/tacit-chain-client.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('async function withdrawStealth('), src.indexOf('const fresh = (p)'));
+  assert.ok(body.includes('feeNowStealth(') && body.includes('combine(') && body.indexOf('feeNowStealth(') < body.indexOf('combine('), 'the announce check comes before any notes are combined');
+
+  // nothing that is not a stealth exit asks for the word: a plain withdrawal, a payment and a shield quote at a leader that announces nothing
+  const n = net({ seatFee: seatTerms(SEAT_SWEEP), houseFee: terms(HOUSE_SWEEP) });
+  const { c } = await mk(n.f, toSeat);
+  assert.equal((await c.quote('withdraw', 25n * 10n ** 8n)).fee, 5000n);
+  assert.equal((await c.quote('pay', 25n * 10n ** 8n)).fee, 5000n);
+  assert.equal((await c.quote('shield', 25n * 10n ** 8n)).sweepFee, SEAT_SWEEP);
+  assert.equal((await c.quote('withdraw', 25n * 10n ** 8n)).move, undefined, 'only a stealth exit names what the recipient must hold to move it');
+  // a stealth exit's quote names that, and what a shield below it would be told: the chain's own fee is part of the least
+  q = await quote(net({ seatFee: seatTerms(SEAT_SWEEP, { stealthExits: true }) }), toSeat);
+  assert.ok(q.move.minUnits > q.move.fee, 'the least a shield can carry is more than the chain’s own fee');
+  assert.equal(q.move.fee, 5000n);
 }
 console.log('chain client route: all passed');

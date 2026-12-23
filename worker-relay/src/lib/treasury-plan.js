@@ -11,6 +11,11 @@
 // known (0) falls back to the floors alone: a wallet under its floor is brought up to twice it, a credit under its floor to the floor. A
 // move under its minimum (gas would be a real share of it) waits for the next pass.
 //
+// The floor is reckoned at the gas price of the moment, which in calm gas is a sliver: a pass then sent all but that away, and a spike
+// left the settle wallet unable to pay for one settle (2026-12-03). `cushionWei` is what the ordinary (levelled) moves leave behind
+// whatever the floor says. A need is not held by it: a credit under its urgent line, and a relay wallet under its minimum, are fed
+// down to the floor as before.
+//
 //   settle: { wei, burnPerDayWei, floorWei }   relay: { wei, burnPerDayWei, floorWei, hardMinWei }   prove: { wei, burnPerDayWei, floorWei, urgentBelowWei, urgentToWei } in PROVE wei
 //   proveWeiPerEth: PROVE wei one ETH buys now (null = PROVE cannot be priced, so nothing is swapped)
 //   → { toRelayWei, toProveWei, urgentWei, runway: { settleDays, relayDays, proveDays }, after: {...}, notes }
@@ -34,7 +39,7 @@ export const runwayDays = (wei, burnPerDay) => (big(burnPerDay) > 0n ? Number(bi
 // Days as a short number for a log line or a heartbeat: whole days past a year read as "a year or more".
 export const daysText = (d) => (!Number.isFinite(d) ? '∞' : d >= 365 ? '365+' : d >= 10 ? String(Math.round(d)) : d.toFixed(1));
 
-export function planTreasury({ settle, relay, prove, targetDays = 3, minMoveWei = 0n, minSwapWei = 0n, urgentMinSwapWei = null, maxSwapWei = null, proveWeiPerEth = null } = {}) {
+export function planTreasury({ settle, relay, prove, targetDays = 3, cushionWei = 0n, minMoveWei = 0n, minSwapWei = 0n, urgentMinSwapWei = null, maxSwapWei = null, proveWeiPerEth = null } = {}) {
   const s = { wei: big(settle?.wei), burn: big(settle?.burnPerDayWei), floor: big(settle?.floorWei) };
   const r = { wei: big(relay?.wei), burn: big(relay?.burnPerDayWei), floor: big(relay?.floorWei), hardMin: big(relay?.hardMinWei) };
   const p = { wei: big(prove?.wei), burn: big(prove?.burnPerDayWei), floor: big(prove?.floorWei) };
@@ -61,10 +66,16 @@ export function planTreasury({ settle, relay, prove, targetDays = 3, minMoveWei 
     else if (urgentWei > 0n) notes.push(`prover credit is under its urgent line: ${urgentWei} wei of ETH goes to PROVE first`);
     else if (room === 0n) notes.push('prover credit is under its urgent line, but the settle wallet holds nothing above its floor');
   }
+  // (with a cushion the levelled part may have nothing to give, so a relay wallet under its minimum is fed here whatever the credit holds)
+  const keep = max(s.floor, big(cushionWei));
+  if (keep > s.floor && relayFirstWei === 0n && urgentWei === 0n && r.hardMin > r.wei) {
+    relayFirstWei = min(max(r.hardMin, r.floor) - r.wei, s.wei > s.floor ? s.wei - s.floor : 0n);
+  }
   if (relayFirstWei > 0n) notes.push(`relay wallet: under its minimum, ${relayFirstWei} wei of ETH goes to it before the credit is bought`);
   s.wei -= relayFirstWei + urgentWei; r.wei += relayFirstWei;
   if (urgentWei > 0n) p.wei += (urgentWei * price) / ONE_ETH;
-  const spare = s.wei > s.floor ? s.wei - s.floor : 0n;
+  const spare = s.wei > keep ? s.wei - keep : 0n;
+  if (keep > s.floor && s.wei <= keep) notes.push(`the settle wallet holds no more than its cushion (${keep} wei): nothing but a need leaves it`);
 
   // The takers, each in ETH wei: what it holds, what it burns a day, and the most it is ever fed to (its target, or its floor when
   // its burn is unknown). The prover's figures are its PROVE at the swap price.

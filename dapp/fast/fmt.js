@@ -42,5 +42,5 @@ const THROUGH = { shielded: 'a move through Bitcoin’s shielded pool', pool: 'a
 export function lineageText(e) {
   const refused = (e && e.refused) || [], kinds = [...new Set(refused.map((r) => THROUGH[r.through] || 'a transaction'))];
   const sum = refused.reduce((s, r) => s + BigInt(r.amount || 0), 0n), left = e && e.left != null ? BigInt(e.left) : 0n;
-  return `${sum > 0n ? `${fmtTac(sum)} TAC of yours` : 'This TAC'} has a history that includes ${kinds.join(' and ') || 'a transaction'}, which the bridge’s proof does not follow, and no provider online takes it right now. Nothing was locked.${left > 0n ? ` Your other TAC on Bitcoin, ${fmtTac(left)}, can still go: try a smaller amount.` : ''}`;
+  return `${sum > 0n ? `${fmtTac(sum)} TAC of yours` : 'This TAC'} has a history that includes ${kinds.join(' and ') || 'a transaction'}, which no provider takes right now, so the fast bridge cannot carry it. Nothing was locked.${left > 0n ? ` Your other TAC on Bitcoin, ${fmtTac(left)}, can still go: try a smaller amount.` : ''}`;
 }

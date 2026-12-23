@@ -1,6 +1,6 @@
-// A token bridged from the pool to Bitcoin, other than TAC, is never listed or sold by an atomic sale on Bitcoin by the wallet (dapp/tacit.js
+// A token bridged from the pool to Bitcoin, other than TAC, is never listed, sold or bought by an atomic sale on Bitcoin by the wallet (dapp/tacit.js
 // _refuseBridgedPlain): the reflection folds the outputs of an atomic sale for TAC alone (cxfer-core LEGACY_BRIDGE_ASSETS), so the buyer's note could
-// not return to Ethereum. It IS sent, split, combined and moved: the transfer builder makes those bound transfers (0x39), which the reflection folds for
+// not return to Ethereum. A pool share is never sent, split, listed, sold or bought (_refuseShareMove): it changes hands only through the pool. It IS sent, split, combined and moved: the transfer builder makes those bound transfers (0x39), which the reflection folds for
 // any asset (tests/bridged-bound-send.test.mjs shows the bytes). TAC and tokens native to Bitcoin are untouched. Every refusal comes before anything is
 // read from the network.
 //
@@ -73,8 +73,32 @@ for (const [what, id] of [['TAC', TAC], ['a native token', NATIVE]]) {
 // ---- the bound path: a bridged token's bid-intent is allowed when it is a bound (watchtower) bid, which only a bound offer fills ----
 { const e = await errOf(() => dapp.publishBidIntent({ assetIdHex: BRIDGED.tETH, amount: 1n, priceSats: 10000, expiry: LATER, bound: true }));
   ok(!e?.bridgedOnly, `tETH: a bound bid-intent goes past the guard (${e ? String(e.message).slice(0, 60) : 'no error'})`); }
+// ---- an atomic sale is refused on the buying and fulfilling side too ----
+for (const [tk, id] of Object.entries(BRIDGED)) {
+  ok(refused(await errOf(() => dapp.takePreauthSaleBatch({ assetIdHex: id, sales: [] })), tk), `${tk}: buying several listed sales at once is refused`);
+  ok(refused(await errOf(() => dapp.claimAxferIntent({ assetIdHex: id, intentIdHex: 'ef'.repeat(16), priceSats: 10000 })), tk), `${tk}: claiming an atomic ask is refused`);
+  ok(refused(await errOf(() => dapp.fulfilAxferIntent({ assetIdHex: id, intentIdHex: 'ef'.repeat(16), intent: {}, claim: {} })), tk), `${tk}: fulfilling a claim is refused`);
+}
 const eTac = await errOf(() => dapp.moveBridgedNote({ txid: TXID, vout: 0, assetIdHex: TAC }));
 ok(!eTac?.bridgedOnly && !/only TAC/.test(eTac?.message || ''), 'TAC can still be moved to the trading address');
+
+// ---- a pool share (the pool list names its asset) ----
+const SHARE = '5a'.repeat(32);
+globalThis.fetch = async (u) => {
+  if (String(u).includes('/amm/pools')) return new Response(JSON.stringify({ pools: [{ pool_id: 'a1'.repeat(32), lp_asset_id: SHARE, asset_a: BRIDGED.tETH, asset_b: TAC, fee_bps: 30 }] }), { status: 200 });
+  throw new Error(`network read in a guard test: ${String(u).slice(0, 80)}`);
+};
+dapp._testForgetAmmPools();
+const share = (e) => e?.message === "Pool shares can't be sent, split or sold.";
+for (const [what, f] of [
+  ['a send', () => dapp.buildAndBroadcastCXfer({ assetIdHex: SHARE, recipientPubHex: PUB, amount: 1n })],
+  ['a split or combine', () => dapp.buildAndBroadcastCXferMulti({ assetIdHex: '0x' + SHARE, recipients: [{ pubHex: PUB, amount: 1n }] })],
+  ['an atomic ask', () => dapp.publishAxferIntent({ utxoTxid: TXID, utxoVout: 0, priceSats: 10000, expiry: LATER, preResolvedTarget: { amount: 1n, blinding: '1' }, preResolvedAssetIdHex: SHARE })],
+  ['claiming an atomic ask', () => dapp.claimAxferIntent({ assetIdHex: SHARE, intentIdHex: 'ef'.repeat(16), priceSats: 10000 })],
+  ['buying a listed sale', () => dapp.takePreauthSale({ assetIdHex: SHARE, saleIdHex: TXID })],
+  ['buying several listed sales', () => dapp.takePreauthSaleBatch({ assetIdHex: SHARE, sales: [] })],
+  ['a bid', () => dapp.publishBidIntent({ assetIdHex: SHARE, amount: 1n, priceSats: 10000, expiry: LATER })],
+]) ok(share(await errOf(f)), `pool share: ${what} is refused`);
 
 console.log(`\n${n} bridged-plain-guard checks passed${failures ? `, ${failures} FAILED` : ''}`);
 process.exit(failures ? 1 : 0);

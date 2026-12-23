@@ -21,6 +21,6 @@
     dead = true;
     say('Could not load the page.');
   }
-  window.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'SCRIPT' && t.type === 'module' && !t.src) failed(); }, true);
+  window.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'SCRIPT' && t.type === 'module' && (!t.src || /\/front\/main\.js(\?|$)/.test(t.src))) failed(); }, true);
   window.setTimeout(function () { if (!dead) say('Taking longer than usual.'); }, Math.max(0, LIMIT - performance.now()));
 })();

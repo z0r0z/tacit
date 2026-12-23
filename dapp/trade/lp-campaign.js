@@ -39,3 +39,51 @@ export function bestApr(campaign, key, tacUsd) {
   const aprs = (campaign?.weights?.[key] || []).map((w) => campaignApr(campaign.perUsd, w, tacUsd)).filter((x) => x != null);
   return aprs.length ? Math.max(...aprs) : null;
 }
+
+// Season 2 pays holders of the TAC/ETH Precision pool's own LP shares in points (no staking): the program's /lp lists the terms. `POINTS` above is season 1's service
+// (its private-farm weights); this is season 2's.
+export const POINTS_S2 = 'https://tacit-points-s2.onrender.com';
+export const readLpS2 = () => fetch(`${POINTS_S2}/lp`, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// TAC a day for each dollar of LP shares: the day's pot shared over the dollars the pool holds (the figure this page reads from the chain, not the service's own, which
+// can be unread for a while), and no more than the cap per dollar. Null when the campaign is off or over.
+export function lpPerUsd(lp, poolUsd, nowSec = Date.now() / 1000) {
+  const t = lp?.enabled && nowSec < (Number(lp.endSec) || Infinity) ? lp.terms : null;
+  if (t?.dailyWei == null || t.capWeiPerUsdDay == null || !(poolUsd > 0)) return null;
+  const share = Number(t.dailyWei) / 1e18 / poolUsd, cap = Number(t.capWeiPerUsdDay) / 1e18;
+  return Math.min(share, cap);
+}
+export const lpAprOf = (lp, poolUsd, tacUsd, nowSec) => { const per = lpPerUsd(lp, poolUsd, nowSec); return per != null && tacUsd > 0 ? per * tacUsd * 365 * 100 : null; };
+
+// Starfish deposits earn Starfish points, and season 2's bucket pays TAC for each point that unlocks in a day (the day's pot shared over the day's points, and no more than
+// the cap a point). One ETH of deposit earns pointsPerEth x the bonus a new deposit gets now, unlocking evenly over unlockDays, so what it is paid a day is its share of that
+// at the TAC a point is worth now. The day's points are taken as what is still unlocking over the days it unlocks in (a read of the ledger, not a promise); a deposit earns for
+// those days only, so this is an annual rate while it unlocks. Null where any piece is missing.
+const jget = (u) => fetch(u, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+export const readSfPoints = async () => {
+  const [bucket, a, b] = await Promise.all([jget(`${POINTS_S2}/sfbucket`), jget(`${POINTS_S2}/starfish`), jget(`${POINTS}/starfish`)]);
+  return { bucket, ledger: a?.terms ? a : b?.terms ? b : null };
+};
+// What a wallet's unlocking Starfish points are paid a day: its share of the day's unlock, at the TAC a point is worth now (the pot over the day's points, never above the cap).
+// `unlocking` is the wallet's points still to unlock; the ledger's total gives the day's points. Null where any piece is missing.
+export function sfWalletPerDay({ bucket, ledger } = {}, unlocking, nowSec = Date.now() / 1000) {
+  const t = bucket?.enabled && nowSec < (Number(bucket.endSec) || Infinity) ? bucket.terms : null;
+  const days = Number(ledger?.terms?.unlockDays), all = Number(ledger?.totals?.unlocking);
+  if (!t?.dailyWei || !t.capWeiPerPoint || !(days > 0) || !(all > 0) || !(unlocking > 0)) return null;
+  const perPoint = Math.min(Number(t.dailyWei) / 1e18 / (all / days), Number(t.capWeiPerPoint) / 1e18);
+  return (unlocking / days) * perPoint;
+}
+// What a new deposit earns in points, as a whole and as a pace: points unlock over `days` days and stop, so a deposit earns for those days only. `ethPerTac` is the price of
+// a TAC in ETH (ETH's own dollar price drops out of the ratio). total is the part of the deposit's value that comes back as TAC over the days; apr is the same pace for a year.
+export function sfPointsRate(v, ethPerTac, nowSec) {
+  const apr = sfPointsApr(v, 1, ethPerTac, nowSec), days = Number(v?.ledger?.terms?.unlockDays);
+  return apr == null || !(days > 0) ? null : { apr, days, total: (apr * days) / 365, dailyTac: Number(v.bucket?.terms?.dailyWei) / 1e18 };
+}
+export function sfPointsApr({ bucket, ledger } = {}, ethUsd, tacUsd, nowSec = Date.now() / 1000) {
+  const t = bucket?.enabled && nowSec < (Number(bucket.endSec) || Infinity) ? bucket.terms : null, L = ledger?.terms;
+  const days = Number(L?.unlockDays), ppe = Number(L?.pointsPerEth), bonus = Number(L?.boost?.now), unlocking = Number(ledger?.totals?.unlocking);
+  if (!t?.dailyWei || !t.capWeiPerPoint || !(days > 0) || !(ppe > 0) || !(bonus > 0) || !(unlocking > 0) || !(ethUsd > 0) || !(tacUsd > 0)) return null;
+  const dayPoints = unlocking / days, perPoint = Math.min(Number(t.dailyWei) / 1e18 / dayPoints, Number(t.capWeiPerPoint) / 1e18);
+  const tacPerEthDay = ppe * bonus / days * perPoint;
+  return tacPerEthDay * tacUsd * 365 / ethUsd * 100;
+}
+

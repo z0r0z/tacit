@@ -5,7 +5,7 @@
 //   node tests/fastbridge-pair.test.mjs        (Node 22)
 
 import assert from 'node:assert/strict';
-import { makePairClient, SATS_ASSET, ETH_ASSET, rateOf, describeFwd, describeRev } from '../dapp/fastbridge-pair.js';
+import { makePairClient, SATS_ASSET, ETH_ASSET, rateOf, describeFwd, describeRev, busyLine, missedLine, tipStale } from '../dapp/fastbridge-pair.js';
 import { saveCopy, loadCopy, signed } from '../dapp/fast/pair-keep.js';
 import { makeLocalStore } from '../dapp/fastbridge-client.js';
 import { secp, hmac, sha256 as sha256h } from '../dapp/vendor/tacit-deps.min.js';
@@ -540,6 +540,7 @@ test('a copy of the swaps that this key did not save is not read: no MAC, a MAC 
   const file = { v: 2, kind: 'tacit-btc-eth-swaps', prefix: w.prefix, at: w.NOW, items: w.foreignItems };
   assert.throws(() => loadCopy(JSON.stringify(file), w.prefix, w.storage), /Open your Tacit wallet/);
   assert.throws(() => loadCopy(JSON.stringify(file), w.prefix, w.storage, w.macOf(w.priv)), /saved before copies were signed/);
+  assert.throws(() => loadCopy('not json at all', w.prefix, w.storage, w.macOf(w.priv)), /^Error: This file is not a swaps backup: it could not be read\.$/);
   const otherKey = secp.utils.randomPrivateKey();
   const signedByOther = { v: 2, kind: 'tacit-btc-eth-swaps', prefix: w.prefix, at: w.NOW, items: w.foreignItems };
   assert.throws(() => loadCopy(JSON.stringify({ ...signedByOther, mac: w.macOf(otherKey)(signed(signedByOther)) }), w.prefix, w.storage, w.macOf(w.priv)), /not saved by this wallet/);
@@ -679,6 +680,29 @@ test('a Bitcoin fee above 2% of the amount is said with the quote, and a start n
   assert.equal(cheap.highFee, null, 'at the usual rate there is nothing to accept');
 });
 
+test('a high Bitcoin fee comes with the amount to swap instead: whole, above what was asked, and a quote at it has no high fee left, going each way', async () => {
+  const w = pairWorld();
+  await w.ready();
+  const dear = Object.assign(Object.create(Object.getPrototypeOf(w.uBtc)), w.uBtc, { feeRate: async () => 40 });
+  const pair = w.makePair({ btc: dear });
+  // Bitcoin for ETH: the fee is a share of what is paid, so the amount is the one at which that share is 80% of the 2% line
+  w.lEvm.fund(w.fwd.quoter.price(SATS * 20n).evmAmount, 'inv0');
+  const b = await pair.quote({ dir: 'b2e', amount: SATS });
+  const fair = b.highFee.fairPay;
+  assert.ok(Number.isSafeInteger(fair) && BigInt(fair) > SATS, `a whole amount above the one asked (${fair})`);
+  assert.equal(BigInt(fair), (BigInt(b.networkFeeSats) * 100000n + 1599n) / 1600n, 'the fee is 1.6% of it, rounded up');
+  const calm = await pair.quote({ dir: 'b2e', amount: BigInt(fair) });
+  assert.equal(calm.highFee, null, `swapping that amount instead leaves nothing to accept (${JSON.stringify(calm.highFee)})`);
+  assert.ok(BigInt(calm.networkFeeSats) * 10000n <= calm.pay * 160n, 'the share is at most 1.6%');
+  // ETH for Bitcoin: the fee is a share of the sats sent, and the amount to swap is ETH, scaled the same way
+  const e = await pair.quote({ dir: 'e2b', amount: UNITS });
+  assert.ok(e.highFee, `ETH for Bitcoin at that rate has a high fee (${e.takeFeeSats} of ${e.get})`);
+  assert.ok(Number.isSafeInteger(e.highFee.fairPay) && BigInt(e.highFee.fairPay) > UNITS, `above the amount asked (${e.highFee.fairPay})`);
+  const ecalm = await pair.quote({ dir: 'e2b', amount: BigInt(e.highFee.fairPay) });
+  assert.equal(ecalm.highFee, null, `and swapping it instead leaves nothing to accept (${ecalm.takeFeeSats} of ${ecalm.get})`);
+  assert.ok(BigInt(Math.ceil(ecalm.takeFeeSats)) * 10000n <= ecalm.get * 160n + ecalm.get / 50n, 'the share is about 1.6%');
+});
+
 test('one press: a deposit that is mined but not yet a note starts an ETH-for-Bitcoin swap; the lock waits for the note and is made once it lands, and the swap ends done', async () => {
   const w = pairWorld();
   await w.ready();
@@ -723,8 +747,10 @@ test('the lane\'s words for an ETH-for-Bitcoin swap: the wait for the provider\'
   assert.equal(seen.etaSecs, 1650, 'counted from when the lock was seen');
   w.clock.advance(3600);
   const late = (await w.pair.records()).find((r) => r.id === id);
-  assert.equal(late.etaSecs, 1650, 'a block that is late is still about ten minutes away: the time left does not freeze at a minute, it stays honest');
-  assert.match(late.detail, /No Bitcoin block for \d+ min\. Blocks come.*Your swap is safe: nothing of yours moves until the provider’s BTC is confirmed\./, 'a slow block is said, and that the swap is safe');
+  assert.equal(late.etaSecs, 0, 'an hour without the block: no countdown (one that sat at the same minutes for an hour read as frozen beside the slow-block line, 2026-11-28); the card says why');
+  assert.match(late.detail, /No Bitcoin block for|A block came without/, 'and the card says why');
+  assert.match(late.detail, /No Bitcoin block for \d+ min\. Blocks come/, 'a slow block is said');
+  assert.equal(late.unsent, true, 'and nothing of the user\'s has gone to the provider while its BTC is waited on');
   assert.equal(describeRev({ id, phase: 'taking', phaseAt: 0, offer: { evm: { amount: '1' }, btc: { value: '1' } } }, () => 120).title, 'Your BTC is on its way');
 });
 
@@ -837,6 +863,57 @@ test('two swap ids give unrelated secrets (t, the lock blinding, the claim outpu
   const seed = new Uint8Array(32).fill(7);
   const a = X.deriveSwapSecrets({ seed, swapId: new Uint8Array(36).fill(1) }), b = X.deriveSwapSecrets({ seed, swapId: new Uint8Array(36).fill(2) });
   assert.ok(a.t !== b.t && a.rOut !== b.rOut && a.rLock !== b.rLock && a.t !== a.rOut && a.t !== a.rLock);
+});
+
+test('a busy Bitcoin is said on a card that waits for a confirmation, and is not said when the fee for the next block is low', () => {
+  assert.equal(busyLine(null), ''); assert.equal(busyLine({ fee: 2 }), ''); assert.equal(busyLine({ fee: null }), '');
+  assert.match(busyLine({ fee: 7.6 }), /Bitcoin is busy: the next block takes about 8 sat\/vB or more/);
+  const rec = { id: 'a'.repeat(72), role: 'bl', phase: 'broadcast', phaseAt: 0, amount: '26000', provider: 'p', created: 0 };
+  assert.match(describeFwd(rec, () => 100, { height: 1, at: 90, fee: 9 }).detail, /Bitcoin is busy/);
+  assert.doesNotMatch(describeFwd(rec, () => 100, { height: 1, at: 90, fee: 2 }).detail, /busy/);
+});
+
+test('a long wait for a block gives no countdown (the card says why): a slow block, or a block that came without the payment', () => {
+  const t0 = 1_000_000, rec = { id: 'a'.repeat(72), role: 'bl', phase: 'broadcast', phaseAt: t0, broadcastAt: t0, amount: '26000', evmAmount: '900000', provider: 'p', created: t0, csvBlocks: 96 };
+  const fresh = describeFwd(rec, () => t0 + 120, { height: 10, at: t0 - 60, fee: 2 });
+  assert.ok(fresh.etaSecs > 0 && !/block came without/.test(fresh.detail), 'just sent, a normal block time: a countdown, nothing else said');
+  const slow = describeFwd(rec, () => t0 + 1800, { height: 10, at: t0 - 60, fee: 2 });
+  assert.equal(slow.etaSecs, 0, 'no block for half an hour: the countdown is gone (it said "about 8 min" for 45 minutes on 2026-11-28)');
+  assert.match(slow.detail, /No Bitcoin block for 31 min/);
+  const missed = describeFwd(rec, () => t0 + 1500, { height: 11, at: t0 + 1200, fee: 4 });
+  assert.equal(missed.etaSecs, 0, 'a block came without the payment: no countdown either');
+  assert.match(missed.detail, /A block came without your BTC payment: Bitcoin is busy.*This page raises its fee by itself/);
+  assert.equal(missedLine({ height: 11, at: t0 + 60 }, t0, 'you'), '', 'a block within two minutes of the send is not counted (block times run off the clock)');
+  const rev = { id: 'b'.repeat(72), role: 'el', phase: 'accepted', phaseAt: t0, created: t0, offer: { btc: { value: '22000' }, evm: { amount: '800000' } }, lockConfs: 0 };
+  const rm = describeRev(rev, () => t0 + 1500, { height: 11, at: t0 + 1200, fee: 4 });
+  assert.equal(rm.etaSecs, 0, 'the provider\'s lock missed a block: no countdown');
+  assert.match(rm.detail, /A block came without the provider’s BTC.*The provider raises its fee by itself/);
+  assert.ok(describeRev({ ...rev, lockConfs: 1 }, () => t0 + 1500, { height: 11, at: t0 + 1200, fee: 4 }).etaSecs > 0, 'once confirmed, the countdown is back for what follows');
+});
+
+test('a Bitcoin reading the page can no longer refresh is said as that, not as Bitcoin going without a block', () => {
+  const t0 = 2_000_000, rec = { id: 'a'.repeat(72), role: 'bl', phase: 'broadcast', phaseAt: t0, broadcastAt: t0, amount: '26000', evmAmount: '900000', provider: 'p', created: t0, csvBlocks: 96 };
+  const fresh = describeFwd(rec, () => t0 + 3000, { height: 10, at: t0 - 60, fee: 9, readAt: t0 + 2950 });
+  assert.match(fresh.detail, /No Bitcoin block for 51 min/, 'a current reading of a slow block says so, as before');
+  const stale = describeFwd(rec, () => t0 + 3000, { height: 10, at: t0 - 60, fee: 9, readAt: t0 + 100 });
+  assert.match(stale.detail, /Can’t reach the Bitcoin explorers just now \(last read 48 min ago\)\. It tries again by itself\. Your swap is safe/, 'a reading last made 48 minutes ago says the explorers cannot be reached');
+  assert.doesNotMatch(stale.detail, /No Bitcoin block for|Bitcoin is busy|A block came without/, 'and says nothing of Bitcoin from what it saw then');
+  assert.equal(stale.etaSecs, 0, 'with no countdown');
+  assert.ok(tipStale({ readAt: 1000 }, 1181) && !tipStale({ readAt: 1000 }, 1180) && !tipStale({ at: 5 }, 9999) && !tipStale(null, 5), 'stale after three minutes; a reading with no time, or none, is not');
+  const rev = { id: 'b'.repeat(72), role: 'el', phase: 'accepted', phaseAt: t0, created: t0, offer: { btc: { value: '22000' }, evm: { amount: '800000' } }, lockConfs: 0 };
+  assert.match(describeRev(rev, () => t0 + 3000, { height: 10, at: t0 - 60, fee: 2, readAt: t0 + 100 }).detail, /Can’t reach the Bitcoin explorers just now/, 'the other direction says it too');
+});
+
+test('a swap that stopped before anything was sent is calm; one that stopped after, or was lost, is not', () => {
+  const t0 = 3_000_000;
+  const fwd = (o) => describeFwd({ id: 'a'.repeat(72), role: 'bl', phase: 'aborted', why: 'the lock was not sent before the quote ran out', amount: '26000', evmAmount: '900000', provider: 'p', created: t0, csvBlocks: 96, ...o }, () => t0 + 60, null);
+  const rev = (o) => describeRev({ id: 'b'.repeat(72), role: 'el', phase: 'aborted', why: 'quote expired', created: t0, offer: { btc: { value: '22000' }, evm: { amount: '800000' } }, ...o }, () => t0 + 60, null);
+  assert.deepEqual([fwd({}).state, fwd({}).calm], ['stopped', true], 'BTC for ETH: the lock was never sent, nothing moved');
+  assert.deepEqual([rev({}).state, rev({}).calm], ['stopped', true], 'ETH for BTC: aborted with no lock sent');
+  assert.equal(rev({ lock: { lockLeaf: '0x1', jobId: 'job' } }).calm, false, 'aborted after the ETH lock was sent to be proved: not calm');
+  assert.equal(rev({ phase: 'lost' }).calm, false, 'a lost swap is not calm');
+  assert.equal(rev({ phase: 'refunded' }).calm, false, 'a returned swap is as it was');
+  assert.equal(fwd({ phase: 'broadcast' }).calm, false, 'one under way is not');
 });
 
 let passed = 0;

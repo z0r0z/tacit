@@ -97,7 +97,8 @@ async function reads(ethCall, calls) {
   let head = '', tail = '', off = calls.length * 32;
   for (const c of calls) { const body = addr(c.to) + word(1) + word(96) + dyn(c.data); head += word(off); tail += body; off += body.length / 2; }
   const raw = strip(await ethCall(MC3, '0x82ad56cb' + word(32) + word(calls.length) + head + tail));
-  const n = Number(wordAt(raw, 1));
+  // the count is the node's word: a multicall answers once for each call it was given, so a count past that is not one to build an array of
+  const n = Math.min(Number(wordAt(raw, 1)), calls.length);
   return Array.from({ length: n }, (_, i) => {
     const at = Number(wordAt(raw, 2 + i)) / 32 + 2, ok = wordAt(raw, at) === 1n, len = Number(wordAt(raw, at + 2));
     return ok && len ? '0x' + raw.slice((at + 3) * 64, (at + 3) * 64 + len * 2) : null;

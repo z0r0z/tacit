@@ -72,6 +72,7 @@ assert.strictEqual('0x' + Buffer.from(f[5]).toString('hex'), TO, 'to');
 assert.strictEqual('0x' + Buffer.from(f[7]).toString('hex'), '0xdeadbeef', 'data');
 assert.strictEqual(f[8].length, 0, 'empty accessList');
 assert.strictEqual(addr, account.address, 'sender recovers to derived address');
+assert.strictEqual(txm.signEip1559(tx, account.priv).txHash, '0x' + Buffer.from(keccak_256(hexToBytes(raw))).toString('hex'), 'txHash is the hash of the signed transaction');
 ok('EIP-1559 fields decode correctly + signature recovers to the derived address');
 
 // ── determinism (RFC 6979) ──

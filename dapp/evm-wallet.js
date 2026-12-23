@@ -1,4 +1,4 @@
-import { identityMessage } from './identity-message.js';
+import { identityMessage, v2IdentityMessage } from './identity-message.js';
 import { guardProvider } from './wallet-prompts.js';
 
 export { declinedWords, stillWaiting } from './wallet-prompts.js';
@@ -11,7 +11,7 @@ const idOf = (info) => info?.rdns || info?.name || BARE;
 
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
-export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes, prfBytesToScalar, netName = 'mainnet' } = {}) {
+export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexToBytes, prfBytesToScalar, netName = 'mainnet' } = {}) {
   const enc = (s) => new TextEncoder().encode(s);
   const concat = (...a) => { const n = a.reduce((s, x) => s + x.length, 0); const o = new Uint8Array(n); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
 
@@ -19,19 +19,27 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
   let selected = null;
   let active = null;
   const heard = new WeakSet();
+  // Brave's own wallet is not always announced: with another wallet installed it is only at window.braveEthereum, and a Brave that does not announce leaves it as window.ethereum.
+  // It is listed with the announced wallets, unless one of them already is it.
+  function addBrave() {
+    for (const b of [window.braveEthereum, window.ethereum?.isBraveWallet ? window.ethereum : null]) {
+      if (typeof b?.request === 'function' && !providers.some((p) => p.provider === b || /brave/i.test(`${p.info?.rdns} ${p.info?.name}`))) providers.push({ info: { uuid: 'brave-wallet', name: 'Brave Wallet', icon: '', rdns: 'com.brave.wallet' }, provider: b });
+    }
+  }
+  function refresh() { try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { } addBrave(); }
   if (typeof window !== 'undefined') {
     window.addEventListener('eip6963:announceProvider', (e) => {
       const d = e.detail; if (!d || !d.info || !d.provider) return;
       if (!providers.find((p) => p.info.uuid === d.info.uuid || p.provider === d.provider)) providers.push(d);
     });
-    try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { }
+    refresh();
   }
   const injected = () => (typeof window !== 'undefined' ? window.ethereum : null);
   const currentProvider = () => guardProvider(selected || injected());
   const available = () => !!currentProvider() || providers.length > 0;
   const hasBrowserWallet = () => !!injected() || providers.some((p) => !p.provider.isWalletConnect);
   const ordered = () => [...providers].sort((a, b) => !!a.provider.isWalletConnect - !!b.provider.isWalletConnect);
-  function listProviders() { return ordered().map((p) => ({ uuid: p.info.uuid, name: p.info.name, icon: p.info.icon, rdns: p.info.rdns })); }
+  function listProviders() { return ordered().map((p) => ({ uuid: p.info.uuid, name: p.info.name, icon: p.info.icon, rdns: p.info.rdns, walletConnect: !!p.provider.isWalletConnect })); }
   const pairing = () => providers.find((p) => p.provider.isWalletConnect) || null;
   function sole() {
     if (selected) return providers.find((p) => p.provider === selected) || { info: { name: BARE }, provider: selected };
@@ -40,7 +48,7 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     if (!own.length && !providers.length && injected()) return { info: { name: BARE }, provider: injected() };
     return null;
   }
-  const hear = () => { if (typeof window !== 'undefined') { try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { } } };
+  const hear = () => { if (typeof window !== 'undefined') refresh(); };
   const soleWallet = () => { hear(); const p = sole(); return p ? { name: p.info.name || BARE, icon: p.info.icon || null, named: !!p.info.name && p.info.name !== BARE } : null; };
   const canPair = () => { hear(); const s = sole(); return !!s && !s.provider.isWalletConnect && !!pairing(); };
   function selectProvider(uuid) { const p = providers.find((x) => x.info.uuid === uuid); if (p) selected = p.provider; return !!p; }
@@ -48,6 +56,25 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
   function providerLabel() { const a = providers.find((p) => p.provider === currentProvider()); return a?.info?.name || 'Ethereum wallet'; }
 
   function derivationMsg() { return identityMessage({ netName }); }
+  // One signature of the v2 message: its HMAC under the root's label, or a refusal for a signature that is not the account's, a high-s one or a short one.
+  async function signV2Root({ provider, address, step, live }) {
+    const msg = v2IdentityMessage({ netName });
+    step('sign-v2', { of: 1 });
+    const sig = await provider.request({ method: 'personal_sign', params: ['0x' + bytesToHex(enc(msg)), '0x' + address] });
+    live();
+    if (typeof sig !== 'string' || !sig.startsWith('0x')) throw new Error('wallet returned invalid signature for the v2 wallet');
+    const b = hexToBytes(sig.slice(2));
+    if (b.length !== 65) throw new Error('the v2 signature must be 65 bytes');
+    const recovered = recoverAddr(msg, sig);
+    if (recovered !== address) throw new Error(`the v2 signature is from ${recovered.slice(0, 8)}…, not ${address.slice(0, 8)}… — switch your active account and retry`);
+    if (b[64] === 0 || b[64] === 1) b[64] += 27;
+    let s = 0n;
+    for (let i = 32; i < 64; i++) s = (s << 8n) | BigInt(b[i]);
+    if (s > SECP_N / 2n) { b.fill(0); throw new Error('wallet returned a non-canonical (high-s) signature for the v2 wallet — nothing was derived'); }
+    const root = hmac(sha256, b, enc('tacit-v2-identity-root'));
+    b.fill(0);
+    return root;
+  }
   function eip191Hash(msg) { const m = enc(msg); return keccak256(concat(enc(`${ETH_SIGNED_PREFIX}${m.length}`), m)); }
   function recoverAddr(msg, sigHex) {
     const clean = String(sigHex).toLowerCase().replace(/^0x/, '');
@@ -89,12 +116,15 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     return id ? ordered().find((p) => idOf(p.info) === id)?.provider || null : null;
   };
 
-  async function reach({ pick, silent = false, expect = null, wc = false, ask = false, onConnect } = {}) {
+  async function reach({ pick, silent = false, expect = null, wc = false, ask = false, uuid, onConnect } = {}) {
     hear();
     if (!selected && !providers.length) await new Promise((r) => setTimeout(r, 120));
-    let provider = wc || ask ? null : selected, chosen = null, guessed = false;
+    let provider = wc || ask || uuid ? null : selected, chosen = null, guessed = false;
     if (!provider) {
-      if (wc) {
+      if (uuid) {
+        chosen = uuid === 'injected' ? injected() : providers.find((p) => p.info.uuid === uuid && !p.provider.isWalletConnect)?.provider;
+        if (!chosen) throw new Error('Wallet not detected. Reopen the wallet picker and try again.');
+      } else if (wc) {
         chosen = pairing()?.provider || null;
         if (!chosen) throw new Error('WalletConnect is not available on this page. Reload and try again.');
       } else if (silent && !ask) {
@@ -158,7 +188,7 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     const find = () => ordered().find((p) => idOf(p.info) === id)?.provider || (id === BARE ? injected() : null);
     let provider = find();
     for (let i = 0; !provider && i < 6; i++) {
-      try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch { }
+      refresh();
       await new Promise((r) => setTimeout(r, 100));
       provider = find();
     }
@@ -239,14 +269,14 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
 
   // `signal`: aborted when the person cancels. A wallet's request cannot be taken back, so a prompt already open stays open there, but nothing
   // is asked after it, and a signature that arrives late opens nothing.
-  async function deriveIdentity({ pick, expect, onStep, wc = false, signal = null } = {}) {
+  async function deriveIdentity({ pick, expect, onStep, wc = false, uuid, signal = null } = {}) {
     const step = (s, info) => { try { onStep?.(s, info); } catch { } };
     const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
     live();
     step('account');
     const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
     const onConnect = () => step('connect');
-    let c = await reach({ pick, silent: true, expect: want, wc, onConnect });
+    let c = await reach({ pick, silent: true, expect: want, wc, uuid, onConnect });
     live();
     if (want && c.address !== want && c.guessed && providers.length >= 2 && typeof pick === 'function') { c = await reach({ pick, silent: true, ask: true, onConnect }); live(); }
     const { provider, address } = c;
@@ -307,12 +337,36 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     return { priv: privHex, pubHex, address, provider, label: providerLabel() };
   }
 
+  // The v2 identity root comes from a signature of its own message (v2IdentityMessage), never from the sign-in one: the Tacit identity message is public and asked
+  // by every Tacit app, so one signature of it must not also be every v2 key. It is asked here, when the v2 wallet is opened, and never at sign-in (deriveIdentity
+  // asks what it always did). The wallet signs the same message the same way every time, so the same account gives the same root. Never persisted.
+  // `expect`: the account the sign-in opened, as for a sign-in. One signature, nothing else is asked.
+  async function deriveV2Root({ pick, expect, onStep, wc = false, signal = null } = {}) {
+    if (typeof hmac !== 'function') throw new Error('This page cannot make a v2 key.');
+    const step = (s, info) => { try { onStep?.(s, info); } catch { } };
+    const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
+    live();
+    step('account');
+    const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
+    const onConnect = () => step('connect');
+    let c = await reach({ pick, silent: true, expect: want, wc, onConnect });
+    live();
+    if (want && c.address !== want && c.guessed && providers.length >= 2 && typeof pick === 'function') { c = await reach({ pick, silent: true, ask: true, onConnect }); live(); }
+    const { provider, address } = c;
+    if (want && address !== want) throw new Error(`Switch your wallet to 0x${want.slice(0, 4)}…${want.slice(-4)}, the account this Tacit wallet was opened with.`);
+    const root = await signV2Root({ provider, address, step, live });
+    use(c);
+    return root;
+  }
+
   async function fundTx({ from, to, data, valueWei = 0n }) {
     const provider = currentProvider();
     if (!provider) throw new Error('no Ethereum wallet connected');
     const params = { from: '0x' + String(from).replace(/^0x/, ''), to, data };
     if (valueWei && BigInt(valueWei) > 0n) params.value = '0x' + BigInt(valueWei).toString(16);
-    return provider.request({ method: 'eth_sendTransaction', params: [params] });
+    const h = await provider.request({ method: 'eth_sendTransaction', params: [params] });
+    if (!/^0x[0-9a-fA-F]{64}$/.test(String(h))) throw new Error('the wallet returned something that is not a transaction hash');
+    return h;
   }
 
   async function chainId() { const p = currentProvider(); if (!p) return null; try { return Number(await p.request({ method: 'eth_chainId' })); } catch { return null; } }
@@ -349,5 +403,5 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
   }
 
   const provider = () => currentProvider() || null;
-  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, onElsewhere, forget, disconnect, deriveIdentity, warm, signErc2612, fundTx, chainId, derivationMsg };
+  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
 }

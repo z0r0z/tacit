@@ -35,6 +35,10 @@ export const XCURVE_PROOF_LEN = 169;
 export const Z_A_BYTES = 40;
 export const CHALLENGE_BYTES = 16;
 
+// A wire point may use the compact SEC1 form (05 ‖ x, the even-y point), which the guest reads. Only the parse maps it;
+// signed messages and challenges that hash the encoding keep the bytes as they came.
+const sec1 = (h) => String(h).replace(/^(0x)?05(?=[0-9a-fA-F]{64}$)/, (_, x) => (x || '') + '02');
+
 function modN_BJJ(x) { return ((x % N_BJJ) + N_BJJ) % N_BJJ; }
 
 function bytesToBigintBE(b) {
@@ -205,8 +209,8 @@ export function verifyXCurve(proof, C_secp_bytes, C_BJJ_bytes) {
 
   let C_secp_pt, A_secp_pt, C_BJJ_pt, A_BJJ_pt;
   try {
-    C_secp_pt = secp.ProjectivePoint.fromHex(bytesToHexLocal(C_secp_bytes));
-    A_secp_pt = secp.ProjectivePoint.fromHex(bytesToHexLocal(A_secp_bytes));
+    C_secp_pt = secp.ProjectivePoint.fromHex(sec1(bytesToHexLocal(C_secp_bytes)));
+    A_secp_pt = secp.ProjectivePoint.fromHex(sec1(bytesToHexLocal(A_secp_bytes)));
   } catch { return false; }
   C_BJJ_pt = unpackPoint(C_BJJ_bytes);
   A_BJJ_pt = unpackPoint(A_BJJ_bytes);

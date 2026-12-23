@@ -1,4 +1,4 @@
-# Build tacit-prover (contracts/sp1/confidential/device-prover) for macOS on Apple silicon and Linux x86-64, and attach both, with
+# Build tacit-prover (contracts/sp1/confidential/device-prover) for macOS on Apple silicon, Linux x86-64 and Linux arm64, and attach all, with
 # their SHA-256, to a DRAFT release: someone checks the draft and publishes it. The page's "Get tacit-prover" link points at the
 # published release, so nobody needs Rust or Go to prove on their own machine. The guest ELF is committed and pinned (build.rs),
 # and the prover refuses to start unless the guest's verifying key is the pool's.
@@ -19,9 +19,10 @@ jobs:
         include:
           - { os: macos-15, name: tacit-prover-macos-arm64 }
           - { os: ubuntu-22.04, name: tacit-prover-linux-x86_64 }   # GLIBC 2.35, as the other prover builds
+          - { os: ubuntu-22.04-arm, name: tacit-prover-linux-aarch64 }   # a Linux VM on an Apple-silicon Mac, or an arm64 server (same glibc floor; CPU only, Metal is macOS's)
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build deps (protoc for sp1-prover-types)
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y protobuf-compiler; else brew install protobuf; fi
@@ -49,7 +50,7 @@ jobs:
           mkdir -p dist && cp target/release/tacit-prover dist/
           tar -C dist -czf "${{ matrix.name }}.tar.gz" tacit-prover
           shasum -a 256 "${{ matrix.name }}.tar.gz" | tee "${{ matrix.name }}.tar.gz.sha256"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
           path: |

@@ -20,7 +20,7 @@ export function hexBytes(h) {
 // What the coordinator signs: the receipt as Go's encoding/json writes it, without the signature. The fields go in the struct's order,
 // and Go writes <, > and & (and U+2028, U+2029) as \u escapes where JSON.stringify leaves them as they are.
 export function signedBytes(r) {
-  const json = JSON.stringify({ index: r.index, name: r.name, handle: r.handle, contribution_hash: r.contribution_hash, file_sha256: r.file_sha256, prev_file_sha256: r.prev_file_sha256, at: r.at });
+  const json = JSON.stringify({ index: r.index, name: r.name, handle: r.handle, contribution_hash: r.contribution_hash, file_sha256: r.file_sha256, prev_file_sha256: r.prev_file_sha256, at: r.at, support: Array.isArray(r.support) && r.support.length ? r.support : undefined });
   return new TextEncoder().encode(json.replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
 }
 
@@ -35,8 +35,9 @@ export async function verifyReceipt(r, keyHex = COORDINATOR_KEY, subtle = global
 }
 
 // Each receipt continues the file before it: the first from the base file, each next from the last one's file, and the last is the head.
-// Returns the index of the first receipt that does not link (or -1 when all do, and the head is the last file).
+// The chain must start at the pinned base (BASE_INDEX, BASE_SHA256), not at whatever the transcript names. Returns the index of the first receipt that does not link (or -1 when all do, and the head is the last file).
 export function brokenLink(t) {
+  if (t.base_sha256 !== BASE_SHA256 || t.base_index !== BASE_INDEX) return 0;   // the list must start from Succinct's file, not one of its own
   let prevSha = t.base_sha256, prevIdx = t.base_index;
   const rs = t.receipts || [];
   for (let i = 0; i < rs.length; i++) {
@@ -63,18 +64,20 @@ export function normalHash(s) {
 }
 
 // The post that shares a contribution: its number in the chain and its hash, an invitation to add one, the tags, and the page.
-export function shareUrl(hash, index) {
-  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\nAdd yours and earn TAC:\n\n#TAC #Praxis`;
+export function shareUrl(hash, index, closed = false) {
+  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\n${closed ? '' : 'Add yours and earn TAC:\n\n'}#TAC #Praxis`;
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }
 
 // The post anyone can make about the ceremony, before or without contributing.
-export function pageShareUrl() {
-  const text = 'The Tacit Praxis ceremony is open: add your randomness to a shared key and earn TAC for it.\n\n#TAC #Praxis';
+export function pageShareUrl(closed = false) {
+  const text = closed
+    ? 'Smart contracts on Bitcoin, without changing Bitcoin.\n\nThe Tacit Praxis ceremony is done: 283 contributions, sealed with Bitcoin block 978520, and the key is public.\n\n#TAC #Praxis'
+    : 'The Tacit Praxis ceremony is open: add your randomness to a shared key and earn TAC for it.\n\n#TAC #Praxis';
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }
 
-export const RELEASE = 'https://github.com/src-company/tacit/releases/download/ceremony-v1.0.0';
+export const RELEASE = 'https://github.com/src-company/tacit/releases/download/ceremony-v1.2.0';
 export const MINUTES_PER_SLOT = 20;
 const ADDR40 = /^0x[0-9a-fA-F]{40}$/;
 export const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
@@ -101,12 +104,19 @@ export function runCommand({ plat = 'darwin-arm64', addr = '', name = '', coordi
   ].join('\n');
 }
 
-export function waitText(queue) {
+// The wait for a place at the back of the line, from the pace of the last day's accepted contributions (perDay, from the chain). With no
+// recent contributions to measure, the default slot length stands, and the text says so.
+export function waitText(queue, perDay = 0) {
   const q = Number(queue);
   if (!Number.isFinite(q) || q < 0) return '';
   if (q === 0) return 'Nobody waiting: your turn comes at once';
-  const mins = q * MINUTES_PER_SLOT;
-  return `${q} in the queue · about ${mins < 90 ? `${mins} min` : `${Math.round(mins / 60)} h`} to your turn`;
+  const measured = Number.isFinite(perDay) && perDay > 0;
+  const mins = q * (measured ? 1440 / perDay : MINUTES_PER_SLOT);
+  const when = mins < 90 ? `${Math.round(mins)} min`
+    : mins < 48 * 60 ? `${Math.round(mins / 60)} h`
+    : `${Math.round(mins / 1440)} days`;
+  const pace = measured ? ` at the last day's pace (${Math.round(perDay)} contributions a day)` : '';
+  return `${q} in the queue · about ${when} to your turn${pace}`;
 }
 
 export function platformGuess(ua = '', platform = '') {

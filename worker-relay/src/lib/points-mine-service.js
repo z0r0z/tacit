@@ -65,6 +65,7 @@ export function allocateMineDay({ tally, dailyWei, capWeiPerPoint }) {
 export function createMine({ store, cfg, fetchJson, fundingInputs, budgetFor, graceSecs = 0, nowSec = () => Math.floor(Date.now() / 1000), log = () => {} }) {
   // cfg.campaign: another campaign of the same shape (the ceremony's) keeps its own credit ids, tables and name
   const NS = { name: 'mine', prefix: CREDIT_PREFIX, table: 'pm', ...(cfg.campaign || {}) };
+  const LABEL = NS.label || 'mining';      // what its log lines call it
   if (!/^[a-z]{2,8}:$/.test(NS.prefix) || !/^[a-z]{2,8}$/.test(NS.table)) throw new Error('bad campaign prefix or table');
   const feeds = [].concat(cfg.feedUrl || []).filter(Boolean);
   const enabled = feeds.length > 0 && cfg.pocketWei > 0n && cfg.endSec > 0 && (cfg.schedule ?? []).length > 0;
@@ -81,7 +82,7 @@ export function createMine({ store, cfg, fetchJson, fundingInputs, budgetFor, gr
   const getMeta = (k) => q(`SELECT v FROM ${NS.table}_meta WHERE k = ?`).get(k)?.v ?? null;
   const setMeta = (k, v) => q(`INSERT INTO ${NS.table}_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).run(k, String(v));
   let lastHold = '';
-  const said = (why, text) => { if (why !== lastHold) { lastHold = why; log(`mining credits wait: ${why} (${text})`); } };
+  const said = (why, text) => { if (why !== lastHold) { lastHold = why; log(`${LABEL} credits wait: ${why} (${text})`); } };
 
   // The day's credits, the mark that it is paid and its record go in together, and only while the pocket covers them.
   const applyAll = db.transaction((credits, day, t, record) => {
@@ -132,14 +133,14 @@ export function createMine({ store, cfg, fetchJson, fundingInputs, budgetFor, gr
       }
       try { applyAll(credits, day, t, record); } catch (err) { if (err instanceof Hold) { said(err.why, `day ${day}`); return; } throw err; }
       lastHold = '';
-      if (total > 0n) log(`mining day ${day}: ${total} wei to ${credits.length} credit(s)`);
+      if (total > 0n) log(`${LABEL} day ${day}: ${total} wei to ${credits.length} credit(s)`);
     }
   }
 
   async function cycle() {
     if (!enabled || nowSec() > cfg.endSec + 3 * DAY) return;
     if (getMeta('enabled_at') === null) setMeta('enabled_at', nowSec());
-    try { await settle(); } catch (err) { log('mining credits failed:', short(err)); }
+    try { await settle(); } catch (err) { log(`${LABEL} credits failed:`, short(err)); }
   }
 
   // ── what a page shows ──

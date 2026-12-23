@@ -6,6 +6,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { EVENTS, SOURCES, enabled, makeCount } from '../dapp/metrics.js';
 import { CLIENT_EVENTS } from '../worker/src/metrics.js';
+import { frontPage } from './lib/front-page.mjs';
 
 const live = (over = {}) => ({
   location: { protocol: 'https:', hostname: 'tacit.finance' },
@@ -93,7 +94,7 @@ test('every event name the pages count is on the list', () => {
   const files = ['dapp/trade/app.js', 'dapp/trade/btc.js', 'dapp/index.html'].map((f) => join(new URL('..', import.meta.url).pathname, f));
   const names = new Set();
   for (const f of files) {
-    const src = readFileSync(f, 'utf8');
+    const src = frontPage(f);
     for (const m of src.matchAll(/\b(?:metric|tally)\(\s*'([a-z_]+)'/g)) names.add(m[1]);
     for (const m of src.matchAll(/\b(?:metric|tally)\(\s*`([a-z_]*)\$\{/g)) names.add(`${m[1]}…`);
   }
@@ -109,11 +110,11 @@ test('every event name the pages count is on the list', () => {
 
 test('the pages that link to the trade page name where the link is', () => {
   const root = new URL('..', import.meta.url).pathname;
-  const read = (f) => readFileSync(join(root, f), 'utf8');
-  assert.match(read('build/chrome.mjs'), /'\/trade\/tac\/\?src=menu', 'Trade'/);
+  const read = (f) => frontPage(join(root, f));
+  assert.match(read('build/chrome.mjs'), /'\/trade\/tac\/\?src=menu', '\$TAC'/);
   assert.match(read('dapp/chrome.js'), /'\/trade\/tac\/\?src=menu':/, 'the More page has a line for it');
   const lander = read('dapp/index.html');
-  assert.match(lander, /href="\/trade\/tac\/\?src=lander"/); assert.match(lander, /\/trade\/tac\/\?lane=btc&src=chip/); assert.match(lander, /\/trade\/tac\/\?src=chip/);
+  assert.match(lander, /href="\/trade\/tac\/\?src=lander"/); assert.match(lander, /\/trade\/tac\/\?src=chip/, 'the Trade TAC hint says where it was followed from');   // (the Bitcoin-lane trade pill is gone)
   assert.match(read('dapp/assets/index.html'), /href="\/trade\/tac\/\?src=assets"/);
   for (const f of ['dapp/index.html', 'dapp/assets/index.html']) for (const m of read(f).matchAll(/\/trade\/tac\/\?[^"'`\s)]*src=([a-z]+)/g)) assert.ok(SOURCES.includes(m[1]), `${f}: ${m[1]}`);
 });

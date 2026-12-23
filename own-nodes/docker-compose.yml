@@ -6,7 +6,8 @@
 # Only the peer-to-peer ports and 80/443 are published (8332 on loopback, for node-check over ssh). The nodes' RPC ports stay on the compose network:
 # Docker publishes around the host firewall, so a port that is not listed here is not on the internet.
 #
-# Memory (64 GB box): reth 24 + lighthouse 8 + bitcoind 14 + electrs 4 + gateway/Caddy 0.75 = ~51 GB of ceilings, the rest for the OS and page cache.
+# Memory (64 GB box): reth 24 + lighthouse 8 + bitcoind 30 + electrs 4 + gateway/Caddy 0.75 = ~67 GB of CEILINGS (more than the box has: reth's and bitcoind's are mostly page cache,
+# reclaimed not killed; what is held in anonymous memory at once is about 30 GB). bitcoind's ceiling must leave room for its page cache beside the dbcache, see below.
 # reth's database is memory-mapped: its file pages count against its ceiling and are reclaimed, not killed. CPU is shared by weight, not capped,
 # so whichever node is syncing gets the idle cores.
 name: tacit-nodes
@@ -26,7 +27,7 @@ services:
     profiles: [eth-snapshot]
     image: ghcr.io/paradigmxyz/reth:v2.11.0@sha256:b3925840bbaaa63e58832deacf6bd05e080a47a3ded27e40d255de8f54a04b04
     # reth's own snapshot (snapshots.reth.rs), only the parts reth.toml keeps: state + headers, bodies and receipts from the pool's deploy block, state
-    # history for the last 100,800 blocks. ~212 GB to download instead of executing 26M blocks. The state is checked by reth itself from the next
+    # history for the last 648,000 blocks. ~212 GB to download instead of executing 26M blocks. The state is checked by reth itself from the next
     # block on (its root must match the header's), so a bad snapshot stops the node rather than serving wrong answers.
     command:
       - download
@@ -35,7 +36,7 @@ services:
       - --non-interactive
       - --with-txs-since=25998000
       - --with-receipts-since=25998000
-      - --with-state-history-distance=100800
+      - --with-state-history-distance=648000
     volumes:
       - ${CHAIN_DIR:-/srv/chain}/reth:/data
     logging: *logging
@@ -110,7 +111,7 @@ services:
     user: "1000:1000"
     restart: unless-stopped
     stop_grace_period: 3m
-    mem_limit: 14g
+    mem_limit: 30g          # dbcache 10 GB for the first sync PLUS room for the page cache: at 14g the chainstate (11 GB) was re-read from disk without end (1.5 GB/s, 20 blocks a minute); at 30g 500 to 900
     cpu_shares: 1024
     command:
       - -conf=/etc/bitcoin/bitcoin.conf
@@ -131,6 +132,14 @@ services:
     depends_on: [bitcoind]
     mem_limit: 4g
     cpu_shares: 512
+    # its index database keeps thousands of files open: the container default of 1,024 descriptors stops it answering ("Too many open files")
+    ulimits:
+      nofile: { soft: 524288, hard: 524288 }
+    # electrs 0.12 reads a password from its config file only (never from the environment): write that file at start, from the repo config plus ELECTRS_AUTH
+    entrypoint:
+      - sh
+      - -c
+      - cp /etc/electrs/config.toml /tmp/electrs.toml && printf "auth = \"%s\"\n" "$$ELECTRS_AUTH" >> /tmp/electrs.toml && exec electrs --conf /tmp/electrs.toml
     environment:
       ELECTRS_AUTH: ${BTC_RPC_USER:-tacit}:${BTC_RPC_PASS:?run bootstrap.sh, or fill BTC_RPC_PASS in .env}
     volumes:
@@ -142,7 +151,7 @@ services:
   gateway:
     build: .
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1g           # an explorer walking an 8,000-transaction block holds tens of MB of it at once (btc-index.mjs blockTxs)
     cpu_shares: 1024
     environment:
       ETH_UPSTREAM: ${ETH_UPSTREAM:-}
@@ -153,12 +162,19 @@ services:
       ALLOW_ORIGINS: ${ALLOW_ORIGINS:-https://tacit.finance,https://www.tacit.finance}
       BUDGET_PER_MIN: ${BUDGET_PER_MIN:-600}
       LOGS_MAX_SPAN: ${LOGS_MAX_SPAN:-50000}
+      PROOF_MAX_DEPTH: ${PROOF_MAX_DEPTH:-12}
+      INTERNAL_PROOF_DEPTH: ${INTERNAL_PROOF_DEPTH:-128}
+      LOGS_MIN_BLOCK: ${LOGS_MIN_BLOCK:-25998000}
       ALLOW_BROADCAST: ${ALLOW_BROADCAST:-0}
       INTERNAL_KEYS: ${INTERNAL_KEYS:-}
       INTERNAL_SENDS: ${INTERNAL_SENDS:-0}
       INTERNAL_TRACE: ${INTERNAL_TRACE:-1}
       TRACE_POOLS: ${TRACE_POOLS:-0x000000000Ed1eabD231Be41d93b719056F7febFC}
+      INTERNAL_BLOCK_TRACE: ${INTERNAL_BLOCK_TRACE:-0}
       TRUST_PROXY: "1"
+      DISK_PROBE_PATH: /probe
+    volumes:
+      - ${CHAIN_DIR:-/srv/chain}/probe:/probe:ro     # an EMPTY directory on the chain disk: /health reports the disk's fill from it (the gateway never sees chain data, the jwt secret or .env)
     logging: *logging
 
   caddy:
@@ -171,6 +187,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ${CHAIN_DIR:-/srv/chain}/caddy:/data
+      - ${CHAIN_DIR:-/srv/chain}/checkpoints:/srv/checkpoints:ro
     ports:
       - "80:80"
       - "443:443"

@@ -48,6 +48,13 @@ import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 
+// The most all the bumps of a lock may pay: 1% of the amount, or more for a small amount (up to `lockBumpMaxSats` and `lockBumpShareBps` of it), never past what its change holds
+export function lockBumpCap(amount, changeValue, policy = {}) {
+  const a = Number(amount), pct = Math.floor((a * (policy.lockBumpMaxBps ?? 100)) / 10000);
+  const small = Math.min(policy.lockBumpMaxSats ?? 1500, Math.floor((a * (policy.lockBumpShareBps ?? 600)) / 10000));
+  return Math.min(Math.max(pct, small), Number(changeValue) - 547);
+}
+
 export function makeBitcoinLocker(ctx) {
   const { seed, store, policy, btc, evm, counter } = ctx;
   const secrets = (rec) => X.deriveSwapSecrets({ seed, swapId: hexToBytes(rec.id) });
@@ -148,9 +155,11 @@ export function makeBitcoinLocker(ctx) {
     }));
     return { recs, pair };
   }
+  // A swap that ended 'aborted' (its lock never went out before the quote ran out) holds nothing: its note is free and a new swap may take its place.
+  const inSwap = async (id) => { const r = await store.get(id); return !!r && r.phase !== 'aborted'; };
   async function startBatch(args) {
     const { recs } = await buildSatsBatch(args);
-    for (const r of recs) if (await store.get(r.id)) throw new Error('fastbridge: this coin is already part of a swap');
+    for (const r of recs) if (await inSwap(r.id)) throw new Error('fastbridge: this coin is already part of a swap');
     for (const r of recs) await store.put(r);
     return recs;
   }
@@ -160,7 +169,8 @@ export function makeBitcoinLocker(ctx) {
     return { fee: pair.revealFee, vsize: btc.tx.vsizeOf(pair.revealTx), ...(change > 0 ? { change: { vout: change, value: pair.revealTx.outputs[change].value } } : {}) };
   }
   // A lock of sats that a block went by without is bumped (child pays for parent) from its change: a child whose fee lifts the two to the rate the explorers give
-  // for the next block, never more than `lockBumpMaxBps` of the amount between all its bumps (1%), asked again after each block that still goes by without it, up
+  // for the next block, never more than lockBumpCap between all its bumps (1% of the amount, or for a small amount up to `lockBumpMaxSats` (1,500) when that is not over 6% of it:
+  // 1% of 26,000 sats cannot lift a lock out of a backlog, 2026-11-26), asked again after each block that still goes by without it, up
   // to `lockMaxBumps` times. The lock keeps its txid, which the counterparty holds. A bump that cannot be made changes nothing: the lock waits as it would have.
   async function bumpLock(rec) {
     if (!X.isSats(rec.asset) || policy.lockBump === false || !btc.tx.childSats || !rec.lock.change || rec.lock.fee == null || !rec.lock.vsize || !btc.tip) return;
@@ -169,8 +179,8 @@ export function makeBitcoinLocker(ctx) {
     if (tip < rec.bumpTip + (policy.lockBumpBlocks ?? 1)) return;
     const last = rec.cpfp || null;
     if ((last ? last.bumps : 0) >= (policy.lockMaxBumps ?? 4)) return;
-    const rate = Math.ceil(await btc.feeRate(0)), childVb = btc.tx.childVsize ? btc.tx.childVsize() : 110;
-    const cap = Math.min(Math.floor((Number(rec.amount) * (policy.lockBumpMaxBps ?? 100)) / 10000), rec.lock.change.value - 547);
+    const rate = Math.ceil(await (btc.nextFeeRate ? btc.nextFeeRate() : btc.feeRate(0))), childVb = btc.tx.childVsize ? btc.tx.childVsize() : 110;
+    const cap = lockBumpCap(rec.amount, rec.lock.change.value, policy);
     let fee = rate * (rec.lock.vsize + childVb) - rec.lock.fee;
     if (last) fee = Math.max(fee, last.fee + childVb + 1);                 // (a replacement pays more than the child it replaces, by the relay's increment)
     fee = Math.min(fee, cap);
@@ -183,12 +193,12 @@ export function makeBitcoinLocker(ctx) {
   async function start(args) {
     if (X.isSats(args.asset)) {
       const { rec } = await buildSats(args);
-      if (await store.get(rec.id)) throw new Error('fastbridge: this coin is already part of a swap');
+      if (await inSwap(rec.id)) throw new Error('fastbridge: this coin is already part of a swap');
       await store.put(rec);
       return rec;
     }
     if (!args.notes.length) throw new Error('fastbridge: no note to lock');
-    if (await store.get(hx(X.swapIdOf(args.notes[0].txid, args.notes[0].vout)))) throw new Error('fastbridge: this note is already part of a swap');
+    if (await inSwap(hx(X.swapIdOf(args.notes[0].txid, args.notes[0].vout)))) throw new Error('fastbridge: this note is already part of a swap');
     const { rec } = await build(args);
     await store.put(rec);
     return rec;
@@ -213,28 +223,68 @@ export function makeBitcoinLocker(ctx) {
     } catch (e) { await save(rec, { takeWhy: String((e && e.message) || e).slice(0, 200) }); }
   }
 
-  // The Bitcoin refund, once the lock is old enough and still unspent.
+  // A refund of sats as this key builds it at `feeRate`: its fee comes out of the lock, never more than a share of it (refundMaxFeeShare)
+  const satsRefundAt = (rec, feeRate) => {
+    const lockOut = { txid: rec.lock.txid, vout: rec.lock.vout, value: rec.lock.value ?? 546 };
+    return btc.tx.refundSats({ lockOut, lock: lockOf(rec), dLocker: btc.wallet.priv, feeRate, maxFee: Math.floor(Number(lockOut.value) * (policy.refundMaxFeeShare ?? 0.25)) });
+  };
+  const refundRecord = async (pair, feeRate, bumps) => ({
+    txid: pair.revealTxid, commitHex: pair.commitHex, revealHex: pair.revealHex, commitTxid: pair.commitTxid, at: ctx.now(),
+    feeRate, fee: pair.revealFee, vsize: btc.tx.vsizeOf ? btc.tx.vsizeOf(pair.revealTx) : null, bumps,
+    tip: btc.tip ? await Promise.resolve().then(() => btc.tip()).catch(() => null) : null,
+  });
+  // Every refund this record built (a replacement leaves the one it replaced behind it, and either may be the one a block takes)
+  const ownRefund = (rec, txid) => !!txid && (txid === (rec.refund && rec.refund.txid) || (rec.refunds || []).includes(txid));
+  // A refund of sats that waits unconfirmed is replaced by one that pays more (its input's nSequence, the timelock, signals replacement) when the
+  // explorers now ask more than it pays, or when `refundBumpBlocks` blocks went by without it, at most `refundMaxBumps` times and never past the
+  // share of the lock a refund may pay. No one races a refund (t is this side's until its claim lands), so it follows the market and does not run ahead
+  // of it as a take does; but one left at a rate the market has passed would sit in the mempool, or fall out of it, with the sats still in the lock.
+  async function bumpRefund(rec) {
+    const r = rec.refund;
+    if (!X.isSats(rec.asset) || policy.refundBump === false || !r || r.feeRate == null || !r.vsize || r.fee == null) return;
+    if ((r.bumps || 0) >= (policy.refundMaxBumps ?? 6) || ctx.now() - r.at < (policy.refundBumpSecs ?? 1800)) return;
+    const rate = Math.ceil(await btc.feeRate());
+    const tip = btc.tip && r.tip != null ? await btc.tip() : null;
+    const behind = rate > Number(r.feeRate), waited = tip != null && tip >= r.tip + (policy.refundBumpBlocks ?? 6);
+    if (!behind && !waited) return;
+    const feeRate = Math.max(rate, Math.ceil(Number(r.feeRate) * 1.25), Number(r.feeRate) + 1, Math.ceil((r.fee + r.vsize + 1) / r.vsize));
+    const pair = satsRefundAt(rec, feeRate);
+    // (the share a refund may pay holds the fee where it was: a replacement that pays no more is not one a node takes)
+    if (!(pair.revealFee >= r.fee + r.vsize)) { await save(rec, { refund: { ...r, bumps: policy.refundMaxBumps ?? 6 } }); return; }
+    await save(rec, { refund: await refundRecord(pair, feeRate, (r.bumps || 0) + 1), refunds: [...(rec.refunds || [r.txid]), pair.revealTxid] });
+  }
+
+  // The Bitcoin refund, once the lock is old enough and still unspent. Its own refund waiting in the mempool is not the end of it: it is
+  // tended (replaced when it falls behind the market, sent again when it falls out) until a block holds it, and only then handed back.
   async function maybeRefund(rec) {
     const st = await btc.status(rec.lock.txid);
     if (!st.confirmations) return null;
     const spent = await btc.outspend(rec.lock.txid, rec.lock.vout);
-    if (spent) return spent;
-    const tip = await btc.tip();
-    if (tip < st.height + rec.csvBlocks - 1) return null;
+    if (spent && !ownRefund(rec, spent)) return spent;
+    if (spent && (await btc.status(spent)).confirmations) return spent;
+    if (!spent) {
+      const tip = await btc.tip();
+      if (tip < st.height + rec.csvBlocks - 1) return null;
+    }
     if (!rec.refund) {
       const lock = lockOf(rec), sec = secrets(rec);
       const lockOut = { txid: rec.lock.txid, vout: rec.lock.vout, value: rec.lock.value ?? 546 };
       // A refund never pays more than a ceiling, whatever rate the explorers gave: a share of the lock for plain sats (the fee comes out of the lock),
       // a fixed amount for a note (it comes out of the fee coins). Over it, the refund waits for the next rate; the timelock does not run out.
+      const feeRate = await btc.feeRate();
       const pair = X.isSats(rec.asset)
-        ? btc.tx.refundSats({ lockOut, lock, dLocker: btc.wallet.priv, feeRate: await btc.feeRate(), maxFee: Math.floor(Number(lockOut.value) * (policy.refundMaxFeeShare ?? 0.25)) })
+        ? satsRefundAt(rec, feeRate)
         : btc.tx.refundTransfer({
           asset: hexToBytes(rec.asset), lockOut, lock, dLocker: btc.wallet.priv,
-          amount: BigInt(rec.amount), rLock: sec.rLock, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate(),
+          amount: BigInt(rec.amount), rLock: sec.rLock, satsUtxos: await btc.satsUtxos(), feeRate,
         });
       if (!X.isSats(rec.asset) && pair.commitFee + pair.revealFee > (policy.refundMaxFeeSats ?? 200000)) throw new Error(`the refund would cost ${pair.commitFee + pair.revealFee} sats at the current rate, more than this side pays; asked again with the next rate`);
-      await save(rec, { refund: { txid: pair.revealTxid, commitHex: pair.commitHex, revealHex: pair.revealHex, commitTxid: pair.commitTxid, at: ctx.now() } });
-    }
+      await save(rec, X.isSats(rec.asset)
+        ? { refund: await refundRecord(pair, Math.ceil(feeRate), 0) }
+        : { refund: { txid: pair.revealTxid, commitHex: pair.commitHex, revealHex: pair.revealHex, commitTxid: pair.commitTxid, at: ctx.now() } });
+    } else await bumpRefund(rec);
+    // (this side's refund already in the mempool is waited on; a replacement of it, or one that fell out of the mempool, is sent)
+    if (spent && spent === rec.refund.txid) { await refundTake(rec); return null; }
     try { await btc.broadcast(rec.refund, null); } catch (e) {
       // as the take: a pair whose funding coin was spent elsewhere is built again once it has had time to spread
       // (a sats refund has no commit, so no funding coin that could have been spent elsewhere)
@@ -285,7 +335,7 @@ export function makeBitcoinLocker(ctx) {
       case 'built': {
         // A lock already on the network moves on, whatever an earlier send was told. One that never went out is not sent once its quote has
         // run out (and a few minutes more), since the counterparty no longer holds the payout for it; its notes stay where they are.
-        const seen = (await btc.status(rec.lock.txid)).confirmations > 0 || (btc.fetchTx ? !!(await btc.fetchTx(rec.lock.txid)) : false);
+        const seen = (await btc.status(rec.lock.txid)).confirmations > 0 || (btc.fetchTx ? !!(await btc.fetchTx(rec.lock.txid, { quick: true })) : false);
         if (!seen) {
           if (rec.validUntil && ctx.now() > Number(rec.validUntil) + 600) return save(rec, { phase: 'aborted', why: 'the lock was not sent before the quote ran out' });
           await btc.broadcast(rec.lock, null);

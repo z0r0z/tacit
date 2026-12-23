@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<rect width="64" height="64" fill="#7DFFBA"/>
+<defs>
+<path id="pt" d="M4,4 H60" fill="none"/>
+<path id="pr" d="M60,4 V60" fill="none"/>
+<path id="pb" d="M60,60 H4" fill="none"/>
+<path id="pl" d="M4,60 V4" fill="none"/>
+</defs>
+<text font-family="Helvetica,Arial,sans-serif" font-size="4" fill="#0A0A0A" fill-opacity="0.6" letter-spacing="-0.2"><textPath href="#pt">//////////////////////////////</textPath></text>
+<text font-family="Helvetica,Arial,sans-serif" font-size="4" fill="#0A0A0A" fill-opacity="0.6" letter-spacing="-0.2"><textPath href="#pr">//////////////////////////////</textPath></text>
+<text font-family="Helvetica,Arial,sans-serif" font-size="4" fill="#0A0A0A" fill-opacity="0.6" letter-spacing="-0.2"><textPath href="#pb">//////////////////////////////</textPath></text>
+<text font-family="Helvetica,Arial,sans-serif" font-size="4" fill="#0A0A0A" fill-opacity="0.6" letter-spacing="-0.2"><textPath href="#pl">//////////////////////////////</textPath></text>
+<text x="32" y="29" font-family="Helvetica,Arial,sans-serif" font-size="19" font-weight="bold" fill="#0A0A0A" text-anchor="middle" letter-spacing="-1">SRC</text>
+<text x="32" y="48" font-family="Helvetica,Arial,sans-serif" font-size="19" font-weight="bold" fill="#0A0A0A" text-anchor="middle" letter-spacing="-1">CO</text>
+</svg>

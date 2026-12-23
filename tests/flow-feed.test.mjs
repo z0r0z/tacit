@@ -22,6 +22,7 @@ test('only the last day of events is carried, oldest first, from every source th
   assert.deepEqual(f.events.deposits, [h(5), h(3)], 'the main pool and the device pools together, oldest first, the old one dropped');
   assert.deepEqual(f.events.tacOut, [h(6), h(5)]);
   assert.deepEqual(f.events.tacIn, [h(4)]);
+  assert.deepEqual(f.counts, { attests: 3, settles: 3, deposits: 2, tacOut: 2, tacIn: 1 });
 });
 
 test('the counters now come from the live status, and a missing part is null, never zero', () => {
@@ -59,6 +60,7 @@ test('the payload stays small: a busy day is a few kilobytes, not the stats read
 test('past the cap the newest events are the ones kept', () => {
   const f = buildFlow({ reading: { link: { times: { attests: Array.from({ length: FLOW_EVENTS_MAX + 50 }, (_, i) => h(20) + i * 10) } } }, status: null, series: [], now: NOW });
   assert.equal(f.events.attests.length, FLOW_EVENTS_MAX);
+  assert.equal(f.counts.attests, FLOW_EVENTS_MAX + 50, 'the count is the whole window, past the cap');
   assert.equal(f.events.attests.at(-1), h(20) + (FLOW_EVENTS_MAX + 49) * 10);
   assert.equal(f.events.attests[0], h(20) + 50 * 10, 'the 50 oldest fell away');
 });

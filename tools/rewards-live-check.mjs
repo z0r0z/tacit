@@ -4,7 +4,7 @@
 //
 //   PLAYWRIGHT=/path/to/node_modules/playwright-core node tools/rewards-live-check.mjs [https://tacit.finance]
 //
-// It reads the page and its list of what pays TAC (the farms with their APRs, points, liquidity, tasks), a lookup by address and by name, the folds,
+// It reads the page and its list of what pays TAC (the farms with their APRs, points, tasks), a lookup by address and by name, the folds,
 // the links into the page (the lander's airdrop line, /airdrop, another page's wallet sheet), and the farm row opened with a wallet that holds TAC;
 // it fails on a console error, a CSP violation or a page error. Exit 1 on any failure.
 import { createRequire } from 'node:module';
@@ -41,9 +41,8 @@ try {
   await wait(p, () => document.querySelectorAll('#farms a[data-priv]').length > 0 && !document.querySelector('#farms .wait') && !!document.querySelector('#pts-f')?.textContent && !!document.querySelector('#tk-f')?.textContent, 30000).catch(() => {});
   const priv = await p.$$eval('#farms a[data-priv]', (a) => a.map((x) => `${x.querySelector('b').textContent} ${x.querySelector('.apr').textContent}`));
   ok(priv.length > 0 && priv.every((x) => /\d%/.test(x)), `the private farms are rows with their APRs (${priv.join(', ')})`);
-  const lp = await p.$$eval('#lp-usd, #lp-eth', (a) => a.map((e) => (e.hidden ? 'off' : e.querySelector('.apr').textContent.trim() || 'none')));
-  ok(/^\d/.test(await p.textContent('#pts-f')) && /^\d/.test(await p.textContent('#tk-f')), `points say the day's pot (${(await p.textContent('#pts-f')).trim()} TAC) and tasks the budget left (${(await p.textContent('#tk-f')).trim()} TAC); liquidity ${lp.join(', ')}`);
-  ok(lp.every((x) => x === 'off' || /\d%/.test(x)), `the TACD and TACE rows are off with the campaign or carry the best APR a dollar earns (${lp.join(', ')})`);
+  ok(/^\d/.test(await p.textContent('#pts-f')) && /^\d/.test(await p.textContent('#tk-f')), `points say the day's pot (${(await p.textContent('#pts-f')).trim()} TAC) and tasks the budget left (${(await p.textContent('#tk-f')).trim()} TAC)`);
+  ok(!(await p.$('#lp-usd, #lp-eth, [data-lp]')), 'there are no rows for the TACD and TACE markets (the TAC vaults are paused)');
   await p.fill('#q', SEEN);
   await wait(p, () => document.querySelector('#c-pts') && !document.querySelector('#c-pts .sk') && /points/.test(document.querySelector('#c-pts').textContent));
   ok(/Rank #\d+/.test(await p.textContent('#c-pts')) || /No points yet/.test(await p.textContent('#c-pts')), 'a lookup by address reads its points');

@@ -23,6 +23,27 @@ const read = (btc, n) => btc.outspend(tid(n), 0);          // a different path f
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
+test('a height that is not a whole number is no answer: a lying tip or block height cannot make a lock look confirmed', async () => {
+  const lock = tid(77), tx = (h) => ({ txid: lock, status: { confirmed: true, block_height: h, block_hash: 'ab'.repeat(32) }, vin: [], vout: [{ value: 1000, scriptpubkey: '0014' + '11'.repeat(20) }] });
+  const world = (tipBody, blockHeight) => (u) => {
+    if (u.pathname.endsWith('/blocks/tip/height')) return json(tipBody);
+    if (u.pathname.endsWith(`/tx/${lock}/status`)) return json({ confirmed: true, block_height: blockHeight });
+    if (u.pathname.endsWith(`/tx/${lock}`)) return json(tx(blockHeight));
+    if (u.pathname.includes('/outspend/')) return json({ spent: false });
+    return gone();
+  };
+  const ok = chainOf(['a.test'], world('120', 100)).btc;
+  assert.deepEqual(await ok.status(lock), { confirmations: 21, height: 100 }, 'honest numbers read as they always did');
+  for (const bad of ['', 'null', 'NaN', 'abc', '1e400', '-5', '12.5']) {
+    await assert.rejects(() => chainOf(['a.test'], world(bad, 100)).btc.status(lock), /the explorer gave no block height/, `a tip of "${bad}" is refused`);
+  }
+  for (const bad of [null, 'x', 1.5, -1, 1e300]) {
+    await assert.rejects(() => chainOf(['a.test'], world('120', bad)).btc.status(lock), /gave no block height/, `a block height of ${String(bad)} is refused`);
+  }
+  // the read two explorers must agree on takes the same care
+  await assert.rejects(() => chainOf(['a.test', 'b.test'], world('abc', 100), { agree: 2 }).btc.lockAgreed(lock, 0), /not yet seen alike|gave no block height/);
+});
+
 test('an explorer that rate limits is passed over for the next, and left alone on the reads after it', async () => {
   const { btc, seen } = chainOf(['limited.test', 'calm.test'], (u) => (u.hostname === 'limited.test' ? json('slow down', 429) : json({ spent: false })));
   await read(btc, 1);
@@ -261,6 +282,66 @@ test('a note made by a bind is never kept as proved: the next walk reads it agai
   const known = walks[1].known;
   assert.ok(known.includes(`${tid(71)}:0`), 'the ordinary parent is kept from the first walk');
   assert.ok(!known.includes(`${tid(70)}:0`), 'the bound parent is not: its standing on Ethereum can change');
+});
+
+test('a broadcast stops at the first explorer that takes it: a second copy would only be refused as known (an error in the page)', async () => {
+  const posts = [];
+  const { btc } = chainOf(['refuses.test', 'takes.test', 'third.test'], (u) => { posts.push(u.hostname); return u.hostname === 'refuses.test' ? json('bad-txns-inputs-missingorspent', 400) : json(tid(9)); });
+  await btc.broadcast({ commitHex: null, revealHex: 'ab' });
+  assert.deepEqual(posts, ['refuses.test', 'takes.test'], 'tried the next after a refusal, and none after the one that took it');
+});
+
+test('a status look at a transaction not out yet stops at two explorers that agree, and a lone 404 beside a failure is still not an answer', async () => {
+  const { btc, seen } = chainOf(['a.test', 'b.test', 'c.test', 'd.test'], () => gone());
+  assert.deepEqual(await btc.status(tid(5)), { confirmations: 0, height: 0 });
+  assert.equal(seen.length, 2, 'two asked, not every explorer');
+  const two = chainOf(['down.test', 'a.test', 'b.test'], (u) => (u.hostname === 'down.test' ? json('oops', 502) : gone()));
+  assert.deepEqual(await two.btc.status(tid(6)), { confirmations: 0, height: 0 });
+  assert.equal(two.seen.length, 3, 'after a failure every explorer is asked');
+  const has = chainOf(['a.test', 'b.test', 'c.test'], (u) => (u.hostname === 'c.test' ? json({ confirmed: false }) : gone()));
+  await has.btc.fetchTx(tid(7)).catch(() => {});
+  assert.equal(has.seen.length, 3, 'a read of the transaction itself still asks every explorer (a note is never denied on two lagging ones)');
+});
+
+test('the next block\'s rate is read from the explorers\' target 1, apart from the rate a party sends at', async () => {
+  const { btc } = chainOf(['a.test', 'b.test', 'c.test'], (u) => (u.pathname.endsWith('/fee-estimates') ? json({ 1: 9.2, 3: 2.1, 6: 1.5 }) : gone()), { feeTarget: '3' });
+  assert.equal(await btc.feeRate(), 3, 'the party\'s own target (3 blocks), rounded up');
+  assert.equal(await btc.nextFeeRate(), 10, 'the next block (target 1), rounded up');
+});
+
+test('ownBase: a fee estimate asks our own node alone, and the shared explorers only when it fails, gives nothing, is over the solo ceiling, or is cooling', async () => {
+  const fees = { 1: 9.2, 3: 2.1, 6: 1.5 };
+  const hosts = ['a.test', 'own.test', 'c.test'];
+  const ok = chainOf(hosts, (u) => (u.pathname.endsWith('/fee-estimates') ? json(fees) : gone()), { feeTarget: '3', ownBase: 'https://own.test/api/' });
+  assert.equal(await ok.btc.feeRate(), 3);
+  assert.deepEqual(ok.seen, ['own.test'], 'only the own node was asked');
+  // it fails: the others answer, and it is left alone for a while (not asked again at once)
+  const down = chainOf(hosts, (u) => (u.hostname === 'own.test' ? json('busy', 503) : u.pathname.endsWith('/fee-estimates') ? json(fees) : gone()), { feeTarget: '3', ownBase: 'https://own.test/api', feeFreshMs: 0 });
+  assert.equal(await down.btc.feeRate(), 3);
+  assert.equal(down.seen.filter((h) => h === 'own.test').length, 1);
+  assert.ok(down.seen.includes('a.test') && down.seen.includes('c.test'), 'the others were asked');
+  const mark = down.seen.length;
+  await down.btc.feeRate(0);
+  assert.notEqual(down.seen[mark], 'own.test', 'a node that just failed is not asked first, alone, again at once');
+  assert.ok(down.seen.slice(mark).includes('a.test'), 'the others answer that estimate');
+  // it says something over the solo ceiling: the others are asked and the median stands
+  const high = chainOf(hosts, (u) => (u.pathname.endsWith('/fee-estimates') ? json({ 3: u.hostname === 'own.test' ? 900 : 12 }) : gone()), { feeTarget: '3', ownBase: 'https://own.test/api' });
+  assert.equal(await high.btc.feeRate(), 12, 'one word of 900 is not taken alone');
+  assert.equal(high.seen.filter((h) => h === 'own.test').length, 1, 'the own node is not asked twice for one estimate');
+  // no ownBase: as before, three explorers are asked
+  const none = chainOf(hosts, (u) => (u.pathname.endsWith('/fee-estimates') ? json(fees) : gone()), { feeTarget: '3' });
+  await none.btc.feeRate();
+  assert.equal(none.seen.length, 3);
+});
+
+test('a quick look for a transaction stops at two that agree it is not there, and a full read under way at the same time still asks every explorer', async () => {
+  const q = chainOf(['a.test', 'b.test', 'c.test', 'd.test'], () => gone());
+  assert.equal(await q.btc.fetchTx(tid(11), { quick: true }), null);
+  assert.equal(q.seen.length, 2, 'the quick look asked two');
+  const both = chainOf(['a.test', 'b.test', 'c.test', 'd.test'], (u) => (u.hostname === 'd.test' ? json({ txid: tid(12), status: { confirmed: false } }) : gone()));
+  const [quick, full] = await Promise.all([both.btc.fetchTx(tid(12), { quick: true }), both.btc.fetchTx(tid(12))]);
+  assert.ok(full && full.txid === tid(12), 'the full read found it at the last explorer, not sharing the quick look\'s answer');
+  assert.ok(quick === null || quick.txid === tid(12));
 });
 
 let passed = 0;

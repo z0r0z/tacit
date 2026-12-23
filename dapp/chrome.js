@@ -12,7 +12,8 @@
   const m = document.querySelector('.sm');
   if (!m) return;
   const OUT = 'tacit-crossout-bridge-v1:mainnet:', IN = 'tacit-burndep-bridge-v1:mainnet:';
-  const summary = m.querySelector('summary'), link = m.querySelector('.sm-p a[href="/bridge/"]');
+  // the dot goes on the Bridge section's entry in the header (the menu's More where a page has no such entry); a menu that still lists /bridge/ also says the count there
+  const link = m.querySelector('.sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn > a[href="/#/chains"]') || m.querySelector('summary');
   if (!summary) return;
   const mark = () => { const d = document.createElement('i'); d.className = 'bd'; d.setAttribute('aria-hidden', 'true'); d.hidden = true; return d; };
   const dot = mark(), tag = document.createElement('span');
@@ -20,7 +21,7 @@
   tag.hidden = true;
   summary.append(dot);
   if (link) link.append(tag);
-  const label = summary.getAttribute('aria-label') || 'More pages';
+  const label = summary.getAttribute('aria-label') || summary.getAttribute('title') || 'More pages';
   const MINER_WAIT = 12 * 3600e3, PLANS = 'tacit-lite-bridge-plan-v1', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
   const tac = (r) => { const a = r.source || {}; return String(a.assetId || '').replace(/^0x/i, '').toLowerCase() === TAC || a.ticker === 'TAC'; };
   const waits = (out, r, plan, now) => {
@@ -28,11 +29,12 @@
     if (out) return s === 'covered' || s === 'mint-rejected' || (s === 'settled' && !!r.settle && r.settle.claimIdVerified === false)
       || ((s === 'mint-signed' || s === 'mint-submitted') && !!err && tries >= 6 && !r.feeWait);
     if (s === 'traced') return !(((plan && plan.burn) || (r.checkWait && r.checkWait.go)) && !err && !r.feeWait);
-    if (s === 'folded' || s === 'rfolded') return !(r.arm && r.arm.ok) && !(err && (Number(err.until) > now || err.relay));
+    if (s === 'folded' || s === 'rfolded') return !(err && (Number(err.until) > now || err.relay)) && (!(r.arm && r.arm.ok) || (!!err && tries >= 4));      // (armed: the relay's, until the page's own four tries have run out; bridge/track.js MINT_TRIES)
     if (s === 'stopped') return true;
+    if (s === 'reclaim-sent') return !!err && tries >= 3;      // a move back Bitcoin has not taken: Move it back again
     if (s === 'burn-submitted') return now - Number(r.submittedAt || r.updatedAt || now) > MINER_WAIT;
     if (s === 'not-recorded') return r.path === 'reflected' && !(r.source && r.source.p2tr) && tac(r);
-    return !!err && tries >= 3 && ['burn-signed', 'migrate-confirmed', 'rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent'].includes(s);
+    return !!err && tries >= 3 && ['burn-signed', 'migrate-confirmed', 'rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent', 'reclaim-sent'].includes(s);
   };
   const count = () => {
     let under = 0, needs = 0;
@@ -66,13 +68,52 @@
   paint();
   addEventListener('storage', (e) => { if (!e.key || e.key.startsWith(OUT) || e.key.startsWith(IN) || e.key === PLANS) paint(); });
   addEventListener('focus', paint);
-  setInterval(paint, 30e3);
+  setInterval(() => { if (!document.hidden) paint(); }, 30e3);
+})();
+
+// A vote that is open and that this browser has not shown yet: a dot on $TAC's entry (the header's, and the bar's on a phone) and on its Vote tab.
+// Nothing is asked for here. The pages that read proposals anyway keep what is open in the browser (GOV_OPEN: the Govern page, and the front
+// page once in a while), and the Govern page keeps the ones it has listed (GOV_SEEN), so the dot is for a vote the holder has not looked at.
+(() => {
+  const OPEN = 'tacit-gov-open-v1', SEEN = 'tacit-gov-seen-v1', TAC_HREF = '/trade/tac/?src=menu';
+  const entries = [...document.querySelectorAll(`.sn > a[href="${TAC_HREF}"], .bn a[href="${TAC_HREF}"]`)];
+  if (!entries.length) return;
+  const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  const unseen = () => {
+    const open = read(OPEN)?.open, seen = read(SEEN), now = Date.now() / 1000;
+    if (!Array.isArray(open)) return 0;
+    const had = new Set(Array.isArray(seen) ? seen : []);
+    return open.filter((p) => p && typeof p.id === 'string' && Number(p.ends) > now && !had.has(p.id)).length;
+  };
+  window.tacitVotes = unseen;
+  const mark = () => { const d = document.createElement('i'); d.className = 'bd'; d.setAttribute('aria-hidden', 'true'); return d; };
+  const says = (n) => (n ? `, ${n} vote${n === 1 ? '' : 's'} open` : '');
+  const put = (l, n, name) => {
+    let d = l.querySelector(':scope > .bd');
+    if (n && !d) l.append(mark()); else if (!n && d) d.remove();
+    if (n) l.setAttribute('aria-label', name + says(n)); else l.removeAttribute('aria-label');
+  };
+  const paint = () => {
+    const n = unseen();
+    for (const l of entries) put(l, n, '$TAC');
+    const tab = document.querySelector('#sec-head[data-of="tac"] .sh-t a[data-v="vote"]');
+    if (tab) { const had = !!tab.querySelector(':scope > .bd'); put(tab, n, 'Vote'); if (had !== !!n) dispatchEvent(new Event('resize')); }      // (the pill under the current tab is placed again: the dot changed this tab's width)
+  };
+  paint();
+  addEventListener('storage', (e) => { if (!e.key || e.key === OPEN || e.key === SEEN) paint(); });
+  document.addEventListener('tacit:sec', () => queueMicrotask(paint));      // the section's tabs were drawn again
+  document.addEventListener('tacit:votes', paint);                           // this page wrote one of the two lists
+  addEventListener('focus', paint);
+  addEventListener('pageshow', paint);                                       // back to a page kept whole: it heard nothing while it was away
+  setInterval(() => { if (!document.hidden) paint(); }, 60e3);
 })();
 
 (() => {
   const nav = document.querySelector('.sn');
   if (!nav || document.getElementById('act')) return;
-  import('/activity.js').then(({ activityCount, onActivity }) => {
+  // the URL a page preloads it by, when it does: one fetch and one run, not a second under the bare path
+  const at = document.querySelector('link[rel="modulepreload"][href^="/activity.js?"]')?.getAttribute('href') || '/activity.js';
+  const start = () => import(at).then(({ activityCount, onActivity }) => {
     const a = document.createElement('a'), n = document.createElement('b');
     a.className = 'sa'; a.href = '/#activity'; a.hidden = true;
     a.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>';
@@ -86,8 +127,22 @@
     paint();
     onActivity(paint);
     addEventListener('focus', paint);
-    setInterval(paint, 30e3);
+    setInterval(() => { if (!document.hidden) paint(); }, 30e3);
   }).catch(() => {});
+  // The module (28 KB) is fetched only once there is something for the link to show: a visitor with no activity never needs it. Until then the stored activity is looked at
+  // cheaply (a key read) every few seconds and when the tab is focused or another tab writes, so the link still appears when this page itself starts something.
+  const KEY = 'tacit-lite-activity-v1';
+  const has = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return !!(v && Array.isArray(v.items) && v.items.length); } catch { return false; } };
+  let started = false;
+  const go = () => { if (started || !has()) return false; started = true; start(); return true; };
+  const idle = () => {
+    if (go()) return;
+    const t = setInterval(() => { if (go()) clearInterval(t); }, 3000);
+    addEventListener('focus', go); addEventListener('storage', (e) => { if (!e.key || e.key === KEY) go(); });
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(idle, { timeout: 2000 });
+  else if (document.readyState === 'complete') setTimeout(idle, 0);
+  else addEventListener('load', () => setTimeout(idle, 0), { once: true });
 })();
 
 (() => {
@@ -95,7 +150,10 @@
   let on = LIVE;
   try { const v = localStorage.getItem('tacit.help'); on = v === 'on' || (LIVE && v !== 'off'); } catch { }
   if (!on || window.top !== window.self || location.pathname.startsWith('/help')) return;
-  import('/help/widget.js').catch(() => {});
+  const start = () => import('/help/widget.js').catch(() => {});
+  if ('requestIdleCallback' in window) requestIdleCallback(start, { timeout: 2500 });
+  else if (document.readyState === 'complete') setTimeout(start, 250);
+  else addEventListener('load', () => setTimeout(start, 250), { once: true });
 })();
 
 (() => {
@@ -138,8 +196,70 @@
   setInterval(check, 60e3);
 })();
 
+// Reuse the stamped header's labels and glyphs, and the section tabs' routes.
+export function Sidebar({ brand, source, sections, hrefs }) {
+  const el = (tag, props) => Object.assign(source.ownerDocument.createElement(tag), props);
+  const icon = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+  const panel = icon('M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16');
+  const sidebar = el('aside', { id: 'tacit-sidebar' });
+  sidebar.innerHTML = `<div class="ts-head"><button type="button" aria-controls="tacit-sidebar">${panel}</button></div>
+    <nav aria-label="Sections"></nav>`;
+  const logo = brand.cloneNode(true);
+  logo.querySelector('i')?.remove();
+  logo.setAttribute('aria-label', 'Tacit home');
+  sidebar.firstElementChild.prepend(logo);
+  const toggle = sidebar.querySelector('button');
+  const mark = logo.querySelector('svg')?.cloneNode(true);
+  if (mark) {
+    mark.classList.add('ts-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    toggle.append(mark);
+  }
+  const nav = sidebar.querySelector('nav');
+  const links = new Map();
+  function group(label, rows) {
+    const section = el('div', { className: 'ts-group' });
+    if (label) section.append(el('div', { className: 'ts-label', textContent: label }));
+    for (const [key, path, title] of rows) {
+      const [area, view] = key.split('/');
+      const route = sections[area]?.[2].find(([id]) => id === view);
+      const href = route ? route[2] : hrefs[key] || key;
+      const original = source.querySelector(`a[href="${href}"]`);
+      const name = title || route?.[1] || original.title || original.textContent.trim();
+      const link = el('a', { href });
+      if (path) link.innerHTML = icon(path);
+      else link.append(original.querySelector('svg').cloneNode(true));
+      link.append(el('span', { textContent: name }));
+      section.append(link);
+      links.set(key, { link, original, name });
+    }
+    nav.append(section);
+  }
+  group('', [
+    ['/', 'M3 10l9-7 9 7v10H15v-7H9v7H3Z', 'Home'], ['portfolio'], ['tac'],
+  ]);
+  group('DeFi', [
+    ['tac/shield', 'M12 3l8 3v5q0 6-8 10-8-4-8-10V6Z'],
+    ['defi/swap', 'M3 8h17l-4-4M21 16H4l4 4'],
+    ['defi/farm', 'M12 21v-7C5 14 3 10 3 6q9 0 9 8c0-8 4-11 10-11q0 10-10 11'],
+    ['chains'], ['borrow'],
+  ]);
+  group('Pay', [
+    ['payments/send', 'M5 19 19 5M6 5h13v13'],
+    ['payments/request', 'M19 5 5 19M5 6v13h13'],
+    ['payments/links', 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2', 'Send via link'],
+    ['/pay/'],
+  ]);
+  group('', [['/shop/', 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4', 'NFT shop'], ['menu', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'More'], ['/starfish/']]);
+  const promo = links.get('/starfish/').link.cloneNode(true);
+  promo.className = 'ts-starfish';
+  promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span>';
+  sidebar.append(promo);
+  return { sidebar, toggle, nav, links, promo };
+}
+
 // The sections' heads. A page that is a view of a section (the front page's card held to one thing, a part of TAC's page, the farm, the fast bridge,
-// borrowing, rewards) gets the section's name and line over it, and the section's views as tabs, so the six sections of the header each read as
+// borrowing, rewards) gets the section's name and line over it, and the section's views as tabs, so the seven sections of the header each read as
 // one place however many pages they are made of. Which view a page is, is read from its address alone: the front page's #/section/view, TAC's page's
 // ?v=, and a page's own path. <html data-sec="section/view"> says it to the stylesheets, which put each page's own heading out of the way, and the
 // header's and the bar's entry for the section is marked. /#/menu is the More page: the sections a phone's bar has no room for, and the menu's pages.
@@ -149,44 +269,63 @@
 (() => {
   // (written as JSON: build/chrome.mjs reads this table to stamp the head into the pages that are a view by their path)
   const SEC = {
-    "payments": ["Payments", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
-      ["send", "Send", "/#/payments/send", "One send for every asset: private TAC, ETH, cUSD, cBTC, TAC on the Tacit chain, BTC. To a tacit1 address, a name or 0x."],
-      ["request", "Request", "/#/payments/request", "Ask to be paid in any asset: a link and a QR that open the payment, filled in."],
-      ["links", "Claim links", "/tac/?v=links#pool/send", "Leave TAC for someone with no wallet yet, with a PIN if you like; take it back if they never claim."]]],
-    "defi": ["DeFi", "Swap, farm and stake, privately when you want.", [
-      ["swap", "Swap", "/#/defi/swap", "Public or private swaps at the best route."],
-      ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
-      ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."]]],
-    "chains": ["Chains", "Move your money: wallet ↔ private, Ethereum ↔ Tacit chain, Bitcoin ↔ Ethereum.", [
-      ["move", "Move", "/#/chains/move", "Make it private, or take it back out: pick what and where it goes. ↕ flips to withdraw."],
-      ["btc", "BTC ⇄ ETH", "/btc/", "Swap Bitcoin and ETH directly. Your ETH arrives private."],
-      ["bridge", "Bridge", "/#/chains/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
-      ["fast", "Fast bridge", "/fast/", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
-      ["notes", "Notes", "/tac/?v=notes#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."]]],
-    "borrow": ["Borrow", "Borrow dollars against your BTC or your TAC.", [
+    "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and your notes.", [
+      ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
+      ["orders", "Orders", "/trade/tac/orders/", "Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them."],
+      ["shield", "Shield", "/starfish/?asset=tac", "Shield TAC in Starfish beta: private, and earning from every spend on the chain."],
+      ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
+      ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
+      ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."],
+      ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
+    "defi": ["DeFi", "Swap and farm, privately when you want.", [
+      ["swap", "Swap", "/#/defi/swap", ""],
+      ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."]]],
+    "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
+      ["send", "Send", "/#/payments/send", ""],
+      ["request", "Request", "/#/payments/request", ""],
+      ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
+    "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
+      ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
+      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC and tETH from Bitcoin can also go fast."],
+      ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private."],
+      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Your TAC on Bitcoin, note by note: bring it over, merge or split it, or follow notes still moving."],
+      ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"],
+      ["providers", "Providers", "/providers/", "Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one."]]],
+    "borrow": ["Borrow", "Borrow without selling your BTC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
-      ["tac", "Against TAC", "/vault/", "Put TAC in a vault, borrow TACD (dollars) or TACE (ether). No interest, one fee."]]],
+      ["tac", "Against TAC", "/vault/", "Paused: repay, add TAC or withdraw only."]]],
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
   // the More page's line for each page of the menu
-  const ABOUT = { '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: stake, pay, bridge', '/trade/tac/?src=menu': 'buy and sell TAC: Ethereum pools, a Bitcoin order book', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
-    '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address' };
+  const ABOUT = { '/#/chains': 'Move money between Bitcoin and Ethereum', '/vault/': 'Borrow against BTC; TAC vaults paused', '/rewards/': 'Airdrop, points and the leaderboard',
+    '/assets/': 'The assets and how each is backed', '/tac/': 'How the Tacit chain works', '/starfish/': 'Private DeFi on Ethereum that earns', '/trade/tac/?src=menu': 'Price, buy and sell, shield, bridge',
+    '/pay/': 'Pay BTC, TAC and ETH privately from one key', '/bridge/': 'Every way between Bitcoin and Ethereum', '/btc/': 'Swap Bitcoin and ETH directly', '/trade/tac/orders/': 'Fixed, falling and private offers for TAC',
+    '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros, for TAC', '/face/': 'The biggest TAC buyer wins the address', '/taxis/': 'Bitcoin locks that open on a proof, and a community guide', '/prove/': 'Run a prover and send waiting settles', '/tasks/': 'Small jobs paid in TAC',
+    '/praxis/': 'Help build the key for smart contracts on Bitcoin', '/govern/': 'Signal on proposals with your TAC', '/crowd/': 'Everyone building and backing Tacit', '/pq/#qday': 'Post-quantum backup for your account' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
-  const TAC_VIEW = { links: 'payments', stake: 'defi', notes: 'chains' };
-  const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
+  const TAC_VIEW = { links: 'payments', notes: 'chains' };
+  // The fast bridge and the notes are each one page in two sections: Chains' as it always was, and TAC's when its address says so
+  // (?in=tac, which TAC's own tabs carry), so the head over the page is the section the holder came through. Govern is the menu's page as it
+  // always was, and TAC's Vote tab by the same mark: opened from the menu it has no section over it.
+  const inTac = (view) => new URLSearchParams(location.search).get('in') === 'tac' && SEC.tac[2].some((v) => v[0] === view);
+  const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
   const main = document.querySelector('main');
   if (!main || !document.querySelector('.sn')) return;
   const front = () => location.pathname === '/' || location.pathname === '/index.html';
   let whole = false;
   const at = () => {
     const p = location.pathname, h = location.hash;
-    if (front()) { const m = /^#\/(payments|defi|chains)(?:\/([a-z]*))?$/.exec(h); return m ? [m[1], SEC[m[1]][2].some((v) => v[0] === m[2]) ? m[2] : SEC[m[1]][2][0][0]] : h === '#/menu' ? ['menu', ''] : null; }
-    if (/^\/tac\/?$/.test(p)) { const v = new URLSearchParams(location.search).get('v'); return v && Object.hasOwn(TAC_VIEW, v) ? [TAC_VIEW[v], v] : null; }
+    if (front()) { const m = /^#\/(payments|defi|tac|chains)(?:\/([a-z]*))?$/.exec(h); return m ? [m[1], SEC[m[1]][2].some((v) => v[0] === m[2]) ? m[2] : SEC[m[1]][2][0][0]] : h === '#/menu' ? ['menu', ''] : null; }
+    if (/^\/tac\/?$/.test(p)) { const v = new URLSearchParams(location.search).get('v'); return v && Object.hasOwn(TAC_VIEW, v) ? [inTac(v) ? 'tac' : TAC_VIEW[v], v] : null; }
     if (p.startsWith('/farm/')) return ['defi', 'farm'];
-    if (p.startsWith('/fast/')) return ['chains', 'fast'];
+    if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
+    if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
+    if (/^\/trade\/tac\/orders\/?(?:index\.html)?$/.test(p)) return ['tac', 'orders'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
+    if (p.startsWith('/providers/')) return ['chains', 'providers'];
+    if (p.startsWith('/govern/')) return inTac('vote') ? ['tac', 'vote'] : null;
     if (h === '#pools') whole = true; else if (h === '#btc') whole = false;      // (the page takes #pools off the address once it has shown them: they stay the whole page's until a side is asked for)
     if (p.startsWith('/vault/')) return whole ? null : ['borrow', h === '#btc' ? 'btc' : 'tac'];      // where TACD sells (linked from other pages) is the whole page's: the view of TAC's side leaves it out
     if (p.startsWith('/rewards/')) return ['rewards', ''];
@@ -211,7 +350,7 @@
   // A view opens the folds its page keeps shut that the view is for: the fast bridge's provider panel. At once, so it is open at the first paint;
   // once only, so a fold the holder shuts stays shut. The page's script fills a fold when it is told it opened, and may not have been listening
   // yet: once the page has loaded it is told again (each filler leaves a fold it has filled alone).
-  const FOLDS = { 'chains/fast': ['provide'] };
+  const FOLDS = {};
   const folds = (key) => {
     const mine = [];
     for (const id of FOLDS[key] || []) { const d = document.getElementById(id); if (d && !d.dataset.secOpen) { d.dataset.secOpen = '1'; if (!d.open) { d.open = true; mine.push(d); } } }
@@ -219,14 +358,18 @@
     if (mine.length && document.readyState !== 'complete') addEventListener('load', tell, { once: true });
   };
   let head = document.getElementById('sec-head'), shown = null, first = true;      // (the head the build stamped into a page that is a view by its path)
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   // the pill under the current tab: put there at once, or slid there when the tabs were already on screen
   const place = (slide) => {
     const nav = head?.querySelector('.sh-t'), on = nav?.querySelector('a[aria-current="page"]'), ind = nav?.querySelector('.sh-i');
     if (!on || !ind || !on.offsetWidth) return;
     if (!slide) ind.style.transition = 'none';
-    ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translateX(${on.offsetLeft}px)`;
+    // (the tabs may sit in more than one row, as $TAC's seven do on a phone: the pill is the current tab's own box, in its row)
+    ind.style.top = '0'; ind.style.bottom = 'auto'; ind.style.height = on.offsetHeight + 'px';
+    ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
     nav.classList.add('pill');
+    // a row that scrolls (Bridge's, on a phone) keeps the current tab in sight
+    if (nav.scrollWidth > nav.clientWidth) { const l = on.offsetLeft, r = l + on.offsetWidth; if (l < nav.scrollLeft || r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, l - 16); }
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
   };
   addEventListener('resize', () => place(false));
@@ -247,8 +390,19 @@
     folds(key);
     // the section's entry, in the header and in the bar; a page that is not a view of one keeps what the build marked
     if (a || document.querySelector('.sn > a[data-sec-on], .bn a[data-sec-on]')) for (const l of document.querySelectorAll('.sn > a, .bn a')) {
-      const on = !!a && l.getAttribute('href') === HREF[a[0] === 'menu' ? 'menu' : a[0]];
+      // (a section the phone's bar has no room for is reached through More there, so More is its entry in the bar)
+      const mine = a ? HREF[a[0] === 'menu' ? 'menu' : a[0]] : '', href = l.getAttribute('href');
+      const on = !!a && (href === mine || (href === HREF.menu && !!l.closest('.bn') && !document.querySelector(`.bn a[href="${mine}"]`)));
       if (on) { l.setAttribute('aria-current', 'page'); l.dataset.secOn = '1'; } else if (l.dataset.secOn) { l.removeAttribute('aria-current'); delete l.dataset.secOn; }
+    }
+    // a page that is in two sections was marked by the build as its first: come through the other, that mark goes (the header's, the menu's, and
+    // the bar's More when the section it is in now has a place in the bar)
+    if (a && a[0] !== 'menu') {
+      const mine = HREF[a[0]], secs = new Set(Object.values(HREF)), inBar = !!document.querySelector(`.bn a[href="${mine}"]`);
+      for (const l of document.querySelectorAll('.sn > a[aria-current], .bn a[aria-current], .sm-p a.pr[aria-current]')) {
+        const href = l.getAttribute('href');
+        if (href !== mine && (href === HREF.menu ? inBar : secs.has(href))) l.removeAttribute('aria-current');
+      }
     }
     if (!a) { head?.remove(); head = null; return; }
     if (!head) { head = document.createElement('div'); head.className = 'sh'; head.id = 'sec-head'; }
@@ -257,22 +411,31 @@
     if (a[0] === 'menu') {
       const glyph = (href) => document.querySelector(`.sm-p a[href="${href}"] svg`)?.outerHTML || '<svg viewBox="0 0 24 24" aria-hidden="true"></svg>';
       const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}<i aria-hidden="true">→</i></a></li>`;
-      const rest = [...document.querySelectorAll('.sm-p a:not(.pr)')].map((l) => row(l.getAttribute('href'), [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim(), ABOUT[l.getAttribute('href')] || ''));      // the name, not a count appended to it
-      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${row('/vault/', 'Borrow', 'against BTC or TAC')}${row('/rewards/', 'Rewards', 'airdrop, points, leaderboard')}${rest.join('')}</ul>`;
+      // the menu's own groups, each under its name as the sidebar's are: the sections a phone's bar has no room for first (.pr, which the build makes from the
+      // same list as the bar), then the menu's named groups. The name of a page, not a count appended to it.
+      const nameOf = (l) => [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+      const label = (t) => `<li class="sh-g">${esc(t)}</li>`;
+      const items = []; let first = true;
+      for (const el of document.querySelector('.sm-p')?.children || []) {
+        if (el.matches('p.smg')) { items.push(label(el.textContent.trim())); first = false; }
+        else if (el.matches('a')) { if (first && el.matches('.pr') && !items.length) items.push(label('Sections')); items.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
+      }
+      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${items.join('')}</ul>`;
       head.dataset.of = 'menu';
     } else {
-      const [name, line, views] = SEC[a[0]], note = views.find((v) => v[0] === a[1])?.[3] || '';
+      // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
+      const [name, line, views] = SEC[a[0]], note = views.find((v) => v[0] === a[1])?.[3] || '', lit = views.find((v) => v[0] === a[1])?.[4] || a[1], tabs = views.filter((v) => !v[4]);
       if (head.dataset.of === a[0] && head.isConnected) {
         // another view of the same section, in the same document (or the head the build stamped): the head stays, so the tab pressed keeps focus
         // and nothing under it moves; only what differs changes
-        for (const l of head.querySelectorAll('.sh-t a')) { if (l.dataset.v === a[1]) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); }
+        for (const l of head.querySelectorAll('.sh-t a')) { if (l.dataset.v === lit) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); }
         place(!first); slid = true;
         if (pressed && !head.contains(document.activeElement)) head.querySelector('.sh-t a[aria-current="page"]')?.focus({ preventScroll: true });      // the page it opened took focus for its own heading: the tab pressed keeps it
         const n = head.querySelector('.sh-n');
-        if (n && n.textContent !== note) { n.textContent = note; if (!first && !calm()) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
+        if (n && n.textContent !== note) { n.textContent = note; if (!first && !reduceMotion.matches) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
       } else {
         // (the vault's two views are its two sides: a tab marked data-side is turned by the page's own switch, vault/app.js, with no reload)
-        head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${views.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${views.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === a[1] ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
+        head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
         head.dataset.of = a[0];
       }
     }
@@ -283,9 +446,210 @@
   addEventListener('hashchange', () => sync(true)); addEventListener('popstate', () => sync(true));
   // the front page and TAC's page change the address without leaving the document
   for (const k of ['pushState', 'replaceState']) { const was = history[k]; history[k] = function (...args) { const r = was.apply(this, args); queueMicrotask(sync); return r; }; }
+
+  // The stylesheet's media query is the single breakpoint for desktop navigation.
+  const header = document.querySelector('header.top');
+  const source = header?.querySelector('.sn');
+  const brand = header?.querySelector('.brand');
+  const styles = document.querySelector('link[href^="/sidebar.css?"]');
+  if (!source || !brand || !styles) return;
+  const desktop = matchMedia(styles.media);
+  let unmount;
+  function syncLayout() {
+    if (!desktop.matches) {
+      unmount?.();
+      unmount = null;
+      return;
+    }
+    if (styles.rel === 'preload') styles.rel = 'stylesheet';
+    if (!unmount && styles.sheet) unmount = mountSidebar({ main, brand, source, sections: SEC, hrefs: HREF, reduceMotion });
+  }
+  styles.addEventListener('load', syncLayout);
+  desktop.addEventListener('change', syncLayout);
+  syncLayout();
 })();
+
+function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
+  const root = document.documentElement;
+  // A failed request can still produce an empty sheet. Keep the original header in that case.
+  if (!getComputedStyle(root).getPropertyValue('--ts-expanded')) return;
+  const { sidebar, toggle, nav, links, promo } = Sidebar({ brand, source, sections, hrefs });
+  const controller = new AbortController();
+  const { signal } = controller;
+  const skip = document.querySelector('a[href="#main"]');
+  if (skip) skip.after(sidebar); else document.body.prepend(sidebar);
+
+  // Render only the two wave fronts from the Starfish curve scene.
+  let drawArt, timer, visible, loading;
+  async function createArt() {
+    const { createStage } = await import('/starfish/glyph/engine.js?cb=e3684813');
+    if (signal.aborted) return;
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-hidden', 'true');
+    promo.prepend(canvas);
+    const stage = createStage(canvas, { crop: [75, 0, 810, 540], clear: true, grid: 1.5 });
+    stage.fit(300, 2);
+    const scene = {
+      T: 2.4,
+      draw(frame) {
+        frame.fieldLevel = 2;
+        frame.shimmer = 0;
+        frame.hits.push([420, 270, 0, 520, 1.3], [420, 270, .14, 340, .7]);
+      },
+    };
+    drawArt = () => stage.render(scene, reduceMotion.matches ? .45 : (performance.now() / 1900) % scene.T);
+    paint();
+  }
+  function paint() {
+    clearTimeout(timer);
+    if (signal.aborted || !visible || document.hidden || root.dataset.sidebar === 'icon') return;
+    if (!drawArt) {
+      loading ??= createArt().catch(() => {}); // The card still links without canvas.
+      return;
+    }
+    drawArt();
+    if (!reduceMotion.matches) timer = setTimeout(paint, 66);
+  }
+  const visibility = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    paint();
+  });
+  visibility.observe(promo);
+  document.addEventListener('visibilitychange', paint, { signal });
+  reduceMotion.addEventListener('change', paint, { signal });
+
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(sidebar.id) === 'icon'; } catch {}
+
+  // The first pointer hover waits. Moving within the rail and keyboard focus are instant.
+  document.body.insertAdjacentHTML('beforeend', '<div id="ts-tip" hidden aria-hidden="true"></div>');
+  const tip = document.getElementById('ts-tip');
+  const finePointer = matchMedia('(hover:hover) and (pointer:fine)');
+  let tipTimer, firstHover, warmed = false;
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tip.hidden = true;
+  }
+  function resetTip() {
+    hideTip();
+    warmed = false;
+  }
+  function showTip(item, keyboard = false) {
+    hideTip();
+    if (!item || root.dataset.sidebar !== 'icon') return;
+    const instant = keyboard || warmed;
+    function reveal() {
+      const rect = item.getBoundingClientRect();
+      tip.textContent = item.getAttribute('aria-label');
+      tip.style.top = Math.max(18, Math.min(innerHeight - 18, rect.top + rect.height / 2)) + 'px';
+      tip.toggleAttribute('data-enter', !instant);
+      tip.hidden = false;
+      warmed = true;
+    }
+    if (instant) reveal();
+    else tipTimer = setTimeout(reveal, 300);
+  }
+  sidebar.addEventListener('pointerover', e => {
+    if (e.pointerType === 'touch' || !finePointer.matches) return;
+    const item = e.target.closest('.ts-group a, .ts-head button');
+    if (item?.contains(e.relatedTarget)) return;
+    if (!firstHover && item?.matches('a')) {
+      firstHover = item;
+      item.classList.add('ts-enter');
+    } else firstHover?.classList.remove('ts-enter');
+    showTip(item);
+  });
+  sidebar.addEventListener('pointerleave', () => {
+    firstHover?.classList.remove('ts-enter');
+    firstHover = null;
+    resetTip();
+  });
+  sidebar.addEventListener('focusin', e => {
+    if (e.target.matches(':focus-visible')) showTip(e.target, true);
+  });
+  sidebar.addEventListener('focusout', resetTip);
+  sidebar.addEventListener('pointerdown', resetTip);
+  nav.addEventListener('scroll', hideTip);
+  addEventListener('resize', resetTip, { signal });
+  addEventListener('blur', resetTip, { signal });
+  function render() {
+    resetTip();
+    root.dataset.sidebar = collapsed ? 'icon' : 'expanded';
+    toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    paint();
+  }
+  let contentSlide;
+  function change(event) {
+    const animate = event.detail > 0 && !reduceMotion.matches;
+    // Lay out once at the new width. Retarget from the visible position on reversal.
+    const center = () => {
+      const box = main.getBoundingClientRect();
+      return box.left + box.width / 2;
+    };
+    const slide = animate && main.animate;
+    const from = slide && center();
+    contentSlide?.cancel();
+    root.toggleAttribute('data-sidebar-motion', animate);
+    collapsed = !collapsed;
+    render();
+    if (slide) {
+      const dx = from - center();
+      if (dx) contentSlide = main.animate([
+        { transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' },
+      ], { duration: collapsed ? 180 : 220, easing: 'cubic-bezier(.22,.8,.24,1)' });
+    }
+    try { localStorage.setItem(sidebar.id, root.dataset.sidebar); } catch {}
+  }
+  toggle.onclick = change;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') resetTip();
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b' && !e.repeat &&
+        !e.target.closest('input,textarea,[contenteditable]') && !document.querySelector('dialog:modal')) {
+      e.preventDefault();
+      change(e);
+    }
+  }, { signal });
+  render();
+  function syncSidebar() {
+    const section = root.dataset.sec;
+    const current = source.querySelector(':scope > a[aria-current], .sm-p a:not(.pr)[aria-current]');
+    const path = location.pathname === '/' ? '/' + location.hash : location.pathname;
+    const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
+      || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'));
+    for (const [key, {link, original, name}] of links) {
+      if (key === active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+      link.setAttribute('aria-label', original?.getAttribute('aria-label') || name);
+      link.classList.toggle('ts-dot', !!original?.querySelector('.bd:not([hidden])'));
+    }
+  }
+  const badges = new MutationObserver(syncSidebar);
+  badges.observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
+  addEventListener('hashchange', syncSidebar, { signal });
+  document.addEventListener('tacit:sec', syncSidebar, { signal });
+  syncSidebar();
+
+  return () => {
+    controller.abort();
+    badges.disconnect();
+    visibility.disconnect();
+    contentSlide?.cancel();
+    clearTimeout(timer);
+    hideTip();
+    tip.remove();
+    sidebar.remove();
+    root.removeAttribute('data-sidebar');
+    root.removeAttribute('data-sidebar-motion');
+  };
+}
 
 // The glyph layer (glyphs.js), drawn once the page is idle. A page works the same without it, and a failure to load it is ignored.
 (() => {
-  (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js').then((g) => g.start(), () => {}));
+  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js').then((g) => g.start(), () => {}));
+  // The front page's field is part of its first look, so it starts as soon as the page is idle; on every other page it starts a moment after the page has loaded, so that
+  // setting it up (about 140 ms on the main thread) is not spent while the page's own content is arriving.
+  if (location.pathname === '/' || location.pathname === '/index.html') draw();
+  else if (document.readyState === 'complete') setTimeout(draw, 800);
+  else addEventListener('load', () => setTimeout(draw, 800), { once: true });
 })();

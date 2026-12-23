@@ -25,10 +25,11 @@ const BUCKET_SIZES = [900, 1200, 1440, 1800, 2400, 3600, 4800, 7200, 14400, 2880
 const amount = (v) => BigInt(v && typeof v === 'object' ? v.$n : v);
 export function bucketSeries(events, size, { counted = false } = {}) {
   const by = new Map();
-  for (const [t, v] of events) {
+  for (const e of events) {
+    const [t, v] = e, c = e[2] ?? 1;                                              // an entry already gathered carries its own count
     if (t == null) continue;
     const k = Math.floor(t / size), cur = by.get(k);
-    if (cur) { cur.sum += amount(v); cur.n++; if (t > cur.t) cur.t = t; } else by.set(k, { t, sum: amount(v), n: 1 });
+    if (cur) { cur.sum += amount(v); cur.n += c; if (t > cur.t) cur.t = t; } else by.set(k, { t, sum: amount(v), n: c });
   }
   return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b).filter((b) => counted || b.sum !== 0n)
     .map((b) => (counted ? [b.t, { $n: b.sum.toString() }, b.n] : [b.t, { $n: b.sum.toString() }]));
@@ -43,4 +44,19 @@ export function pageStatsBody(body) {
   const size = BUCKET_SIZES.find((x) => x >= want) ?? 86400;
   j.dev = j.dev.map((d) => (d && d.series ? { ...d, series: { ins: bucketSeries(d.series.ins || [], size, { counted: true }), flows: bucketSeries(d.series.flows || [], size) } } : d));
   return JSON.stringify(j);
+}
+
+// The stored reading's cap: a device pool's per-event series (one Base pool alone was 19 MB of a 21 MB reading) keeps its last `rawSec` as they are and gathers
+// what is older into counted buckets of `bucketSec` (sums, counts and days kept, as the page's view does; each bucket stays inside one day). Totals, the V1
+// pool's series and the live window of events (what the flow feed and the recent charts read) are carried untouched. Returns a copy; the input is not changed.
+export function capSeries(reading, { now = Date.now() / 1000, rawSec = 7 * 86400, bucketSec = 3600 } = {}) {
+  if (!reading || !Array.isArray(reading.dev)) return reading;
+  const cut = now - rawSec;
+  const part = (xs, counted) => {
+    if (!Array.isArray(xs)) return xs;
+    const old = [], fresh = [];
+    for (const e of xs) (e[0] != null && e[0] < cut ? old : fresh).push(e);
+    return old.length ? [...bucketSeries(old, bucketSec, { counted }), ...fresh] : xs;
+  };
+  return { ...reading, dev: reading.dev.map((d) => (d && d.series ? { ...d, series: { ...d.series, ins: part(d.series.ins, true), flows: part(d.series.flows, false) } } : d)) };
 }

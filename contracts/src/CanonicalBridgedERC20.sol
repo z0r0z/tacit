@@ -34,9 +34,16 @@ interface ICanonicalDeployParams {
 ///         spoofable or off-chain-sourced name field.
 ///
 /// @dev    Inherits solady's default Permit2 support: the canonical Permit2 singleton holds an infinite
-///         allowance on every token (gasless approvals for the public/Uniswap face). Safe here — the pool
-///         never custodies its own canonical tokens (pool-minted assets have no escrow; mint goes to the
-///         recipient, burn pulls from `msg.sender`) — but integrators should expect the nonzero default.
+///         allowance on every token (gasless approvals for the public/Uniswap face). That allowance is spent only
+///         on a signature by the token's holder. It was safe for ConfidentialPool because that pool never custodies
+///         its own canonical tokens (pool-minted assets have no escrow; mint goes to the recipient, burn pulls from
+///         `msg.sender`). Other contracts DO hold these tokens: the pool v2 family (ShieldedPoolV2, BridgeGate,
+///         SwapEscrow, PraxisPool's txBTC flows) escrows ERC-20s, including canonical ones. They stay safe because a
+///         contract has no ECDSA key to sign a Permit2 permit and none of them implements EIP-1271, and because the
+///         canonical Permit2 is immutable on Ethereum mainnet and Sepolia. On a chain without the canonical Permit2
+///         that address is free to be taken by anyone, and any contract holding this token (or a future one that
+///         adds EIP-1271) would give them its balance: do not deploy a holder of these tokens there without
+///         overriding `_givePermit2InfiniteAllowance` to false. Integrators should expect the nonzero default.
 contract CanonicalBridgedERC20 is ERC20 {
     address public immutable MINTER;
     bytes32 public immutable ASSET_ID;

@@ -21,7 +21,8 @@ curl -fsSL https://tacit.finance/prove.sh | sh -s -- --status         # running?
 curl -fsSL https://tacit.finance/prove.sh | sh -s -- --uninstall
 ```
 
-Or download `tacit-prover-macos-arm64.tar.gz` or `tacit-prover-linux-x86_64.tar.gz` from the repository's tacit-prover releases and
+Or download `tacit-prover-macos-arm64.tar.gz`, `tacit-prover-linux-x86_64.tar.gz` or `tacit-prover-linux-aarch64.tar.gz` (a Linux VM on an
+Apple-silicon Mac, or an arm64 server; CPU only, as the GPU paths are macOS's) from the repository's tacit-prover releases and
 check it against the `.sha256` beside it (`shasum -a 256 -c`). The workflow that makes them is
 `.github/workflows/tacit-prover-release.yml`. Or build it:
 

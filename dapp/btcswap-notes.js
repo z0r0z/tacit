@@ -22,7 +22,7 @@ export function makeOwnNotes({ btc, tacit, asset, pages = 8, ttlMs = 60000, now 
     const env = tacit.txOutputEnvelope(tx), dec = env && decode(env.payload), first = tx.vin[1];
     if (!dec || !first || !dec.outputs[vout]) { opened.set(key, null); return null; }
     const anchorBytes = new Uint8Array([...hexToBytes(rev(first.txid)), first.vout & 0xff, (first.vout >>> 8) & 0xff, (first.vout >>> 16) & 0xff, (first.vout >>> 24) & 0xff]);
-    const senderPubHex = first.witness && first.witness.length === 2 && first.witness[1].length === 66 ? first.witness[1] : null;
+    const senderPubHex = tacit.firstInputSenderKey ? tacit.firstInputSenderKey(first) : first.witness && first.witness.length === 2 && first.witness[1].length === 66 ? first.witness[1] : null;
     const o = tacit.openTransferOutput({ priv: btc.wallet.priv, pub: btc.wallet.pub, senderPubHex, anchorBytes, vout, ct: dec.outputs[vout].encryptedAmount, commitment: note.commitment });
     const n = o ? { txid: tx.txid, vout, value: tx.vout[vout].value, amount: o.amount, blinding: o.blinding, height: tx.status.block_height } : null;
     opened.set(key, n);

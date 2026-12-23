@@ -10,6 +10,8 @@ export function makeGasBudget({ dayWei, now = () => Date.now() }) {
   return {
     // → whether `wei` fits; it is charged when it does
     take(wei) { const w = BigInt(wei); if (used() + w > limit) return false; spent.push([now(), w]); return true; },
+    // what was already spent (a mined revert's gas): always recorded, so it may leave nothing
+    charge(wei) { const w = BigInt(wei); if (w > 0n) spent.push([now(), w]); },
     left: () => { const l = limit - used(); return l > 0n ? l : 0n; },
     limit,
   };

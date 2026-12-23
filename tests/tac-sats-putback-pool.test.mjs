@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from './_jsdom.mjs';
+import './_no-route.mjs';   // the Bitcoin side is a stubbed fetch standing in for the explorers: the page without an API gateway, as before
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, navigator: dom.window.navigator });
@@ -103,6 +104,7 @@ const t = Object.assign(Object.create(T), {
   broadcastWithRetry: async (hex) => { sent.reveal = hex; return 'x'; },
   txOutputEnvelope: () => ({ opcode: 0x6d, payload: new Uint8Array(0) }),      // the take-out's carrier, as onChainNote reads it
   getParentEnvelopeData: async () => ({ assetIdHex: ASSET_HEX, commitment }),   // the commitment the pool recorded for the exit
+  requireShieldInput: async () => {},      // the history walk is tests/shield-input-replay.test.mjs
 });
 const t0 = performance.now();
 const res = await secret.shieldFromSaleKey(t, { key: sale, note: { txid: EXIT_TXID, vout: 0, value: BigInt(rec.value), blinding: BigInt(rec.blinding) }, asset: ASSET_HEX, poolWallet: pw, say: () => {} });

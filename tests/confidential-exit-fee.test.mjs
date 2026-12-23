@@ -14,7 +14,7 @@ secp.etc.hmacSha256Sync = (key, ...m) => hmac(nobleSha256, key, _cat(m));
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const deps = { secp, keccak256: keccak_256, sha256, network: 'mainnet' };
 const walletPriv = '0x' + '44'.repeat(32);
-const TAC_FLOOR = 200000000n; // 2 TAC, the cTAC static floor in in-system units
+const TAC_FLOOR = 75000000n; // 0.75 TAC, the cTAC static floor in in-system units
 
 // A relay that refuses any fee below `need` (as the live gate does) and records each submitted fee. Gas reads 0, so
 // the client quotes the static floor.
@@ -54,11 +54,11 @@ test('a TAC exit is quoted the cTAC floor, not zero, and the relay takes it', as
   const note = tacNote(ux);
   const r = await ux.unwrap({ note, walletPriv, wait: false });
   assert.equal(relay.fees.length, 1, 'accepted first time');
-  assert.ok(relay.fees[0] >= TAC_FLOOR, `fee ${relay.fees[0]} covers the 2 TAC floor`);
+  assert.ok(relay.fees[0] >= TAC_FLOOR, `fee ${relay.fees[0]} covers the TAC floor`);
   assert.equal(r.jobId, 'j1');
 });
 
-test('the farm reward (wTAC) exits at TAC\'s fee: the 2 TAC floor, not the ETH floor an unknown asset fell back to', async () => {
+test('the farm reward (wTAC) exits at TAC\'s fee: the TAC floor, not the ETH floor an unknown asset fell back to', async () => {
   const relay = stubRelay(TAC_FLOOR);
   const ux = makeConfidentialPoolUx({ ...deps, fetchImpl: relay.fetchImpl });
   const rid = ux.cfg.farm.rewardAsset;
@@ -68,10 +68,10 @@ test('the farm reward (wTAC) exits at TAC\'s fee: the 2 TAC floor, not the ETH f
   const wtac = { ...tacNote(ux), asset: rid };
   const r = await ux.unwrap({ note: wtac, walletPriv, wait: false });
   assert.equal(relay.fees.length, 1, 'accepted first time at the TAC floor');
-  assert.ok(relay.fees[0] >= TAC_FLOOR, `fee ${relay.fees[0]} covers the 2 TAC floor`);
+  assert.ok(relay.fees[0] >= TAC_FLOOR, `fee ${relay.fees[0]} covers the TAC floor`);
   assert.equal(r.jobId, 'j1');
   // A small reward is not exited below the floor: the fee is a floor, so a note under it cannot be relayed.
-  const small = { ...wtac, value: '100000000' };
+  const small = { ...wtac, value: '50000000' };
   await assert.rejects(ux.unwrap({ note: small, walletPriv, wait: false }), /./, 'a reward under the floor is refused before anything is sent');
 });
 
@@ -401,9 +401,9 @@ test('at a gas spike a TAC route is quoted past the relay\'s floor, which the fl
   }
 });
 
-test('the TAC quote follows the gas: it falls back to the flat 2 TAC when gas is low, and rises with it', async () => {
-  const flat = await tacGasUx({ gas: 150_000_000n }).ux.quoteOpFee('cTAC', 'route');
-  assert.equal(flat, TAC_FLOOR, 'at 0.15 gwei the gas cost is under the flat floor, so the flat floor stays');
+test('the TAC quote follows the gas: it falls back to the flat floor when gas is low, and rises with it', async () => {
+  const flat = await tacGasUx({ gas: 150_000_000n }).ux.quoteOpFee('cTAC', 'unwrap');
+  assert.equal(flat, TAC_FLOOR, 'at 0.15 gwei the gas cost of an unwrap is under the flat floor, so the flat floor stays');
   const mid = await tacGasUx({ gas: 2n * GWEI }).ux.quoteOpFee('cTAC', 'route'), high = await tacGasUx({ gas: SPIKE }).ux.quoteOpFee('cTAC', 'route');
   assert.ok(mid > flat && high > mid, `${flat} < ${mid} < ${high}`);
 });
@@ -425,5 +425,19 @@ test('a TAC exit at a gas spike is taken by a relay that holds it to the floor, 
 
 test('the TAC fee is held to fifty times the flat floor, as the other assets are', async () => {
   const f = await tacGasUx({ gas: 5_000n * GWEI }).ux.quoteOpFee('cTAC', 'route');
-  assert.ok(f <= TAC_FLOOR * 50n + TAC_FLOOR / 2n, `${f} units at five thousand gwei`);
+  assert.ok(f <= TAC_FLOOR * 50n * 102n / 100n, `${f} units at five thousand gwei (the fee ladder rounds to two digits: under two percent over)`);
+});
+
+// The token's fee follows the relay's own rule: the 30, 100 and 5 bps tiers only, a pool whose tETH side is shallow is not read, and the fee is held to
+// three times what the deepest pool's price gives.
+test('a shallow or 1 bps pool does not set a token\'s fee, and the lowest deep reading sets it with no cap, as at the relay', async () => {
+  const base = tokenUx({ pools: { 30: [R_ETH, R_SPX] } });
+  const f0 = await base.ux.quoteOpFee(base.ticker, 'unwrap');
+  const dust = tokenUx({ pools: { 30: [R_ETH, R_SPX], 5: [1n, R_SPX * 1000n], 1: [R_ETH, R_SPX * 1000n] } });
+  assert.equal(await dust.ux.quoteOpFee(dust.ticker, 'unwrap'), f0, 'the dust 5 bps pool and the 1 bps pool are left out');
+  const only = tokenUx({ pools: { 5: [1000n, R_SPX] } });
+  assert.equal(await only.ux.quoteOpFee(only.ticker, 'unwrap'), 0n, 'a token only a shallow pool pairs with is unpriced, as at the relay');
+  const skew = tokenUx({ pools: { 30: [R_ETH * 4n, R_SPX * 4n], 100: [R_ETH, R_SPX * 100n] } });
+  const fs = await skew.ux.quoteOpFee(skew.ticker, 'unwrap');
+  assert.ok(fs > ladder(f0 * 3n) && fs >= f0 * 90n && fs <= ladder(f0 * 101n), `the lowest deep reading sets the fee, uncapped (${fs} against ${f0})`);
 });

@@ -139,6 +139,13 @@ test('a press starts only what was confirmed: a fallback that pays less, keeps m
   assert.ok(!noWorse({ ...base, csvBlocks: 288 }, base));
   assert.ok(!noWorse({ ...base, highFee: true }, base));
   assert.ok(noWorse({ ...base, highFee: true }, { ...base, highFee: true }), 'a warning the holder already saw');
+  // a take that came back on a refund does not become one the provider keeps; the wait for confirmations does not grow
+  assert.ok(!noWorse({ ...base }, { ...base, takeInLock: true }), 'the take the holder was told comes back is now kept');
+  assert.ok(noWorse({ ...base, takeInLock: true }, base), 'one that comes back is better');
+  assert.ok(noWorse({ ...base, takeInLock: true }, { ...base, takeInLock: true }));
+  assert.ok(!noWorse({ ...base, minConfs: 3 }, { ...base, minConfs: 1 }), 'more confirmations is a longer wait');
+  assert.ok(noWorse({ ...base, minConfs: 1 }, { ...base, minConfs: 3 }));
+  assert.ok(noWorse({ ...base }, base), 'a quote that names neither is judged as before');
   const log = [];
   const fakes = {
     bait: { start: async () => { log.push('bait'); throw new Error('the provider cannot hold that amount'); } },
@@ -207,6 +214,40 @@ test('a whole swap through the client: quote, start, the steps in words, the poo
   assert.deepEqual((await fb.tick()).map((r) => r.phase), ['done'], 'a finished swap is left alone');
   // the same note cannot start a second swap
   await assert.rejects(() => fb.start({ quote: q, notes: [w.note] }), /already part of a swap/);
+});
+
+test('a swap that ended aborted holds nothing: its note is free, a new swap may start from it, and a lock that did reach Bitcoin is found again from the key', async () => {
+  const { w, ref } = httpWorld();
+  w.lEvm.fund(NET, 'net');
+  const s = await serve(w, { config: feeConfig(w) });
+  ref.base = s.base;
+  const fb = clientFor(w, counterAt(s.base));
+  const q = await fb.quote(VALUE);
+  // the lock is stored and never goes out (the explorers fail, the tab closes): after the quote and ten minutes it is 'aborted'
+  const send = w.uBtc.broadcast;
+  w.uBtc.broadcast = async () => { throw new Error('no explorer took it'); };
+  await fb.start({ quote: q, notes: [w.note] }).catch(() => {});          // (a send that fails leaves the lock stored, not started)
+  w.uBtc.broadcast = send;
+  const [kept] = await w.userStore.list();
+  assert.equal(kept.phase, 'built');
+  assert.equal((await fb.freeNotes([w.note])).length, 0, 'while it may still go out, the note is held');
+  await w.userStore.put({ ...kept, phase: 'aborted', why: 'the lock was not sent before the quote ran out' });
+  assert.equal((await fb.freeNotes([w.note])).length, 1, 'aborted, the note is free');
+  const said = (await fb.records())[0];
+  assert.deepEqual([said.title, said.ended, said.returned, said.receive, said.at], ['Not sent', true, true, '0', 0]);
+  assert.match(said.detail, /nothing left your Bitcoin address/);
+  assert.deepEqual((await fb.tick()).map((r) => r.phase), ['aborted'], 'an aborted swap is left alone by the tick');
+  // a new swap from the same note takes its place (the provider still holds the payout for the quote)
+  const again = await fb.start({ quote: q, notes: [w.note] });
+  assert.equal(again.id, kept.id, 'the same swap id (it names the note)');
+  assert.equal((await w.userStore.get(kept.id)).phase, 'broadcast', 'the record is the new swap, not the aborted one');
+  // a lock that did reach Bitcoin although its record says aborted: the key finds it, and its refund is tended
+  await w.userStore.put({ ...(await w.userStore.get(kept.id)), phase: 'aborted', why: 'the lock was not sent before the quote ran out' });
+  w.btc.mine(1);
+  const found = await fb.recover();
+  assert.equal(found.length, 1, 'an aborted record is not a reason to skip the lock on Bitcoin');
+  assert.deepEqual([found[0].id, found[0].recovered], [kept.id, true]);
+  assert.notEqual((await w.userStore.get(kept.id)).phase, 'aborted', 'and the record now tends it');
 });
 
 test('the cost of a lock is read before anything is sent: its fee in sats, nothing stored, nothing broadcast, and a shortfall said with the figures', async () => {
@@ -515,6 +556,20 @@ test('a part of a split bridge on the real lock: it leaves the coins it is told 
   assert.equal(describe({ phase: 'done' }).sweep, null);
   // the notes it spent are held: a second part cannot start on them
   await assert.rejects(() => fb.start({ quote: q, notes: [w.note], reserved: true }), /already part of a swap/);
+});
+
+// ── a note another kind of bridge holds is not one a fast bridge takes ──
+test('notes the regular bridge holds are left out of a fast bridge, and what is left says so when it cannot cover', async () => {
+  const note = (n) => ({ txid: String(n).repeat(64), vout: 0, amount: 100n });
+  const all = [note(1), note(2)], held = new Set([`${'1'.repeat(64)}:0`]);
+  const fb = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000, taken: (t, v) => held.has(`${t}:${v}`) });
+  assert.deepEqual((await fb.freeNotes(all)).map((n) => n.txid[0]), ['2'], 'the held note is not offered');
+  const plain = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000 });
+  assert.equal((await plain.freeNotes(all)).length, 2, 'with no such bridge both are offered');
+  const broken = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000, taken: () => { throw new Error('unreadable'); } });
+  assert.equal((await broken.freeNotes(all)).length, 2, 'a reservation that cannot be read does not stop a bridge');
+  const q = { id: 'q', btcValue: 150n, evmAmount: 149n, validUntil: 5000, csvBlocks: 144, claimPub: '02' + '11'.repeat(32), btcAsset: '11'.repeat(32), evmAsset: '22'.repeat(32) };
+  await assert.rejects(() => fb.start({ quote: q, notes: all }), /already part of a swap/, 'a bridge that only the held note would have covered is told the note is in a bridge');
 });
 
 // ── a bridge split across providers: the parts are held, then locked one at a time ──

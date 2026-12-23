@@ -65,6 +65,47 @@ export function foldShelf(logs) {
   return [...shelf.values()];
 }
 
+// ── the shelf's snapshot ──
+// Reading every event since the shop was deployed is a long range for a public node (some refuse it, and the page then splits it again and again). So the shelf is kept
+// folded: for each id on the shelf its last listing, and every sale, up to a settled block `to`. The page starts from the newer of the site's copy (shelf-snapshot.json, made
+// by tools/vanity-shop-snapshot.mjs) and the browser's own copy, and reads only the blocks after it. A buy still asks the shop itself before anything is sent, so a snapshot that
+// is behind shows an old price for a moment at worst; it cannot sell anything the shop would not.
+export const SNAPSHOT_URL = '/shop/shelf-snapshot.json';                  // the site's own copy, made by tools/vanity-shop-snapshot.mjs: the fallback
+export const SHELF_API = 'https://api.tacit.finance/shop/shelf';        // the same snapshot, kept current by the API's cron from our own node (worker/src/shop-shelf.js)
+export const SNAPSHOT_VERSION = 1;
+const hexN = (n) => '0x' + Number(n).toString(16);
+// logs (as eth_getLogs gives them) up to block `to` -> { v, shop, to, listed: [{ id, vanity, nonce, price (a decimal string), block }], sold: [log] }, in a fixed order
+export function shelfSnapshot(logs, to) {
+  const upto = (Array.isArray(logs) ? logs : []).filter((l) => l && num(l.blockNumber) <= to);
+  const listed = foldShelf(upto).map((x) => ({ id: x.id, vanity: x.vanity, nonce: x.nonce, price: x.price.toString(), block: x.block })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const at = (l) => num(l.blockNumber) * 1e6 + num(l.logIndex);
+  const sold = upto.filter((l) => l.topics?.[0] === TOPICS.sold && isId(l.topics[1]) && Number.isFinite(at(l))).sort((a, b) => at(a) - at(b))
+    .map((l) => ({ blockNumber: hexN(num(l.blockNumber)), logIndex: hexN(num(l.logIndex)), topics: l.topics.map(String), data: String(l.data || '0x') }));
+  return { v: SNAPSHOT_VERSION, shop: SHOP, to, listed, sold };
+}
+// a snapshot read from the site or from the browser, or null when it is not one: every field is checked, since neither is a node's word
+export function validSnapshot(s) {
+  try {
+    if (!s || s.v !== SNAPSHOT_VERSION || String(s.shop).toLowerCase() !== SHOP || !Number.isSafeInteger(s.to) || s.to < FROM_BLOCK - 1) return null;
+    if (!Array.isArray(s.listed) || !Array.isArray(s.sold) || s.listed.length > 5000 || s.sold.length > 20000) return null;
+    const seen = new Set();
+    for (const x of s.listed) {
+      if (!x || !isId(x.id) || !isAddress(x.vanity) || !Number.isInteger(x.nonce) || x.nonce < 0 || x.nonce > 254 || !/^[1-9][0-9]{0,38}$/.test(String(x.price))) return null;
+      if (!Number.isSafeInteger(x.block) || x.block < FROM_BLOCK || x.block > s.to || seen.has(x.id.toLowerCase())) return null;
+      seen.add(x.id.toLowerCase());
+    }
+    for (const l of s.sold) {
+      if (!l || !Array.isArray(l.topics) || l.topics.length !== 4 || l.topics[0] !== TOPICS.sold || !isId(l.topics[1]) || !Number.isFinite(num(l.blockNumber)) || num(l.blockNumber) > s.to || !Number.isFinite(num(l.logIndex))) return null;
+    }
+    return s;
+  } catch { return null; }
+}
+// the logs a snapshot stands for: one Listed per id still on the shelf (where it was last listed) and each Sold, in the shape foldShelf and soldTo read
+export function logsFromSnapshot(s) {
+  const listed = s.listed.map((x) => ({ topics: [TOPICS.listed, x.id, '0x' + addrWord(x.vanity)], data: '0x' + word(x.nonce) + word(x.price), blockNumber: hexN(x.block), logIndex: '0x0' }));
+  return [...listed, ...s.sold];
+}
+
 // The rarest first, the cheaper first among equals.
 export const sortShelf = (list) => [...list].sort((a, b) => b.bits - a.bits || (a.price < b.price ? -1 : a.price > b.price ? 1 : 0) || (a.id < b.id ? -1 : 1));
 
