@@ -82,6 +82,8 @@
 .v2-freeze summary { padding: 6px 0; }
 .v2-freeze input { max-width: 100%; min-height: 38px; margin: 6px 0; padding: 6px 10px; border: 1px solid var(--hair-2); border-radius: 10px; color: var(--ink); background: var(--paper); font: 16px var(--mono); }
 .v2-recover p { margin: 7px 0 0; }
+.v2-exodus-local { display: flex; align-items: center; gap: 8px; margin: 9px 0 2px; color: var(--mute); font-size: 11px; cursor: pointer; }
+.v2-exodus-local input, .v2-freeze .v2-exodus-local input { flex: none; width: 16px; min-height: 0; height: 16px; margin: 0; padding: 0; accent-color: currentColor; }
 
 @media (min-width: 600px) {
   .v2-shell { padding: 0 20px 20px; }
