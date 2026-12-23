@@ -9,7 +9,8 @@ const word = (n) => '0x' + n.toString(16).padStart(64, '0');
 const json = (status, obj) => ({ status, text: async () => JSON.stringify(obj) });
 const page = (status) => ({ status, text: async () => '<!DOCTYPE html><html><body><h1>Error</h1></body></html>' });
 // a call that is never answered: it ends when the reader's own timeout aborts it
-const stall = (init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(init.signal.reason)));
+// (AbortSignal.timeout does not keep the process alive, so a held timer stands in for the open connection a real call has)
+const stall = (init) => new Promise((_, no) => { const hold = setInterval(() => {}, 1000); init.signal.addEventListener('abort', () => { clearInterval(hold); no(init.signal.reason); }); });
 const logsOf = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => ({ blockNumber: '0x' + (from + i).toString(16), topics: ['0xaa', word(from + i)] }));
 const fresh = (fetchImpl, over = {}) => makeReader({ url: 'https://endpoint.test', fetchImpl, sleep: async () => {}, timeoutMs: 15, ...over });
 const bounds = (body) => { const f = body.params[0]; return [Number(BigInt(f.fromBlock)), Number(BigInt(f.toBlock))]; };
