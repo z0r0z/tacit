@@ -18,13 +18,13 @@
 <body>
 @@SYMBOLS@@
 <header class="top">
-  <a class="brand" href="#"><b>Tacit V2</b><i>(Starfish)</i></a>
+  <a class="brand" href="#" aria-label="Tacit V2 (Starfish)"><svg class="mark" aria-hidden="true"><use href="#tk-tac"/></svg><span class="bt"><b>Tacit V2</b><i>(Starfish)</i></span></a>
   <div class="hright">
     <button class="gear" id="gear" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <button class="pill primary" id="connect" type="button">Connect<span class="wide"> wallet</span></button>
   </div>
 </header>
-<p class="sub">Private ETH, TAC, DAI and wstETH on Ethereum, built with post-quantum cryptography.</p>
+<p class="sub">Private ETH, TAC, DAI and wstETH on Ethereum. Post-quantum memos and STARK proofs.</p>
 <p class="newer" id="newer" role="status" hidden></p>
 <div class="status"><button type="button" class="vbadge" id="vbadge" data-state="checking" aria-expanded="false" aria-controls="vpanel"><i></i><span id="vtext">Checking the chain…</span></button><div class="vpanel" id="vpanel" hidden></div></div>
 <main class="pane app">
@@ -32,16 +32,17 @@
     <button type="button" role="tab" data-tab="deposit">Deposit</button>
     <button type="button" role="tab" data-tab="send">Send</button>
     <button type="button" role="tab" data-tab="withdraw">Withdraw</button>
+    <button type="button" role="tab" data-tab="receive">Receive</button>
   </nav>
   <div id="p-card"><div id="card"></div><div id="p-out" hidden></div><div id="lline" class="lline"></div></div>
   <div id="p-receive" hidden></div>
   <div id="p-settings" hidden>
-    <div class="phead"><h2 class="ph">Settings</h2><button type="button" class="link" data-back>Done</button></div>
+    <div class="phead"><h2 class="ph">Settings</h2><button type="button" class="pill" data-back>Done</button></div>
     <details id="d-walkaway"><summary>If Tacit goes away</summary><div id="p-walkaway"></div></details>
     <details id="d-leaders"><summary>Leaders</summary><div id="p-leaders"></div></details>
     <details id="d-force"><summary>Post a spend to Ethereum yourself</summary><div id="p-force"></div></details>
     <details id="d-endpoints"><summary>Ethereum endpoints</summary>
-      <label for="s-rpcs">One address per line. The page asks several and uses an answer only when two agree. You can put your own node first (http://localhost works).</label>
+      <label for="s-rpcs">One address per line. On a list of your own, two endpoints must agree. Put your own node first if you run one (http://localhost works).</label>
       <textarea id="s-rpcs" rows="4" spellcheck="false" autocomplete="off"></textarea>
       <label class="opt"><input type="checkbox" id="s-registry"> Also use the endpoints listed in Tacit's on-chain registry</label>
       <label class="opt"><input type="checkbox" id="s-trust"> Trust only my own node (one endpoint of yours, nothing else asked)</label>
@@ -52,37 +53,41 @@
         <label class="opt"><input type="radio" name="s-source" value="leader"> A leader, checked against Ethereum (loads faster)</label>
       </fieldset>
       <p class="fine" id="s-shared" hidden>This copy shares browser storage with other pages, so your settings are kept only until you close it. Use Save to file to keep them.</p>
-      <div class="btns"><button class="pill" id="s-save" type="button">Save and reload</button><button class="pill" id="s-reset" type="button">Reset</button><button class="pill" id="s-export" type="button" title="Your endpoints, leaders and block source, in a file you can load into another copy of this page.">Save to file</button><button class="pill" id="s-import" type="button">Load from file</button><input type="file" id="s-import-file" accept="application/json,.json" hidden><button class="pill" id="s-forget" type="button" title="This browser keeps checked blocks so the page loads fast. This reads them all from Ethereum again.">Re-read blocks</button></div>
+      <div class="btns"><button class="pill primary" id="s-save" type="button">Save and reload</button><button class="link" id="s-reset" type="button">Reset</button></div>
+      <div class="btns tools"><div><span class="tk">Settings file</span><button class="link" id="s-export" type="button" title="Your endpoints, leaders and block source, in a file you can load into another copy of this page.">Save to file</button><button class="link" id="s-import" type="button">Load from file</button><input type="file" id="s-import-file" accept="application/json,.json" hidden></div><div><span class="tk">Blocks</span><button class="link" id="s-forget" type="button" title="This browser keeps checked blocks so the page loads fast. This reads them all from Ethereum again.">Re-read blocks</button></div></div>
     </details>
     <details id="d-swaps"><summary>Swaps</summary><div id="p-swaps"></div></details>
   </div>
-  <div id="p-activity"><div class="abar"><span id="who"></span><button type="button" class="pill" id="receive-btn">Receive</button></div><div id="acct"></div></div>
+  <div id="p-activity"><span id="who" hidden></span><div id="acct"></div></div>
 </main>
-<p id="note" role="status"></p>
+<div class="notebar" id="notebar" hidden><p id="note" role="status"></p><button type="button" class="vx" id="note-x" aria-label="Dismiss">×</button></div>
 
 <section class="pane faq" id="faq" aria-label="About">
-  <details class="about"><summary>About Tacit V2 (Starfish)</summary>
+  <details class="about"><summary>About Tacit V2 (Starfish beta)</summary>
     <details><summary>How it works</summary>
-      <p>You hold a private balance of ETH, TAC, DAI and wstETH. A deposit moves coins into the pool. A send pays another Tacit V2 address privately. A withdrawal pays out to an Ethereum address. Your account comes from one signature by your Ethereum wallet, or from a 24-word recovery phrase if you choose one, and your keys and every proof are made in this page. A leader puts spends into blocks, and each block lands on Ethereum with its proofs, which the contract checks.</p>
+      <p>You hold a private balance of ETH, TAC, DAI and wstETH. A deposit moves coins into the pool, a send pays another Tacit V2 address privately, and a withdrawal pays out to an Ethereum address. Your account comes from one signature by your Ethereum wallet, or from a 24-word recovery phrase if you choose one. Your keys and every proof are made in this page. A leader puts spends into blocks, and each block lands on Ethereum with proofs that the contract checks.</p>
+    </details>
+    <details><summary>Beta</summary>
+      <p>Each coin has a deposit cap, and the caps can change. A cap limits deposits only: withdrawals, moves and refunds are never held back by it.</p>
+      <p>Independent reviews covered the contracts and the proof programs. This web page was not part of them. Their scope and limits are under <a href="https://tacit.finance/starfish/docs/#researchers" target="_blank" rel="noopener noreferrer">For researchers</a> in the Starfish docs.</p>
     </details>
     <details><summary>If Tacit goes away, can I still get my money out?</summary>
-      <p>Yes. The contract on Ethereum holds your balance, so Tacit going away does not take it with it. You can send through a different leader, post a spend to Ethereum yourself when no leader will take it, and, if blocks stop for good, freeze the chain and take your balance out with the emergency exit. The exit needs the frozen state from one leader, which can be one you run yourself. An exit with no leader at all is not built yet. Settings → If Tacit goes away has the buttons.</p>
-    </details>
-    <details><summary>Can I earn by holding?</summary>
-      <p>You can, if others use the pool. Every send and withdrawal leaves a small base fee in the pool, and every withdrawal also leaves 0.1%. That raises the value of everyone's balance a little each time. Deposit fees go to the leader, not the pool. Hold long enough and what you earn can be more than your withdrawal costs, but it depends on how busy the pool is.</p>
-    </details>
-    <details><summary>Post-quantum protection</summary>
-      <p><b>Proofs.</b> Every spend proof and each block's first proof (made with Ziren) are hash-based STARKs. They use no elliptic curves, and no quantum attack on them is known.</p>
-      <p><b>Payment details.</b> Each payment's details are sealed with ML-KEM-768 and secp256k1 together, so reading them takes breaking both. That protects against "harvest now, decrypt later". <span class="mono">tacit2:</span> addresses carry the ML-KEM key.</p>
-      <p><b>What is not post-quantum.</b> Each block is also proved with SP1 (Groth16 on BN254), and the contract needs both proofs, so a forged block needs both broken; governance may drop the SP1 proof later. Ethereum accounts and transactions use classical signatures. If you sign in with your wallet, your Tacit V2 key comes from that signature, so it is as safe as the wallet's key.</p>
-      <p><b>Recovery phrase.</b> Sign in with a 24-word phrase instead and no public key leads to your account, so your Ethereum key cannot open it; a wallet only pays for deposits. Lose the words and the account is gone.</p>
-      <p><b>What is public.</b> Deposits and withdrawals are Ethereum transactions, so their amounts and addresses are public. Sends inside the pool keep the amount and who pays whom private.</p>
+      <p>The contract on Ethereum holds your balance, not Tacit, so Tacit going away does not take it. If a leader will not take your spend, you can send through another one, or post the spend to Ethereum yourself so blocks must take it. If blocks stop for good, the chain can be frozen and each holder takes their balance out with the emergency exit. The exit asks the leaders for the frozen state and checks every answer against Ethereum; if none answers, your device rebuilds it from the chain's own block records, so it needs no leader at all (the first read takes a while, and it needs an Ethereum endpoint that serves old logs, such as your own node). Settings → If Tacit goes away has each step.</p>
     </details>
     <details><summary>Fees</summary>
-      <p>A deposit pays a fee to the leader, added on top of the amount. A send or withdrawal pays a small base fee that stays in the pool, plus a tip to the leader. A withdrawal also leaves 0.1% in the pool. You see the fee before you confirm. Settings → Leaders shows what each leader charges now.</p>
+      <p>A deposit pays a fee to whoever lands the block, added on top of the amount. A send or withdrawal pays a small base fee that stays in the pool, plus a tip to whoever lands the block, and a withdrawal also leaves 0.1% in the pool. What stays in the pool makes each share worth a little more as the pool is used. That is not a promised return: with little use, there is nothing. Settings → Leaders shows what each leader charges now.</p>
+      <p>A swap (paying with, or receiving as, another coin) goes through exchange pools fixed in Tacit's swap contracts. They take their own fee, the price is quoted live, and a swap that would return less than its minimum does not go through.</p>
+    </details>
+    <details><summary>Post-quantum protection</summary>
+      <p><b>Post-quantum.</b> Spend proofs and each block's first proof (made with Ziren) are hash-based STARKs, with no elliptic curves. Each payment's details are sealed with ML-KEM-768 and secp256k1 together, so reading them takes breaking both. <span class="mono">tacit2:</span> addresses carry the ML-KEM key.</p>
+      <p><b>Not post-quantum.</b> Each block is also proved with SP1 (Groth16 on BN254), and the contract needs both proofs, so a forged block needs both broken; governance may drop the SP1 proof later. Wallet sign-in, emergency-exit payouts, box signatures, and Ethereum accounts and transactions use classical signatures. A key made from a wallet signature is only as safe as that wallet.</p>
+      <p><b>Recovery phrase.</b> Sign in with a 24-word phrase instead and no public key leads to your account, so your Ethereum key cannot open it; a wallet only pays for deposits. Lose the words and the account is gone.</p>
+    </details>
+    <details><summary>What is public</summary>
+      <p>Deposits and withdrawals are Ethereum transactions, so their amounts and addresses are public. Sends inside the pool keep the amount and who pays whom private. The leader that takes your spend sees that spend whole, but never your keys or the values inside your notes. A spend you post to Ethereum yourself is public, and linked to the address that posts it.</p>
     </details>
     <details><summary>Leaders and the emergency exit</summary>
-      <p>A leader takes your spend and puts it in a block. If no block has taken it after one hour, you can post it to Ethereum yourself, and blocks must then take it. If no block lands for 20 minutes, or a posted spend waits 1 hour 20 minutes, anyone may land one. If a posted spend is still not taken 30 days after it was due, anyone can freeze the chain, and every holder is paid out by the contract itself. Settings → Post a spend shows where each of these stands.</p>
+      <p>A leader takes your spend and puts it in a block. If no leader answers, or no block has taken it after an hour, you can post it to Ethereum yourself, and blocks must then take it. If no block lands for 20 minutes, or a posted spend waits 1 hour 20 minutes, anyone may land one. If a posted spend is still not taken 30 days after it was due (longer when a long queue stands ahead of it), anyone can freeze the chain. Each holder then commits a payout address, binds it an hour later and takes the balance out a day after that. A spend you posted that no block took gets its escrow back too, one transaction each. Settings → Post a spend shows where each of these stands.</p>
     </details>
     <details><summary>Verify this file</summary>
       <p>This is one file. The wallet, the proof code (WebAssembly), the fonts and the logos are all inside it, and it loads no other code. Its security policy allows exactly one script, named by its SHA-256 hash.</p>
@@ -97,7 +102,7 @@
       <p>Ethereum endpoints: <span class="mono" id="s-rpc-now"></span><br>Leaders switched on: <span class="mono" id="s-leader-now"></span></p>
     </details>
     <details><summary>What this page relies on</summary>
-      <p>The Tacit V2 contracts and their proof verifiers on Ethereum; the Ethereum endpoints you choose (two must agree); and, when you pay or receive another coin, the swap pools it goes through (one pool per coin, two for BOLD). Blocks are rebuilt from Ethereum's records and checked against the contract; the badge at the top shows the result.</p>
+      <p>The Tacit V2 contracts and their proof verifiers on Ethereum; the Ethereum endpoints it reads through (the page's own list, or yours in Settings); and, when you pay or receive another coin, the swap pools it goes through. Blocks are rebuilt from Ethereum's records and checked against the contract. On the page's own list one endpoint's answer is enough unless another disagrees; on a list of yours two must agree. The badge at the top shows the result.</p>
       <p>Spends and fee quotes go to the house leader unless you change it: Settings switches it off or adds other leaders, and a spend no leader takes within an hour can be posted to Ethereum yourself. Reading the chain needs no leader.</p>
     </details>
   </details>
