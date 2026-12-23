@@ -53,6 +53,8 @@ export async function priceWeiAt(client, asset, block, p) {
 export const bindMessage = (box, address) => `Tacit Starfish points\nDeposits from box ${box.toLowerCase()} count for ${address.toLowerCase()}`;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
+// An ordinary account has no code, or only the pointer an EIP-7702 delegation leaves (0xef0100 and the delegate's address): that is still a wallet someone signs with.
+const isPlain = (code) => !code || code === '0x' || /^0xef0100[0-9a-fA-F]{40}$/.test(code);
 const HASH = /^0x[0-9a-fA-F]{64}$/;
 
 export function createStarfish({ db, client, params, excluded, chunk = 2000, maxChunksPerCycle = 25, nowSec = () => Math.floor(Date.now() / 1000), log = () => {} }) {
@@ -289,7 +291,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     if (!hit) return { status: 404, body: { error: 'that transaction did not pay for the box\'s deposit: it must send the deposit\'s own asset, no later than the deposit, and cover its amount. A deposit funded in several transfers is credited from the explorer\'s list.' } };
     if (excluded.has(from)) return { status: 403, body: { error: 'this address does not earn' } };
     const code = await client.getCode({ address: from });
-    if (code && code !== '0x') return { status: 403, body: { error: 'only an ordinary account that sent the funds itself can claim' } };
+    if (!isPlain(code)) return { status: 403, body: { error: 'only an ordinary account that sent the funds itself can claim' } };
     db.prepare('INSERT INTO sf_claims (tx_hash, box, payer, source, time, block) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tx_hash) DO UPDATE SET block = excluded.block')
       .run(hash, hit.box, from, 'claim', nowSec(), Number(receipt.blockNumber));
     await resolveBoxes();
@@ -329,7 +331,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
         if (excluded.has(from)) continue;
         if (token) {
           const code = await client.getCode({ address: from });
-          if (code && code !== '0x') continue;
+          if (!isPlain(code)) continue;
           const signers = await Promise.all([...s.hashes].map(async (h) => String((await client.getTransaction({ hash: h }))?.from).toLowerCase()));
           if (signers.some((x) => x !== from)) continue;
         }

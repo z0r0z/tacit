@@ -110,6 +110,11 @@ assert.equal((await sf.claim({ tx: ethTx(addr(0xc0), cBox, ETH, 45) })).status, 
 assert.equal((await sf.claim({ tx: ethTx(A, addr(0xdd), ETH, 45) })).status, 404);
 assert.equal((await sf.claim({ tx: ethTx(addr(0xee), cBox, ETH, 45) })).status, 403);
 
+// an account that delegates by EIP-7702 (its code is the 0xef0100 pointer) is a wallet like any other
+const dBox7 = addr(0xc8), w7 = addr(0xc9);
+deposit(52, dBox7);
+codes.set(w7, '0xef0100' + 'ab'.repeat(20));
+assert.equal((await sf.claim({ tx: ethTx(w7, dBox7, ETH, 45) })).status, 200, 'a delegated account can claim');
 // a token transfer from the signer to a box counts, when it is the deposit's token and covers it (100 units of TAC = 1e12 base units)
 const tokenBox = addr(0xc5);
 deposit(60, tokenBox, { asset: 2, amount: 100n });
