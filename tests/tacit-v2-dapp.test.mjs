@@ -295,7 +295,9 @@ test('Settings: "If Tacit goes away" lists the ways out, shows how each stands, 
     const text = async () => (await page.textContent('#p-walkaway')).replace(/\s+/g, ' ');
     for (const t of ['Send to a different node', 'Force a spend if the node is down', 'Emergency exit', 'Your own Ethereum node']) assert.ok((await text()).includes(t), t);
     assert.match(await text(), /1 leader on · the house leader is on/);
-    assert.match(await text(), /Not built yet: an exit with no leader at all/);
+    assert.match(await text(), /If none answers, it rebuilds that state on your device from the chain's own block records on Ethereum/);
+    assert.match(await text(), /With no leader, the exit reads every block of the chain from Ethereum/);
+    assert.doesNotMatch(await text(), /Not built yet/);
     // "Leaders" opens the list and puts the cursor in the field that adds one
     await page.click('[data-wk="leaders"]');
     await page.waitForFunction(() => document.getElementById('d-leaders').open && document.activeElement?.id === 'l-url', null, { timeout: 5000 });

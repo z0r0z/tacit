@@ -60,7 +60,14 @@ const t = (name, fn) => test(name, async () => { try { await fn(); } catch (e) {
 const $ = (id) => document.getElementById(id);
 const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const type = (v) => { const el = $('sfc-amt'); el.value = v; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
-const settle = (ms = 900) => new Promise((r) => setTimeout(r, ms));
+// A fixed sleep is too short when the machine is busy (a CI runner, parallel runs, a loaded laptop): the card is still on "Getting the swap price…".
+// So the checks that follow an action are retried until they hold, up to 20 s, and fail with the last assertion if they never do.
+const eventually = async (check, ms = 20000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { return check(); } catch (e) { if (Date.now() >= end) throw e; await new Promise((r) => setTimeout(r, 50)); }
+  }
+};
 
 t('the dropdown offers USDC, USDT and USDS with their logos, hidden outside Deposit', () => {
   for (const k of ['usdc', 'usdt', 'usds']) {
@@ -80,13 +87,14 @@ t('choosing USDC lands DAI, shows the coin, the toggle and the swap quote with t
   assert.equal($('sfc-stable-mode').hidden, false);
   assert.equal($('sfc-pay').hidden, true, 'the pay-with-DAI/ETH row steps aside');
   type('100');
-  await settle();
-  const text = $('sfc-line')?.textContent ?? document.body.textContent;
-  assert.match(text, /You pay at most 10\d(\.\d+)? USDC/);
-  assert.match(text, /100 DAI lands private/);
-  assert.match(text, /Node fee .* DAI, added on top/);
-  assert.match(text, /Swap: 1 USDC ≈ 0\.99\d+ DAI/);
-  assert.ok(quotes.length > 0, 'the zap\'s own view was asked');
+  await eventually(() => {
+    const text = $('sfc-line')?.textContent ?? document.body.textContent;
+    assert.match(text, /You pay at most 10\d(\.\d+)? USDC/);
+    assert.match(text, /100 DAI lands private/);
+    assert.match(text, /Node fee .* DAI, added on top/);
+    assert.match(text, /Swap: 1 USDC ≈ 0\.99\d+ DAI/);
+    assert.ok(quotes.length > 0, 'the zap\'s own view was asked');
+  });
 });
 
 t('exact pay: the typed amount is what is paid, and the DAI that lands is read off the quote', async () => {
@@ -94,19 +102,19 @@ t('exact pay: the typed amount is what is paid, and the DAI that lands is read o
   assert.equal($('sfc-amt-label').textContent, 'You pay');
   assert.equal($('sfc-smode-in').textContent, 'Pay exact USDC');
   type('100');
-  await settle();
-  const text = document.body.textContent;
-  assert.match(text, /You pay exactly 100 USDC/);
-  assert.match(text, /≈ 99\.\d+ DAI lands private, after the node fee/);
-  assert.ok(quotes.includes(100_000_000n), 'the whole payment was quoted');
+  await eventually(() => {
+    const text = document.body.textContent;
+    assert.match(text, /You pay exactly 100 USDC/);
+    assert.match(text, /≈ 99\.\d+ DAI lands private, after the node fee/);
+    assert.ok(quotes.includes(100_000_000n), 'the whole payment was quoted');
+  });
 });
 
 t('USDS has no view: it is taken at par; leaving to another asset drops the stablecoin', async () => {
   click(document.querySelector('[data-asset="usds"]'));
   assert.equal($('sfc-unit').textContent, 'USDS');
   type('40');
-  await settle();
-  assert.match(document.body.textContent, /You pay exactly 40 USDS/);
+  await eventually(() => assert.match(document.body.textContent, /You pay exactly 40 USDS/));
   click(document.querySelector('[data-asset="dai"]'));
   assert.equal($('sfc-unit').textContent, 'DAI');
   assert.equal($('sfc-stable-mode').hidden, true);
@@ -119,9 +127,10 @@ t('USDS beyond the one thin pool is refused with the way out', async () => {
   click(document.querySelector('[data-tab="deposit"]'));
   click(document.querySelector('[data-asset="usds"]'));
   type('60');
-  await settle();
-  assert.match(document.body.textContent, /The USDS pool holds little DAI right now: about 48\.75 DAI at most at once/);
-  assert.match(document.body.textContent, /Use USDC or USDT for more/);
+  await eventually(() => {
+    assert.match(document.body.textContent, /The USDS pool holds little DAI right now: about 48\.75 DAI at most at once/);
+    assert.match(document.body.textContent, /Use USDC or USDT for more/);
+  });
 });
 
 after(() => { setTimeout(() => process.exit(process.exitCode || 0), 2500).unref?.(); });
