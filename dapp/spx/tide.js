@@ -44,7 +44,7 @@ export const MOVE_BASE = 0x54500000;
 export const UNIT = 10n ** 10n;
 // what a completion asks for is this much under what the box makes, so a price that moves between the quote and the block still covers it;
 // the rest goes back into the box as LP, and the next move takes it first
-export const ROOM_BPS = 30n;
+export const ROOM_BPS = 10n;   // also the most a sandwich of the completion can take (the box value above the signed deposit)
 const FLAG = 'tacit-tide';
 export const deployed = () => !!TIDE.chain && !!TIDE.boxes && !!TIDE.zap && Array.isArray(TIDE.tokens);
 /// Shown on the SPX page: always once deployed; before then only to a browser with localStorage['tacit-tide'] = '1' (the plan, no button).

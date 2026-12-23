@@ -18,7 +18,7 @@
 // TIDE_MOVE_SWEEP_MIN_WEI (default 0.01 ETH) for at most a twentieth of that in gas, it signs an EIP-2612 permit of exactly those tips to the zap and
 // sends `LpZap.zapOutWithPermit(tips, ETH, relay, minOut, ...)` itself, in the same nonce order as completions and privately as they are. What the
 // tips are worth is the median of its own reads of the pair over the last six hours (at least three of them), so one block someone has pushed the
-// pair in moves nothing: it refuses when the zap's quote is more than TIDE_MOVE_SWEEP_MAX_DEV_BPS (default 300) under that, and the call itself
+// pair in moves nothing: it refuses when the zap's quote is more than TIDE_MOVE_SWEEP_MAX_DEV_BPS (default 100) under that, and the call itself
 // reverts below it. tools/tide-tips.mjs shows the same plan without sending.
 //
 //   TIDE_MOVE_ZAP              the LpZap of the slot (its WRAPPER must be the token the tips are paid in)
@@ -39,7 +39,7 @@ const MAX_GAS = 1_600_000n;
 const PRICE_KEEP_MS = 30 * 60e3;
 const SWEEP_MS = 20 * 60e3;
 const SWEEP_MIN_WEI = 10n ** 16n;
-const SWEEP_MAX_DEV_BPS = 300n;
+const SWEEP_MAX_DEV_BPS = 100n;
 const FAIR_KEEP_MS = 6 * 3600e3;
 const FAIR_LEAST = 3;
 const SWEEP_SLIP_BPS = 50n;

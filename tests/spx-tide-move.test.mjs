@@ -79,8 +79,8 @@ await check('what is left out is left out: a farm, the plain SPX notes', async (
 });
 await check('a completion asks for ROOM_BPS under what the box makes, less the tip, in whole units', async () => {
   const made = 1_000_000n * M.UNIT;
-  assert.equal(M.unitsFor(made), 997_000n);
-  assert.equal(M.unitsFor(made, 1_000n * M.UNIT), 996_000n);
+  assert.equal(M.unitsFor(made), 999_000n);
+  assert.equal(M.unitsFor(made, 1_000n * M.UNIT), 998_000n);
   assert.equal(M.unitsFor(10n, 100n), 0n);
 });
 
