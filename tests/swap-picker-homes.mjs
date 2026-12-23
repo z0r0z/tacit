@@ -40,7 +40,18 @@ await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0
 const layout = (page, root) => page.$$eval(`${root} #pk-l > *`, (els) => els.filter((e) => !e.hidden).flatMap((e) => (e.classList.contains('pk-sub')
   ? [`# ${e.textContent.trim()}`]
   : e.classList.contains('pk-r') ? [`${/^@(\w+):/.exec(e.dataset.k)?.[1] || 'wallet'}:${e.querySelector('b').firstChild.textContent.trim()}${e.classList.contains('off') ? '!' : ''}`] : [])));
-const sub = (page, root, coin) => page.$eval(`${root} #pk-l .pk-r[data-k${coin.startsWith('@') ? '^' : ''}="${coin}"] small`, (s) => s.innerText.replace(/\s+/g, ' ').trim());
+// A row can have a box while content-visibility: auto still skips its subtitle.
+// Read the rendered label as soon as it is visible, even if its text is empty.
+const sub = async (page, root, coin) => {
+  const selector = `${root} #pk-l .pk-r[data-k${coin.startsWith('@') ? '^' : ''}="${coin}"] small`;
+  const ready = await page.waitForFunction((sel) => {
+    const label = document.querySelector(sel);
+    if (!label?.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })) return false;
+    return { text: label.innerText.replace(/\s+/g, ' ').trim() };
+  }, selector, { timeout: 2000 });
+  try { return (await ready.jsonValue()).text; }
+  finally { await ready.dispose(); }
+};
 
 async function open(url, root, side) {
   const page = await ctx.newPage();
