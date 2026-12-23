@@ -95,7 +95,7 @@ const trustedRpcs = () => new Set(settings.rpcs);
 // the badge), or when the user asks for it (Settings: "Trust only my own node") and typed exactly one, with no other endpoint asked
 const ownSolo = () => !!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1;
 const solo = () => !settings.own || ownSolo();
-const chain = makeVerifiedChain({ urls: endpoints, trusted: trustedRpcs, solo, landing, born: BORN_BLOCK, window: WINDOW, callsOnly: ['https://ethereum-rpc.publicnode.com'], store: SHARED_ORIGIN ? null : (() => { try { return idbBlockStore(landing); } catch { return null; } })(), onReorg: (h) => globalThis.__tacitApp?.reorg?.(h) });
+const chain = makeVerifiedChain({ urls: endpoints, trusted: trustedRpcs, solo, landing, born: BORN_BLOCK, window: WINDOW, callsOnly: ['https://ethereum-rpc.publicnode.com'], store: SHARED_ORIGIN ? null : (() => { try { return idbBlockStore(landing); } catch { return null; } })(), onReorg: (h) => globalThis.__tacitApp?.reorg?.(h), minGapMs: 4000 });
 
 // Logs for the wallet's own check of each block against the chain's record. Only Published logs two endpoints served alike are handed out; a
 // height not held yet is refused, never read from one endpoint alone.
@@ -128,10 +128,14 @@ globalThis.__tacitV2.routeFetch = async (url, init) => {
     // the wallet scans to the height two endpoints agree on at a pinned Ethereum block, and no higher (a leader's own count is not taken).
     // The read of the chain goes on in the background: the leader's fees and room show at once, and the wallet scans further at its next read.
     const synced = chain.refresh();
+    let read = false; synced.then(() => { read = true; });
     await Promise.race([synced, new Promise((ok) => setTimeout(ok, 2500))]);
     const height = chain.height();
     const held = onLeaders().length ? await route(rel, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
-    return json({ ...(held && typeof held === 'object' ? held : {}), height });
+    // the wallet scans to `height`: while the chain is still being read (or has not been read at all), it is told so and waits, rather than scanning the
+    // blocks it has been given so far and showing a balance of 0 for the ones it has not (a cold page takes several seconds to read them all)
+    const unread = !read || (height === 0 && !!chain.status().error);
+    return json({ ...(held && typeof held === 'object' ? held : {}), height, ...(unread ? { syncing: true, ...(read ? { retryMs: 3000 } : {}) } : {}) });
   }
   return route(rel, init);
 };
