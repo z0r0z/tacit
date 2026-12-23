@@ -33,6 +33,9 @@ Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). Th
   `dapp/vendor/tacit-deps.min.js`) and the wallet's WebAssembly, and stores the WebAssembly deflated. The output depends on the sources, the esbuild
   version in `package-lock.json` and the Node version (its zlib deflates the WebAssembly). If your hash differs, use the Node version of whoever
   published the file and compare again.
+* **One esbuild.** The root `package-lock.json` pins the esbuild this build uses. `build/` has its own lockfile with a different esbuild, and Node
+  takes that one first when `build/node_modules` is installed. The build stops with a message when the esbuild it loaded is not the root's, so a
+  file made with the wrong one is never written: build from a checkout where only the root's `npm ci` was run.
 * **One script, named by its hash.** The page's content security policy is `default-src 'none'; script-src 'sha256-…' 'wasm-unsafe-eval'; …`, naming
   the one script in the file. The build prints that hash ("the CSP hash"), and the page shows the hash of the script that is running under "Verify this
   file". `connect-src` allows `https:` (the endpoints below), `http://localhost`, `http://127.0.0.1` and `wss://relay.walletconnect.org` / `.com`.
@@ -89,9 +92,10 @@ No endpoint is asked for code: everything the page runs is in the file. A leader
 ## How it is checked against Ethereum
 
 The page rebuilds each block from the landing contract's `Published` logs (leaves, memos, nullifiers, deposit records) and compares the rebuilt note
-root with the contract's. The badge says "Verified" only when they match, as answered by at least two endpoints, one of them from the page's list or
-yours (the registry's alone are never enough). With only endpoints you typed, one is enough and the badge says so ("Verified by your node"). Anything
-else shows "Not verified" and why. Because the logs carry every block's data, a leader cannot hide, add or change a block for this page.
+root with the contract's. The badge says "Verified" only when they match, as answered by the endpoints the page asks. On the page's own list one
+endpoint's answer is enough, unless another endpoint answers differently. On a list you changed, two must agree, one of them from your list or the page's
+(the registry's alone are never enough). With "Trust only my own node" and one endpoint of yours, that one is enough and the badge says so ("Verified by
+your node"). Anything else shows "Not verified" and why. Because the logs carry every block's data, a leader cannot hide, add or change a block for this page.
 
 The badge checks the chain's records against the contract's root. It does not re-run the Ziren and SP1 proofs: the contract checks those on chain, and how to
 rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../../docs/REPRODUCE-BETA.md).
@@ -107,6 +111,20 @@ rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../.
   may land one.
 * **Emergency exit.** If a posted spend is still not taken 30 days after it was due, anyone may freeze the chain (an idle chain never freezes). Each
   holder then commits a payout address, binds it an hour later, and a day after that the contract pays the balance out (`exit`, then `withdraw`).
+* **If Tacit goes away.** Settings opens with "If Tacit goes away": send to a leader of your own, post a spend yourself when none answers (the card offers it
+  after about five minutes), the emergency exit, and your own Ethereum node. The emergency exit needs no leader: when none answers, or when you tick "Ask no
+  leader", the page reads every block's record from your Ethereum endpoints, rebuilds the frozen state and each note's proof on your device, and sends
+  nothing until the rebuilt state hashes to the contract's `state()`. That read needs an endpoint that serves old logs, in one call or in ranges: your own
+  node, or a provider's plan that serves `eth_getLogs`, typed into Settings. When we tried late on 22 December 2026 (UTC) only Tacit's node served the whole
+  history in one call; MEV Blocker takes ranges of up to 10,000 blocks and sometimes stalls, publicnode refused (`Archive requests require a personal token`),
+  and the others we tried were capped, needed a key or were rate limited. At 359 blocks this page makes 5 `eth_getLogs` calls (24 requests if two of your
+  own endpoints must give every block alike), counted with stub endpoints in `tests/starfish-page-log-calls.test.mjs`; the main site makes 20. The checking
+  tool (`tools/starfish-rebuild-state.mjs`) took 22 seconds through Tacit's node and 55 through MEV Blocker on its default path (10 calls), and 34 and 65
+  asking 100 blocks to a call. This page keeps every block it has checked in your browser (not when it is served from an origin shared with other sites), so
+  a later visit reads only the blocks since the last one. We have not timed it in a browser on a weak connection. All of it was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked (block proofs
+  stubbed there; see the [self-host guide](../../docs/STARFISH-SELF-HOST.md#if-no-leader-answers-or-every-leader-is-gone)). After a freeze the page also
+  refunds the escrow of spends you posted with `force` that no block took (the contract's `refundForced`, one transaction each, then `withdraw`); that step
+  is tested against stubbed chain answers, not against a real freeze.
 * **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days.
 * **A beta.** What the reviews cover and what they leave out is under "For researchers" at <https://tacit.finance/starfish/docs/#researchers>. Not
   everything here is post-quantum: the page's "Post-quantum protection" box says which parts are and which are not.

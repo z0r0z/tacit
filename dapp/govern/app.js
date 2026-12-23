@@ -4,8 +4,8 @@ import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=62b8c1b9';
-import { openBtcWallet } from '/trade/btc-session.js?cb=a5fd266c';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=98e2e1c2';
+import { openBtcWallet } from '/trade/btc-session.js?cb=9ee2dda6';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -14,7 +14,7 @@ import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=5c01b5fc';
-import '/relay-route.js?cb=adb55cbb';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=5b1e81bc';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 

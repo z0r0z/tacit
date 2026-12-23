@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { JSDOM } from 'jsdom';
+import { JSDOM } from './_jsdom.mjs';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { build, PARTS, MAX_PAYLOAD, EIP170, stub } from '../build/starfish-docs-onchain/build.mjs';
 
