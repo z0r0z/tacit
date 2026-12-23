@@ -148,6 +148,52 @@ for (const to of [priv, eth]) {
   });
 }
 
+test('combining prices the two largest notes, confirms the numeric fee and keeps the spend ceiling', async () => {
+  const { wallet, calls, notes } = fixture();
+  const quote = await W.sendable(wallet, 3);
+  assert.deepEqual([quote.send, quote.count, quote.canCombine], [1098000000n, 3, true]);
+  wallet.address = () => priv;
+  const prompts = [];
+  await assert.rejects(W.combine(wallet, 3, { confirm(info) { prompts.push(info); return false; } }), /Cancelled/);
+  assert.deepEqual(prompts, [{ kind: 'combine', asset: 'DAI', amount: '1096902000', fee: '1998000', notes: 3, after: 2 }]);
+  await assert.rejects(W.combine(wallet, 3, { maxTip: 1997999n, confirm() { assert.fail('above the fee cap'); } }), /more than this page pays/);
+  assert.deepEqual(calls.filter(Array.isArray), []);
+  await assert.rejects(W.combine(wallet, 3, { confirm: () => true }), /stop at build/);
+  assert.deepEqual(calls.filter(Array.isArray), [['send', 1098000000n, 2000000n]]);
+  notes.shift();
+  assert.equal((await W.sendable(wallet, 3)).canCombine, false);
+});
+
+test('a queued combine locks the next spend but does not count as money leaving', async t => {
+  const { readRows, totalsOf } = await import('../dapp/starfish/wallet/activity.js');
+  const { wallet } = fixture(), store = new Map();
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  t.after(() => { if (before) Object.defineProperty(globalThis, 'localStorage', before); else delete globalThis.localStorage; });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
+  } });
+  wallet.address = () => priv;
+  wallet.send = (_, to) => {
+    assert.equal(to, priv);
+    return { payload: () => Buffer.from(spendBytes(1, 2).slice(2), 'hex'), body: () => new Uint8Array(32) };
+  };
+  const route = globalThis.__tacitV2.routeFetch, posts = [];
+  globalThis.__tacitV2.routeFetch = async (url, init) => {
+    if (url.endsWith('/spend')) posts.push(JSON.parse(init.body).payload);
+    else if (!url.includes('/receipt/')) return route(url, init);
+    return { ok: true, status: 200, json: async () => ({ id: 'aa11', status: 'queued' }) };
+  };
+  const result = await W.combine(wallet, 3, { confirm: () => true, timeoutMs: 0 });
+  assert.equal(result.fee, '1998000');
+  assert.deepEqual(result.notes, { before: 3, after: 2 });
+  const rows = readRows(localStorage, wallet.shortAddress());
+  assert.deepEqual(rows.map(r => [r.kind, r.units]), [['combine', '1098900000']]);
+  assert.deepEqual(totalsOf(rows), {});
+  assert.equal(W.pendingRead(wallet.shortAddress())[0].combine, true);
+  await assert.rejects(W.send(wallet, 3, 100000000n, priv), /still landing/);
+  assert.deepEqual(posts, [spendBytes(1, 2)]);
+});
+
 test('at 1.5 units per share the last rounded unit fits, the next does not', async () => {
   const { wallet } = fixture(200000000n, 5000000n);
   const { send, gross, partial } = await W.sendable(wallet, 3);
@@ -187,6 +233,7 @@ test('card and wallet show the limit separately from the net exit quote', async 
   await assert.rejects(W.send(wallet, 3, 1100000000n, eth), e => {
     assert.match(plain(e), /10\.98 DAI/);
     assert.equal(plain(e), e.message);
+    assert.match(e.limitNote, /10\.98 DAI/);
     return true;
   });
 });
@@ -262,6 +309,7 @@ test('fixed overrides allow the maximum, dynamic policies are evaluated only for
   await assert.rejects(W.send(wallet, 2, 10000000000n, priv), e => {
     assert.match(e.message, /not enough in two notes/i);
     assert.doesNotMatch(e.message, /9 TAC|maximum/i);
+    assert.ok(!e.limitNote);
     return true;
   });
   await assert.rejects(W.send(wallet, 2, 10000000000n, priv, { maxTip: 100000000n }), /9 TAC/);

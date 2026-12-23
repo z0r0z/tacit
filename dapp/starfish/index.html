@@ -139,6 +139,9 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
 .sfc-read { margin: 6px 0 0; font-size: 12px; color: var(--mute); text-align: center; }
 .sfc-read button { padding: 5px 8px; font: inherit; color: var(--ink); text-decoration: underline; background: none; border: none; cursor: pointer; }
+.sfc-combine { margin: 8px 2px 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
+.sfc-combine .sfc-mini, .sfc-say .sfc-mini { margin-left: 6px; padding: 2px 10px; min-height: 26px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; }
+.sfc-combine .sfc-mini:disabled { opacity: .5; cursor: default; }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
 .sfc-bal small { font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -453,7 +456,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=a634123e">
+<link rel="modulepreload" href="/starfish/card.js?cb=d927ee0d">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -495,6 +498,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <p class="sfc-capnote" id="sfc-capnote" hidden></p>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <p class="sfc-read" id="sfc-read" hidden><span role="status" id="sfc-read-state"></span> <span id="sfc-age"></span> <button type="button" id="sfc-retry" hidden>Retry</button></p>
+  <p class="sfc-combine" id="sfc-combine" hidden><span id="sfc-combine-n"></span> <button type="button" class="sfc-mini" data-combine="1">Combine notes</button></p>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
   <div id="sfc-gift" hidden></div>
@@ -641,7 +645,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=5592a453"></script>
-<script type="module" src="/starfish/card.js?cb=a634123e"></script>
+<script type="module" src="/starfish/card.js?cb=d927ee0d"></script>
 <script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>

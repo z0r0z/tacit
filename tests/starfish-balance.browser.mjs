@@ -61,8 +61,8 @@ const mocks = {
     window.reads = [];
     window.deposits = [];
     const w = {
-      view: () => new Promise((resolve, reject) => reads.push((n, rows = []) =>
-        n == null ? reject(Error('offline')) : resolve({ rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
+      view: () => new Promise((resolve, reject) => reads.push((n, rows = [], notes = {}) =>
+        n == null ? reject(Error('offline')) : resolve({ ...notes, rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
       boxAt: async i => '0x' + i.toString(16).padStart(40, '0'),
       hasUncertainDeposit: () => window.checkUncertain?.() ?? (sessionStorage.reopen === 'wait'
         ? new Promise(resolve => { window.resolveNotice = resolve; }) : sessionStorage.reopen === 'yes'),
@@ -415,6 +415,60 @@ try {
         deposits[0].reject(Object.assign(Error(uncertain ? 'Check activity' : 'Reconnect'), { cause, uncertain }));
       }, uncertain);
       assert.match(await notice(), uncertain ? /Check activity/ : /Reload this page/);
+    }
+
+    // A two-note refusal keeps the payment limit. Only a separate click can request a merge.
+    const openSplit = async () => {
+      await page.reload();
+      await page.waitForFunction(() => window.reads?.length === 1);
+      await page.evaluate(() => {
+        reads[0](4, [], { noteCounts: { 1: 4 }, noteSplit: { 1: ['100000000', '100000000', '100000000', '100000000'] } });
+        window.merges = 0;
+        window.prompts = [];
+        window.confirm = text => { prompts.push(text); return false; };
+        mockWallet.send = async () => {
+          const limitNote = 'Maximum amount for one spend after the node fee: 1.99 ETH.';
+          throw Object.assign(Error('Not enough in two notes to cover this amount and the fee. ' + limitNote), { said: true, limitNote });
+        };
+        mockWallet.combine = async (id, { confirm, onStage }) => {
+          merges++;
+          if (window.holdMerge) await new Promise(resolve => { window.continueMerge = resolve; });
+          onStage('restarting', { before: true });
+          if (confirm({ kind: 'combine', asset: 'ETH', amount: '199000000', fee: '1000000', notes: 4, after: 3 })) throw Error('unexpected consent');
+          throw Error('Cancelled. Nothing was sent.');
+        };
+      });
+    };
+    await openSplit();
+    assert.match(await page.locator('#sfc-combine').textContent(), /4 ETH notes/);
+    await page.click('[data-tab="withdraw"]');
+    await page.fill('#sfc-to', '0x' + '22'.repeat(20));
+    await amount.fill('3');
+    await page.click('#sfc-go');
+    await tick(50);
+    assert.match(await notice(), /1\.99 ETH.*You hold 4 notes.*Combine your notes first/);
+    assert.equal(await page.evaluate(() => merges), 0);
+    await page.click('#sfc-say [data-combine]');
+    await tick(50);
+    assert.match(await notice(), /Cancelled/);
+    assert.match(await page.evaluate(() => prompts[0]), /Combine your two largest ETH notes.*Fee: 0\.01 ETH.*Notes: 4 → 3/s);
+    assert.deepEqual(await methods(), []);
+    // Disconnect while waiting for earlier spends, or once already inside the adapter.
+    for (const where of ['pending', 'confirm']) {
+      await openSplit();
+      await page.evaluate(where => {
+        if (where === 'pending') mockWallet.pending = () => new Promise(resolve => { window.continueMerge = resolve; });
+        else window.holdMerge = true;
+      }, where);
+      await page.click('#sfc-combine [data-combine]');
+      await tick(50);
+      await page.waitForFunction(() => !!window.continueMerge);
+      await disconnect();
+      await page.evaluate(() => continueMerge());
+      await page.waitForFunction(() => !document.querySelector('#sfc-go').disabled);
+      assert.deepEqual(await page.evaluate(() => [merges, prompts.length]), [where === 'pending' ? 0 : 1, 0]);
+      assert.equal(await notice(), '');
+      assert.deepEqual(await methods(), []);
     }
 
     // Automatic resume checks the wallet too, without overwriting another notice.

@@ -53,6 +53,11 @@ test('a node that does not answer does not undo a refusal, and a block overrides
 test('never double counted: only open, sent and waiting rows add to arriving or leaving', () => {
   const t = (state) => A.totalsOf([{ ...dep, state }, { ...snd, state }]);
   for (const s of ['open', 'sent', 'waiting']) assert.deepEqual(t(s), { 1: { arriving: 5000n, leaving: 0n }, 3: { arriving: 0n, leaving: 900n } });
+  for (const state of ['open', 'sent', 'waiting']) {
+    const combine = { ...snd, state, kind: 'combine' };
+    assert.deepEqual(A.totalsOf([combine]), {});
+    assert.deepEqual(A.totalsOf([combine, { ...dep, state }, { ...snd, state }]), t(state));
+  }
   for (const s of ['landed', 'refused', 'reclaimable', 'failed', 'superseded']) assert.deepEqual(t(s), {});
   assert.deepEqual(A.totalsOf([], [{ asset: 2, units: 7n }, { asset: 2, units: 0n }]), { 2: { arriving: 7n, leaving: 0n } });
 });

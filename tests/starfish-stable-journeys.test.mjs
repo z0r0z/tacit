@@ -50,6 +50,8 @@ function part(a, b) {
   return card.slice(start, end);
 }
 const cardCode = [
+  part('const COMBINE_FIRST =', 'const TOKEN_OF ='),
+  part('const noteCount =', 'async function combineNotes(').replace(/^export /gm, ''),
   part('const amtText =', 'const fmt ='), part('const zapOf =', 'async function stableOut('),
   part('const ETH_FROM_DAI =', 'const outKey ='), part('let swapsAt =', 'function paintSwaps()'),
   part('const publishIntent =', 'let swapTimer ='), part('function confirmSpend(', 'async function ethToWsteth'),
