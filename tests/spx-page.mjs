@@ -18,6 +18,8 @@ import { frontPage } from './lib/front-page.mjs';
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c';
 let n = 0, fails = 0;
+// the V1 ways in sit behind one line (the Tide Pool is the main action): a test that presses one opens it first
+const openOps = (p) => p.evaluate(() => { const d = document.getElementById('spx-other'); if (d) d.open = true; });
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const read = (p) => readFileSync(join(DAPP, p), 'utf8');
 
@@ -261,11 +263,11 @@ for (const [bond, want, not, said] of [['settled', /In the farm\./, /Putting it 
   ok(/From wallet/.test(await tile(p)) && /DeFi pool/.test(await tile(p)), 'paid from the wallet, into the DeFi pool');
   ok(JSON.stringify(await p.evaluate(() => [...document.querySelectorAll('#hx .hx-where .w')].map((e) => e.textContent.trim()))) === JSON.stringify(['From wallet', 'Back from Bitcoin']), 'Shield’s two ways in read From wallet and Back from Bitcoin (the second is the bridge’s way back: SPX held on Bitcoin, burned there, minted privately here)');
   for (const [i, name, re] of [[2, 'Send', /Send privately/i], [3, 'Withdraw', /Withdraw SPX/i], [4, 'Bridge', /Bridge SPX to Bitcoin/i]]) {
-    await p.click(`#spx-ops li:nth-child(${i}) button`);
+    await openOps(p); await p.click(`#spx-ops li:nth-child(${i}) button`);
     const t = await waitFor(p, re);
     ok(re.test(t) && /SPX/.test(t), `${name} opens the tile on $SPX with no key and none held (${re.source})`);
   }
-  await p.click('#spx-ops li:nth-child(1) button');
+  await openOps(p); await p.click('#spx-ops li:nth-child(1) button');
   ok(/Shield SPX/i.test(await waitFor(p, /Shield SPX/i)), 'and Shield brings it back');
   // the tabs: Swap is shut until a pool trades SPX, the front page's More is Bridge
   // (a tETH / SPX pool in the Confidential AMM opens the Swap tab, so which of the two it is follows the chain: the checks below follow it too)
@@ -280,7 +282,7 @@ for (const [bond, want, not, said] of [['settled', /In the farm\./, /Putting it 
     await p.click('#hx-tab-swap');
     const sw = await waitFor(p, /From\s*DeFi pool\s*tETH/, 20000);
     ok(/From\s*DeFi pool\s*tETH/.test(sw) && /To\s*DeFi pool[\s\S]*SPX/.test(sw) && !/USDC/.test(sw), `a pool trades SPX: Swap opens as private tETH to SPX (${sw.slice(sw.indexOf('From'), sw.indexOf('From') + 70)})`);
-    await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
+    await openOps(p); await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
   }
   // the picker lists ETH and SPX and nothing else, and has no search
   await p.click('#pay-coin'); await p.waitForSelector('#pk .pk-r', { timeout: 10000 });
@@ -295,13 +297,13 @@ for (const [bond, want, not, said] of [['settled', /In the farm\./, /Putting it 
   // the buy and the shield are one transaction (the router swaps and deposits): the card says that exactly the least goes into the pool and that the rest of what the swap pays comes back to the wallet, public
   const one = await waitFor(p, /Back to wallet\s*about [\d.,]+ SPX, public/, 20000);
   ok(/At least\s*[\d.,]+ SPX/.test(one) && /Back to wallet\s*about [\d.,]+ SPX, public/.test(one), `one transaction buys and shields: the card shows what is shielded at least and what comes back to the wallet (${one.slice(one.indexOf('At least'), one.indexOf('At least') + 60)} … ${(one.match(/Back to wallet\s*about [\d.,]+ SPX, public/) || [''])[0]})`);
-  await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
+  await openOps(p); await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
   // Bridge: only SPX, to Bitcoin
   await p.click('#hx-tab-more');
   const br = await waitFor(p, /Bridge SPX to Bitcoin/i, 30000);
   ok(/Bridge SPX to Bitcoin/i.test(br) && /SPX, private/.test(br) && /SPX, on Bitcoin/.test(br) && !/\b(USDT|tETH|cBTC|cUSD|TAC)\b/.test(br.replace(/Tacit/g, '')) && !/Borrow/.test(br), 'Bridge opens on private SPX to Bitcoin, lists only SPX (wallet, private, on Bitcoin), and has no Borrow');
   // Send: tETH, private SPX, and SPX on Bitcoin (the note the bridge brought there, sent by the bound transfer once it is at the key's Bitcoin address)
-  await p.click('#spx-ops li:nth-child(2) button');
+  await openOps(p); await p.click('#spx-ops li:nth-child(2) button');
   await p.waitForFunction(() => [...(document.querySelector('#hx-sa')?.options || [])].some((o) => /^xb0x/.test(o.value)), null, { timeout: 30000 }).catch(() => {});
   const sendKeys = await p.evaluate(() => [...(document.querySelector('#hx-sa')?.options || [])].map((o) => o.value.replace(/0x[0-9a-f]{40}/, '<spx>')));
   ok(JSON.stringify(sendKeys) === JSON.stringify(['eth', 'xp<spx>', 'xb<spx>']), `Send lists tETH, private SPX and SPX on Bitcoin and nothing else (${sendKeys.join(', ')})`);
@@ -311,18 +313,18 @@ for (const [bond, want, not, said] of [['settled', /In the farm\./, /Putting it 
   ok(await p.evaluate(() => document.querySelector('#hx-rcpt')?.placeholder === 'tacit1… or name.wei'), 'its recipient is a tacit1 address or a name (no Bitcoin address takes it)');
   await p.fill('#hx-rcpt', 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq');
   ok(/goes to a tacit1 address or a name/.test(await waitFor(p, /goes to a tacit1 address or a name/, 8000)), 'a Bitcoin address is refused with the reason');
-  await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
+  await openOps(p); await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
   // Swap (a pool trades SPX): private, between tETH, SPX and TAC, and TAC is only ever the coin received
   if (live) {
     await p.click('#hx-tab-swap'); await waitFor(p, /From\s*DeFi pool\s*tETH/, 20000);
     const pick = async (sel) => { await p.click(sel); await p.waitForSelector('#pk .pk-r', { state: 'attached', timeout: 10000 }); const r = await p.evaluate(() => [...document.querySelectorAll('#pk .pk-r')].filter((x) => !x.hidden).map((x) => x.innerText.replace(/\s+/g, ' ').trim().split(' ')[0])); await p.keyboard.press('Escape'); await p.waitForTimeout(400); return r; };
     const payList = await pick('#pay-coin'), getList = await pick('#get-coin');
     ok(JSON.stringify(payList.sort()) === JSON.stringify(['SPX', 'tETH']) && JSON.stringify(getList.sort()) === JSON.stringify(['SPX', 'TAC', 'tETH']), `Swap pays with tETH or SPX and can receive TAC too, never pay with it (pay ${payList.join(', ')}; get ${getList.join(', ')})`);
-    await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
+    await openOps(p); await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
   }
   // Farm: the hero's fifth move opens Earn, where the two SPX farms lead, each source farms the pools that hold its coin, ETH zaps into tETH / SPX and its share goes into the farm
   ok(/data-hx="earn:ether"><b>05<\/b><span>FARM<\/span>/.test(page), 'the hero has a fifth move, Farm, that opens Earn');
-  await p.click('#spx-ops li:nth-child(5) button');
+  await openOps(p); await p.click('#spx-ops li:nth-child(5) button');
   const e = await waitFor(p, /Tacit privacy protocol/, 20000);
   ok(/Tacit privacy protocol/.test(e), 'Earn says it supports the Tacit privacy protocol');
   const srcs = await p.evaluate(() => [...(document.querySelector('#hx-from')?.options || [])].map((o) => o.value.replace(/0x[0-9a-f]{40}/, '<spx>')));
@@ -362,7 +364,7 @@ for (const [bond, want, not, said] of [['settled', /In the farm\./, /Putting it 
   const swapOff = await p.evaluate(() => document.querySelector('[data-hxm="swap"]')?.hasAttribute('data-off'));
   ok(lpRows.length === 1 && /tETH \/ SPX/.test(lpRows[0][2]), `LP only lists tETH / SPX as the one other token's pool (${lpRows.map((x) => x[2].slice(0, 50)).join(' | ')})`);
   ok(lpRows[0][1] === (/^xs:/.test(lpRows[0][0])) && swapOff === /^xs:/.test(lpRows[0][0]), `the SPX LP row and the Swap tab are shut together while no pool exists, and open together once one does (row ${lpRows[0][1] ? 'shut' : 'open'}, Swap ${swapOff ? 'shut' : 'open'})`);
-  await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
+  await openOps(p); await p.click('#spx-ops li:nth-child(1) button'); await waitFor(p, /Shield SPX/i);
   const fonts = await p.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family); });
   ok(fonts.includes('Orbitron') && fonts.includes('Space Mono'), `its fonts are the page’s own, from /fonts/ (${[...new Set(fonts)].join(', ')})`);
   const imgs = await p.evaluate(async () => { const l = [...document.querySelectorAll('.spx-lumina img, .spx-roster img, .spx-wm')]; await Promise.all(l.map((i) => i.decode().catch(() => {}))); return l.map((i) => i.naturalWidth > 0); });
