@@ -468,3 +468,7 @@ html[data-page="spx"] .hero > #tide { grid-area: tile; min-width: 0; margin: 0; 
 html[data-page="spx"] .hero > #tide .tide { margin-top: 0; }
 html[data-page="spx"] .spx-other .hx { margin: 14px 0 0; }
 html[data-page="spx"] .spx-other:not([open]) .hx { display: none; }
+html[data-page="spx"] .tide .tl-stat { display: grid; gap: 2px; margin: 0 0 10px; }
+html[data-page="spx"] .tide .tl-stat > * { display: block; }
+html[data-page="spx"] .tide .tl-apr strong { font: 900 clamp(24px, 3.4vw, 32px)/1.1 var(--disp); letter-spacing: .02em; }
+@media (max-width: 719px) { html[data-page="spx"] .hero:has(> #tide) { grid-template-areas: 'tick' 'mast' 'tile' 'luma' 'do' 'proof'; } }

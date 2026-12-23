@@ -89,6 +89,8 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.on('listening', r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 const b = await chromium.launch();
+// the V1 tile sits behind "Other ways in" once the Tide Pool is the main action: a visit opens it after load, as a person pressing the line does
+{ const nc = b.newContext.bind(b); b.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const d = document.getElementById('spx-other'); if (d) d.open = true; }); }); return c; }; }
 // the api answers a page from tacit.finance only, so a page served from here is refused its CORS check: that is this test's origin, not the page
 const NOISE = /CORS policy|ERR_FAILED|Failed to load resource/;
 async function open(path, width = 1280) {
