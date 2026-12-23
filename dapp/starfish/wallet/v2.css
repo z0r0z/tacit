@@ -115,3 +115,16 @@
 .v2-fee > * { min-width: 0; } .v2-fee b { text-align: right; }
 @media (max-width: 520px) { .v2-pay button { min-height: 40px; } }
 .v2-form > .v2-pay-field { grid-column: 1 / -1; min-width: 0; }
+
+/* ---- progress steps: what a pending action is at (one block, kept at the end of the file) ---- */
+.v2-steps { display: flex; flex-wrap: wrap; gap: 3px 13px; margin: 0; padding: 0; list-style: none; color: var(--mute); font: 11px/1.4 var(--mono); }
+.v2-steps li { position: relative; padding-left: 12px; }
+.v2-steps li::before { content: ''; position: absolute; left: 0; top: .42em; box-sizing: border-box; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; opacity: .5; }
+.v2-steps li[data-done]::before { background: currentColor; opacity: .75; }
+.v2-steps li[aria-current="step"] { color: var(--ink); }
+.v2-steps li[aria-current="step"]::before { border-color: var(--kem, var(--ink)); background: var(--kem, var(--ink)); opacity: 1; }
+.v2-steps li[data-stopped] { color: var(--ink); }
+.v2-steps li[data-stopped]::before { opacity: 1; }
+.v2-progress-track span[data-working] { will-change: transform; animation: v2-working 1.6s ease-in-out infinite alternate; }
+@keyframes v2-working { from { transform: translateX(0); } to { transform: translateX(600%); } }
+@media (prefers-reduced-motion: reduce) { .v2-progress-track span[data-working] { animation: none; } }

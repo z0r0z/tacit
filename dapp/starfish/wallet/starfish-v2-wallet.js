@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=0de21d7f';
+} from '/starfish/wallet/starfish-v2.js?cb=84b1dcd6';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -212,7 +212,7 @@ const POOL_QUORUM = 2;
 const quorumNeeded = () => { try { return typeof cfg.quorum === 'function' && cfg.quorum() === 1 ? 1 : POOL_QUORUM; } catch { return POOL_QUORUM; } };
 const POOL_AGREE_BPS = 50n;
 const poolWorth = (asset, r) => { const t = new AssetTerms(Number(asset), readWord(r), readWord(r, 1)); try { return BigInt(t.paidOut(1_000_000_000n)); } finally { t.free?.(); } };
-async function chainPool(asset, direction = 'deposit', withCap = true) {
+async function readChainPool(asset, direction = 'deposit', withCap = true) {
   const c = configuredContracts(), key = assetWord(asset), data = `0x${SEL.pools}${key}`;
   const capAsk = withCap ? read(c.chain, `0x${SEL.capOf}${key}`) : null;
   capAsk?.catch(() => {});   // awaited below; a pool read that fails first is the error that shows
@@ -229,6 +229,19 @@ async function chainPool(asset, direction = 'deposit', withCap = true) {
     } else poolResult = answers[at((a, b) => a < b)];
   } else poolResult = await read(c.chain, data);
   return { asset: Number(asset), pool: readWord(poolResult), shares: readWord(poolResult, 1), cap: withCap ? readWord(await capAsk) : null };
+}
+// Reads of one pool asked for at the same moment (`balances` and `pendingIncoming` of one refresh) share one read. A read that has finished is never reused:
+// the next call asks the endpoints again, so nothing here can make a price older than the read it joined.
+const poolReads = new Map();
+async function chainPool(asset, direction = 'deposit', withCap = true) {
+  const key = `${Number(asset)}|${direction}|${withCap}|${String(configuredContracts().chain).toLowerCase()}`;
+  let read = poolReads.get(key);
+  if (!read) {
+    const made = read = readChainPool(asset, direction, withCap);
+    const done = () => { if (poolReads.get(key) === made) poolReads.delete(key); };
+    poolReads.set(key, made); made.then(done, done);
+  }
+  return { ...(await read) };
 }
 function amountBase(amount) { return BigInt(amount) * UNIT; }
 function depositTuple(asset, spent, refund) {
@@ -901,12 +914,16 @@ function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refu
 function pendingInfo(record, receipt = null) {
   return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || record.receipt || undefined };
 }
+// How long to wait before the next look at a receipt: a second at first (a landing the leader already has is seen at once), then every 2 s, then every 4 s,
+// since a block takes minutes. A tab nobody is looking at asks no more than every 5 s.
+const receiptPollMs = (waited, hidden = false) => Math.max(hidden ? 5000 : 0, waited < 10_000 ? 1000 : waited < 60_000 ? 2000 : 4000);
+const tabHidden = () => { try { return globalThis.document?.hidden === true; } catch { return false; } };
 async function waitReceipt(recordOrId, options = {}) {
   const record = typeof recordOrId === 'object' ? recordOrId : { id: recordOrId };
   let id = statusId(record.id);
   if (!id) return null;
   const short = record.short || options.short;
-  const deadline = Date.now() + Number(options.timeoutMs ?? 180_000);
+  const began = Date.now(), deadline = began + Number(options.timeoutMs ?? 180_000);
   let lastRetry = 0, waitTries = 0;
   // the page is told of a stage when it changes, not at every poll (the caller has shown 'accepted' by the time it waits here)
   let told = options.told ?? 'accepted';
@@ -948,7 +965,7 @@ async function waitReceipt(recordOrId, options = {}) {
       tell('accepted', { ...record, receipt: r, acceptedAt: record.acceptedAt });
     }
     if (Date.now() >= deadline) return { status: 'waiting', id };
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await new Promise((resolve) => setTimeout(resolve, receiptPollMs(Date.now() - began, tabHidden())));
   }
 }
 // Whether a deposit is held by the contract now: `pending(depositKey(...))`, read by quorum (a wrong "not there" would drop the only record a reclaim
@@ -1074,11 +1091,19 @@ async function forcedLimit() {
 /// Proves with `build()` (which makes a proven spend each time it is called) until the payload fits, then hands it to `post(spent)` when given. Each attempt is reported
 /// (`options.onStage('proof', { attempt, of, bytes, limit, fits })`). A node that refuses a payload for its size (its own limit, which a later size must beat) counts as a
 /// failed attempt too. After the last, it throws and nothing has been sent. → { spent, posted, attempts: [bytes…] }.
+// the proof holds this thread until it is done: what the page has just said ("Making the proof…") is first given a frame to be painted in (a hidden tab or a
+// host with no frames waits at most a moment)
+const painted = () => new Promise((done) => {
+  if (typeof requestAnimationFrame !== 'function') { setTimeout(done, 0); return; }
+  const t = setTimeout(done, 80);
+  requestAnimationFrame(() => { clearTimeout(t); setTimeout(done, 0); });
+});
 async function proveFitting(build, options = {}, post = null) {
   const of = Math.max(1, Math.min(32, Number(options.proofAttempts ?? cfg.proofAttempts ?? PROOF_ATTEMPTS) || PROOF_ATTEMPTS));
   let limit = await forcedLimit();
   const attempts = [];
   for (let attempt = 1; attempt <= of; attempt++) {
+    await painted();
     const spent = build();
     const size = spent.payload().length;
     attempts.push(size);
@@ -1138,7 +1163,8 @@ async function announce(spent, options = {}, wait = true) {
   if (short && options.activity) addRow(activityStore(), short, { ...options.activity, id: record.id, at: record.acceptedAt, marks: marksOf(bytes(payload)) });
   options.onStage?.('accepted', { ...record, receipt: posted });
   const receipt = wait ? await waitReceipt(record, options) : null;
-  return { ...posted, receipt, payload, pending: record };
+  // (`acceptedAt` is the page's own clock in ms, as every row keeps it: the node's own, in seconds, stays in `posted` and in the receipt)
+  return { ...posted, acceptedAt: record.acceptedAt, receipt, payload, pending: record };
 }
 // The landing contract's own `Published(height indexed, publicValues, lists)` log is what a block's lists are held to: its public values
 // carry the note root after the block (word 3) and the hash of each list (outputs 4, nullifiers 5, deposits 7), as `land` checked them.
@@ -1240,11 +1266,28 @@ async function resumeWallet(wallet, mine, to) {
   }
   takeBlocks(wallet, kept, pools);
 }
+// A host that reads the chain itself (the one-file page, which has every block from Ethereum logs) marks its /state `syncing` while that read is not done.
+// The scan waits for it to settle: a wallet scanned to the height of a read that had only begun would answer "0" for notes it has not been given yet.
+// A host that serves blocks from a node never says so, and its /state is taken as it comes.
+const SYNC_WAIT_MS = 90_000;
+async function stateWhenRead() {
+  const until = Date.now() + (Number(cfg.syncWaitMs) > 0 ? Number(cfg.syncWaitMs) : SYNC_WAIT_MS);
+  // (a host that is still reading is asked again at once, as its answer already waits; one that has read and failed asks for a longer wait each time, to 10 s:
+  // a chain that cannot be read is not asked about every few seconds for a minute and a half)
+  for (let n = 0; ; n++) {
+    const state = await readV2State();
+    if (!state?.syncing) return state;
+    if (Date.now() >= until) throw said('Still reading the chain from Ethereum. Your balance shows when it has been read.', { syncing: true });
+    const asked = Number(state.retryMs) || 0;
+    await new Promise((resolve) => setTimeout(resolve, asked ? Math.min(10_000, Math.max(100, Math.round(asked * 1.5 ** Math.min(n, 12)))) : 400));
+  }
+}
 // Every block is fetched and checked against the chain BEFORE the wallet takes any of them: a failed check leaves the wallet as it was
 // (nothing is saved after a failed scan).
-async function scanOnce(wallet) {
+async function scanOnce(wallet, live = null) {
   const mine = scanOf(wallet);
-  const state = await readV2State();
+  const state = await stateWhenRead();
+  if (live) live.stated = true;   // (the height this scan goes to is settled: a caller that asks from now on wants a chain read after it asked)
   if (!mine.resumed) await resumeWallet(wallet, mine, Number(state?.height || 0));
   const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
   const fetched = [], pools = new Map();
@@ -1275,14 +1318,24 @@ async function scanOnce(wallet) {
 // The page around the wallet may show what the last scan reached (the one-file wallet's badge does): an event, never anything of the keys.
 const scanned = (detail) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-scan', { detail })); } catch { /* no events here */ } };
 function scanWallet(wallet) {
-  const mine = scanOf(wallet), run = mine.turn.then(() => scanOnce(wallet));
-  mine.turn = run.then(() => {}, () => {});
-  run.then((r) => scanned({ height: Number(wallet.height()), to: Number(r?.state?.height || 0), error: '' }), (e) => scanned({ height: Number(wallet.height()), error: String(e?.message || e).slice(0, 160) }));
-  return run;
+  const mine = scanOf(wallet);
+  // A scan that has not yet settled on the chain's height serves every caller that asks meanwhile: one refresh asks for the balances and for what is arriving at
+  // once, and a second scan right behind the first would read the same node and the same blocks again. A scan that has its height already would hand a caller the
+  // chain as it stood before that caller asked (a spend is built on it): that caller gets the next scan, which starts when this one ends and serves all who ask meanwhile.
+  if (mine.live && !mine.live.stated) return mine.live.run;
+  if (mine.next) return mine.next.run;
+  const scan = { stated: false, run: null };
+  mine.next = scan;
+  scan.run = mine.turn.then(() => { if (mine.next === scan) mine.next = null; mine.live = scan; return scanOnce(wallet, scan); });
+  mine.turn = scan.run.then(() => {}, () => {});
+  const free = () => { if (mine.live === scan) mine.live = null; if (mine.next === scan) mine.next = null; };
+  scan.run.then(free, free);
+  scan.run.then((r) => scanned({ height: Number(wallet.height()), to: Number(r?.state?.height || 0), error: '' }), (e) => scanned({ height: Number(wallet.height()), error: e?.syncing ? '' : String(e?.message || e).slice(0, 160), ...(e?.syncing ? { syncing: true } : {}) }));
+  return scan.run;
 }
 async function pendingIncoming(wallet) {
   const { incoming } = await scanWallet(wallet);
-  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend')));
+  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend', false)));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));
 }
@@ -1741,7 +1794,8 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal } = 
 }
 async function balances(wallet) {
   await scanWallet(wallet);
-  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend'))), out = {};
+  // (a balance shows no cap, so none is read: the same four reads `view` makes)
+  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend', false))), out = {};
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
@@ -2510,3 +2564,5 @@ globalThis.__tacitV2Wallet = factory;
 globalThis.__tacitV2Wallet.configure = configureV2Wallet;
 globalThis.__tacitV2Wallet.benchmark = async (root, ...args) => factory.forRoot(root).benchmark(...args);
 export default factory;
+// (kept apart from `__test` above, so that a change to either line does not touch the other)
+export const __perfTest = { receiptPollMs, stateWhenRead, SYNC_WAIT_MS, poolReads, scanOf, balances, pendingIncoming, painted };
