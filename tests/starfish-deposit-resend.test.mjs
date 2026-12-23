@@ -16,9 +16,9 @@ let store = new Map();
 globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); }, key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } };
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
 let leader = { receipt: () => reply(404, {}), spend: () => reply(200, { id: 'new1', status: 'queued' }) }, posts = 0;
-(globalThis.__tacitV2 ||= {}).routeFetch = async (url) => {
+(globalThis.__tacitV2 ||= {}).routeFetch = async (url, init) => {
   if (String(url).includes('/receipt/')) return leader.receipt();
-  if (String(url).endsWith('/spend')) { posts++; return leader.spend(); }
+  if (String(url).endsWith('/spend')) { posts++; return leader.spend(init); }
   return reply(404, {});
 };
 const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
@@ -161,6 +161,56 @@ test('a contradicted landing only reopens when the contract still holds the depo
     assert.deepEqual(rows()[0].reclaim, reclaim);
     assert.equal(rows()[0].payload, row('aa11').payload);
     assert.equal(rows()[0].frozen, undefined, 'freeze state is read afresh');
+  }
+});
+
+test('automatic deposit retry respects own-node trust when the leader loses a landing', async t => {
+  const word = n => n.toString(16).padStart(64, '0');
+  const held = '0x' + word(1) + word(123) + word(0);
+  const absent = '0x' + word(0).repeat(3);
+  const own = () => 1;
+  const original = leader;
+  t.after(() => {
+    leader = original;
+    T.configure({ quorum: undefined, readEach: undefined, read: undefined, sendTx: undefined });
+  });
+
+  for (const [label, quorum, answers, retry, flags] of [
+    ['own node confirms held', own, [held], true],
+    ['default needs two pending answers', undefined, [held, null], false],
+    ['default quorum agrees', undefined, [held, held], true],
+    ['own node reports absent', own, [absent], false],
+    ['conflicting answers', own, [held, absent], false],
+    ['uncertain deposit', own, [held], false, { uncertain: true }],
+    ['reverted deposit', own, [held], false, { revertedTx: '0x' + '11'.repeat(32) }],
+  ]) {
+    store = new Map(); posts = 0;
+    const id = 'aa11', receipt = { id, status: 'landed' };
+    const reclaim = { asset: word(1), shares: '123', amount: '123', body: word(3), refund: '11'.repeat(20) };
+    const saved = row(id, { reclaim, receipt, status: 'landed', ...flags });
+    T.pendingPut('d00d', saved);
+    const spends = [], transactions = [];
+    let pendingReads = 0;
+    leader = { receipt: () => reply(404, {}), spend: init => {
+      spends.push(JSON.parse(init.body).payload);
+      return reply(200, { id, status: 'queued' });
+    } };
+    T.configure({
+      quorum, read: async () => '0x' + word(0),
+      readEach: async (_, data) => {
+        // Agree on the key even when only one reader answers pending(key).
+        if (data === '0x1808eeb8' + word(2)) { pendingReads++; return answers; }
+        return answers.map(() => '0x' + word(data.startsWith('0x0aea3f4f') ? 2 : 0));
+      },
+      sendTx: async tx => { transactions.push(tx); },
+    });
+    await T.reconcilePending(wallet);
+    if (!flags) assert.ok(pendingReads > 0, label);
+    assert.equal(posts, retry ? 1 : 0, label);
+    assert.deepEqual(spends, retry ? [saved.payload] : [], label);
+    assert.deepEqual(transactions, [], label);
+    assert.equal(rows()[0].status, retry ? 'queued' : 'landed', label);
+    assert.deepEqual(rows()[0].reclaim, reclaim, label);
   }
 });
 
