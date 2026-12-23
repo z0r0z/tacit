@@ -324,3 +324,84 @@ test('with the other two wallets of the fixture, scanned from nothing, the exit 
     } finally { T.configure({ owner: () => TO }); }
   }
 });
+
+// ── the page's own reader of the chain (build/tacit-v2-dapp/src/chain-blocks.js) under the leader-free payout ──
+// In the one-file page `getLogs` is `chain.logsFor` over a reader that asks every endpoint in the list: windows of 9,500 blocks, the cap each endpoint
+// names, a second endpoint after 2.5 s (here 20 ms) when the first has not answered, and the endpoints that never answer left out. These tests put a stalled
+// endpoint first in the list and a healthy one after it, and run the whole payout through that reader (the same wrapper the page has in entry.js).
+const { makeVerifiedChain, HEIGHT_SELECTOR, NOTE_ROOT_SELECTOR, STATE_SELECTOR } = await import('../build/tacit-v2-dapp/src/chain-blocks.js');
+const BORN = 1000, HEAD = 1100;
+const ethLogs = () => [...fresh().values()].map((l, i) => ({ ...l, blockNumber: '0x' + (BORN + 10 * (i + 1)).toString(16), transactionHash: '0x' + word(i + 1) }));
+const tipRoot = '0x' + Buffer.from(unhex(fx.blocks.at(-1).publicValues).subarray(96, 128)).toString('hex');
+const answerAs = (logs, body) => {
+  const one = ({ id, method, params }) => {
+    if (method === 'eth_chainId') return { id, result: '0x1' };
+    if (method === 'eth_blockNumber') return { id, result: '0x' + HEAD.toString(16) };
+    if (method === 'eth_call') { const sel = params[0].data; return { id, result: sel === HEIGHT_SELECTOR ? '0x' + word(fx.blocks.length) : sel === NOTE_ROOT_SELECTOR ? tipRoot : fx.state }; }
+    if (method === 'eth_getLogs') {
+      const f = params[0], a = Number(BigInt(f.fromBlock)), b = Number(BigInt(f.toBlock)), only = f.topics[1] ? Number(BigInt(f.topics[1])) : null;
+      return { id, result: logs.filter((l) => { const n = Number(BigInt(l.blockNumber)); return n >= a && n <= b && (only == null || Number(BigInt(l.topics[1])) === only); }) };
+    }
+    return { id, error: { message: `unexpected ${method}` } };
+  };
+  return Array.isArray(body) ? body.map(one) : one(body);
+};
+// AbortSignal.timeout's own timer does not keep Node's event loop alive, so a stub that only waits for it would be dropped as "never settles":
+// this one holds the loop open until the reader gives up on it (a browser has no such problem)
+const stalled = (init) => new Promise((_, no) => {
+  const keep = setInterval(() => {}, 25);
+  init.signal.addEventListener('abort', () => { clearInterval(keep); no(init.signal.reason); }, { once: true });
+});
+// an endpoint: 'dead' never answers anything, 'logs' answers everything but eth_getLogs, undefined answers all
+const endpoint = (logs, mode, seen = []) => async (_u, init) => {
+  const body = JSON.parse(init.body), calls = Array.isArray(body) ? body : [body];
+  seen.push(...calls.map((c) => c.method));
+  if (mode === 'dead' || (mode === 'logs' && calls.some((c) => c.method === 'eth_getLogs'))) return stalled(init);
+  return { ok: true, status: 200, text: async () => JSON.stringify(answerAs(logs, body)) };
+};
+// what entry.js's getLogs does for a list of Published heights: from the checked chain, never from one endpoint alone
+const readerLogs = (reader) => async (filter) => {
+  const wanted = filter.topics[1].map((t) => Number(BigInt(t)));
+  if (wanted.some((h) => !reader.has(h))) await reader.refresh();
+  const missing = wanted.filter((h) => !reader.has(h));
+  if (missing.length) throw new Error(`Block ${missing[0]} is not checked against two Ethereum endpoints yet (${reader.status().error || 'still syncing'}).`);
+  return reader.logsFor(wanted);
+};
+const through = (map, over) => makeVerifiedChain({ urls: () => Object.keys(map), landing: fx.lander, born: BORN, timeoutMs: 150, hedgeMs: 20, fetchImpl: (u, i) => map[u](u, i), ...over });
+
+for (const [what, mode] of [['never answers', 'dead'], ['answers, then stalls on every eth_getLogs', 'logs']]) {
+  test(`the leader-free payout goes on when the first endpoint ${what}: the page's reader asks the next, and no leader is asked`, async () => {
+    reset(); leader = gone;
+    const logs = ethLogs(), seenFirst = [], t0 = Date.now();
+    const reader = through({ [`https://first-${mode}.test`]: endpoint(logs, mode, seenFirst), [`https://second-${mode}.test`]: endpoint(logs) }, { solo: () => true });
+    T.configure({ getLogs: readerLogs(reader) });
+    const r = await T.exodusPayout(wallet, { fromEthereum: true });
+    assert.equal(r.exits.length, fx.owners[O].exitCalls.length);
+    sentOk();
+    assert.deepEqual(asked, [], 'no leader was asked');
+    assert.equal(reader.height(), fx.blocks.length, 'every block was taken');
+    assert.ok(seenFirst.length > 0, 'the stalled endpoint was asked first, and did not hold the read up');
+    assert.ok(Date.now() - t0 < 5000, `done in ${Date.now() - t0} ms`);
+  });
+}
+
+test('with two endpoints needed to agree on every block, one stalled endpoint among three is left out and the payout goes on', async () => {
+  reset(); leader = gone;
+  const logs = ethLogs();
+  const reader = through({ 'https://first3.test': endpoint(logs, 'logs'), 'https://second3.test': endpoint(logs), 'https://third3.test': endpoint(logs) }, { solo: () => false });
+  T.configure({ getLogs: readerLogs(reader) });
+  await T.exodusPayout(wallet, { fromEthereum: true });
+  sentOk();
+  assert.deepEqual(asked, [], 'no leader was asked');
+  assert.equal(reader.height(), fx.blocks.length);
+  assert.deepEqual([...reader.status().logHosts].sort(), ['second3.test', 'third3.test'], 'every block was agreed by the two healthy endpoints; the stalled one is not among them');
+});
+
+test('with two endpoints needed and only one healthy, it stops with nothing sent and says why', async () => {
+  reset(); leader = gone;
+  const logs = ethLogs();
+  const reader = through({ 'https://first4.test': endpoint(logs, 'logs'), 'https://second4.test': endpoint(logs) }, { solo: () => false });
+  T.configure({ getLogs: readerLogs(reader) });
+  await assert.rejects(T.exodusPayout(wallet, { fromEthereum: true }), /not checked against two Ethereum endpoints yet/);
+  assert.deepEqual(chain.sent, [], 'nothing was sent');
+});
