@@ -141,16 +141,16 @@ stays open. The contract's waits are unchanged.
 
 * *What it needs.* An Ethereum endpoint that serves `eth_getLogs` back to the beta's first block, in one call or in ranges: your own node (Settings,
   "Trust only my own node") or a provider's plan that serves it, typed into Settings (the endpoints you type are asked first). Free public endpoints mostly
-  do not. We tried late on 23 December 2026, asking for every event of the core contract since the beta's first block (43,496 blocks): Tacit's node served
+  do not. We tried late on 22 December 2026 (UTC), asking for every event of the core contract since the beta's first block (43,496 blocks): Tacit's node served
   it in one call (2,399 logs, 26.7 seconds). MEV Blocker refuses more than 10,000 blocks in a call and sometimes stalls; read in ranges and asked again, it
-  served all of it. On 23 and 24 December publicnode refused `eth_getLogs` with "Archive requests require a personal token". Of the others we tried that
-  day, Cloudflare caps the range, Ankr needs a key, 1RPC had reached its usage limit, and the rest failed or were rate limited. So whoever means to be
-  able to walk away should have their own node, or a plan that serves `eth_getLogs`, typed into Settings before they need it.
+  served all of it. In the same probe Cloudflare capped the range, Ankr needed a key, 1RPC had reached its usage limit, and the rest failed or were rate
+  limited. On 23 December (UTC) publicnode refused `eth_getLogs` with "Archive requests require a personal token". So whoever means to be able to walk
+  away should have their own node, or a plan that serves `eth_getLogs`, typed into Settings before they need it.
 * *How many calls.* At the beta's present size of 359 blocks (43,637 Ethereum blocks since the first), counted with stub endpoints in place of Ethereum
   (`tests/starfish-page-log-calls.test.mjs`): the one-file page makes 5 `eth_getLogs` calls, one for each window of 9,500 Ethereum blocks. If you list your
   own endpoints and two must give every block alike, it also asks each block once more from a second endpoint: 359 single-block calls, sent about 20 to a
   request, 24 requests in all. The main site reads 100 blocks at a time, each in 5 windows, so it makes 20 calls. The number grows with the chain.
-* *How long.* We have not timed either page in a browser on a slow connection. We timed the tool below on 23 and 24 December 2026, through Tacit's node:
+* *How long.* We have not timed either page in a browser on a slow connection. We timed the tool below on 23 December 2026 (UTC), through Tacit's node:
   22 seconds on its default path (`--read windows`: the one-file page's windows, plus 5 calls for the `Landed` events it checks each block against, 10 calls
   in all) and 34 seconds with `--read heights` (100 blocks to a call over the whole range, 4 calls, plus the same 5: 9 calls in all), about 2 seconds of
   each to rebuild on a laptop. Through MEV Blocker the two took 55 and 65 seconds, each with one call that stalled for 45 seconds and was asked again. The

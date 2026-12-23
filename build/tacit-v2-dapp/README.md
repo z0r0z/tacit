@@ -111,7 +111,7 @@ rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../.
   after about five minutes), the emergency exit, and your own Ethereum node. The emergency exit needs no leader: when none answers, or when you tick "Ask no
   leader", the page reads every block's record from your Ethereum endpoints, rebuilds the frozen state and each note's proof on your device, and sends
   nothing until the rebuilt state hashes to the contract's `state()`. That read needs an endpoint that serves old logs, in one call or in ranges: your own
-  node, or a provider's plan that serves `eth_getLogs`, typed into Settings. When we tried late on 23 December 2026 only Tacit's node served the whole
+  node, or a provider's plan that serves `eth_getLogs`, typed into Settings. When we tried late on 22 December 2026 (UTC) only Tacit's node served the whole
   history in one call; MEV Blocker takes ranges of up to 10,000 blocks and sometimes stalls, publicnode refused (`Archive requests require a personal token`),
   and the others we tried were capped, needed a key or were rate limited. At 359 blocks this page makes 5 `eth_getLogs` calls (24 requests if two of your
   own endpoints must give every block alike), counted with stub endpoints in `tests/starfish-page-log-calls.test.mjs`; the main site makes 20. The checking
