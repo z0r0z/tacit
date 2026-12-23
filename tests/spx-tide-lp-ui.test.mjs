@@ -191,6 +191,36 @@ await check('a failing Ethereum read is told in plain words: never a status, a p
   failWith = null; type(input, '1'); await sleep(500); await tick();
   assert.match(text(root), /YOU GET, AT LEAST/, 'the quote comes back once Ethereum answers');
 });
+await check('a read of the pool that fails says the pool could not be reached (the node is not Ethereum), and the line goes away by itself once the pool answers again', async () => {
+  const good = wallet.balances;
+  signed = true; hasRoot = true;
+  wallet.balances = async () => { throw new TypeError('Failed to fetch'); };
+  m.refresh(); await tick();
+  assert.match(text(root), /The pool could not be reached just now\. This page keeps trying\./);
+  assert.ok(!/Ethereum could not be read just now/.test(text(root)), 'it names no one it did not ask');
+  assert.ok(!/Failed to fetch|TypeError|http|[{}]/.test(text(root)));
+  wallet.balances = good; m.refresh(); await tick();
+  assert.ok(!/could not be reached just now/.test(text(root)), 'a failure that has passed is not left on the page');
+  assert.match(text(root), /YOUR SPX\/ETH POSITION/, 'and the position is back');
+  // a sentence of the page's own (what the last press said) is neither hidden by a failed read nor wiped by a good one
+  assert.match(text(root), /Exit sent to its payout box/);
+  wallet.balances = async () => { throw new TypeError('Failed to fetch'); };
+  m.refresh(); await tick();
+  assert.match(text(root), /Exit sent to its payout box/); assert.match(text(root), /The pool could not be reached just now/);
+  wallet.balances = good; m.refresh(); await tick();
+  assert.match(text(root), /Exit sent to its payout box/); assert.ok(!/could not be reached just now/.test(text(root)));
+});
+await check('a wallet on another network is told before anything is proved or announced: no confirmation, no proof, no spend posted', async () => {
+  const before = { dep: calls.deposit.length, asked: calls.asked.length }, reqs = [];
+  host.provider = () => ({ request: async ({ method }) => { reqs.push(method); if (method === 'eth_chainId') return '0x5'; if (method === 'wallet_switchEthereumChain') throw Object.assign(new Error('Unrecognized chain ID "0x1".'), { code: 4902 }); throw new Error('unexpected ' + method); } });
+  signed = true; hasRoot = true; m.refresh(); await tick();
+  type(root.querySelector('input[aria-label="Amount to pay"]'), '1'); await sleep(500); await tick();
+  btn(root, 'JOIN THE POOL').click(); await tick();
+  assert.equal(calls.deposit.length, before.dep, 'the wallet was not asked to prove or post anything'); assert.equal(calls.asked.length, before.asked, 'and no confirmation was put to the reader');
+  assert.match(text(root), /Switch your wallet to Ethereum Mainnet, then try again\. Nothing was sent\./); assert.ok(!/Unrecognized|0x1\b/.test(text(root)));
+  assert.deepEqual(reqs, ['eth_chainId', 'wallet_switchEthereumChain']);
+  host.provider = () => null;
+});
 const waitOf = (r) => r.querySelector('[data-tide-wait]');
 await check('the pool state line is Ethereum\'s height and the node\'s count: block 0 says nothing has landed, a silent node leaves only the height', async () => {
   poolHeight = 0n; nodeSays.down = false; nodeSays.state = { height: 0, deposits: 1, pending: 2 };

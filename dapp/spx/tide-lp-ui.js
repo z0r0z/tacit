@@ -2,7 +2,7 @@
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them.
 import { TIDE, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow } from '/spx/tide.js?cb=6cf1cf5f';
-import { slotsOf, shown, quoteJoin, join, joinLp, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, joinWarnings, parseUnits, shareOf, askText, stateText, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=c5f481cf';
+import { slotsOf, shown, quoteJoin, join, joinLp, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=c5f481cf';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -85,7 +85,8 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
         S.pos = await positions({ c: chainOf(), dep, slots, balances: b, sel: S.sel });
         S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
       } else S.pos = null;
-    } catch { if (!S.msg) S.msg = 'Ethereum could not be read just now. Nothing has moved; this keeps trying.'; }
+      S.readFail = false;
+    } catch { S.readFail = true; }   // the pool (Ethereum or its node) did not answer: said under the state line, and gone once it does
     paint();
   }
   let qTimer = null, qSeq = 0;
@@ -147,6 +148,8 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   const doJoin = () => act(async () => {
     const slot = needSlot();
     if (!h().address()) throw said('Connect an Ethereum wallet to pay from.');
+    // the wallet is on Ethereum before a deposit is confirmed, proved or posted to the leader (a proof is minutes of work, and a spend posted for a deposit that is never sent is left standing)
+    if (h().provider()) await ensureMainnet(h().provider());
     S.sel ||= await selectors();
     const common = { c: chainOf(), dep, slot, sel: S.sel, confirm: confirmSpend, address: h().address(), onStage: joinStage, timeoutMs: 1 };
     if (S.pay === 'lp') {
@@ -197,7 +200,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   const body = el('div', { class: 'td-in' });
   root.replaceChildren(sea, body);
   const posBox = el('div'), tabs = el('div', { class: 'tl-tabs', role: 'tablist' }), joinPane = el('div', { class: 'tl-pane' }), leavePane = el('div', { class: 'tl-pane' }), exitsBox = el('div'), sayP = el('p', { class: 'td-say', role: 'status' });
-  const chipP = el('p', { class: 'td-chip' }), waitBox = el('div'), waits = mountWait(waitBox, { kinds: ['join', 'exit'] });
+  const chipP = el('p', { class: 'td-chip' }), readP = el('p', { class: 'tl-warn', role: 'status' }), waitBox = el('div'), waits = mountWait(waitBox, { kinds: ['join', 'exit'] });
   const amtIn = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Amount to pay', placeholder: '0.0' });
   amtIn.addEventListener('input', () => { S.amount = amtIn.value; requote(); });
   const amtLabel = el('small', { class: 'td-small' }, 'AMOUNT');
@@ -217,13 +220,14 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   joinPane.append(payFs, el('label', {}, amtLabel, amtIn), holdP, quoteBox, joinBtn);
   leavePane.append(kindFs, el('div', {}, el('small', { class: 'td-small' }, 'HOW MUCH'), pctRow), el('label', {}, el('small', { class: 'td-small' }, 'PAY OUT TO'), toIn), planBox, leaveBtn,
     el('p', { class: 'td-small' }, 'Two steps: a private exit, then one transaction to collect it.'));
-  body.append(el('p', { class: 'tl-lead' }, 'Private liquidity that pays you on every spend and exit.'), chipP, posBox, waitBox, tabs, joinPane, leavePane, exitsBox, sayP,
+  body.append(el('p', { class: 'tl-lead' }, 'Private liquidity that pays you on every spend and exit.'), chipP, readP, posBox, waitBox, tabs, joinPane, leavePane, exitsBox, sayP,
     el('p', { class: 'td-small' }, 'Deposits and exits show on Ethereum between ordinary accounts. What happens in between is hidden on chain.'));
 
   function paint() {
     const signed = !!h().pub();
     waits.setPub(h().pub());
     chipP.textContent = S.chip;
+    readP.textContent = S.readFail ? 'The pool could not be reached just now. This page keeps trying.' : ''; readP.hidden = !S.readFail;
     posBox.replaceChildren(...(!signed ? []
       : S.pos == null ? [el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(async () => { await walletNow(); }) }, 'SHOW MY POSITION')]
       : S.pos.length ? S.pos.map((p) => el('div', { class: 'tl-pos' }, el('small', {}, `YOUR ${p.slot.name.toUpperCase()} POSITION`), el('strong', {}, `≈ ${sigText(p.lp, 18)} LP`),
