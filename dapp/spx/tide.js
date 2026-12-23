@@ -39,14 +39,16 @@ const MAINNET = {
   // the slot's token is the pair's LP held at 10^4 (ScaledToken): one LP base unit is SCALE of it
   scale: 10_000n,
   // the zaps, exit boxes and tokens of each slot. SPX/ETH (1) is the launch; PEPE (2) and TAC (4) are built the same way and not shown; BOLD (3) is supported, never shown.
+  // `lpZap`: the slot's LpDepositZap (contracts/starfish/src/LpDepositZap.sol), which deposits LP tokens a holder already has. null until it is deployed: the page shows that way in
+  // only for an address set here that Ethereum then confirms (code, and its chain, asset, LP token and wrapper are this slot's: `lpZapLive` in tide-lp.js).
   slots: {
     1: { key: 'spxlp', name: 'SPX/ETH', advertised: true, tokenSymbol: 'SPX', tokenDecimals: 8, token: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', pair: '0x52c77b0cb827afbad022e6d6caf2c44452edbc39',
-      zap: '0x000000cedfcb50ffff83c49061a90233f0f18128', wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5', exitBoxes: '0x00000021b7aab53dd3f32950aadc6079bf681a53' },
+      zap: '0x000000cedfcb50ffff83c49061a90233f0f18128', wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5', exitBoxes: '0x00000021b7aab53dd3f32950aadc6079bf681a53', lpZap: null },
     2: { key: 'pepelp', name: 'PEPE/ETH', advertised: false, tokenSymbol: 'PEPE', tokenDecimals: 18, token: '0x6982508145454ce325ddbe47a25d4ec3d2311933', pair: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f',
-      zap: '0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1', wrapper: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f', exitBoxes: '0x00000061df62aa831bc4371bb4ff63fe21f72f1c' },
+      zap: '0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1', wrapper: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f', exitBoxes: '0x00000061df62aa831bc4371bb4ff63fe21f72f1c', lpZap: null },
     3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d' },
     4: { key: 'taclp', name: 'TAC/ETH', advertised: false, tokenSymbol: 'TAC', tokenDecimals: 18, token: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', pool: '0x0155358241411db868ba714ae7c83a27087e3d6e',
-      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10 },
+      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpZap: null },
   },
 };
 export const TIDE = Object.freeze({ ...MAINNET, ...(globalThis.__tacitTide?.deployment || {}) });
@@ -89,7 +91,7 @@ export function tideOpen(storage = globalThis.localStorage) {
 /// The addresses a payout is lost at: everything the zaps and exit boxes refuse, over every slot.
 export function deadEnds() {
   const out = new Set([TIDE.weth, TIDE.chain, TIDE.boxes, '0x000000000022d473030f116ddee9f6b43ac78ba3', '0x' + '0'.repeat(40)]);
-  for (const s of Object.values(TIDE.slots || {})) for (const a of [s.zap, s.pair, s.pool, s.token, s.wrapper, s.exitBoxes]) if (a) out.add(a);
+  for (const s of Object.values(TIDE.slots || {})) for (const a of [s.zap, s.pair, s.pool, s.token, s.wrapper, s.exitBoxes, s.lpZap]) if (a) out.add(a);
   return [...out].filter(Boolean).map((a) => String(a).toLowerCase());
 }
 
@@ -294,7 +296,10 @@ export function loadWallet(host) {
       contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true,
         // the LP zaps by slot, the token each takes in, and where a payout or change is lost (the wallet refuses them as a refund or exit address)
         zaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
-        payTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap && x.token).map(([k, x]) => [k, x.token])), deadEnds: deadEnds() },
+        payTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap && x.token).map(([k, x]) => [k, x.token])),
+        // the LpDepositZap of each slot that has one, and the LP token it takes (the pair, or the Precision pool)
+        lpZaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.lpZap).map(([k, x]) => [k, x.lpZap])),
+        lpTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.lpZap && (x.pool || x.pair)).map(([k, x]) => [k, x.pool || x.pair])), deadEnds: deadEnds() },
       keccak: d.keccak_256,
       owner: () => host.address(),
       read: c.read,
