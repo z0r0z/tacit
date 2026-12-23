@@ -576,15 +576,37 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const enabled = () => v2Enabled();
   const signedIn = () => !!getWallet?.();
   // a passkey that is not synced, a key sign-in or a Bitcoin sign-in gives no v2 root, and v2 is never made from the earlier Tacit key
-  const hasRoot = () => !!getWallet?.()?.v2Root;
+  const walletRoot = () => getWallet?.()?.v2Root;
+  const hasRoot = () => !!walletRoot();
+  const START_RETRY = 'Could not open your Starfish wallet. Trying again…';
   const NO_ROOT = 'This wallet did not give a Tacit V2 key. Connect an Ethereum wallet that can sign messages.';
   // The Starfish key is never saved, so a page that was reloaded holds the sign-in without it: an Ethereum wallet or a passkey signs once more to bring it back.
   // A sign-in that answered without a Starfish key is not asked again (a passkey that is not synced would only answer the same).
   const resignable = () => signedIn() && !hasRoot() && typeof resign === 'function' && !!canResign?.() && getWallet?.() !== ui.noRootKey;
   const explain = (e, fallback) => { let t = ''; try { t = errorText ? errorText(e) : ''; } catch {} return String(t || e?.message || fallback || '').trim(); };
   const cancelled = (e) => e?.code === 4001 || /cancel/i.test(String(e?.message || ''));
-  const binding = () => {
-    const root = getWallet?.()?.v2Root;
+  // A getter can return a fresh view of the same key. Keep only a private
+  // reference during backoff, never copy it into the card or its storage.
+  let failedRoot = null, readWithoutRoot = false;
+  const sameRoot = (a, b) => {
+    if (a === b) return true;
+    if (a instanceof ArrayBuffer) a = new Uint8Array(a);
+    if (b instanceof ArrayBuffer) b = new Uint8Array(b);
+    if (!(a instanceof Uint8Array && b instanceof Uint8Array) || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+    return diff === 0;
+  };
+  const syncRetry = (root) => {
+    // Neither a different wallet's failed start nor a signed-out public
+    // read should delay the first scan after a sign-in.
+    const switched = ui.startFailed && !sameRoot(failedRoot, root);
+    if (!switched && !(readWithoutRoot && root)) return;
+    clearTimeout(retryTimer); retryTimer = null; retries = 0;
+    failedRoot = null; readWithoutRoot = false;
+    ui.startFailed = false; ui.readFailed = false; ui.readAt = 0;
+  };
+  const binding = (root = walletRoot()) => {
     // A redraw during backoff must not start another adapter. A manual
     // refresh resets readAt, so the visitor can still retry immediately.
     if (!root || (ui.startFailed && retryTimer && Date.now() - ui.readAt < 10_000)) return null;
@@ -647,10 +669,13 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   globalThis.addEventListener?.('tacit:v2-post', (e) => { const d = e?.detail; if (d && Number(d.of) > 1) { ui.leaders = { taken: Number(d.taken) || 0, of: Number(d.of) }; if (ui.progress) render(); } });
   if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (!document.hidden && signedIn() && Date.now() - ui.readAt > 20_000) { ui.readAt = 0; refresh(); } schedulePoll(); });
   const refresh = (followUp = null) => {
-    if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
+    if (!enabled()) return readPromise;
+    const root = walletRoot();
+    syncRetry(root);
+    if (readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
-    const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
+    const card = ui.progress, wallet = binding(root), seq = ui.rowsSeq;
     const priorLandings = new Map(ui.landed);
     const scanBatch = {};
     let landed, dropped, stale = false, nextRead = null;
@@ -697,6 +722,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       const finishRead = (startFailed) => {
         ui.readFailed = fee.status !== 'fulfilled' || state.status !== 'fulfilled';
         ui.startFailed = startFailed;
+        failedRoot = startFailed ? root : null;
+        readWithoutRoot = !root;
         clearTimeout(retryTimer); retryTimer = null;
         if (ui.readFailed || startFailed) {
           const wait = Math.min(30_000, 3_000 * 2 ** Math.min(retries++, 4));
@@ -710,7 +737,12 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       // create its replacement and mistake a failed start for a sign-in.
       if (startup.status === 'rejected') {
         clearBalances();
-        return finishRead(true);
+        if (sameRoot(root, walletRoot())) return finishRead(true);
+        // The rejection belongs to a previous sign-in. Start the current
+        // one only once, after releasing the in-flight read.
+        ui.readAt = 0;
+        nextRead = refresh;
+        return;
       }
       const current = binding();
       if (wallet !== current) {
@@ -719,7 +751,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         // read returned a different adapter, back off instead of spinning.
         if (followUp && followUp.wallet !== wallet) return finishRead(true);
         ui.readAt = 0;
-        nextRead = { wallet: current };
+        nextRead = () => refresh({ wallet: current });
         return;
       }
       if (balances.status === 'fulfilled' && balances.value) showBalances(balances.value);
@@ -787,7 +819,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       finishRead(false);
     }).finally(() => {
       readPromise = null;
-      if (nextRead) return refresh(nextRead);
+      if (nextRead) return nextRead();
       if (stale) refresh();
     });
     return readPromise;
@@ -893,8 +925,11 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, waiting to land · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
       return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span class="v2-token"><b>${esc(a.symbol)}</b><small>${esc(a.name === a.symbol ? (a.key === 'tac' ? 'Tacit' : 'Lido staked ETH') : a.name)}</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? (hasRoot() ? 'Scanning…' : '—') : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
     }).join('');
-    const recover = hasRoot() && binding()?.exodus;
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. A spend you posted that no block took gets its ETH escrow back too: after the freeze, this panel refunds it. You do not need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${refundPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>'}</details>`;
+    const recovery = hasRoot() && ui.startFailed ? `<small role="status">${START_RETRY}</small>`
+      : hasRoot() && binding()?.exodus ? `${exodusPanel()}${refundPanel()}${freezePanel()}`
+      : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>'
+      : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>';
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. A spend you posted that no block took gets its ETH escrow back too: after the freeze, this panel refunds it. You do not need any of this while blocks are landing.</p>${recovery}</details>`;
     host.hidden = !enabled() || !signedIn();
     loadExodus();
     loadRefunds();
@@ -975,7 +1010,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const bindLine = !signed ? '<p class="v2-note">Connect an Ethereum wallet to open your Tacit V2 account.</p>'
       : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
       : !hasRoot() ? (resignable() ? '<p class="v2-note">Sign one message in your wallet to open your Tacit V2 account. It costs no gas. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
-      : ui.startFailed ? '<p class="v2-note">Could not open your Starfish wallet. Trying again…</p>'
+      : ui.startFailed ? `<p class="v2-note">${START_RETRY}</p>`
       : binding() ? '' : '<p class="v2-note">Opening your account…</p>';
     const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : noteLimit ? 'Above payment limit' : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     const blocked = signed && !ui.busy && (zeroHeld || short || typed === 0n || !!ui.amountError);
@@ -1361,6 +1396,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     ui.root = root || ui.root; ui.accountRoot = accountRoot || ui.accountRoot;
     if (!enabled()) { ui.root && (ui.root.innerHTML = ''); const host = ui.accountRoot?.querySelector('#v2-account'); if (host) host.hidden = true; return; }
     if (!styles()) return;
+    syncRetry(walletRoot());
     if (balanceWallet && balanceWallet !== binding()) {
       clearBalances();
       ui.readAt = 0;

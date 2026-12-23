@@ -263,6 +263,47 @@ for (const early of [false, true]) {
   } finally { m.end(); }
 }
 
+// A failed start belongs to that sign-in, even if it rejects after a switch.
+{
+  let rejectStart, current = 1, reads = 0;
+  const first = { ready: new Promise((_, reject) => { rejectStart = reject; }) };
+  const second = { balances: async () => { reads++; return { 1: '22' }; } };
+  const m = mount({
+    getWallet: () => ({ v2Root: new Uint8Array(32).fill(current) }),
+    getBinding: () => current === 1 ? first : second,
+  });
+  try {
+    const reading = m.ui.refresh();
+    current = 2;
+    m.ui.render();
+    rejectStart(new Error('previous wallet failed'));
+    await reading;
+    assert.equal(reads, 1);
+    assert.equal(m.ui.state.balances[1], '22');
+    assert.doesNotMatch(m.html(), /Trying again/);
+  } finally { m.end(); }
+}
+
+// A signed-out public read between sign-ins must not restart the wait.
+{
+  const session = { v2Root: new Uint8Array(32).buffer };
+  let active = session, binding = { ready: Promise.reject(new Error('start failed')) };
+  const m = mount({ getWallet: () => active, getBinding: () => binding });
+  try {
+    await m.ui.refresh();
+    assert.match(m.html(), /Trying again/);
+    active = null;
+    m.ui.render();
+    await m.ui.refresh();
+    assert.doesNotMatch(m.html(), /Trying again/);
+    assert.match(m.html(), /Connect an Ethereum wallet/);
+    active = session;
+    binding = { balances: async () => ({ 1: '33' }) };
+    await m.ui.refresh();
+    assert.equal(m.ui.state.balances[1], '33');
+  } finally { m.end(); }
+}
+
 // An unstable provider must not spin on ever-changing adapters. Refresh
 // should still work as soon as a stable adapter becomes available.
 {
