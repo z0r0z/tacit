@@ -1,6 +1,6 @@
 // The app around the wallet: tabs, the "verified against Ethereum" badge, leaders, the force path, receive, and withdrawing as a stablecoin.
 // The wallet and its card (createV2Ui) stay as the site has them; this file adds the screens and reads that make the page work without a server of ours.
-import { V2_ASSETS, V2_CONTRACTS, STABLE_PAY, VALUE_DECIMALS, assetOf, feeShown, formatValue, parseUnits, classifyRecipient } from '/starfish/wallet/starfish-v2.js';
+import { V2_ASSETS, V2_CONTRACTS, STABLE_PAY, VALUE_DECIMALS, assetOf, feeShown, formatValue, parseUnits, classifyRecipient, forceOutstanding } from '/starfish/wallet/starfish-v2.js';
 import { stableOutCheck } from '/starfish/wallet/starfish-v2-wallet.js';
 import { qrSvg } from '/qr.js';
 import { probe, HOUSE, goodLeader, publicLeader, leaderRefusal, cleanLeaders } from './leaders.js';
@@ -506,7 +506,7 @@ export function mountApp(ctx) {
       const a = assetOf(p.asset);
       // a spend no leader took (one refused it, or the page asked for about five minutes and none answered) can be posted now: the card offers it at once.
       // One the page is still asking its leaders about (kept as "unsent", with no error yet) is not ready, and not waiting for a block either.
-      const posted = p.forced && p.forcedOutcome !== 'reverted';
+      const posted = forceOutstanding(p);
       const untaken = p.status === 'refused' || (p.status === 'unsent' && !!p.error);
       const trying = p.status === 'unsent' && !p.error && !p.direct;
       const left = posted || p.frozen ? null : p.direct || untaken ? 0 : at ? at + FORCE_DELAY - now : null;

@@ -463,7 +463,9 @@ test('a second saved draft cannot bypass a pending direct post', async t => {
   let sends = 0;
   T.configure({ sendTx: async () => { sends++; return postHash; } });
   await post();
-  await assert.rejects(T.force(wallet, next.payload, { direct: true, confirmPost: () => true }), /earlier post/);
+  let reviews = 0;
+  await assert.rejects(T.force(wallet, next.payload, { direct: true, confirmPost: () => { reviews++; return true; } }), /earlier post/);
+  assert.equal(reviews, 0, 'do not offer to post a spend that is already blocked');
   assert.equal(sends, 1);
 });
 
@@ -552,6 +554,18 @@ test('a prior swap unlock cannot release a later Ethereum post', async t => {
   assert.equal(T.sendLocked(wallet), true);
   T.pendingPut(short, { id, forcedOutcome: 'reverted' });
   assert.equal(T.sendLocked(wallet), false);
+});
+
+test('a saved hash alone blocks both the forced post button and a second wallet call', async t => {
+  const { T, wallet, id, row, post } = await directDraft(t, 'da16');
+  T.pendingPut('da16', { id, forcedTx: postHash, forcedOutcome: null });
+  assert.equal(T.sendLocked(wallet), true);
+  const buttons = () => ui.__uiTest.forceButtons({ ...row(), stage: 'refused' });
+  assert.doesNotMatch(buttons(), /data-v2-force/);
+  await assert.rejects(post(), /already forced/);
+  T.pendingPut('da16', { id, forcedOutcome: 'reverted' });
+  assert.equal(T.sendLocked(wallet), false);
+  assert.match(buttons(), /data-v2-force/);
 });
 
 test('a different wallet taking over during the direct readiness check stops the old send', async () => {

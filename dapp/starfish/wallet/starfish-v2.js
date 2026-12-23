@@ -266,6 +266,9 @@ export function landingEstimateSeconds(quote, state, receipt) {
 const CONFIRMING = 'The leader says it landed. Confirming on Ethereum…';
 const POSTED = 'Posted to Ethereum. A block must now take it.';
 export const POST_UNCERTAIN = 'A post may have been sent. Check your Ethereum wallet. Do not post this spend again.';
+// Either the pre-dispatch reservation or a saved transaction hash protects
+// this spend. The leader's status says nothing about the Ethereum post.
+export const forceOutstanding = row => !!(row.forced || row.forcedTx) && row.forcedOutcome !== 'reverted';
 const WAITING = 'Accepted. Waiting for confirmation.';
 function acceptedTiming(progress) {
   // a deposit's proof is accepted before its wallet prompt: its wait starts once it is sent
@@ -393,7 +396,7 @@ function forceButtons(progress) {
   const reclaim = canReclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Take it back</button>' : '';
   if (frozen) return `${reclaim}<small class="v2-force-copy">${held ? 'The chain is frozen, so no block will take this deposit. It is safe on Ethereum, and taking it back returns it to your refund address.' : isDeposit ? 'The chain is frozen, so this spend can no longer land. Press Refresh to see whether your deposit can be taken back.' : 'The chain is frozen, so this spend can no longer land. The emergency exit under Private balances pays out your balance.'}</small>`;
   // A posted spend can still be reclaimed, but must not be submitted twice.
-  if (progress.stage === 'forced' || (progress.forced && progress.forcedOutcome !== 'reverted')) return reclaim;
+  if (progress.stage === 'forced' || forceOutstanding(progress)) return reclaim;
   // a leader that could not take a held deposit yet ("not takeable now") can take it later: offer the same bytes again
   const again = held && /no longer takeable|not takeable now/i.test(String(progress.receipt?.error || progress.error || '')) ? '<button type="button" class="v2-link" data-v2-resend>Resend now</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
@@ -434,7 +437,7 @@ function withdrawalLabel(row) {
   const when = Number.isFinite(row.acceptedAt) ? new Date(row.acceptedAt).toLocaleString() : '';
   return [amount == null ? asset : formatValue(amount) + ' ' + asset, when, 'To ' + row.recipient].filter(Boolean).join(' · ');
 }
-const posted = row => row.forced && row.forcedOutcome !== 'reverted' && row.status !== 'landed';
+const posted = row => forceOutstanding(row) && row.status !== 'landed';
 function reviewableWithdrawal(row, rows) {
   if (row?.kind !== 'send' || row.retryActive || row.status === 'landed') return false;
   if (row.leader === 'paused') return true;

@@ -9,8 +9,8 @@ import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from 
 import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
-  postV2Forced, UNCERTAIN_DEPOSIT, POST_UNCERTAIN,
-} from '/starfish/wallet/starfish-v2.js?cb=dc2f3515';
+  postV2Forced, UNCERTAIN_DEPOSIT, POST_UNCERTAIN, forceOutstanding,
+} from '/starfish/wallet/starfish-v2.js?cb=235937a9';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=57c5f654';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -1073,7 +1073,6 @@ function needsReview(short, row) {
     (row.repeatSwap == null && intentsRead(short).some(r =>
       String(r.escrow).toLowerCase() === String(row.recipient).toLowerCase())));
 }
-const forceOutstanding = row => (row.forced || row.forcedTx) && row.forcedOutcome !== 'reverted';
 // An unlock for a paused leader withdrawal cannot approve a later Ethereum
 // post. Keep the original unlock if the new post is cancelled or reverts.
 const releasedForSpend = row => row.released === true && (!forceOutstanding(row) ||
@@ -2563,6 +2562,9 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
         (latest?.kind === 'deposit' && latest.onChain === false)) {
       throw said('This spend changed. Refresh before posting it. No transaction was sent.');
     }
+    if (latest?.kind === 'send' && savedSpends(short).some(r => r.id !== latest.id && forceOutstanding(r))) {
+      throw said('An earlier post is still landing. Check your wallet before posting another spend.');
+    }
     return latest;
   };
   const { attempt, txHash } = await withForceLock(short, async () => {
@@ -2575,9 +2577,6 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
     // reload between dispatch and saving the hash must block a second escrow.
     if (!latest) throw said('The saved spend is unavailable. Check browser storage. Nothing was posted.');
     if (typeof cfg.sendTx !== 'function') throw said('Connect your Ethereum wallet. Nothing was posted.');
-    if (latest.kind === 'send' && savedSpends(short).some(r => r.id !== latest.id && forceOutstanding(r))) {
-      throw said('An earlier post is still landing. Check your wallet before posting another spend.');
-    }
     unsavedForces.get(wallet)?.delete(latest.payload);
     const attempt = { payload: latest.payload, forcedAt: Date.now() };
     const restore = { forced: latest.forced, forcedAt: latest.forcedAt, forcedTx: latest.forcedTx, forcedOutcome: latest.forcedOutcome };
