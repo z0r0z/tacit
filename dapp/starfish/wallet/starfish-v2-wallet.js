@@ -2498,33 +2498,70 @@ const saveForceLater = (wallet, short, row, change) => {
   unsavedForces.get(wallet).set(row.payload, { short, forcedAt: row.forcedAt, ...change });
 };
 
-// A review in another tab can only describe what was known at that time.
-// A later hash for this attempt restores the hold even while storage is full.
-// Keep this view local. A review must never authorize a new wallet submission.
+// A retry can start before the reviewed prompt returns. Keep its exact place
+// in this proof's history, even when the first tab has no hash to share yet.
+function postHistory(row) {
+  if (row.forcedOutcome !== 'reviewed') return row.reviewedPosts;
+  if (!row.forcedTx && !Number.isSafeInteger(row.forcedAt)) return row.reviewedPosts;
+  const prior = row.forcedTx ? { hash: row.forcedTx } : { awaitingHash: true };
+  return [{ at: row.forcedAt, ...prior }, ...(row.reviewedPosts || [])];
+}
+const missingReply = p => p?.awaitingHash === true && p.hash == null && Number.isSafeInteger(p.at);
+const awaitingPost = (row, at) => row?.reviewedPosts?.find(p => missingReply(p) && p.at === at);
+const latePost = row => row.reviewedPosts?.find(p => p?.late === true);
+
+// Hold an unsaved reply locally even if a different tab reviewed the
+// original prompt and its retry has already reverted.
 function heldPost(wallet, short, row) {
-  if (row?.forcedOutcome !== 'reviewed' || row.forcedTx) return row;
+  if (!row || forceOutstanding(row)) return row;
   const saved = unsavedForces.get(wallet)?.get(row.payload);
-  return saved?.hash && saved.short === short && saved.forcedAt === row.forcedAt
-    ? { ...row, forcedOutcome: 'unknown' } : row;
+  if (!saved?.hash || saved.short !== short) return row;
+  const reviewed = row.forcedOutcome === 'reviewed' && !row.forcedTx && saved.forcedAt === row.forcedAt;
+  return reviewed || awaitingPost(row, saved.forcedAt) ? { ...row, forcedTx: null, forcedOutcome: 'unknown' } : row;
 }
 
-function recordForce(short, row, hash, forcedOutcome = null) {
-  if (!pendingPut(short, { id: row.id, forcedTx: hash, forcedAt: row.forcedAt, forcedOutcome })) return false;
+function recordForce(short, row, hash, forcedOutcome = null, reviewedPosts) {
+  const update = { id: row.id, forcedTx: hash, forcedAt: row.forcedAt, forcedOutcome };
+  if (reviewedPosts) update.reviewedPosts = reviewedPosts;
+  if (!pendingPut(short, update)) return false;
   if (row.direct && row.activity) addRow(activityStore(), short, { ...row.activity, id: row.id, at: row.forcedAt, marks: marksOf(bytes(row.payload)) });
   return true;
 }
 
-// A retry reverting says nothing about an earlier hash the user reviewed.
-// Reopen its hold only on a positive receipt for the same saved attempt.
-async function restoreEarlierPost(short, row, { reverted = false } = {}) {
+// A review without a hash did not cover the later wallet reply. Once the
+// retry is released, put that reply back under its own receipt and review.
+function resumeLatePost(short, row) {
+  const post = latePost(row);
+  const reviewedPosts = postHistory(row).filter(p => p !== post);
+  return recordForce(short, { ...row, forcedAt: post.at }, post.hash, null, reviewedPosts);
+}
+
+function saveEarlierReply(short, row, slot, hash) {
+  const reviewedPosts = row.reviewedPosts.map(p => p === slot ? { at: p.at, hash, late: true } : p);
+  // Never replace a pending or mined retry, even for an identical proof.
+  if (forceOutstanding(row)) return pendingPut(short, { id: row.id, reviewedPosts });
+  return resumeLatePost(short, { ...row, reviewedPosts });
+}
+
+function cancelPost(short, row, restore) {
+  return latePost(row) ? resumeLatePost(short, row) : pendingPut(short, { id: row.id, ...restore });
+}
+
+// A retry reverting says nothing about an earlier hash. Check each receipt
+// separately. Only a confirmed revert can release a previously unseen hash.
+async function restoreEarlierPost(short, row, { revertedHashes } = {}) {
   for (const post of row.reviewedPosts || []) {
+    if (missingReply(post)) continue;
     if (!/^0x[0-9a-f]{64}$/i.test(post?.hash) || !Number.isSafeInteger(post.at)) throw said('Check the earlier post in your wallet before retrying.');
-    if (await txOutcome(post.hash, 0) !== 'mined') continue;
+    const status = await txOutcome(post.hash, 0);
+    if (status === 'reverted') revertedHashes?.add(post.hash);
+    if (status !== 'mined') continue;
     // Never discard a second unresolved hash to display the earlier one.
-    if (forceOutstanding(row) && !reverted) throw said('An earlier post was mined. Check both posts in your wallet before trying again.');
+    if (forceOutstanding(row) && !revertedHashes) throw said('An earlier post was mined. Check both posts in your wallet before trying again.');
     const live = pendingRead(short).find(r => sameForce(r, row) && r.forcedTx === row.forcedTx &&
       r.forcedOutcome === row.forcedOutcome && r.reviewedPosts?.some(p => p.hash === post.hash && p.at === post.at));
-    if (!live || !recordForce(short, { ...live, forcedAt: post.at }, post.hash, 'mined')) {
+    const reviewedPosts = live?.reviewedPosts.filter(p => p.hash !== post.hash || p.at !== post.at);
+    if (!live || !recordForce(short, { ...live, forcedAt: post.at }, post.hash, 'mined', reviewedPosts)) {
       throw said('An earlier post was mined. Refresh and check wallet activity before trying again.');
     }
     return true;
@@ -2541,12 +2578,23 @@ async function settleForce(short, row, hash, waitMs) {
     // Follow the proof across leader id changes, never a replacement post.
     const current = () => pendingRead(short).find(r => sameForce(r, row) && r.forcedTx === hash);
     let live = current();
+    const update = { forcedOutcome: outcome };
     if (outcome === 'reverted' && live?.reviewedPosts?.length) {
-      if (await restoreEarlierPost(short, live, { reverted: true })) return outcome;
+      const revertedHashes = new Set([hash]);
+      if (await restoreEarlierPost(short, live, { revertedHashes })) return outcome;
+      // A late reply can also arrive while checking the other receipts.
       live = current();
+      if (live && latePost(live)) {
+        update.reviewedPosts = live.reviewedPosts.filter(p => !p.late || !revertedHashes.has(p.hash));
+        live = { ...live, reviewedPosts: update.reviewedPosts };
+      }
     }
     if (live && (live.forcedOutcome == null || live.forcedOutcome === 'reviewed')) {
-      if (!pendingPut(short, { id: live.id, forcedOutcome: outcome })) {
+      if (outcome === 'reverted' && latePost(live)) {
+        if (!resumeLatePost(short, live)) throw said('Could not restore the earlier post. Check browser storage and refresh.');
+        return outcome;
+      }
+      if (!pendingPut(short, { id: live.id, ...update })) {
         throw said('Could not save the Ethereum result. Check browser storage and refresh before trying again.', { txHash: hash });
       }
       // Only the direct route created a row solely for this Ethereum post.
@@ -2561,15 +2609,21 @@ async function refreshForce(wallet, short, row) {
   // The frozen-state read may have yielded to a scan, another tab or a retry.
   const current = pendingRead(short).find(r => r.id === row.id);
   if (!sameForce(current, row) || current.forcedTx !== row.forcedTx || current.forcedOutcome !== row.forcedOutcome) return;
-  row = heldPost(wallet, short, row);
+  const saved = unsavedForces.get(wallet)?.get(row.payload);
+  const slot = saved?.hash && saved.short === short && awaitingPost(current, saved.forcedAt);
+  if (slot) {
+    if (!saveEarlierReply(short, current, slot, saved.hash)) return;
+    unsavedForces.get(wallet).delete(row.payload);
+    row = pendingRead(short).find(r => r.id === row.id && r.payload === row.payload);
+    if (!row) return;
+  } else row = heldPost(wallet, short, current);
   if (!forceOutstanding(row) && row.reviewedPosts?.length && await restoreEarlierPost(short, row)) return;
   let hash = row.forcedTx;
   if (reservedForce(row)) {
-    const saved = unsavedForces.get(wallet)?.get(row.payload);
-    if (!saved || saved.short !== short || saved.forcedAt !== row.forcedAt) return;
+    if (slot || !saved || saved.short !== short || saved.forcedAt !== row.forcedAt) return;
     hash = saved.hash;
     if (saved.restore) {
-      if (pendingPut(short, { id: row.id, ...saved.restore })) unsavedForces.get(wallet).delete(row.payload);
+      if (cancelPost(short, row, saved.restore)) unsavedForces.get(wallet).delete(row.payload);
       return;
     }
     if (!recordForce(short, row, hash)) return;
@@ -2620,7 +2674,7 @@ async function reviewForce(wallet, expected, confirm, current = () => true) {
       const row = rows.find(r => r.id === expected.id);
       const saved = unsavedForces.get(wallet)?.get(expected.payload);
       if (!current() || wallet.shortAddress() !== short || expected.short !== short || !row || (row.short && row.short !== short) ||
-          !canReviewPost(row) || (saved?.short === short && saved.forcedAt === row.forcedAt) ||
+          !canReviewPost(row) || (saved?.short === short && (saved.forcedAt === row.forcedAt || (saved.hash && awaitingPost(row, saved.forcedAt)))) ||
           ['kind', 'direct', 'payload', 'recipient', 'asset', 'amount', 'forcedAt', 'forcedTx', 'forcedOutcome', 'depositTx', 'leader'].some(k => row[k] !== expected[k]) ||
           (row.status || 'queued') !== expected.status || scannedSpend(wallet, bytes(row.payload))) {
         throw said('This post changed. Refresh before reviewing it again.');
@@ -2640,6 +2694,10 @@ async function reviewForce(wallet, expected, confirm, current = () => true) {
     await checkPostReceipt(short, original);
     const { row, rows } = checked();
     row.forcedOutcome = 'reviewed';
+    if (latePost(row)) {
+      if (!resumeLatePost(short, row)) throw said('Could not save this decision. Check browser storage and refresh.');
+      throw said('Review saved. An earlier wallet reply arrived. Refresh and check that post separately.');
+    }
     if (!pendingWrite(short, rows)) throw said('Could not save this decision. Check browser storage and refresh.');
     return true;
   });
@@ -2725,10 +2783,11 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
     if (!latest) throw said('The saved spend is unavailable. Check browser storage. Nothing was posted.');
     if (typeof cfg.sendTx !== 'function') throw said('Connect your Ethereum wallet. Nothing was posted.');
     unsavedForces.get(wallet)?.delete(latest.payload);
-    const attempt = { payload: latest.payload, forcedAt: Math.max(Date.now(), (Number(latest.forcedAt) || 0) + 1) };
+    // Restoring a late reply can make the active attempt older than its history.
+    const lastAt = (latest.reviewedPosts || []).reduce((at, p) => Math.max(at, p.at), Number(latest.forcedAt) || 0);
+    const attempt = { payload: latest.payload, forcedAt: Math.max(Date.now(), lastAt + 1) };
     const restore = { forced: latest.forced, forcedAt: latest.forcedAt, forcedTx: latest.forcedTx, forcedOutcome: latest.forcedOutcome, reviewedPosts: latest.reviewedPosts };
-    const reviewedPosts = latest.forcedOutcome === 'reviewed' && latest.forcedTx
-      ? [{ hash: latest.forcedTx, at: latest.forcedAt }, ...(latest.reviewedPosts || [])] : latest.reviewedPosts;
+    const reviewedPosts = postHistory(latest);
     if (!pendingPut(short, { id: latest.id, forced: true, forcedTx: null, forcedAt: attempt.forcedAt, forcedOutcome: 'unknown', reviewedPosts })) {
       // Even a successful write can fail its read-back. Nothing was dispatched.
       saveForceLater(wallet, short, attempt, { restore });
@@ -2747,7 +2806,7 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
           if (step === 'submit') {
             checkInputs();
             const live = reservation();
-            if (wallet.shortAddress() !== short || !live || direct !== (live.direct === true)) throw said('The spend changed. Nothing was posted.');
+            if (wallet.shortAddress() !== short || !live || latePost(live) || direct !== (live.direct === true)) throw said('The spend changed. Nothing was posted.');
             checkOtherSpends(live);
           }
           phase = step;
@@ -2757,12 +2816,18 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
       if (phase === 'submitted' || (phase !== 'prepare' && ![4001, 5000, 'ACTION_REJECTED', 4100, 4200].includes(e?.code))) {
         throw said(POST_UNCERTAIN, { forceUncertain: true });
       }
-      // A definite refusal or preparation failure did not dispatch a post.
-      const live = reservation();
-      if (!live || !pendingPut(short, { id: live.id, ...restore })) {
+      // A definite refusal can only release this prompt's own reservation.
+      // If another tab has moved on, leave its review or newer post alone.
+      const live = rowOf();
+      if (live && (!sameForce(live, attempt) || !reservedForce(live))) {
+        throw said(phase === 'prepare' ? 'The spend changed. Nothing was posted by this request. Refresh to check it.'
+          : 'Wallet declined this request. Refresh to check the current post.');
+      }
+      if (!live || !cancelPost(short, live, restore)) {
         saveForceLater(wallet, short, attempt, { restore });
         throw said('Nothing was posted, but the wallet could not save the cancellation. Check browser storage.', { forceUncertain: true });
       }
+      if (latePost(live)) throw said('An earlier wallet reply arrived. Nothing was posted by this retry. Refresh and check your wallet.');
       throw said(phase === 'prepare' ? 'Could not prepare the wallet. Nothing was posted.' : 'Wallet declined the request. Nothing was posted.');
     }
     if (typeof txHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txHash)) throw said(POST_UNCERTAIN, { forceUncertain: true });
@@ -2771,7 +2836,9 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
     const submitted = rowOf();
     const awaitingHash = sameForce(submitted, attempt) && !submitted.forcedTx &&
       (submitted.forcedOutcome === 'unknown' || submitted.forcedOutcome === 'reviewed');
-    const recorded = awaitingHash ? recordForce(short, submitted, txHash) : submitted?.forcedTx || scannedSpend(wallet, p);
+    const slot = awaitingPost(submitted, attempt.forcedAt);
+    const recorded = awaitingHash ? recordForce(short, submitted, txHash)
+      : slot ? saveEarlierReply(short, submitted, slot, txHash) : submitted?.forcedTx || scannedSpend(wallet, p);
     if (!recorded) {
       saveForceLater(wallet, short, attempt, { hash: txHash });
       throw said('Could not save the transaction hash. Check your Ethereum wallet and refresh this page. Do not post this spend again.', { txHash, forceUncertain: true });
@@ -2779,8 +2846,13 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
     return { attempt, txHash };
   });
   const outcome = await settleForce(short, attempt, txHash);
-  if (outcome === 'reverted' && rowOf()?.reviewedPosts?.length) throw said('This retry reverted. Check earlier posts in your wallet and refresh before trying again.', { txHash });
-  if (outcome === 'reverted') throw said('Ethereum refused it, so the spend was not posted. Only the gas was spent. You can try again.', { txHash });
+  if (outcome === 'reverted') {
+    const live = rowOf();
+    if (live?.reviewedPosts?.length || (live && !sameForce(live, attempt))) {
+      throw said('This post reverted. Check the other posts in your wallet and refresh before trying again.', { txHash });
+    }
+    throw said('Ethereum refused it, so the spend was not posted. Only the gas was spent. You can try again.', { txHash });
+  }
   return { ...checked, txHash, outcome, ...(fee ? { forceFee: String(fee) } : {}) };
 }
 async function balances(wallet, quote) {

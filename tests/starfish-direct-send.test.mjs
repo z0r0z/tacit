@@ -391,6 +391,7 @@ async function reviewElsewhere(wallet) {
   other.configure({ read: async () => '0x' + '0'.repeat(64), txStatus: async () => null, pollMs: 0 });
   const [pending] = await other.reconcilePending(wallet);
   assert.equal(await other.reviewForce(wallet, pending, () => true), true);
+  return other;
 }
 
 test('a wallet reply after review in another tab saves the hash for that attempt without Web Locks', async t => {
@@ -485,6 +486,171 @@ test('an in-memory hash cannot be attached to a replacement attempt with the sam
   await T.reconcilePending(wallet);
   assert.deepEqual(row(), replacement);
   assert.equal(T.sendLocked(wallet), false);
+});
+
+// A user can review a post whose wallet reply hasn't reached storage yet.
+// The retry has its own hash. Its receipt cannot settle the first payment.
+for (const [short, lostWrite, retryResult] of [
+  ['ef01', false, 'reverted'], ['ef02', true, 'reverted'], ['ef03', false, 'mined'], ['ef04', true, 'mined'],
+]) test('a late ' + (lostWrite ? 'unsaved hash' : 'wallet reply') + ' survives a ' + retryResult + ' retry in another tab', async t => {
+  const { T, wallet, post, row, payload, activity } = await directDraft(t, short);
+  const storage = globalThis.localStorage, second = '0x' + 'b8'.repeat(32);
+  let held = false, sends = 0, firstAt;
+  if (lostWrite) installLocks(t, async (name, options, run) => {
+    if (held) return run(null);
+    held = true;
+    try { return await run({ name }); } finally { held = false; }
+  });
+  const retry = async () => {
+    const other = await reviewElsewhere(wallet);
+    other.configure({ txStatus: undefined, sendTx: async () => { sends++; return second; } });
+    await other.force(wallet, payload, { direct: true, confirmPost: () => true });
+    assert.equal(row().forcedTx, second);
+    assert.ok(row().forcedAt > firstAt);
+  };
+  T.configure({ sendTx: async ({ onWalletPhase }) => {
+    onWalletPhase('submit');
+    sends++;
+    firstAt = row().forcedAt;
+    if (lostWrite) globalThis.localStorage = { ...storage, setItem() { throw Error('quota'); } };
+    else await retry();
+    return postHash;
+  }, txStatus: undefined });
+  if (lostWrite) {
+    await assert.rejects(post(), e => e.txHash === postHash && e.forceUncertain);
+    globalThis.localStorage = storage;
+    await retry();
+  } else await post();
+  await T.reconcilePending(wallet);
+  assert.equal(row().forcedTx, second);
+  assert.equal(row().forcedOutcome, null);
+  await assert.rejects(post(), /already forced/);
+  assert.equal(sends, 2);
+
+  // Even a fresh tab with no memory of the first post must keep its hold.
+  const fresh = (await import('../dapp/starfish/wallet/starfish-v2-wallet.js?late-reply')).__test;
+  let firstResult = null;
+  fresh.configure({ read: async () => '0x' + '0'.repeat(64), pollMs: 0,
+    txStatus: async hash => hash === second ? retryResult : firstResult });
+  await fresh.reconcilePending(wallet);
+  assert.equal(fresh.sendLocked(wallet), true);
+  await assert.rejects(post(), /already forced/);
+  firstResult = 'mined';
+  await fresh.reconcilePending(wallet);
+  assert.equal(row().forcedTx, retryResult === 'mined' ? second : postHash);
+  if (retryResult === 'reverted') assert.equal(row().forcedAt, firstAt);
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(activity().length, 1);
+  await assert.rejects(post(), /already forced/);
+  assert.equal(sends, 2);
+});
+
+test('declining after a review in another tab reports the refusal and leaves the review intact', async t => {
+  const { T, wallet, post, row } = await directDraft(t, 'ef05');
+  let reviewed;
+  T.configure({ sendTx: async ({ onWalletPhase }) => {
+    onWalletPhase('submit');
+    await reviewElsewhere(wallet);
+    reviewed = row();
+    throw Object.assign(Error('declined'), { code: 4001 });
+  } });
+  await assert.rejects(post(), e => /declined/i.test(e.message) && !e.forceUncertain && !/storage/i.test(e.message));
+  assert.deepEqual(row(), reviewed);
+  assert.equal(row().forcedOutcome, 'reviewed');
+  assert.equal(T.sendLocked(wallet), false);
+});
+
+test('an unsaved first hash still holds the proof after the other tab’s retry reverted', async t => {
+  const { T, wallet, post, payload, row } = await directDraft(t, 'ef06');
+  const storage = globalThis.localStorage, second = '0x' + 'ac'.repeat(32);
+  const full = { ...storage, setItem() { throw Error('quota'); } };
+  let sends = 0;
+  T.configure({ sendTx: async () => { ++sends; globalThis.localStorage = full; return postHash; } });
+  await assert.rejects(post(), e => e.forceUncertain && e.txHash === postHash);
+  globalThis.localStorage = storage;
+  const other = await reviewElsewhere(wallet);
+  other.configure({ sendTx: async () => { ++sends; return second; }, txStatus: async () => 'reverted' });
+  await assert.rejects(other.force(wallet, payload, { direct: true, confirmPost: () => true }),
+    e => /revert/i.test(e.message) && !/you can try again/i.test(e.message));
+  assert.equal(row().forcedOutcome, 'reverted');
+  globalThis.localStorage = full;
+  await T.reconcilePending(wallet);
+  assert.equal(T.sendLocked(wallet), true);
+  await assert.rejects(post(), /do not post/i);
+  globalThis.localStorage = storage;
+  await T.reconcilePending(wallet);
+  assert.equal(row().forcedTx, postHash);
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(sends, 2);
+});
+
+test('a late reply stops a retry still preparing at the wallet and survives its cancellation', async t => {
+  const { T, wallet, post, payload, row } = await directDraft(t, 'ef07');
+  let submit, ready, sends = 0;
+  const started = new Promise(resolve => { ready = resolve; });
+  T.configure({ sendTx: async () => { sends++; ready(); return new Promise(resolve => { submit = resolve; }); } });
+  const first = post();
+  await started;
+  const other = await reviewElsewhere(wallet);
+  other.configure({ sendTx: async ({ onWalletPhase }) => {
+    onWalletPhase('prepare');
+    submit(postHash);
+    await first;
+    onWalletPhase('submit');
+    sends++;
+    return '0x' + 'ac'.repeat(32);
+  }, txStatus: async () => 'mined' });
+  await assert.rejects(other.force(wallet, payload, { direct: true, confirmPost: () => true }), /nothing was posted/i);
+  await other.reconcilePending(wallet);
+  assert.equal(row().forcedTx, postHash);
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(sends, 1);
+});
+
+test('two confirmed reverts release the proof for a new confirmed post', async t => {
+  const { T, wallet, post, row, payload, activity } = await directDraft(t, 'ef08');
+  const second = '0x' + 'ac'.repeat(32);
+  let sends = 0;
+  T.configure({ txStatus: undefined, sendTx: async () => {
+    sends++;
+    const other = await reviewElsewhere(wallet);
+    other.configure({ sendTx: async () => { sends++; return second; }, txStatus: undefined });
+    await other.force(wallet, payload, { direct: true, confirmPost: () => true });
+    return postHash;
+  } });
+  await post();
+  const reads = [];
+  T.configure({ txStatus: async hash => { reads.push(hash); return 'reverted'; } });
+  await T.reconcilePending(wallet);
+  assert.deepEqual(reads, [second, second, postHash, postHash]);
+  assert.equal(T.sendLocked(wallet), false);
+  assert.equal(row().forcedOutcome, 'reverted');
+  assert.equal(activity().length, 0);
+  assert.equal(sends, 2);
+  T.configure({ sendTx: async () => { sends++; return '0x' + 'ad'.repeat(32); }, txStatus: async hash => hash.endsWith('ad') ? 'mined' : 'reverted' });
+  await post();
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(sends, 3);
+});
+
+test('reviewing a retry keeps the first late hash under a separate hold', async t => {
+  const { T, wallet, post, row, payload } = await directDraft(t, 'ef09');
+  const second = '0x' + 'ac'.repeat(32);
+  T.configure({ txStatus: undefined, sendTx: async () => {
+    const other = await reviewElsewhere(wallet);
+    other.configure({ sendTx: async () => second, txStatus: undefined });
+    await other.force(wallet, payload, { direct: true, confirmPost: () => true });
+    return postHash;
+  } });
+  await post();
+  const [retry] = await T.reconcilePending(wallet);
+  assert.equal(retry.forcedTx, second);
+  await assert.rejects(T.reviewForce(wallet, retry, () => true), /review saved.*earlier wallet reply/i);
+  assert.equal(row().forcedTx, postHash);
+  assert.equal(row().reviewedPosts[0].hash, second);
+  assert.equal(T.sendLocked(wallet), true);
+  await assert.rejects(post(), /already forced/);
+  await assert.rejects(T.reviewForce(wallet, retry, () => true), /changed/);
 });
 
 test('late receipt must match the post and agree twice before releasing its proof', async t => {
