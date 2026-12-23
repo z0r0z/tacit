@@ -251,6 +251,14 @@ export async function canSettle({ c, slot, rec, from, now = Math.floor(Date.now(
     return { ok: false, late, why: late ? 'Nothing has reached the box yet, or it has been paid.' : 'The exit has not reached its box yet: a block has to take it in first.' };
   }
 }
+/// Has the reader's wallet on Ethereum mainnet before anything is signed or sent: asks it to switch when it is on another network, and says in plain words when it will not.
+export async function ensureMainnet(p) {
+  const now = async () => { try { return BigInt(await p.request({ method: 'eth_chainId' })); } catch { throw said('Your wallet did not say which network it is on. Nothing was sent.'); } };
+  if ((await now()) === 1n) return;
+  try { await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] }); }
+  catch (e) { throw said(e?.code === 4001 || e?.code === 'ACTION_REJECTED' ? 'Cancelled. Nothing was sent.' : 'Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.'); }
+  if ((await now()) !== 1n) throw said('Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.');
+}
 /// Settles: sends `settle(terms)` from the reader's account. Before the deadline a swapping payout is paid by the named settler or the recipient; after it, LP.
 export async function settle({ c, slot, rec, host, sel }) {
   const t = exitTerms(rec), from = host.address();
@@ -259,7 +267,7 @@ export async function settle({ c, slot, rec, host, sel }) {
     throw said('This payout can be settled only by its settler or recipient account until its deadline. Connect that account.');
   }
   const p = host.provider();
-  if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  await ensureMainnet(p);
   const hash = await p.request({ method: 'eth_sendTransaction', params: [{ from, to: slot.exitBoxes, data: settleData(t, sel), value: '0x0' }] });
   return hash;
 }

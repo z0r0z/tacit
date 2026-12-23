@@ -192,7 +192,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   // ---- the page -----------------------------------------------------------------------------------------------------------------------------
   const sea = el('div', { class: 'td-sea' });
   sea.innerHTML = '<svg class="td-wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 C100 6 200 38 300 22 S500 6 600 22 S800 38 900 22 S1100 6 1200 22 V46 H0 Z" fill="#fff" stroke="#0a0a0a" stroke-width="2"/></svg>'.repeat(2);
-  sea.prepend(el('h2', {}, el('span', {}, '// FILE.007 :: TIDE POOL'), 'THE QUANTUM-RESISTANT PRIVACY POOL FOR LPs.'));
+  sea.prepend(el('h2', {}, el('span', {}, '// FILE.007 :: TIDE POOL'), 'THE ', el('b', { class: 'td-nb' }, 'QUANTUM-RESISTANT'), ' PRIVACY POOL FOR LPs.'));
   const body = el('div', { class: 'td-in' });
   root.replaceChildren(sea, body);
   const posBox = el('div'), tabs = el('div', { class: 'tl-tabs', role: 'tablist' }), joinPane = el('div', { class: 'tl-pane' }), leavePane = el('div', { class: 'tl-pane' }), exitsBox = el('div'), sayP = el('p', { class: 'td-say', role: 'status' });
@@ -248,6 +248,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
         el('em', {}, `No swap and no price. ${S.hold && S.hold.balance > take && !S.amount.trim() ? `${sigText(S.hold.balance - take, 18)} LP, under one unit, stays in your wallet.` : ''}`.trim())) : null,
       lpMode && signed && S.hold && S.hold.units === 0n ? el('p', { class: 'tl-warn' }, 'You hold less than one unit of the pool, so there is nothing to deposit.') : null,
       lpMode && lpOver() ? el('p', { class: 'tl-warn' }, `You hold less than that. The most you can deposit is ${sigText(S.hold.take, 18)} LP.`) : null,
+      S.amount.trim() && (lpMode ? typedLp == null : amt == null) ? el('p', { class: 'tl-warn' }, `Enter a number like 0.1, with at most ${lpMode ? 18 : S.pay === 'eth' ? 18 : main?.tokenDecimals ?? 8} decimals.`) : null,
       S.qErr ? el('p', { class: 'tl-warn' }, S.qErr) : null,
       ...warns.map((t) => el('p', { class: 'tl-warn' }, t)),
     ].filter(Boolean));

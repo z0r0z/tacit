@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText } from '/spx/tide-lp.js?cb=c5f481cf';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=c5f481cf';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -357,10 +357,11 @@ export function loadWallet(host) {
       sendTx: async ({ to, data, value = 0n }) => {
         const p = host.provider(), from = host.address();
         if (!p || !from) throw said('Connect an Ethereum wallet to send this.');
-        if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+        await ensureMainnet(p);
         return p.request({ method: 'eth_sendTransaction', params: [{ from, to, data, value: '0x' + BigInt(value).toString(16) }] });
       },
-      signTypedData: (typed, who) => host.provider().request({ method: 'eth_signTypedData_v4', params: [who || host.address(), JSON.stringify(typed)] }),
+      // a signature is asked on the network its domain names: a wallet on another one is switched first (or told to), as a transaction is
+      signTypedData: async (typed, who) => { const p = host.provider(); if (!p) throw said('Connect an Ethereum wallet to sign this.'); await ensureMainnet(p); return p.request({ method: 'eth_signTypedData_v4', params: [who || host.address(), JSON.stringify(typed)] }); },
     });
     return wm.default;
   }).catch((e) => { lib = null; throw e; }));
@@ -512,11 +513,14 @@ export async function takeOutBox({ wallet, b, to, say = () => {}, c = chainOf(),
 const STYLE = `
 html[data-page="spx"] .tide { position: relative; margin: 34px 0 0; padding: 0; background: var(--card); border: 2px solid var(--black); box-shadow: 8px 8px 0 var(--black); overflow: hidden; font: 400 13px/1.55 var(--mono); color: var(--ink); }
 html[data-page="spx"] .tide[hidden] { display: none; }
+html[data-page="spx"] #tide { display: flex; flex-direction: column; }
+html[data-page="spx"] #tide > .tide-lp { order: -1; }
 .tide .td-sea { position: relative; min-height: 92px; overflow: hidden; background: linear-gradient(180deg, var(--cyan), #7ff3ff 70%, #c9fbff); border-bottom: 2px solid var(--black); }
 .tide .td-sea .td-wave { position: absolute; left: 0; bottom: -2px; width: 200%; height: 46px; animation: td-roll 9s linear infinite; }
 .tide .td-sea .td-wave + .td-wave { bottom: -8px; height: 40px; opacity: .55; animation-duration: 14s; animation-direction: reverse; }
 .tide .td-sea h2 { position: relative; z-index: 1; margin: 0; padding: 14px 18px 38px; font: 900 clamp(20px, 3.6vw, 30px)/1.08 var(--disp); letter-spacing: .04em; color: var(--black); text-wrap: balance; }
 .tide .td-sea:has(.td-star) h2 { padding-right: 76px; }
+.tide .td-sea h2 .td-nb { font-weight: inherit; white-space: nowrap; }
 .tide .td-sea h2 span { display: block; margin-bottom: 7px; font: 700 11px/1.2 var(--mono); letter-spacing: .16em; }
 .tide .td-star { position: absolute; right: 18px; top: 12px; width: 46px; height: 46px; animation: td-bob 4.5s ease-in-out infinite; }
 @keyframes td-roll { to { transform: translateX(-50%); } }

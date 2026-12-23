@@ -13,7 +13,7 @@ globalThis.__tideStubs = {
   apiFetch: () => () => Promise.reject(new Error('unused')),
   jsonRpc: () => async () => { throw new Error('the test gives its own chain'); },
   poolLive: LP.poolLive, selectorsWith: LP.selectorsWith,
-  stepWait: LP.stepWait, liveWaits: LP.liveWaits, waitText: LP.waitText, readWaits: LP.readWaits, patchWait: LP.patchWait, addWait: LP.addWait, stateText: LP.stateText,
+  stepWait: LP.stepWait, liveWaits: LP.liveWaits, waitText: LP.waitText, readWaits: LP.readWaits, patchWait: LP.patchWait, addWait: LP.addWait, stateText: LP.stateText, ensureMainnet: LP.ensureMainnet,
 };
 const deployment = { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20), zap: ZAP, wrapper: WRAP, tokens: [WRAP, '0x' + '02'.repeat(20), '0x' + '03'.repeat(20), '0x' + '04'.repeat(20)] };
 const load = async (dep) => {

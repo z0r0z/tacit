@@ -13,7 +13,7 @@ const sel = L.selectorsWith(keccak_256);
 
 // ---- the tide.js deployment, loaded as the existing move test does (imports replaced by stubs) ------------------------------------------------
 globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no chain here'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith,
-  stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText };
+  stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText, ensureMainnet: L.ensureMainnet };
 const load = async (dep) => {
   globalThis.__tacitTide = dep ? { deployment: dep } : undefined;
   const src = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -370,6 +370,30 @@ await check('settling asks Ethereum first, from the reader\'s account, and only 
   await assert.rejects(L.settle({ c: ok, slot, rec, host: host('0x' + '77'.repeat(20)), sel }), /only by its settler or recipient/);
   const lpRec = L.exitRecord(slot, await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'lp', recipient: ME, settler: ME, now: Math.floor(Date.now() / 1000), keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) }));
   assert.equal(await L.settle({ c: ok, slot, rec: lpRec, host: host('0x' + '77'.repeat(20)), sel }), '0xhash', 'anyone may settle an LP payout');
+});
+await check('a wallet on another network is switched before anything is signed or sent, and a refusal is told in plain words', async () => {
+  const wallet = (start, { switchTo = '0x1', fail = null, chainErr = false } = {}) => { const log = []; let id = start; return { log, request: async ({ method, params }) => {
+    log.push(method);
+    if (method === 'eth_chainId') { if (chainErr) throw new Error('boom'); return id; }
+    if (method === 'wallet_switchEthereumChain') { if (fail) throw fail; id = switchTo; return null; }
+    throw new Error('unexpected ' + method); } }; };
+  const on = wallet('0x1'); await L.ensureMainnet(on); assert.deepEqual(on.log, ['eth_chainId'], 'already on mainnet: nothing asked');
+  const other = wallet('0x5'); await L.ensureMainnet(other); assert.deepEqual(other.log, ['eth_chainId', 'wallet_switchEthereumChain', 'eth_chainId']);
+  const asks = [[wallet('0x89', { fail: Object.assign(new Error('User rejected the request.'), { code: 4001 }) }), /^Cancelled\. Nothing was sent\.$/],
+    [wallet('0x89', { fail: Object.assign(new Error('Unrecognized chain ID "0x1". Try adding the chain using wallet_addEthereumChain first.'), { code: 4902 }) }), /^Switch your wallet to Ethereum Mainnet, then try again\. Nothing was sent\.$/],
+    [wallet('0x89', { fail: new Error('{"code":-32601,"message":"the method wallet_switchEthereumChain does not exist"}') }), /^Switch your wallet to Ethereum Mainnet/],
+    [wallet('0x89', { switchTo: '0x89' }), /^Switch your wallet to Ethereum Mainnet/],
+    [wallet('0x1', { chainErr: true }), /^Your wallet did not say which network it is on\. Nothing was sent\.$/]];
+  for (const [w, want] of asks) { const e = await L.ensureMainnet(w).catch((x) => x); assert.ok(e?.said && want.test(e.message), `${w.log}: ${e?.message}`); assert.ok(!w.log.includes('eth_sendTransaction')); }
+  // settle goes through it: a wrong-chain wallet sends nothing
+  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'eth', recipient: ME, settler: ME, now: Math.floor(Date.now() / 1000), keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });
+  const bad = wallet('0x5', { fail: Object.assign(new Error('nope'), { code: 4902 }) });
+  const e = await L.settle({ c: fakeChain(), slot, rec: L.exitRecord(slot, plan), host: { address: () => ME, provider: () => bad }, sel }).catch((x) => x);
+  assert.match(e.message, /^Switch your wallet to Ethereum Mainnet/); assert.ok(!bad.log.includes('eth_sendTransaction'));
+  // the Tide wallet's own sends and signatures use the same check
+  const t = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8');
+  assert.equal((t.match(/await ensureMainnet\(p\)/g) || []).length, 2, 'sendTx and signTypedData both switch the wallet first');
+  assert.ok(!/wallet_switchEthereumChain/.test(t), 'no unchecked switch is left in tide.js');
 });
 await check('positions: the LP a private balance is, and what it is worth at the pair\'s reserves now (real reads, nothing for an empty slot)', async () => {
   // reserves: WETH 2000e18, SPX 10e14 (8 decimals: 10 million SPX); supply 3e17; the SPX is token0 or token1 by address order

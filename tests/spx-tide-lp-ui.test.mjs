@@ -81,7 +81,7 @@ calls.asked = [];
 const lunaSeen = [];
 globalThis.lunaWait = { show: (st) => lunaSeen.push(st) };
 globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith,
-  stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText };
+  stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText, ensureMainnet: L.ensureMainnet };
 const tideSrc = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '').replaceAll("import('/vendor/tacit-deps.min.js')", 'Promise.resolve(globalThis.__ui.deps)');
 const T = await import('data:text/javascript;base64,' + Buffer.from(`const { ${Object.keys(globalThis.__tideStubs).join(', ')} } = globalThis.__tideStubs;\n` + tideSrc).toString('base64'));
 globalThis.__ui = { ...T, selectors: async () => sel, deps, L };
@@ -148,6 +148,9 @@ await check('paying in SPX takes the token\'s own decimals, and the approval is 
   assert.match(calls.asked.at(-1), /You pay: 1000\.5 SPX, plus network gas\./);
   type(input, '1.123456789'); await sleep(500); await tick();
   assert.equal(btn(root, 'JOIN THE POOL').disabled, true, 'more places than SPX has: no quote, no button');
+  assert.match(text(root), /Enter a number like 0\.1, with at most 8 decimals\./, 'and the reader is told why');
+  for (const bad of ['abc', '1.5e3', '-1']) { type(input, bad); await sleep(500); await tick(); assert.match(text(root), /Enter a number like 0\.1/, bad); assert.equal(btn(root, 'JOIN THE POOL').disabled, true); }
+  type(input, ''); await tick(); assert.ok(!/Enter a number/.test(text(root)), 'an empty field is not scolded');
 });
 await check('LEAVE: the plan names the least and the payee, the box is the one worked out here, and LEAVE THE POOL sends the private exit to it', async () => {
   btn(root, 'LEAVE').click(); await tick(); await tick();
