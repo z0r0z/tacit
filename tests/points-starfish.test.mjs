@@ -488,6 +488,7 @@ try {
       'let starfishPoints = null;',
       'if (starfishPoints?.handle(url, res, req)) return;',
       'starfishPoints = startStarfishPoints({',
+      // Only the primary argument names Starfish. The wrapper and fallback list are checked above.
       primary,
     ]);
     assert.deepEqual(lines.filter(bucket), [
