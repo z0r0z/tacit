@@ -441,6 +441,22 @@ test('force rechecks the verified scan after escrow review', async () => {
   assert.equal(sends, 0);
 });
 
+test('an input seen during post review cannot be unlocked by the old confirmation', async () => {
+  globalThis.localStorage = memStorage();
+  const w = stubWallet(), short = w.shortAddress();
+  const payload = '0x' + '00'.repeat(65 + 3 * 32) + h32(6) + '00'.repeat(192);
+  const row = { short, id: 'local:check', kind: 'send', status: 'unsent', payload, direct: true, forced: true, forcedOutcome: 'unknown' };
+  W.pendingPut(short, row);
+  height = 2;
+  await assert.rejects(W.reviewForce(w, row, async () => {
+    await W.scanWallet(w);
+    return true;
+  }), /post changed/);
+  assert.deepEqual(W.pendingRead(short), [row]);
+  await W.reconcilePending(w);
+  assert.deepEqual(W.pendingRead(short), []);
+});
+
 test('wallet: a reverted direct post no longer leaves the balance, even with a stale activity record', async () => {
   globalThis.localStorage = memStorage();
   const w = stubWallet(), short = w.shortAddress();
@@ -454,6 +470,10 @@ test('wallet: a reverted direct post no longer leaves the balance, even with a s
   assert.deepEqual(view.rows, []);
   assert.deepEqual(view.totals, {});
   assert.equal(W.sendLocked(w), false);
+  W.pendingPut(short, { id, forcedOutcome: 'reviewed' });
+  view = await W.view(w);
+  assert.deepEqual(view.rows, []);
+  assert.deepEqual(view.totals, {});
   W.pendingPut(short, { id, forcedTx: '0x' + h32(5), forcedOutcome: 'mined' });
   view = await W.view(w);
   assert.equal(view.totals[1].leaving, 123n);

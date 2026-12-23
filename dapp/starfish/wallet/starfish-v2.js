@@ -268,7 +268,13 @@ const POSTED = 'Posted to Ethereum. A block must now take it.';
 export const POST_UNCERTAIN = 'A post may have been sent. Check your Ethereum wallet. Do not post this spend again.';
 // Either the pre-dispatch reservation or a saved transaction hash protects
 // this spend. The leader's status says nothing about the Ethereum post.
-export const forceOutstanding = row => !!(row.forced || row.forcedTx) && row.forcedOutcome !== 'reverted';
+export const forceOutstanding = row => !!(row.forced || row.forcedTx) &&
+  row.forcedOutcome !== 'reverted' && row.forcedOutcome !== 'reviewed';
+// A manual review is the user's assessment of a missing wallet reply or
+// receipt. It is never a receipt, a cancellation or authority to submit.
+export const canReviewPost = row => (row.kind === 'send' || row.kind === 'deposit') &&
+  !!row.id && !!row.payload && !row.seen && row.status !== 'landed' && !row.uncertain && !row.revertedTx &&
+  forceOutstanding(row) && (row.forcedOutcome === 'unknown' || (row.forcedOutcome == null && !!row.forcedTx));
 const WAITING = 'Accepted. Waiting for confirmation.';
 function acceptedTiming(progress) {
   // a deposit's proof is accepted before its wallet prompt: its wait starts once it is sent
@@ -438,6 +444,13 @@ function withdrawalLabel(row) {
   return [amount == null ? asset : formatValue(amount) + ' ' + asset, when, 'To ' + row.recipient].filter(Boolean).join(' · ');
 }
 const posted = row => forceOutstanding(row) && row.status !== 'landed';
+function postLabel(row) {
+  const asset = V2_ASSETS.find(a => a.id === row.asset)?.symbol;
+  const amount = readNum(row.amount);
+  const when = Number.isFinite(row.forcedAt) ? new Date(row.forcedAt).toLocaleString() : '';
+  return [row.kind === 'deposit' ? 'Deposit post' : 'Spend post', asset && amount != null && formatValue(amount) + ' ' + asset,
+    when, row.recipient && 'To ' + row.recipient, row.forcedTx || 'No transaction hash'].filter(Boolean).join(' · ');
+}
 function reviewableWithdrawal(row, rows) {
   if (row?.kind !== 'send' || row.retryActive || row.status === 'landed') return false;
   if (row.leader === 'paused') return true;
@@ -529,6 +542,7 @@ function progressPanel(label, progress, ctx = null) {
   } else if (progress.stage === 'direct') {
     title = 'Ready to post';
     detail = progress.forcedOutcome === 'reverted' ? 'Ethereum reverted the previous post. The proof is saved on this device.' :
+      progress.forcedOutcome === 'reviewed' ? 'You reviewed the previous post. If it still lands, posting again can cost a second escrow and gas.' :
       'The spend is proven and saved on this device. No leader was asked to submit it.';
     if (progress.recipient) detail = withdrawalLabel(progress) + '. ' + detail;
     force = forceButtons(progress);
@@ -596,7 +610,7 @@ export function confirmV2Spend(i) {
 export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, startFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0, depositIndex: '' };
   let recoveryShown = false;
-  let readPromise = null, balanceWallet = null;
+  let readPromise = null, balanceWallet = null, pendingWallet = null;
   let progressTimer = null;
   let retryTimer = null, retries = 0;
   // What an action has just said (a refusal, a result) is kept for a minute or until the visitor's next action: the card's own refresh, which writes its
@@ -823,6 +837,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       else if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         syncDirect(wallet);
+        pendingWallet = wallet;
         if (pending.value.some(row => row.direct)) directWallet = wallet;
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && unverified(x));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
@@ -1077,6 +1092,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         (pendingCard || result.scanBatch === activeScan?.scanBatch));
     const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress, { state: ui.state, fee: ui.fee, leaders: ui.leaders }) : '')
       + withdrawalList(ui.pending)
+      + (signed && hasRoot() && pendingWallet?.reviewForce && pendingWallet === binding() ? ui.pending.filter(canReviewPost).map(row =>
+        `<p class="v2-note" style="overflow-wrap:anywhere">${esc(postLabel(row))} · <button type="button" class="v2-link" data-v2-check-post="${esc(row.id)}">Review unconfirmed post</button></p>`).join('') : '')
       + (otherSpent ? '<p class="v2-note" role="status"><strong>Input already spent.</strong> The wallet could not verify an earlier payment. Check activity before trying it again.</p>' : '')
       + (ui.mode === 'deposit' && signed && hasRoot() && coverage() ? `<p class="v2-note" data-coverage>${esc(coverage())}</p>` : '')
       + (recoveries.length ? `<div id="deposit-recovery">${recoveries.map(depositRecovery).join('')}</div>` : '');
@@ -1356,6 +1373,25 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     }
     finally { ui.busy = false; keepStatus(); render(); }
   };
+  const checkPost = async id => {
+    const w = binding(), row = ui.pending.find(r => r.id === id);
+    if (ui.busy || !w?.reviewForce || w !== pendingWallet || !row || !canReviewPost(row)) return;
+    const current = () => w === binding() && w === pendingWallet && ui.pending.includes(row);
+    ui.busy = true;
+    try {
+      const ok = await w.reviewForce(row, () => current() && globalThis.confirm?.(
+        `${postLabel(row)}\n\nHave you checked your Ethereum wallet and verified that this post was never sent or was cancelled without a replacement payment? Cancel if pending or unsure.\n\nThis keeps the proof and releases only this post's hold. It sends and cancels nothing. If the post lands, trying again can cost a second escrow and gas.`
+      ) === true && current(), current);
+      if (!ok || !current()) return;
+      ui.rowsSeq++;
+      ui.pending = ui.pending.map(x => x === row ? { ...x, forcedOutcome: 'reviewed' } : x);
+      if (ui.progress?.id === id && ui.progress.payload === row.payload) ui.progress = null;
+      ui.status = 'info:Review saved. Nothing was sent.' + (row.direct ? '' : ' The original spend may still settle.');
+      ui.readAt = 0;
+      keepStatus();
+    } catch (e) { if (current()) { ui.status = 'error:' + e.message; ui.readAt = 0; } }
+    finally { ui.busy = false; render(); }
+  };
   const reviewDeposit = async id => {
     const w = binding();
     if (ui.busy || !w?.reviewDeposit || !globalThis.confirm?.('Have you verified in your Ethereum wallet that this deposit was never sent, failed, or was refunded? This stops repeat warnings for this deposit. Recovery details stay saved.')) return;
@@ -1407,6 +1443,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   };
   const onClick = (e) => {
     ui.keepStatus = 0;
+    const check = e.target.closest?.('[data-v2-check-post]');
+    if (check) { checkPost(check.dataset.v2CheckPost); return; }
     if (e.target.closest?.('[data-v2-unlock]')) { unlockSending(); return; }
     const withdrawal = e.target.closest?.('[data-v2-withdrawal]');
     if (withdrawal) {
