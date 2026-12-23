@@ -108,8 +108,30 @@ Settings, Leaders: add an address (`https://â€¦/v2-beta`, or `http://localhost:â
 (`https://api.tacit.finance/v2-beta`) is on by default; switch it off to send to your own alone. A spend goes to every leader that is on, and any one of
 them can put it in a block. The leaders of the on-chain registry are suggestions only and are never switched on for you.
 
-If no leader takes a spend within an hour, post it to Ethereum yourself (Settings, Post a spend); blocks must then take it. The emergency exit that
-follows a spend still unread after 30 days is in the [build README](../build/tacit-v2-dapp/README.md#limits) and in the site docs.
+### If no leader answers, or every leader is gone
+
+The first section of Settings, "If Tacit goes away", gathers the ways out and shows how each one stands:
+
+1. **Send to a different leader.** Add its address as above and switch the house leader off. The page reads the chain from Ethereum, so nothing else
+   changes.
+2. **Post a spend yourself.** If no leader answers for about five minutes, the card says "Not accepted" and offers "Send it yourself": the spend is posted
+   to the core contract (`force(bytes)`) with an ETH escrow, at least 0.001 ETH, paid to the leader whose block takes it. The spend is then public and
+   linked to your address. Settings offers the same for a spend a leader took that no block has taken after an hour. Blocks must then take posted
+   spends in order.
+3. **Emergency exit.** If a posted spend is still not taken 30 days after it was due, anyone may freeze the chain. The page then commits your payout
+   address (one transaction), waits one hour (the contract's rule), binds your balance to that address (one transaction) and, one day later, pays it
+   out. It publishes two of your keys and links your payout address to your account; the page says so before you start.
+4. **Your own Ethereum node.** Settings, Ethereum endpoints: add your own, and switch on "Trust only my own node" to rely on it alone.
+
+This was rehearsed on a fork of the beta, with the file opened from disk, Tacit's servers blocked and one leader running on the same computer: a
+withdrawal through that leader, that leader switched off, the page offering "Send it yourself" and posting the spend, the chain frozen (the fork's clock
+moved forward 31 days), then the commit, the one-hour wait, the bind and the payout to the account owner. The block proofs were not real on the fork (its
+verifier contracts accept anything), so this tests the app and the contract's timing rules, not the prover.
+
+Not built yet: an exit with no leader at all. The exit asks a leader, any one, for the frozen state and the proofs that a note is unspent; Ethereum checks
+what it gets and refuses anything else.
+
+The limits of the emergency exit are also in the [build README](../build/tacit-v2-dapp/README.md#limits) and in the site docs.
 
 ### Run your own leader
 
