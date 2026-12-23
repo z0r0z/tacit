@@ -1,50 +1,124 @@
-//! Offline tests for the backing ledger and the re-anchoring rule.
-//!
-//! Everything here runs without a prover, a network, or a live pool: the carrier transactions are built
-//! byte-for-byte to Bitcoin's serialization so `cxfer_core::bitcoin` authenticates them for real (txid merkle
-//! path, BIP141 witness commitment), and the pool-side proofs are injected through the crate's two seams. That
-//! is deliberate — it tests the accounting rule this entry owns, not the crypto it hands off.
-
 use super::*;
-use cxfer_core::{commitment_hash, pedersen_commit_xy};
+use cxfer_core::bitcoin::{compute_txid, sha256_once};
+use cxfer_core::commitment_hash;
+use std::cell::Cell;
+use std::collections::HashMap;
 
-const ASSET: [u8; 32] = [0xB7u8; 32];
-const RESERVED: [u8; 32] = [0x07u8; 32];
-
-// ───────────────────────────── Bitcoin plumbing ─────────────────────────────
-
-/// A SegWit transaction: version ‖ marker ‖ flag ‖ 1 input ‖ outputs ‖ 1 witness stack ‖ locktime. The envelope
-/// rides witness item 1, the slot `worker-relay/src/lib/btc-pool-chain.js` reads.
-/// The witness stack the pool actually reads: `[sig, leaf_script, control_block]`. `inputEnvelope` requires at
-/// least three items and reads index 1, so a shorter stack is a spend the pool never sees and `read_exit` must
-/// refuse it.
-fn env_stack(payload: &[u8]) -> Vec<Vec<u8>> {
-    vec![vec![0xFFu8; 32], envelope_script(payload), vec![0x20u8; 33]]
+fn dsha256(b: &[u8]) -> [u8; 32] {
+    sha256_once(&sha256_once(b))
 }
 
-fn segwit_tx(witness_items: &[Vec<u8>], outputs: &[(u64, Vec<u8>)]) -> Vec<u8> {
-    let mut t = vec![0x02u8, 0, 0, 0, 0x00, 0x01, 0x01];
-    t.extend_from_slice(&[0x11u8; 32]); // prevout txid
-    t.extend_from_slice(&0u32.to_le_bytes()); // prevout vout
-    t.push(0x00); // scriptSig len
-    t.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]); // sequence
-    push_varint(&mut t, outputs.len());
-    for (value, spk) in outputs {
-        t.extend_from_slice(&value.to_le_bytes());
-        push_varint(&mut t, spk.len());
-        t.extend_from_slice(spk);
-    }
-    push_varint(&mut t, witness_items.len());
-    for item in witness_items {
-        push_varint(&mut t, item.len());
-        t.extend_from_slice(item);
-    }
-    t.extend_from_slice(&[0, 0, 0, 0]); // locktime
-    t
+const TAC_ASSET: [u8; 32] = [
+    0xf0, 0xbb, 0xe8, 0x68, 0xaf, 0x10, 0xc6, 0xc6, 0x76, 0x52, 0xa9, 0x97, 0x09, 0xbf, 0x32, 0x04,
+    0x8d, 0x1a, 0xa7, 0x19, 0x4e, 0xfe, 0x3e, 0x9a, 0x1e, 0xf1, 0xbd, 0xe4, 0x3f, 0x94, 0x76, 0x2b,
+];
+const OTHER_ASSET: [u8; 32] = [0xBB; 32];
+
+// ───────────────────────────── hex & fixture helpers ─────────────────────────────
+
+fn hex_bytes(s: &str) -> Vec<u8> {
+    let s = s.trim().strip_prefix("0x").unwrap_or(s.trim());
+    assert_eq!(s.len() % 2, 0, "even hex length");
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).expect("hex byte"))
+        .collect()
 }
 
-/// CompactSize, as Bitcoin serializes every count and length. A single byte would silently truncate an envelope
-/// body (well past 0xff bytes) and produce a transaction that does not parse.
+fn hex_arr<const N: usize>(s: &str) -> [u8; N] {
+    let v = hex_bytes(s);
+    assert_eq!(v.len(), N, "hex array length");
+    let mut out = [0u8; N];
+    out.copy_from_slice(&v);
+    out
+}
+
+fn be32(v: u32) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[28..].copy_from_slice(&v.to_be_bytes());
+    out
+}
+
+fn parse_kv_fixture(raw: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (k, v) = line.split_once('=').expect("key=value line");
+        map.insert(k.trim().to_string(), v.trim().to_string());
+    }
+    map
+}
+
+fn load_carrier_from_kv(kv: &HashMap<String, String>) -> CarrierProof {
+    let list32 = |key: &str| -> Vec<[u8; 32]> {
+        let v = &kv[key];
+        if v.is_empty() {
+            return Vec::new();
+        }
+        v.split(',').map(hex_arr::<32>).collect()
+    };
+    CarrierProof {
+        tx: hex_bytes(&kv["tx"]),
+        merkle_index: kv["merkle_index"].parse().expect("merkle_index"),
+        merkle_siblings: list32("merkle_siblings"),
+        confirmed_block_root: hex_arr::<32>(&kv["confirmed_block_root"]),
+        wtxid_siblings: list32("wtxid_siblings"),
+        coinbase: hex_bytes(&kv["coinbase"]),
+        coinbase_txid_siblings: list32("coinbase_txid_siblings"),
+    }
+}
+
+/// Real 825-byte boundary produced by `dapp/btc-pool-zk-boundary.js` `proveBoundary`
+/// (`v = 12345`, `rSecp = 0x1234abcd`). Used in synthetic carrier tests so every test exercises
+/// the real in-crate cross-curve sigma + 64-bit Bulletproofs+ verifier.
+fn real_dapp_boundary_bytes() -> Vec<u8> {
+    const C_SECP: &str = "037f4f02c895d266927f80ef72955fec7e97a4c72e7a9a466605a846d16730871b";
+    const C_BJJ: &str = "483769acfbab8344cca7721c4750dbf3ab2b8d30d366f1c00aab0dfb705c7b9a";
+    const SIGMA: &str = "03342073ede9da9d686e7490617fade3ceae52d656be53418c18f1544bafb17a55766c0eb02b3855b0fe661431e221b4a92591ae3cd9ec8ccc7de3c95cfb26faae2d2d0c2e4b3609fe76ef9da27a02969820f8e97dbd9e964b2ca727a26533174e0df108a7f027d0f0809a2ab56387ad770b4a142e2baa692cfba12cfd2a4451d403c2524a4e62528e03e9050050f1b54809900e923d016f259744ad25f47c8520ca75f6eb639fc4fb";
+    const BPP: &str = "029fcaa4c6b7f88ea22ed45c87c42eb04ec99a6f81ade9c592274d7ea7472acbbf033af0d70dab7b9f5bb9113f1ed491db9b0386a705d556a481197c4433721fa986037053444b0e48afcd4587b20bcd4d74ad262ec4be82dab7430da674a51ed7a0f0415283b10f81fc7eafff7972c3670fbfe9a0cf372d11135ab832c1917c104cb9d4d27b3614e943fac5077de0e096ed712a2fb8d86e273a2769b7e811a3447852784bca6a0f6579151677cefb62c6be184b7661f79e54a034b6a8cb45b870c44d022eb4af8dca078adbbf3f19ef040c90a6b50197315b5440841febea3f8872a207027e86b43c17436f61aa685825b943f1c1537d4e6a0e3ef3d04d76e59b8eabdd750277c6505f1834367a9a227f645ccd5db53bbc5aa9efb524012c52234d5aac1e27036bcc3d4134cedea9ce581ca2b1358f37c915d8a4ec12fde8ef1b6fa5e7f29ec90338b83a49ce18c0f14df8124baeff507afaace42363af900d86834cb51e62f77b02343279d9142478f458e3249923d43c4a03822b276594b96d5957288d9bfc00c4020db69290200f75afc9206c46faed1e57c17cc79d03dcad46d257386eb2a38edd0398435b3dde2fc14bdfcafa76560701cb2a3157df9e503bfec0165961539c49bf03ab5fba9c22c27b4b1c35de796d64dec8c945b7a5e87dc89ba9ca3f2f91aaa55703a2e758e95317d06fcf853308465e5f398de2e72f4d5a0d82495015df829862d103a66e6834962db03f0231ccd27a9ebff420205fe6be233312b51bf5004f9af464035786e013776dac0b0d5bcc9d072b88ed91b5b1246c0c5b30f105effea7acf03c";
+    let mut out = hex_bytes(C_SECP);
+    out.extend_from_slice(&hex_bytes(C_BJJ));
+    out.extend_from_slice(&hex_bytes(SIGMA));
+    out.extend_from_slice(&hex_bytes(BPP));
+    assert_eq!(out.len(), BOUNDARY_LEN);
+    out
+}
+
+/// Second distinct real 825-byte prover boundary extracted from `real_prover_envelope.hex` (`v = 500`).
+fn second_dapp_boundary_bytes() -> Vec<u8> {
+    let env = hex_bytes(include_str!("real_prover_envelope.hex"));
+    let body = parse_spend(&env).expect("real prover envelope");
+    let ex = body.exit.expect("exit");
+    let mut out = Vec::with_capacity(BOUNDARY_LEN);
+    out.extend_from_slice(&ex.boundary.c_secp);
+    out.extend_from_slice(&ex.boundary.c_bjj);
+    out.extend_from_slice(ex.boundary.proof);
+    assert_eq!(out.len(), BOUNDARY_LEN);
+    out
+}
+
+/// Canonical 89-byte pool output with a valid compressed secp256k1 point (`pk_eph`) and canonical non-zero `leaf`.
+fn sample_pool_output(tag: u8) -> [u8; POOL_OUTPUT_LEN] {
+    let mut out = [0u8; POOL_OUTPUT_LEN];
+    out[31] = tag.max(1); // small non-zero < P_FR
+                          // Use the generator G (valid compressed secp256k1 point) as pk_eph.
+    let g = hex_arr::<33>("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
+    out[32..65].copy_from_slice(&g);
+    out[65..].fill(tag);
+    out
+}
+
+fn sample_nf(tag: u8) -> [u8; 32] {
+    let mut nf = [0u8; 32];
+    nf[30] = 0x11;
+    nf[31] = tag.max(1);
+    nf
+}
+
+// ───────────────────────────── synthetic SegWit block & envelope builders ─────────────────────────────
+
 fn push_varint(out: &mut Vec<u8>, v: usize) {
     if v < 0xfd {
         out.push(v as u8);
@@ -57,2149 +131,1560 @@ fn push_varint(out: &mut Vec<u8>, v: usize) {
     }
 }
 
-/// The coinbase of a one-transaction block: a BIP141 commitment output over `tx`'s real witness, plus the
-/// reserved-value witness item. Deterministic, so a test can rebuild it to read its txid.
-fn coinbase_for(tx: &[u8]) -> Vec<u8> {
-    let witness_root = cxfer_core::bitcoin::compute_merkle_root(&[
-        [0u8; 32],
-        cxfer_core::bitcoin::double_sha256(tx),
-    ]);
-    let mut pre = [0u8; 64];
-    pre[..32].copy_from_slice(&witness_root);
-    pre[32..].copy_from_slice(&RESERVED);
-    let commitment = cxfer_core::bitcoin::double_sha256(&pre);
-
-    let mut cb = vec![0x02u8, 0, 0, 0, 0x00, 0x01, 0x01];
-    cb.extend_from_slice(&[0u8; 32]); // coinbase prevout txid
-    cb.extend_from_slice(&0xffffffffu32.to_le_bytes()); // coinbase prevout vout
-    cb.push(0x00); // scriptSig len
-    cb.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]); // sequence
-    cb.push(0x01); // one output
-    cb.extend_from_slice(&0u64.to_le_bytes());
-    cb.push(0x26); // 38-byte commitment script
-    cb.extend_from_slice(&[0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed]);
-    cb.extend_from_slice(&commitment);
-    cb.push(0x01); // one witness item: the reserved value
-    cb.push(0x20);
-    cb.extend_from_slice(&RESERVED);
-    cb.extend_from_slice(&[0, 0, 0, 0]);
-    cb
-}
-
-/// The `h_anchor` a carrier's spend envelope proves against, read out of the transaction the same way
-/// `read_exit` reads it. `None` when the carrier holds no parseable `T_BTC_SPEND`.
-fn h_anchor_of(tx: &[u8]) -> Option<u32> {
-    let inputs = cxfer_core::bitcoin::extract_inputs(tx)?;
-    for vin in 0..inputs.len() {
-        if let Some(p) = envelope_of_input(tx, vin) {
-            if let Some(b) = parse_spend(&p) {
-                return Some(b.h_anchor);
-            }
-        }
+fn push_script_data(out: &mut Vec<u8>, data: &[u8]) {
+    if data.is_empty() {
+        out.push(0x00);
+    } else if data.len() <= 0x4b {
+        out.push(data.len() as u8);
+    } else if data.len() <= 0xff {
+        out.push(0x4c);
+        out.push(data.len() as u8);
+    } else {
+        out.push(0x4d);
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
     }
-    None
+    out.extend_from_slice(data);
 }
 
-/// A witness for `tx` as the second transaction of a two-leaf block, every path derived from the bytes.
-fn witness_for(tx: &[u8], pool_root: [u8; 32], value: u64, blinding: [u8; 32]) -> ExitWitness {
-    let cb = coinbase_for(tx);
-    let cb_txid = cxfer_core::bitcoin::compute_txid(&cb).unwrap();
-    let txid = cxfer_core::bitcoin::compute_txid(tx).unwrap();
-    let root = cxfer_core::bitcoin::compute_merkle_root(&[cb_txid, txid]);
-    ExitWitness {
-        tx: tx.to_vec(),
-        vin: 0,
-        // the coinbase wtxid is 0 and it sits at index 0, so the tx's sibling at index 1 is zero
-        wtxid_siblings: vec![[0u8; 32]],
-        coinbase: cb,
-        // the coinbase's sibling at index 0 is the tx under test
-        coinbase_txid_siblings: vec![txid],
-        merkle_index: 1,
-        merkle_siblings: vec![cb_txid],
-        confirmed_block_root: root,
-        // The block height is derived from the spend's own `h_anchor` so every fixture sits inside the
-        // pool's 144-block window: the carrier confirms one block after the anchor it proves against.
-        confirmed_block_height: h_anchor_of(tx).map(|h| h + 1).unwrap_or(800_001),
-        pool_root,
-        value,
-        blinding,
-    }
-}
-
-/// `<xonly> OP_CHECKSIG OP_FALSE OP_IF "TACIT" 0x01 <payload> OP_ENDIF`: the script a Tacit envelope rides.
-fn envelope_script(payload: &[u8]) -> Vec<u8> {
-    let mut s = vec![0x20];
-    s.extend_from_slice(&[0x22u8; 32]);
+fn encode_envelope_script(payload: &[u8]) -> Vec<u8> {
+    let mut s = Vec::with_capacity(64 + payload.len());
+    s.push(0x20);
+    s.extend_from_slice(&[0x42; 32]); // 32-byte x-only pubkey
     s.push(0xac); // OP_CHECKSIG
     s.push(0x00); // OP_FALSE
     s.push(0x63); // OP_IF
-    for part in [b"TACIT".to_vec(), vec![0x01], payload.to_vec()] {
-        push_data(&mut s, &part);
+    push_script_data(&mut s, b"TACIT");
+    push_script_data(&mut s, &[0x01]);
+    for chunk in payload.chunks(520) {
+        push_script_data(&mut s, chunk);
     }
     s.push(0x68); // OP_ENDIF
     s
 }
 
-fn push_data(s: &mut Vec<u8>, data: &[u8]) {
-    if data.len() <= 0x4b {
-        s.push(data.len() as u8);
-    } else if data.len() <= 0xff {
-        s.push(0x4c);
-        s.push(data.len() as u8);
-    } else {
-        s.push(0x4d);
-        s.extend_from_slice(&(data.len() as u16).to_le_bytes());
-    }
-    s.extend_from_slice(data);
-}
-
-fn p2tr_script(key: &[u8; 32]) -> Vec<u8> {
-    let mut s = vec![0x51, 0x20];
-    s.extend_from_slice(key);
-    s
-}
-
-// ───────────────────────────── pool payloads ─────────────────────────────
-
-fn boundary_bytes(c_secp: &[u8; 33], c_bjj: &[u8; 32]) -> Vec<u8> {
-    let mut b = Vec::with_capacity(BOUNDARY_LEN);
-    b.extend_from_slice(c_secp);
-    b.extend_from_slice(c_bjj);
-    b.extend_from_slice(&[0x5Eu8; 169 + 591]); // sigma ‖ bpp: opaque here, the caller's seam owns them
-    b
-}
-
-/// A compressed secp commitment for `value`: a real curve point, so `commitment_hash_compressed` accepts it.
-fn c_secp_of(value: u64, blinding: &[u8; 32]) -> [u8; 33] {
-    let enc = {
-        let c = cxfer_core::pedersen_commit_xy(value, blinding);
-        c
-    };
-    let _ = enc;
-    // `commitment_hash_compressed` decompresses, so build the compressed form from the uncompressed (Cx, Cy)
-    // the crate exposes: prefix 0x02 with Cx is a valid point iff Cy is even. Use the crate's own compressor.
-    let (cx, cy) = cxfer_core::pedersen_commit_xy(value, blinding);
-    let mut buff = [0u8; 33];
-    buff[0] = if cy[31] & 1 == 0 { 0x02 } else { 0x03 };
-    buff[1..].copy_from_slice(&cx);
-    buff
-}
-
-/// A `T_BTC_SPEND` payload with `has_exit = 1`, encoded exactly as §3 lays it out.
-#[allow(clippy::too_many_arguments)]
-fn spend_with_exit(
-    asset: &[u8; 32],
-    h_anchor: u32,
-    nf: &[[u8; 32]],
-    exit_vout: u32,
-    c_secp: &[u8; 33],
-    dest_spk_hash: &[u8; 32],
-    boundary: &[u8],
-) -> Vec<u8> {
-    assert_eq!(boundary.len(), BOUNDARY_LEN);
-    let mut exit = Vec::with_capacity(EXIT_LEN);
-    exit.extend_from_slice(&exit_vout.to_le_bytes());
-    exit.extend_from_slice(dest_spk_hash);
-    exit.extend_from_slice(boundary);
-    assert_eq!(exit.len(), EXIT_LEN);
-    let _ = c_secp;
-
-    let mut b = vec![T_BTC_SPEND];
-    b.extend_from_slice(asset);
-    b.extend_from_slice(&h_anchor.to_le_bytes());
-    b.extend_from_slice(&[0u8; BIND_LEN]); // bind = none
-    b.push(nf.len() as u8);
-    for n in nf {
-        b.extend_from_slice(n);
-    }
-    b.push(0); // n_out = 0
-    b.push(1); // has_exit
-    b.extend_from_slice(&exit);
-    b.push(0); // has_want
-    b.extend_from_slice(&64u16.to_le_bytes()); // proof_len
-    b.extend_from_slice(&[0x77u8; 64]); // proof (opaque: the seam verifies it)
-    b
-}
-
-/// A `T_BTC_SPEND` carrying both an exit and a want, for the check that an unsatisfied want makes the pool
-/// reject the whole spend — and with it the exit.
-fn spend_with_exit_and_want(
-    asset: &[u8; 32],
-    h_anchor: u32,
-    nf: &[[u8; 32]],
-    exit_vout: u32,
-    dest_spk_hash: &[u8; 32],
-    boundary: &[u8],
-    want: &[u8],
-) -> Vec<u8> {
-    assert_eq!(boundary.len(), BOUNDARY_LEN);
-    assert_eq!(want.len(), WANT_LEN);
-    let mut exit = Vec::with_capacity(EXIT_LEN);
-    exit.extend_from_slice(&exit_vout.to_le_bytes());
-    exit.extend_from_slice(dest_spk_hash);
-    exit.extend_from_slice(boundary);
-
-    let mut b = vec![T_BTC_SPEND];
-    b.extend_from_slice(asset);
-    b.extend_from_slice(&h_anchor.to_le_bytes());
-    b.extend_from_slice(&[0u8; BIND_LEN]);
-    b.push(nf.len() as u8);
-    for n in nf {
-        b.extend_from_slice(n);
-    }
-    b.push(0); // n_out = 0
-    b.push(1); // has_exit
-    b.extend_from_slice(&exit);
-    b.push(1); // has_want
-    b.extend_from_slice(want);
-    b.extend_from_slice(&64u16.to_le_bytes());
-    b.extend_from_slice(&[0x77u8; 64]);
-    b
-}
-
-/// A payload that burns its inputs and creates nothing: no exit, so nothing to anchor.
-fn spend_without_exit(asset: &[u8; 32], nf: &[u8; 32]) -> Vec<u8> {
-    let mut b = vec![T_BTC_SPEND];
-    b.extend_from_slice(asset);
-    b.extend_from_slice(&1u32.to_le_bytes());
-    b.extend_from_slice(&[0u8; BIND_LEN]);
-    b.push(1);
-    b.extend_from_slice(nf);
-    b.push(0); // n_out
-    b.push(0); // has_exit
-    b.push(0); // has_want
-    b.extend_from_slice(&64u16.to_le_bytes());
-    b.extend_from_slice(&[0x77u8; 64]);
-    b
-}
-
-/// The whole exit fixture: a synthetic `T_BTC_SPEND` carrying an exit, riding a real SegWit carrier in a real
-/// one-transaction block, so every Bitcoin check in `read_exit` runs for real.
-struct Fixture {
-    w: ExitWitness,
-    commitment: [u8; 32],
-    dest_spk: Vec<u8>,
-}
-
-fn exit_fixture(value: u64, blind: [u8; 32], h_anchor: u32, exit_vout: u32) -> Fixture {
-    let (cx, cy) = pedersen_commit_xy(value, &blind);
-    let c_secp = c_secp_of(value, &blind);
-    let dest_spk = p2tr_script(&[0x44u8; 32]);
-    let dest_spk_hash = cxfer_core::bitcoin::sha256_once(&dest_spk);
-    let boundary = boundary_bytes(&c_secp, &[0x66u8; 32]);
-    let body = spend_with_exit(
-        &ASSET,
-        h_anchor,
-        &[[0xA1u8; 32], [0xA2u8; 32]],
-        exit_vout,
-        &c_secp,
-        &dest_spk_hash,
-        &boundary,
-    );
-    // The exit names vout `exit_vout`, so the carrier must HAVE that output and it must pay `dest_spk`:
-    // `read_exit` binds both: a free `exit_vout` would let one exit fork into many anchors. Outputs before it are
-    // strangers, so a vout that names the wrong index fails on the script hash rather than by accident.
-    let mut outs: Vec<(u64, Vec<u8>)> = (0..exit_vout)
-        .map(|i| (0u64, p2tr_script(&[0x50u8 + i as u8; 32])))
-        .collect();
-    outs.push((0u64, dest_spk.clone()));
-    let tx = segwit_tx(&env_stack(&body), &outs);
-    let w = witness_for(&tx, [0x99u8; 32], value, blind);
-    Fixture {
-        w,
-        commitment: commitment_hash(&cx, &cy),
-        dest_spk,
-    }
-}
-
-/// Fund a ledger the way the crate allows: through `credit_shield`, with a shield whose boundary opens to the
-/// value. `fund` is private precisely so a test cannot mint backing out of nothing.
-fn fund_via_shield(l: &mut BackingLedger, asset: &[u8; 32], value: u64) {
-    let c_secp = c_secp_of(value, &[0x0Fu8; 32]);
-    let boundary = boundary_bytes(&c_secp, &[0x0Eu8; 32]);
-    let mut b = vec![T_BTC_SHIELD];
-    b.extend_from_slice(asset);
-    b.push(1); // n_in
-    b.push(1); // n_out
-    b.extend_from_slice(&[0x01; POOL_OUTPUT_LEN]);
-    b.extend_from_slice(&boundary);
-    b.extend_from_slice(&[0x09; KERNEL_SIG_LEN]);
-    b.extend_from_slice(&0u16.to_le_bytes()); // proof_len
-    let body = ShieldBody::parse(&b).expect("canonical shield");
-    assert_eq!(
-        credit_shield(
-            l,
-            asset,
-            &body,
-            value,
-            &[0x0Fu8; 32],
-            &[0x42u8; 32],
-            &|_, _| true,
-            &|_, _, _| true
-        ),
-        Some(()),
-        "the shield fixture must credit"
-    );
-}
-
-/// A SegWit transaction with many inputs, each carrying its own witness stack. `segwit_tx` above is the
-/// one-input shape every fixture used; the three checks added for §10 risk 6 are all about the *carrier*, so
-/// they need a carrier that can hold more than one envelope.
-fn segwit_tx_multi(
-    inputs: &[([u8; 32], u32, Vec<Vec<u8>>)],
+/// Build a canonical SegWit transaction with explicit inputs, outputs `(sats, spk)`, and per-input witness stacks.
+fn build_segwit_tx(
+    inputs: &[([u8; 32], u32)],
     outputs: &[(u64, Vec<u8>)],
+    witnesses: &[Vec<Vec<u8>>],
 ) -> Vec<u8> {
-    let mut t = vec![0x02u8, 0, 0, 0, 0x00, 0x01];
-    push_varint(&mut t, inputs.len());
-    for (txid, vout, _) in inputs {
-        t.extend_from_slice(txid);
-        t.extend_from_slice(&vout.to_le_bytes());
-        t.push(0x00); // scriptSig len
-        t.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(inputs.len(), witnesses.len());
+    let mut tx = Vec::new();
+    tx.extend_from_slice(&2u32.to_le_bytes()); // version
+    tx.push(0x00); // marker
+    tx.push(0x01); // flag
+    push_varint(&mut tx, inputs.len());
+    for (prev_txid, prev_vout) in inputs {
+        tx.extend_from_slice(prev_txid);
+        tx.extend_from_slice(&prev_vout.to_le_bytes());
+        tx.push(0x00); // empty scriptSig
+        tx.extend_from_slice(&0xffff_fffdu32.to_le_bytes());
     }
-    push_varint(&mut t, outputs.len());
-    for (value, spk) in outputs {
-        t.extend_from_slice(&value.to_le_bytes());
-        push_varint(&mut t, spk.len());
-        t.extend_from_slice(spk);
+    push_varint(&mut tx, outputs.len());
+    for (sats, spk) in outputs {
+        tx.extend_from_slice(&sats.to_le_bytes());
+        push_varint(&mut tx, spk.len());
+        tx.extend_from_slice(spk);
     }
-    for (_, _, witness) in inputs {
-        push_varint(&mut t, witness.len());
-        for item in witness {
-            push_varint(&mut t, item.len());
-            t.extend_from_slice(item);
+    for stack in witnesses {
+        push_varint(&mut tx, stack.len());
+        for item in stack {
+            push_varint(&mut tx, item.len());
+            tx.extend_from_slice(item);
         }
     }
-    t.extend_from_slice(&[0, 0, 0, 0]); // locktime
-    t
+    tx.extend_from_slice(&0u32.to_le_bytes()); // locktime
+    tx
 }
 
-/// A `T_BTC_SPEND` payload with a caller-chosen `bind` and `want`, encoded exactly as §3 lays it out.
+fn envelope_witness_stack(payload: &[u8]) -> Vec<Vec<u8>> {
+    vec![
+        vec![0xaa; 64],
+        encode_envelope_script(payload),
+        vec![0xc0; 33],
+    ]
+}
+
+fn plain_witness_stack() -> Vec<Vec<u8>> {
+    vec![vec![0x01; 64], vec![0x02; 33]]
+}
+
+/// Wrap `tx` inside a valid 2-tx Bitcoin block (coinbase at index 0, `tx` at index 1) with a real BIP141
+/// witness commitment in the coinbase.
+fn commit_tx_in_block(tx: Vec<u8>) -> CarrierProof {
+    let txid = compute_txid(&tx).expect("txid");
+    let wtxid = dsha256(&tx);
+
+    // Witness merkle root of [0x00..00, wtxid]
+    let mut wpair = [0u8; 64];
+    wpair[32..].copy_from_slice(&wtxid);
+    let wroot = dsha256(&wpair);
+
+    // BIP141 commitment: dsha256(wroot || witness_reserved_value = 0x00..00)
+    let mut commit_pre = [0u8; 64];
+    commit_pre[..32].copy_from_slice(&wroot);
+    let commitment = dsha256(&commit_pre);
+
+    let mut cb_spk = Vec::with_capacity(38);
+    cb_spk.extend_from_slice(&[0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed]);
+    cb_spk.extend_from_slice(&commitment);
+
+    let mut coinbase = Vec::new();
+    coinbase.extend_from_slice(&2u32.to_le_bytes());
+    coinbase.push(0x00);
+    coinbase.push(0x01);
+    coinbase.push(0x01); // 1 input
+    coinbase.extend_from_slice(&[0u8; 32]);
+    coinbase.extend_from_slice(&0xffff_ffffu32.to_le_bytes());
+    coinbase.push(0x04);
+    coinbase.extend_from_slice(&[0x03, 0x01, 0x02, 0x03]);
+    coinbase.extend_from_slice(&0xffff_ffffu32.to_le_bytes());
+    coinbase.push(0x01); // 1 output
+    coinbase.extend_from_slice(&0u64.to_le_bytes());
+    push_varint(&mut coinbase, cb_spk.len());
+    coinbase.extend_from_slice(&cb_spk);
+    coinbase.push(0x01); // 1 witness item (reserved value)
+    coinbase.push(0x20);
+    coinbase.extend_from_slice(&[0u8; 32]);
+    coinbase.extend_from_slice(&0u32.to_le_bytes());
+
+    let cb_txid = compute_txid(&coinbase).expect("cb_txid");
+    let mut tpair = [0u8; 64];
+    tpair[..32].copy_from_slice(&cb_txid);
+    tpair[32..].copy_from_slice(&txid);
+    let block_root = dsha256(&tpair);
+
+    CarrierProof {
+        tx,
+        merkle_index: 1,
+        merkle_siblings: vec![cb_txid],
+        confirmed_block_root: block_root,
+        wtxid_siblings: vec![[0u8; 32]],
+        coinbase,
+        coinbase_txid_siblings: vec![txid],
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn spend_full(
+fn encode_spend_payload(
     asset: &[u8; 32],
     h_anchor: u32,
     bind: &[u8; BIND_LEN],
-    nf: &[[u8; 32]],
-    exit_vout: Option<u32>,
-    dest_spk_hash: &[u8; 32],
-    boundary: &[u8],
-    want: Option<&[u8; WANT_LEN]>,
+    nfs: &[[u8; 32]],
+    outputs: &[[u8; POOL_OUTPUT_LEN]],
+    exit: Option<(u32, [u8; 32], &[u8])>,
+    want: Option<(u32, u64, [u8; 32])>,
+    proof: &[u8],
 ) -> Vec<u8> {
-    let mut b = vec![T_BTC_SPEND];
-    b.extend_from_slice(asset);
-    b.extend_from_slice(&h_anchor.to_le_bytes());
-    b.extend_from_slice(bind);
-    b.push(nf.len() as u8);
-    for n in nf {
-        b.extend_from_slice(n);
+    let mut p = Vec::new();
+    p.push(T_BTC_SPEND);
+    p.extend_from_slice(asset);
+    p.extend_from_slice(&h_anchor.to_le_bytes());
+    p.extend_from_slice(bind);
+    p.push(nfs.len() as u8);
+    for nf in nfs {
+        p.extend_from_slice(nf);
     }
-    b.push(0); // n_out = 0
-    match exit_vout {
-        None => b.push(0),
-        Some(v) => {
-            b.push(1);
-            b.extend_from_slice(&v.to_le_bytes());
-            b.extend_from_slice(dest_spk_hash);
-            b.extend_from_slice(boundary);
+    p.push(outputs.len() as u8);
+    for o in outputs {
+        p.extend_from_slice(o);
+    }
+    match exit {
+        None => p.push(0),
+        Some((vout, spk_hash, bd)) => {
+            p.push(1);
+            p.extend_from_slice(&vout.to_le_bytes());
+            p.extend_from_slice(&spk_hash);
+            p.extend_from_slice(bd);
         }
     }
     match want {
-        None => b.push(0),
-        Some(w) => {
-            b.push(1);
-            b.extend_from_slice(w);
+        None => p.push(0),
+        Some((vout, value, spk_hash)) => {
+            p.push(1);
+            p.extend_from_slice(&vout.to_le_bytes());
+            p.extend_from_slice(&value.to_le_bytes());
+            p.extend_from_slice(&spk_hash);
         }
     }
-    b.extend_from_slice(&64u16.to_le_bytes());
-    b.extend_from_slice(&[0x77u8; 64]);
-    b
+    p.extend_from_slice(&(proof.len() as u16).to_le_bytes());
+    p.extend_from_slice(proof);
+    p
 }
 
-// ───────────────────────────── the ledger ─────────────────────────────
-
-#[test]
-fn ledger_refuses_unfunded_and_never_partially_books() {
-    let mut l = BackingLedger::default();
-    let a = ExitAnchor {
-        outpoint: [1u8; 32],
-        commitment: [2u8; 32],
-        asset: ASSET,
-        value: 100,
-    };
-    assert_eq!(admit_exit(&mut l, &a, &ASSET), None, "nothing funded yet");
-    assert_eq!((l.funded, l.exited), (0, 0), "a refused exit books nothing");
-
-    fund_via_shield(&mut l, &ASSET, 70);
-    assert_eq!(
-        admit_exit(&mut l, &a, &ASSET),
-        None,
-        "70 does not cover 100"
-    );
-    assert_eq!(l.exited, 0, "still nothing booked");
-
-    fund_via_shield(&mut l, &ASSET, 30);
-    assert_eq!(
-        admit_exit(&mut l, &a, &ASSET),
-        Some(()),
-        "70 + 30 covers 100"
-    );
-    assert_eq!((l.funded, l.exited, l.available()), (100, 100, 0));
+fn encode_agg_payload(wrap: u8, n: u8, proof: &[u8]) -> Vec<u8> {
+    let mut p = Vec::with_capacity(5 + proof.len());
+    p.push(T_BTC_AGG);
+    p.push(wrap);
+    p.push(n);
+    p.extend_from_slice(&(proof.len() as u16).to_le_bytes());
+    p.extend_from_slice(proof);
+    p
 }
 
-#[test]
-fn ledger_cannot_be_drained_past_its_funding() {
-    let mut l = BackingLedger::default();
-    fund_via_shield(&mut l, &ASSET, 1000);
-    for i in 0..10u8 {
-        assert_eq!(l.debit(&[i; 32], &[i.wrapping_add(1); 32], 100), Some(()));
+fn encode_shield_payload(
+    asset: &[u8; 32],
+    n_in: u8,
+    outputs: &[[u8; POOL_OUTPUT_LEN]],
+    boundary: &[u8],
+    kernel_sig: &[u8; 64],
+    proof: &[u8],
+) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.push(T_BTC_SHIELD);
+    p.extend_from_slice(asset);
+    p.push(n_in);
+    p.push(outputs.len() as u8);
+    for o in outputs {
+        p.extend_from_slice(o);
     }
-    assert_eq!(l.available(), 0);
-    assert_eq!(
-        l.debit(&[0xFF; 32], &[0xFE; 32], 1),
-        None,
-        "an eleventh exit is refused, not clamped"
-    );
-    assert_eq!(l.exited, 1000, "the refused one debited nothing");
+    p.extend_from_slice(boundary);
+    p.extend_from_slice(kernel_sig);
+    p.extend_from_slice(&(proof.len() as u16).to_le_bytes());
+    p.extend_from_slice(proof);
+    p
 }
 
+// ═══════════════════════ 1. REAL BITCOIN MAINNET FIXTURES ═══════════════════════
+
+/// Real Bitcoin mainnet genesis `T_BTC_SHIELD` (block 969148, tx `2556426c...`):
+/// proves full BIP141 inclusion, canonical §3 parsing, in-crate BIP-340 kernel conservation against the real
+/// parent `T_CXFER` commitment `C_in` (`09e57853...:0`), in-crate sigma + 64-bit BP+ boundary verification,
+/// Poseidon leaf append matching the mainnet indexer's leaf #0, idempotence, and tamper refusal — all with
+/// **zero private openings**.
 #[test]
-fn the_same_exit_cannot_back_two_debits() {
-    // Re-folding a block must not spend the backing twice. The counters alone cannot tell a re-fold from a
-    // second exit, so the outpoint set is what makes the transition idempotent.
-    let mut l = BackingLedger::default();
-    fund_via_shield(&mut l, &ASSET, 1000);
-    let a = ExitAnchor {
-        outpoint: [0x11; 32],
-        commitment: [0x22; 32],
-        asset: ASSET,
-        value: 400,
-    };
-    assert_eq!(admit_exit(&mut l, &a, &ASSET), Some(()));
+fn mainnet_genesis_shield_block_969148_verifies_end_to_end() {
+    let kv = parse_kv_fixture(include_str!("mainnet_shield_969148.fixture"));
+    let carrier = load_carrier_from_kv(&kv);
+    let c_in = hex_arr::<33>(&kv["input_commitments"]);
+
+    let inputs = cxfer_core::bitcoin::extract_inputs(&carrier.tx).expect("mainnet inputs");
     assert_eq!(
-        admit_exit(&mut l, &a, &ASSET),
-        None,
-        "the same exit twice is refused"
-    );
-    assert_eq!(l.exited, 400, "and debited nothing the second time");
-    assert_eq!(l.exited_at.len(), 1);
-
-    // A different exit at a different outpoint still books.
-    let b = ExitAnchor {
-        outpoint: [0x33; 32],
-        commitment: [0x44; 32],
-        asset: ASSET,
-        value: 400,
-    };
-    assert_eq!(admit_exit(&mut l, &b, &ASSET), Some(()));
-    assert_eq!((l.funded, l.exited, l.available()), (1000, 800, 200));
-}
-
-#[test]
-fn ledger_fund_saturates_and_value_zero_is_never_an_anchor() {
-    let mut l = BackingLedger {
-        funded: u128::MAX - 1,
-        exited: 0,
-        shielded: BTreeSet::new(),
-        exited_at: BTreeSet::new(),
-        exited_notes: BTreeSet::new(),
-    };
-    fund_via_shield(&mut l, &ASSET, 10);
-    assert_eq!(l.funded, u128::MAX, "saturates rather than wrapping");
-    let zero = ExitAnchor {
-        outpoint: [3u8; 32],
-        commitment: [4u8; 32],
-        asset: ASSET,
-        value: 0,
-    };
-    assert_eq!(
-        admit_exit(&mut l, &zero, &ASSET),
-        None,
-        "a zero-value exit backs nothing"
-    );
-}
-
-// ───────────────────────────── boundaries ─────────────────────────────
-
-/// A `T_BTC_SHIELD` payload of the shape §3 gives, carrying whatever boundary and proof the test wants.
-fn shield_payload(boundary: &[u8], proof: &[u8]) -> Vec<u8> {
-    let mut b = vec![T_BTC_SHIELD];
-    b.extend_from_slice(&[0xaa; 32]); // asset
-    b.push(1); // n_in
-    b.push(1); // n_out
-    b.extend_from_slice(&[0x01; POOL_OUTPUT_LEN]); // one pool output
-    b.extend_from_slice(boundary);
-    b.extend_from_slice(&[0x09; KERNEL_SIG_LEN]); // kernel_sig
-    b.extend_from_slice(&(proof.len() as u16).to_le_bytes());
-    b.extend_from_slice(proof);
-    b
-}
-
-#[test]
-fn shield_parse_reads_the_layout_and_refuses_non_canonical_shapes() {
-    let bytes = boundary_bytes(&[0x02u8; 33], &[0x03u8; 32]);
-    let payload = shield_payload(&bytes, &[0x07; 5]);
-    let body = ShieldBody::parse(&payload).expect("a canonical shield");
-    assert_eq!(body.asset, [0xaa; 32]);
-    assert_eq!(body.outputs.len(), 1);
-    assert_eq!(body.boundary.c_bjj, [0x03u8; 32]);
-    assert_eq!(body.proof, &[0x07; 5]);
-    assert_eq!(
-        body.body.len(),
-        1 + 32 + 1 + 1 + POOL_OUTPUT_LEN + BOUNDARY_LEN
-    );
-
-    let mut wrong_op = payload.clone();
-    wrong_op[0] = T_BTC_SPEND;
-    assert!(
-        ShieldBody::parse(&wrong_op).is_none(),
-        "a spend is not a shield"
-    );
-
-    let mut zero_in = payload.clone();
-    zero_in[33] = 0;
-    assert!(ShieldBody::parse(&zero_in).is_none(), "n_in = 0");
-
-    let mut too_many_in = payload.clone();
-    too_many_in[33] = (SHIELD_MAX_IN + 1) as u8;
-    assert!(
-        ShieldBody::parse(&too_many_in).is_none(),
-        "n_in past the cap"
-    );
-
-    let mut zero_out = payload.clone();
-    zero_out[34] = 0;
-    assert!(ShieldBody::parse(&zero_out).is_none(), "n_out = 0");
-
-    // every truncation of a canonical payload is refused, never read as a shorter valid one
-    for n in 0..payload.len() {
-        assert!(
-            ShieldBody::parse(&payload[..n]).is_none(),
-            "truncated at {n}"
-        );
-    }
-    // and a trailing byte is refused
-    let mut trailing = payload.clone();
-    trailing.push(0);
-    assert!(ShieldBody::parse(&trailing).is_none(), "trailing bytes");
-}
-
-#[test]
-fn credit_shield_requires_a_matching_boundary() {
-    let bytes = boundary_bytes(&[0x02u8; 33], &[0x03u8; 32]);
-    let payload = shield_payload(&bytes, &[0x07; 5]);
-    let body = ShieldBody::parse(&payload).unwrap();
-    let blind = [0x11u8; 32];
-    let root = [0x42u8; 32];
-    let mut l = BackingLedger::default();
-
-    let pool_yes: ShieldProofCheck<'_> = &|_: &ShieldBody<'_>, r: &[u8; 32]| r == &root;
-    let pool_no: ShieldProofCheck<'_> = &|_: &ShieldBody<'_>, _: &[u8; 32]| false;
-
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &body.asset,
-            &body,
-            0,
-            &blind,
-            &root,
-            pool_yes,
-            &|_, _, _| true
-        ),
-        None,
-        "a shield that moved nothing"
-    );
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &body.asset,
-            &body,
-            500,
-            &blind,
-            &root,
-            pool_yes,
-            &|_, _, _| false
-        ),
-        None,
-        "a boundary that does not open"
-    );
-    assert_eq!(
-        credit_shield(&mut l, &body.asset, &body, 500, &blind, &root, pool_no, &|_, _, _| true),
-        None,
-        "a pool proof that did not verify: this is the only way value enters, so it has to be checked here"
-    );
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &[0xff; 32],
-            &body,
-            500,
-            &blind,
-            &root,
-            pool_yes,
-            &|_, _, _| true
-        ),
-        None,
-        "a shield of another asset cannot fund this fold"
-    );
-    assert_eq!(l.funded, 0, "none of the refusals funded anything");
-
-    let ok = |b: &Boundary<'_>, v: u64, bl: &[u8; 32]| {
-        b.c_bjj == [0x03u8; 32] && v == 500 && bl == &blind
-    };
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &body.asset,
-            &body,
-            500,
-            &blind,
-            &root,
-            pool_yes,
-            &ok
-        ),
-        Some(())
-    );
-    assert_eq!(l.funded, 500);
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &body.asset,
-            &body,
-            500,
-            &blind,
-            &root,
-            pool_yes,
-            &ok
-        ),
-        None,
-        "re-folding the same shield must not mint backing"
-    );
-    assert_eq!(l.funded, 500, "and credited nothing the second time");
-}
-
-/// The three checks that make `read_exit` agree with the pool's `acceptSpend`: the witness shape it reads, an
-/// unsatisfied `want`, and the `h_anchor` window. Each is a way to anchor an exit riding a spend the live pool
-/// rejects, which would count one pool note twice.
-#[test]
-fn read_exit_refuses_a_spend_the_live_pool_would_reject() {
-    let value = 900u64;
-    let blind = [0x11u8; 32];
-    let h = 800_000u32;
-    let pool_ok = |_: &SpendBody<'_>, _: &[u8; 32]| true;
-    let opens = |_: &Boundary<'_>, _: u64, _: &[u8; 32]| true;
-
-    // Baseline: the honest fixture reads.
-    let f = exit_fixture(value, blind, h, 1);
-    assert!(read_exit(&f.w, &ASSET, &pool_ok, &opens).is_some());
-
-    // 1. A two-item witness stack is a Taproot script-path spend under an unknown leaf version. Consensus
-    //    accepts it, `inputEnvelope` never reads it, so read_exit must not either.
-    let body = spend_with_exit(
-        &ASSET,
-        h,
-        &[[0xA1u8; 32]],
-        1,
-        &c_secp_of(value, &blind),
-        &cxfer_core::bitcoin::sha256_once(&p2tr_script(&[0x44u8; 32])),
-        &boundary_bytes(&c_secp_of(value, &blind), &[0x66u8; 32]),
-    );
-    let outs = vec![
-        (0u64, p2tr_script(&[0x50u8; 32])),
-        (0u64, p2tr_script(&[0x44u8; 32])),
-    ];
-    let tx_two = segwit_tx(&[vec![0xFFu8; 32], envelope_script(&body)], &outs);
-    let w_two = witness_for(&tx_two, [0x99u8; 32], value, blind);
-    assert_eq!(
-        read_exit(&w_two, &ASSET, &pool_ok, &opens),
-        None,
-        "a two-item witness stack is not a shape the pool reads"
-    );
-
-    // 2. A `want` the carrier does not satisfy makes the pool reject the whole spend, so the exit riding it
-    //    never lands. Here the want names a vout the carrier does not have.
-    let mut want = Vec::new();
-    want.extend_from_slice(&7u32.to_le_bytes()); // vout that does not exist
-    want.extend_from_slice(&1u64.to_le_bytes());
-    want.extend_from_slice(&[0x5Au8; 32]);
-    let body_want = spend_with_exit_and_want(
-        &ASSET,
-        h,
-        &[[0xA1u8; 32]],
-        1,
-        &cxfer_core::bitcoin::sha256_once(&p2tr_script(&[0x44u8; 32])),
-        &boundary_bytes(&c_secp_of(value, &blind), &[0x66u8; 32]),
-        &want,
-    );
-    let tx_want = segwit_tx(&env_stack(&body_want), &outs);
-    let w_want = witness_for(&tx_want, [0x99u8; 32], value, blind);
-    assert_eq!(
-        read_exit(&w_want, &ASSET, &pool_ok, &opens),
-        None,
-        "an unsatisfied want is a spend the pool rejects whole"
-    );
-
-    // 3. An `h_anchor` outside the 144-block window below the confirming block is a stale proof: the pool
-    //    rejects the spend, so the exit is not supply.
-    let stale = exit_fixture(value, blind, h, 1);
-    let mut w_stale = stale.w.clone();
-    w_stale.confirmed_block_height = h + ANCHOR_WINDOW + 1;
-    assert_eq!(
-        read_exit(&w_stale, &ASSET, &pool_ok, &opens),
-        None,
-        "an h_anchor more than 144 blocks below the confirming block is refused"
-    );
-    // And one exactly at the near edge of the window still reads.
-    let mut w_edge = stale.w.clone();
-    w_edge.confirmed_block_height = h + ANCHOR_WINDOW;
-    assert!(read_exit(&w_edge, &ASSET, &pool_ok, &opens).is_some());
-    // As does an anchor one block below the confirming block, the ordinary case.
-    let mut w_fresh = stale.w.clone();
-    w_fresh.confirmed_block_height = h + 1;
-    assert!(read_exit(&w_fresh, &ASSET, &pool_ok, &opens).is_some());
-}
-
-/// A shield cannot be credited from caller bytes alone: it must ride a real input of a confirmed transaction,
-/// the carrier must hold at least `n_in + 1` inputs the way the pool requires, and the merkle path must reach
-/// the block the caller attests. `credit_shield` keeps its shape for the folded path; `read_shield` is the
-/// authenticated entry point.
-#[test]
-fn read_shield_authenticates_the_carrier_before_crediting() {
-    let value = 500u64;
-    let blind = [0x0Fu8; 32];
-    let c_secp = c_secp_of(value, &blind);
-    let boundary = boundary_bytes(&c_secp, &[0x0Eu8; 32]);
-
-    // Two carried inputs so a `n_in = 1` shield has the `inputs[1..]` the pool resolves.
-    let mut b = vec![T_BTC_SHIELD];
-    b.extend_from_slice(&ASSET);
-    b.push(1); // n_in
-    b.push(1); // n_out
-    b.extend_from_slice(&[0x01; POOL_OUTPUT_LEN]);
-    b.extend_from_slice(&boundary);
-    b.extend_from_slice(&[0x09; KERNEL_SIG_LEN]);
-    b.extend_from_slice(&0u16.to_le_bytes());
-    let body = ShieldBody::parse(&b).expect("canonical shield");
-    assert_eq!(body.n_in, 1);
-
-    // The carrier carries vin[0] (its own coin) plus the shielded note, which is what `n_in = 1` requires.
-    let outs: Vec<(u64, Vec<u8>)> = vec![(0u64, p2tr_script(&[0x50u8; 32]))];
-    let tx = segwit_tx_multi(
-        &[
-            ([0x11u8; 32], 0, env_stack(&b)),
-            (
-                [0x12u8; 32],
-                1,
-                vec![vec![0xFFu8; 32], vec![0x00u8; 8], vec![0x20u8; 33]],
-            ),
-        ],
-        &outs,
-    );
-
-    let mk = |tx: &[u8], index: u32, root: [u8; 32]| {
-        let cb = coinbase_for(tx);
-        let cb_txid = cxfer_core::bitcoin::compute_txid(&cb).unwrap();
-        let txid = cxfer_core::bitcoin::compute_txid(tx).unwrap();
-        ShieldWitness {
-            tx: tx.to_vec(),
-            vin: 0,
-            wtxid_siblings: vec![[0u8; 32]],
-            coinbase: cb,
-            coinbase_txid_siblings: vec![txid],
-            merkle_index: index,
-            merkle_siblings: vec![cb_txid],
-            confirmed_block_root: root,
-            pool_root: [0x42u8; 32],
-            value,
-        }
-    };
-
-    let txid = cxfer_core::bitcoin::compute_txid(&tx).unwrap();
-    let cb_txid = cxfer_core::bitcoin::compute_txid(&coinbase_for(&tx)).unwrap();
-    let real_root = cxfer_core::bitcoin::compute_merkle_root(&[cb_txid, txid]);
-
-    let mut l = BackingLedger::default();
-    let w = mk(&tx, 1, real_root);
-    let credited = read_shield(&w, &ASSET, &mut l, &blind, &|_, _| true, &|_, _, _| true);
-    assert_eq!(
-        credited,
-        Some(value),
-        "an authenticated shield credits its value"
-    );
-    assert_eq!(l.available(), value as u128);
-
-    // The same shield again: one body, one credit, whatever the caller supplies.
-    let mut l2 = BackingLedger::default();
-    let w2 = mk(&tx, 1, real_root);
-    assert_eq!(
-        read_shield(&w2, &ASSET, &mut l2, &blind, &|_, _| true, &|_, _, _| true),
-        Some(value)
-    );
-    assert_eq!(
-        read_shield(&w2, &ASSET, &mut l2, &blind, &|_, _| true, &|_, _, _| true),
-        None
-    );
-    assert_eq!(l2.available(), value as u128, "a re-fold does not mint");
-
-    // A shield of another asset cannot fund this fold, however well authenticated it is.
-    let mut l_wrong = BackingLedger::default();
-    let w_wrong = mk(&tx, 1, real_root);
-    assert_eq!(
-        read_shield(
-            &w_wrong,
-            &[0xFFu8; 32],
-            &mut l_wrong,
-            &blind,
-            &|_, _| true,
-            &|_, _, _| true
-        ),
-        None,
-        "a shield of another asset credits nothing"
-    );
-    assert_eq!(l_wrong.available(), 0);
-
-    // A block root the merkle path does not reach is refused.
-    let mut bad_root = BackingLedger::default();
-    let w_bad = mk(&tx, 1, [0x77u8; 32]);
-    assert_eq!(
-        read_shield(
-            &w_bad,
-            &ASSET,
-            &mut bad_root,
-            &blind,
-            &|_, _| true,
-            &|_, _, _| true
-        ),
-        None
-    );
-    assert_eq!(bad_root.available(), 0);
-
-    // A carrier with fewer inputs than `n_in + 1` is a shield the pool never accepts.
-    let mut l_noin = BackingLedger::default();
-    let mut b_big = vec![T_BTC_SHIELD];
-    b_big.extend_from_slice(&ASSET);
-    b_big.push(3); // n_in = 3, but the carrier carries two inputs
-    b_big.push(1);
-    b_big.extend_from_slice(&[0x01; POOL_OUTPUT_LEN]);
-    b_big.extend_from_slice(&boundary);
-    b_big.extend_from_slice(&[0x09; KERNEL_SIG_LEN]);
-    b_big.extend_from_slice(&0u16.to_le_bytes());
-    let tx_big = segwit_tx_multi(
-        &[
-            ([0x11u8; 32], 0, env_stack(&b_big)),
-            ([0x12u8; 32], 1, vec![vec![0xFFu8; 32]]),
-        ],
-        &outs,
-    );
-    let cb_big = coinbase_for(&tx_big);
-    let cb_big_txid = cxfer_core::bitcoin::compute_txid(&cb_big).unwrap();
-    let tx_big_txid = cxfer_core::bitcoin::compute_txid(&tx_big).unwrap();
-    let root_big = cxfer_core::bitcoin::compute_merkle_root(&[cb_big_txid, tx_big_txid]);
-    let w_big = ShieldWitness {
-        tx: tx_big.clone(),
-        vin: 0,
-        wtxid_siblings: vec![[0u8; 32]],
-        coinbase: cb_big,
-        coinbase_txid_siblings: vec![tx_big_txid],
-        merkle_index: 1,
-        merkle_siblings: vec![cb_big_txid],
-        confirmed_block_root: root_big,
-        pool_root: [0x42u8; 32],
-        value,
-    };
-    assert_eq!(
-        read_shield(
-            &w_big,
-            &ASSET,
-            &mut l_noin,
-            &blind,
-            &|_, _| true,
-            &|_, _, _| true
-        ),
-        None,
-        "a shield claiming more notes than the carrier carries never lands"
-    );
-    assert_eq!(l_noin.available(), 0);
-}
-
-/// The pool reads a shield only from vin[0] (`T_BTC_SHIELD must ride vin[0]`), so a confirmed shield sitting
-/// on a later input is a spend the pool rejected whole and must credit nothing here.
-#[test]
-fn read_shield_refuses_a_shield_that_does_not_ride_vin0() {
-    let value = 500u64;
-    let blind = [0x0Fu8; 32];
-    let c_secp = c_secp_of(value, &blind);
-    let mut b = vec![T_BTC_SHIELD];
-    b.extend_from_slice(&ASSET);
-    b.push(1);
-    b.push(1);
-    b.extend_from_slice(&[0x01; POOL_OUTPUT_LEN]);
-    b.extend_from_slice(&boundary_bytes(&c_secp, &[0x0Eu8; 32]));
-    b.extend_from_slice(&[0x09; KERNEL_SIG_LEN]);
-    b.extend_from_slice(&0u16.to_le_bytes());
-
-    let outs: Vec<(u64, Vec<u8>)> = vec![(0u64, p2tr_script(&[0x50u8; 32]))];
-    let tx = segwit_tx_multi(
-        &[
-            (
-                [0x11u8; 32],
-                0,
-                vec![vec![0xFFu8; 32], vec![0x00u8; 8], vec![0x20u8; 33]],
-            ),
-            ([0x12u8; 32], 1, env_stack(&b)),
-        ],
-        &outs,
-    );
-    let cb = coinbase_for(&tx);
-    let cb_txid = cxfer_core::bitcoin::compute_txid(&cb).unwrap();
-    let txid = cxfer_core::bitcoin::compute_txid(&tx).unwrap();
-    let root = cxfer_core::bitcoin::compute_merkle_root(&[cb_txid, txid]);
-    let w = ShieldWitness {
-        tx,
-        vin: 1, // the envelope is real, confirmed, and on the wrong input
-        wtxid_siblings: vec![[0u8; 32]],
-        coinbase: cb,
-        coinbase_txid_siblings: vec![txid],
-        merkle_index: 1,
-        merkle_siblings: vec![cb_txid],
-        confirmed_block_root: root,
-        pool_root: [0x42u8; 32],
-        value,
-    };
-    let mut l = BackingLedger::default();
-    assert_eq!(
-        read_shield(&w, &ASSET, &mut l, &blind, &|_, _| true, &|_, _, _| true),
-        None
-    );
-    assert_eq!(l.available(), 0);
-}
-
-/// The merkle path proves the txid; BIP141 is what proves the witness actually committed to it. A carrier whose
-/// wtxid commitment is broken is not in the block as witnessed, which is exactly what the pool checks first.
-#[test]
-fn read_shield_refuses_a_carrier_whose_witness_commitment_is_broken() {
-    let value = 500u64;
-    let blind = [0x0Fu8; 32];
-    let c_secp = c_secp_of(value, &blind);
-    let mut b = vec![T_BTC_SHIELD];
-    b.extend_from_slice(&ASSET);
-    b.push(1);
-    b.push(1);
-    b.extend_from_slice(&[0x01; POOL_OUTPUT_LEN]);
-    b.extend_from_slice(&boundary_bytes(&c_secp, &[0x0Eu8; 32]));
-    b.extend_from_slice(&[0x09; KERNEL_SIG_LEN]);
-    b.extend_from_slice(&0u16.to_le_bytes());
-
-    let outs: Vec<(u64, Vec<u8>)> = vec![(0u64, p2tr_script(&[0x50u8; 32]))];
-    let tx = segwit_tx_multi(
-        &[
-            ([0x11u8; 32], 0, env_stack(&b)),
-            (
-                [0x12u8; 32],
-                1,
-                vec![vec![0xFFu8; 32], vec![0x00u8; 8], vec![0x20u8; 33]],
-            ),
-        ],
-        &outs,
-    );
-    let cb = coinbase_for(&tx);
-    let cb_txid = cxfer_core::bitcoin::compute_txid(&cb).unwrap();
-    let txid = cxfer_core::bitcoin::compute_txid(&tx).unwrap();
-    let root = cxfer_core::bitcoin::compute_merkle_root(&[cb_txid, txid]);
-    let w = ShieldWitness {
-        tx,
-        vin: 0,
-        wtxid_siblings: vec![[0xAAu8; 32]], // the commitment the coinbase actually carries is the zero one
-        coinbase: cb,
-        coinbase_txid_siblings: vec![txid],
-        merkle_index: 1,
-        merkle_siblings: vec![cb_txid],
-        confirmed_block_root: root,
-        pool_root: [0x42u8; 32],
-        value,
-    };
-    let mut l = BackingLedger::default();
-    assert_eq!(
-        read_shield(&w, &ASSET, &mut l, &blind, &|_, _| true, &|_, _, _| true),
-        None
-    );
-    assert_eq!(l.available(), 0);
-}
-
-#[test]
-fn boundary_parse_rejects_every_wrong_length() {
-    assert!(Boundary::parse(&[]).is_none());
-    assert!(Boundary::parse(&[0u8; BOUNDARY_LEN - 1]).is_none());
-    assert!(Boundary::parse(&[0u8; BOUNDARY_LEN + 1]).is_none());
-    let bytes = boundary_bytes(&[0x02u8; 33], &[0x03u8; 32]);
-    let b = Boundary::parse(&bytes).unwrap();
-    assert_eq!(b.proof.len(), 169 + 591);
-    assert_eq!(b.c_secp, [0x02u8; 33]);
-    assert_eq!(b.c_bjj, [0x03u8; 32]);
-}
-
-// ───────────────────────────── parsing ─────────────────────────────
-
-#[test]
-fn spend_parse_reads_the_exit_where_the_layout_puts_it() {
-    let blind = [0x01u8; 32];
-    let c_secp = c_secp_of(7, &blind);
-    let boundary = boundary_bytes(&c_secp, &[0x66u8; 32]);
-    let payload = spend_with_exit(
-        &ASSET,
-        910_000,
-        &[[0xB1u8; 32], [0xB2u8; 32]],
-        3,
-        &c_secp,
-        &[0x12u8; 32],
-        &boundary,
-    );
-
-    let body = parse_spend(&payload).expect("a canonical spend parses");
-    assert_eq!(body.asset, ASSET);
-    assert_eq!(body.h_anchor, 910_000);
-    assert_eq!(body.bind, [0u8; BIND_LEN]);
-    assert_eq!(body.nullifiers, vec![[0xB1u8; 32], [0xB2u8; 32]]);
-    assert!(body.outputs.is_empty());
-    assert!(body.want.is_none());
-    assert_eq!(body.proof.len(), 64);
-
-    let exit = body.exit.expect("has_exit = 1");
-    assert_eq!(exit.exit_vout, 3);
-    assert_eq!(exit.dest_spk_hash, [0x12u8; 32]);
-    assert_eq!(exit.boundary.c_secp, c_secp);
-    assert_eq!(exit.boundary.c_bjj, [0x66u8; 32]);
-    assert_eq!(exit.boundary.proof, &[0x5Eu8; 169 + 591][..]);
-}
-
-#[test]
-fn spend_parse_refuses_every_non_canonical_shape() {
-    let blind = [0x01u8; 32];
-    let c_secp = c_secp_of(7, &blind);
-    let boundary = boundary_bytes(&c_secp, &[0x66u8; 32]);
-    let good = spend_with_exit(
-        &ASSET,
-        1,
-        &[[0xB1u8; 32]],
-        0,
-        &c_secp,
-        &[0x12u8; 32],
-        &boundary,
-    );
-    assert!(parse_spend(&good).is_some(), "control");
-
-    // Wrong opcode.
-    let mut other = good.clone();
-    other[0] = T_BTC_SHIELD;
-    assert!(parse_spend(&other).is_none(), "not a spend");
-
-    // Every truncation: a payload cut anywhere is refused, never read as a shorter valid one.
-    for n in 0..good.len() {
-        assert!(
-            parse_spend(&good[..n]).is_none(),
-            "truncation at {n} must be refused"
-        );
-    }
-
-    // Trailing bytes after the declared proof.
-    let mut trailing = good.clone();
-    trailing.push(0x00);
-    assert!(parse_spend(&trailing).is_none(), "trailing bytes");
-
-    // A zero nullifier, and a repeated one.
-    let mut zero_nf = good.clone();
-    zero_nf[1 + 32 + 4 + BIND_LEN + 1] = 0;
-    zero_nf[1 + 32 + 4 + BIND_LEN + 2..1 + 32 + 4 + BIND_LEN + 33].fill(0);
-    assert!(parse_spend(&zero_nf).is_none(), "a zero nullifier");
-
-    let two = spend_with_exit(
-        &ASSET,
-        1,
-        &[[0xC1u8; 32], [0xC1u8; 32]],
-        0,
-        &c_secp,
-        &[0x12u8; 32],
-        &boundary,
-    );
-    assert!(parse_spend(&two).is_none(), "a repeated nullifier");
-
-    // n_in = 0 and n_in = 3.
-    let mut no_in = good.clone();
-    no_in[1 + 32 + 4 + BIND_LEN] = 0;
-    assert!(parse_spend(&no_in).is_none(), "n_in = 0");
-
-    // has_exit outside {0, 1}.
-    let has_exit_at = 1 + 32 + 4 + BIND_LEN + 1 + 32 + 1;
-    let mut bad_flag = good.clone();
-    bad_flag[has_exit_at] = 2;
-    assert!(parse_spend(&bad_flag).is_none(), "has_exit = 2");
-
-    // A spend that creates nothing at all: n_out = 0 and has_exit = 0.
-    let nothing = spend_without_exit(&ASSET, &[0xB1u8; 32]);
-    assert!(
-        parse_spend(&nothing).is_none(),
-        "a spend with no outputs and no exit"
-    );
-}
-
-// ───────────────────────────── exits, end to end ─────────────────────────────
-
-#[test]
-fn read_exit_authenticates_a_real_carrier_and_books_it() {
-    let value = 25_000u64;
-    let blind = [0x5Au8; 32];
-    let f = exit_fixture(value, blind, 910_000, 1);
-
-    let pool_ok = |_: &SpendBody<'_>, _: &[u8; 32]| true;
-    let opens = |b: &Boundary<'_>, v: u64, bl: &[u8; 32]| {
-        v == value && bl == &blind && b.c_bjj == [0x66u8; 32]
-    };
-
-    let anchor = read_exit(&f.w, &ASSET, &pool_ok, &opens).expect("a real carrier authenticates");
-    assert_eq!(anchor.value, value);
-    assert_eq!(anchor.asset, ASSET);
-    assert_eq!(
-        anchor.commitment, f.commitment,
-        "the DAG keys on the boundary's commitment"
-    );
-    assert_eq!(
-        anchor.outpoint,
-        cxfer_core::outpoint_key(&cxfer_core::bitcoin::compute_txid(&f.w.tx).unwrap(), 1)
-    );
-
-    let mut l = BackingLedger::default();
-    assert_eq!(
-        admit_exit(&mut l, &anchor, &ASSET),
-        None,
-        "reading is not backing: the ledger must hold the value"
-    );
-    fund_via_shield(&mut l, &ASSET, value - 1);
-    assert_eq!(
-        admit_exit(&mut l, &anchor, &ASSET),
-        None,
-        "one sat short is short"
-    );
-    fund_via_shield(&mut l, &ASSET, 1);
-    assert_eq!(admit_exit(&mut l, &anchor, &ASSET), Some(()));
-    assert_eq!(l.available(), 0);
-    assert_eq!(
-        admit_exit(&mut l, &anchor, &ASSET),
-        None,
-        "and re-reading it debits nothing further"
-    );
-}
-
-#[test]
-fn read_exit_refuses_a_wrong_asset_or_a_seam_that_says_no() {
-    let value = 100u64;
-    let blind = [0x22u8; 32];
-    let f = exit_fixture(value, blind, 1, 0);
-    let yes_pool = |_: &SpendBody<'_>, _: &[u8; 32]| true;
-    let yes_opens = |_: &Boundary<'_>, _: u64, _: &[u8; 32]| true;
-    assert!(
-        read_exit(&f.w, &ASSET, &yes_pool, &yes_opens).is_some(),
-        "control"
-    );
-
-    assert!(
-        read_exit(&f.w, &ASSET, &|_, _| false, &yes_opens).is_none(),
-        "the pool proof seam said no"
-    );
-    assert!(
-        read_exit(&f.w, &ASSET, &yes_pool, &|_, _, _| false).is_none(),
-        "the boundary seam said no"
-    );
-    assert!(
-        read_exit(&f.w, &[0x01u8; 32], &yes_pool, &yes_opens).is_none(),
-        "another asset's spend cannot back this fold"
-    );
-}
-
-#[test]
-fn read_exit_refuses_a_spend_without_an_exit() {
-    let blind = [0x22u8; 32];
-    let dest_spk = p2tr_script(&[0x44u8; 32]);
-    let payload = spend_without_exit(&ASSET, &[0xB1u8; 32]);
-    let tx = segwit_tx(&env_stack(&payload), &[(0u64, dest_spk)]);
-    let w = witness_for(&tx, [0x99u8; 32], 100, blind);
-    let yes_pool = |_: &SpendBody<'_>, _: &[u8; 32]| true;
-    let yes_opens = |_: &Boundary<'_>, _: u64, _: &[u8; 32]| true;
-    assert!(
-        read_exit(&w, &ASSET, &yes_pool, &yes_opens).is_none(),
-        "a payload with no exit anchors nothing"
-    );
-}
-
-#[test]
-fn read_exit_refuses_a_tampered_carrier() {
-    let value = 100u64;
-    let blind = [0x33u8; 32];
-    let f = exit_fixture(value, blind, 1, 0);
-    let yes_pool = |_: &SpendBody<'_>, _: &[u8; 32]| true;
-    let yes_opens = |_: &Boundary<'_>, _: u64, _: &[u8; 32]| true;
-    assert!(
-        read_exit(&f.w, &ASSET, &yes_pool, &yes_opens).is_some(),
-        "control"
-    );
-
-    // Swap the witness for a different envelope. The txid is unchanged — that is the attack premise — so only
-    // the BIP141 commitment catches it. This is the check that keeps a forged exit out of the fold.
-    let c_secp = c_secp_of(value, &blind);
-    let boundary = boundary_bytes(&c_secp, &[0x66u8; 32]);
-    let forged_body = spend_with_exit(
-        &ASSET,
+        inputs.len(),
         2,
-        &[[0xC1u8; 32]],
-        0,
-        &c_secp,
-        &[0x11u8; 32],
-        &boundary,
+        "vin[0] fee coin + vin[1] shielded TAC note"
     );
-    let forged = segwit_tx(&env_stack(&forged_body), &[(0u64, f.dest_spk.clone())]);
-    assert_eq!(
-        cxfer_core::bitcoin::compute_txid(&forged),
-        cxfer_core::bitcoin::compute_txid(&f.w.tx),
-        "same txid after the swap"
-    );
-    let mut w = f.w.clone();
-    w.tx = forged;
-    assert!(
-        read_exit(&w, &ASSET, &yes_pool, &yes_opens).is_none(),
-        "a swapped witness breaks the commitment"
-    );
+    let shielded_op = outpoint_key(&inputs[1].0, inputs[1].1);
 
-    // A block the transaction is not in.
-    let mut w2 = f.w.clone();
-    w2.confirmed_block_root = [0x77u8; 32];
-    assert!(
-        read_exit(&w2, &ASSET, &yes_pool, &yes_opens).is_none(),
-        "inclusion in the block is checked"
-    );
+    let mut proven_supply = BTreeMap::new();
+    proven_supply.insert(shielded_op, (TAC_ASSET, c_in));
 
-    // An opening that is not the committed one: the value is not the prover's to choose.
-    let mut w3 = f.w.clone();
-    w3.value = value + 1;
-    assert!(
-        read_exit(&w3, &ASSET, &yes_pool, &|_, v, _| v == value).is_none(),
-        "the opening must match the commitment"
-    );
-
-    // A proofless spend (proof_len = 0) covered by a carrier aggregate is a legal shape: the fold's pool seam
-    // is what decides whether the aggregate verified, so the parser must accept it rather than drop it.
-    let proofless = {
-        let mut b = vec![T_BTC_SPEND];
-        b.extend_from_slice(&ASSET);
-        b.extend_from_slice(&1u32.to_le_bytes());
-        b.extend_from_slice(&[0u8; BIND_LEN]);
-        b.push(1);
-        b.extend_from_slice(&[0xB1u8; 32]);
-        b.push(0); // n_out
-        b.push(1); // has_exit
-        let boundary = boundary_bytes(&c_secp_of(value, &blind), &[0x66u8; 32]);
-        b.extend_from_slice(&0u32.to_le_bytes());
-        b.extend_from_slice(&[0x12u8; 32]);
-        b.extend_from_slice(&boundary);
-        b.push(0); // has_want
-        b.extend_from_slice(&0u16.to_le_bytes()); // proof_len = 0
-        b
+    let fold_in = ShieldFoldInput {
+        carrier: carrier.clone(),
+        proven_supply,
     };
-    let body = parse_spend(&proofless).expect("a proofless spend is a legal shape");
-    assert_eq!(body.proof.len(), 0, "and carries no proof of its own");
-    assert!(body.exit.is_some(), "with its exit still readable");
 
-    // A null is not an anchor.
-    let mut w4 = f.w.clone();
-    w4.value = 0;
-    assert!(
-        read_exit(&w4, &ASSET, &yes_pool, &yes_opens).is_none(),
-        "a zero-value exit is refused outright"
-    );
-}
+    let mut state = PoolBackingState::new();
+    let d0 = state.digest();
 
-// ───────────────────────────── lineages ─────────────────────────────
-
-#[test]
-fn lineage_presents_short_histories_whole() {
-    assert_eq!(lineage(0, None), Lineage::Full { hops: 0 });
-    assert_eq!(lineage(255, None), Lineage::Full { hops: 255 });
-    assert_eq!(
-        lineage(255, Some(([1u8; 32], 10))),
-        Lineage::Full { hops: 255 },
-        "an anchor is unnecessary inside the cap"
-    );
-    // 256 steps is INSIDE the cap: `burn_deposit.rs` refuses only `ncx > 256`, so a 256-hop blob parses
-    // today and must keep parsing. Re-anchoring it would be a rule this entry added, not one it preserved.
-    assert_eq!(
-        lineage(256, None),
-        Lineage::Full { hops: 256 },
-        "the cap is inclusive, matching ncx > 256"
-    );
-}
-
-#[test]
-fn lineage_re_anchors_past_the_cap() {
-    assert_eq!(
-        lineage(257, Some(([9u8; 32], 0))),
-        Lineage::Anchored {
-            hops: 257,
-            from: [9u8; 32],
-            distance: 0
-        }
-    );
-    assert_eq!(
-        lineage(10_000, Some(([9u8; 32], 256))),
-        Lineage::Anchored {
-            hops: 10_000,
-            from: [9u8; 32],
-            distance: 256
-        },
-        "an anchor exactly at the cap is still in reach"
-    );
-}
-
-#[test]
-fn lineage_refuses_an_out_of_reach_anchor() {
-    assert_eq!(
-        lineage(257, None),
-        Lineage::Refused {
-            hops: 257,
-            cap: 256
-        }
-    );
-    assert_eq!(
-        lineage(700, Some(([9u8; 32], 257))),
-        Lineage::Refused {
-            hops: 700,
-            cap: 256
-        },
-        "the anchor is itself beyond the cap"
-    );
-    assert_eq!(
-        lineage(700, Some(([9u8; 32], 1000))),
-        Lineage::Refused {
-            hops: 700,
-            cap: 256
-        }
-    );
-}
-
-#[test]
-fn valid_leaves_adds_each_anchor_once() {
-    let base = [([0x01u8; 32], [0x02u8; 32])];
-    let a = ExitAnchor {
-        outpoint: [0x03u8; 32],
-        commitment: [0x04u8; 32],
-        asset: ASSET,
-        value: 5,
-    };
-    let out = valid_leaves(&base, &[a, a], &ASSET);
-    assert_eq!(out.len(), 2, "the same anchor twice is one leaf");
-    assert_eq!(
-        out[0], base[0],
-        "the leaves it already had come first, unchanged"
-    );
-    assert_eq!(out[1], (a.outpoint, a.commitment));
-
-    // An existing leaf with the same outpoint but a DIFFERENT commitment must be refused, not appended: the
-    // DAG resolves a hop against `(outpoint, commitment)`, so a second identity at the same outpoint opens a
-    // leaf the DAG had already resolved — the outpoint-binding gap `reflect.rs` step 4 refuses.
-    let clash = ExitAnchor {
-        outpoint: [0x01u8; 32],
-        commitment: [0x99u8; 32],
-        asset: ASSET,
-        value: 5,
-    };
-    let out = valid_leaves(&base, &[clash], &ASSET);
-    assert_eq!(out.len(), 1, "the clashing anchor is dropped, not appended");
-    assert_eq!(out[0], base[0], "the base set wins");
-    assert!(
-        !out.iter().any(|(_, c)| *c == [0x99u8; 32]),
-        "the forged identity must not be reachable at all"
-    );
-
-    // The same anchor arriving twice is still one leaf.
-    assert_eq!(valid_leaves(&base, &[clash, clash], &ASSET).len(), 1);
-}
-
-// ───────────────────────────── hostile input ─────────────────────────────
-
-#[test]
-fn witness_reading_is_panic_free_on_every_truncation() {
-    let blind = [0x01u8; 32];
-    let c_secp = c_secp_of(7, &blind);
-    let dest_spk = p2tr_script(&[0x44u8; 32]);
-    let boundary = boundary_bytes(&c_secp, &[0x66u8; 32]);
-    let payload = spend_with_exit(
-        &ASSET,
-        1,
-        &[[0xB1u8; 32]],
-        0,
-        &c_secp,
-        &cxfer_core::bitcoin::sha256_once(&dest_spk),
-        &boundary,
-    );
-    let tx = segwit_tx(&env_stack(&payload), &[(0u64, dest_spk)]);
-    for n in 0..=tx.len() {
-        let _ = envelope_of_input(&tx[..n], 0); // any panic, out-of-bounds or overflow fails the test
-    }
-    assert!(decode_envelope_script(b"not an envelope").is_none());
-    assert!(
-        envelope_of_input(&tx, 9).is_none(),
-        "an input index past the end"
-    );
-
-    let mut trailing = envelope_script(&payload);
-    trailing.push(0x00);
-    assert!(
-        decode_envelope_script(&trailing).is_none(),
-        "trailing bytes after OP_ENDIF are rejected"
-    );
-
-    let mut no_endif = envelope_script(&payload);
-    no_endif.pop();
-    assert!(
-        decode_envelope_script(&no_endif).is_none(),
-        "a missing OP_ENDIF is rejected"
-    );
-
-    let mut wrong_magic = envelope_script(&payload);
-    wrong_magic[40] = 0x00; // first byte of "TACIT"
-    assert!(
-        decode_envelope_script(&wrong_magic).is_none(),
-        "a foreign envelope is not read as a Tacit one"
-    );
-}
-
-#[test]
-fn spend_parse_is_panic_free_on_a_hostile_corpus() {
-    // Deterministic pseudo-random payloads, plus every prefix of a valid one: the parser runs on
-    // prover-supplied stdin bytes, so a malformed payload must be refused with None, never a panic.
-    let mut st: u64 = 0xD1B54A32D192ED03;
-    let mut next = || {
-        st = st
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        st
-    };
-    for _ in 0..4000 {
-        let len = (next() % 400) as usize;
-        let buf: Vec<u8> = (0..len).map(|_| (next() >> 33) as u8).collect();
-        let _ = parse_spend(&buf);
-    }
-    // Runaway counts directly after a valid prefix.
-    for n_in in [0u8, 3, 0xff] {
-        let mut b = vec![T_BTC_SPEND];
-        b.extend_from_slice(&ASSET);
-        b.extend_from_slice(&1u32.to_le_bytes());
-        b.extend_from_slice(&[0u8; BIND_LEN]);
-        b.push(n_in);
-        b.extend_from_slice(&[0xCCu8; 200]);
-        let _ = parse_spend(&b);
-    }
-}
-
-// ─────────────────── invariants on the ways value enters and leaves ───────────────────
-
-/// No public path credits the ledger without a shield. `fund` is private and its only caller is
-/// `credit_shield`; the counters and dedup sets are private too, so a caller cannot add backing or forge an
-/// exit out of band. The seam that stays open is the boundary: `boundary_ok` is the caller's closure, so
-/// `credit_shield` is only as strong as the closure passed to it (§10 risk 1).
-#[test]
-fn no_path_credits_backing_without_a_shield() {
-    let mut l = BackingLedger::default();
-    let c_secp = c_secp_of(1_000_000, &[0x0Fu8; 32]);
-    let boundary = boundary_bytes(&c_secp, &[0x0Eu8; 32]);
-    let mut b = vec![T_BTC_SHIELD];
-    b.extend_from_slice(&ASSET);
-    b.push(1);
-    b.push(1);
-    b.extend_from_slice(&[0x01; POOL_OUTPUT_LEN]);
-    b.extend_from_slice(&boundary);
-    b.extend_from_slice(&[0x09; KERNEL_SIG_LEN]);
-    b.extend_from_slice(&0u16.to_le_bytes());
-    let body = ShieldBody::parse(&b).expect("canonical shield");
-    let yes = |_: &Boundary<'_>, _: u64, _: &[u8; 32]| true;
-
-    // A shield that moved nothing is refused: no zero-value credit exists.
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &ASSET,
-            &body,
-            0,
-            &[0x0Fu8; 32],
-            &[0x42u8; 32],
-            &|_, _| true,
-            &yes
-        ),
-        None,
-        "a zero-value shield funds nothing"
-    );
-    // A shield of another asset is refused.
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &[0xBB; 32],
-            &body,
-            1_000_000,
-            &[0x0Fu8; 32],
-            &[0x42u8; 32],
-            &|_, _| true,
-            &yes
-        ),
-        None,
-        "another asset's shield cannot fund this fold"
-    );
-    // A shield whose pool proof fails is refused and books nothing.
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &ASSET,
-            &body,
-            1_000_000,
-            &[0x0Fu8; 32],
-            &[0x42u8; 32],
-            &|_, _| false,
-            &yes
-        ),
-        None
-    );
-    assert_eq!(l.available(), 0, "a refusal books nothing");
-
-    // The honest shield is accepted, and only once: a re-fold cannot mint.
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &ASSET,
-            &body,
-            1_000_000,
-            &[0x0Fu8; 32],
-            &[0x42u8; 32],
-            &|_, _| true,
-            &yes
-        ),
-        Some(())
-    );
-    assert_eq!(l.available(), 1_000_000);
-    assert_eq!(
-        credit_shield(
-            &mut l,
-            &ASSET,
-            &body,
-            1_000_000,
-            &[0x0Fu8; 32],
-            &[0x42u8; 32],
-            &|_, _| true,
-            &yes
-        ),
-        None,
-        "the same shield body cannot credit twice"
-    );
-    // And the value credited is the caller's claim, not the boundary's: this is §10's assumption, so a
-    // lying `boundary_ok` does mint. Pinned here so the limitation is visible in the test suite.
-    let mut lie = BackingLedger::default();
-    assert_eq!(
-        credit_shield(&mut lie, &ASSET, &body, 1, &[0x0Fu8; 32],
-            &[0x42u8; 32], &|_, _| true, &|_, _, _| true),
-        Some(()),
-        "§10: the boundary check is the caller's, so a permissive closure credits the claimed value"
-    );
-}
-
-/// `exit_vout` must name an output the carrier actually has, and `dest_spk_hash` must be that output's
-/// script hash. Without both, `exit_vout` is a free witness: one confirmed exit forks into unlimited anchors.
-#[test]
-fn read_exit_binds_vout_to_a_real_output_and_its_script() {
-    let blind = [0x11u8; 32];
-    let value = 900u64;
-    let h = 800_000u32;
-
-    // vout 2 exists and is the one paying the exit script: accepted.
-    let good = exit_fixture(value, blind, h, 2);
-    let anchor =
-        read_exit(&good.w, &ASSET, &|_, _| true, &|_, _, _| true).expect("real vout, right script");
-    assert_eq!(anchor.commitment, good.commitment);
-
-    // Same carrier, but the body names vout 0 — a stranger's script. The old code debited against it.
-    let mut wrong_index = exit_fixture(value, blind, h, 2);
-    let c_secp = c_secp_of(value, &blind);
-    let body = spend_with_exit(
-        &ASSET,
-        h,
-        &[[0xA1u8; 32], [0xA2u8; 32]],
-        0,
-        &c_secp,
-        &cxfer_core::bitcoin::sha256_once(&p2tr_script(&[0x44u8; 32])),
-        &boundary_bytes(&c_secp, &[0x66u8; 32]),
-    );
-    let tx = segwit_tx(
-        &env_stack(&body),
-        &[
-            (0u64, p2tr_script(&[0x50u8; 32])),
-            (0u64, p2tr_script(&[0x51u8; 32])),
-            (0u64, p2tr_script(&[0x44u8; 32])),
-        ],
-    );
-    wrong_index.w = witness_for(&tx, [0x99u8; 32], value, blind);
-    assert_eq!(
-        read_exit(&wrong_index.w, &ASSET, &|_, _| true, &|_, _, _| true),
-        None,
-        "dest_spk_hash must be the hash of the script at exit_vout"
-    );
-
-    // vout 9 on a three-output carrier: no such output. The body itself names 9, so `parse_tx_output` is what
-    // refuses it — not the script-hash check that caught the case above.
-    let mut no_output = exit_fixture(value, blind, h, 9);
-    let body9 = spend_with_exit(
-        &ASSET,
-        h,
-        &[[0xA1u8; 32], [0xA2u8; 32]],
-        9,
-        &c_secp,
-        &cxfer_core::bitcoin::sha256_once(&p2tr_script(&[0x44u8; 32])),
-        &boundary_bytes(&c_secp, &[0x66u8; 32]),
-    );
-    let tx9 = segwit_tx(
-        &env_stack(&body9),
-        &[
-            (0u64, p2tr_script(&[0x50u8; 32])),
-            (0u64, p2tr_script(&[0x51u8; 32])),
-            (0u64, p2tr_script(&[0x44u8; 32])),
-        ],
-    );
-    no_output.w = witness_for(&tx9, [0x99u8; 32], value, blind);
-    assert_eq!(
-        read_exit(&no_output.w, &ASSET, &|_, _| true, &|_, _, _| true),
-        None,
-        "exit_vout must name an output the carrier actually has"
-    );
-}
-
-/// `admit_exit` refuses an anchor in another asset, so one asset's backing cannot pay another's exit.
-#[test]
-fn admit_exit_refuses_an_anchor_in_another_asset() {
-    let mut l = BackingLedger::default();
-    fund_via_shield(&mut l, &ASSET, 1000);
-    let other = [0xBBu8; 32];
-    assert_eq!(
-        admit_exit(
-            &mut l,
-            &ExitAnchor {
-                outpoint: [0x77u8; 32],
-                commitment: [0x78u8; 32],
-                asset: other,
-                value: 100,
-            },
-            &ASSET,
-        ),
-        None,
-        "backing from one asset cannot pay another asset's exit"
-    );
-    assert_eq!(
-        admit_exit(
-            &mut l,
-            &ExitAnchor {
-                outpoint: [0x77u8; 32],
-                commitment: [0x78u8; 32],
-                asset: ASSET,
-                value: 100,
-            },
-            &ASSET,
-        ),
-        Some(())
-    );
-}
-
-// ─────────────── §10 risk 6: the three worker checks that are now mirrored ───────────────
-
-/// A carrier whose vin[0] holds a transparent Tacit op is one the live pool refuses to read an exit out of
-/// (`ctx.vin0TacitOp`). Before this check, `read_exit` read the exit anyway and booked backing for a note the
-/// pool's own fold never creates.
-#[test]
-fn read_exit_refuses_a_carrier_whose_vin0_holds_a_transparent_op() {
-    let blind = [0x11u8; 32];
-    let value = 900u64;
-    let h = 800_000u32;
-    let good = exit_fixture(value, blind, h, 2);
-
-    // Control: the untouched fixture reads, so the refusal below is the new check and not the fixture.
-    assert!(
-        read_exit(&good.w, &ASSET, &|_, _| true, &|_, _, _| true).is_some(),
-        "control: the fixture must read before the hostile reshape"
-    );
-
-    // Same carrier, but vin[0] now carries a transparent op. `0x39` is T_CXFER_BOUND; any non-pool opcode has
-    // the same effect, because the worker's `vin0TacitOp` is "an envelope that is not a pool op".
-    let exit_body = envelope_script(&spend_with_exit(
-        &ASSET,
-        h,
-        &[[0xA1u8; 32], [0xA2u8; 32]],
-        2,
-        &c_secp_of(value, &blind),
-        &cxfer_core::bitcoin::sha256_once(&p2tr_script(&[0x44u8; 32])),
-        &boundary_bytes(&c_secp_of(value, &blind), &[0x66u8; 32]),
-    ));
-    let transparent = envelope_script(&{
-        let mut op = vec![0x39u8];
-        op.extend_from_slice(&[0x05u8; 40]);
-        op
+    // Capture the 12 public inputs derived in-crate and confirm the real 2080-byte Halo2 proof is passed.
+    let saw_proof_len = Cell::new(0usize);
+    let saw_root = Cell::new([0xffu8; 32]);
+    let saw_leaf0 = Cell::new([0u8; 32]);
+    let outcome = state.fold_shield(&fold_in, &|proof, publics| {
+        saw_proof_len.set(proof.len());
+        saw_root.set(publics[0]);
+        saw_leaf0.set(publics[5]);
+        proof.len() == 2080
     });
-    let outs: Vec<(u64, Vec<u8>)> = vec![
-        (0u64, p2tr_script(&[0x50u8; 32])),
-        (0u64, p2tr_script(&[0x51u8; 32])),
-        (0u64, p2tr_script(&[0x44u8; 32])),
-    ];
-    let tx = segwit_tx_multi(
-        &[
-            (
-                [0x11u8; 32],
-                0,
-                vec![vec![0xFFu8; 32], transparent, vec![0x20u8; 33]],
-            ),
-            (
-                [0x12u8; 32],
-                1,
-                vec![vec![0xFFu8; 32], exit_body.clone(), vec![0x20u8; 33]],
-            ),
-        ],
-        &outs,
+
+    assert!(
+        matches!(
+            outcome,
+            ShieldOutcome::Backed {
+                leaves_appended: 1,
+                ..
+            }
+        ),
+        "real mainnet genesis shield must verify end-to-end, got {outcome:?}"
     );
-    let mut w = witness_for(&tx, [0x99u8; 32], value, blind);
-    w.vin = 1; // the exit rides the second input, which is legal for a T_BTC_SPEND
     assert_eq!(
-        read_exit(&w, &ASSET, &|_, _| true, &|_, _, _| true),
-        None,
-        "vin[0] holds a transparent Tacit op, so the pool never accepts this carrier's exit"
+        saw_proof_len.get(),
+        2080,
+        "mainnet Halo2-KZG proof is 2080 bytes"
+    );
+    assert_eq!(saw_root.get(), [0u8; 32], "shield proves against root 0");
+    assert_eq!(
+        saw_leaf0.get(),
+        hex_arr::<32>("18e948f30747f33f964a3823ed1a75f08fff6ee2e48d8aa6d68957d2bdfc86e2"),
+        "leaf #0 must match the live mainnet pool indexer"
+    );
+    assert_eq!(state.leaf_count(), 1);
+    assert_ne!(state.digest(), d0, "state digest must commit the shield");
+
+    let ab = state.asset_backing(&TAC_ASSET).expect("TAC backing entry");
+    assert_eq!(ab.shield_count(), 1);
+    assert_eq!(ab.exit_count(), 0);
+    assert!(!ab.is_tainted());
+    assert_ne!(ab.funded_commitment(), [0u8; 33]);
+    assert_eq!(ab.net_custody_commitment(), ab.funded_commitment());
+
+    // Re-folding the exact same mainnet shield is idempotent and appends no duplicate leaf.
+    assert_eq!(
+        state.fold_shield(&fold_in, &|_, _| true),
+        ShieldOutcome::AlreadyCredited
+    );
+    assert_eq!(state.leaf_count(), 1);
+
+    // Wrong parent commitment C_in breaks the real BIP-340 kernel signature in-crate.
+    let mut bad_supply = BTreeMap::new();
+    let other_c =
+        hex_arr::<33>("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
+    bad_supply.insert(shielded_op, (TAC_ASSET, other_c));
+    let mut fresh = PoolBackingState::new();
+    assert_eq!(
+        fresh.fold_shield(
+            &ShieldFoldInput {
+                carrier: carrier.clone(),
+                proven_supply: bad_supply,
+            },
+            &|_, _| true
+        ),
+        ShieldOutcome::Rejected,
+        "wrong C_in must fail BIP-340 kernel conservation"
     );
 
-    // And a pool op in vin[0] is fine: the refusal is about *transparent* ops, not about vin[0] being used.
-    let pool0 = envelope_script(&spend_without_exit(&ASSET, &[0xA9u8; 32]));
-    let tx2 = segwit_tx_multi(
-        &[
-            (
-                [0x11u8; 32],
-                0,
-                vec![vec![0xFFu8; 32], pool0, vec![0x20u8; 33]],
-            ),
-            (
-                [0x12u8; 32],
-                1,
-                vec![vec![0xFFu8; 32], exit_body.clone(), vec![0x20u8; 33]],
-            ),
-        ],
-        &outs,
-    );
-    let mut w2 = witness_for(&tx2, [0x99u8; 32], value, blind);
-    w2.vin = 1;
-    assert!(
-        read_exit(&w2, &ASSET, &|_, _| true, &|_, _, _| true).is_some(),
-        "a pool op in vin[0] is exactly what the worker allows"
+    // Flipping one byte of the carrier witness breaks the real BIP141 commitment even when txid is unchanged.
+    let mut tampered = fold_in.clone();
+    let last = tampered.carrier.tx.len() - 6;
+    tampered.carrier.tx[last] ^= 0x01;
+    assert_eq!(
+        fresh.fold_shield(&tampered, &|_, _| true),
+        ShieldOutcome::Rejected,
+        "witness tampering must fail BIP141 verification"
     );
 }
 
-/// `bind` names an outpoint the carrier must spend. The worker rejects a carrier that does not spend it; the
-/// crate read `bind` into the body and never looked. Without the check, a relayer quote could be satisfied by a
-/// carrier funded from somewhere else entirely.
+/// Real Bitcoin mainnet issue #92 `T_BTC_SPEND` exit (block 977247, tx `ce03b2ef...`, 972.07564851 TAC):
+/// proves BIP141 inclusion, canonical §3 parsing, `dest_spk_hash == sha256(vout[0].scriptPubKey)`,
+/// in-crate sigma + 64-bit BP+ boundary verification, exact `Cx/Cy` match against issue #92, cross-block
+/// nullifier replay defense, and end-to-end burn verification through the real
+/// `cxfer_core::burn_deposit::verify_provenance_dag_leaves` — with **zero private openings**.
 #[test]
-fn read_exit_refuses_a_carrier_that_does_not_spend_the_bound_outpoint() {
-    let blind = [0x11u8; 32];
-    let value = 900u64;
-    let h = 800_000u32;
-    let dest_spk = p2tr_script(&[0x44u8; 32]);
-    let dest_h = cxfer_core::bitcoin::sha256_once(&dest_spk);
-    let c_secp = c_secp_of(value, &blind);
-    let boundary = boundary_bytes(&c_secp, &[0x66u8; 32]);
-    let outs: Vec<(u64, Vec<u8>)> = vec![
-        (0u64, p2tr_script(&[0x50u8; 32])),
-        (0u64, p2tr_script(&[0x51u8; 32])),
-        (0u64, dest_spk.clone()),
-    ];
+fn mainnet_issue_92_exit_block_977247_verifies_and_anchors_for_burn() {
+    let kv = parse_kv_fixture(include_str!("mainnet_exit_977247.fixture"));
+    let carrier = load_carrier_from_kv(&kv);
+    let height: u32 = kv["height"].parse().unwrap();
+    let h_anchor: u32 = kv["h_anchor"].parse().unwrap();
+    let pool_root = hex_arr::<32>(&kv["pool_root"]);
+    let expected_cx = hex_arr::<32>(&kv["expected_cx"]);
+    let expected_cy = hex_arr::<32>(&kv["expected_cy"]);
+    let expected_ch = commitment_hash(&expected_cx, &expected_cy);
 
-    // The carrier spends `[0x11; 32]:0`. A bind naming exactly that is satisfied.
-    let spent = ([0x11u8; 32], 0u32);
-    let mut bind_ok = [0u8; BIND_LEN];
-    bind_ok[..32].copy_from_slice(&spent.0);
-    bind_ok[32..].copy_from_slice(&spent.1.to_le_bytes());
-    let body = spend_full(
-        &ASSET,
-        h,
-        &bind_ok,
-        &[[0xA1u8; 32]],
-        Some(2),
-        &dest_h,
-        &boundary,
-        None,
-    );
-    let tx = segwit_tx(&env_stack(&body), &outs);
-    let w = witness_for(&tx, [0x99u8; 32], value, blind);
-    assert!(
-        read_exit(&w, &ASSET, &|_, _| true, &|_, _, _| true).is_some(),
-        "a bind the carrier really spends must be accepted"
-    );
-
-    // The same body, binding an outpoint this carrier does not spend: refused.
-    let mut bind_bad = [0u8; BIND_LEN];
-    bind_bad[..32].copy_from_slice(&[0xCCu8; 32]);
-    bind_bad[32..].copy_from_slice(&7u32.to_le_bytes());
-    let body_bad = spend_full(
-        &ASSET,
-        h,
-        &bind_bad,
-        &[[0xA1u8; 32]],
-        Some(2),
-        &dest_h,
-        &boundary,
-        None,
-    );
-    let tx_bad = segwit_tx(&env_stack(&body_bad), &outs);
-    let w_bad = witness_for(&tx_bad, [0x99u8; 32], value, blind);
-    assert_eq!(
-        read_exit(&w_bad, &ASSET, &|_, _| true, &|_, _, _| true),
-        None,
-        "a bind naming an outpoint the carrier does not spend must be refused"
-    );
-}
-
-/// Two exits in one carrier naming the same `exit_vout` are both refused, matching the pool worker's
-/// `claimed(vout)` rule. The ledger's outpoint set alone would only catch it after both were admitted.
-#[test]
-fn read_exit_refuses_a_carrier_that_already_claims_the_same_vout() {
-    let blind = [0x11u8; 32];
-    let value = 900u64;
-    let h = 800_000u32;
-    let dest_spk = p2tr_script(&[0x44u8; 32]);
-    let dest_h = cxfer_core::bitcoin::sha256_once(&dest_spk);
-    let c_secp = c_secp_of(value, &blind);
-    let boundary = boundary_bytes(&c_secp, &[0x66u8; 32]);
-    let outs: Vec<(u64, Vec<u8>)> = vec![
-        (0u64, p2tr_script(&[0x50u8; 32])),
-        (0u64, p2tr_script(&[0x51u8; 32])),
-        (0u64, dest_spk.clone()),
-    ];
-
-    // Two distinct spends (distinct nullifiers, so the pool relation is satisfied for both) that both name
-    // vout 2 as their exit.
-    let a = spend_full(
-        &ASSET,
-        h,
-        &[0u8; BIND_LEN],
-        &[[0xA1u8; 32]],
-        Some(2),
-        &dest_h,
-        &boundary,
-        None,
-    );
-    let b = spend_full(
-        &ASSET,
-        h,
-        &[0u8; BIND_LEN],
-        &[[0xA2u8; 32]],
-        Some(2),
-        &dest_h,
-        &boundary,
-        None,
-    );
-    let tx = segwit_tx_multi(
-        &[
-            ([0x11u8; 32], 0, env_stack(&a)),
-            ([0x12u8; 32], 1, env_stack(&b)),
-        ],
-        &outs,
-    );
-    let mut w = witness_for(&tx, [0x99u8; 32], value, blind);
-    w.vin = 1;
-    assert_eq!(
-        read_exit(&w, &ASSET, &|_, _| true, &|_, _, _| true),
-        None,
-        "another envelope already claims vout 2 as its exit"
-    );
-
-    // The same two envelopes, but the second one's output is its own: both are readable, which is what stops
-    // this from being a blanket refusal of multi-spend carriers.
-    let c = spend_full(
-        &ASSET,
-        h,
-        &[0u8; BIND_LEN],
-        &[[0xA2u8; 32]],
-        Some(1),
-        &dest_h,
-        &boundary,
-        None,
-    );
-    // Point the body at vout 1 and give vout 1 the exit script, so the only thing under test is the claim rule.
-    let mut outs_ok = outs.clone();
-    outs_ok[1] = (0u64, dest_spk.clone());
-    let tx3 = segwit_tx_multi(
-        &[
-            ([0x11u8; 32], 0, env_stack(&a)),
-            ([0x12u8; 32], 1, env_stack(&c)),
-        ],
-        &outs_ok,
-    );
-    let mut w3 = witness_for(&tx3, [0x99u8; 32], value, blind);
-    w3.vin = 1;
-    assert!(
-        read_exit(&w3, &ASSET, &|_, _| true, &|_, _, _| true).is_some(),
-        "two exits on two different outputs of one carrier are both legitimate"
-    );
-}
-
-/// The seam that mattered most: `boundary_ok` was the caller's, so a caller that said yes to everything could
-/// mint backing against a boundary that proves nothing. `boundary_opens` verifies the sigma, the range proof and
-/// the opening in-crate, and this vector is the real dapp prover's output, pinned byte-for-byte.
-#[test]
-fn boundary_opens_verifies_a_real_prover_output_and_refuses_a_doctored_one() {
-    // `dapp/btc-pool-zk-boundary.js` `proveBoundary({ v: 12345n, rSecp: 0x1234abcdn, rBjj: 0x5678ef01n })`
-    // with seedKey 0x0102..20. If the Rust verifier and the JS prover ever disagree, this is the test that says
-    // so — the pool's own indexer path verifies the same bytes through the same `btc-pool-zk-core::boundary`.
-    const C_SECP: &str = "037f4f02c895d266927f80ef72955fec7e97a4c72e7a9a466605a846d16730871b";
-    const C_BJJ: &str = "483769acfbab8344cca7721c4750dbf3ab2b8d30d366f1c00aab0dfb705c7b9a";
-    const SIGMA: &str = "03342073ede9da9d686e7490617fade3ceae52d656be53418c18f1544bafb17a55766c0eb02b3855b0fe661431e221b4a92591ae3cd9ec8ccc7de3c95cfb26faae2d2d0c2e4b3609fe76ef9da27a02969820f8e97dbd9e964b2ca727a26533174e0df108a7f027d0f0809a2ab56387ad770b4a142e2baa692cfba12cfd2a4451d403c2524a4e62528e03e9050050f1b54809900e923d016f259744ad25f47c8520ca75f6eb639fc4fb";
-    const BPP: &str = "029fcaa4c6b7f88ea22ed45c87c42eb04ec99a6f81ade9c592274d7ea7472acbbf033af0d70dab7b9f5bb9113f1ed491db9b0386a705d556a481197c4433721fa986037053444b0e48afcd4587b20bcd4d74ad262ec4be82dab7430da674a51ed7a0f0415283b10f81fc7eafff7972c3670fbfe9a0cf372d11135ab832c1917c104cb9d4d27b3614e943fac5077de0e096ed712a2fb8d86e273a2769b7e811a3447852784bca6a0f6579151677cefb62c6be184b7661f79e54a034b6a8cb45b870c44d022eb4af8dca078adbbf3f19ef040c90a6b50197315b5440841febea3f8872a207027e86b43c17436f61aa685825b943f1c1537d4e6a0e3ef3d04d76e59b8eabdd750277c6505f1834367a9a227f645ccd5db53bbc5aa9efb524012c52234d5aac1e27036bcc3d4134cedea9ce581ca2b1358f37c915d8a4ec12fde8ef1b6fa5e7f29ec90338b83a49ce18c0f14df8124baeff507afaace42363af900d86834cb51e62f77b02343279d9142478f458e3249923d43c4a03822b276594b96d5957288d9bfc00c4020db69290200f75afc9206c46faed1e57c17cc79d03dcad46d257386eb2a38edd0398435b3dde2fc14bdfcafa76560701cb2a3157df9e503bfec0165961539c49bf03ab5fba9c22c27b4b1c35de796d64dec8c945b7a5e87dc89ba9ca3f2f91aaa55703a2e758e95317d06fcf853308465e5f398de2e72f4d5a0d82495015df829862d103a66e6834962db03f0231ccd27a9ebff420205fe6be233312b51bf5004f9af464035786e013776dac0b0d5bcc9d072b88ed91b5b1246c0c5b30f105effea7acf03c";
-
-    let sigma = hex_bytes(SIGMA);
-    let bpp = hex_bytes(BPP);
-    assert_eq!(sigma.len(), 169, "sigma is 169 bytes");
-    assert_eq!(bpp.len(), 591, "bpp is 591 bytes");
-    let mut proof = sigma.clone();
-    proof.extend_from_slice(&bpp);
-
-    let boundary = Boundary {
-        c_secp: hex_arr::<33>(C_SECP),
-        c_bjj: hex_arr::<32>(C_BJJ),
-        proof: &proof,
+    let mut state = PoolBackingState::from_checkpoint(h_anchor, pool_root, []).expect("checkpoint");
+    let spend_in = SpendFoldInput {
+        carrier: carrier.clone(),
+        vin: 0,
+        confirmed_block_height: height,
+        agg_vk_digest: None,
     };
-    // The vector's blinding, big-endian, and its value: the real prover's statement.
+
+    let saw_root = Cell::new([0u8; 32]);
+    let saw_proof_len = Cell::new(0usize);
+    let outcome = state.fold_spend(
+        &spend_in,
+        &|proof, publics| {
+            saw_proof_len.set(proof.len());
+            saw_root.set(publics[0]);
+            proof.len() == 2080
+        },
+        None,
+    );
+
+    let anchor = match outcome {
+        SpendOutcome::ExitAdmitted {
+            anchor,
+            leaves_appended,
+        } => {
+            assert_eq!(
+                leaves_appended, 3,
+                "issue #92 spend creates 3 shielded outputs"
+            );
+            anchor
+        }
+        other => panic!("real mainnet issue #92 exit must verify and admit, got {other:?}"),
+    };
+    assert_eq!(
+        saw_proof_len.get(),
+        2080,
+        "mainnet Halo2-KZG proof is 2080 bytes"
+    );
+    assert_eq!(
+        saw_root.get(),
+        pool_root,
+        "publics[0] must bind root[977243]"
+    );
+    assert_eq!(anchor.asset(), &TAC_ASSET);
+    assert_eq!(anchor.source(), AnchorSource::PoolExit);
+    assert_eq!(
+        anchor.commitment(),
+        &expected_ch,
+        "derived commitment_hash must match Cx/Cy reported in issue #92"
+    );
+    let txid = compute_txid(&carrier.tx).unwrap();
+    assert_eq!(anchor.outpoint(), &outpoint_key(&txid, 0));
+    assert_eq!(state.nullifier_count(), 2, "both spent nullifiers recorded");
+
+    // Re-folding the same mainnet exit is refused by the cross-block nullifier set.
+    assert_eq!(
+        state.fold_spend(&spend_in, &|_, _| true, None),
+        SpendOutcome::Rejected
+    );
+
+    // Admit into AnchorSet and prove BOTH direct burn and post-exit CXFER burn via real cxfer-core DAG.
+    let mut anchors = AnchorSet::default();
+    assert!(anchors.admit_anchor(&anchor));
+
+    // Path A: 3 transparent transfers after the pool exit, then burn.
+    let hop1_txid = [0x11; 32];
+    let hop2_txid = [0x22; 32];
+    let hop3_txid = [0x33; 32];
+    let ch1 = [0xC1; 32];
+    let ch2 = [0xC2; 32];
+    let ch3 = [0xC3; 32];
+    let post_exit_cxfers = vec![
+        VerifiedCxfer {
+            txid: hop1_txid,
+            inputs: vec![(txid, 0, expected_ch)],
+            outputs: vec![(0, ch1)],
+        },
+        VerifiedCxfer {
+            txid: hop2_txid,
+            inputs: vec![(hop1_txid, 0, ch1)],
+            outputs: vec![(0, ch2)],
+        },
+        VerifiedCxfer {
+            txid: hop3_txid,
+            inputs: vec![(hop2_txid, 0, ch2)],
+            outputs: vec![(0, ch3)],
+        },
+    ];
+    let burned_op = outpoint_key(&hop3_txid, 0);
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &[], &burned_op, &post_exit_cxfers),
+        Some(ch3),
+        "post-exit transparent chain must verify through real verify_provenance_dag_leaves"
+    );
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &[], &burned_op, &post_exit_cxfers),
+        None,
+        "shared consumed_burns set prevents double-bridging"
+    );
+
+    // Path B: direct burn of the exit anchor itself (0 intermediate CXFERs).
+    let mut direct_anchors = AnchorSet::default();
+    assert!(direct_anchors.admit_anchor(&anchor));
+    assert_eq!(
+        direct_anchors.verify_burn(&TAC_ASSET, &[], anchor.outpoint(), &[]),
+        Some(expected_ch),
+        "direct burn of an admitted pool exit must succeed"
+    );
+    assert_eq!(
+        direct_anchors.verify_burn(&TAC_ASSET, &[], anchor.outpoint(), &[]),
+        None,
+        "direct burn cannot execute twice"
+    );
+}
+
+// ═══════════════════════ 2. REAL DAPP PROVER FIXTURES ═══════════════════════
+
+#[test]
+fn boundary_opens_verifies_real_dapp_prover_vector_and_rejects_tampering() {
+    let raw = real_dapp_boundary_bytes();
+    let bd = Boundary::parse(&raw).expect("canonical boundary");
     let blinding = be32(0x1234abcd);
+
     assert!(
-        boundary_opens(&boundary, 12_345, &blinding),
-        "the crate must verify the prover's own boundary, or the two implementations disagree"
+        verify_boundary(&bd).is_some(),
+        "in-crate boundary verify passes"
     );
-
-    // Every rejection below is one an attacker would try, and each must fail for its own reason.
+    assert!(boundary_opens(&bd, 12_345, &blinding));
     assert!(
-        !boundary_opens(&boundary, 12_346, &blinding),
-        "a boundary cannot be reused for a different value"
+        !boundary_opens(&bd, 12_346, &blinding),
+        "wrong value refused"
     );
+    assert!(!boundary_opens(&bd, 0, &blinding), "zero value refused");
     assert!(
-        !boundary_opens(&boundary, 0, &blinding),
-        "a zero value is never an anchor"
-    );
-    assert!(
-        !boundary_opens(&boundary, 12_345, &be32(0x1234abce)),
-        "a boundary cannot be reused with a different blinding"
+        !boundary_opens(&bd, 12_345, &be32(0x1234abce)),
+        "wrong blinding refused"
     );
 
-    // One flipped byte in the range proof: the sigma still parses, so this is the BP+ verifier talking.
-    let mut tampered_bpp = proof.clone();
-    tampered_bpp[300] ^= 0x01;
-    let bad_bpp = Boundary {
-        c_secp: boundary.c_secp,
-        c_bjj: boundary.c_bjj,
-        proof: &tampered_bpp,
-    };
-    assert!(
-        !boundary_opens(&bad_bpp, 12_345, &blinding),
-        "a tampered range proof must not verify"
-    );
+    // Flip 1 byte in Bulletproofs+ range proof.
+    let mut bad_bpp = raw.clone();
+    bad_bpp[65 + 300] ^= 0x01;
+    let bad_bpp_bd = Boundary::parse(&bad_bpp).unwrap();
+    assert!(verify_boundary(&bad_bpp_bd).is_none());
+    assert!(!boundary_opens(&bad_bpp_bd, 12_345, &blinding));
 
-    // One flipped byte in the sigma: the cross-curve binding breaks.
-    let mut tampered_sigma = proof.clone();
-    tampered_sigma[40] ^= 0x01;
-    let bad_sigma = Boundary {
-        c_secp: boundary.c_secp,
-        c_bjj: boundary.c_bjj,
-        proof: &tampered_sigma,
-    };
-    assert!(
-        !boundary_opens(&bad_sigma, 12_345, &blinding),
-        "a tampered cross-curve sigma must not verify"
-    );
+    // Flip 1 byte in cross-curve sigma.
+    let mut bad_sigma = raw.clone();
+    bad_sigma[65 + 40] ^= 0x01;
+    let bad_sigma_bd = Boundary::parse(&bad_sigma).unwrap();
+    assert!(verify_boundary(&bad_sigma_bd).is_none());
+    assert!(!boundary_opens(&bad_sigma_bd, 12_345, &blinding));
 
-    // A truncated proof is refused by length, not read as a shorter valid one.
-    let short = Boundary {
-        c_secp: boundary.c_secp,
-        c_bjj: boundary.c_bjj,
-        proof: &proof[..proof.len() - 1],
-    };
-    assert!(
-        !boundary_opens(&short, 12_345, &blinding),
-        "a short proof is not a valid proof"
-    );
-}
-
-fn hex_bytes(s: &str) -> Vec<u8> {
-    (0..s.len() / 2)
-        .map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap_or(0))
-        .collect()
-}
-
-fn hex_arr<const N: usize>(s: &str) -> [u8; N] {
-    let v = hex_bytes(s);
-    assert_eq!(v.len(), N, "vector length");
-    let mut out = [0u8; N];
-    out.copy_from_slice(&v);
-    out
-}
-
-/// A u32 as a 32-byte big-endian scalar, which is how a blinding is written on the wire.
-fn be32(v: u32) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    out[28..].copy_from_slice(&v.to_be_bytes());
-    out
-}
-
-// ═══════════ REGRESI: serangan dari audit adversarial ═══════════
-
-/// V1 — satu catatan, dua carrier. `bind = 0` membuat siapa pun boleh membawa payload yang sama ke
-/// transaksi lain, jadi outpoint-nya berbeda tetapi commitment-nya sama. Debit harus menolak yang kedua.
-#[test]
-fn one_note_cannot_be_debited_through_a_second_carrier() {
-    let mut l = BackingLedger::default();
-    fund_via_shield(&mut l, &ASSET, 1000);
-    let c1 = ExitAnchor {
-        outpoint: [0xA1; 32],
-        commitment: [0xC0; 32],
-        asset: ASSET,
-        value: 400,
-    };
-    let c2 = ExitAnchor {
-        outpoint: [0xA2; 32],
-        commitment: [0xC0; 32],
-        asset: ASSET,
-        value: 400,
-    };
-    assert_eq!(admit_exit(&mut l, &c1, &ASSET), Some(()));
-    assert_eq!(
-        admit_exit(&mut l, &c2, &ASSET),
-        None,
-        "the same note through a second carrier is refused"
-    );
-    assert_eq!(l.exited, 400, "backing is spent once for one note");
-    assert_eq!(l.available(), 600);
-}
-
-/// V4 — leaf set satu aset tidak boleh menelan exit aset lain.
-#[test]
-fn valid_leaves_refuses_an_anchor_of_another_asset() {
-    let a = ExitAnchor {
-        outpoint: [0x11; 32],
-        commitment: [0x22; 32],
-        asset: [0xBB; 32],
-        value: 400,
-    };
-    assert_eq!(
-        valid_leaves(&[], &[a], &ASSET).len(),
-        0,
-        "an exit of another asset is not a leaf of this fold"
-    );
-}
-
-// ═══════════ FIXTURE DARI PROVER DAPP ASLI ═══════════
-//
-/// Envelope T_BTC_SPEND yang dibangkitkan oleh `dapp/btc-shielded-pool.js` `buildSpendBody` +
-/// `assembleSpendEnvelope` — prover boundary-nya `proveBoundary` (amm-sigma.js cross-curve
-/// Camenisch–Stadler + bulletproofs-plus.js range proof), bukan stub crate ini. Ini jalur yang
-/// sama yang dilalui transaksi mainnet: body 0x6D dengan satu exit, `proof_len = 0`.
-///
-/// Semua parser crate harus membacanya identik dengan cara indexer membaca transaksi nyata.
-fn real_prover_envelope() -> Vec<u8> {
-    use std::fmt::Write as _;
-    const HEX: &str = include_str!("real_prover_envelope.hex");
-    let mut out = Vec::with_capacity(HEX.len() / 2);
-    for i in (0..HEX.len()).step_by(2) {
-        let mut b = String::new();
-        write!(&mut b, "{}", &HEX[i..i + 2]).unwrap();
-        out.push(u8::from_str_radix(&b, 16).unwrap());
-    }
-    out
+    // Truncated & overlong boundaries rejected at parse.
+    assert!(Boundary::parse(&raw[..BOUNDARY_LEN - 1]).is_none());
+    let mut long = raw;
+    long.push(0);
+    assert!(Boundary::parse(&long).is_none());
 }
 
 #[test]
-fn real_prover_envelope_parses_and_reads_the_same_as_the_dapp() {
-    let env = real_prover_envelope();
-    assert_eq!(env[0], 0x6D, "opcode T_BTC_SPEND");
-    // 1. parse body — harus canonical
-    let body = parse_spend(&env).expect("the dapp's own envelope parses");
+fn real_prover_envelope_parses_and_boundary_verifies() {
+    let env = hex_bytes(include_str!("real_prover_envelope.hex"));
+    let body = parse_spend(&env).expect("dapp prover envelope parses");
     assert_eq!(body.asset, [0xB7; 32]);
     assert_eq!(body.nullifiers.len(), 1);
-    // 2. boundary-nya harus terbaca di panjang persis §3
-    let exit = body.exit.expect("the envelope carries an exit");
+    let exit = body.exit.expect("exit");
     assert_eq!(exit.exit_vout, 0);
     assert_eq!(exit.dest_spk_hash, [0x22; 32]);
-    // 3. boundary itu harus membuka ke nilai yang dabel dapp (500), dengan blinding prover yang
-    //    sama. Ini jalur penuh sigma + BPP + Pedersen — bukan stub, bukan closure permisif.
-    let blinding_bytes: [u8; 32] = {
-        // blinding prover, big-endian, dari meta yang diberikan dapp saat membangun fixture
-        const BLINDING: &str = "0x763d074479473e50ebdd2944fdcc0099137e55ae8f30e9b33730ae9bf7c9078d";
-        let h = BLINDING.trim_start_matches("0x");
-        let mut b = [0u8; 32];
-        for i in 0..32 {
-            b[i] = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap();
-        }
-        b
-    };
-    assert!(
-        boundary_opens(&exit.boundary, 500, &blinding_bytes),
-        "the dapp's boundary must open to 500 with its own blinding — if not, the Rust verifier and the JS prover disagree"
-    );
-    // 4. dan harus menolak nilai yang salah, dengan alasan yang sama
-    assert!(
-        !boundary_opens(&exit.boundary, 501, &blinding_bytes),
-        "a one-sat difference must not open"
-    );
-}
+    assert!(verify_boundary(&exit.boundary).is_some());
 
-// ================= CHAINED EXIT FIXTURE (prover dapp asli) =================
-// Fixture kedua dari prover dapp: exit tidak dari note shield langsung, tapi dari
-// note yang LAHIR di spend sebelumnya (shield 500 -> spend pecah 250+250 -> exit 250).
-// Ini yang dituntut kriteria 1: dua transaksi berantai, bukan satu envelope.
-
-fn chained_exit_envelope() -> Vec<u8> {
-    const HEX: &str = include_str!("chained_exit_envelope.hex");
-    let h = HEX.trim();
-    assert_eq!(
-        h.len(),
-        972 * 2,
-        "the fixture is one 972-byte T_BTC_SPEND envelope"
-    );
-    let mut out = Vec::with_capacity(972);
-    for i in 0..972 {
-        out.push(u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).expect("hex"));
-    }
-    out
+    let blinding =
+        hex_arr::<32>("763d074479473e50ebdd2944fdcc0099137e55ae8f30e9b33730ae9bf7c9078d");
+    assert!(boundary_opens(&exit.boundary, 500, &blinding));
+    assert!(!boundary_opens(&exit.boundary, 501, &blinding));
 }
 
 #[test]
-fn chained_exit_envelope_parses_and_exit_reads_250() {
-    let env = chained_exit_envelope();
-    assert_eq!(env[0], 0x6D, "opcode T_BTC_SPEND");
-    let body = parse_spend(&env).expect("the chained prover envelope parses");
+fn chained_exit_envelope_parses_and_boundary_verifies() {
+    let env = hex_bytes(include_str!("chained_exit_envelope.hex"));
+    assert_eq!(env.len(), 972);
+    let body = parse_spend(&env).expect("chained prover envelope parses");
     assert_eq!(body.asset, [0xB7; 32]);
-    assert_eq!(body.nullifiers.len(), 1, "one input note (the change note)");
-    let exit = body.exit.expect("the envelope carries an exit");
+    assert_eq!(body.nullifiers.len(), 1);
+    let exit = body.exit.expect("exit");
     assert_eq!(exit.exit_vout, 0);
     assert_eq!(exit.dest_spk_hash, [0x33; 32]);
+    assert!(verify_boundary(&exit.boundary).is_some());
 
-    // Nilai exit adalah 250 — separuh dari shield asal, lahir dari spend pertama,
-    // bukan langsung dari shield. Kalau verifier Rust menolak angka ini, prover JS
-    // dan verifier Rust tidak sepakat tentang note yang dipecah.
-    let blinding_bytes: [u8; 32] = {
-        const BLINDING: &str = "0xa7380e980225323ee0fa9d62a5498a0e785fc83186d316f55dcdeaab03331658";
-        let h = BLINDING.trim_start_matches("0x");
-        let mut b = [0u8; 32];
-        for i in 0..32 {
-            b[i] = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap();
+    let blinding =
+        hex_arr::<32>("a7380e980225323ee0fa9d62a5498a0e785fc83186d316f55dcdeaab03331658");
+    assert!(boundary_opens(&exit.boundary, 250, &blinding));
+    assert!(!boundary_opens(&exit.boundary, 251, &blinding));
+}
+
+// ═══════════════════════ 3. SEGMENTED PROVENANCE (ncx > 256) ═══════════════════════
+
+fn make_linear_chain(
+    root_txid: [u8; 32],
+    root_vout: u32,
+    root_ch: [u8; 32],
+    hops: usize,
+    salt: u8,
+) -> (Vec<VerifiedCxfer>, [u8; 32], [u8; 32]) {
+    let mut chain = Vec::with_capacity(hops);
+    let mut prev_txid = root_txid;
+    let mut prev_vout = root_vout;
+    let mut prev_ch = root_ch;
+    for i in 1..=hops {
+        let mut txid = [0u8; 32];
+        txid[0] = salt;
+        txid[24..].copy_from_slice(&(i as u64).to_be_bytes());
+        let mut ch = [0u8; 32];
+        ch[0] = salt ^ 0x55;
+        ch[24..].copy_from_slice(&(i as u64).to_be_bytes());
+        chain.push(VerifiedCxfer {
+            txid,
+            inputs: vec![(prev_txid, prev_vout, prev_ch)],
+            outputs: vec![(0, ch)],
+        });
+        prev_txid = txid;
+        prev_vout = 0;
+        prev_ch = ch;
+    }
+    (chain, outpoint_key(&prev_txid, prev_vout), prev_ch)
+}
+
+/// Proves a 600-hop note (well past `ncx > 256`) in three `<= 256`-hop segments through the real
+/// `cxfer_core::burn_deposit::verify_provenance_dag_leaves` verifier.
+#[test]
+fn segmented_provenance_proves_600_hop_history_through_real_dag_verifier() {
+    let c0_txid = [0x01; 32];
+    let c0_ch = [0xC0; 32];
+    let base_leaves = [(outpoint_key(&c0_txid, 0), c0_ch)];
+
+    let (chain, final_op, final_ch) = make_linear_chain(c0_txid, 0, c0_ch, 600, 0xA0);
+
+    let mut anchors = AnchorSet::default();
+
+    // Direct 600-hop burn exceeds ANCHOR_MAX_HOPS (256) and is refused.
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &base_leaves, &final_op, &chain),
+        None
+    );
+    assert_eq!(
+        anchors.admit_checkpoint(&TAC_ASSET, &base_leaves, &final_op, &chain),
+        None
+    );
+
+    // Segment 1: hops 1..=256 (exact boundary 256 is inclusive and accepted).
+    let hop256_op = outpoint_key(&chain[255].txid, 0);
+    let cp1 = anchors
+        .admit_checkpoint(&TAC_ASSET, &base_leaves, &hop256_op, &chain[..256])
+        .expect("segment 1 (256 hops) admitted");
+    assert_eq!(cp1.source(), AnchorSource::Checkpoint);
+    assert_eq!(cp1.commitment(), &chain[255].outputs[0].1);
+
+    // Segment 2: hops 257..=512 rooted at cp1.
+    let hop512_op = outpoint_key(&chain[511].txid, 0);
+    let cp2 = anchors
+        .admit_checkpoint(&TAC_ASSET, &base_leaves, &hop512_op, &chain[256..512])
+        .expect("segment 2 (256 hops) admitted");
+    assert_eq!(cp2.commitment(), &chain[511].outputs[0].1);
+
+    // Segment 3: hops 513..=600 rooted at cp2 -> burn succeeds.
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &base_leaves, &final_op, &chain[512..]),
+        Some(final_ch)
+    );
+    assert!(anchors.is_consumed(&final_op));
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &base_leaves, &final_op, &chain[512..]),
+        None,
+        "double burn refused"
+    );
+
+    // Tampered commitment in a segment is rejected by verify_provenance_dag_leaves.
+    let mut bad_seg = vec![VerifiedCxfer {
+        txid: [0xEE; 32],
+        inputs: vec![(chain[511].txid, 0, [0x99; 32])], // wrong commitment hash
+        outputs: vec![(0, [0xDD; 32])],
+    }];
+    let bad_op = outpoint_key(&bad_seg[0].txid, 0);
+    assert_eq!(
+        anchors.admit_checkpoint(&TAC_ASSET, &base_leaves, &bad_op, &bad_seg),
+        None
+    );
+    bad_seg.clear();
+    assert_eq!(
+        anchors.admit_checkpoint(&TAC_ASSET, &base_leaves, &bad_op, &bad_seg),
+        None,
+        "empty checkpoint segment refused"
+    );
+
+    // Lineage planning helper matches exact inclusive 256 boundary.
+    assert_eq!(
+        lineage(255, Some((hop256_op, 10))),
+        Lineage::Full { hops: 255 }
+    );
+    assert_eq!(
+        lineage(256, Some((hop256_op, 10))),
+        Lineage::Full { hops: 256 }
+    );
+    assert_eq!(
+        lineage(257, Some((hop256_op, 256))),
+        Lineage::Anchored {
+            hops: 257,
+            from: hop256_op,
+            distance: 256,
         }
-        b
+    );
+    assert_eq!(
+        lineage(257, Some((hop256_op, 257))),
+        Lineage::Refused {
+            hops: 257,
+            cap: 256
+        }
+    );
+    assert_eq!(
+        lineage(600, None),
+        Lineage::Refused {
+            hops: 600,
+            cap: 256
+        }
+    );
+}
+
+/// Combines BOTH stuck classes: a real mainnet pool exit (issue #92, `0x6D`) followed by 300 transparent
+/// transfers (`ncx > 256`), bridged to Ethereum via one 256-hop checkpoint + 44-hop burn.
+#[test]
+fn pool_exit_followed_by_300_transfers_bridges_via_checkpoint_and_burn() {
+    let kv = parse_kv_fixture(include_str!("mainnet_exit_977247.fixture"));
+    let carrier = load_carrier_from_kv(&kv);
+    let height: u32 = kv["height"].parse().unwrap();
+    let h_anchor: u32 = kv["h_anchor"].parse().unwrap();
+    let pool_root = hex_arr::<32>(&kv["pool_root"]);
+
+    let mut state = PoolBackingState::from_checkpoint(h_anchor, pool_root, []).unwrap();
+    let SpendOutcome::ExitAdmitted { anchor, .. } = state.fold_spend(
+        &SpendFoldInput {
+            carrier: carrier.clone(),
+            vin: 0,
+            confirmed_block_height: height,
+            agg_vk_digest: None,
+        },
+        &|_, _| true,
+        None,
+    ) else {
+        panic!("exit admitted");
     };
-    assert!(
-        boundary_opens(&exit.boundary, 250, &blinding_bytes),
-        "the chained exit must open to 250 — half the shield, born in the previous spend"
+
+    let mut anchors = AnchorSet::default();
+    assert!(anchors.admit_anchor(&anchor));
+
+    let exit_txid = compute_txid(&carrier.tx).unwrap();
+    let (chain, final_op, final_ch) =
+        make_linear_chain(exit_txid, 0, *anchor.commitment(), 300, 0xB0);
+
+    // 300 hops in one blob fails cap.
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &[], &final_op, &chain),
+        None
+    );
+
+    // 256-hop checkpoint rooted in the pool exit anchor, then 44-hop burn.
+    let cp_op = outpoint_key(&chain[255].txid, 0);
+    assert!(anchors
+        .admit_checkpoint(&TAC_ASSET, &[], &cp_op, &chain[..256])
+        .is_some());
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &[], &final_op, &chain[256..]),
+        Some(final_ch)
+    );
+}
+
+// ═══════════════════════ 4. ADVERSARIAL & WORKER-PARITY CHECKS ═══════════════════════
+
+#[test]
+fn field_and_curve_canonical_checks_match_worker() {
+    // BN254 scalar field modulus boundary.
+    assert!(!is_nonzero_field(&[0u8; 32]));
+    assert!(!is_nonzero_field(&P_FR_BE));
+    let mut above_p = P_FR_BE;
+    above_p[31] += 1;
+    assert!(!is_nonzero_field(&above_p));
+    let mut p_minus_1 = P_FR_BE;
+    p_minus_1[31] -= 1;
+    assert!(is_nonzero_field(&p_minus_1));
+    let (fr, _) = fr_from_be_canonical(&p_minus_1).expect("p - 1 converts");
+    assert_eq!(
+        fr_to_be(&fr),
+        p_minus_1,
+        "fr_from_be_canonical round-trips p - 1"
+    );
+    assert!(fr_from_be_canonical(&P_FR_BE).is_none());
+
+    let bd = real_dapp_boundary_bytes();
+    let good_out = sample_pool_output(1);
+
+    // Spend with nf == P_FR refused.
+    let p_nf_spend = encode_spend_payload(
+        &TAC_ASSET,
+        100,
+        &[0u8; BIND_LEN],
+        &[P_FR_BE],
+        &[good_out],
+        None,
+        None,
+        &[0x01; 4],
     );
     assert!(
-        !boundary_opens(&exit.boundary, 251, &blinding_bytes),
-        "a one-sat difference must not open"
+        parse_spend(&p_nf_spend).is_none(),
+        "nf >= P_FR must be refused"
     );
+
+    // Spend with duplicate nullifiers refused.
+    let dup_nf = sample_nf(7);
+    let dup_spend = encode_spend_payload(
+        &TAC_ASSET,
+        100,
+        &[0u8; BIND_LEN],
+        &[dup_nf, dup_nf],
+        &[good_out],
+        None,
+        None,
+        &[0x01; 4],
+    );
+    assert!(parse_spend(&dup_spend).is_none(), "duplicate nf refused");
+
+    // Output with leaf == 0 or leaf >= P_FR or invalid compressed pk_eph refused on both spend and shield.
+    let mut bad_leaf_zero = good_out;
+    bad_leaf_zero[..32].fill(0);
+    let mut bad_leaf_p = good_out;
+    bad_leaf_p[..32].copy_from_slice(&P_FR_BE);
+    let mut bad_pk = good_out;
+    bad_pk[32] = 0x05; // invalid SEC1 prefix
+
+    for (idx, bad_out) in [bad_leaf_zero, bad_leaf_p, bad_pk].into_iter().enumerate() {
+        let sp = encode_spend_payload(
+            &TAC_ASSET,
+            100,
+            &[0u8; BIND_LEN],
+            &[sample_nf(2)],
+            &[bad_out],
+            None,
+            None,
+            &[0x01; 4],
+        );
+        assert!(
+            parse_spend(&sp).is_none(),
+            "spend case {idx} must be refused"
+        );
+        let sh = encode_shield_payload(&TAC_ASSET, 1, &[bad_out], &bd, &[0x11; 64], &[0x01; 4]);
+        assert!(
+            ShieldBody::parse(&sh).is_none(),
+            "shield case {idx} must be refused"
+        );
+    }
+
+    // Invalid compressed C_secp in boundary refused at parse.
+    let mut bad_bd = bd.clone();
+    bad_bd[0] = 0x04;
+    assert!(Boundary::parse(&bad_bd).is_none());
+
+    // Spend with 0 outputs and no exit refused.
+    let empty_spend = encode_spend_payload(
+        &TAC_ASSET,
+        100,
+        &[0u8; BIND_LEN],
+        &[sample_nf(3)],
+        &[],
+        None,
+        None,
+        &[0x01; 4],
+    );
+    assert!(parse_spend(&empty_spend).is_none());
+}
+
+/// Regression: `worker/src/btc-shielded-pool.js` `carrierPoolEnvelopes` returns ONLY `vin[0]` when `vin[0]`
+/// holds a `T_BTC_SHIELD`, ignoring every `T_BTC_SPEND` on later inputs. `fold_spend` must therefore refuse
+/// any spend riding a carrier whose `vin[0]` is a `T_BTC_SHIELD`.
+#[test]
+fn shield_on_vin0_silences_later_spends_in_same_carrier() {
+    let bd = real_dapp_boundary_bytes();
+    let dest_spk = vec![0x00, 0x14, 0x55, 0x55, 0x55, 0x55];
+    let dest_hash = sha256_once(&dest_spk);
+
+    let shield_env = encode_shield_payload(
+        &TAC_ASSET,
+        1,
+        &[sample_pool_output(1)],
+        &bd,
+        &[0x22; 64],
+        &[0x01; 4],
+    );
+    let spend_env = encode_spend_payload(
+        &TAC_ASSET,
+        100,
+        &[0u8; BIND_LEN],
+        &[sample_nf(9)],
+        &[],
+        Some((0, dest_hash, &bd)),
+        None,
+        &[0x01; 4],
+    );
+
+    let tx = build_segwit_tx(
+        &[([0x10; 32], 0), ([0x20; 32], 0)],
+        &[(546, dest_spk)],
+        &[
+            envelope_witness_stack(&shield_env),
+            envelope_witness_stack(&spend_env),
+        ],
+    );
+    let carrier = commit_tx_in_block(tx);
+    let mut state = PoolBackingState::from_checkpoint(100, [0x01; 32], []).unwrap();
+
+    assert_eq!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier,
+                vin: 1,
+                confirmed_block_height: 101,
+                agg_vk_digest: None,
+            },
+            &|_, _| true,
+            None,
+        ),
+        SpendOutcome::Rejected,
+        "a spend on vin[1] of a T_BTC_SHIELD carrier is ignored by the live pool and must be rejected"
+    );
+}
+
+/// Directly covers the post-activation unknown-shield-input scenario:
+/// 1. `fold_shield` returns `UnprovenInput { missing_outpoint }` without halting reflection;
+/// 2. Retrying once the caller resolves that input succeeds as `Backed`;
+/// 3. Alternatively, `record_unbacked_shield` advances the Poseidon tree in lockstep while tainting ONLY
+///    that asset (`ExitWithheldTainted`), leaving other assets untainted and able to admit exits.
+#[test]
+fn unproven_shield_input_returns_unproven_and_taint_quarantines_only_that_asset() {
+    let kv = parse_kv_fixture(include_str!("mainnet_shield_969148.fixture"));
+    let carrier = load_carrier_from_kv(&kv);
+    let c_in = hex_arr::<33>(&kv["input_commitments"]);
+    let inputs = cxfer_core::bitcoin::extract_inputs(&carrier.tx).unwrap();
+    let shielded_op = outpoint_key(&inputs[1].0, inputs[1].1);
+
+    // 1. Unknown input -> UnprovenInput, state untouched.
+    let mut state = PoolBackingState::new();
+    let d0 = state.digest();
+    assert_eq!(
+        state.fold_shield(
+            &ShieldFoldInput {
+                carrier: carrier.clone(),
+                proven_supply: BTreeMap::new(),
+            },
+            &|_, _| true,
+        ),
+        ShieldOutcome::UnprovenInput {
+            missing_outpoint: shielded_op,
+        }
+    );
+    assert_eq!(state.digest(), d0);
+    assert_eq!(state.leaf_count(), 0);
+
+    // 2. Supplying proven input succeeds cleanly.
+    let mut retry_state = PoolBackingState::new();
+    let mut supply = BTreeMap::new();
+    supply.insert(shielded_op, (TAC_ASSET, c_in));
+    assert!(matches!(
+        retry_state.fold_shield(
+            &ShieldFoldInput {
+                carrier: carrier.clone(),
+                proven_supply: supply,
+            },
+            &|_, _| true,
+        ),
+        ShieldOutcome::Backed {
+            leaves_appended: 1,
+            ..
+        }
+    ));
+
+    // 3. Unbacked shield path: tree advances in lockstep, ONLY TAC_ASSET is tainted; OTHER_ASSET still admits exits.
+    assert_eq!(
+        state.record_unbacked_shield(&carrier, &|_, _| true),
+        Some(1)
+    );
+    assert_eq!(state.leaf_count(), 1);
+    assert!(state.asset_backing(&TAC_ASSET).unwrap().is_tainted());
+    let root_969148 = state.commit_block(969148).unwrap();
+    assert_eq!(
+        root_969148,
+        retry_state.commit_block(969148).unwrap(),
+        "Poseidon root stays in exact lockstep whether shield was backed or tainted"
+    );
+
+    let dest_spk = vec![0x00, 0x14, 0xaa, 0xbb, 0xcc, 0xdd];
+    let dest_hash = sha256_once(&dest_spk);
+
+    // Exit of tainted TAC_ASSET advances tree/nullifiers but withholds anchor.
+    let tac_exit = encode_spend_payload(
+        &TAC_ASSET,
+        969148,
+        &[0u8; BIND_LEN],
+        &[sample_nf(1)],
+        &[sample_pool_output(2)],
+        Some((0, dest_hash, &real_dapp_boundary_bytes())),
+        None,
+        &[0x01; 4],
+    );
+    let tac_carrier = commit_tx_in_block(build_segwit_tx(
+        &[([0x31; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[envelope_witness_stack(&tac_exit)],
+    ));
+    assert_eq!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: tac_carrier,
+                vin: 0,
+                confirmed_block_height: 969149,
+                agg_vk_digest: None,
+            },
+            &|_, _| true,
+            None,
+        ),
+        SpendOutcome::ExitWithheldTainted { leaves_appended: 1 }
+    );
+    assert_eq!(state.leaf_count(), 2);
+    assert!(state.has_nullifier(&sample_nf(1)));
+
+    // Exit of untainted OTHER_ASSET still admits cleanly!
+    let other_exit = encode_spend_payload(
+        &OTHER_ASSET,
+        969148,
+        &[0u8; BIND_LEN],
+        &[sample_nf(2)],
+        &[],
+        Some((0, dest_hash, &second_dapp_boundary_bytes())),
+        None,
+        &[0x01; 4],
+    );
+    let other_carrier = commit_tx_in_block(build_segwit_tx(
+        &[([0x32; 32], 0)],
+        &[(546, dest_spk)],
+        &[envelope_witness_stack(&other_exit)],
+    ));
+    assert!(matches!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: other_carrier,
+                vin: 0,
+                confirmed_block_height: 969149,
+                agg_vk_digest: None,
+            },
+            &|_, _| true,
+            None,
+        ),
+        SpendOutcome::ExitAdmitted { .. }
+    ));
+}
+
+/// Replaying a `bind == 0` exit payload inside a second confirmed carrier transaction is rejected by the
+/// cross-block nullifier set.
+#[test]
+fn cross_block_nullifier_blocks_bind_zero_second_carrier_replay() {
+    let dest_spk = vec![0x00, 0x14, 0x12, 0x34, 0x56, 0x78];
+    let dest_hash = sha256_once(&dest_spk);
+    let exit_env = encode_spend_payload(
+        &TAC_ASSET,
+        100,
+        &[0u8; BIND_LEN],
+        &[sample_nf(42)],
+        &[],
+        Some((0, dest_hash, &real_dapp_boundary_bytes())),
+        None,
+        &[0x01; 4],
+    );
+
+    let c1 = commit_tx_in_block(build_segwit_tx(
+        &[([0xA1; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[envelope_witness_stack(&exit_env)],
+    ));
+    let c2 = commit_tx_in_block(build_segwit_tx(
+        &[([0xA2; 32], 0)],
+        &[(546, dest_spk)],
+        &[envelope_witness_stack(&exit_env)],
+    ));
+
+    let mut state = PoolBackingState::from_checkpoint(100, [0x01; 32], []).unwrap();
+    assert!(matches!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: c1,
+                vin: 0,
+                confirmed_block_height: 101,
+                agg_vk_digest: None,
+            },
+            &|_, _| true,
+            None,
+        ),
+        SpendOutcome::ExitAdmitted { .. }
+    ));
+    assert_eq!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: c2,
+                vin: 0,
+                confirmed_block_height: 102,
+                agg_vk_digest: None,
+            },
+            &|_, _| true,
+            None,
+        ),
+        SpendOutcome::Rejected,
+        "second carrier carrying the same bind=0 spend must be refused by spent nullifier set"
+    );
+}
+
+/// Pins all six worker carrier checks (`vin0TacitOp`, `bind`, `h_anchor` 144-block window & pruning,
+/// `want`, `claimed(vout)`, same-carrier nullifier repeat, `exit_vout`/`dest_spk_hash`, and 2-item witness).
+#[test]
+fn carrier_checks_mirror_all_six_worker_rules() {
+    let bd1 = real_dapp_boundary_bytes();
+    let bd2 = second_dapp_boundary_bytes();
+    let dest_spk = vec![0x00, 0x14, 0xde, 0xad, 0xbe, 0xef];
+    let dest_hash = sha256_once(&dest_spk);
+    let want_spk = vec![0x00, 0x14, 0xca, 0xfe, 0xba, 0xbe];
+    let want_hash = sha256_once(&want_spk);
+
+    // 1. Anchor window bounds: H = 300 accepts h_anchor in [156, 299], refuses 155 and 300.
+    let mut state = PoolBackingState::from_checkpoint(155, [0x01; 32], []).unwrap();
+    for h in 156..=300 {
+        assert!(state.commit_block(h).is_some());
+    }
+    // Root at 155 must have been pruned at block 300 (min_keep = 300 + 1 - 144 = 157; 156 was pruned at 300).
+    assert!(state.root_at(155).is_none());
+    assert!(state.root_at(157).is_some());
+    assert!(
+        state.commit_block(300).is_none(),
+        "non-monotonic height refused"
+    );
+    assert!(state.commit_block(302).is_none(), "skipped height refused");
+
+    let run_exit = |st: &mut PoolBackingState, tx: Vec<u8>, vin: usize, h: u32| {
+        st.fold_spend(
+            &SpendFoldInput {
+                carrier: commit_tx_in_block(tx),
+                vin,
+                confirmed_block_height: h,
+                agg_vk_digest: None,
+            },
+            &|_, _| true,
+            None,
+        )
+    };
+
+    // Stale h_anchor = 155 at H = 300 refused; future/same-block h_anchor = 300 at H = 300 refused.
+    for bad_anchor in [155u32, 300u32] {
+        let env = encode_spend_payload(
+            &TAC_ASSET,
+            bad_anchor,
+            &[0u8; BIND_LEN],
+            &[sample_nf(1)],
+            &[],
+            Some((0, dest_hash, &bd1)),
+            None,
+            &[0x01; 4],
+        );
+        let tx = build_segwit_tx(
+            &[([0x01; 32], 0)],
+            &[(546, dest_spk.clone())],
+            &[envelope_witness_stack(&env)],
+        );
+        assert_eq!(run_exit(&mut state, tx, 0, 300), SpendOutcome::Rejected);
+    }
+
+    // 2. Transparent op (0x39) on vin[0] refuses exit on vin[1].
+    let exit_env = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &[0u8; BIND_LEN],
+        &[sample_nf(2)],
+        &[],
+        Some((0, dest_hash, &bd1)),
+        None,
+        &[0x01; 4],
+    );
+    let tx_vin0_transparent = build_segwit_tx(
+        &[([0x02; 32], 0), ([0x03; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[
+            envelope_witness_stack(&[0x39, 0x01, 0x02]),
+            envelope_witness_stack(&exit_env),
+        ],
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_vin0_transparent, 1, 300),
+        SpendOutcome::Rejected
+    );
+
+    // 3. Unspent bind refused; spent bind accepted.
+    let mut bind = [0u8; BIND_LEN];
+    bind[..32].copy_from_slice(&[0x77; 32]);
+    bind[32..].copy_from_slice(&3u32.to_le_bytes());
+    let bind_env = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &bind,
+        &[sample_nf(3)],
+        &[],
+        Some((0, dest_hash, &bd1)),
+        None,
+        &[0x01; 4],
+    );
+    let tx_bad_bind = build_segwit_tx(
+        &[([0x77; 32], 2)], // wrong vout
+        &[(546, dest_spk.clone())],
+        &[envelope_witness_stack(&bind_env)],
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_bad_bind, 0, 300),
+        SpendOutcome::Rejected
+    );
+
+    // 4. Want checks: underpaid, wrong spk, or same vout as exit refused; valid want accepted.
+    let want_env = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &[0u8; BIND_LEN],
+        &[sample_nf(4)],
+        &[],
+        Some((0, dest_hash, &bd1)),
+        Some((1, 1000, want_hash)),
+        &[0x01; 4],
+    );
+    let tx_underpaid_want = build_segwit_tx(
+        &[([0x04; 32], 0)],
+        &[(546, dest_spk.clone()), (999, want_spk.clone())],
+        &[envelope_witness_stack(&want_env)],
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_underpaid_want, 0, 300),
+        SpendOutcome::Rejected
+    );
+
+    let same_vout_want = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &[0u8; BIND_LEN],
+        &[sample_nf(5)],
+        &[],
+        Some((0, dest_hash, &bd1)),
+        Some((0, 500, dest_hash)),
+        &[0x01; 4],
+    );
+    let tx_same_vout = build_segwit_tx(
+        &[([0x05; 32], 0)],
+        &[(600, dest_spk.clone())],
+        &[envelope_witness_stack(&same_vout_want)],
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_same_vout, 0, 300),
+        SpendOutcome::Rejected
+    );
+
+    // 5. Two exits in one carrier claiming the same vout -> both refused.
+    let ex_a = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &[0u8; BIND_LEN],
+        &[sample_nf(6)],
+        &[],
+        Some((0, dest_hash, &bd1)),
+        None,
+        &[0x01; 4],
+    );
+    let ex_b = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &[0u8; BIND_LEN],
+        &[sample_nf(7)],
+        &[],
+        Some((0, dest_hash, &bd2)),
+        None,
+        &[0x01; 4],
+    );
+    let tx_dup_vout = build_segwit_tx(
+        &[([0x06; 32], 0), ([0x07; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[envelope_witness_stack(&ex_a), envelope_witness_stack(&ex_b)],
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_dup_vout.clone(), 0, 300),
+        SpendOutcome::Rejected
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_dup_vout, 1, 300),
+        SpendOutcome::Rejected
+    );
+
+    // 6. Two spends in one carrier sharing a nullifier -> refused.
+    let ex_dup_nf_a = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &[0u8; BIND_LEN],
+        &[sample_nf(8)],
+        &[],
+        Some((0, dest_hash, &bd1)),
+        None,
+        &[0x01; 4],
+    );
+    let ex_dup_nf_b = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &[0u8; BIND_LEN],
+        &[sample_nf(8)],
+        &[],
+        Some((1, want_hash, &bd2)),
+        None,
+        &[0x01; 4],
+    );
+    let tx_dup_nf = build_segwit_tx(
+        &[([0x08; 32], 0), ([0x09; 32], 0)],
+        &[(546, dest_spk.clone()), (546, want_spk.clone())],
+        &[
+            envelope_witness_stack(&ex_dup_nf_a),
+            envelope_witness_stack(&ex_dup_nf_b),
+        ],
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_dup_nf, 0, 300),
+        SpendOutcome::Rejected
+    );
+
+    // 7. Out-of-bounds exit_vout & wrong dest_spk_hash refused.
+    let tx_wrong_spk = build_segwit_tx(
+        &[([0x0a; 32], 0)],
+        &[(546, want_spk.clone())], // does not match dest_hash
+        &[envelope_witness_stack(&exit_env)],
+    );
+    assert_eq!(
+        run_exit(&mut state, tx_wrong_spk, 0, 300),
+        SpendOutcome::Rejected
+    );
+
+    // 8. 2-item witness stack is ignored (inputEnvelope requires >= 3 items).
+    let tx_two_item = build_segwit_tx(
+        &[([0x0b; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[vec![vec![0xaa; 64], encode_envelope_script(&exit_env)]],
+    );
+    assert!(envelope_of_input(&tx_two_item, 0).is_none());
+
+    // 9. Valid bind + valid want + valid exit passes!
+    let ok_env = encode_spend_payload(
+        &TAC_ASSET,
+        299,
+        &bind,
+        &[sample_nf(10)],
+        &[],
+        Some((0, dest_hash, &bd1)),
+        Some((1, 1000, want_hash)),
+        &[0x01; 4],
+    );
+    let tx_ok = build_segwit_tx(
+        &[([0x77; 32], 3)],
+        &[(546, dest_spk), (1000, want_spk)],
+        &[envelope_witness_stack(&ok_env)],
+    );
+    assert!(matches!(
+        run_exit(&mut state, tx_ok, 0, 300),
+        SpendOutcome::ExitAdmitted { .. }
+    ));
+}
+
+/// Proofless (`proof_len == 0`) spends require exactly one canonical `T_BTC_AGG` (`0x6E`) on `vin > 0`
+/// whose `n` matches the carrier's proofless spend count and whose aggregate statement verifies.
+#[test]
+fn aggregate_spend_with_t_btc_agg_enforces_exact_count_and_statement() {
+    let bd = real_dapp_boundary_bytes();
+    let dest_spk = vec![0x00, 0x14, 0x11, 0x22, 0x33, 0x44];
+    let dest_hash = sha256_once(&dest_spk);
+    let vk_digest = [0x99u8; 64];
+
+    let proofless = encode_spend_payload(
+        &TAC_ASSET,
+        100,
+        &[0u8; BIND_LEN],
+        &[sample_nf(50)],
+        &[],
+        Some((0, dest_hash, &bd)),
+        None,
+        &[], // proof_len = 0
+    );
+
+    let mut state = PoolBackingState::from_checkpoint(100, [0x01; 32], []).unwrap();
+
+    // Missing T_BTC_AGG -> rejected.
+    let tx_no_agg = build_segwit_tx(
+        &[([0x50; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[envelope_witness_stack(&proofless)],
+    );
+    assert_eq!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: commit_tx_in_block(tx_no_agg),
+                vin: 0,
+                confirmed_block_height: 101,
+                agg_vk_digest: Some(vk_digest),
+            },
+            &|_, _| true,
+            Some(&|_, _, _| true),
+        ),
+        SpendOutcome::Rejected
+    );
+
+    // Wrong agg.n (claims 2 when carrier has 1 proofless spend) -> rejected.
+    let bad_n_agg = encode_agg_payload(AGG_WRAP_GROTH16, 2, &[0xAB; 16]);
+    let tx_bad_n = build_segwit_tx(
+        &[([0x51; 32], 0), ([0x52; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[
+            envelope_witness_stack(&proofless),
+            envelope_witness_stack(&bad_n_agg),
+        ],
+    );
+    assert_eq!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: commit_tx_in_block(tx_bad_n),
+                vin: 0,
+                confirmed_block_height: 101,
+                agg_vk_digest: Some(vk_digest),
+            },
+            &|_, _| true,
+            Some(&|_, _, _| true),
+        ),
+        SpendOutcome::Rejected
+    );
+
+    // T_BTC_AGG on vin[0] counts as foreign vin0TacitOp and is rejected.
+    let good_agg = encode_agg_payload(AGG_WRAP_GROTH16, 1, &[0xCD; 16]);
+    let tx_agg_vin0 = build_segwit_tx(
+        &[([0x53; 32], 0), ([0x54; 32], 0)],
+        &[(546, dest_spk.clone())],
+        &[
+            envelope_witness_stack(&good_agg),
+            envelope_witness_stack(&proofless),
+        ],
+    );
+    assert_eq!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: commit_tx_in_block(tx_agg_vin0),
+                vin: 1,
+                confirmed_block_height: 101,
+                agg_vk_digest: Some(vk_digest),
+            },
+            &|_, _| true,
+            Some(&|_, _, _| true),
+        ),
+        SpendOutcome::Rejected
+    );
+
+    // Valid T_BTC_AGG on vin[1] with matching statement -> accepted.
+    let parsed = parse_spend(&proofless).unwrap();
+    let exit_pt = verify_boundary(&parsed.exit.unwrap().boundary).unwrap();
+    let expected_pubs = spend_public_inputs(&parsed, &[0x01; 32], Some(&exit_pt)).unwrap();
+    let expected_stmt = aggregate_statement(&vk_digest, &[expected_pubs]);
+
+    let tx_ok = build_segwit_tx(
+        &[([0x55; 32], 0), ([0x56; 32], 0)],
+        &[(546, dest_spk)],
+        &[
+            envelope_witness_stack(&proofless),
+            envelope_witness_stack(&good_agg),
+        ],
+    );
+    let verified_stmt = Cell::new([0u8; 32]);
+    assert!(matches!(
+        state.fold_spend(
+            &SpendFoldInput {
+                carrier: commit_tx_in_block(tx_ok),
+                vin: 0,
+                confirmed_block_height: 101,
+                agg_vk_digest: Some(vk_digest),
+            },
+            &|_, _| false, // individual verifier must NOT be used for proofless spend
+            Some(&|wrap, pf, stmt| {
+                verified_stmt.set(*stmt);
+                wrap == AGG_WRAP_GROTH16 && pf == [0xCD; 16]
+            }),
+        ),
+        SpendOutcome::ExitAdmitted { .. }
+    ));
+    assert_eq!(verified_stmt.get(), expected_stmt);
+}
+
+#[test]
+fn cross_asset_isolation_and_outpoint_collision_defense() {
+    let mut anchors = AnchorSet::default();
+    let a = ProvenanceAnchor {
+        outpoint: [0x11; 32],
+        commitment: [0x22; 32],
+        asset: OTHER_ASSET,
+        source: AnchorSource::PoolExit,
+    };
+    assert!(anchors.admit_anchor(&a));
+
+    // Anchor for OTHER_ASSET never leaks into TAC_ASSET's valid_leaves.
+    assert!(anchors.valid_leaves(&TAC_ASSET, &[]).is_empty());
+    assert_eq!(anchors.valid_leaves(&OTHER_ASSET, &[]).len(), 1);
+
+    // Conflicting commitment for the same outpoint is refused by admit_anchor.
+    let conflict = ProvenanceAnchor {
+        outpoint: [0x11; 32],
+        commitment: [0x33; 32],
+        asset: OTHER_ASSET,
+        source: AnchorSource::PoolExit,
+    };
+    assert!(!anchors.admit_anchor(&conflict));
+
+    // If base_leaves already binds an outpoint, base_leaves wins and never forks.
+    let base = [([0x11; 32], [0x99; 32])];
+    let leaves = anchors.valid_leaves(&OTHER_ASSET, &base);
+    assert_eq!(leaves, vec![([0x11; 32], [0x99; 32])]);
+
+    // Empty-cxfers direct burn NEVER resolves unauthenticated base_leaves.
+    assert_eq!(
+        anchors.verify_burn(&TAC_ASSET, &base, &[0x11; 32], &[]),
+        None
+    );
+}
+
+#[test]
+fn state_digests_commit_every_field_and_detect_reordering() {
+    let mut s1 = PoolBackingState::new();
+    let d_empty = s1.digest();
+    s1.commit_block(100).unwrap();
+    let d_block = s1.digest();
+    assert_ne!(d_empty, d_block);
+
+    let mut a1 = AnchorSet::default();
+    let ad0 = a1.digest();
+    let anc = ProvenanceAnchor {
+        outpoint: [0xAA; 32],
+        commitment: [0xBB; 32],
+        asset: TAC_ASSET,
+        source: AnchorSource::PoolExit,
+    };
+    a1.admit_anchor(&anc);
+    let ad1 = a1.digest();
+    assert_ne!(ad0, ad1);
+    assert_eq!(
+        a1.verify_burn(&TAC_ASSET, &[], &[0xAA; 32], &[]),
+        Some([0xBB; 32])
+    );
+    let ad2 = a1.digest();
+    assert_ne!(ad1, ad2, "consumed burn must move AnchorSet digest");
+}
+
+#[test]
+fn parsers_and_witness_reader_are_panic_free_on_hostile_and_truncated_inputs() {
+    let kv = parse_kv_fixture(include_str!("mainnet_exit_977247.fixture"));
+    let tx = hex_bytes(&kv["tx"]);
+    // Every prefix truncation of a real mainnet SegWit carrier must never panic.
+    for len in 0..tx.len() {
+        let _ = envelope_of_input(&tx[..len], 0);
+    }
+
+    // Missing OP_ENDIF, trailing byte after OP_ENDIF, and foreign magic all return None.
+    let mut script = encode_envelope_script(&[0x6d, 0x01, 0x02]);
+    let mut no_endif = script.clone();
+    no_endif.pop();
+    assert!(decode_envelope_script(&no_endif).is_none());
+    let mut trailing = script.clone();
+    trailing.push(0x00);
+    assert!(decode_envelope_script(&trailing).is_none());
+    script[37..42].copy_from_slice(b"NOPE!");
+    assert!(decode_envelope_script(&script).is_none());
+
+    // Plain 2-item witness input has no envelope.
+    let plain_tx = build_segwit_tx(
+        &[([0x01; 32], 0)],
+        &[(546, vec![0x51])],
+        &[plain_witness_stack()],
+    );
+    assert!(envelope_of_input(&plain_tx, 0).is_none());
+
+    // 4,000 deterministic pseudo-random payloads across all three parsers.
+    let mut seed: u64 = 0x517cc1b7_27220a95;
+    let mut next_u8 = || -> u8 {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as u8
+    };
+    for i in 0..4000usize {
+        let len = (i * 37) % 1400;
+        let mut buf = vec![0u8; len];
+        for b in &mut buf {
+            *b = next_u8();
+        }
+        if !buf.is_empty() {
+            buf[0] = match i % 3 {
+                0 => T_BTC_SPEND,
+                1 => T_BTC_SHIELD,
+                _ => T_BTC_AGG,
+            };
+        }
+        let _ = parse_spend(&buf);
+        let _ = ShieldBody::parse(&buf);
+        let _ = AggregateBody::parse(&buf);
+    }
 }

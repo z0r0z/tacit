@@ -12,3 +12,6 @@ edition = "2021"
 [dependencies]
 cxfer-core = { path = "../cxfer-core" }
 btc-pool-zk-core = { path = "../btc-pool-zk-core" }
+
+[profile.test]
+opt-level = 3

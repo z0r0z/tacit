@@ -1,148 +1,185 @@
-//! Provenance anchors for the burn-deposit fold, and the rule that lets a burn proof bottom out at a
-//! Bitcoin shielded-pool exit or present a lineage longer than 256 transfers
-//! (docs/STUCK-TAC-POOL-BACKING.md).
+//! Provenance anchors for Bitcoin shielded-pool exits (`0x6D`) and long transfer histories (`ncx > 256`),
+//! designed for a successor reflection fold (`docs/STUCK-TAC-POOL-BACKING.md`, Option D: design + tests,
+//! no deploy).
 //!
-//! ## The two edges the fold refuses today
+//! ## Problem
 //!
-//! `fold_burn_deposit` walks a note's history back through its transfers to the etch supply note. Two edges
-//! stop it (`docs/STUCK-TAC-BOUNTY.md` §1):
+//! `cxfer_core::burn_deposit::fold_burn_deposit` refuses two valid classes of TAC on Bitcoin
+//! (`docs/STUCK-TAC-BOUNTY.md` §1):
 //!
-//!   1. a note that left Bitcoin's shielded pool — a `T_BTC_SPEND` (0x6d) with `has_exit = 1`, whose
-//!      transparent note appears at the carrier's `exit_vout` with no Tacit history behind it;
-//!   2. a note with more than 255 transfers behind it (`ncx > 256` in `burn_deposit.rs`).
+//! 1. **Pool exits (`T_BTC_SPEND`, `0x6D`, `has_exit = 1`).** A note leaving Bitcoin's shielded pool
+//!    reappears as a transparent note `(asset, C_secp)` at `(carrier_txid, exit_vout)` with no `T_CXFER`
+//!    history behind it.
+//! 2. **Long histories (`ncx > 256`).** `burn_deposit.rs` caps a single provenance blob at 256 transfers.
 //!
-//! Neither edge is a statement about value. Both are the same missing fact: the fold knows which notes the
-//! reflection *saw*, not how much value the shielded pool is *holding* for the transparent notes it handed
-//! out. Without that fact an exit is unbacked — and the tempting shortcut, "the pool proved the note exists,
-//! so call it real supply", lets a prover mint against value that was never proven real. That shortcut is
-//! exactly what the fold already refuses on purpose at `reflect.rs` step 4 (a pool-membership leaf is not
-//! mintable supply). This crate adds the missing fact instead of relaxing the check.
+//! ## Privacy-preserving design (no private note openings required)
 //!
-//! ## What is added
+//! On Bitcoin mainnet, neither `T_BTC_SHIELD` (`0x6C`) nor `T_BTC_SPEND` (`0x6D`) reveals plaintext note
+//! amounts or blindings (`DESIGN-btc-shielded-pool.md` §3): both carry confidential Pedersen commitments
+//! (`C_secp` on secp256k1 and `C_bjj` on BabyJubJub). A public reflection fold therefore **cannot** check
+//! openings `(value, blinding)` for arbitrary shields or exits.
 //!
-//! A per-asset **backing ledger**, `funded − exited`, advanced only by witnessed events whose pool-side
-//! proofs the caller supplies:
+//! Instead, backing soundness comes directly from the pool's own zero-knowledge conservation:
 //!
-//!   * **shield** (0x6c) — the pool takes custody of value. The ledger credits `Σ v_in`, but only for a shield
-//!     whose pool proof verified and whose boundary opens to that sum. This is the only place value enters.
-//!   * **exit** (0x6d, `has_exit = 1`) — the pool hands value back out as one transparent note worth
-//!     `v_exit`. The rule is one line: **an exit is admissible iff the ledger holds `v_exit`, and admitting it
-//!     debits the ledger by that much.** No discount, no rounding, no policy knob. An exit the ledger cannot
-//!     cover is refused, and refusing it burns nothing: the note stays spendable on Bitcoin.
-//!
-//! With that, an exit note is real supply on the same footing as `C_0`, because the value behind it is on the
-//! ledger and that value entered through shields the pool proved. The provenance DAG gains the exit note as
-//! one more admissible leaf, and a blob that presents no anchor folds exactly as it does today. This does add a
-//! rule — [`read_exit`] decides which confirmed transactions are admissible supply, and [`lineage`] decides
-//! which presentation shapes are — so the honest statement is narrower than "nothing changes": every hop the DAG
-//! accepted before is still accepted, and the only blobs that newly pass are ones that bottom out at the anchor
-//! this ledger covers.
-//!
-//! ## What is added for the 256-step cap
-//!
-//! `ncx > 256` is a proving-cost bound, not a fact about Bitcoin. A **re-anchoring** rule makes a long lineage
-//! presentable inside the same bound: present the transfers from the nearest admissible anchor (an admitted
-//! exit note, a cmint leaf, or `C_0`) down to the burned note, and name that anchor instead of the etch.
-//! Soundness rests on what the fold already checks for every presented step — inclusion in a confirmed block
-//! and value conservation — plus the fact that the anchor itself is admitted supply. A gap cannot hide inside
-//! the shortened lineage, because an unresolved outpoint is a dangling input the DAG already rejects.
-//! [`Lineage`] is the whole rule: full inside the bound, anchored beyond it, refused when no anchor is in
-//! reach.
-//!
-//! ## Wire format
-//!
-//! The parser here follows `DESIGN-btc-shielded-pool.md` §3 byte-for-byte, which is also what
-//! `worker/src/btc-shielded-pool.js` parses and encodes on the live path. It deliberately does **not** reuse
-//! `btc-pool-core::BtcPoolSpendBody`: that crate's relation encodes a pool output as
-//! `Cx(32) ‖ Cy(32) ‖ spend_key(32) ‖ nk_pub(33) ‖ pk_eph(33) ‖ ct_note(56)` = 218 bytes and keeps the exit as
-//! `exit_vout ‖ Cx ‖ Cy ‖ dest_spk_hash` with the boundary outside the body, while §3 and the worker use
-//! `leaf(32) ‖ pk_eph(33) ‖ ct_note(24)` = 89 bytes and inline the 825-byte boundary in the exit. Reading an
-//! exit out of a confirmed transaction means reading the wire form, so this crate pins the wire form.
-//!
-//! ## What is deliberately not here
-//!
-//! No live pool, verifying key, contract or guest is touched, and no guest links this crate. Per-event crypto
-//! stays where it is: the pool proof (Halo2/SP1), the boundary's cross-curve sigma and its range proofs, and
-//! every confirmed-transaction check are the caller's, injected through [`PoolProofCheck`] and
-//! [`BoundaryCheck`] exactly as `fold_burn_deposit` already takes its header chain and witness from its
-//! caller. What this crate owns is the accounting rule and the parsing that must not be re-invented per guest
-//! — and every part of it runs offline in `cargo test`.
+//! 1. **Shields (`fold_shield`)** must spend transparent inputs `vin[1..=n_in]` whose commitments `C_in`
+//!    resolve to proven real supply (tracked live UTXOs or admitted provenance anchors). In-crate checks
+//!    verify:
+//!    - carrier inclusion + BIP141 witness commitment (`authenticate_carrier`),
+//!    - `T_BTC_SHIELD` on `vin[0]` and `inputs.len() >= n_in + 1`,
+//!    - BIP-340 kernel conservation `E = C_secp − Σ C_in` (`verify_shield_kernel`), proving
+//!      `value(C_secp) == Σ value(C_in)` without opening any amount,
+//!    - the 825-byte cross-curve sigma + 64-bit Bulletproofs+ boundary (`verify_boundary`), proving
+//!      `value(C_bjj) == value(C_secp) < 2^64`,
+//!    - the 12 derived circuit public inputs (`SpendPublicInputs`) against the injected pool proof verifier.
+//! 2. **Spends and exits (`fold_spend`)** replay against the crate's own depth-32 Poseidon note tree
+//!    (`btc_pool_zk_core::Tree`), 144-block anchor root window, and cross-block spent nullifier set. Every
+//!    carrier rule of `worker/src/btc-shielded-pool.js` is enforced in-crate, including `carrierPoolEnvelopes`
+//!    (a `T_BTC_SHIELD` on `vin[0]` silences later spends), `T_BTC_AGG` (`0x6E`) structure for proofless
+//!    spends, `bind`, `want`, `dest_spk_hash`, and `verify_boundary`.
+//! 3. **Homomorphic accounting & fail-closed taint.** Per asset, `AssetBacking` accumulates the homomorphic
+//!    Pedersen commitments `c_funded += C_secp` on verified shields and `c_exited += C_secp` on verified exits.
+//!    If a pool shield's input provenance cannot be established, live reflection does **not** halt: the caller
+//!    may supply a bounded provenance checkpoint for that input, or call `record_unbacked_shield` to advance
+//!    the Poseidon tree in lockstep while marking only that asset `tainted = true` (refusing new exit anchors
+//!    for it).
+//! 4. **Long histories (`AnchorSet`).** `admit_checkpoint` runs the real
+//!    `cxfer_core::burn_deposit::verify_provenance_dag_leaves` on any `<= 256`-hop segment rooted in `C_0`,
+//!    cmints, or prior anchors, admitting its output as a new anchor. Multi-segment lineages (e.g. 600 hops)
+//!    and post-exit `T_CXFER` chains verify through `verify_burn` against one shared consumed-outpoint set.
 
-use cxfer_core::{commitment_hash_compressed, outpoint_key};
-use std::collections::BTreeSet;
+use btc_pool_zk_core::{boundary as zk_boundary, fr_to_be, fr_u64, identity, Pt, Tree};
+use cxfer_core::burn_deposit::{verify_provenance_dag_leaves, VerifiedCxfer};
+use cxfer_core::{
+    bip340_verify, commitment_hash_compressed, compress, decompress, outpoint_key, Point,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// The depth cap one presented lineage may have, the same 256 the provenance blob is bounded by. Its own
-/// constant so the rule and the parser cannot drift apart silently.
+/// Inclusive hop cap per provenance segment, matching `ncx > 256` in `cxfer-core/src/burn_deposit.rs`.
 pub const ANCHOR_MAX_HOPS: u32 = 256;
 
-/// `T_BTC_SHIELD`: move transparent notes into the pool.
+/// `T_BTC_SHIELD`: move transparent notes into the shielded pool.
 pub const T_BTC_SHIELD: u8 = 0x6c;
-/// `T_BTC_SPEND`: pay, exit, or both.
+/// `T_BTC_SPEND`: shielded transfer, exit, or both.
 pub const T_BTC_SPEND: u8 = 0x6d;
+/// `T_BTC_AGG`: aggregate proof covering a carrier's proofless (`proof_len == 0`) spends.
+pub const T_BTC_AGG: u8 = 0x6e;
 
-/// `leaf(32) ‖ pk_eph(33) ‖ ct_note(24)` — 89 bytes, as §3 defines a pool output.
+pub const AGG_WRAP_PLONK: u8 = 1;
+pub const AGG_WRAP_GROTH16: u8 = 2;
+pub const AGG_PROOF_MAX: usize = 4096;
+
+/// `leaf(32) ‖ pk_eph(33) ‖ ct_note(24)` — 89 bytes (`DESIGN-btc-shielded-pool.md` §3).
 pub const POOL_OUTPUT_LEN: usize = 32 + 33 + 24;
 /// `C_secp(33) ‖ C_bjj(32) ‖ sigma(169) ‖ bpp(591)` — 825 bytes.
 pub const BOUNDARY_LEN: usize = 33 + 32 + 169 + 591;
-/// `exit_vout(4) ‖ dest_spk_hash(32) ‖ boundary(825)`.
+/// `exit_vout(4) ‖ dest_spk_hash(32) ‖ boundary(825)` — 861 bytes.
 pub const EXIT_LEN: usize = 4 + 32 + BOUNDARY_LEN;
-/// `vout(4) ‖ value(8) ‖ spk_hash(32)`.
+/// `vout(4) ‖ value(8) ‖ spk_hash(32)` — 44 bytes.
 pub const WANT_LEN: usize = 4 + 8 + 32;
 /// `txid(32) ‖ vout(4)`, all zero for none.
 pub const BIND_LEN: usize = 36;
-/// §3's bound on a spend proof.
+/// §3's bound on a spend/shield proof.
 pub const PROOF_MAX: usize = 4096;
 pub const SPEND_MAX_IN: usize = 2;
 pub const SPEND_MAX_OUT: usize = 3;
 pub const SHIELD_MAX_IN: usize = 8;
-/// §3's `kernel_sig` length on a shield.
+/// §3's BIP-340 `kernel_sig` length on a shield.
 pub const KERNEL_SIG_LEN: usize = 64;
-/// The pool's `ANCHOR_WINDOW`: a spend's `h_anchor` must sit within this many blocks below the block it
-/// confirmed in. `worker/src/btc-shielded-pool.js` refuses a spend outside it.
+/// `ANCHOR_WINDOW` in `worker/src/btc-shielded-pool.js`: `h_anchor ∈ [H - 144, H - 1]`.
 pub const ANCHOR_WINDOW: u32 = 144;
 
-/// What a caller must prove about an exit's pool half: that the spend verified at `h_anchor` against
-/// `pool_root` and is the spend this body describes. The fold injects its witness verification the same way,
-/// so this crate never reimplements a proof system it cannot run offline.
-pub type PoolProofCheck<'a> = &'a dyn Fn(&SpendBody<'_>, &[u8; 32]) -> bool;
+const SHIELD_KERNEL_DOMAIN: &[u8] = b"tacit-btc-pool-zk-shield-v1";
+const AGG_STATEMENT_DOMAIN: &[u8] = b"tacit-btc-pool-agg-v1";
+const POOL_STATE_DIGEST_DOMAIN: &[u8] = b"tacit-pool-backing-state-v1";
+const ANCHOR_SET_DIGEST_DOMAIN: &[u8] = b"tacit-provenance-anchor-set-v1";
 
-pub type ShieldProofCheck<'a> = &'a dyn Fn(&ShieldBody<'_>, &[u8; 32]) -> bool;
+/// BN254 scalar field modulus `p = 21888242871839275222246405745257275088548364400416034343698204186575808495617`,
+/// big-endian. Mirrors `P_FR` in `dapp/btc-pool-zk.js`.
+pub const P_FR_BE: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x01,
+];
 
-/// What a caller must prove about a boundary: that its cross-curve sigma and range proofs verified and that its
-/// commitment opens to `value` under `blinding`. Same seam discipline: the opening is checked by whoever can
-/// run the curve math, this crate only consumes the answer.
-pub type BoundaryCheck<'a> = &'a dyn Fn(&Boundary<'_>, u64, &[u8; 32]) -> bool;
+/// Twelve 32-byte big-endian circuit public inputs in exact `spend.circom` / `btc-pool-halo2` order:
+/// `[root, bodyHash, asset, nf[0], nf[1], outLeaf[0], outLeaf[1], outLeaf[2], exitC.x, exitC.y, depC.x, depC.y]`.
+pub type SpendPublicInputs = [[u8; 32]; 12];
 
-/// Verify a boundary entirely in-crate: sigma, range proof and the opening, with no caller-supplied closure.
-///
-/// `btc-pool-zk-core::boundary::verify_bytes` checks the 169-byte cross-curve sigma and the 591-byte
-/// Bulletproofs+ range proof — the same code the pool's own indexer path runs — and
-/// `cxfer_core::verify_pedersen_opening` checks that `C_secp` opens to `value` under `blinding`.
-///
-/// This function is what a verifier should pass as the `boundary_ok` argument to [`credit_shield`] and
-/// [`read_exit`]; those two still take it as a closure, so a caller who substitutes a permissive closure can
-/// still fund the ledger. §10 risk 1 states that seam plainly. Anything reading this crate's guarantees should
-/// read them as "correct given a boundary check that calls this", not as "no seam".
-///
-/// Refuses a zero value for the same reason the ledger does: a value-0 boundary crossing proves nothing about
-/// value and would let a prover pad the anchor set at no cost.
-pub fn boundary_opens(boundary: &Boundary<'_>, value: u64, blinding: &[u8; 32]) -> bool {
-    if value == 0 {
-        return false;
+/// The single external cryptographic seam: verifies the Halo2-KZG (or Groth16) spend proof against the
+/// 12 circuit public inputs derived in-crate.
+pub type SpendProofVerifier<'a> = &'a dyn Fn(&[u8], &SpendPublicInputs) -> bool;
+
+/// Aggregate proof verifier for `T_BTC_AGG` (`0x6E`): `(wrap, proof_bytes, statement_sha256) -> bool`.
+pub type AggregateProofVerifier<'a> = &'a dyn Fn(u8, &[u8], &[u8; 32]) -> bool;
+
+/// True iff `b` encodes a canonical BN254 field element (`< P_FR`).
+pub fn is_canonical_field(b: &[u8; 32]) -> bool {
+    *b < P_FR_BE
+}
+
+/// True iff `b` encodes a non-zero canonical BN254 field element (`0 < b < P_FR`), matching
+/// `fieldOk(x) && x !== 0n` in `worker/src/btc-shielded-pool.js`.
+pub fn is_nonzero_field(b: &[u8; 32]) -> bool {
+    *b != [0u8; 32] && *b < P_FR_BE
+}
+
+/// Convert a canonical big-endian 32-byte field element (`< P_FR`) into `btc_pool_zk_core`'s `Fr`
+/// using only `btc_pool_zk_core::fr_u64` (no extra crate dependencies).
+fn fr_from_be_canonical(bytes: &[u8; 32]) -> Option<btc_pool_zk_core::Pt> {
+    // Returns `(fr, fr)` so we avoid naming `bn::Fr` directly in the signature; callers take `.0`.
+    if !is_canonical_field(bytes) {
+        return None;
     }
+    let shift32 = fr_u64(1u64 << 32);
+    let shift64 = shift32 * shift32;
+    let mut acc = fr_u64(0);
+    for chunk in bytes.as_chunks::<8>().0 {
+        let limb = u64::from_be_bytes(*chunk);
+        acc = acc * shift64 + fr_u64(limb);
+    }
+    Some((acc, acc))
+}
+
+fn point_is_identity(p: &Point) -> bool {
+    compress(p)[0] == 0
+}
+
+/// Decompress a strictly SEC1-compressed secp256k1 point (`0x02` or `0x03` prefix only).
+///
+/// `k256` (`sec1::EncodedPoint::from_bytes`) also accepts the 33-byte `0x05` compact-encoding tag, which
+/// `worker/src/btc-shielded-pool.js` (`pointFromCompressed`) rejects. Checking the prefix explicitly prevents
+/// consensus divergence on `0x05`-tagged points.
+fn decompress_compressed_secp(b: &[u8; 33]) -> Option<Point> {
+    if b[0] != 0x02 && b[0] != 0x03 {
+        return None;
+    }
+    decompress(b)
+}
+
+// ───────────────────────────── in-crate boundary & kernel verification ─────────────────────────────
+
+/// Verify an 825-byte boundary entirely in-crate with **no private opening**:
+/// 169-byte cross-curve Camenisch–Stadler sigma, 591-byte 64-bit Bulletproofs+ range proof on `C_secp`,
+/// valid compressed `C_secp`, and non-identity BabyJubJub point `C_bjj`.
+///
+/// Returns the verified BabyJubJub point (`depC` for a shield, `exitC` for an exit) to bind directly into
+/// the circuit's 12 public inputs.
+pub fn verify_boundary(boundary: &Boundary<'_>) -> Option<Pt> {
     let mut raw = Vec::with_capacity(BOUNDARY_LEN);
     raw.extend_from_slice(&boundary.c_secp);
     raw.extend_from_slice(&boundary.c_bjj);
     raw.extend_from_slice(boundary.proof);
-    // sigma + range proof, in-crate: this is `dapp/btc-pool-zk-boundary.js` `verifyBoundary` in Rust.
-    // `btc_pool_zk_core::boundary::verify` already refuses an identity BabyJub point (`boundary.rs:41-43`),
-    // so a returned point is never the identity and there is nothing to re-check here.
-    if btc_pool_zk_core::boundary::verify_bytes(&raw).is_none() {
+    zk_boundary::verify_bytes(&raw)
+}
+
+/// Verify a boundary **and** check that `C_secp` opens to `(value, blinding)`.
+///
+/// Not required by `fold_shield` or `fold_spend` (which never see private openings on mainnet); provided for
+/// wallets and burn-time opening checks where the note owner reveals `(value, blinding)`. Refuses `value == 0`.
+pub fn boundary_opens(boundary: &Boundary<'_>, value: u64, blinding: &[u8; 32]) -> bool {
+    if value == 0 || verify_boundary(boundary).is_none() {
         return false;
     }
-    // The transparent half: `C_secp` must open to exactly the value and blinding being claimed, so a valid
-    // boundary cannot be reused for a different amount. Without this, `value` would be a free witness.
-    match cxfer_core::decompress(&boundary.c_secp) {
+    match decompress(&boundary.c_secp) {
         Some(c) => {
             cxfer_core::verify_pedersen_opening(&c, value, &cxfer_core::scalar_reduce_be(blinding))
         }
@@ -150,234 +187,124 @@ pub fn boundary_opens(boundary: &Boundary<'_>, value: u64, blinding: &[u8; 32]) 
     }
 }
 
-// ───────────────────────────── the backing ledger ─────────────────────────────
-
-/// One asset's backing: what the shielded pool took custody of, and what it has already handed back out.
+/// Kernel message signed by a `T_BTC_SHIELD`:
+/// `SHA-256("tacit-btc-pool-zk-shield-v1" ‖ (txid_wire ‖ vout_le)×n_in ‖ body)`.
 ///
-/// Both counters only grow, in the order the reflection folds events, so the pair is order-dependent exactly
-/// as the pool's own state is — a resumed cycle that reorders events gets a different pair and therefore a
-/// different digest, which is the behaviour the `priorDigest` chain already forces everywhere else. `u128`
-/// because one batch may legitimately sum more than 2^64 sats in witnesses.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BackingLedger {
-    funded: u128,
-    exited: u128,
-    /// `sha256` of each credited shield body, and exit outpoints already debited.
-    ///
-    /// Needed because the counters alone cannot tell a **re-folded** event from a **second** one. A resumed
-    /// cycle that re-folds a block would credit the same shield twice (minting backing) or debit the same exit
-    /// twice (draining it) — the exact hole this design exists to close, reintroduced by the fix. Two sets
-    /// because a shield names its carrier's txid and an exit names its own outpoint; one namespace would let a
-    /// txid collide with an unrelated outpoint and silently suppress a real event. Unbounded like the spent
-    /// set and the burn set, which grow with history for the same reason, and committed the same way.
-    shielded: BTreeSet<[u8; 32]>,
-    exited_at: BTreeSet<[u8; 32]>,
-    /// `commitment` of each debited note: one note leaves the pool once, whatever carries it.
-    exited_notes: BTreeSet<[u8; 32]>,
+/// `outpoints` carries `txid` in wire byte order (the exact order `cxfer_core::bitcoin::extract_inputs`
+/// returns and `worker/src/btc-shielded-pool.js` `shieldKernelMsg` hashes).
+pub fn shield_kernel_msg(body: &[u8], outpoints: &[([u8; 32], u32)]) -> [u8; 32] {
+    let mut buf =
+        Vec::with_capacity(SHIELD_KERNEL_DOMAIN.len() + outpoints.len() * 36 + body.len());
+    buf.extend_from_slice(SHIELD_KERNEL_DOMAIN);
+    for (txid, vout) in outpoints {
+        buf.extend_from_slice(txid);
+        buf.extend_from_slice(&vout.to_le_bytes());
+    }
+    buf.extend_from_slice(body);
+    cxfer_core::bitcoin::sha256_once(&buf)
 }
 
-impl BackingLedger {
-    /// What the pool still owes to notes it has not handed out.
-    pub fn available(&self) -> u128 {
-        self.funded.saturating_sub(self.exited)
-    }
-
-    /// Total value the pool has taken custody of, as this fold has credited it.
-    pub fn funded(&self) -> u128 {
-        self.funded
-    }
-
-    /// Total value already handed back out through admitted exits.
-    pub fn exited(&self) -> u128 {
-        self.exited
-    }
-
-    /// How many shields have been credited; the dedup set's size, exposed for reporting.
-    pub fn shield_count(&self) -> usize {
-        self.shielded.len()
-    }
-
-    /// How many exits have been booked; the dedup set's size, exposed for reporting.
-    pub fn exit_count(&self) -> usize {
-        self.exited_at.len()
-    }
-
-    /// Credit a verified shield: the pool now holds `value` more. [`credit_shield`] is the checked form and
-    /// the only caller: it runs the pool proof and the boundary opening before reaching here. The ledger's
-    /// counters and dedup sets are private, so a caller cannot add backing or forge an exit out of band —
-    /// the only ways in are [`credit_shield`] and [`admit_exit`]. Tests in this module can reach the fields
-    /// directly because they are a child module; that access is not part of the public surface.
-    ///
-    /// Idempotent by `carrier` (the shield transaction's txid) for the same reason `debit` is: re-folding a
-    /// block must not mint backing. Returns `None` and credits nothing on a repeat.
-    fn fund(&mut self, carrier: &[u8; 32], value: u64) -> Option<()> {
-        if value == 0 || !self.shielded.insert(*carrier) {
-            return None;
-        }
-        self.funded = self.funded.saturating_add(value as u128);
-        Some(())
-    }
-
-    /// Debit a verified exit at `outpoint`. Refuses rather than clamps: an uncovered exit is never partially
-    /// booked, so a prover cannot split one unbacked exit into two acceptable halves across cycles.
-    ///
-    /// Idempotent by outpoint — a second call for the same exit returns `None` and books nothing, so
-    /// re-folding a block cannot spend the backing twice.
-    pub fn debit(&mut self, outpoint: &[u8; 32], commitment: &[u8; 32], value: u64) -> Option<()> {
-        let v = value as u128;
-        if value == 0 || v > self.available() {
-            return None;
-        }
-        // Two keys, because they stop two different replays and neither subsumes the other.
-        //
-        // `exited_at` (carrier outpoint) stops a re-folded block debiting again. `exited_notes`
-        // (the note's own commitment) stops one note being debited twice through two carriers: a
-        // `T_BTC_SPEND` with `bind = 0` may be carried by anyone, so the same exit can be confirmed in a
-        // second transaction with a different outpoint and the same commitment. Keying on the outpoint
-        // alone books that as a second, distinct exit and pays the pool twice for one note.
-        if !self.exited_at.insert(*outpoint) {
-            return None; // already admitted: one exit backs one anchor, once
-        }
-        if !self.exited_notes.insert(*commitment) {
-            // Same note, different carrier. Keep the outpoint so a retry of *this* carrier stays a no-op,
-            // but book nothing: the value already left once.
-            return None;
-        }
-        self.exited += v;
-        Some(())
-    }
-}
-
-/// Prove a carrier transaction into a block, as every reader must: the merkle path must reach the attested
-/// block root, and the witness must be the one the coinbase commitment binds (BIP141). Returns the txid the
-/// rest of the reader keys on. One function, so the shield and the exit reader cannot drift apart on the
-/// authentication both depend on.
-fn authenticate_carrier(
-    tx: &[u8],
-    merkle_index: u32,
-    merkle_siblings: &[[u8; 32]],
-    confirmed_block_root: &[u8; 32],
-    wtxid_siblings: &[[u8; 32]],
-    coinbase: &[u8],
-    coinbase_txid_siblings: &[[u8; 32]],
-) -> Option<[u8; 32]> {
-    let txid = cxfer_core::bitcoin::compute_txid(tx)?;
-    if cxfer_core::bitcoin::verify_merkle_path(&txid, merkle_siblings, merkle_index)
-        != *confirmed_block_root
-    {
-        return None;
-    }
-    cxfer_core::bitcoin::verify_tx_witness_committed(
-        tx,
-        merkle_index,
-        wtxid_siblings,
-        coinbase,
-        coinbase_txid_siblings,
-        confirmed_block_root,
-    )?;
-    Some(txid)
-}
-
-/// Read a shield out of a confirmed transaction, the way [`read_exit`] reads an exit.
+/// Verify the BIP-340 conservation kernel of a `T_BTC_SHIELD` in-crate without any private opening:
+/// `E = C_secp − Σ C_in ≠ O`, and `kernel_sig` verifies under `x(E)` over `shield_kernel_msg`.
 ///
-/// `credit_shield` used to take a `ShieldBody` parsed from caller bytes, with no carrier, no inclusion proof
-/// and no BIP141 authentication — so "value enters only through a proven shield" was true of the ledger's
-/// arithmetic and false of its inputs. This closes that: the body must ride a real input of a real
-/// transaction, that transaction must be in the block whose txid root the caller attests, and the pool's own
-/// preconditions on the carrier must hold.
-///
-/// What it still cannot check is the pool half — `resolveInput` of each shielded note and the `depC` relation
-/// against them — because that needs the live note tree. `pool_ok` carries it, exactly as in `read_exit`.
-pub fn read_shield(
-    w: &ShieldWitness,
-    asset: &[u8; 32],
-    ledger: &mut BackingLedger,
-    blinding: &[u8; 32],
-    pool_ok: ShieldProofCheck<'_>,
-    boundary_ok: BoundaryCheck<'_>,
-) -> Option<u64> {
-    authenticate_carrier(
-        &w.tx,
-        w.merkle_index,
-        &w.merkle_siblings,
-        &w.confirmed_block_root,
-        &w.wtxid_siblings,
-        &w.coinbase,
-        &w.coinbase_txid_siblings,
-    )?;
-
-    // The pool reads a shield only from vin[0] — every other input is a note it resolves
-    // (`T_BTC_SHIELD must ride vin[0]`, `worker-relay/src/btc-pool-indexer.js`) — so a shield on a later
-    // input is a spend the pool rejected whole. Reading it anyway would credit backing the pool never took.
-    if w.vin != 0 {
-        return None;
-    }
-    let payload = envelope_of_input(&w.tx, w.vin)?;
-    let body = ShieldBody::parse(&payload)?;
-    if &body.asset != asset {
-        return None;
-    }
-    // The pool refuses a shield whose carrier has fewer than `n_in + 1` inputs: vin[0] is the carrier's own
-    // coin and the shielded notes are `inputs[1..1 + n_in]`. Without the inputs there is nothing to resolve,
-    // so a shield claiming more notes than the carrier carries never lands.
-    let inputs = cxfer_core::bitcoin::extract_inputs(&w.tx)?;
-    if inputs.len() < body.n_in + 1 {
-        return None;
-    }
-    credit_shield(
-        ledger,
-        asset,
-        &body,
-        w.value,
-        blinding,
-        &w.pool_root,
-        pool_ok,
-        boundary_ok,
-    )?;
-    Some(w.value)
-}
-
-/// Credit one shield, after its pool proof and boundary check both said yes.
-///
-/// `shielded` is the total the caller read out of the boundary commitment (the sum of the transparent notes the
-/// pool took custody of). It refuses a shield that moved nothing, one whose boundary does not open to the
-/// claimed total, and one whose pool proof did not verify at `pool_root`. The ledger deduplicates on a hash of
-/// the canonical shield body, so re-folding the same shield credits it once no matter what a caller passes for
-/// its carrier.
-///
-/// What that buys is narrower than "cannot be funded by a figment", and the difference is the seam: resolving a
-/// shield's inputs to supply is the caller's job, and `shielded`, `pool_ok` and `boundary_ok` arrive from the
-/// caller, so a caller who lies to both closures can fund the ledger. §10 risk 1 of the design doc states that
-/// assumption plainly. [`boundary_opens`] is the in-crate check a caller should pass as `boundary_ok`. What this
-/// function does own is the shape: the asset, the pool root, the length, the non-zero rule and the one-credit-
-/// per-shield-body rule are all enforced here.
-pub fn credit_shield(
-    ledger: &mut BackingLedger,
-    asset: &[u8; 32],
+/// Mirrors `acceptShield` in `worker/src/btc-shielded-pool.js` lines 447–458.
+pub fn verify_shield_kernel(
     body: &ShieldBody<'_>,
-    shielded: u64,
-    blinding: &[u8; 32],
-    pool_root: &[u8; 32],
-    pool_ok: ShieldProofCheck<'_>,
-    boundary_ok: BoundaryCheck<'_>,
-) -> Option<()> {
-    if shielded == 0 || &body.asset != asset {
-        return None; // a shield of another asset cannot fund this fold
+    outpoints: &[([u8; 32], u32)],
+    input_commitments: &[[u8; 33]],
+) -> bool {
+    if outpoints.len() != body.n_in || input_commitments.len() != body.n_in {
+        return false;
     }
-    if !pool_ok(body, pool_root) || !boundary_ok(&body.boundary, shielded, blinding) {
-        return None;
+    let mut sum = Point::default();
+    for c_bytes in input_commitments {
+        let Some(c) = decompress_compressed_secp(c_bytes) else {
+            return false;
+        };
+        sum += c;
     }
-    // The dedup key is the shield body itself, never a caller-supplied txid. A caller-supplied `carrier`
-    // was creditable under any fresh value, so one verified shield body could mint backing repeatedly
-    // (reported as the slop review's only high). Hashing the canonical body means one shield op is one
-    // credit, whatever the caller passes alongside it.
-    let carrier = cxfer_core::bitcoin::sha256_once(body.body);
-    ledger.fund(&carrier, shielded)
+    let Some(c_pool) = decompress_compressed_secp(&body.boundary.c_secp) else {
+        return false;
+    };
+    let excess = c_pool - sum;
+    if point_is_identity(&excess) {
+        return false;
+    }
+    let compressed_e = compress(&excess);
+    let mut pub_x = [0u8; 32];
+    pub_x.copy_from_slice(&compressed_e[1..33]);
+    let msg = shield_kernel_msg(body.body, outpoints);
+    bip340_verify(&body.kernel_sig, &msg, &pub_x)
 }
 
-// ───────────────────────────── wire parsing ─────────────────────────────
+/// Derive the 12 circuit public inputs for a `T_BTC_SHIELD` (`root = 0`, empty nullifiers, `exitC = (0, 1)`,
+/// `depC = verified boundary point`). Mirrors `envelopePublics` in `worker/src/btc-shielded-pool.js`.
+pub fn shield_public_inputs(body: &ShieldBody<'_>, dep_c: &Pt) -> SpendPublicInputs {
+    let id = identity();
+    let mut out = [[0u8; 32]; 12];
+    out[0] = [0u8; 32]; // root = 0 for shield
+    out[1] = fr_to_be(&btc_pool_zk_core::body_hash(body.body));
+    out[2] = fr_to_be(&btc_pool_zk_core::asset_field(&body.asset));
+    // out[3..5] = [0, 0] (no input nullifiers on shield)
+    for (i, o) in body.outputs.iter().enumerate() {
+        out[5 + i].copy_from_slice(&o[..32]);
+    }
+    out[8] = fr_to_be(&id.0);
+    out[9] = fr_to_be(&id.1);
+    out[10] = fr_to_be(&dep_c.0);
+    out[11] = fr_to_be(&dep_c.1);
+    out
+}
 
-/// The boundary a pool envelope carries, borrowed from the payload: the proof bytes are opaque here.
+/// Derive the 12 circuit public inputs for a `T_BTC_SPEND` (`root = R[h_anchor]`, `exitC = verified boundary`
+/// or `(0, 1)`, `depC = (0, 1)`). Mirrors `envelopePublics` in `worker/src/btc-shielded-pool.js`.
+pub fn spend_public_inputs(
+    body: &SpendBody<'_>,
+    root: &[u8; 32],
+    exit_c: Option<&Pt>,
+) -> Option<SpendPublicInputs> {
+    if !is_canonical_field(root) {
+        return None;
+    }
+    let id = identity();
+    let ex = exit_c.unwrap_or(&id);
+    let mut out = [[0u8; 32]; 12];
+    out[0] = *root;
+    out[1] = fr_to_be(&btc_pool_zk_core::body_hash(body.body));
+    out[2] = fr_to_be(&btc_pool_zk_core::asset_field(&body.asset));
+    for (i, nf) in body.nullifiers.iter().enumerate() {
+        out[3 + i] = *nf;
+    }
+    for (i, o) in body.outputs.iter().enumerate() {
+        out[5 + i].copy_from_slice(&o[..32]);
+    }
+    out[8] = fr_to_be(&ex.0);
+    out[9] = fr_to_be(&ex.1);
+    out[10] = fr_to_be(&id.0);
+    out[11] = fr_to_be(&id.1);
+    Some(out)
+}
+
+/// Compute the `T_BTC_AGG` statement digest:
+/// `SHA-256("tacit-btc-pool-agg-v1" ‖ vk_digest(64) ‖ n(u32 LE) ‖ publics…)`.
+/// Mirrors `aggregateStatement` in `worker/src/btc-shielded-pool.js`.
+pub fn aggregate_statement(vk_digest: &[u8; 64], publics_list: &[SpendPublicInputs]) -> [u8; 32] {
+    let mut buf =
+        Vec::with_capacity(AGG_STATEMENT_DOMAIN.len() + 64 + 4 + publics_list.len() * 12 * 32);
+    buf.extend_from_slice(AGG_STATEMENT_DOMAIN);
+    buf.extend_from_slice(vk_digest);
+    buf.extend_from_slice(&(publics_list.len() as u32).to_le_bytes());
+    for pubs in publics_list {
+        for field in pubs {
+            buf.extend_from_slice(field);
+        }
+    }
+    cxfer_core::bitcoin::sha256_once(&buf)
+}
+
+// ───────────────────────────── wire parsing (§3) ─────────────────────────────
+
+/// The 825-byte boundary a pool envelope carries: `C_secp(33) ‖ C_bjj(32) ‖ sigma(169) ‖ bpp(591)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Boundary<'a> {
     pub c_secp: [u8; 33],
@@ -388,14 +315,15 @@ pub struct Boundary<'a> {
 impl<'a> Boundary<'a> {
     pub const LEN: usize = BOUNDARY_LEN;
 
-    /// Split a boundary the way §3 lays it out. None on a wrong length, so a truncated boundary cannot be read
-    /// as a shorter valid one.
+    /// Parse a canonical §3 boundary. Rejects any wrong length or invalid compressed secp256k1 point
+    /// (`pointFromCompressed(bd.cSecp)` in `worker/src/btc-shielded-pool.js`).
     pub fn parse(bytes: &'a [u8]) -> Option<Self> {
         if bytes.len() != BOUNDARY_LEN {
             return None;
         }
         let mut c_secp = [0u8; 33];
         c_secp.copy_from_slice(&bytes[..33]);
+        decompress_compressed_secp(&c_secp)?;
         let mut c_bjj = [0u8; 32];
         c_bjj.copy_from_slice(&bytes[33..65]);
         Some(Self {
@@ -404,6 +332,19 @@ impl<'a> Boundary<'a> {
             proof: &bytes[65..],
         })
     }
+}
+
+/// Validate one 89-byte pool output (`leaf(32) ‖ pk_eph(33) ‖ ct_note(24)`), mirroring `readOutputs` in
+/// `worker/src/btc-shielded-pool.js`: non-zero canonical field element `leaf < P_FR` and valid compressed
+/// secp256k1 point `pk_eph`.
+fn parse_pool_output(raw: &[u8]) -> Option<[u8; POOL_OUTPUT_LEN]> {
+    let out: [u8; POOL_OUTPUT_LEN] = raw.try_into().ok()?;
+    let leaf: [u8; 32] = out[..32].try_into().ok()?;
+    let pk_eph: [u8; 33] = out[32..65].try_into().ok()?;
+    if !is_nonzero_field(&leaf) || decompress_compressed_secp(&pk_eph).is_none() {
+        return None;
+    }
+    Some(out)
 }
 
 /// One pool exit as §3 encodes it: `exit_vout(4) ‖ dest_spk_hash(32) ‖ boundary(825)`.
@@ -427,47 +368,25 @@ impl<'a> SpendExit<'a> {
     }
 }
 
-/// A parsed `T_BTC_SPEND` body (everything before `proof_len`), plus the pool proof the caller must verify.
+/// A parsed canonical `T_BTC_SHIELD` (`0x6C`) payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpendBody<'a> {
-    pub asset: [u8; 32],
-    pub h_anchor: u32,
-    pub bind: [u8; BIND_LEN],
-    pub nullifiers: Vec<[u8; 32]>,
-    /// `leaf(32) ‖ pk_eph(33) ‖ ct_note(24)` per output, kept raw: this crate never opens a note.
-    pub outputs: Vec<[u8; POOL_OUTPUT_LEN]>,
-    pub exit: Option<SpendExit<'a>>,
-    pub want: Option<[u8; WANT_LEN]>,
-    /// The proof bytes carried after `proof_len`.
-    pub proof: &'a [u8],
-    /// The canonical body bytes (through `has_want`/`want`), i.e. exactly what the spend message hashes.
-    pub body: &'a [u8],
-}
-
-/// A parsed `T_BTC_SHIELD` body (everything before `kernel_sig`), plus the pool proof the caller must verify.
-///
-/// Layout (§3): `0x6C ‖ asset ‖ n_in ‖ n_out ‖ output×n_out ‖ boundary ‖ kernel_sig ‖ proof_len(2) ‖ proof`.
 pub struct ShieldBody<'a> {
     pub asset: [u8; 32],
-    /// How many of the carrier's inputs (after vin[0]) are the shielded notes. The pool's `acceptShield`
-    /// requires `carrier has too few inputs` to be false, i.e. `inputs.length >= n_in + 1`; keeping it here is
-    /// what lets the reader check that without re-parsing the payload.
     pub n_in: usize,
     pub outputs: Vec<[u8; POOL_OUTPUT_LEN]>,
     pub boundary: Boundary<'a>,
     pub kernel_sig: [u8; KERNEL_SIG_LEN],
-    /// The proof bytes carried after `proof_len`.
     pub proof: &'a [u8],
-    /// The canonical body bytes (through `boundary`), i.e. what the shield message hashes.
+    /// Canonical body bytes through `boundary` (signed by `kernel_sig` and hashed into `bodyHash`).
     pub body: &'a [u8],
 }
 
 impl<'a> ShieldBody<'a> {
-    /// Read the layout §3 gives for `0x6C`. Rejects a wrong opcode, `n_in ∉ [1, 8]`, `n_out ∉ [1, 3]`,
-    /// `proof_len > 4096`, and trailing bytes, so a truncated payload cannot be read as a shorter valid one.
+    /// Parse `0x6C ‖ asset ‖ n_in ‖ n_out ‖ output×n_out ‖ boundary ‖ kernel_sig ‖ proof_len(2) ‖ proof`.
+    /// Enforces every canonical check of `parseShield` in `worker/src/btc-shielded-pool.js`.
     pub fn parse(payload: &'a [u8]) -> Option<Self> {
         let mut p = 0usize;
-        let take = |n: usize, p: &mut usize| -> Option<&[u8]> {
+        let take = |n: usize, p: &mut usize| -> Option<&'a [u8]> {
             let end = p.checked_add(n)?;
             let s = payload.get(*p..end)?;
             *p = end;
@@ -478,16 +397,16 @@ impl<'a> ShieldBody<'a> {
         }
         let asset: [u8; 32] = take(32, &mut p)?.try_into().ok()?;
         let n_in = *take(1, &mut p)?.first()? as usize;
-        if n_in < 1 || n_in > SHIELD_MAX_IN {
+        if !(1..=SHIELD_MAX_IN).contains(&n_in) {
             return None;
         }
         let n_out = *take(1, &mut p)?.first()? as usize;
-        if n_out < 1 || n_out > SPEND_MAX_OUT {
+        if !(1..=SPEND_MAX_OUT).contains(&n_out) {
             return None;
         }
         let mut outputs = Vec::with_capacity(n_out);
         for _ in 0..n_out {
-            outputs.push(take(POOL_OUTPUT_LEN, &mut p)?.try_into().ok()?);
+            outputs.push(parse_pool_output(take(POOL_OUTPUT_LEN, &mut p)?)?);
         }
         let boundary = Boundary::parse(take(BOUNDARY_LEN, &mut p)?)?;
         let body = &payload[..p];
@@ -498,7 +417,7 @@ impl<'a> ShieldBody<'a> {
         }
         let proof = take(proof_len, &mut p)?;
         if p != payload.len() {
-            return None; // trailing bytes: the payload is not what it claims to be
+            return None;
         }
         Some(Self {
             asset,
@@ -512,13 +431,24 @@ impl<'a> ShieldBody<'a> {
     }
 }
 
-/// Read a `T_BTC_SPEND` payload: `0x6D ‖ asset ‖ h_anchor ‖ bind ‖ n_in ‖ nf×n_in ‖ n_out ‖ output×n_out ‖
-/// has_exit ‖ [exit] ‖ has_want ‖ [want] ‖ proof_len(2) ‖ proof`.
-///
-/// Rejects, in §3's order: a wrong opcode, `n_in ∉ [1, 2]`, `n_out > 3`, a field that is not canonical (a zero
-/// nullifier, or one repeated within the same spend), `has_exit`/`has_want` outside `{0, 1}`,
-/// `n_out + has_exit < 1`, `proof_len > 4096`, and a payload whose declared proof length does not exactly
-/// consume the rest. Total and non-panicking on hostile input.
+/// A parsed canonical `T_BTC_SPEND` (`0x6D`) payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpendBody<'a> {
+    pub asset: [u8; 32],
+    pub h_anchor: u32,
+    pub bind: [u8; BIND_LEN],
+    pub nullifiers: Vec<[u8; 32]>,
+    pub outputs: Vec<[u8; POOL_OUTPUT_LEN]>,
+    pub exit: Option<SpendExit<'a>>,
+    pub want: Option<[u8; WANT_LEN]>,
+    pub proof: &'a [u8],
+    /// Canonical body bytes through `has_want`/`want` (hashed into `bodyHash`).
+    pub body: &'a [u8],
+}
+
+/// Parse `0x6D ‖ asset ‖ h_anchor ‖ bind ‖ n_in ‖ nf×n_in ‖ n_out ‖ output×n_out ‖ has_exit ‖ [exit] ‖
+/// has_want ‖ [want] ‖ proof_len(2) ‖ proof`. Enforces every canonical check of `parseSpend` in
+/// `worker/src/btc-shielded-pool.js`. Total and panic-free on hostile input.
 pub fn parse_spend(payload: &[u8]) -> Option<SpendBody<'_>> {
     let mut p = 0usize;
     let take = |n: usize, p: &mut usize| -> Option<&[u8]> {
@@ -527,7 +457,6 @@ pub fn parse_spend(payload: &[u8]) -> Option<SpendBody<'_>> {
         *p = end;
         Some(s)
     };
-
     if *take(1, &mut p)?.first()? != T_BTC_SPEND {
         return None;
     }
@@ -536,17 +465,14 @@ pub fn parse_spend(payload: &[u8]) -> Option<SpendBody<'_>> {
     let bind: [u8; BIND_LEN] = take(BIND_LEN, &mut p)?.try_into().ok()?;
 
     let n_in = *take(1, &mut p)?.first()? as usize;
-    if n_in == 0 || n_in > SPEND_MAX_IN {
+    if !(1..=SPEND_MAX_IN).contains(&n_in) {
         return None;
     }
     let mut nullifiers: Vec<[u8; 32]> = Vec::with_capacity(n_in);
     for _ in 0..n_in {
         let nf: [u8; 32] = take(32, &mut p)?.try_into().ok()?;
-        if nf == [0u8; 32] {
-            return None; // a zero nullifier is not a field element any honest wallet emits
-        }
-        if nullifiers.contains(&nf) {
-            return None; // the pool relation rejects a repeated nullifier; refuse before the seam sees it
+        if !is_nonzero_field(&nf) || nullifiers.contains(&nf) {
+            return None;
         }
         nullifiers.push(nf);
     }
@@ -555,9 +481,9 @@ pub fn parse_spend(payload: &[u8]) -> Option<SpendBody<'_>> {
     if n_out > SPEND_MAX_OUT {
         return None;
     }
-    let mut outputs: Vec<[u8; POOL_OUTPUT_LEN]> = Vec::with_capacity(n_out);
+    let mut outputs = Vec::with_capacity(n_out);
     for _ in 0..n_out {
-        outputs.push(take(POOL_OUTPUT_LEN, &mut p)?.try_into().ok()?);
+        outputs.push(parse_pool_output(take(POOL_OUTPUT_LEN, &mut p)?)?);
     }
 
     let exit = match *take(1, &mut p)?.first()? {
@@ -571,21 +497,19 @@ pub fn parse_spend(payload: &[u8]) -> Option<SpendBody<'_>> {
         _ => return None,
     };
     if n_out == 0 && exit.is_none() {
-        return None; // a spend that creates nothing is not an exit and moves no pool value out
+        return None;
     }
     let body = payload.get(..p)?;
 
     let proof_len = u16::from_le_bytes(take(2, &mut p)?.try_into().ok()?) as usize;
-    // `proof_len = 0` is legal: a proofless spend covered later in the same carrier by one `T_BTC_AGG`
-    // (0x6E), whose single proof binds every covered spend's publics
-    // (`worker/src/btc-shielded-pool.js` aggregateFor). The fold's `pool_ok` seam is what decides whether
-    // that aggregate verified; refusing the shape here would silently drop every aggregated spend.
+    // `proof_len == 0` is valid when covered by one `T_BTC_AGG` (`0x6E`) on a `vin > 0` input of the same
+    // carrier (`worker/src/btc-shielded-pool.js` `aggregateFor`).
     if proof_len > PROOF_MAX {
         return None;
     }
     let proof = take(proof_len, &mut p)?;
     if p != payload.len() {
-        return None; // trailing bytes: the payload is not what it claims to be
+        return None;
     }
 
     Some(SpendBody {
@@ -601,158 +525,187 @@ pub fn parse_spend(payload: &[u8]) -> Option<SpendBody<'_>> {
     })
 }
 
-// ───────────────────────────── shields ─────────────────────────────
-
-/// One pool shield the fold is handed. Same discipline as [`ExitWitness`]: every field is read back out of the
-/// confirmed transaction, the caller's header chain, or the shield's public opening.
-#[derive(Clone, Debug)]
-pub struct ShieldWitness {
-    /// The carrier transaction holding the `T_BTC_SHIELD` envelope, full bytes with witness.
-    pub tx: Vec<u8>,
-    /// The input whose witness carries the envelope.
-    pub vin: usize,
-    /// BIP141 witness authentication, exactly as a provenance CXFER is authenticated.
-    pub wtxid_siblings: Vec<[u8; 32]>,
-    pub coinbase: Vec<u8>,
-    pub coinbase_txid_siblings: Vec<[u8; 32]>,
-    pub merkle_index: u32,
-    pub merkle_siblings: Vec<[u8; 32]>,
-    pub confirmed_block_root: [u8; 32],
-    /// The note-tree root the shield was proven against.
-    pub pool_root: [u8; 32],
-    /// The total the shielded notes commit to (`depC`). Its blinding is passed to [`read_shield`] itself.
-    pub value: u64,
+/// A parsed canonical `T_BTC_AGG` (`0x6E`) payload: `0x6E ‖ wrap(1) ‖ n(1) ‖ proof_len(2) ‖ proof`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AggregateBody<'a> {
+    pub wrap: u8,
+    pub n: usize,
+    pub proof: &'a [u8],
 }
 
-// ───────────────────────────── exits ─────────────────────────────
-
-/// One pool exit the fold is handed, with the Bitcoin authentication a provenance CXFER already carries. Every
-/// field is either read back out of the confirmed transaction or attested by the caller's header chain —
-/// nothing is a free witness.
-#[derive(Clone, Debug)]
-pub struct ExitWitness {
-    /// The carrier transaction holding the `T_BTC_SPEND` envelope, full bytes with witness: its txid and its
-    /// envelope are read from it, never witnessed beside it.
-    pub tx: Vec<u8>,
-    /// The input whose witness carries the envelope. A `T_BTC_SPEND` may ride any such input, so one carrier
-    /// can hold many users' spends.
-    pub vin: usize,
-    /// BIP141 witness authentication, exactly as a provenance CXFER is authenticated.
-    pub wtxid_siblings: Vec<[u8; 32]>,
-    pub coinbase: Vec<u8>,
-    pub coinbase_txid_siblings: Vec<[u8; 32]>,
-    /// Inclusion of `tx` in `confirmed_block_root`.
-    pub merkle_index: u32,
-    pub merkle_siblings: Vec<[u8; 32]>,
-    pub confirmed_block_root: [u8; 32],
-    /// The height of the block whose txid root is `confirmed_block_root`.
-    ///
-    /// The pool accepts a spend only when `h_anchor` sits inside `[height - 144, height - 1]`
-    /// (`ANCHOR_WINDOW` in `worker/src/btc-shielded-pool.js`), so an exit proven against a stale root is
-    /// never read. Without the height this crate cannot tell, and would anchor exits the pool rejects.
-    pub confirmed_block_height: u32,
-    /// The pool note-tree root the spend was proven against (`h_anchor`), as the indexer committed it at that
-    /// height.
-    pub pool_root: [u8; 32],
-    /// The exit note's opening. Public once the exit is on Bitcoin: an exit carries no `ct_note`, so the
-    /// exiter reveals the opening to claim the note (`DESIGN-btc-shielded-pool.md` §3), and the rule here
-    /// binds that claim to the commitment the spend created. A wrong opening is refused rather than skipped.
-    pub value: u64,
-    pub blinding: [u8; 32],
-}
-
-/// Reject an exit the live pool would refuse inside a carrier whose first input holds a transparent Tacit
-/// operation.
-///
-/// Mirrors `worker/src/btc-shielded-pool.js`: `carrierPoolEnvelopes` classifies the vin[0] envelope, and
-/// `acceptSpend` refuses an exit when it is not itself a pool op (`T_BTC_SHIELD` or `T_BTC_SPEND`). A
-/// `T_BTC_AGG` on vin[0] counts as a foreign op there, so it counts as one here. Reading an exit out of such
-/// a carrier would book backing for a note the pool's own fold never creates.
-///
-/// Absent envelope means no transparent op, which is the common case: a pool spend rides any input and its
-/// carrier's first input is usually a plain fee coin.
-fn vin0_holds_a_transparent_op(tx: &[u8]) -> bool {
-    match envelope_of_input(tx, 0) {
-        None => false,
-        // An empty payload cannot be a pool op either; treat it as hostile rather than as absent.
-        Some(p) => !matches!(p.first(), Some(&T_BTC_SHIELD) | Some(&T_BTC_SPEND)),
+impl<'a> AggregateBody<'a> {
+    /// Mirrors `parseAggregate` in `worker/src/btc-shielded-pool.js`.
+    pub fn parse(payload: &'a [u8]) -> Option<Self> {
+        if payload.len() < 5 || payload[0] != T_BTC_AGG {
+            return None;
+        }
+        let wrap = payload[1];
+        if wrap != AGG_WRAP_PLONK && wrap != AGG_WRAP_GROTH16 {
+            return None;
+        }
+        let n = payload[2] as usize;
+        if n < 1 {
+            return None;
+        }
+        let proof_len = u16::from_le_bytes([payload[3], payload[4]]) as usize;
+        if !(1..=AGG_PROOF_MAX).contains(&proof_len) || payload.len() != 5 + proof_len {
+            return None;
+        }
+        Some(Self {
+            wrap,
+            n,
+            proof: &payload[5..],
+        })
     }
 }
 
-/// Whether the carrier actually spends the outpoint the spend body binds, or the body binds none.
-///
-/// Mirrors `if (s.bind && !ctx.inputs.some(...)) return reject('carrier does not spend the bound outpoint')`.
-/// `bind` is written in the same byte order a prevout uses (`bindBytes` in `dapp/btc-shielded-pool.js`
-/// reverses the display txid), so the comparison is byte-exact against `extract_inputs`, with no hex
-/// round-trip and no endianness decision for the caller to get wrong. All-zero means "no bind"; a body that
-/// binds a txid the carrier does not spend is refused, because the binding is what lets a relayer's quote
-/// name the coin that must fund its own envelope.
-fn carrier_spends_bind(tx: &[u8], bind: &[u8; BIND_LEN]) -> bool {
+// ───────────────────────────── carrier authentication & rules ─────────────────────────────
+
+/// Bitcoin inclusion + BIP141 witness commitment proof for a carrier transaction.
+#[derive(Clone, Debug)]
+pub struct CarrierProof {
+    pub tx: Vec<u8>,
+    pub merkle_index: u32,
+    pub merkle_siblings: Vec<[u8; 32]>,
+    pub confirmed_block_root: [u8; 32],
+    pub wtxid_siblings: Vec<[u8; 32]>,
+    pub coinbase: Vec<u8>,
+    pub coinbase_txid_siblings: Vec<[u8; 32]>,
+}
+
+/// Prove `tx` into `confirmed_block_root` and bind its witness to the block's BIP141 coinbase commitment.
+fn authenticate_carrier(c: &CarrierProof) -> Option<[u8; 32]> {
+    let txid = cxfer_core::bitcoin::compute_txid(&c.tx)?;
+    if cxfer_core::bitcoin::verify_merkle_path(&txid, &c.merkle_siblings, c.merkle_index)
+        != c.confirmed_block_root
+    {
+        return None;
+    }
+    cxfer_core::bitcoin::verify_tx_witness_committed(
+        &c.tx,
+        c.merkle_index,
+        &c.wtxid_siblings,
+        &c.coinbase,
+        &c.coinbase_txid_siblings,
+        &c.confirmed_block_root,
+    )?;
+    Some(txid)
+}
+
+/// Carrier envelope classification mirroring `carrierPoolEnvelopes` in `worker/src/btc-shielded-pool.js`
+/// lines 291–299:
+/// - If `vin[0]` holds a `T_BTC_SHIELD`, ONLY `vin[0]` is read (any `T_BTC_SPEND` on later inputs is ignored).
+/// - Otherwise every `T_BTC_SPEND` (any `vin`) and every `T_BTC_AGG` (`vin > 0`) is collected in input order.
+/// - `vin0_tacit_op` is true iff `vin[0]` carries a Tacit envelope whose opcode is not `T_BTC_SHIELD` or
+///   `T_BTC_SPEND` (including `T_BTC_AGG` on `vin[0]`, or an empty payload).
+struct CarrierEnvelopes {
+    vin0_is_shield: bool,
+    vin0_tacit_op: bool,
+    items: Vec<(usize, Vec<u8>)>,
+}
+
+fn carrier_pool_envelopes(tx: &[u8]) -> Option<CarrierEnvelopes> {
+    let inputs = cxfer_core::bitcoin::extract_inputs(tx)?;
+    let n = inputs.len();
+    if n == 0 {
+        return None;
+    }
+    let e0 = envelope_of_input(tx, 0);
+    let op0 = e0.as_ref().and_then(|p| p.first().copied());
+    let vin0_is_shield = op0 == Some(T_BTC_SHIELD);
+    let vin0_is_pool = matches!(op0, Some(T_BTC_SHIELD) | Some(T_BTC_SPEND));
+    let vin0_tacit_op = e0.is_some() && !vin0_is_pool;
+
+    if let Some(p0) = e0 {
+        if vin0_is_shield {
+            return Some(CarrierEnvelopes {
+                vin0_is_shield: true,
+                vin0_tacit_op: false,
+                items: vec![(0, p0)],
+            });
+        }
+    }
+
+    let mut items = Vec::new();
+    for vin in 0..n {
+        let Some(p) = envelope_of_input(tx, vin) else {
+            continue;
+        };
+        let is_pool = match p.first().copied() {
+            Some(T_BTC_SHIELD) | Some(T_BTC_SPEND) => true,
+            Some(T_BTC_AGG) => vin > 0,
+            _ => false,
+        };
+        if is_pool {
+            items.push((vin, p));
+        }
+    }
+    Some(CarrierEnvelopes {
+        vin0_is_shield: false,
+        vin0_tacit_op,
+        items,
+    })
+}
+
+fn carrier_spends_bind(inputs: &[([u8; 32], u32)], bind: &[u8; BIND_LEN]) -> bool {
     if *bind == [0u8; BIND_LEN] {
         return true;
     }
     let mut txid = [0u8; 32];
     txid.copy_from_slice(&bind[..32]);
     let vout = u32::from_le_bytes([bind[32], bind[33], bind[34], bind[35]]);
-    match cxfer_core::bitcoin::extract_inputs(tx) {
-        Some(inputs) => inputs.iter().any(|(t, v)| *t == txid && *v == vout),
-        None => false, // unparseable inputs: fail closed, the carrier is not authenticated
-    }
+    inputs.iter().any(|(t, v)| *t == txid && *v == vout)
 }
 
-/// Whether the carrier actually pays the output a spend's `want` names, mirroring the three checks
-/// `acceptSpend` runs on one: the vout exists, it pays at least `want.value`, and its scriptPubKey hashes to
-/// `want.spkHash`. A want is authenticated in the same envelope as the exit, so an unsatisfied one means the
-/// pool refused the whole spend.
 fn want_holds(tx: &[u8], want: &[u8; WANT_LEN]) -> bool {
     let vout = u32::from_le_bytes([want[0], want[1], want[2], want[3]]);
-    let value = u64::from_le_bytes(match want[4..12].try_into() {
-        Ok(v) => v,
-        Err(_) => return false,
-    });
-    let spk_hash: [u8; 32] = match want[12..].try_into() {
-        Ok(v) => v,
-        Err(_) => return false,
+    let Ok(val_arr) = want[4..12].try_into() else {
+        return false;
+    };
+    let value = u64::from_le_bytes(val_arr);
+    let Ok(spk_hash): Result<[u8; 32], _> = want[12..].try_into() else {
+        return false;
     };
     match cxfer_core::bitcoin::parse_tx_output(tx, vout) {
         Some((out_value, spk)) => {
             out_value >= value && cxfer_core::bitcoin::sha256_once(&spk) == spk_hash
         }
-        None => false, // the want names an output the carrier does not have
+        None => false,
     }
 }
 
-/// Whether any other envelope in this carrier already claims `vout`, as an exit or a want.
-///
-/// Mirrors the worker's `claimed(vout)` set, which is keyed on `(carrier txid, vout)` and is therefore
-/// same-carrier by construction: `this.exits` holds exits accepted from this txid and `b.wants` holds wants
-/// claimed in this txid. A want claimed by a *different* carrier lives under a different key there, so this
-/// scan is the whole of that rule and not a narrowing of it.
-///
-/// This is what `read_exit` could not do while it saw one body: two exits in one carrier naming the same
-/// `exit_vout` both parsed, and the ledger's outpoint set would only catch them after the fact. Checking the
-/// carrier refuses both, which is the worker's behaviour and fails closed at the read step.
-/// Whether any *other* envelope in this carrier repeats one of `our_nfs`.
-///
-/// The pool's spent set is cross-block and out of reach here, but a repeat *within one carrier* is not: one
-/// carrier holding two exits over the same notes would debit twice for value that left once. `parse_spend`
-/// already refuses a nullifier repeated inside a single body; this is the same rule across bodies.
-fn carrier_repeats_a_nullifier(tx: &[u8], our_vin: usize, our_nfs: &[[u8; 32]]) -> bool {
-    let inputs = match cxfer_core::bitcoin::extract_inputs(tx) {
-        Some(i) => i,
-        None => return true, // unparseable carrier: fail closed
-    };
-    for vin in 0..inputs.len() {
-        if vin == our_vin {
+fn carrier_claims_vout(envelopes: &CarrierEnvelopes, our_vin: usize, vout: u32) -> bool {
+    for (vin, payload) in &envelopes.items {
+        let Some(body) = parse_spend(payload) else {
+            continue;
+        };
+        if *vin != our_vin {
+            if let Some(e) = body.exit {
+                if e.exit_vout == vout {
+                    return true;
+                }
+            }
+        }
+        if let Some(w) = body.want {
+            if u32::from_le_bytes([w[0], w[1], w[2], w[3]]) == vout {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn carrier_repeats_a_nullifier(
+    envelopes: &CarrierEnvelopes,
+    our_vin: usize,
+    our_nfs: &[[u8; 32]],
+) -> bool {
+    for (vin, payload) in &envelopes.items {
+        if *vin == our_vin {
             continue;
         }
-        let payload = match envelope_of_input(tx, vin) {
-            Some(p) => p,
-            None => continue,
-        };
-        let body = match parse_spend(&payload) {
-            Some(b) => b,
-            None => continue,
+        let Some(body) = parse_spend(payload) else {
+            continue;
         };
         if body.nullifiers.iter().any(|nf| our_nfs.contains(nf)) {
             return true;
@@ -761,54 +714,31 @@ fn carrier_repeats_a_nullifier(tx: &[u8], our_vin: usize, our_nfs: &[[u8; 32]]) 
     false
 }
 
-fn carrier_claims_vout(tx: &[u8], our_vin: usize, vout: u32) -> bool {
-    let inputs = match cxfer_core::bitcoin::extract_inputs(tx) {
-        Some(i) => i,
-        None => return true, // unparseable carrier: fail closed
-    };
-    for vin in 0..inputs.len() {
-        let payload = match envelope_of_input(tx, vin) {
-            Some(p) => p,
-            None => continue, // that input carries no Tacit op
-        };
-        let body = match parse_spend(&payload) {
-            Some(b) => b,
-            None => continue, // not a T_BTC_SPEND: it claims no outpoint of this carrier
-        };
-        if vin != our_vin {
-            if let Some(e) = body.exit {
-                if e.exit_vout == vout {
-                    return true; // another spend already names this output as its exit
-                }
-            }
-        }
-        if let Some(w) = body.want {
-            if u32::from_le_bytes([w[0], w[1], w[2], w[3]]) == vout {
-                return true; // a want names it, whether that want is ours or another input's
-            }
-        }
-    }
-    false
+// ───────────────────────────── provenance anchors & pool backing state ─────────────────────────────
+
+/// How a [`ProvenanceAnchor`] entered the fold's trusted leaf set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorSource {
+    /// Authenticated `T_BTC_SPEND` (`0x6D`) pool exit backed by verified pool replay.
+    PoolExit,
+    /// Authenticated `<= 256`-hop `T_CXFER` checkpoint verified by `verify_provenance_dag_leaves`.
+    Checkpoint,
 }
 
-/// An exit the rules admitted: the transparent note the provenance DAG may bottom out at.
+/// An authenticated transparent note `(outpoint, commitment, asset)` that a burn provenance DAG may bottom
+/// out at, alongside `C_0` and cmint leaves.
+///
+/// Fields are private so callers outside this crate can never fabricate an anchor out of band: the only
+/// constructors are [`PoolBackingState::fold_spend`] and [`AnchorSet::admit_checkpoint`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExitAnchor {
-    /// `outpoint_key(txid, exit_vout)`: where the exited note sits, the same key the reflection's UTXO set uses.
+pub struct ProvenanceAnchor {
     outpoint: [u8; 32],
-    /// `commitment_hash(Cx, Cy)` of the boundary's secp commitment — the note's identity for the DAG.
     commitment: [u8; 32],
     asset: [u8; 32],
-    value: u64,
+    source: AnchorSource,
 }
 
-impl ExitAnchor {
-    /// The only way to build one outside this crate: [`read_exit`] authenticated it first.
-    ///
-    /// The fields are deliberately private. `admit_exit` and `valid_leaves` both trust an `ExitAnchor` to be
-    /// what a confirmed carrier proved, so a caller that could write one as a struct literal could mint a
-    /// provenance leaf for value nothing ever proved — the hole this design exists to close, reopened as a
-    /// constructor. Tests inside this crate reach the fields as a child module; that is not the public surface.
+impl ProvenanceAnchor {
     pub fn outpoint(&self) -> &[u8; 32] {
         &self.outpoint
     }
@@ -818,168 +748,755 @@ impl ExitAnchor {
     pub fn asset(&self) -> &[u8; 32] {
         &self.asset
     }
-    pub fn value(&self) -> u64 {
-        self.value
+    pub fn source(&self) -> AnchorSource {
+        self.source
     }
 }
 
-/// Read an exit out of a confirmed carrier and authenticate it back to the block's txid root.
+/// Per-asset homomorphic backing accounting — tracks pool custody without ever opening a secret amount.
 ///
-/// Checks, in order: the transaction is in `confirmed_block_root`; its witnesses are the ones that block
-/// committed (BIP141 — the check that stops a prover folding a counterfeit envelope into a real txid); the
-/// envelope on input `vin` is a canonical `T_BTC_SPEND`; its asset is the one being folded; it has an exit; the
-/// pool proof verified at `h_anchor` against `pool_root`; and the exit boundary opens to the claimed value.
-/// Returns None on any failure — no partial acceptance and no "skip this one", because a skipped event is a
-/// silent hole in the fold's accounting.
-///
-/// The caller must have checked that `confirmed_block_root` is on the header chain the batch anchored to and
-/// that `pool_root` is the root the indexer committed at `h_anchor`; both are out of this crate's scope
-/// (`fold_burn_deposit` already holds its chain the same way).
-pub fn read_exit(
-    w: &ExitWitness,
-    asset: &[u8; 32],
-    pool_ok: PoolProofCheck<'_>,
-    boundary_ok: BoundaryCheck<'_>,
-) -> Option<ExitAnchor> {
-    let txid = authenticate_carrier(
-        &w.tx,
-        w.merkle_index,
-        &w.merkle_siblings,
-        &w.confirmed_block_root,
-        &w.wtxid_siblings,
-        &w.coinbase,
-        &w.coinbase_txid_siblings,
-    )?;
+/// `c_funded` is `Σ C_secp` over all supply-backed shields; `c_exited` is `Σ C_secp` over all admitted exits.
+/// Because Pedersen commitments are additively homomorphic, `c_funded − c_exited` commits to the pool's exact
+/// net transparent custody (`Σ v_shield − Σ v_exit`), while the Halo2 circuit + Poseidon tree + nullifier set
+/// enforce `Σ v_out + v_exit == Σ v_in` on every spend so `Σ v_exit <= Σ v_shield` holds unconditionally.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AssetBacking {
+    c_funded: Point,
+    c_exited: Point,
+    shield_count: u64,
+    exit_count: u64,
+    /// Set to `true` only if an unbacked shield entered the canonical pool tree for this asset.
+    /// Fails closed (refuses new exit anchors for this asset) without halting live reflection.
+    tainted: bool,
+}
 
-    let payload = envelope_of_input(&w.tx, w.vin)?;
-    let body = parse_spend(&payload)?;
-    if &body.asset != asset {
-        return None; // a spend of another asset cannot back this fold
+impl AssetBacking {
+    /// Compressed secp256k1 commitment to total backed shields (`[0; 33]` when empty).
+    pub fn funded_commitment(&self) -> [u8; 33] {
+        compress(&self.c_funded)
     }
-    // The carrier must spend the coin the body binds, and must not carry a transparent Tacit op in vin[0].
-    // Both are checks the live pool makes in the same block as the two below; without them this crate would
-    // read an exit out of a transaction the pool's own fold refuses. See §10 risk 6.
-    if !carrier_spends_bind(&w.tx, &body.bind) {
-        return None; // the bound outpoint is not an input: the envelope names a carrier it does not ride
+    /// Compressed secp256k1 commitment to total admitted exits (`[0; 33]` when empty).
+    pub fn exited_commitment(&self) -> [u8; 33] {
+        compress(&self.c_exited)
     }
-    if vin0_holds_a_transparent_op(&w.tx) {
-        return None; // vin[0] is a foreign Tacit op, so the pool never accepts this carrier's exit
+    /// Compressed net custody commitment `c_funded − c_exited` (`[0; 33]` when exact zero).
+    pub fn net_custody_commitment(&self) -> [u8; 33] {
+        compress(&(self.c_funded - self.c_exited))
     }
-    if w.value == 0 {
-        return None; // a zero-value exit backs nothing and would let a prover pad the anchor set
+    pub fn shield_count(&self) -> u64 {
+        self.shield_count
     }
-    // The pool reads a spend only when its anchor is inside the 144-block window ending at the block the
-    // carrier confirmed in. Outside it the proof is stale and the pool rejects the spend whole, so an exit
-    // riding one never lands — anchoring it would count the same note twice.
-    if body.h_anchor < w.confirmed_block_height.saturating_sub(ANCHOR_WINDOW)
-        || body.h_anchor > w.confirmed_block_height.saturating_sub(1)
-    {
-        return None;
+    pub fn exit_count(&self) -> u64 {
+        self.exit_count
     }
-    if !pool_ok(&body, &w.pool_root) {
-        return None;
+    pub fn is_tainted(&self) -> bool {
+        self.tainted
     }
+}
 
-    let exit = body.exit?;
-    // A spend with an invalid want is rejected whole by the live pool — `want vout is not an output of the
-    // carrier`, `want output pays less than the want value`, `want scriptPubKey does not match spk_hash` — so
-    // the exit riding it never lands. Reading the exit anyway would let one pool note be anchored twice: once
-    // here, once through the spend the pool actually accepted.
-    if let Some(want) = body.want {
-        if !want_holds(&w.tx, &want) {
-            return None;
+/// Outcome of attempting to fold a `T_BTC_SHIELD`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShieldOutcome {
+    /// Shield verified end-to-end and credited as backed supply; holds `(leaves_appended, shield_body_hash)`.
+    Backed {
+        leaves_appended: usize,
+        body_hash: [u8; 32],
+    },
+    /// At least one transparent input `vin[1..=n_in]` was not in the caller's proven-supply map.
+    /// Live reflection does not halt: supply a provenance checkpoint for the missing input and retry, or
+    /// call [`PoolBackingState::record_unbacked_shield`] to keep the Poseidon tree in lockstep while
+    /// quarantining only this asset.
+    UnprovenInput { missing_outpoint: [u8; 32] },
+    /// Already folded (idempotent no-op).
+    AlreadyCredited,
+    /// Carrier, layout, kernel signature, boundary, or pool proof invalid.
+    Rejected,
+}
+
+/// Outcome of attempting to fold a `T_BTC_SPEND`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpendOutcome {
+    /// Internal spend (no exit) verified; nullifiers recorded and output leaves appended.
+    Internal { leaves_appended: usize },
+    /// Spend with exit verified and backed; emits an authenticated [`ProvenanceAnchor`].
+    ExitAdmitted {
+        anchor: ProvenanceAnchor,
+        leaves_appended: usize,
+    },
+    /// Spend with exit verified on the pool tree, but this asset's backing is tainted (an unbacked shield
+    /// previously entered the tree for this asset), so no provenance anchor is emitted.
+    ExitWithheldTainted { leaves_appended: usize },
+    /// Carrier, layout, anchor window, nullifier, carrier rule, boundary, or pool proof invalid.
+    Rejected,
+}
+
+/// Witness for folding one `T_BTC_SHIELD` transaction.
+#[derive(Clone, Debug)]
+pub struct ShieldFoldInput {
+    pub carrier: CarrierProof,
+    /// Proven real-supply transparent commitments `outpoint_key(txid, vout) -> (asset, C_secp_compressed)`
+    /// supplied by the reflection's tracked UTXO set and/or admitted provenance checkpoints.
+    pub proven_supply: BTreeMap<[u8; 32], ([u8; 32], [u8; 33])>,
+}
+
+/// Witness for folding one `T_BTC_SPEND` envelope from a confirmed carrier.
+#[derive(Clone, Debug)]
+pub struct SpendFoldInput {
+    pub carrier: CarrierProof,
+    pub vin: usize,
+    pub confirmed_block_height: u32,
+    /// Required only when the carrier uses `T_BTC_AGG` (`proof_len == 0`): the 64-byte BLAKE2b-512 VK digest
+    /// that binds the aggregate statement (`worker/src/btc-shielded-pool.js` `aggregateStatement`).
+    pub agg_vk_digest: Option<[u8; 64]>,
+}
+
+/// Canonical Bitcoin shielded-pool replay state + per-asset homomorphic backing for a successor reflection
+/// fold. Maintains the exact depth-32 Poseidon tree, 144-block anchor root window, and cross-block nullifier
+/// set alongside per-asset homomorphic commitments.
+pub struct PoolBackingState {
+    tree: Tree,
+    roots: BTreeMap<u32, [u8; 32]>,
+    tip_height: Option<u32>,
+    nullifiers: BTreeSet<[u8; 32]>,
+    credited_shields: BTreeSet<[u8; 32]>,
+    admitted_exits: BTreeSet<[u8; 32]>,
+    exited_commitments: BTreeSet<[u8; 32]>,
+    per_asset: BTreeMap<[u8; 32], AssetBacking>,
+}
+
+impl Default for PoolBackingState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PoolBackingState {
+    /// Start an empty pool state (genesis replay mode — §0.5 option 1).
+    pub fn new() -> Self {
+        Self {
+            tree: Tree::default(),
+            roots: BTreeMap::new(),
+            tip_height: None,
+            nullifiers: BTreeSet::new(),
+            credited_shields: BTreeSet::new(),
+            admitted_exits: BTreeSet::new(),
+            exited_commitments: BTreeSet::new(),
+            per_asset: BTreeMap::new(),
         }
     }
-    // An exit and a want naming the same output would give one UTXO two claims. The ledger catches the
-    // exit-versus-exit case (`exited_at` is keyed on the outpoint), but not this one, and the live pool
-    // refuses it explicitly: `want and exit name the same output`. Wants themselves are outside this crate —
-    // it folds no want set — so a cross-body collision between an exit and another spend's want is the
-    // residual §10 risk 6 still carries.
-    if let Some(want) = body.want {
-        let want_vout = u32::from_le_bytes([want[0], want[1], want[2], want[3]]);
-        if want_vout == exit.exit_vout {
+
+    /// Seed from a fork-block checkpoint (genesis §0.5 option 2): installs an attested `(height, root)` into
+    /// the anchor root window and any already-spent nullifiers.
+    pub fn from_checkpoint(
+        anchor_height: u32,
+        anchor_root: [u8; 32],
+        spent_nullifiers: impl IntoIterator<Item = [u8; 32]>,
+    ) -> Option<Self> {
+        if !is_canonical_field(&anchor_root) {
             return None;
         }
+        let mut st = Self::new();
+        st.roots.insert(anchor_height, anchor_root);
+        st.tip_height = Some(anchor_height);
+        for nf in spent_nullifiers {
+            if !is_nonzero_field(&nf) {
+                return None;
+            }
+            st.nullifiers.insert(nf);
+        }
+        Some(st)
     }
-    // No other envelope in this carrier may already claim the same output, as an exit or a want. This is the
-    // worker's `claimed(vout)` rule and it is the check that catches two exits naming one vout — the ledger's
-    // `exited_at` set would only catch that after both were read.
-    if carrier_claims_vout(&w.tx, w.vin, exit.exit_vout) {
-        return None;
-    }
-    // Nor may two envelopes of this carrier spend the same notes. `parse_spend` refuses a nullifier repeated
-    // inside one body; the same rule across bodies is what stops one carrier debiting twice for value that
-    // left once. The cross-block spent set is the pool's and stays with `pool_ok`.
-    if carrier_repeats_a_nullifier(&w.tx, w.vin, &body.nullifiers) {
-        return None;
-    }
-    // The exit must name a REAL output of this carrier, and that output's script must hash to
-    // `dest_spk_hash`. Without these two checks `exit_vout` and `dest_spk_hash` would be free witnesses:
-    // a prover could name vout 7 on a one-output carrier, or fork one confirmed exit into unlimited
-    // distinct anchors by varying `exit_vout`, and each would debit the ledger. Mirrors
-    // `worker/src/btc-shielded-pool.js` (`exit_vout is not an output of the carrier`,
-    // `exit scriptPubKey does not match dest_spk_hash`) and `DESIGN-btc-shielded-pool.md` §3.
-    let (_value, spk) = cxfer_core::bitcoin::parse_tx_output(&w.tx, exit.exit_vout)?;
-    if cxfer_core::bitcoin::sha256_once(&spk) != exit.dest_spk_hash {
-        return None; // the exit pays to a script the body did not commit to
-    }
-    if !boundary_ok(&exit.boundary, w.value, &w.blinding) {
-        return None; // the opening must be the commitment the exit actually created
-    }
-    // The commitment the DAG keys on is the boundary's secp point, decompressed and hashed — the same
-    // `commitment_hash` the reflection stores for a transparent note.
-    let commitment = commitment_hash_compressed(&exit.boundary.c_secp)?;
 
-    Some(ExitAnchor {
-        outpoint: outpoint_key(&txid, exit.exit_vout),
-        commitment,
-        asset: body.asset,
-        value: w.value,
-    })
+    /// Current Poseidon Merkle root of the pool note tree.
+    pub fn current_root(&self) -> [u8; 32] {
+        fr_to_be(&self.tree.root())
+    }
+
+    /// Total leaves appended to the Poseidon note tree.
+    pub fn leaf_count(&self) -> u64 {
+        self.tree.len
+    }
+
+    /// Retained root at `height`, if inside the 144-block window.
+    pub fn root_at(&self, height: u32) -> Option<&[u8; 32]> {
+        self.roots.get(&height)
+    }
+
+    pub fn tip_height(&self) -> Option<u32> {
+        self.tip_height
+    }
+
+    pub fn nullifier_count(&self) -> usize {
+        self.nullifiers.len()
+    }
+
+    pub fn has_nullifier(&self, nf: &[u8; 32]) -> bool {
+        self.nullifiers.contains(nf)
+    }
+
+    pub fn asset_backing(&self, asset: &[u8; 32]) -> Option<&AssetBacking> {
+        self.per_asset.get(asset)
+    }
+
+    /// Commit the current Poseidon tree root at `height` and prune roots older than `ANCHOR_WINDOW` (144)
+    /// blocks, mirroring `BtcPoolState.endBlock` in `worker/src/btc-shielded-pool.js`.
+    pub fn commit_block(&mut self, height: u32) -> Option<[u8; 32]> {
+        if let Some(tip) = self.tip_height {
+            if height != tip.checked_add(1)? {
+                return None;
+            }
+        }
+        let root = self.current_root();
+        self.roots.insert(height, root);
+        let min_keep = height.saturating_add(1).saturating_sub(ANCHOR_WINDOW);
+        self.roots.retain(|&h, _| h >= min_keep);
+        self.tip_height = Some(height);
+        Some(root)
+    }
+
+    /// Fold one confirmed `T_BTC_SHIELD` (`0x6C`) without needing any private value or blinding.
+    pub fn fold_shield(
+        &mut self,
+        input: &ShieldFoldInput,
+        proof_ok: SpendProofVerifier<'_>,
+    ) -> ShieldOutcome {
+        if authenticate_carrier(&input.carrier).is_none() {
+            return ShieldOutcome::Rejected;
+        }
+        let Some(envelopes) = carrier_pool_envelopes(&input.carrier.tx) else {
+            return ShieldOutcome::Rejected;
+        };
+        if !envelopes.vin0_is_shield {
+            return ShieldOutcome::Rejected;
+        }
+        let Some((0, payload)) = envelopes.items.first() else {
+            return ShieldOutcome::Rejected;
+        };
+        let Some(body) = ShieldBody::parse(payload) else {
+            return ShieldOutcome::Rejected;
+        };
+        let body_key = cxfer_core::bitcoin::sha256_once(body.body);
+        if self.credited_shields.contains(&body_key) {
+            return ShieldOutcome::AlreadyCredited;
+        }
+        let Some(inputs) = cxfer_core::bitcoin::extract_inputs(&input.carrier.tx) else {
+            return ShieldOutcome::Rejected;
+        };
+        if inputs.len() < body.n_in + 1 {
+            return ShieldOutcome::Rejected;
+        }
+        let shielded_ops = &inputs[1..1 + body.n_in];
+        // Resolve every shielded input against proven real supply; reject duplicates or wrong asset.
+        let mut seen_ops = BTreeSet::new();
+        let mut input_commitments = Vec::with_capacity(body.n_in);
+        for (txid, vout) in shielded_ops {
+            let op_key = outpoint_key(txid, *vout);
+            if !seen_ops.insert(op_key) {
+                return ShieldOutcome::Rejected;
+            }
+            match input.proven_supply.get(&op_key) {
+                Some((in_asset, c_in)) if *in_asset == body.asset => {
+                    input_commitments.push(*c_in);
+                }
+                Some(_) => return ShieldOutcome::Rejected, // wrong asset
+                None => {
+                    return ShieldOutcome::UnprovenInput {
+                        missing_outpoint: op_key,
+                    };
+                }
+            }
+        }
+        if !verify_shield_kernel(&body, shielded_ops, &input_commitments) {
+            return ShieldOutcome::Rejected;
+        }
+        let Some(dep_c) = verify_boundary(&body.boundary) else {
+            return ShieldOutcome::Rejected;
+        };
+        let publics = shield_public_inputs(&body, &dep_c);
+        if !proof_ok(body.proof, &publics) {
+            return ShieldOutcome::Rejected;
+        }
+        let Some(c_pool) = decompress(&body.boundary.c_secp) else {
+            return ShieldOutcome::Rejected;
+        };
+        let Ok(leaves_appended) = self.append_outputs(&body.outputs) else {
+            return ShieldOutcome::Rejected;
+        };
+        self.credited_shields.insert(body_key);
+        let backing = self.per_asset.entry(body.asset).or_default();
+        backing.c_funded += c_pool;
+        backing.shield_count = backing.shield_count.saturating_add(1);
+        ShieldOutcome::Backed {
+            leaves_appended,
+            body_hash: body_key,
+        }
+    }
+
+    /// Advance the Poseidon tree for a canonical shield whose transparent input provenance could not be
+    /// provided, while marking **only** `body.asset` as `tainted = true` (fail-closed: refuses all future
+    /// exit anchors for that asset without halting live reflection of ordinary notes or other assets).
+    pub fn record_unbacked_shield(
+        &mut self,
+        carrier: &CarrierProof,
+        proof_ok: SpendProofVerifier<'_>,
+    ) -> Option<usize> {
+        authenticate_carrier(carrier)?;
+        let envelopes = carrier_pool_envelopes(&carrier.tx)?;
+        if !envelopes.vin0_is_shield {
+            return None;
+        }
+        let (0, payload) = envelopes.items.first()? else {
+            return None;
+        };
+        let body = ShieldBody::parse(payload)?;
+        let body_key = cxfer_core::bitcoin::sha256_once(body.body);
+        if self.credited_shields.contains(&body_key) {
+            return None;
+        }
+        let inputs = cxfer_core::bitcoin::extract_inputs(&carrier.tx)?;
+        if inputs.len() < body.n_in + 1 {
+            return None;
+        }
+        let dep_c = verify_boundary(&body.boundary)?;
+        let publics = shield_public_inputs(&body, &dep_c);
+        if !proof_ok(body.proof, &publics) {
+            return None;
+        }
+        let leaves_appended = self.append_outputs(&body.outputs).ok()?;
+        self.credited_shields.insert(body_key);
+        self.per_asset.entry(body.asset).or_default().tainted = true;
+        Some(leaves_appended)
+    }
+
+    /// Fold one confirmed `T_BTC_SPEND` (`0x6D`) — internal transfer or pool exit — without needing any
+    /// private value or blinding.
+    pub fn fold_spend(
+        &mut self,
+        input: &SpendFoldInput,
+        proof_ok: SpendProofVerifier<'_>,
+        agg_ok: Option<AggregateProofVerifier<'_>>,
+    ) -> SpendOutcome {
+        let Some(txid) = authenticate_carrier(&input.carrier) else {
+            return SpendOutcome::Rejected;
+        };
+        let Some(inputs) = cxfer_core::bitcoin::extract_inputs(&input.carrier.tx) else {
+            return SpendOutcome::Rejected;
+        };
+        let Some(envelopes) = carrier_pool_envelopes(&input.carrier.tx) else {
+            return SpendOutcome::Rejected;
+        };
+        // A `T_BTC_SHIELD` on vin[0] silences every later spend in the live pool (`carrierPoolEnvelopes`).
+        if envelopes.vin0_is_shield {
+            return SpendOutcome::Rejected;
+        }
+        let Some((_, payload)) = envelopes.items.iter().find(|(v, _)| *v == input.vin) else {
+            return SpendOutcome::Rejected;
+        };
+        let Some(body) = parse_spend(payload) else {
+            return SpendOutcome::Rejected;
+        };
+        // Anchor window: h_anchor ∈ [H - 144, H - 1], and root must be retained.
+        if body.h_anchor < input.confirmed_block_height.saturating_sub(ANCHOR_WINDOW)
+            || body.h_anchor > input.confirmed_block_height.saturating_sub(1)
+        {
+            return SpendOutcome::Rejected;
+        }
+        let Some(&root) = self.roots.get(&body.h_anchor) else {
+            return SpendOutcome::Rejected;
+        };
+        if !carrier_spends_bind(&inputs, &body.bind) {
+            return SpendOutcome::Rejected;
+        }
+        if body
+            .nullifiers
+            .iter()
+            .any(|nf| self.nullifiers.contains(nf))
+        {
+            return SpendOutcome::Rejected;
+        }
+        if carrier_repeats_a_nullifier(&envelopes, input.vin, &body.nullifiers) {
+            return SpendOutcome::Rejected;
+        }
+        if let Some(want) = body.want {
+            if !want_holds(&input.carrier.tx, &want) {
+                return SpendOutcome::Rejected;
+            }
+            if let Some(exit) = body.exit {
+                let want_vout = u32::from_le_bytes([want[0], want[1], want[2], want[3]]);
+                if want_vout == exit.exit_vout {
+                    return SpendOutcome::Rejected;
+                }
+            }
+        }
+        let mut exit_pt: Option<Pt> = None;
+        if let Some(exit) = body.exit {
+            if envelopes.vin0_tacit_op {
+                return SpendOutcome::Rejected;
+            }
+            if carrier_claims_vout(&envelopes, input.vin, exit.exit_vout) {
+                return SpendOutcome::Rejected;
+            }
+            let Some((_sats, spk)) =
+                cxfer_core::bitcoin::parse_tx_output(&input.carrier.tx, exit.exit_vout)
+            else {
+                return SpendOutcome::Rejected;
+            };
+            if cxfer_core::bitcoin::sha256_once(&spk) != exit.dest_spk_hash {
+                return SpendOutcome::Rejected;
+            }
+            let Some(pt) = verify_boundary(&exit.boundary) else {
+                return SpendOutcome::Rejected;
+            };
+            exit_pt = Some(pt);
+        }
+        let Some(publics) = spend_public_inputs(&body, &root, exit_pt.as_ref()) else {
+            return SpendOutcome::Rejected;
+        };
+
+        // Verify either the individual proof or the carrier's `T_BTC_AGG` aggregate proof.
+        if body.proof.is_empty() {
+            if !self.verify_carrier_aggregate(
+                &envelopes,
+                input.confirmed_block_height,
+                input.agg_vk_digest.as_ref(),
+                agg_ok,
+            ) {
+                return SpendOutcome::Rejected;
+            }
+        } else if !proof_ok(body.proof, &publics) {
+            return SpendOutcome::Rejected;
+        }
+
+        // Pre-validate exit idempotence and commitment before mutating any state.
+        let exit_commit = if let Some(exit) = body.exit {
+            let Some(c_secp) = decompress(&exit.boundary.c_secp) else {
+                return SpendOutcome::Rejected;
+            };
+            let Some(ch) = commitment_hash_compressed(&exit.boundary.c_secp) else {
+                return SpendOutcome::Rejected;
+            };
+            let op = outpoint_key(&txid, exit.exit_vout);
+            if self.admitted_exits.contains(&op) || self.exited_commitments.contains(&ch) {
+                return SpendOutcome::Rejected;
+            }
+            Some((op, ch, c_secp))
+        } else {
+            None
+        };
+
+        let Ok(leaves_appended) = self.append_outputs(&body.outputs) else {
+            return SpendOutcome::Rejected;
+        };
+        for nf in &body.nullifiers {
+            self.nullifiers.insert(*nf);
+        }
+
+        match exit_commit {
+            None => SpendOutcome::Internal { leaves_appended },
+            Some((op, ch, c_secp)) => {
+                let backing = self.per_asset.entry(body.asset).or_default();
+                if backing.tainted {
+                    return SpendOutcome::ExitWithheldTainted { leaves_appended };
+                }
+                self.admitted_exits.insert(op);
+                self.exited_commitments.insert(ch);
+                backing.c_exited += c_secp;
+                backing.exit_count = backing.exit_count.saturating_add(1);
+                SpendOutcome::ExitAdmitted {
+                    anchor: ProvenanceAnchor {
+                        outpoint: op,
+                        commitment: ch,
+                        asset: body.asset,
+                        source: AnchorSource::PoolExit,
+                    },
+                    leaves_appended,
+                }
+            }
+        }
+    }
+
+    fn verify_carrier_aggregate(
+        &self,
+        envelopes: &CarrierEnvelopes,
+        confirmed_block_height: u32,
+        vk_digest: Option<&[u8; 64]>,
+        agg_ok: Option<AggregateProofVerifier<'_>>,
+    ) -> bool {
+        let (Some(vk_digest), Some(agg_ok)) = (vk_digest, agg_ok) else {
+            return false;
+        };
+        let mut aggs = Vec::new();
+        let mut covered_publics = Vec::new();
+        for (vin, payload) in &envelopes.items {
+            match payload.first().copied() {
+                Some(T_BTC_AGG) if *vin > 0 => {
+                    let Some(a) = AggregateBody::parse(payload) else {
+                        return false;
+                    };
+                    aggs.push(a);
+                }
+                Some(T_BTC_SPEND) => {
+                    let Some(s) = parse_spend(payload) else {
+                        continue;
+                    };
+                    if !s.proof.is_empty() {
+                        continue;
+                    }
+                    if s.h_anchor < confirmed_block_height.saturating_sub(ANCHOR_WINDOW)
+                        || s.h_anchor > confirmed_block_height.saturating_sub(1)
+                    {
+                        return false;
+                    }
+                    let Some(&r) = self.roots.get(&s.h_anchor) else {
+                        return false;
+                    };
+                    let exit_pt = if let Some(ex) = s.exit {
+                        let Some(pt) = verify_boundary(&ex.boundary) else {
+                            return false;
+                        };
+                        Some(pt)
+                    } else {
+                        None
+                    };
+                    let Some(pubs) = spend_public_inputs(&s, &r, exit_pt.as_ref()) else {
+                        return false;
+                    };
+                    covered_publics.push(pubs);
+                }
+                _ => {}
+            }
+        }
+        if aggs.len() != 1 || covered_publics.is_empty() || aggs[0].n != covered_publics.len() {
+            return false;
+        }
+        let stmt = aggregate_statement(vk_digest, &covered_publics);
+        agg_ok(aggs[0].wrap, aggs[0].proof, &stmt)
+    }
+
+    fn append_outputs(&mut self, outputs: &[[u8; POOL_OUTPUT_LEN]]) -> Result<usize, ()> {
+        let mut frs = Vec::with_capacity(outputs.len());
+        for o in outputs {
+            let leaf: [u8; 32] = o[..32].try_into().map_err(|_| ())?;
+            let (f, _) = fr_from_be_canonical(&leaf).ok_or(())?;
+            frs.push(f);
+        }
+        if self.tree.len.checked_add(frs.len() as u64).ok_or(())?
+            > (1u64 << btc_pool_zk_core::TREE_DEPTH)
+        {
+            return Err(());
+        }
+        for f in frs {
+            self.tree.append(f).ok_or(())?;
+        }
+        Ok(outputs.len())
+    }
+
+    /// Deterministic domain-separated SHA-256 commitment to the entire pool backing state, ready to fold
+    /// into the reflection guest's `priorDigest` chain.
+    pub fn digest(&self) -> [u8; 32] {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(POOL_STATE_DIGEST_DOMAIN);
+        match self.tip_height {
+            Some(h) => {
+                buf.push(1);
+                buf.extend_from_slice(&h.to_le_bytes());
+            }
+            None => buf.push(0),
+        }
+        buf.extend_from_slice(&self.tree.len.to_le_bytes());
+        buf.extend_from_slice(&self.current_root());
+
+        buf.extend_from_slice(&(self.roots.len() as u64).to_le_bytes());
+        for (h, r) in &self.roots {
+            buf.extend_from_slice(&h.to_le_bytes());
+            buf.extend_from_slice(r);
+        }
+        buf.extend_from_slice(&(self.nullifiers.len() as u64).to_le_bytes());
+        for nf in &self.nullifiers {
+            buf.extend_from_slice(nf);
+        }
+        buf.extend_from_slice(&(self.credited_shields.len() as u64).to_le_bytes());
+        for s in &self.credited_shields {
+            buf.extend_from_slice(s);
+        }
+        buf.extend_from_slice(&(self.admitted_exits.len() as u64).to_le_bytes());
+        for e in &self.admitted_exits {
+            buf.extend_from_slice(e);
+        }
+        buf.extend_from_slice(&(self.exited_commitments.len() as u64).to_le_bytes());
+        for c in &self.exited_commitments {
+            buf.extend_from_slice(c);
+        }
+        buf.extend_from_slice(&(self.per_asset.len() as u64).to_le_bytes());
+        for (asset, ab) in &self.per_asset {
+            buf.extend_from_slice(asset);
+            buf.extend_from_slice(&ab.funded_commitment());
+            buf.extend_from_slice(&ab.exited_commitment());
+            buf.extend_from_slice(&ab.shield_count.to_le_bytes());
+            buf.extend_from_slice(&ab.exit_count.to_le_bytes());
+            buf.push(u8::from(ab.tainted));
+        }
+        cxfer_core::bitcoin::sha256_once(&buf)
+    }
 }
 
-/// Admit an anchor and debit the ledger. The whole "the fold accepts pool exits" rule.
-///
-/// One function, no knobs: a value the ledger does not hold is refused and nothing is booked, so the pool's own
-/// state is untouched and the note stays spendable on Bitcoin. The asset is checked here as well as in
-/// [`read_exit`], because a ledger is one asset (§2.1): an exit of one asset must not drain another's
-/// backing, and `ExitAnchor` carries `asset` as a public field a caller can set to anything.
-pub fn admit_exit(ledger: &mut BackingLedger, anchor: &ExitAnchor, asset: &[u8; 32]) -> Option<()> {
-    if &anchor.asset != asset {
-        return None; // an exit of another asset cannot drain this one's backing
-    }
-    ledger.debit(&anchor.outpoint, &anchor.commitment, anchor.value)
+// ───────────────────────────── unified anchor accumulator & segmented provenance ─────────────────────────────
+
+/// Accumulator of authenticated provenance anchors `(asset, outpoint) -> commitment_hash` from both
+/// shielded-pool exits ([`PoolBackingState::fold_spend`]) and bounded `<= 256`-hop checkpoints
+/// ([`AnchorSet::admit_checkpoint`]), paired with one shared consumed-burn set so no outpoint can ever be
+/// bridged twice.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AnchorSet {
+    anchors: BTreeMap<([u8; 32], [u8; 32]), [u8; 32]>,
+    consumed_burns: BTreeSet<[u8; 32]>,
 }
 
-// ───────────────────────────── long lineages ─────────────────────────────
+impl AnchorSet {
+    pub fn len(&self) -> usize {
+        self.anchors.len()
+    }
 
-/// How a lineage of `hops` proven transfers may be presented to the parser, whose cap is [`ANCHOR_MAX_HOPS`].
+    pub fn is_empty(&self) -> bool {
+        self.anchors.is_empty()
+    }
+
+    pub fn get(&self, asset: &[u8; 32], outpoint: &[u8; 32]) -> Option<&[u8; 32]> {
+        self.anchors.get(&(*asset, *outpoint))
+    }
+
+    pub fn is_consumed(&self, outpoint: &[u8; 32]) -> bool {
+        self.consumed_burns.contains(outpoint)
+    }
+
+    /// Admit an authenticated pool-exit (or checkpoint) anchor. Idempotent on an identical
+    /// `(asset, outpoint, commitment)`; refuses any conflicting commitment for the same outpoint.
+    pub fn admit_anchor(&mut self, anchor: &ProvenanceAnchor) -> bool {
+        let key = (anchor.asset, anchor.outpoint);
+        match self.anchors.get(&key) {
+            Some(existing) => *existing == anchor.commitment,
+            None => {
+                self.anchors.insert(key, anchor.commitment);
+                true
+            }
+        }
+    }
+
+    /// Build the `valid_leaves` slice for `verify_provenance_dag_leaves`: `base` (`C_0` + cmints) plus every
+    /// admitted anchor for `asset`. If `base` already binds an outpoint to a different commitment, `base`
+    /// wins (never forks an outpoint into two identities).
+    pub fn valid_leaves(
+        &self,
+        asset: &[u8; 32],
+        base: &[([u8; 32], [u8; 32])],
+    ) -> Vec<([u8; 32], [u8; 32])> {
+        let mut out = base.to_vec();
+        for ((a, op), ch) in &self.anchors {
+            if a != asset {
+                continue;
+            }
+            if out.iter().any(|(o, _)| o == op) {
+                continue;
+            }
+            out.push((*op, *ch));
+        }
+        out
+    }
+
+    /// Verify a bounded `1..=256`-hop segment using the real `cxfer_core::burn_deposit::verify_provenance_dag_leaves`
+    /// rooted in `base_leaves ∪ self[asset]`, and admit `target_outpoint` as a reusable checkpoint anchor.
+    ///
+    /// Composing checkpoints proves arbitrarily long transfer histories (`ncx > 256`) while keeping every
+    /// individual verification inside `ANCHOR_MAX_HOPS` (256).
+    pub fn admit_checkpoint(
+        &mut self,
+        asset: &[u8; 32],
+        base_leaves: &[([u8; 32], [u8; 32])],
+        target_outpoint: &[u8; 32],
+        cxfers: &[VerifiedCxfer],
+    ) -> Option<ProvenanceAnchor> {
+        if cxfers.is_empty() || cxfers.len() > ANCHOR_MAX_HOPS as usize {
+            return None;
+        }
+        let leaves = self.valid_leaves(asset, base_leaves);
+        let ch = verify_provenance_dag_leaves(&leaves, target_outpoint, cxfers)?;
+        let anchor = ProvenanceAnchor {
+            outpoint: *target_outpoint,
+            commitment: ch,
+            asset: *asset,
+            source: AnchorSource::Checkpoint,
+        };
+        if !self.admit_anchor(&anchor) {
+            return None;
+        }
+        Some(anchor)
+    }
+
+    /// Verify a bridge burn of `burned_outpoint` against `base_leaves ∪ self[asset]` and mark
+    /// `burned_outpoint` consumed so it can never be bridged twice.
+    ///
+    /// - When `cxfers` is non-empty (`1..=256` hops), runs `cxfer_core::burn_deposit::verify_provenance_dag_leaves`
+    ///   (covers both post-exit `T_CXFER` chains and multi-segment long histories).
+    /// - When `cxfers` is empty, resolves `burned_outpoint` directly against an authenticated anchor in
+    ///   `self[asset]` (e.g., burning a pool-exit note straight to Ethereum without an extra hop). Never
+    ///   resolves empty `cxfers` against `base_leaves`, preserving `burn_deposit.rs`'s outpoint-binding rule.
+    pub fn verify_burn(
+        &mut self,
+        asset: &[u8; 32],
+        base_leaves: &[([u8; 32], [u8; 32])],
+        burned_outpoint: &[u8; 32],
+        cxfers: &[VerifiedCxfer],
+    ) -> Option<[u8; 32]> {
+        if self.consumed_burns.contains(burned_outpoint) {
+            return None;
+        }
+        if cxfers.len() > ANCHOR_MAX_HOPS as usize {
+            return None;
+        }
+        let ch = if cxfers.is_empty() {
+            *self.anchors.get(&(*asset, *burned_outpoint))?
+        } else {
+            let leaves = self.valid_leaves(asset, base_leaves);
+            verify_provenance_dag_leaves(&leaves, burned_outpoint, cxfers)?
+        };
+        self.consumed_burns.insert(*burned_outpoint);
+        Some(ch)
+    }
+
+    /// Deterministic domain-separated SHA-256 commitment to all admitted anchors and consumed burns.
+    pub fn digest(&self) -> [u8; 32] {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(ANCHOR_SET_DIGEST_DOMAIN);
+        buf.extend_from_slice(&(self.anchors.len() as u64).to_le_bytes());
+        for ((asset, op), ch) in &self.anchors {
+            buf.extend_from_slice(asset);
+            buf.extend_from_slice(op);
+            buf.extend_from_slice(ch);
+        }
+        buf.extend_from_slice(&(self.consumed_burns.len() as u64).to_le_bytes());
+        for op in &self.consumed_burns {
+            buf.extend_from_slice(op);
+        }
+        cxfer_core::bitcoin::sha256_once(&buf)
+    }
+}
+
+/// Presentation plan for a lineage of `hops` transfers given the nearest admitted anchor's distance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lineage {
-    /// Present it all: it fits inside the cap.
+    /// Fits inside `ANCHOR_MAX_HOPS` (`<= 256`): present whole, unchanged from today.
     Full { hops: u32 },
-    /// Present from an admissible anchor down to the burn; `from` is that anchor's outpoint and `distance` the
-    /// transfers between it and the burned note.
+    /// Exceeds `ANCHOR_MAX_HOPS`, with an admitted anchor within `<= 256` hops: present the suffix from `from`.
     Anchored {
         hops: u32,
         from: [u8; 32],
         distance: u32,
     },
-    /// No admissible presentation: too long, and no anchor inside reach.
+    /// Exceeds `ANCHOR_MAX_HOPS` with no admitted anchor within `<= 256` hops: segment via `admit_checkpoint`
+    /// first, or refuse.
     Refused { hops: u32, cap: u32 },
 }
 
-/// The rule for the 256-step cap. `anchor` is the nearest admissible anchor the caller found (an admitted exit
-/// note, a cmint leaf, or `C_0`) as `(outpoint, transfers between it and the burn)`.
-///
-/// A lineage that fits is presented whole — the existing path, unchanged. A longer one is presented from the
-/// anchor instead, and the fold names the anchor rather than the etch. With no anchor inside the cap there is
-/// nothing to present, so it refuses: a burn whose provenance cannot be shown is not mintable, which is the
-/// conservative direction.
-///
-/// The bound is `hops <= ANCHOR_MAX_HOPS`, because `burn_deposit.rs` refuses only `ncx > 256`: a blob with
-/// exactly 256 steps parses today, so it must keep parsing. A `>` here would tighten acceptance on a lineage
-/// the current system already carries.
 pub fn lineage(hops: u32, anchor: Option<([u8; 32], u32)>) -> Lineage {
     if hops <= ANCHOR_MAX_HOPS {
         return Lineage::Full { hops };
@@ -997,57 +1514,20 @@ pub fn lineage(hops: u32, anchor: Option<([u8; 32], u32)>) -> Lineage {
     }
 }
 
-/// The valid-leaf set the provenance DAG should be given for one burn: the leaves it already had, plus every
-/// admitted anchor. `valid_leaves` grows and no acceptance rule is added, so a blob that presents no anchor
-/// folds byte-for-byte as it does today.
-///
-/// An anchor is refused when the base set already carries its outpoint with a DIFFERENT commitment. Appending
-/// it would give one outpoint two identities, and `verify_provenance_dag_leaves` resolves a hop against
-/// `(outpoint, commitment)`, so the second identity would open a leaf the DAG had already resolved — the
-/// outpoint-binding gap `reflect.rs` step 4 refuses pool-membership leaves for. The base set wins.
-pub fn valid_leaves(
-    base: &[([u8; 32], [u8; 32])],
-    anchors: &[ExitAnchor],
-    asset: &[u8; 32],
-) -> Vec<([u8; 32], [u8; 32])> {
-    let mut out = base.to_vec();
-    for a in anchors {
-        if &a.asset != asset {
-            continue; // a leaf of another asset would let one fold bottom out at another's exit
-        }
-        let same_outpoint = out
-            .iter()
-            .any(|(o, c)| *o == a.outpoint && *c == a.commitment);
-        let taken = out.iter().any(|(o, _)| *o == a.outpoint);
-        if taken && !same_outpoint {
-            continue; // the outpoint is already resolved to another commitment: refuse, do not fork
-        }
-        if !same_outpoint {
-            out.push((a.outpoint, a.commitment));
-        }
-    }
-    out
-}
+// ───────────────────────────── witness envelope reading ─────────────────────────────
 
-// ───────────────────────────── witness reading ─────────────────────────────
-
-/// The payload a Tacit envelope rides on input `vin`: its second witness item, which is where every Tacit op's
-/// envelope sits (`worker-relay/src/lib/btc-pool-chain.js` reads the same slot). Total and non-panicking.
-fn envelope_of_input(tx: &[u8], vin: usize) -> Option<Vec<u8>> {
-    // The worker's `inputEnvelope` requires at least three witness items — `[sig, leaf_script,
-    // control_block]` — and reads the leaf script at index 1. A two-item stack is a Taproot script-path
-    // spend under an unknown leaf version, which consensus accepts but the pool never reads; reading its
-    // control block as an envelope would let an exit be anchored in a spend the pool ignores.
+/// Extract the Tacit envelope payload riding input `vin` (witness item 1 of a `>= 3`-item Taproot stack,
+/// matching `inputEnvelope` in `worker-relay/src/lib/btc-pool-chain.js`). Total and panic-free.
+pub fn envelope_of_input(tx: &[u8], vin: usize) -> Option<Vec<u8>> {
     if witness_item_count(tx, vin)? < 3 {
         return None;
     }
     decode_envelope_script(&witness_item(tx, vin, 1)?)
 }
 
-/// How many items the witness stack of `vin` holds, or None when the transaction cannot be parsed.
 fn witness_item_count(tx: &[u8], vin: usize) -> Option<usize> {
     if tx.len() < 6 || tx[4] != 0x00 || tx[5] != 0x01 {
-        return None; // legacy serialization: there is no witness section to read
+        return None;
     }
     let mut pos = 6usize;
     let (inputs, vl) = read_varint(tx, pos)?;
@@ -1101,11 +1581,9 @@ fn read_varint(data: &[u8], pos: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// `tx.witness[vin][index]`, walking the exact serialization: marker/flag, inputs (each `36 ‖ varint ‖
-/// scriptSig ‖ 4`), outputs, then one witness stack per input in input order.
 fn witness_item(tx: &[u8], vin: usize, index: usize) -> Option<Vec<u8>> {
     if tx.len() < 6 || tx[4] != 0x00 || tx[5] != 0x01 {
-        return None; // legacy serialization: there is no witness section to read
+        return None;
     }
     let mut pos = 6usize;
     let (inputs, vl) = read_varint(tx, pos)?;
@@ -1142,10 +1620,7 @@ fn witness_item(tx: &[u8], vin: usize, index: usize) -> Option<Vec<u8>> {
     None
 }
 
-/// The envelope a Tacit witness item carries:
-/// `<xonly(32)> OP_CHECKSIG OP_FALSE OP_IF "TACIT" 0x01 <pushes…> OP_ENDIF`, with the payload being the pushes
-/// after the magic. Mirrors `decodeEnvelopeScript` in `worker-relay/src/lib/btc-pool-chain.js`, including its
-/// rejection of trailing bytes, a missing `OP_ENDIF`, or a short magic.
+/// Decode `<xonly(32)> OP_CHECKSIG OP_FALSE OP_IF "TACIT" 0x01 <pushes…> OP_ENDIF`.
 fn decode_envelope_script(script: &[u8]) -> Option<Vec<u8>> {
     if script.len() < 36
         || script[0] != 0x20
