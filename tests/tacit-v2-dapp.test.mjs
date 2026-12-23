@@ -282,3 +282,52 @@ test('a data: page is not a secure context: signing in and the phrase are refuse
     assert.equal(await page.evaluate(() => !!globalThis.__tacitV2?.isOpen?.()), false, 'no account was opened');
   } finally { await ctx.close(); }
 });
+
+test('Settings: "If Tacit goes away" lists the ways out, shows how each stands, and its buttons open the right panel', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await ctx.addInitScript(() => localStorage.setItem('tacit-v2-dapp-settings', JSON.stringify({ rpcs: [], leaders: [{ url: 'https://api.tacit.finance/v2-beta', name: 'House leader', on: true }], source: 'chain', registry: false })));
+    await page.goto(PAGE_URL);
+    await page.click('#gear');
+    const first = await page.$$eval('#p-settings > details > summary', (s) => s.map((x) => x.textContent.trim()));
+    assert.equal(first[0], 'If Tacit goes away', 'it is the first thing in Settings');
+    await page.evaluate(() => { document.getElementById('d-walkaway').open = true; });
+    const text = async () => (await page.textContent('#p-walkaway')).replace(/\s+/g, ' ');
+    // (the row was "Force a spend if the node is down" until the one-file app is rebuilt from the new source)
+    for (const t of ['Send to a different node', /Force a spend if the node is down|Post a spend yourself if leaders are down/, 'Emergency exit', 'Your own Ethereum node']) assert.ok(typeof t === 'string' ? (await text()).includes(t) : t.test(await text()), String(t));
+    assert.match(await text(), /1 leader on · the house leader is on/);
+    assert.match(await text(), /If none answers, it rebuilds that state on your device from the chain's own block records on Ethereum/);
+    assert.match(await text(), /With no leader, the exit reads every block of the chain from Ethereum/);
+    assert.doesNotMatch(await text(), /Not built yet/);
+    // "Leaders" opens the list and puts the cursor in the field that adds one
+    await page.click('[data-wk="leaders"]');
+    await page.waitForFunction(() => document.getElementById('d-leaders').open && document.activeElement?.id === 'l-url', null, { timeout: 5000 });
+    // a leader of the user's own is added and switched on: the panel says the user can send without the house leader
+    await page.fill('#l-url', 'https://leader.example.org/v2-beta'); await page.press('#l-url', 'Enter');
+    await page.waitForFunction(() => /2 leaders on · the house leader is on · you can send without it/.test(document.getElementById('p-walkaway').textContent), null, { timeout: 5000 });
+    await page.click('#p-leaders input[data-l-toggle="https://api.tacit.finance/v2-beta"]', { force: true });
+    await page.waitForFunction(() => /1 leader on · the house leader is off · you can send without it/.test(document.getElementById('p-walkaway').textContent), null, { timeout: 5000 });
+    // the other buttons
+    await page.click('[data-wk="force"]'); assert.equal(await page.evaluate(() => document.getElementById('d-force').open), true);
+    await page.click('[data-wk="endpoints"]'); assert.equal(await page.evaluate(() => document.getElementById('d-endpoints').open), true);
+    // signed out, the exit says to sign in first and goes nowhere
+    await page.click('[data-wk="exit"]');
+    assert.match(await page.textContent('#note'), /Sign in first/);
+    // the chain's state is read from Ethereum: running (or frozen), never left reading
+    await page.waitForFunction(() => /The chain is (running|frozen)/.test(document.getElementById('p-walkaway').textContent), null, { timeout: 60000 });
+    // (the leader added above does not exist: its failed probe is the only thing the browser logs)
+    assert.deepEqual(log.errors.filter((e) => !/Failed to load resource/.test(e)), []);
+  } finally { await ctx.close(); }
+});
+
+test('Settings: signed in, the exit button of "If Tacit goes away" takes the user to the emergency exit in their account', async () => {
+  const { ctx, page, log } = await session();
+  try {
+    await signedIn(page, log);
+    await page.click('#gear');
+    await page.evaluate(() => { document.getElementById('d-walkaway').open = true; });
+    await page.click('[data-wk="exit"]');
+    await page.waitForFunction(() => !document.getElementById('p-settings').hidden === false && document.querySelector('#acct details.v2-recover')?.open === true, null, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => document.getElementById('p-activity').hidden), false, 'the account is shown');
+  } finally { await ctx.close(); }
+});

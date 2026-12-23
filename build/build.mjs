@@ -182,7 +182,7 @@ const STARFISH_CB_FILES = ['starfish/tracker-config.js', 'starfish/tracker-core.
   'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'starfish/glyph/water.js',
   'starfish/glyph/feed.js', 'starfish/glyph/curve.js', 'starfish/glyph/locks.js', 'starfish/glyph/chapters.js', 'starfish/glyph/story.js',
   'starfish/glyph/player.js', 'starfish/glyph/worker.js', 'starfish/glyphs.js',
-  'starfish/wallet/wc.js', 'starfish/wallet/remember.js', 'starfish/wallet/config.js', 'starfish/wallet/move-guard.js', 'starfish/wallet/points-link.js', 'starfish/wallet/box-complete.js', 'starfish/wallet/move.js', 'starfish/wallet/starfish-v2.js', 'starfish/wallet/activity.js', 'starfish/wallet/scan-cache.js', 'starfish/wallet/starfish-v2-wallet.js', 'starfish/wallet/page.js', 'starfish/wallet/index.html',
+  'starfish/wallet/wc.js', 'starfish/wallet/remember.js', 'starfish/wallet/config.js', 'starfish/wallet/move-guard.js', 'starfish/wallet/points-link.js', 'starfish/wallet/box-complete.js', 'starfish/wallet/move.js', 'starfish/wallet/starfish-v2.js', 'starfish/wallet/activity.js', 'starfish/wallet/scan-cache.js', 'starfish/wallet/exodus-local.js', 'starfish/wallet/starfish-v2-wallet.js', 'starfish/wallet/page.js', 'starfish/wallet/index.html',
   'starfish/wallet/gift.js', 'starfish/wallet/gift-ui.js', 'starfish/wallet/tornado.js',
   'starfish/card.js', 'starfish/index.html'];
 const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
