@@ -474,4 +474,56 @@ await check('the wallet\'s zap deposit and exit use the Tide config: exit payout
   assert.match(t, /zaps: Object\.fromEntries/); assert.match(t, /deadEnds: deadEnds\(\)/);
 });
 
+await check('yield is read from Ethereum: the pair\'s value per LP token over a week (a day, then two hours, when the node cannot answer that far back), worked a second way here', async () => {
+  const isq = (n) => { let x = BigInt(Math.floor(Math.sqrt(Number(n)))); while (x * x > n) x--; while ((x + 1n) * (x + 1n) <= n) x++; return x; };
+  // an independent value: floor(sqrt(r0*r1) * 1e18 / supply) with exact integers
+  assert.equal(L.lpValue(4n * 10n ** 18n, 10n ** 18n, 2n * 10n ** 18n), 10n ** 18n, 'sqrt(4e36) = 2e18, over a supply of 2e18, is 1');
+  assert.equal(L.lpValue(0n, 5n, 7n), 0n); assert.equal(L.lpValue(5n, 5n, 0n), 0n);
+  assert.equal(L.aprOf(10n ** 18n, 101n * 10n ** 16n, 7 * 86400), 0.01 * 365 / 7); assert.equal(L.aprOf(10n ** 18n, 10n ** 18n, 100), 0); assert.equal(L.aprOf(10n ** 18n, 9n * 10n ** 17n, 100), 0, 'never below zero');
+  assert.equal(L.aprOf(0n, 5n, 100), null); assert.equal(L.aprOf(5n, 5n, 0), null);
+  // a fake archive node: block n is at time n*12; the pair's reserves grow 1% in k per week of blocks
+  const HEAD = 1_000_000, PAIR = slots[1].pair, calls = [];
+  const kAt = (blk) => 10n ** 40n + BigInt(blk) * 10n ** 40n / 100n / 50400n;   // r0 * r1 at the block
+  const asks = { old: 0 };
+  const mk = ({ depth = Infinity } = {}) => ({
+    rpc: async (m, p) => {
+      calls.push([m, p[1]]);
+      if (m === 'eth_blockNumber') return '0x' + HEAD.toString(16);
+      if (m === 'eth_getBlockByNumber') { const n = p[0] === 'latest' ? HEAD : parseInt(p[0], 16); return { timestamp: '0x' + (n * 12).toString(16) }; }
+      if (m === 'eth_call') {
+        const n = p[1] === 'latest' ? HEAD : parseInt(p[1], 16);
+        if (HEAD - n > depth) throw new Error('missing trie node');
+        const data = p[0].data.slice(2, 10);
+        if (data === sel.totalSupply) return '0x' + word(10n ** 20n);
+        if (data === sel.getReserves) { const k = kAt(n); return '0x' + word(10n ** 20n) + word(k / 10n ** 20n) + word(0); }
+        if (data === sel.pools) { const sh = n <= HEAD - 50400 ? 0n : 10n ** 9n; return '0x' + word(sh ? sh * (1_000_000n + BigInt(n - (HEAD - 50400))) / 1_000_000n : 0n) + word(sh); }
+      }
+      throw new Error('unexpected ' + m);
+    },
+    read: async (to, data) => { if (data.slice(2, 10) === sel.pools) return '0x' + word(6_000_000_000n) + word(5_000_000_000n); if (data.slice(2, 10) === sel.lpPerUnit) return '0x' + word(1_000_000n); if (data.slice(2, 10) === sel.getReserves) return '0x' + word(2000n * 10n ** 18n) + word(10n ** 15n) + word(0); if (data.slice(2, 10) === sel.totalSupply) return '0x' + word(3n * 10n ** 17n); throw new Error('unexpected read'); },
+  });
+  const got = await L.swapFeeApr({ c: mk(), slot: slots[1], sel });
+  const want = Number(await (async () => { const a = L.lpValue(10n ** 20n, kAt(HEAD - 50400) / 10n ** 20n, 10n ** 20n), b = L.lpValue(10n ** 20n, kAt(HEAD) / 10n ** 20n, 10n ** 20n); return (b - a) * 10n ** 9n / a; })()) / 1e9 * 365 * 86400 / (50400 * 12);
+  assert.ok(Math.abs(got.apr - want) < 1e-9, `${got.apr} vs ${want}`); assert.equal(got.days, 7);
+  assert.ok(calls.some((x) => x[0] === 'eth_call' && x[1] === 'latest') && calls.some((x) => x[0] === 'eth_call' && /^0x/.test(x[1])), 'a reading now and one at a past block');
+  // not an archive node: a day, then two hours
+  const day = await L.swapFeeApr({ c: mk({ depth: 7200 }), slot: slots[1], sel }); assert.equal(day.days, 1);
+  const two = await L.swapFeeApr({ c: mk({ depth: 600 }), slot: slots[1], sel }); assert.ok(Math.abs(two.days - 2 / 24) < 1e-9);
+  assert.equal(await L.swapFeeApr({ c: mk({ depth: 10 }), slot: slots[1], sel }), null, 'no history at all: nothing is shown');
+  assert.equal(await L.swapFeeApr({ c: mk(), slot: slots[4], sel }), null, 'a Precision pool is not a V2 pair: no rate is made up for it');
+  // the pool\'s own rule yield: only once the pool had shares at the start of the window
+  // the pool had no shares a week ago, so the week is no window; a day back it had them: the rate is the growth of value per share over that day
+  const rate = (n) => (10n ** 9n * (1_000_000n + BigInt(n - (HEAD - 50400))) / 1_000_000n) * 10n ** 18n / 10n ** 9n;
+  const wantRule = Number((rate(HEAD) - rate(HEAD - 7200)) * 10n ** 9n / rate(HEAD - 7200)) / 1e9 * 365 * 86400 / (7200 * 12);
+  const rule = await L.ruleApr({ c: mk(), dep, slot: slots[1], sel }); assert.equal(rule.days, 1); assert.ok(Math.abs(rule.apr - wantRule) < 1e-9, `${rule.apr} vs ${wantRule}`);
+  assert.equal(await L.ruleApr({ c: mk({ depth: 600 }), dep, slot: slots[1], sel }), null, 'an endpoint that cannot look a day back gives no pool-rule rate');
+  const emptyChain = mk(); const was = emptyChain.rpc; emptyChain.rpc = async (m, p) => (m === 'eth_call' && p[0].data.slice(2, 10) === sel.pools ? '0x' + word(0) + word(0) : was(m, p));
+  assert.equal(await L.ruleApr({ c: emptyChain, dep, slot: slots[1], sel }), null, 'an empty pool has earned nothing to show');
+  const total = await L.poolTotal({ c: mk(), dep, slot: slots[1], sel });
+  assert.equal(total.units, 6_000_000_000n); assert.equal(total.lp, 6_000_000_000n * 1_000_000n);
+  assert.equal(total.worth.eth, total.lp * 2000n * 10n ** 18n / (3n * 10n ** 17n)); assert.equal(total.worth.token, total.lp * 10n ** 15n / (3n * 10n ** 17n));
+  const empty = mk(); empty.read = async () => '0x' + word(0) + word(0);
+  assert.deepEqual(await L.poolTotal({ c: empty, dep, slot: slots[1], sel }), { units: 0n, lp: 0n, worth: { token: 0n, eth: 0n } });
+  void isq; void asks;
+});
 console.log(`${n} passed`);

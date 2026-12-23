@@ -35,6 +35,7 @@ export const SIGS = Object.freeze({
   zapInEth: 'zapInEth((bytes32,uint256,uint256,bytes32,address))', zapInToken: 'zapInToken((bytes32,uint256,uint256,bytes32,address),uint256)',
   zapInTokenPermit2: 'zapInTokenPermit2((bytes32,uint256,uint256,bytes32,address),uint256,uint256,uint256,bytes)', errNotSettler: 'NotSettler()',
   // the LpDepositZap's immutables (contracts/starfish/src/LpDepositZap.sol): what a page checks before it offers to deposit LP tokens
+  pools: 'pools(bytes32)',
   lpZapChain: 'CHAIN()', lpZapAsset: 'ASSET()', lpZapLp: 'LP()', lpZapWrapper: 'WRAPPER()', lpZapPermit2: 'PERMIT2()',
 });
 // the selectors a page calls with, set once from the signatures (the module has no hash of its own: `keccak` is the page's)
@@ -249,6 +250,22 @@ export async function leave({ wallet, slot, plan, pub, onStage, confirm, storage
   return rec;
 }
 
+/// A Tide Pool address a private send may go to: `tacit2:` and hex (a short address, or a whole one). An Ethereum account is not one: paying out to it is EXIT, which goes through a box with
+/// a price limit; the wallet would take a typed account as an exit with no limit at all, so it is refused here, in plain words.
+export function screenPoolAddress(raw) {
+  const s = String(raw || '').trim();
+  if (!s) throw said('Paste the Tide Pool address to send to.');
+  if (/^0x[0-9a-f]{40}$/i.test(s)) throw said('That is an Ethereum account. To take liquidity out to one, use EXIT: it pays through a box with a price limit. Nothing was sent.');
+  if (!/^tacit2:[0-9a-f]{16,}$/i.test(s) || s.length > 20000) throw said('Paste a Tide Pool address: it starts with tacit2: and is hex after that. Nothing was sent.');
+  return s;
+}
+/// Sends `units` of the slot privately to another Tide Pool address, inside the pool: no Ethereum transaction, the leader takes the spend into a block.
+export async function sendPrivate({ wallet, slot, units, to, onStage, confirm, timeoutMs }) {
+  const dest = screenPoolAddress(to), u = BigInt(units);
+  if (u <= 0n) throw said('That is less than one unit of the pool. Nothing was sent.');
+  return wallet.send(slot.id, u, dest, { onStage, confirm, ...(timeoutMs != null ? { timeoutMs } : {}) });
+}
+
 /// Whether an exit may be settled now, by asking Ethereum to run the settle from `from` (read only). → { ok, late, why }
 export async function canSettle({ c, slot, rec, from, now = Math.floor(Date.now() / 1000), sel }) {
   const t = exitTerms(rec), late = BigInt(now) > t.deadline;
@@ -296,6 +313,67 @@ export async function lpWorth(c, dep, slot, lp, sel) {
   const wethFirst = BigInt(dep.weth) < BigInt(slot.token);
   return { eth: l * asWord(r, wethFirst ? 0 : 1) / ts, token: l * asWord(r, wethFirst ? 1 : 0) / ts };
 }
+// ---- yield and totals: read from Ethereum, nothing assumed ---------------------------------------------------------------------------------------
+const isqrt = (n) => { if (n < 2n) return n; let x = n, y = (x + 1n) >> 1n; while (y < x) { x = y; y = (x + n / x) >> 1n; } return x; };
+/// What one LP token of a Uniswap V2 pair is worth in the pair's own terms, x 1e18: sqrt(reserve0 * reserve1) / totalSupply. With nobody adding or removing liquidity it grows only by the swap fees.
+export const lpValue = (r0, r1, ts) => (BigInt(ts) > 0n ? isqrt(BigInt(r0) * BigInt(r1)) * 10n ** 18n / BigInt(ts) : 0n);
+/// The growth of a value between two readings `seconds` apart, as a yearly rate (0.12 is 12%): null when either reading is missing; never below zero.
+export function aprOf(vThen, vNow, seconds) {
+  const a = BigInt(vThen || 0), b = BigInt(vNow || 0);
+  if (a <= 0n || b <= 0n || !(Number(seconds) > 0)) return null;
+  const growth = Number((b - a) * 1_000_000_000n / a) / 1e9;
+  return Math.max(0, growth * 365 * 86400 / Number(seconds));
+}
+// A week back is asked first. An endpoint that is not an archive node cannot answer at a block that old, so a day is asked, then two hours; the window that answered is returned
+// with the rate (`days`), and the page says it.
+const WINDOWS = Object.freeze([7 * 86400, 86400, 2 * 3600]);
+const SECS_PER_BLOCK = 12;
+const stamp = async (c, tag) => Number(BigInt((await c.rpc('eth_getBlockByNumber', [tag, false]))?.timestamp));
+async function overWindows(c, windows, readAt) {
+  const head = Number(BigInt(await c.rpc('eth_blockNumber', [])));
+  for (const w of windows) {
+    try {
+      const tag = '0x' + Math.max(1, head - Math.round(w / SECS_PER_BLOCK)).toString(16);
+      const [then, now, t0, t1] = await Promise.all([readAt(tag), readAt('latest'), stamp(c, tag), stamp(c, 'latest')]);
+      const seconds = t1 - t0;
+      if (then == null || now == null || !(seconds > 0)) continue;
+      return { then, now, seconds, days: seconds / 86400 };
+    } catch { /* not answered at that depth: a shorter window */ }
+  }
+  return null;
+}
+/// The swap-fee yield of a V2 slot's pair, as a yearly rate: the growth of the pair's value per LP token over the longest window Ethereum answers. → { apr, days } | null
+export async function swapFeeApr({ c, slot, sel, windows = WINDOWS }) {
+  if (slot?.kindOfPair !== 'v2') return null;
+  const at = async (tag) => {
+    const [r, s] = await Promise.all([c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.getReserves}` }, tag]), c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.totalSupply}` }, tag])]);
+    const v = lpValue(asWord(r, 0), asWord(r, 1), asWord(s));
+    return v > 0n ? v : null;
+  };
+  const got = await overWindows(c, windows, at);
+  const apr = got ? aprOf(got.then, got.now, got.seconds) : null;
+  return apr == null ? null : { apr, days: got.days };
+}
+/// The yield the pool's own rules add: the growth of the chain's pool per share (`pools(asset)`, value over shares) over a window in which the pool already had shares. null while the pool is empty
+/// or had none at the start of the window (nothing has been earned to read).
+export async function ruleApr({ c, dep, slot, sel, windows = WINDOWS.slice(0, 2) }) {
+  const data = `0x${sel.pools}${word(slot.id)}`;
+  const at = async (tag) => {
+    const r = await c.rpc('eth_call', [{ to: dep.chain, data }, tag]), pool = asWord(r, 0), shares = asWord(r, 1);
+    return shares > 0n && pool > 0n ? pool * 10n ** 18n / shares : null;
+  };
+  const got = await overWindows(c, windows, at);
+  const apr = got ? aprOf(got.then, got.now, got.seconds) : null;
+  return apr == null ? null : { apr, days: got.days };
+}
+/// What the whole slot holds: the chain's pool in value units, as LP, and as the pair's two tokens. All zero while it is empty.
+export async function poolTotal({ c, dep, slot, sel }) {
+  const units = asWord(await c.read(dep.chain, `0x${sel.pools}${word(slot.id)}`), 0);
+  if (units <= 0n) return { units: 0n, lp: 0n, worth: { token: 0n, eth: 0n } };
+  const lp = units * await lpPerUnitOf(c, slot, sel);
+  return { units, lp, worth: await lpWorth(c, dep, slot, lp, sel) };
+}
+
 /// The reader's positions: for each slot with a private balance (value units, the wallet's `balances()`), the LP it is and what that is worth now.
 export async function positions({ c, dep, slots, balances, sel }) {
   const out = [];
