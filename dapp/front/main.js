@@ -17018,7 +17018,7 @@ if (poolV2Enabled()) {
 // with its SPX/ETH and SPX/TAC liquidity and farm positions, moved in one press into the Tide Pool's SPX/ETH slot. The V1 steps are this page's own
 // (exitPosition, stepTakeOut, and a whole-note withdrawal through proveOr), each paid to a deposit box of the sign-in's Tide Pool keys (its v2 root,
 // as pool v2 takes it); the module holds the Tide Pool side. Drawn again when the sign-in changes.
-if (SPXP) import('/spx/tide.js?cb=6cf1cf5f').then(async (m) => {
+if (SPXP) import('/spx/tide.js?cb=fc415955').then(async (m) => {
   // The panels open by themselves once the Tide Pool is on mainnet: its address is asked of Ethereum (through the private route) when the page opens and every 90 seconds
   // after, and until it has code and answers, nothing new is drawn (a browser with localStorage "tacit-tide" = "1" sees the move's plan alone).
   if (!m.tideOpen()) {
@@ -17029,8 +17029,9 @@ if (SPXP) import('/spx/tide.js?cb=6cf1cf5f').then(async (m) => {
   }
   await startTide(m);
   if (!m.deployed()) {
-    // shown by the flag before the pool was on chain: the Join and Leave panel joins it once it is
+    // shown by the flag before the pool was on chain: the Join and Leave panel joins it once it is (asked once now, then every 90 seconds)
     const t = setInterval(async () => { if (!document.hidden && await m.tideLive().catch(() => false)) { clearInterval(t); TIDE_P.lp?.(); } }, 90e3);
+    if (await m.tideLive().catch(() => false)) { clearInterval(t); TIDE_P.lp?.(); }
   }
 }).catch(() => {});
 async function startTide(m) {
@@ -17091,8 +17092,11 @@ async function startTide(m) {
   let shownFor;
   // Join and Leave (any holder, not only V1): drawn once the pool is on chain
   let lpMount = null;
-  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=cb16fba2')).mountTideLp; lpMount(lpPanel, host); };
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=5c0e7d76')).mountTideLp; lpMount(lpPanel, host); };
   TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
+  // the small "Move from V1" button by the headline: opens the move panel (or says there is nothing to move)
+  const mvBtn = document.getElementById('spx-move');
+  if (mvBtn) { mvBtn.hidden = false; mvBtn.onclick = () => { if (!m.openMove()) say(st, 'Nothing to move from V1 on this sign-in.'); }; }
   TIDE_P.look();
   setInterval(() => { if (!document.hidden) { m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); } }, 60e3);
 }

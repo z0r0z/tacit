@@ -9,7 +9,7 @@ async function pool() {
   if (!SAME(m)) return own;
   try {
     const j = await (await fetch(m, { credentials: 'omit' })).json(), base = m.slice(0, m.lastIndexOf('/') + 1);
-    const list = (Array.isArray(j) ? j : j.pieces || j.items || []).map((x) => {
+    const list = (Array.isArray(j) ? j : j.pieces || j.items || j.tokens || []).map((x) => {
       const id = String(typeof x === 'object' && x ? (x.id ?? x.tokenId) : x);
       return { id, src: typeof x === 'object' && x && SAME(x.src) ? x.src : `${base}${id}.webp` };
     }).filter((x) => /^\d+$/.test(x.id) && SAME(x.src));
