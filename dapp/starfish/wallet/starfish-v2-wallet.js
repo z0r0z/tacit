@@ -2340,7 +2340,7 @@ async function view(wallet) {
   const kept = new Map(pendingRead(short).map((p) => [String(p.id), p]));
   const rows = (store ? commitRows(store, short, before, settled) : []).map((r) => standing(r, kept.get(String(r.id))));
   const worth = (id) => (pool, shares, held) => { const t = termsFor(id, pool, shares); try { return BigInt(t.paidOut(BigInt(held))); } finally { t.free?.(); } };
-  const out = { height, balances: {}, earned: {}, rows, totals: {}, noteSplit: Object.fromEntries(pools.map((p) => [p.asset, notes.filter((n) => Number(n.asset) === p.asset && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).map((v) => String(worth(p.asset)(p.pool, p.shares, v)))])), noteCounts: Object.fromEntries(V2_ASSETS.map((a) => [a.id, notes.filter((n) => Number(n.asset) === a.id && n.spent == null && BigInt(n.value) > 0n).length])) };
+  const out = { height, balances: {}, earned: {}, rows, totals: {}, noteSplit: Object.fromEntries(pools.map((p) => [p.asset, notes.filter((n) => Number(n.asset) === p.asset && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).map((v) => String(worth(p.asset)(p.pool, p.shares, v)))])), noteCounts: Object.fromEntries(assetList().map((a) => [a.id, notes.filter((n) => Number(n.asset) === a.id && n.spent == null && BigInt(n.value) > 0n).length])) };
   for (const p of pools) {
     out.balances[p.asset] = String(worth(p.asset)(p.pool, p.shares, balance[p.asset]));
     let earned = null;
