@@ -298,6 +298,15 @@ await check('a stage item is stepped without being changed, kept 10 minutes afte
   assert.ok(!/did not answer/.test(L.waitText('done', { stale: true })), 'a finished stage is not marked stale');
 });
 
+await check('a private send is followed like an exit: its own words, and never a deposit that can be sent back', () => {
+  const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
+  L.addWait('pubS', { id: 'ab'.repeat(32), kind: 'send', units: 5n }, store);
+  assert.deepEqual(L.readWaits('pubS', store).map((x) => [x.kind, x.units]), [['send', '5']]);
+  assert.equal(L.waitText('done', { kind: 'send' }), 'Landed on Ethereum. It has reached that address inside the pool.');
+  assert.equal(L.waitText('waiting', { kind: 'send', missing: true }), 'The leader does not list it just now. Your private balance is unchanged until a block takes it in.');
+  assert.match(L.waitText('refused', { kind: 'send', error: 'queue is full' }), /queue is full\. Your balance is unchanged\./);
+  for (const st of ['sent', 'waiting', 'proving', 'landing', 'done', 'refused']) assert.ok(!/7 days/.test(L.waitText(st, { kind: 'send' })), `no deposit refund talk for a send at ${st}`);
+});
 await check('what is in flight is kept per sign-in: once per receipt, only real ids and kinds, patched in place, and the pool line says what Ethereum and the node say', () => {
   const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
   const id = 'ab'.repeat(32), tx = '0x' + 'cd'.repeat(32);

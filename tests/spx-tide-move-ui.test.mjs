@@ -32,7 +32,7 @@ const nodeFetch = async (url) => {
   if (!path.startsWith('/receipt/')) return { ok: false, status: 404, json: async () => ({}) };
   return { ok: true, status: 200, json: async () => nodeSays.receipt };
 };
-globalThis.__tacitTide = { deployment: {}, chain, nodeFetch, walletFactory: { forRoot: () => ({}) } };
+globalThis.__tacitTide = { deployment: { relayAddress: null }, chain, nodeFetch, walletFactory: { forRoot: () => ({}) } };
 globalThis.confirm = () => true;
 globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith,
   stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText, ensureMainnet: L.ensureMainnet };
@@ -121,6 +121,17 @@ await check('a move that was accepted is followed after a reload: its stage show
   nodeSays.receipt = { status: 'landed', height: 1 }; poolHeight = 1n; w.__wait.refresh(); await tick();
   assert.match(text(w), /Landed on Ethereum\. It is in the pool and shows in your balance\./);
   assert.ok(w.querySelector('a[href^="https://etherscan.io/tx/0x"]'));
+});
+await check('a followed private send reads as a Send, and when a wait that was showing is gone the animation stops; a reload shows a live wait from when it began', async () => {
+  const store = (() => { const mm = new Map(); return { getItem: (k) => mm.get(k) ?? null, setItem: (k, v) => mm.set(k, v), removeItem: (k) => mm.delete(k) }; })();
+  const calls = [];
+  globalThis.lunaWait = { show: (st, o) => calls.push(['show', st, o && o.since]), stop: () => calls.push(['stop']) };
+  const box = document.createElement('div'); document.body.append(box);
+  T.followSpend('pubSend0000000000', 'send', { id: 'ee'.repeat(32) }, { units: '3' }, store);
+  const wt = T.mountWait(box, { kinds: ['send'], storage: store, every: 1e9 }); wt.setPub('pubSend0000000000'); await tick();
+  assert.match(text(box), /^Send · /); assert.equal(box.hidden, false);
+  assert.ok(calls.some((x) => x[0] === 'show' && typeof x[2] === 'number' && x[2] > 0), 'a wait found again is shown from when it began');
+  wt.stop(); delete globalThis.lunaWait;
 });
 await check('another sign-in sees none of it, and a panel with nothing to move and nothing in flight makes way', async () => {
   const other = document.createElement('div'); document.body.append(other);

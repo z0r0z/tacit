@@ -15,7 +15,7 @@ globalThis.__tideStubs = {
   poolLive: LP.poolLive, selectorsWith: LP.selectorsWith,
   stepWait: LP.stepWait, liveWaits: LP.liveWaits, waitText: LP.waitText, readWaits: LP.readWaits, patchWait: LP.patchWait, addWait: LP.addWait, stateText: LP.stateText, ensureMainnet: LP.ensureMainnet,
 };
-const deployment = { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20), zap: ZAP, wrapper: WRAP, tokens: [WRAP, '0x' + '02'.repeat(20), '0x' + '03'.repeat(20), '0x' + '04'.repeat(20)] };
+const deployment = { relayAddress: null, chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20), zap: ZAP, wrapper: WRAP, tokens: [WRAP, '0x' + '02'.repeat(20), '0x' + '03'.repeat(20), '0x' + '04'.repeat(20)] };
 const load = async (dep) => {
   globalThis.__tacitTide = dep ? { deployment: dep } : undefined;
   const src = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -363,6 +363,18 @@ await check('a move\'s accepted spend is handed on once, with its receipt id and
   globalThis.lunaWait = { show: () => { throw new Error('the animation broke'); } };
   await R.completeInto({ host: v1(), wallet, n: b.n, box: b.address, b, c: chainOfBoxes({}), confirm: async () => true });
   delete globalThis.lunaWait; globalThis.__tacitTide = undefined;
+});
+await check('the relay\'s address is pinned, the animation is stopped by a refused or reverted spend, and a send is followed and labelled', async () => {
+  const { relayAddress: _unset, ...asShipped } = deployment;
+  const R = await load(asShipped);
+  assert.equal(R.TIDE.relayAddress, '0x0D48F69393164031edF0D4f4bfCC812405cC2d64', 'the live relay is the one this page signs for');
+  const log = [];
+  globalThis.lunaWait = { show: (st, o) => log.push(['show', st, o]), stop: () => log.push(['stop']) };
+  R.lunaShow('waiting', { since: 5 }); R.lunaShow('refused'); R.lunaShow('reverted'); R.lunaShow('nonsense'); R.lunaStop();
+  assert.deepEqual(log, [['show', 'waiting', { since: 5 }], ['stop'], ['stop'], ['stop']], 'a known stage shows (with when it began), an ending stops, an unknown one is ignored');
+  globalThis.lunaWait = { show: () => { throw new Error('the animation broke'); }, stop: () => { throw new Error('the animation broke'); } };
+  R.lunaShow('refused'); R.lunaStop();
+  delete globalThis.lunaWait;
 });
 await check('amounts read as their decimals say', async () => {
   assert.equal(M.amountText(123_456_789n, 8, 2), '1.23');

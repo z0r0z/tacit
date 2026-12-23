@@ -33,6 +33,8 @@ const MAINNET = {
   node: 'https://api.tacit.finance/tide',
   // the relay that sends completions and is paid from the box (server/tide-move.mjs, through the private route); null: the reader's wallet sends it
   relay: '/tide-move',
+  // the address the relay must answer from (the page refuses any other before anything is signed)
+  relayAddress: '0x0D48F69393164031edF0D4f4bfCC812405cC2d64',
   spx: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c',
   pair: '0x52c77b0cb827afbad022e6d6caf2c44452edbc39',
   weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
@@ -293,7 +295,11 @@ export async function readPoolState({ c = chainOf(), sel = null } = {}) {
 }
 /// Hands a stage to the animation made apart (`window.lunaWait.show(stage)`), when the page has one. A missing or broken animation never reaches the flow.
 const LUNA_STAGES = new Set(['fee', 'sending', 'approve', 'sign', 'proof', 'wallet', 'sent', 'accepted', 'waiting', 'proving', 'landing', 'done']);
-export function lunaShow(stage) { try { if (LUNA_STAGES.has(stage)) globalThis.lunaWait?.show?.(stage); } catch { /* the animation is not the flow */ } }
+const LUNA_END = new Set(['refused', 'reverted', 'error']);
+/// `since` (ms): when this wait began, so a reload shows the time since the deposit, not since the page opened.
+export function lunaShow(stage, { since = null } = {}) { try { if (LUNA_STAGES.has(stage)) globalThis.lunaWait?.show?.(stage, since ? { since: Number(since) } : {}); else if (LUNA_END.has(stage)) globalThis.lunaWait?.stop?.(); } catch { /* the animation is not the flow */ } }
+/// Ends the animation (a refused wallet, an error): nothing in flight is left showing as if it were.
+export function lunaStop() { try { globalThis.lunaWait?.stop?.(); } catch { /* the animation is not the flow */ } }
 async function relayQuote() {
   let r, j;
   try { r = await relayFetch('/quote'); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
@@ -623,21 +629,26 @@ export async function selectors() { return (selCache ||= import('/vendor/tacit-d
 /// The element helper the panels build with.
 export { el };
 
-const KIND_LABEL = { join: 'Deposit', move: 'Move', exit: 'Exit' };
+const KIND_LABEL = { join: 'Deposit', move: 'Move', exit: 'Exit', send: 'Send' };
 const clock = (ms) => { try { return new Date(Number(ms)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 /// The stage of what is in flight (a deposit, a move, an exit), drawn into `box` as a status region (role="status", aria-live="polite") and kept up to date from real state: the node's
 /// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads gently: every 15 s while the page is in view, slower after
 /// a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
-/// stage is handed to `globalThis.lunaWait?.show?.(stage)` (the animation, made apart). `kinds`: which spends this view follows ('join', 'move', 'exit'; null: all).
+/// stage is handed to `globalThis.lunaWait?.show?.(stage)` (the animation, made apart). `kinds`: which spends this view follows ('join', 'move', 'exit', 'send'; null: all).
 export function mountWait(box, { kinds = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
   if (box.__wait) return box.__wait;
   box.classList.add('td-wait');
   box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); box.setAttribute('data-tide-wait', '');
-  let pub = null, items = [], timer = null, fails = 0, running = false, dead = false;
+  let pub = null, items = [], timer = null, fails = 0, running = false, dead = false, shown = false, had = false;
   const mine = (x) => !kinds || kinds.includes(x.kind);
   const load = () => { items = pub ? liveWaits(readWaits(pub, storage), now()).filter(mine) : []; };
   function paint() {
     box.hidden = !items.length;
+    // a wait found again after a reload is shown from where it is; when no box of the page has anything left, the animation ends
+    const live = items.find((x) => !x.endedAt);
+    if (live && !shown) { shown = true; lunaShow(live.stage || (live.tx ? 'sent' : 'waiting'), { since: live.at }); }
+    if (had && !items.length && ![...(globalThis.document?.querySelectorAll?.('[data-tide-wait]') || [])].some((b) => !b.hidden && b !== box)) lunaStop();
+    had = items.length > 0;
     box.dataset.stage = (items.find((x) => !x.endedAt) || items.at(-1) || {}).stage || (items.length ? 'sent' : '');
     box.replaceChildren(...items.map((x) => {
       const stage = x.stage || (x.tx ? 'sent' : 'waiting');
@@ -660,7 +671,7 @@ export function mountWait(box, { kinds = null, sel = null, c = null, now = () =>
         const next = stepWait(it, read, now());
         if (next.stage !== it.stage || !!next.stale !== !!it.stale || !!next.missing !== !!it.missing || (next.endedAt ?? null) !== (it.endedAt ?? null)) {
           patchWait(pub, it.id, { stage: next.stage, stale: next.stale, missing: next.missing, endedAt: next.endedAt ?? null, height: next.height, error: next.error }, storage);
-          if (next.stage !== it.stage) lunaShow(next.stage);
+          if (next.stage !== it.stage) lunaShow(next.stage, { since: it.at });
         }
       }
       fails = down ? Math.min(fails + 1, 4) : 0;
@@ -736,7 +747,7 @@ export function mountTide(root, host) {
         try {
           const w = (await loadWallet(h)).forRoot(h.root());
           S.boxes = await boxesHeld(w, chainOf(), [S.job?.box].filter(Boolean));
-          S.refunds = await Promise.all((await refundsOf(w)).map(async (r) => ({ ...r, worth: await lpWorth(r.units * UNIT / TIDE.scale).catch(() => null) })));
+          S.refunds = await Promise.all((await refundsOf(w)).filter((r) => !(h.address?.() && r.refund === String(h.address()).toLowerCase())).map(async (r) => ({ ...r, worth: await lpWorth(r.units * UNIT / TIDE.scale).catch(() => null) })));
           S.tip = S.boxes.length && TIDE.relay ? (await relayQuote().catch(() => null))?.tip ?? null : null;
         } catch { S.boxesAt = 0; }
       }
