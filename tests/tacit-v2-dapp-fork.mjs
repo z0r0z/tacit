@@ -356,7 +356,10 @@ for (const o of outs) {
   const btn = page.locator(`[data-swap="${o.escrow}"][data-act="run"]`);
   if (!(await btn.count())) { check(`Zap-out ${o.key}: the page offers Finish swap`, false); continue; }
   await btn.click();
-  for (let i = 0; i < 60; i++) { await page.waitForTimeout(1000); if (/Swapped|Swap sent|refused|could not|Nothing was sent/i.test((await page.textContent('#note')) || '')) break; }
+  // "Swap sent" only says the transaction is in the pool (a cold fork can take seconds to run it), and the note can still hold the last swap's "Swapped" line:
+  // wait for the escrow to be emptied by the swap, or for the page to refuse it
+  for (let i = 0; i < 90; i++) { await page.waitForTimeout(1000); if ((await balanceOf(o.from, o.escrow)) === 0n || /refused|could not|Nothing was sent/i.test((await page.textContent('#note')) || '')) break; }
+  await page.waitForTimeout(1500);
   const got = (await coinOf()) - coin0, change = (await balanceOf(o.from, o.to)) - dai0, escrowLeft = await balanceOf(o.from, o.escrow);
   const surplus = BigInt(o.info.exitProceeds) * UNIT - BigInt(o.intent.amount);
   console.log(`   zap-out ${o.key}: page said "${((await page.textContent('#note')) || '').trim()}" | got ${Number(got) / 10 ** DECIMALS[o.key]} ${o.key} (floor ${Number(o.info.swap.floor) / 10 ** DECIMALS[o.key]}, quoted ${Number(o.info.swap.quoted) / 10 ** DECIMALS[o.key]}) | ${o.from === TOKENS.dai ? 'DAI' : 'wstETH'} change back ${Number(change) / 1e18} (expected ${Number(surplus) / 1e18}) | escrow left ${escrowLeft}`);

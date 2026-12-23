@@ -478,7 +478,8 @@ try {
       'let starfishPoints = null;',
       'if (starfishPoints?.handle(url, res, req)) return;',
       'starfishPoints = startStarfishPoints({',
-      'client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,',
+      // The client is wrapped (`client: withNotFoundFallback(` on the line above, which names no Starfish), so this is the argument line inside it.
+      'process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,',
     ]);
     assert.deepEqual(lines.filter(bucket), [
       "if (!starfishPoints) { log('Starfish bucket not started: it pays from the Starfish points, which are off (POINTS_STARFISH=1 and a private exclusion list)'); return null; }",

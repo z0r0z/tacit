@@ -94,9 +94,10 @@ What the page needs from the node:
 * `eth_call` and `eth_getLogs` over the landing contract's `Published` logs, from the contract's deployment block (the docs page names the contract and
   block). Some providers refuse wide log ranges; a node of your own does not.
 * Browser access: CORS must allow the page's origin (for a file, any origin). For a node you run, for example `--http.corsdomain '*'` on geth or reth.
-* How the badge counts: with only endpoints you typed, one is enough and the badge reads "Verified by your node". With two or more it needs two to
-  agree. For a cross-check add a second node you trust. Under Settings, "Trust only my own node" stops the page asking the on-chain registry's
-  endpoints.
+* How the badge counts: on the page's own list one endpoint's answer is enough, unless another endpoint answers differently. On a list you changed, two
+  must agree, one of them from your list or the page's (the registry's alone are never enough). With "Trust only my own node" ticked and one endpoint of
+  yours, that one is enough and the badge reads "Verified by your node". For a cross-check add a second node you trust. "Trust only my own node" also
+  stops the page asking the on-chain registry's endpoints.
 * To stop asking Tacit's node gateway and the public endpoints, remove them from the list once yours is in. Save a settings file so the list survives
   a new copy of the page.
 
@@ -108,8 +109,74 @@ Settings, Leaders: add an address (`https://â€¦/v2-beta`, or `http://localhost:â
 (`https://api.tacit.finance/v2-beta`) is on by default; switch it off to send to your own alone. A spend goes to every leader that is on, and any one of
 them can put it in a block. The leaders of the on-chain registry are suggestions only and are never switched on for you.
 
-If no leader takes a spend within an hour, post it to Ethereum yourself (Settings, Post a spend); blocks must then take it. The emergency exit that
-follows a spend still unread after 30 days is in the [build README](../build/tacit-v2-dapp/README.md#limits) and in the site docs.
+### If no leader answers, or every leader is gone
+
+The first section of Settings, "If Tacit goes away", gathers the ways out and shows how each one stands:
+
+1. **Send to a different leader.** Add its address as above and switch the house leader off. The page reads the chain from Ethereum, so nothing else
+   changes.
+2. **Post a spend yourself.** This is for leaders that are down and for leaders that are up but refuse or ignore a spend. If a leader refuses it, or none
+   answers for about five minutes, the card says "Not accepted" and offers "Send it yourself". The main site's card also has "Skip leaders: post it to
+   Ethereum yourself" under Send, which proves the spend on your device and posts it without asking a leader. The spend is posted
+   to the core contract (`force(bytes)`) with an ETH escrow, at least 0.001 ETH, paid to the leader whose block takes it. The spend is then public and
+   linked to your address. Settings offers the same for a spend a leader took that no block has taken after an hour. Blocks must then take posted
+   spends in order.
+3. **Emergency exit.** If a posted spend is still not taken 30 days after it was due, anyone may freeze the chain. The page then commits your payout
+   address (one transaction), waits one hour (the contract's rule), binds your balance to that address (one transaction) and, one day later, pays it
+   out. It publishes two of your keys and links your payout address to your account; the page says so before you start. None of it needs a leader:
+   see "With no leader at all" below.
+4. **Your own Ethereum node.** Settings, Ethereum endpoints: add your own, and switch on "Trust only my own node" to rely on it alone.
+
+This was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked. First with one leader running on the same
+computer: a withdrawal through that leader, that leader switched off, the page offering "Send it yourself" and posting the spend. Then with no leader
+running at all: the page read all 357 blocks of the fork from Ethereum and froze the chain (the fork's clock moved forward 31 days), then the commit,
+the one-hour wait, the bind and the payout to the account owner, with "Ask no leader" ticked. Every request to the stopped leader failed and the page
+went on without it. The block proofs were not real on the fork (its verifier contracts accept anything), so this tests the app and the contract's
+timing rules, not the prover.
+
+**With no leader at all.** The freeze and the exit need two things from outside the contract: the chain's frozen state (2,264 bytes) and, for each
+note, a proof that it was never spent. The page asks leaders for them first and holds every answer to the contract's own `state()`. If none answers, or
+you tick "Ask no leader: read every block from Ethereum myself (slower)", it reads every block's record (the contract's `Published` events) from your
+Ethereum endpoints and rebuilds the state, the spent-note tree and each proof on your device. The rebuilt state must hash to the contract's `state()`
+before anything is sent; a wrong record stops it with nothing sent. The same records give the page your own notes, so a new device or a cleared browser
+still finds its balance. It says "Reading every block from Ethereum, N of M" while it works, and keeps what it has read for the next try while the page
+stays open. The contract's waits are unchanged.
+
+* *What it needs.* An Ethereum endpoint that serves `eth_getLogs` back to the beta's first block, in one call or in ranges: your own node (Settings,
+  "Trust only my own node") or a provider's plan that serves it, typed into Settings (the endpoints you type are asked first). Free public endpoints mostly
+  do not. We tried late on 22 December 2026 (UTC), asking for every event of the core contract since the beta's first block (43,496 blocks): Tacit's node served
+  it in one call (2,399 logs, 26.7 seconds). MEV Blocker refuses more than 10,000 blocks in a call and sometimes stalls; read in ranges and asked again, it
+  served all of it. In the same probe Cloudflare capped the range, Ankr needed a key, 1RPC had reached its usage limit, and the rest failed or were rate
+  limited. On 23 December (UTC) publicnode refused `eth_getLogs` with "Archive requests require a personal token". So whoever means to be able to walk
+  away should have their own node, or a plan that serves `eth_getLogs`, typed into Settings before they need it.
+* *How many calls.* At the beta's present size of 359 blocks (43,637 Ethereum blocks since the first), counted with stub endpoints in place of Ethereum
+  (`tests/starfish-page-log-calls.test.mjs`): the one-file page makes 5 `eth_getLogs` calls, one for each window of 9,500 Ethereum blocks. If you list your
+  own endpoints and two must give every block alike, it also asks each block once more from a second endpoint: 359 single-block calls, sent about 20 to a
+  request, 24 requests in all. The main site reads 100 blocks at a time, each in 5 windows, so it makes 20 calls. The number grows with the chain.
+* *How long.* We have not timed either page in a browser on a weak connection. We timed the tool below on 23 December 2026 (UTC), through Tacit's node:
+  22 seconds on its default path (`--read windows`: the one-file page's windows, plus 5 calls for the `Landed` events it checks each block against, 10 calls
+  in all) and 34 seconds with `--read heights` (100 blocks to a call over the whole range, 4 calls, plus the same 5: 9 calls in all), about 2 seconds of
+  each to rebuild on a laptop. Through MEV Blocker the two took 55 and 65 seconds, each with one call that stalled for 45 seconds and was asked again. The
+  page keeps what it has read while it stays open. The one-file page also keeps every block it has checked in your browser (not when it is served from an
+  origin shared with other sites), so on a later visit it reads only the blocks since the last one.
+* *Try it without the page.* `node tools/starfish-rebuild-state.mjs --rpc <endpoint>` only reads. It checks every block against the contract's own
+  record of it. When an endpoint stalls or drops the connection it asks again (four times, with a pause), it waits out a rate limit, it cuts a range the
+  endpoint refuses (to the limit the endpoint names, or by half), and it keeps every range it has read. An endpoint that will not serve the logs stops it
+  with a plain message. `--read heights` asks for 100 blocks to a call, as the main site does, over the whole range at once (cut into windows when the
+  endpoint refuses that; the main site cuts each call into windows of 9,500 blocks); `--timeout SECONDS` sets the time each call gets (45 by default).
+* *What an endpoint can and cannot do.* It cannot make the contract pay anything that is not in the chain: the contract checks every note and proof
+  against the frozen chain. It can refuse or answer wrongly, and the page then stops with nothing sent. It can also garble a memo, so that one of your
+  notes is not found and the payout is short: if it is, try another endpoint before you pay out.
+* *What the payout is.* Each note's full worth at the frozen rate, with no exit fee. The account line shows what a normal exit would pay, which keeps
+  0.1% back, so the payout can be 0.1% more than the line showed (in the rehearsal, 0.399327 ETH paid and 0.398927 shown).
+* *Spends you posted that no block took.* The escrow of a spend you posted with `force` that no block took is not in the payout. After the freeze the
+  contract credits it back to the address that posted it when anyone calls `refundForced(index)`, and `withdraw` then pays it. The page does this for the
+  connected Ethereum wallet: it reads the contract's own queue (`queueDone`, `queued`, `forcedBy`, `forcedFee`, up to 2,048 waiting entries in one look),
+  lists your entries with what each holds, and refunds them with one transaction each, confirmed in your wallet. The payout then withdraws that credit
+  too, or a button withdraws it on its own. It has been tested against stubbed chain answers (`tests/starfish-exodus-refund.test.mjs`), not against a
+  real freeze.
+
+The limits of the emergency exit are also in the [build README](../build/tacit-v2-dapp/README.md#limits) and in the site docs.
 
 ### Run your own leader
 
@@ -130,7 +197,7 @@ This guide does not promise that a seat is available to you; the seat terms are 
 | You trust | Why |
 |---|---|
 | The file you checked (its hash, or your own rebuild) | it holds all the code the page runs |
-| The Ethereum endpoints you set | blocks are rebuilt from their logs and compared with the contract's root; two must agree unless you set one of your own |
+| The Ethereum endpoints you set | blocks are rebuilt from their logs and compared with the contract's root; on the page's own list one is enough unless another disagrees, on a list you changed two must agree unless you tick "Trust only my own node" with one endpoint of yours |
 | Your wallet, or your 24 words | they are the key to the account |
 | The Starfish contracts and their verifiers | they hold the funds and check every block's proofs |
 | The DEX pools a zap swaps through | only when you pay with, or withdraw as, another coin |

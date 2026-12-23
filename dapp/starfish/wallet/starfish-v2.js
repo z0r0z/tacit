@@ -262,9 +262,66 @@ export function landingEstimateSeconds(quote, state, receipt) {
   )));
 }
 
+/// Whether any number in these came from the node (its fee quote, state or receipt): without one, `landingEstimateSeconds` falls back to its default, which
+/// the card must not present as an estimate.
+export function estimateGiven(quote, state, receipt) {
+  const estimate = quote?.estimate || state?.estimate || receipt?.estimate || {};
+  return estimateNumber(receipt?.estimateSeconds, receipt?.seconds, receipt?.etaSeconds, quote?.estimateSeconds, quote?.blockEstimateSeconds, quote?.etaSeconds, estimate.seconds, estimate.secondsToBlock, estimate.etaSeconds, state?.estimateSeconds, state?.blockEstimateSeconds) != null;
+}
+
+/// How long until the card reads again by itself: only while a spend waits for its block (every 30 s: a block lands every few minutes, and the node limits how often one
+/// page may ask), never while the tab is hidden (it reads when the tab is shown again), and not at all when nothing waits (as before: the card then reads when the visitor acts).
+export const pollDelayMs = ({ hidden = false, waiting = false } = {}) => (hidden || !waiting ? null : 30_000);
+
 function minutesFor(seconds) {
   return Math.max(1, Math.ceil(Number(seconds || V2_DEFAULT_BLOCK_SECONDS) / 60));
 }
+
+// ---- what a spend that waits for its block can truthfully say ---------------------------------------------------------------------------------
+// Everything below comes from what the page has been told: the node's receipt for the spend, its GET /state and GET /fee, and the contract's own
+// timings. A field the node did not give is left out; nothing is worked out from the clock alone, and no wait is promised.
+// a time kept by the page is in ms; the node's own clock is in seconds, and one that reaches the card in seconds is read as such (not as a day in 1970)
+const msOf = (t) => { const n = Number(t); return n > 0 && n < 1e11 ? n * 1000 : n; };
+const agoText = (s) => (s < 90 ? 'a minute' : s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h${Math.round((s % 3600) / 60) ? ` ${Math.round((s % 3600) / 60)} min` : ''}` : 'over a day');
+/// Short plain facts about a spend waiting at a leader, as the leader reports them (`receipt` is its answer for this spend, `state` its GET /state).
+/// The Starfish block a waiting spend is for: the one its receipt names, else the one after the leader's newest.
+export function blockFor(receipt, state) {
+  const expected = Number(receipt?.expectedHeight), next = state?.height != null && state.height !== '' && Number.isFinite(Number(state.height)) ? Number(state.height) + 1 : null;
+  return Number.isFinite(expected) && expected > 0 ? expected : next;
+}
+export function waitFacts(receipt, state, now = Date.now()) {
+  const out = [];
+  const height = blockFor(receipt, state);
+  if (receipt?.status === 'building') out.push(`The leader has it in block ${height ?? 'next'} and is preparing it for Ethereum.`);
+  else {
+    if (height) out.push(`It is for block ${height}.`);
+    const waiting = Number(state?.pending);
+    if (state?.pending != null && Number.isFinite(waiting) && waiting > 0) out.push(waiting === 1 ? 'It is the only spend waiting at this leader.' : `${waiting} spends are waiting at this leader.`);
+  }
+  const last = Number(state?.time), ago = now / 1000 - last;
+  if (Number.isFinite(last) && last > 0 && ago >= 60 && ago < 7 * 86400) out.push(`The last block landed ${agoText(ago)} ago.`);
+  return out;
+}
+/// A waiting deposit's own way out, as the wallet read it from the contract (`onChain`, `reclaimAt` in seconds): the contract gives it back after its delay.
+export function reclaimFact(progress, now = Date.now()) {
+  if (progress?.kind !== 'deposit' || !progress.reclaim || progress.onChain !== true) return '';
+  const at = Number(progress.reclaimAt);
+  if (progress.reclaimNow || (at > 0 && now / 1000 >= at)) return 'You can take it back now.';
+  return at > 0 ? `If no block takes it, you can take it back from ${new Date(at * 1000).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} UTC.` : '';
+}
+/// The steps an action goes through and the one it is at, from the card's own stage. A deposit has a wallet step and an Ethereum step before its block; a
+/// spend of notes goes from the proof to the leader. `at` past the last step means every step is done.
+export function progressSteps(progress) {
+  const deposit = progress?.kind === 'deposit', stage = progress?.stage;
+  const labels = deposit ? ['Proof', 'Wallet', 'Ethereum', 'Block', 'Done'] : ['Proof', 'Leader', 'Block', 'Done'];
+  const last = labels.length - 1, wait = deposit ? 3 : 2;
+  const at = stage === 'sending' ? (deposit ? (progress.sent ? 2 : progress.wallet ? 1 : 0) : 0) : stage === 'landed' ? (progress.seen ? last + 1 : last) : wait;
+  return { labels, at, stopped: stage === 'refused' };
+}
+const stepsHtml = (progress) => {
+  const { labels, at, stopped } = progressSteps(progress);
+  return `<ol class="v2-steps" aria-label="Steps">${labels.map((l, i) => `<li${i < at ? ' data-done' : i === at ? (stopped ? ' data-stopped' : ' aria-current="step"') : ''}>${esc(l)}</li>`).join('')}</ol>`;
+};
 
 function progressPercent(progress) {
   if (progress.stage === 'sending') return 14;
@@ -290,6 +347,23 @@ function spentRefusal(progress) {
   return progress?.stage === 'refused' && /\b(?:(?:is|are) spent|already spent)\b/i.test(progress.receipt?.error || progress.error || '');
 }
 
+// What the page says about posting a spend to Ethereum yourself: it is for leaders that are down and for leaders that are up but refuse or ignore it.
+const FORCE_COPY = {
+  refused: 'A leader refused this, or none answered. You can post it to Ethereum yourself.',
+  waiting: 'If a leader took this and no block has taken it after an hour, you can post it to Ethereum yourself.',
+  direct: 'The spend is proven and saved on this device. You can post it to Ethereum yourself.',
+};
+const FORCE_COSTS = 'That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it). The spend is then public and linked to your address, and blocks must take it in order.';
+// The control on the card that skips leaders from the start. A spend is a send or a withdraw (never a deposit or a move), and the alpha chain and a frozen chain take no forced entry.
+export const DIRECT_LABEL = 'Skip leaders: post it to Ethereum yourself';
+export const directAvailable = ({ mode, alpha = false, frozen = false } = {}) => mode === 'send' && !alpha && frozen !== true;
+// What the confirm says before a direct post: the gas, the escrow read from the chain, that it is public and linked to the address, and that blocks take it in order.
+export const directConfirmText = ({ fee, bytes } = {}) => {
+  const eth = fee != null && BigInt(fee) > 0n ? `${formatUnits(BigInt(fee), 18, 8)} ETH` : 'no ETH';
+  return `Post this spend to Ethereum yourself, skipping leaders?\n\nGas: you pay Ethereum gas for one transaction${bytes ? ` (${bytes} bytes)` : ''}, even if the spend cannot land.\nEscrow: ${eth}, read from the chain just now. It goes to the leader whose block takes the spend, and comes back to you only if the chain freezes.\nPublic: the spend is then public and linked to your Ethereum address.\nOrder: blocks must take posted spends in order. Any leader may land it after one hour.\n\nPost it?`;
+};
+const confirmDirect = (info) => typeof globalThis.confirm !== 'function' ? true : globalThis.confirm(directConfirmText(info)) === true;
+
 function forceButtons(progress) {
   if (!progress?.payload) return '';
   // a deposit's spend and its reclaim mean something only while the contract holds the deposit (`onChain`, read by the wallet): a forced send of a
@@ -304,7 +378,7 @@ function forceButtons(progress) {
   // a leader that could not take a held deposit yet ("not takeable now") can take it later: offer the same bytes again
   const again = held && /no longer takeable|not takeable now/i.test(String(progress.receipt?.error || progress.error || '')) ? '<button type="button" class="v2-link" data-v2-resend>Resend now</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
-  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
+  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${FORCE_COPY[progress.stage === 'refused' ? 'refused' : progress.stage === 'direct' ? 'direct' : 'waiting']} ${FORCE_COSTS}</small>`;
 }
 
 const REFUSAL = 'The leader did not accept this. Check your private balance before you try again.';
@@ -316,9 +390,11 @@ function actionNoun(kind) {
   return kind === 'deposit' ? 'deposit' : kind === 'withdraw' ? 'withdrawal' : kind === 'exit-and-call' ? 'exit' : kind === 'send' ? 'send' : 'spend';
 }
 
-function progressPanel(label, progress) {
+function progressPanel(label, progress, ctx = null) {
   if (!progress) return '';
   const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds), noun = actionNoun(progress.kind);
+  // what the node has said about the wait (the card passes its /state and /fee; without them the card says what it always said)
+  const facts = ctx ? [...(ctx.leaders?.of > 1 && ctx.leaders.taken > 0 ? [`Taken by ${ctx.leaders.taken} of ${ctx.leaders.of} leaders.`] : []), ...waitFacts(progress.receipt, ctx.state), ...(progress.stage === 'accepted' ? [reclaimFact(progress)].filter(Boolean) : [])] : [], given = !ctx || estimateGiven(ctx.fee, ctx.state, progress.receipt);
   let title = 'Sending';
   let detail = 'Making the proof on this device. This can take a minute.';
   let force = '';
@@ -331,8 +407,15 @@ function progressPanel(label, progress) {
   } else if (progress.stage === 'accepted') {
     const waited = Math.floor(Math.max(0, Date.now() - Number(progress.acceptedAt || Date.now())) / 60000);
     // past its estimate a block is not late, it is in line: they usually land within about half an hour, so say how long it has been and that it is safe
-    title = waited >= estimate ? `Accepted. Waiting for a block (${waited} min so far)` : `Accepted. Landing in about ${estimate} min`;
-    detail = (waited >= estimate ? 'Blocks usually land within about half an hour and take spends in order. Yours is in line and safe: you do not need to send it again. ' : '') + 'The leader checked it. The funds it uses are locked until the block lands, so they cannot be spent twice.';
+    const sofar = waited < 120 ? `${waited} min` : agoText(waited * 60), building = !!ctx && progress.receipt?.status === 'building';
+    title = waited >= estimate && given ? `Accepted. Waiting for a block (${sofar} so far)` : !given ? (waited >= 1 ? `Accepted. Waiting for a block (${sofar} so far)` : 'Accepted. Waiting for a block') : `Accepted. Landing in about ${estimate} min`;
+    detail = (waited >= estimate || (!given && waited >= 30) ? 'Blocks usually land within about half an hour and take spends in order. Yours is in line and safe: you do not need to send it again. ' : '') + 'The leader checked it. The funds it uses are locked until the block lands, so they cannot be spent twice.' + (facts.length ? ` ${facts.join(' ')}` : '');
+    // the leader has put it in a block and is making that block: the last stretch, said as such (what it still waits for is Ethereum taking the block)
+    if (building) {
+      const at = blockFor(progress.receipt, ctx.state);
+      title = at ? `The leader is building block ${at}` : 'The leader is building the block';
+      detail = `${facts.join(' ')} It is final once Ethereum has taken the block.`.trim();
+    }
     if (progress.kind === 'deposit' && progress.txHash && waited >= 15 && (progress.leader || ['missing', 'unreachable'].includes(progress.receipt?.status))) {
       title = 'Waiting for a block';
       detail = 'Your deposit is safe on Ethereum. Keep this page open and it will be sent to the leader again.';
@@ -352,13 +435,17 @@ function progressPanel(label, progress) {
     title = 'Waiting for the leader';
     detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. Your spend is saved here and will be sent again by itself.';
     if (progress.payload) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
+  } else if (progress.stage === 'direct') {
+    title = 'Ready to post';
+    detail = 'The spend is proven and saved on this device. Nothing has gone to a leader or to Ethereum yet.';
+    force = forceButtons(progress);
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
     detail = 'Posted to Ethereum. A block must now take it.';
   } else if (progress.stage === 'landed' && !progress.seen) {
     // a leader's word that the block took it: final once this wallet's own scan of the checked blocks sees the spend
     title = 'Landing';
-    detail = `The leader says ${progress.height != null || progress.receipt?.height != null ? `block ${progress.height ?? progress.receipt?.height}` : 'a block'} took it. Confirming on Ethereum…`;
+    detail = `The leader says ${progress.height != null || progress.receipt?.height != null ? `block ${progress.height ?? progress.receipt?.height}` : 'a block'} took it. ${ctx ? 'Your wallet is checking that block against Ethereum before it counts.' : 'Confirming on Ethereum…'}`;
     if (progress.payload && Date.now() >= Number(progress.acceptedAt || Date.now()) + 3600_000) force = forceButtons(progress);
   } else if (progress.stage === 'landed') {
     if (progress.receipt?.matched === 'effects') {
@@ -376,12 +463,15 @@ function progressPanel(label, progress) {
       ? 'No block will take this deposit now. It is safe on Ethereum: take it back below.'
       : 'No block will take this spend now. Your balance can be paid out with the emergency exit under Private balances.';
   }
-  const link = progress.stage === 'landed' ? txLink(progress.txHash) : progress.stage === 'forced' ? txLink(progress.txHash) : '';
-  const bar = `<div class="v2-progress-track" role="progressbar" aria-label="${esc(label)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>`;
-  return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
+  // (with the node's facts at hand, a deposit's own Ethereum transaction is linked while it runs: it is what the page is waiting on, and the visitor can follow it)
+  const link = progress.stage === 'landed' ? txLink(progress.txHash) : progress.stage === 'forced' ? txLink(progress.txHash) : ctx && progress.kind === 'deposit' && ((progress.stage === 'sending' && progress.sent) || progress.stage === 'accepted') ? txLink(progress.txHash) : '';
+  // (while the proof is made this page's thread is held: only a slide done by the compositor keeps moving, so the bar shows the work is going on)
+  const working = ctx && progress.stage === 'sending' && !progress.wallet && !progress.sent;
+  const bar = `<div class="v2-progress-track" role="progressbar" aria-label="${esc(label)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span${working ? ' data-working' : ''} style="width:${pct}%"></span></div>`;
+  return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}${ctx ? stepsHtml(progress) : ''}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
-export const __uiTest = { progressPanel: (...a) => progressPanel(...a), forceButtons: (...a) => forceButtons(...a), effectsText: (r) => effectsText(r) };
+export const __uiTest = { progressPanel: (...a) => progressPanel(...a), forceButtons: (...a) => forceButtons(...a), effectsText: (r) => effectsText(r), msOf };
 function confirmForce(reason) {
   return globalThis.confirm?.(`Node response: “${reason}”\n\nThe wallet could not verify that the inputs were spent. Posting directly costs Ethereum gas even if the spend cannot land.\n\nSend anyway?`) === true;
 }
@@ -400,7 +490,7 @@ function confirmV2Spend(i) {
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
 
-export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
+export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set() };
   let readPromise = null;
   let progressTimer = null;
@@ -411,6 +501,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
   const keeping = () => Number(ui.keepStatus || 0) > Date.now();
   let flowSeq = 0;   // each press of the main button is a flow; one that a newer press has taken over no longer paints the card
   const enabled = () => v2Enabled();
+  const directFrozen = () => ui.chainFrozen === true || ui.progress?.frozen === true || ui.pending.some((x) => x.frozen === true);
+  const FROZEN_DIRECT = 'The chain is frozen, so no spend can be posted to it. The emergency exit under Private balances pays out your balance.';
   const signedIn = () => !!getWallet?.();
   // a passkey that is not synced, a key sign-in or a Bitcoin sign-in gives no v2 root, and v2 is never made from the earlier Tacit key
   const hasRoot = () => !!getWallet?.()?.v2Root;
@@ -441,6 +533,21 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     }
     return false;
   };
+  // While a spend waits for its block the card keeps itself current: a read every 30 s, none while the tab is hidden, and one when it is shown again if the last read
+  // is over 20 s old. A spend nobody took (refused, or kept unsent) waits for no block. `refresh` keeps its own 10 s gate, so no pass of this can make two reads closer than that.
+  let pollTimer = null;
+  const waitingOnBlock = () => ui.pending.some((x) => !['refused', 'unsent'].includes(x.status) && !x.frozen) || (!!ui.progress && !['refused', 'sending'].includes(ui.progress.stage) && !(ui.progress.stage === 'landed' && ui.progress.seen) && !ui.progress.frozen);
+  const schedulePoll = () => {
+    clearTimeout(pollTimer); pollTimer = null;
+    if (typeof document === 'undefined' || !enabled() || !signedIn()) return;
+    const ms = pollDelayMs({ hidden: document.hidden === true, waiting: waitingOnBlock() });
+    if (ms == null) return;
+    pollTimer = setTimeout(() => { pollTimer = null; if (!document.hidden && signedIn()) refresh(); schedulePoll(); }, ms);
+    pollTimer?.unref?.();
+  };
+  // how many of the leaders took the spend just posted (the one-file page posts to every leader that is on, and its router says so when they have all answered)
+  globalThis.addEventListener?.('tacit:v2-post', (e) => { const d = e?.detail; if (d && Number(d.of) > 1) { ui.leaders = { taken: Number(d.taken) || 0, of: Number(d.of) }; if (ui.progress) render(); } });
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (!document.hidden && signedIn() && Date.now() - ui.readAt > 20_000) { ui.readAt = 0; refresh(); } schedulePoll(); });
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
@@ -453,7 +560,14 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
           receipt?.status === 'landed' && receipt.id === id) landed = receipt;
       if (stage === 'dropped') dropped = { id: String(id), message };
     };
-    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
+    const feeRead = readV2Fee(), stateRead = readV2State();
+    // the node's fee and state show as soon as they are read, the first time, whatever the wallet's scan is doing (a page that is still reading the chain holds its scan for seconds)
+    feeRead.then((v) => { if (readPromise && !ui.fee) { ui.fee = v; render(); } }, () => {});
+    stateRead.then((v) => { if (readPromise && !ui.state) { ui.state = v; render(); } }, () => {});
+    const balancesRead = Promise.resolve(wallet?.balances?.());
+    // (and so does the first balance: it is the wallet's own scan, shown when the scan has it and not when the last of the other reads is back)
+    balancesRead.then((v) => { if (readPromise && v && !ui.balances) { ui.balances = v; render(); } }, () => {});
+    readPromise = Promise.allSettled([feeRead, stateRead, balancesRead, Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
@@ -542,15 +656,53 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     }[s.stage] || '';
     return line ? `<p class="v2-exodus-stage">${line}</p>` : '';
   };
+  // Spends this account posted to Ethereum that no block took. Once the chain is frozen no block will, and the ETH escrowed with each is refunded to the address that posted it
+  // (one transaction each, `refundForced`); the credit is then withdrawn with the payout or on its own. Read only after the freeze (it is a read of the chain's queue).
+  const FROZEN_STAGE = /^(frozen|committed|bound|elsewhere|payable)$/;
+  const ethText = (wei) => `${formatUnits(wei, 18, 8)} ETH`;
+  const loadRefunds = () => {
+    const w = binding(), r = ui.refundSt;
+    if (!ui.recoverOpen || !w?.exodusRefunds || !FROZEN_STAGE.test(ui.exodusSt?.stage || '') || ui.refundLoading) return;
+    if (r && (!r.error || Date.now() - Number(r.at || 0) < 8000)) return;
+    ui.refundLoading = true;
+    w.exodusRefunds().then((x) => { ui.refundSt = x; }, (e) => { ui.refundSt = { error: e?.message || 'It could not be read.', at: Date.now() }; }).finally(() => { ui.refundLoading = false; render(); });
+  };
+  const refundPanel = () => {
+    const s = ui.exodusSt, r = ui.refundSt;
+    if (!binding()?.exodusRefunds || !FROZEN_STAGE.test(s?.stage || '')) return '';
+    const line = (text) => `<p class="v2-exodus-stage">${text}</p>`;
+    const log = (ui.refundLog || []).map((x) => line(`Refunded posted spend number ${esc(x.index)}: ${esc(ethText(x.amount))} credited to ${esc(shortAddr(x.to))}.`)).join('');
+    if (!r) return log + (ui.refundLoading ? line('Checking for spends you posted that no block took…') : '');
+    if (r.error) return log + line('Could not check for spends you posted that no block took. Try again later.');
+    if (!r.supported || !r.frozen) return log;
+    if (!r.account) return log + line('Connect the Ethereum wallet you posted spends from, to see whether any of them is waiting for a refund.');
+    const who = esc(shortAddr(r.account)), n = r.entries.length, out = [log];
+    if (n) {
+      const list = r.entries.map((e) => `number ${esc(e.index)} (${esc(ethText(e.amount))})`).join(', ');
+      out.push(line(`You posted ${n === 1 ? 'a spend' : `${n} spends`} from ${who} that no block took: ${list}. The chain holds ${esc(ethText(r.total))} of escrow for ${n === 1 ? 'it' : 'them'}. Refunding is one transaction for each, confirmed in your wallet. The ETH is credited to ${who}; then withdraw it, or your payout withdraws it for you.`));
+      out.push(`<button type="button" class="v2-link" data-v2-refund>Refund ${esc(ethText(r.total))} (${n === 1 ? 'one transaction' : `${n} transactions`})</button>`);
+    }
+    if (r.credited > 0n) {
+      out.push(line(`${esc(ethText(r.credited))} is credited to ${who} by refunded spends. Withdraw it now, or your payout withdraws it for you.`));
+      out.push(`<button type="button" class="v2-link" data-v2-refund-withdraw>Withdraw ${esc(ethText(r.credited))} to ${who}</button>`);
+    }
+    if (!n && !(r.credited > 0n)) {
+      out.push(line(`Nothing to refund: no spend posted from ${who} is waiting in the chain's queue.${r.zero ? ` ${r.zero === 1 ? 'One you posted has' : `${r.zero} you posted have`} no escrow left to give back.` : ''}${r.others ? ` ${r.others === 1 ? 'One waiting spend was' : `${r.others} waiting spends were`} posted from other addresses, and ${r.others === 1 ? 'is' : 'are'} refunded to ${r.others === 1 ? 'that address' : 'those addresses'}: connect one to see ${r.others === 1 ? 'it' : 'them'}.` : ''}${r.checked < r.waiting ? ` Only the first ${r.checked} of ${r.waiting} waiting spends were checked.` : ''}`));
+    }
+    return out.join('');
+  };
+  // Whether the page can read the chain's block records itself, and the box that asks it to skip every leader for the freeze and the payout
+  const canRebuild = () => { try { return !!binding()?.exodusRebuildable?.(); } catch { return false; } };
+  const rebuildOption = () => (canRebuild() ? `<label class="v2-exodus-local"><input type="checkbox" data-v2-exodus-local${ui.exodusLocal ? ' checked' : ''}> Ask no leader: read every block from Ethereum myself (slower)</label>` : '');
   const exodusPanel = () => {
     let covered = null; try { covered = binding()?.exodusCoverage?.() || null; } catch {}
     const note = ui.exodusNote ? `<p class="v2-exodus-warning" role="status">${esc(ui.exodusNote)}</p>` : '';
     const n = (covered ? `<p class="v2-exodus-coverage">Deployments covered: ${covered.count}</p>${(covered.warnings || []).map((x) => `<p class="v2-exodus-warning">${esc(x)}</p>`).join('')}` : '') + note;
-    if (!ui.exodusAsk) return `${n}${exodusStage()}${ui.exodusSt?.stage === 'payable' ? `<button type="button" class="v2-link" data-v2-exodus-payout>Pay out to ${esc(shortAddr(ui.exodusSt.payout))}</button>` : /^(bound|elsewhere)$/.test(ui.exodusSt?.stage || '') ? '' : /^(frozen|committed)$/.test(ui.exodusSt?.stage || '') ? '<button type="button" class="v2-link" data-v2-exodus>Start the emergency exit</button>' : ''}`;
+    if (!ui.exodusAsk) return `${n}${exodusStage()}${ui.exodusSt?.stage === 'payable' ? `<button type="button" class="v2-link" data-v2-exodus-payout>Pay out to ${esc(shortAddr(ui.exodusSt.payout))}</button>${rebuildOption()}` : /^(bound|elsewhere)$/.test(ui.exodusSt?.stage || '') ? '' : /^(frozen|committed)$/.test(ui.exodusSt?.stage || '') ? '<button type="button" class="v2-link" data-v2-exodus>Start the emergency exit</button>' : ''}`;
     let payTo = null, everyLeader = false; try { payTo = binding()?.exodusPayoutTo?.() || null; everyLeader = !!binding()?.exodusAsksAllLeaders?.(); } catch {}
-    return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>This publishes two of your keys on Ethereum for good. They cannot spend your funds, but anyone can then link all your past spends. This cannot be undone.</li><li>It links your payout address to your tacit2: address in public.</li><li>${esc(exodusReveals(covered))}</li><li>The transactions are sent from your connected Ethereum address.</li>${everyLeader ? '<li>To pay out, it asks every leader this page knows for the proofs it needs, including leaders switched off in Settings.</li>' : ''}</ul><p>The payout goes to ${payTo ? `<b class="mono">${esc(payTo)}</b>, the Ethereum address you are connected with` : 'the Ethereum address you connect next'}. To use another address, switch to it in your wallet first: the first address committed cannot be changed.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand. Start</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
+    return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>This publishes two of your keys on Ethereum for good. They cannot spend your funds, but anyone can then link all your past spends. This cannot be undone.</li><li>It links your payout address to your tacit2: address in public.</li><li>${esc(exodusReveals(covered))}</li><li>The transactions are sent from your connected Ethereum address.</li>${everyLeader ? '<li>To pay out, it asks every leader this page knows for the proofs it needs, including leaders switched off in Settings.</li>' : ''}${canRebuild() ? '<li>If no leader answers, the page reads every block of the chain from Ethereum and works the proofs out itself. That takes a while, and you can ask no leader at all when you pay out.</li>' : ''}</ul><p>The payout goes to ${payTo ? `<b class="mono">${esc(payTo)}</b>, the Ethereum address you are connected with` : 'the Ethereum address you connect next'}. To use another address, switch to it in your wallet first: the first address committed cannot be changed.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand. Start</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
   };
-  const freezePanel = () => (binding()?.freeze ? `<details class="v2-freeze"><summary>Freeze a stopped chain</summary><p>If a spend posted to Ethereum is still not taken ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain so the emergency exit can run. A freeze is permanent. Leave the number empty to try the oldest one and any your address posted.</p><label>Posted spend number (optional) <input id="v2-freeze-entry" inputmode="numeric" value="${esc(ui.freezeEntry || '')}"></label> <button type="button" class="v2-link" data-v2-freeze>Freeze the chain</button></details>` : '');
+  const freezePanel = () => (binding()?.freeze ? `<details class="v2-freeze"><summary>Freeze a stopped chain</summary><p>If a spend posted to Ethereum is still not taken ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain so the emergency exit can run. A freeze is permanent. Leave the number empty to try the oldest one and any your address posted.</p><label>Posted spend number (optional) <input id="v2-freeze-entry" inputmode="numeric" value="${esc(ui.freezeEntry || '')}"></label> ${rebuildOption()} <button type="button" class="v2-link" data-v2-freeze>Freeze the chain</button></details>` : '');
   const renderAccount = () => {
     const host = accountHost();
     if (!host) return;
@@ -562,9 +714,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
       return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span class="v2-token"><b>${esc(a.symbol)}</b><small>${esc(a.name === a.symbol ? (a.key === 'tac' ? 'Tacit' : 'Lido staked ETH') : a.name)}</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? (hasRoot() ? 'Scanning…' : '—') : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. You do not need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>'}</details>`;
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. A spend you posted that no block took gets its ETH escrow back too: after the freeze, this panel refunds it. You do not need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${refundPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
     loadExodus();
+    loadRefunds();
   };
   // what a deposit pays with: the asset itself, ETH through a swap zap, or a stablecoin swapped into DAI
   const payKind = () => ({ kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-swap' : (ui.asset.id === 2 || ui.asset.id === 3) && ui.ethSwap ? 'eth-swap' : ui.asset.id === 3 && ui.payStable ? 'stable-swap' : null, payToken: ui.asset.id === 3 && !ui.ethSwap ? ui.payStable || null : null });
@@ -642,13 +795,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
       : binding() ? '' : '<p class="v2-note">Opening your account…</p>';
     const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     const blocked = signed && !ui.busy && (zeroHeld || short || typed === 0n || !!ui.amountError);
+    // a small secondary link, only where a spend is made: a send or a withdraw, with the account open, on a chain that takes forced entries
+    const directLink = signed && hasRoot() && binding() && directAvailable({ mode: ui.mode, alpha: V2_ALPHA, frozen: directFrozen() }) ? `<button type="button" class="v2-link v2-direct" data-v2-direct ${ui.busy || blocked ? 'disabled' : ''}>${esc(DIRECT_LABEL)}</button>` : '';
     // the progress card says these itself
     const echoed = ui.progress && /^info:Accepted, landing in|^error:The node refused this submission/.test(ui.status);
-    const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '';
+    const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress, { state: ui.state, fee: ui.fee, leaders: ui.leaders }) : '';
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span>${availLine}</label>${payChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-expanded="${!!ui.feeOpen}" aria-label="${ui.feeOpen ? 'Hide' : 'Show'} fee details">i</button></span><b>${esc(feeLine)}${change ? `<span class="v2-fee-on">, ${esc(change)}</span>` : ''}</b>${!V2_ALPHA && capLine ? `<small>${esc(capLine)}</small>` : ''}${feeMore ? `<p class="v2-fee-more">${esc(feeMore)}</p>` : ''}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy || blocked ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span>${availLine}</label>${payChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-expanded="${!!ui.feeOpen}" aria-label="${ui.feeOpen ? 'Hide' : 'Show'} fee details">i</button></span><b>${esc(feeLine)}${change ? `<span class="v2-fee-on">, ${esc(change)}</span>` : ''}</b>${!V2_ALPHA && capLine ? `<small>${esc(capLine)}</small>` : ''}${feeMore ? `<p class="v2-fee-more">${esc(feeMore)}</p>` : ''}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy || blocked ? 'disabled' : ''}>${esc(goLabel)}</button>${directLink}${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
@@ -682,15 +837,28 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     if (!w?.newBox) return setStatus('The Starfish wallet is not loaded yet. Your earlier balance remains withdrawable.', true);
     try { const box = await w.newBox(ui.asset.id); ui.status = `info:Your deposit box for ${ui.asset.symbol} (send only ${ui.asset.symbol} to this exact address, then copy it): ${String(box)}`; render(); } catch (e) { setStatus(e?.message || 'Could not prepare the box.', true); }
   };
+  // Where the exit stands is read a couple of blocks behind Ethereum's tip, so right after a freeze it still says "running" and, once read, would say so until Refresh.
+  // The page reads it again every few seconds (ten by default, about three minutes at most) until it says anything else.
+  const seekFrozen = async (w) => {
+    for (let i = 0; i < 18; i++) {
+      await new Promise((r) => { const t = setTimeout(r, freezeSeekMs); t.unref?.(); });
+      let st = null; try { st = await w.exodusStatus(); } catch { /* read again */ }
+      if (st && st.stage !== 'open') { ui.exodusSt = st; render(); return; }
+    }
+  };
+  // "Reading every block from Ethereum, N of M", repainted at most four times a second
+  let rebuildPaint = 0;
+  const rebuilding = (x, stage = 'rebuilding') => { ui.status = `info:${stage === 'scanning' ? 'Finding your notes in Ethereum\'s block records' : 'Reading every block from Ethereum'}, ${x.done} of ${x.of}. Nothing is sent until it is done.`; if (Date.now() - rebuildPaint > 250 || x.done === x.of) { rebuildPaint = Date.now(); render(); } };
   const startFreeze = async () => {
     const w = binding();
     if (!w?.freeze) return setStatus('Your account is still opening. Try again in a moment.', true);
     ui.busy = true; ui.status = 'info:Checking whether the chain can be frozen…'; render();
     try {
-      await w.freeze({ entry: ui.freezeEntry });
+      await w.freeze({ entry: ui.freezeEntry, fromEthereum: !!ui.exodusLocal, onStage: (stage, x) => { if (stage === 'rebuilding' || stage === 'scanning') rebuilding(x, stage); } });
       ui.status = 'info:Freeze sent. Once it confirms, you can start the emergency exit.'; ui.exodusSt = null;
+      seekFrozen(w);
     } catch (e) { ui.status = `error:${e?.message || 'Nothing was sent.'}`; }
-    finally { ui.busy = false; render(); }
+    finally { ui.busy = false; keepStatus(); render(); }
   };
   const startExodus = async () => {
     if (!hasRoot()) return setStatus(NO_ROOT, true);
@@ -703,20 +871,48 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
       const result = await w.exodus(payout, { onStage: (stage) => { ui.status = `info:${stage === 'waiting' ? 'Waiting one hour (required by the contract)…' : stage === 'binding' ? 'Step 2 of 2: binding your balance to the payout address…' : stage === 'reading' || stage === 'settling' ? 'Checking the commit on Ethereum…' : 'Step 1 of 2: committing your payout address…'}`; render(); } });
       ui.status = `info:Done. Your balance is bound to ${shortAddr(result.payout)}. It can be paid out from one day after now.`; ui.exodusSt = null;
     } catch (e) { ui.exodusNote = cancelled(e) ? 'Cancelled in your wallet. Nothing was committed.' : (e?.message || 'Stopped. Nothing was sent.'); ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
-    finally { ui.busy = false; ui.exodusSt = null; render(); }   // read again: the wallet that was connected for the payout changes what the status says
+    finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }   // read again: the wallet that was connected for the payout changes what the status says
   };
   const startPayout = async () => {
     const w = binding();
     if (!w?.exodusPayout) return setStatus('Your account is still opening. Try again in a moment.', true);
     ui.busy = true; ui.status = 'info:Getting your payout ready…'; render();
     try {
-      const r = await w.exodusPayout({ onStage: (stage, x) => { ui.status = `info:${stage === 'exiting' ? `Paying out (${x.at} of ${x.of}). Confirm in your wallet.` : 'Withdrawing your payout. Confirm in your wallet.'}`; render(); } });
-      ui.status = `info:${r.withdrawals.length ? `Done. Your payout went to ${shortAddr(r.payout)}.` : `Nothing is owed to ${shortAddr(r.payout)} right now.`}`;
+      const r = await w.exodusPayout({ fromEthereum: !!ui.exodusLocal, onStage: (stage, x) => { if (stage === 'rebuilding' || stage === 'scanning') return rebuilding(x, stage); ui.status = `info:${stage === 'exiting' ? `Paying out (${x.at} of ${x.of}). Confirm in your wallet.` : 'Withdrawing your payout. Confirm in your wallet.'}`; render(); } });
+      // a refund of a posted spend is owed to the account that posted it, which is another address when a different one was connected to post it
+      const same = (x) => !x.to || String(x.to).toLowerCase() === String(r.payout).toLowerCase(), paid = r.withdrawals.filter(same), refunds = r.withdrawals.filter((x) => !same(x));
+      ui.status = `info:${[paid.length ? `Done. Your payout went to ${shortAddr(r.payout)}.` : refunds.length ? '' : `Nothing is owed to ${shortAddr(r.payout)} right now.`, ...refunds.map((x) => `${ethText(x.amount)} of refunded escrow went to ${shortAddr(x.to)}.`)].filter(Boolean).join(' ')}`;
     } catch (e) { ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
-    finally { ui.busy = false; ui.exodusSt = null; render(); }
+    finally { ui.busy = false; ui.exodusSt = null; ui.refundSt = null; keepStatus(); render(); }
+  };
+  const startRefund = async () => {
+    const w = binding();
+    if (ui.busy) return;
+    if (!w?.exodusRefund) return setStatus('Your account is still opening. Try again in a moment.', true);
+    ui.busy = true; ui.refundLog = []; ui.status = 'info:Refunding the spends you posted. Confirm each one in your wallet.'; render();
+    try {
+      const r = await w.exodusRefund({ onStage: (stage, x) => { if (stage === 'refunding') ui.status = `info:Refunding posted spend number ${x.index} (${x.at} of ${x.of}, ${ethText(x.amount)}). Confirm in your wallet.`; else if (stage === 'refunded') ui.refundLog.push(x); render(); } });
+      ui.status = `info:${r.refunds.length ? `Refunded ${ethText(r.total)} for ${r.refunds.length === 1 ? 'one posted spend' : `${r.refunds.length} posted spends`}. It is credited to ${shortAddr(r.account)}: withdraw it below, or your payout withdraws it for you.` : 'Nothing was left to refund: someone had refunded these already.'}`;
+    } catch (e) {
+      const done = (ui.refundLog || []).length;
+      ui.status = `error:${cancelled(e) ? `Cancelled in your wallet.${done ? ` The ${done === 1 ? 'refund' : `${done} refunds`} made before that stay${done === 1 ? 's' : ''} made.` : ' Nothing was sent.'}` : (e?.message || 'Stopped. Nothing was sent.')}`;
+    } finally { ui.busy = false; ui.refundSt = null; keepStatus(); render(); }
+  };
+  const startRefundWithdraw = async () => {
+    const w = binding();
+    if (ui.busy) return;
+    if (!w?.exodusRefundWithdraw) return setStatus('Your account is still opening. Try again in a moment.', true);
+    ui.busy = true; ui.status = 'info:Withdrawing your refund. Confirm in your wallet.'; render();
+    try {
+      const r = await w.exodusRefundWithdraw();
+      ui.status = r.tx ? `info:Done. ${ethText(r.amount)} went to ${shortAddr(r.account)}.` : `info:Nothing is owed to ${shortAddr(r.account)} right now.`;
+    } catch (e) { ui.status = `error:${cancelled(e) ? 'Cancelled in your wallet. Nothing was sent.' : (e?.message || 'Stopped. Nothing was sent.')}`; }
+    finally { ui.busy = false; ui.refundSt = null; keepStatus(); render(); }
   };
   // (the card's click handler sends a signed-out click here too, which opens the sign-in)
-  const go = async () => {
+  const go = async (direct = false) => { if ((await goOnce(direct === true)) === true) await forcePending(); };
+  // → true when a direct spend is proven and saved and its post to Ethereum is next
+  const goOnce = async (direct) => {
     if (!signedIn()) return connect?.();
     if (ui.busy) return;
     if (!ui.amount && ui.mode !== 'move') return setStatus('Enter an amount.', true);
@@ -729,8 +925,13 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     }
     const w = binding();
     if (!w) return setStatus('Your account is still opening. Nothing was sent. Try again in a moment.', true);
+    // asked of the chain before anything is proven: a frozen chain takes no forced entry
+    if (direct && ui.mode === 'send' && !V2_ALPHA && (await w.frozen?.().catch(() => false)) === true) { ui.chainFrozen = true; render(); return setStatus(FROZEN_DIRECT, true); }
     const kind = ui.mode, action = kind === 'deposit' ? 'Deposit' : kind === 'send' ? 'Send privately' : 'Move to Starfish';
+    // "Skip leaders": only for a send or withdraw, never on the alpha chain, and not once the chain is frozen
+    if (direct && !directAvailable({ mode: kind, alpha: V2_ALPHA, frozen: directFrozen() })) return setStatus(V2_ALPHA ? 'This chain takes no direct post from here.' : kind !== 'send' ? 'Only a send or a withdraw can be posted directly.' : FROZEN_DIRECT, true);
     const flow = ++flowSeq, live = () => flow === flowSeq;
+    ui.leaders = null;
     ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     const onStage = (stage, info = {}) => {
       if (!live()) return;   // a newer press owns the card now
@@ -749,7 +950,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
         ui.progress = { ...base, stage: 'sending', wallet: true };
         ui.status = 'info:Sign the transfer in your wallet. Nothing moves until you confirm the deposit.';
       } else if (stage === 'accepted') {
-        const acceptedAt = Number(info.acceptedAt || base.acceptedAt || Date.now());
+        const acceptedAt = msOf(info.acceptedAt || base.acceptedAt || Date.now());
         ui.progress = { ...base, stage, wallet: false, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
         ui.status = `info:Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`;
         // a deposit is sent and taken by the node once it is accepted: the card stays, and another deposit may be made while this one waits for its block
@@ -776,10 +977,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     };
     try {
       const amount = kind === 'move' ? null : parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS);
-      const options = { confirm: confirmSpend, ...payKind(), landsExact: true, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
+      const options = { confirm: confirmSpend, ...payKind(), landsExact: true, onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
       const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This action is not available on this page. Nothing was sent.');
       if (!live()) return;
+      if (result.direct) {
+        // proven and saved here, and no leader asked: the confirm for a direct post comes next (the same path as "Send it yourself")
+        ui.progress = { ...(ui.progress || {}), ...(result.pending || {}), payload: result.payload, stage: 'direct', direct: true, acceptedAt: Date.now() };
+        return true;
+      }
       if (result.receipt?.status === 'landed') onStage('landed', result.receipt);
       else if (result.receipt?.status === 'refused') {
         ui.progress = { ...(ui.progress || {}), ...(result.pending || {}), payload: result.payload, stage: 'refused', receipt: result.receipt };
@@ -803,11 +1009,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     const p = ui.progress, w = binding();
     if (!p?.payload || !w?.force) return setStatus('This spend is still being prepared. Try again in a moment.', true);
     if (spentRefusal(p) !== review) return setStatus(REFUSAL, true);
-    if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
+    if (p.stage !== 'refused' && p.stage !== 'direct' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
     ui.busy = true; ui.status = 'info:Posting the spend to Ethereum…'; render();
     try {
       const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
-      const result = await w.force(p.payload, { confirmAnyway, confirmPost, refusal });
+      const direct = p.stage === 'direct';
+      const result = await w.force(p.payload, { confirmAnyway, confirmPost: direct ? (confirmPost || confirmDirect) : confirmPost, refusal, ...(direct ? { direct: true } : {}) });
       ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Posted to Ethereum. A block must now take it.'; render(); }
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept it. Nothing was posted. You can try again.'}`; }
     finally { ui.busy = false; keepStatus(); render(); }
@@ -837,6 +1044,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; ui.feeOpen = false; notify?.(''); render(); return; }
+    if (e.target.closest?.('[data-v2-direct]')) { go(true); return; }
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
     if (e.target.closest?.('[data-v2-resign]')) { signAgain(); return; }
     if (e.target.closest?.('[data-v2-cancel]')) { ui.signing?.abort(); return; }
@@ -847,8 +1055,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     if (e.target.closest?.('[data-v2-exodus]')) { ui.exodusAsk = true; render(); return; }
     if (e.target.closest?.('[data-v2-exodus-cancel]')) { ui.exodusAsk = false; render(); return; }
     if (e.target.closest?.('[data-v2-exodus-confirm]')) { ui.exodusAsk = false; startExodus(); return; }
+    const local = e.target.closest?.('[data-v2-exodus-local]');
+    if (local) { ui.exodusLocal = !!local.checked; render(); return; }
     if (e.target.closest?.('[data-v2-freeze]')) { startFreeze(); return; }
     if (e.target.closest?.('[data-v2-exodus-payout]')) { startPayout(); return; }
+    if (e.target.closest?.('[data-v2-refund-withdraw]')) { startRefundWithdraw(); return; }
+    if (e.target.closest?.('[data-v2-refund]')) { startRefund(); return; }
     const payChip = e.target.closest?.('[data-v2-pay]');
     if (payChip) {
       const k = payChip.dataset.v2Pay;
@@ -858,7 +1070,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     }
     const chip = e.target.closest?.('[data-v2-asset]');
     if (chip) { ui.asset = assetOf(chip.dataset.v2Asset); ui.amount = ''; ui.amountText = ''; ui.amountError = ''; ui.feeOpen = false; if (!ui.busy) { ui.status = ''; notify?.(''); } render(); return; }
-    if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; ui.exodusSt = null; refresh(); return; }
+    if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; ui.exodusSt = null; ui.refundSt = null; refresh(); return; }
     if (e.target.closest?.('[data-v2-withdraw]')) { setStatus('Withdrawals stay in the earlier flow for now.', false); return; }
     // the fee's details open under the fee line itself (a second press closes them), never in a message elsewhere on the page
     if (e.target.closest?.('[data-v2-fee]')) { ui.feeOpen = !ui.feeOpen; render(); return; }
@@ -894,6 +1106,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     if (!enabled()) { ui.root && (ui.root.innerHTML = ''); const host = ui.accountRoot?.querySelector('#v2-account'); if (host) host.hidden = true; return; }
     if (!styles()) return;
     renderMain(); renderAccount(); loadHeld();
+    if (!pollTimer) schedulePoll();
     if (ui.root && !ui.root.__v2Listeners) { ui.root.__v2Listeners = true; ui.root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.feeOpen) { ui.feeOpen = false; render(); } }); ui.root.addEventListener('click', onClick); ui.root.addEventListener('input', onInput); ui.root.addEventListener('change', onInput); }
     if (ui.accountRoot && !ui.accountRoot.__v2Listeners) { ui.accountRoot.__v2Listeners = true; ui.accountRoot.addEventListener('click', onClick); ui.accountRoot.addEventListener('input', onInput); ui.accountRoot.addEventListener('toggle', (e) => { if (e.target?.classList?.contains('v2-recover') && ui.recoverOpen !== e.target.open) { ui.recoverOpen = e.target.open; if (ui.recoverOpen) loadExodus(); else ui.exodusSt = null; } }, true); }
   };

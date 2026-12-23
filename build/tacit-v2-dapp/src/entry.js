@@ -93,8 +93,9 @@ const NOT_HERE = () => Object.assign(new Error('Cancelled. Nothing was signed.')
 const trustedRpcs = () => new Set(settings.rpcs);
 // One endpoint is enough with the page's own list (Tacit's node, or a public fallback when it is down; another answer from any of them still stops
 // the badge), or when the user asks for it (Settings: "Trust only my own node") and typed exactly one, with no other endpoint asked
-const solo = () => !settings.own || (!!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1);
-const chain = makeVerifiedChain({ urls: endpoints, trusted: trustedRpcs, solo, landing, born: BORN_BLOCK, window: WINDOW, callsOnly: ['https://ethereum-rpc.publicnode.com'], store: SHARED_ORIGIN ? null : (() => { try { return idbBlockStore(landing); } catch { return null; } })(), onReorg: (h) => globalThis.__tacitApp?.reorg?.(h) });
+const ownSolo = () => !!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1;
+const solo = () => !settings.own || ownSolo();
+const chain = makeVerifiedChain({ urls: endpoints, trusted: trustedRpcs, solo, landing, born: BORN_BLOCK, window: WINDOW, callsOnly: ['https://ethereum-rpc.publicnode.com'], store: SHARED_ORIGIN ? null : (() => { try { return idbBlockStore(landing); } catch { return null; } })(), onReorg: (h) => globalThis.__tacitApp?.reorg?.(h), minGapMs: 4000 });
 
 // Logs for the wallet's own check of each block against the chain's record. Only Published logs two endpoints served alike are handed out; a
 // height not held yet is refused, never read from one endpoint alone.
@@ -127,10 +128,14 @@ globalThis.__tacitV2.routeFetch = async (url, init) => {
     // the wallet scans to the height two endpoints agree on at a pinned Ethereum block, and no higher (a leader's own count is not taken).
     // The read of the chain goes on in the background: the leader's fees and room show at once, and the wallet scans further at its next read.
     const synced = chain.refresh();
+    let read = false; synced.then(() => { read = true; });
     await Promise.race([synced, new Promise((ok) => setTimeout(ok, 2500))]);
     const height = chain.height();
     const held = onLeaders().length ? await route(rel, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
-    return json({ ...(held && typeof held === 'object' ? held : {}), height });
+    // the wallet scans to `height`: while the chain is still being read (or has not been read at all), it is told so and waits, rather than scanning the
+    // blocks it has been given so far and showing a balance of 0 for the ones it has not (a cold page takes several seconds to read them all)
+    const unread = !read || (height === 0 && !!chain.status().error);
+    return json({ ...(held && typeof held === 'object' ? held : {}), height, ...(unread ? { syncing: true, ...(read ? { retryMs: 3000 } : {}) } : {}) });
   }
   return route(rel, init);
 };
@@ -239,6 +244,8 @@ configureV2Wallet({
   keccak: keccak_256,
   read,
   readEach: async (to, data) => (await Promise.allSettled(each().map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+  // two endpoints must agree on a read, except where the person turned on "Trust only my own node" and typed exactly one: that one is then enough
+  quorum: () => (ownSolo() ? 1 : 2),
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
   getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
   getLogs,
@@ -363,15 +370,16 @@ function backupFile() {
 }
 function disconnectSheet() {
   const { open } = deviceData();
-  const sheet = document.createElement('div'); sheet.className = 'sheet';
-  const box = document.createElement('div');
-  const p = document.createElement('p'); p.textContent = 'Disconnect and clear this device?';
-  const fine = document.createElement('p'); fine.className = 'fine';
+  // the same sheet as every other question the page asks: a dialog, closed by Cancel, Escape or a press outside it
+  const sheet = document.createElement('dialog'); sheet.className = 'review';
+  const box = document.createElement('div'); box.className = 'rbox';
+  const p = document.createElement('h2'); p.className = 'rtitle'; p.textContent = 'Disconnect and clear this device?';
+  const fine = document.createElement('p'); fine.className = 'rnote';
   fine.textContent = open.length ? `Your activity list is cleared. ${open.length} record${open.length === 1 ? '' : 's'} of spends or swaps not finished yet ${open.length === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
-  const lab = document.createElement('label'); lab.className = 'fine';
+  const lab = document.createElement('label'); lab.className = 'rnote';
   const all = document.createElement('input'); all.type = 'checkbox';
   lab.append(all, ' Also clear unfinished spends, swaps and refund boxes');
-  const go = document.createElement('button'); go.type = 'button'; go.className = 'pill'; go.textContent = 'Disconnect and clear';
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'pill go danger'; go.textContent = 'Disconnect and clear';
   const keepBtn = document.createElement('button'); keepBtn.type = 'button'; keepBtn.className = 'pill'; keepBtn.textContent = 'Disconnect, keep activity';
   const no = document.createElement('button'); no.type = 'button'; no.className = 'pill'; no.textContent = 'Cancel';
   go.addEventListener('click', async () => {
@@ -382,8 +390,11 @@ function disconnectSheet() {
     await wc.endSession(); await forget(); location.reload();
   });
   keepBtn.addEventListener('click', async () => { await flushSealed(); await wc.endSession(); await forget(); location.reload(); });
-  no.addEventListener('click', () => sheet.remove());
-  box.append(p, fine, ...(open.length ? [lab] : []), go, keepBtn, no); sheet.append(box); document.body.append(sheet); go.focus();
+  no.addEventListener('click', () => sheet.close());
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+  sheet.addEventListener('close', () => sheet.remove());
+  const btns = document.createElement('div'); btns.className = 'rbtns'; btns.append(no, keepBtn, go);
+  box.append(p, fine, ...(open.length ? [lab] : []), btns); sheet.append(box); document.body.append(sheet); sheet.showModal(); no.focus();
 }
 $('connect').addEventListener('click', () => {
   if (!S.key?.v2Root) return connect();
