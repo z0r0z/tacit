@@ -385,6 +385,108 @@ test('a transient storage failure recovers the original hash on refresh without 
   assert.equal(calls, 1);
 });
 
+// These are separate tabs over the same storage, with independent in-memory reservations.
+async function reviewElsewhere(wallet) {
+  const other = (await import('../dapp/starfish/wallet/starfish-v2-wallet.js?otherReviewer')).__test;
+  other.configure({ read: async () => '0x' + '0'.repeat(64), txStatus: async () => null, pollMs: 0 });
+  const [pending] = await other.reconcilePending(wallet);
+  assert.equal(await other.reviewForce(wallet, pending, () => true), true);
+}
+
+test('a wallet reply after review in another tab saves the hash for that attempt without Web Locks', async t => {
+  const { T, wallet, post, row, activity } = await directDraft(t, 'de01');
+  let sends = 0, at;
+  T.configure({ sendTx: async ({ onWalletPhase }) => {
+    onWalletPhase('submit');
+    sends++;
+    at = row().forcedAt;
+    await reviewElsewhere(wallet);
+    assert.equal(row().forcedOutcome, 'reviewed');
+    return postHash;
+  } });
+  assert.equal((await post()).txHash, postHash);
+  assert.equal(row().forcedTx, postHash);
+  assert.equal(row().forcedAt, at);
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(T.sendLocked(wallet), true);
+  await T.reconcilePending(wallet);
+  await assert.rejects(post(), /already forced/);
+  assert.equal(activity().length, 1);
+  assert.equal(sends, 1);
+});
+
+test('a review in a different tab cannot clear an unsaved hash or allow another escrow', async t => {
+  const { T, wallet, post, row, activity } = await directDraft(t, 'de02');
+  const storage = globalThis.localStorage;
+  let held = false, sends = 0, reads = 0;
+  installLocks(t, async (name, options, run) => {
+    assert.equal(options.ifAvailable, true);
+    if (held) return run(null);
+    held = true;
+    try { return await run({ name }); } finally { held = false; }
+  });
+  const unwritable = { ...storage, setItem() { throw Error('quota'); } };
+  T.configure({
+    sendTx: async () => { assert.ok(held); ++sends; globalThis.localStorage = unwritable; return postHash; },
+    txStatus: async hash => { assert.equal(hash, postHash); reads++; return 'mined'; },
+  });
+  await assert.rejects(post(), e => e.txHash === postHash && e.forceUncertain);
+  globalThis.localStorage = storage;
+  const at = row().forcedAt;
+  await reviewElsewhere(wallet);
+  assert.equal(row().forcedOutcome, 'reviewed');
+  assert.equal(row().forcedTx, null);
+  assert.equal(T.sendLocked(wallet), true);
+  await assert.rejects(post(), /refresh|do not post/i);
+  globalThis.localStorage = unwritable;
+  const [pendingPost] = await T.reconcilePending(wallet);
+  assert.equal(pendingPost.forcedOutcome, 'unknown');
+  assert.equal(row().forcedTx, null);
+  assert.equal(T.sendLocked(wallet), true);
+  globalThis.localStorage = storage;
+  await T.reconcilePending(wallet);
+  assert.equal(row().forcedTx, postHash);
+  assert.equal(row().forcedAt, at);
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(T.sendLocked(wallet), true);
+  await assert.rejects(post(), /already forced/);
+  assert.equal(activity().length, 1);
+  assert.equal(reads, 1);
+  assert.equal(sends, 1);
+});
+
+test('review before wallet submission cannot authorize the prompt to proceed', async t => {
+  const { T, wallet, post, row } = await directDraft(t, 'de03');
+  let sends = 0;
+  T.configure({ sendTx: async ({ onWalletPhase }) => {
+    onWalletPhase('prepare');
+    await reviewElsewhere(wallet);
+    onWalletPhase('submit');
+    sends++;
+    return postHash;
+  } });
+  await assert.rejects(post(), /nothing was posted/i);
+  assert.equal(sends, 0);
+  assert.equal(row().forcedOutcome, 'reviewed');
+  assert.equal(row().forcedTx, null);
+});
+
+test('an in-memory hash cannot be attached to a replacement attempt with the same payload', async t => {
+  const { T, wallet, id, row, post } = await directDraft(t, 'de04');
+  const storage = globalThis.localStorage;
+  T.configure({ sendTx: async () => {
+    globalThis.localStorage = { ...storage, setItem() { throw Error('quota'); } };
+    return postHash;
+  } });
+  await assert.rejects(post(), e => e.txHash === postHash && e.forceUncertain);
+  globalThis.localStorage = storage;
+  assert.ok(T.pendingPut('de04', { id, forcedAt: row().forcedAt + 1, forcedOutcome: 'reviewed' }));
+  const replacement = row();
+  await T.reconcilePending(wallet);
+  assert.deepEqual(row(), replacement);
+  assert.equal(T.sendLocked(wallet), false);
+});
+
 test('late receipt must match the post and agree twice before releasing its proof', async t => {
   const { T, wallet, post, row, activity } = await directDraft(t, 'da08');
   T.configure({ txStatus: undefined });
@@ -856,6 +958,20 @@ for (const during of [false, true]) test('first leader acceptance retains the Et
   assert.equal(requests, 1);
 });
 
+test('a refused leader spend waits for a competing leader hold before paying an escrow', async t => {
+  const short = 'de05', { T, wallet, id, payload } = await directDraft(t, short);
+  T.pendingPut(short, { id, direct: false, status: 'refused' });
+  T.pendingPut(short, { id: 'other', kind: 'send', status: 'queued', payload: '0x33' });
+  let sends = 0;
+  T.configure({ sendTx: async () => { sends++; return postHash; } });
+  const post = () => T.force(wallet, payload, { refusal: 'refused', confirmAnyway: () => true, confirmPost: () => true });
+  await assert.rejects(post(), /earlier spend/);
+  assert.equal(sends, 0);
+  T.pendingPut(short, { id: 'other', status: 'refused' });
+  await post();
+  assert.equal(sends, 1);
+});
+
 test('a direct draft waits for another tab to finish asking a leader, including the retry', async t => {
   const short = 'dc03', { T, post } = await directDraft(t, short);
   const { local, finish } = await leaderDraft(t, short);
@@ -953,7 +1069,11 @@ for (const mined of ['on revert', 'on refresh', 'during confirmation']) test('a 
   });
   await T.reviewForce(wallet, row(), () => true);
   await assert.rejects(post(), /revert|refused/i);
-  if (mined !== 'on revert') {
+  if (mined === 'on revert') {
+    assert.equal(row().forcedTx, postHash, 'the original hold returns before the next refresh');
+    assert.equal(row().forcedOutcome, 'mined');
+    assert.equal(T.sendLocked(wallet), true);
+  } else {
     assert.equal(row().forcedOutcome, 'reverted');
     assert.equal(activity().length, 0);
     assert.equal(T.sendLocked(wallet), false);
@@ -996,6 +1116,22 @@ test('declining a retry restores the original reviewed hash without creating his
   T.configure({ sendTx: async () => { throw Object.assign(new Error('no'), { code: 4001 }); } });
   await assert.rejects(post(), /declined/);
   assert.deepEqual(row(), before);
+});
+
+test('changing accounts while acquiring the post lock stops the publication hook', async t => {
+  const T = wm.__test, short = 'de06';
+  let current = short, published = 0;
+  installLocks(t, (name, options, run) => {
+    assert.equal(name, 'tacit-v2-pending:' + short);
+    current = 'de07';
+    return run({ name });
+  });
+  await assert.rejects(T.announce({ payload: () => new Uint8Array(640) }, {
+    short, pending: { kind: 'send' }, beforePost: async () => { published++; },
+  }, false, { shortAddress: () => current }), /wallet changed/i);
+  assert.equal(published, 0);
+  assert.deepEqual(T.pendingRead(short), []);
+  assert.deepEqual(T.pendingRead(current), []);
 });
 
 test('the spend lock is checked again after acquiring the leader submission lock', async t => {

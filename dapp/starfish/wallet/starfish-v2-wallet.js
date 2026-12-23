@@ -1389,7 +1389,7 @@ async function reconcilePending(wallet, options = {}) {
       continue;
     }
     if (record.forcedOutcome !== 'mined' && (forceOutstanding(record) ||
-        (record.forcedOutcome === 'reviewed' && record.forcedTx) || record.reviewedPosts?.length)) {
+        record.forcedOutcome === 'reviewed' || record.reviewedPosts?.length)) {
       // A tab may have closed before its Ethereum receipt came back. Don't
       // wait for mining here, or treat a missing receipt as a failed post.
       await refreshForce(wallet, short, record);
@@ -1507,7 +1507,7 @@ async function reconcilePending(wallet, options = {}) {
     if (current) out.push(pendingInfo(current));
   }
   // (not kept with the row: whether the chain is frozen is the chain's, read again each pass)
-  return out.map((x) => ({ ...x, frozen }));
+  return out.map((x) => ({ ...heldPost(wallet, short, x), frozen }));
 }
 /// "Resend now": the row's wait is cleared and it is sent at once.
 async function resendNow(wallet, id) {
@@ -1587,25 +1587,29 @@ async function proveFitting(build, options = {}, post = null) {
   }
   throw said(`Proving this spend gave ${attempts.length} proofs, each over the ${limit} bytes Ethereum takes for a forced entry (${attempts.join(', ')} bytes). Nothing was sent. Try again, or send a smaller amount.`, { proofSizes: attempts, limit });
 }
-async function announce(spent, options = {}, wait = true) {
-  checkForcedFits(spent.payload());
-  const payload = hex(spent.payload());
+async function announce(spent, options = {}, wait = true, wallet) {
   const short = options.short || null;
-  const key = options.pending?.repeatSwap && repeatKey(short, { payload });
-  if (key) activeRepeats.add(key);
+  const beforePost = wallet && !options.pending?.combine && typeof options.beforePost === 'function';
+  let key, payload;
+  // Reserve the post before a swap can pay to publish its intent. Hold the
+  // lock through the leader's reply, then release it before receipt polling.
+  const submit = async lock => {
+    if (lock) checkSendLock(short, wallet);
+    if (beforePost) {
+      await options.beforePost();
+      checkSendLock(short, wallet);
+    }
+    checkForcedFits(spent.payload());
+    payload = hex(spent.payload());
+    key = options.pending?.repeatSwap && repeatKey(short, { payload });
+    if (key) activeRepeats.add(key);
+    return postProof(payload, short, options);
+  };
   try {
-    if (options.direct) return await postProof(payload, short, options);
-    // A second tab may try to pay for an Ethereum post while the first
-    // leader request is retrying. Exclude it until that reply is saved,
-    // then release the lock before any receipt polling.
-    const { posted, record, unsaved } = short && options.pending?.kind === 'send'
-      ? await withPostLock(short, lock => {
-        // Send and Combine just checked before calling announce. Only
-        // waiting for a browser lock yields before the draft is saved.
-        if (lock) checkSendLock(short);
-        return postProof(payload, short, options);
-      })
-      : await postProof(payload, short, options);
+    const lockPost = short && options.pending?.kind === 'send' && (!options.direct || beforePost);
+    const result = lockPost ? await withPostLock(short, submit) : await submit();
+    if (options.direct) return result;
+    const { posted, record, unsaved } = result;
     const receipt = wait ? await waitReceipt(record, { ...options, unsaved }) : null;
     // acceptedAt is the page's own clock in ms. The leader reports seconds.
     return { ...posted, acceptedAt: record.acceptedAt, receipt, payload, pending: record };
@@ -2285,9 +2289,11 @@ async function resolveRecipient(raw) {
 // Leader status is separate from an Ethereum post. Even a refused or unsent
 // draft reserves its notes until the post reverts, our scan retires it,
 // or the user explicitly resolves an unconfirmed post.
-function savedSpends(short) {
-  try { return pendingRows(short).filter(x => x.kind === 'send' && !unlockedSwap(x)); }
-  catch { throw said('Cannot check earlier spends. Check browser storage before sending again.'); }
+function savedSpends(short, wallet) {
+  try {
+    return pendingRows(short).filter(x => x.kind === 'send')
+      .map(x => heldPost(wallet, short, x)).filter(x => !unlockedSwap(x));
+  } catch { throw said('Cannot check earlier spends. Check browser storage before sending again.'); }
 }
 const reservesInputs = row => forceOutstanding(row) || !['landed', 'refused', 'unsent'].includes(row.status);
 // In a browser without cross-tab locking, protect a fresh local draft
@@ -2298,14 +2304,15 @@ function askingLeader(row) {
     age >= 0 && age < POST_WINDOW_MS;
 }
 function sendLocked(wallet) {
-  return savedSpends(wallet.shortAddress()).some(reservesInputs);
+  return savedSpends(wallet.shortAddress(), wallet).some(reservesInputs);
 }
-function checkSendLock(short) {
-  if (savedSpends(short).some(reservesInputs)) throw said('An earlier spend is still landing. Check your wallet and refresh before sending again.');
+function checkSendLock(short, wallet) {
+  if (wallet && wallet.shortAddress() !== short) throw said('Wallet changed before posting the spend.');
+  if (savedSpends(short, wallet).some(reservesInputs)) throw said('An earlier spend is still landing. Check your wallet and refresh before sending again.');
 }
 async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
-  checkSendLock(wallet.shortAddress());
+  checkSendLock(wallet.shortAddress(), wallet);
   options.onStage?.('sending', { asset, amount: String(amount), recipient, kind: 'send' });
   // a direct post needs a chain that takes forced entries: not the alpha, and not a frozen one (checked before anything is proven)
   if (options.direct) {
@@ -2352,9 +2359,8 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const build = typed ? () => wallet.exit(terms, bytes(raw, 20), shares, fee) : () => wallet.send(terms, resolved || raw, shares, fee);
   const { spent, posted, attempts } = await proveFitting(build, options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
-    if (typeof options.beforePost === 'function') await options.beforePost();   // exit and call: its intent is published once the proof is made, before the leader is asked
-    checkSendLock(wallet.shortAddress());
-    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: typed ? 'withdraw' : 'send', asset: Number(asset), units: String(value + feeUnits) } });
+    checkSendLock(wallet.shortAddress(), wallet);
+    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: typed ? 'withdraw' : 'send', asset: Number(asset), units: String(value + feeUnits) } }, true, wallet);
   });
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent, proofAttempts: attempts };
@@ -2374,7 +2380,7 @@ function combinePlan(values, fee) {
 }
 async function combine(wallet, asset, options = {}) {
   await scanWallet(wallet);
-  checkSendLock(wallet.shortAddress());
+  checkSendLock(wallet.shortAddress(), wallet);
   const quote = await readV2Fee().catch(() => null);
   if (!quote || feeEntry(quote, Number(asset)).fee == null) throw said('The leader is not answering, so nothing was sent. Try again in a minute.');
   const fee = BigInt(feeEntry(quote, Number(asset)).fee);
@@ -2388,8 +2394,8 @@ async function combine(wallet, asset, options = {}) {
   const pending = { asset: Number(asset), amount: String(merged), recipient: wallet.shortAddress(), kind: 'send', combine: true };
   const { spent, posted, attempts } = await proveFitting(() => wallet.send(terms, wallet.address(), plan.shares, fee), options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
-    checkSendLock(wallet.shortAddress());
-    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: 'combine', asset: Number(asset), units: String(merged + feeUnits) } });
+    checkSendLock(wallet.shortAddress(), wallet);
+    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: 'combine', asset: Number(asset), units: String(merged + feeUnits) } }, true, wallet);
   });
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent, proofAttempts: attempts, merged: String(merged), fee: String(feeUnits), notes: { before: values.length, after: values.length - 1 } };
@@ -2492,6 +2498,16 @@ const saveForceLater = (wallet, short, row, change) => {
   unsavedForces.get(wallet).set(row.payload, { short, forcedAt: row.forcedAt, ...change });
 };
 
+// A review in another tab can only describe what was known at that time.
+// A later hash for this attempt restores the hold even while storage is full.
+// Keep this view local. A review must never authorize a new wallet submission.
+function heldPost(wallet, short, row) {
+  if (row?.forcedOutcome !== 'reviewed' || row.forcedTx) return row;
+  const saved = unsavedForces.get(wallet)?.get(row.payload);
+  return saved?.hash && saved.short === short && saved.forcedAt === row.forcedAt
+    ? { ...row, forcedOutcome: 'unknown' } : row;
+}
+
 function recordForce(short, row, hash, forcedOutcome = null) {
   if (!pendingPut(short, { id: row.id, forcedTx: hash, forcedAt: row.forcedAt, forcedOutcome })) return false;
   if (row.direct && row.activity) addRow(activityStore(), short, { ...row.activity, id: row.id, at: row.forcedAt, marks: marksOf(bytes(row.payload)) });
@@ -2545,6 +2561,7 @@ async function refreshForce(wallet, short, row) {
   // The frozen-state read may have yielded to a scan, another tab or a retry.
   const current = pendingRead(short).find(r => r.id === row.id);
   if (!sameForce(current, row) || current.forcedTx !== row.forcedTx || current.forcedOutcome !== row.forcedOutcome) return;
+  row = heldPost(wallet, short, row);
   if (!forceOutstanding(row) && row.reviewedPosts?.length && await restoreEarlierPost(short, row)) return;
   let hash = row.forcedTx;
   if (reservedForce(row)) {
@@ -2661,7 +2678,7 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
   checkInputs();
   // a second press while the first forced entry is out (or once it is mined) would pay a second escrow for the same spend
   const checkRow = () => {
-    const row = rowOf();
+    const row = heldPost(wallet, short, rowOf());
     if (row && forceOutstanding(row)) {
       if (!row.forcedTx) throw said(POST_UNCERTAIN, { forceUncertain: true });
       throw said(`This spend was already forced on Ethereum (transaction ${String(row.forcedTx).slice(0, 12)}…). It is waiting for a block to take it. No transaction was sent.`);
@@ -2673,10 +2690,14 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
   const fee = await forceFee(c.chain);
   const checkOtherSpends = row => {
     if (row?.kind !== 'send') return;
-    const others = savedSpends(short).filter(r => r.id !== row.id);
+    const others = savedSpends(short, wallet).filter(r => r.id !== row.id);
     if (others.some(forceOutstanding)) throw said('An earlier post is still landing. Check your wallet before posting another spend.');
     if (askingLeader(row)) throw said('A leader may still be receiving this spend. Refresh in a few minutes before posting it yourself.');
-    if (direct && others.some(r => reservesInputs(r) || askingLeader(r))) throw said('An earlier spend is still landing. Check your wallet before posting another spend.');
+    // A draft that no longer holds its inputs may conflict with a newer
+    // leader spend, whether or not the user originally skipped the leader.
+    if ((direct || row.status === 'refused' || row.status === 'unsent') && others.some(r => reservesInputs(r) || askingLeader(r))) {
+      throw said('An earlier spend is still landing. Check your wallet before posting another spend.');
+    }
   };
   // A scan or a different tab can change this attempt while reading the
   // fee, acquiring the lock or presenting the confirmation.
@@ -2745,8 +2766,12 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
       throw said(phase === 'prepare' ? 'Could not prepare the wallet. Nothing was posted.' : 'Wallet declined the request. Nothing was posted.');
     }
     if (typeof txHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txHash)) throw said(POST_UNCERTAIN, { forceUncertain: true });
-    const submitted = reservation();
-    const recorded = submitted ? recordForce(short, submitted, txHash) : rowOf()?.forcedTx || scannedSpend(wallet, p);
+    // After dispatch, accept the late result even if a second tab reviewed
+    // this exact reservation while the wallet prompt was open.
+    const submitted = rowOf();
+    const awaitingHash = sameForce(submitted, attempt) && !submitted.forcedTx &&
+      (submitted.forcedOutcome === 'unknown' || submitted.forcedOutcome === 'reviewed');
+    const recorded = awaitingHash ? recordForce(short, submitted, txHash) : submitted?.forcedTx || scannedSpend(wallet, p);
     if (!recorded) {
       saveForceLater(wallet, short, attempt, { hash: txHash });
       throw said('Could not save the transaction hash. Check your Ethereum wallet and refresh this page. Do not post this spend again.', { txHash, forceUncertain: true });

@@ -139,7 +139,7 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
   const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
   const { readFileSync } = await import('node:fs');
   glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
-  for (const mode of ['self', 'publish', 'local', 'stale', 'empty', 'three', 'short', 'expired', 'retry', 'interrupted', 'failedProof', 'locked', 'changed', 'completed', 'replaced', 'removed', 'added', 'edited']) {
+  for (const mode of ['self', 'publish', 'local', 'stale', 'empty', 'three', 'short', 'expired', 'retry', 'interrupted', 'failedProof', 'locked', 'busy', 'changed', 'completed', 'replaced', 'removed', 'added', 'edited']) {
     const events = [], store = new Map();
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
       getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
@@ -156,7 +156,7 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
         if (mode === 'failedProof') throw Error('proof failed');
         if (mode === 'interrupted') active = false;
         if (mode === 'changed') store.set('tacit-v2-intents:synthetic', '[]');
-        if (mode === 'retry') return { payload: () => new Uint8Array(events.includes('post') ? 399 : 400) };
+        if (mode === 'retry' || mode === 'busy') return { payload: () => new Uint8Array(events.includes('post') ? 399 : 400) };
         let sized = false;
         return { payload() {
           if (sized) { events.push('exit'); throw Error('stop before posting'); }
@@ -202,6 +202,24 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
       publishIntent() { events.push('consent'); active = mode !== 'stale'; return mode !== 'local'; },
       backupIntent(text) { assert.equal(JSON.parse(text).intents[0].escrow, escrow); events.push('backup'); },
     });
+    if (mode === 'busy') {
+      const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const locks = { request(name, options, run) {
+        assert.equal(name, 'tacit-v2-pending:synthetic');
+        assert.equal(options.ifAvailable, true);
+        return run(null);
+      } };
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
+      try {
+        await assert.rejects(exit(), /another tab/i);
+        assert.deepEqual(events, ['consent','prove'], 'check for another post before paying to publish');
+        assert.deepEqual(rows(), []);
+      } finally {
+        if (before) Object.defineProperty(globalThis, 'navigator', before);
+        else delete globalThis.navigator;
+      }
+      continue;
+    }
     if (['completed', 'replaced', 'removed', 'added', 'edited'].includes(mode)) {
       const key = 'tacit-v2-intents:synthetic';
       const old = { ...pending, escrow: other, txHash: '0x' + 'cc'.repeat(32) };
