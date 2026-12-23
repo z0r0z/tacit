@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=28505497';
+} from '/starfish/wallet/starfish-v2.js?cb=0de21d7f';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -108,10 +108,10 @@ async function readWordQuorum(to, selector) {
       const w = strip(x).slice(0, 64).toLowerCase();
       seen.set(w, (seen.get(w) || 0) + 1);
     }
-    // the word most endpoints gave, when at least POOL_QUORUM gave it and more than gave any other: one endpoint that answers otherwise does not stop the wallet
+    // the word most endpoints gave, when at least quorumNeeded() gave it and more than gave any other: one endpoint that answers otherwise does not stop the wallet
     const ranked = [...seen.entries()].sort((x, y) => y[1] - x[1]);
     const [best, n] = ranked[0] || [null, 0];
-    if (n < POOL_QUORUM || (ranked[1] && ranked[1][1] >= n)) throw new Error('Too few Ethereum endpoints agreed on a Starfish contract setting. Try again in a minute; nothing was prepared.');
+    if (n < quorumNeeded() || (ranked[1] && ranked[1][1] >= n)) throw new Error('Too few Ethereum endpoints agreed on a Starfish contract setting. Try again in a minute; nothing was prepared.');
     if (ranked.length > 1) console.warn(`Starfish: ${ranked.slice(1).reduce((t, r) => t + r[1], 0)} Ethereum endpoint(s) gave another value for a contract setting; ${n} agreed and were taken.`);
     return best;
   }
@@ -207,6 +207,9 @@ function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), Bi
 // The fee ceiling (`checkFee`) and the payout the wallet shows read the same terms the shares were made from.
 // With no `readEach` (a host with one endpoint) the one read is used; with it, fewer than two answers is refused.
 const POOL_QUORUM = 2;
+// How many endpoints must agree on a read: POOL_QUORUM, unless the host's `cfg.quorum()` says 1. A host says 1 only where the person chose, by their own
+// setting, to trust the one endpoint they typed (the page's "Trust only my own node"); anything else the host returns, or a throw, stays at POOL_QUORUM.
+const quorumNeeded = () => { try { return typeof cfg.quorum === 'function' && cfg.quorum() === 1 ? 1 : POOL_QUORUM; } catch { return POOL_QUORUM; } };
 const POOL_AGREE_BPS = 50n;
 const poolWorth = (asset, r) => { const t = new AssetTerms(Number(asset), readWord(r), readWord(r, 1)); try { return BigInt(t.paidOut(1_000_000_000n)); } finally { t.free?.(); } };
 async function chainPool(asset, direction = 'deposit', withCap = true) {
@@ -216,7 +219,7 @@ async function chainPool(asset, direction = 'deposit', withCap = true) {
   let poolResult;
   if (typeof cfg.readEach === 'function') {
     const answers = (await cfg.readEach(c.chain, data)).filter((x) => x != null && strip(x).length >= 128);
-    if (answers.length < POOL_QUORUM) throw said('Too few Ethereum endpoints answered for the page to trust the pool rate. Try again in a minute.');
+    if (answers.length < quorumNeeded()) throw said('Too few Ethereum endpoints answered for the page to trust the pool rate. Try again in a minute.');
     const worths = answers.map((r) => poolWorth(asset, r));
     const at = (better) => worths.reduce((best, w, i) => (better(w, worths[best]) ? i : best), 0);
     if (direction === 'spend') {
@@ -340,9 +343,10 @@ async function tacQuote(zap, units) {
       const x = await read(zap, data).catch(() => null);
       if (ok(x)) cost = BigInt(x);
     } else {
-      // as for a route: two endpoints must name about the same price
+      // as for a route: two endpoints must name about the same price (one, where the person trusts only their own)
       const all = (await cfg.readEach(zap, data)).filter(ok).map((x) => BigInt(x)).sort((x, y) => (x < y ? -1 : 1));
-      for (let i = 0; i + 1 < all.length && cost == null; i++) if ((all[i + 1] - all[i]) * 10_000n <= all[i] * SWAP_AGREE_BPS) cost = all[i];
+      if (quorumNeeded() === 1) cost = all[0] ?? null;
+      else for (let i = 0; i + 1 < all.length && cost == null; i++) if ((all[i + 1] - all[i]) * 10_000n <= all[i] * SWAP_AGREE_BPS) cost = all[i];
     }
     return cost == null ? null : { route: bps ? word(bps) : '', max: cost * (10_000n + SWAP_SLIPPAGE_BPS) / 10_000n };
   }));
@@ -392,6 +396,8 @@ async function swapQuote(info, asset, units, deadline) {
   // the price is an endpoint's word, and it bounds what the swap may take: two endpoints must name about the same
   const all = (await cfg.readEach(c.quoter, data)).map(decodeSwapQuote).filter(Boolean).sort((x, y) => (x.max < y.max ? -1 : 1));
   if (!all.length) throw said(none);
+  // where the person trusts only the one endpoint they typed, its answer is the price and the route
+  if (quorumNeeded() === 1) return cheaper(all[0], lido);
   // the route too: it is taken only when two endpoints name the same venue for it, so one endpoint cannot pick the pool
   for (let i = 0; i < all.length; i++) {
     const venue = swapVenue(all[i].route);
@@ -416,7 +422,8 @@ async function lidoQuote(c, units, quorum) {
     if (ok(x)) cost = BigInt(x);
   } else {
     const all = (await cfg.readEach(c.zap, data).catch(() => [])).filter(ok).map((x) => BigInt(x)).sort((x, y) => (x < y ? -1 : 1));
-    for (let i = 0; i + 1 < all.length && cost == null; i++) if ((all[i + 1] - all[i]) * 10_000n <= all[i] * SWAP_AGREE_BPS) cost = all[i];
+    if (quorumNeeded() === 1) cost = all[0] ?? null;
+    else for (let i = 0; i + 1 < all.length && cost == null; i++) if ((all[i + 1] - all[i]) * 10_000n <= all[i] * SWAP_AGREE_BPS) cost = all[i];
   }
   // the room covers Lido's daily rate update landing in between: ETH not needed comes back
   return cost == null ? null : { route: `${LIDO_ROUTE}${addr(c.swapZap)}${word(base)}`, max: cost * (10_000n + SWAP_SLIPPAGE_BPS) / 10_000n };
@@ -676,6 +683,22 @@ function checkExodusPayout(stored, to) {
   const was = String(stored || '').toLowerCase(), now = String(to).toLowerCase();
   if (was && was !== now) throw new Error(`This Starfish key already committed its recovery to ${was}. The chain pays the earliest commitment, so a new commitment to ${now} cannot replace it. Recover to ${was}, or use a different Starfish key. Nothing was sent.`);
 }
+// Waits until the chain's time has passed `target` (the commit's time and the contract's REVEAL_DELAY), then returns readings taken at a settled block that is itself
+// past it. The wallet builds the bind from the readings it is handed and refuses ones from before the delay ("not REVEAL_DELAY old yet"), so the readings taken right
+// after the commit (`first`) are not the ones to bind with: the page that waited an hour in its tab would otherwise fail at the last step and ask to start again.
+async function exodusReadsPast(wallet, calls, minimumByChain, options, target, first) {
+  const chainId = first[0].deployment.chainId;
+  for (;;) {
+    checkAbort(options.signal);
+    const timestamp = blockTime(await blockAt('latest', chainId));
+    if (timestamp >= target) {
+      const reads = await exodusReads(wallet, calls, minimumByChain, options);
+      if (reads[0].now >= target) return reads;
+      options.onStage?.('settling', { reads });   // the latest block is past it but the settled one (a couple of blocks back) is not yet
+    } else options.onStage?.('waiting', { reads: first, target, timestamp });
+    await pause(Number(options.pollMs ?? 10_000));
+  }
+}
 async function exodus(wallet, payout, options = {}) {
   const to = bytes(payout || owner(), 20), deployments = exodusDeployments(), elsewhere = deploymentAddresses(deployments.slice(1));
   await assertPayable(hex(to));
@@ -695,15 +718,9 @@ async function exodus(wallet, payout, options = {}) {
     if (n) minimumByChain.set(Number(call.chainId), n > (minimumByChain.get(Number(call.chainId)) || 0n) ? n : minimumByChain.get(Number(call.chainId)));
   }
   options.onStage?.('reading', { commits: sent });
-  const reads = await exodusReads(wallet, calls, minimumByChain, options);
-  const target = reads[0].committed + BigInt(EXODUS_REVEAL_DELAY);
-  for (;;) {
-    checkAbort(options.signal);
-    const block = await blockAt('latest', reads[0].deployment.chainId), timestamp = blockTime(block);
-    if (timestamp >= target) break;
-    options.onStage?.('waiting', { reads, target, timestamp });
-    await pause(Number(options.pollMs ?? 10_000));
-  }
+  const committed = await exodusReads(wallet, calls, minimumByChain, options);
+  const target = committed[0].committed + BigInt(EXODUS_REVEAL_DELAY);
+  const reads = await exodusReadsPast(wallet, calls, minimumByChain, options, target, committed);
   options.onStage?.('binding', { reads });
   const bind = hex(wallet.exodusBindCall(to, elsewhere, exodusReadings(reads)));
   const binding = await sendExodusTx({ chainId: calls[0].chainId, to: calls[0].to, data: bind }, { label: 'Bind Starfish recovery' });
@@ -946,7 +963,7 @@ async function depositOnChain(r) {
   const words = [];
   if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(c.chain, `0x1808eeb8${key}`)) if (x != null && strip(x).length >= 192) words.push(strip(x).slice(0, 192).toLowerCase()); }
   else { const x = strip(await read(c.chain, `0x1808eeb8${key}`)); if (x.length >= 192) words.push(x.slice(0, 192).toLowerCase()); }
-  const need = typeof cfg.readEach === 'function' ? POOL_QUORUM : 1;
+  const need = typeof cfg.readEach === 'function' ? quorumNeeded() : 1;
   if (words.length < need || new Set(words).size > 1) return null;
   const w = words[0], held = !/^0+$/.test(w.slice(24, 64)), madeAt = Number(BigInt(`0x${w.slice(64, 128)}`));
   const value = { held, madeAt, reclaimAt: held ? madeAt + RECLAIM_AFTER_SECONDS : 0 };
@@ -1532,8 +1549,8 @@ function weiNode(name) {
 }
 async function agreed(to, data) {
   const seen = (await cfg.readEach(to, data)).filter((x) => typeof x === 'string' && /^0x[0-9a-f]*$/i.test(x)).map((x) => x.toLowerCase());
-  const hit = seen.find((x) => seen.filter((y) => y === x).length >= 2);
-  if (!hit) throw new Error('The name could not be checked on two Ethereum endpoints. Try again in a moment.');
+  const hit = seen.find((x) => seen.filter((y) => y === x).length >= quorumNeeded());
+  if (!hit) throw new Error(quorumNeeded() === 1 ? 'The name could not be read from your Ethereum endpoint. Try again in a moment.' : 'The name could not be checked on two Ethereum endpoints. Try again in a moment.');
   return hit;
 }
 async function resolveWeiName(name) {
@@ -2087,13 +2104,13 @@ async function readAgreedWord(to, data) {
   const words = [];
   if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(to, `0x${data}`)) if (x != null && strip(x).length >= 64) words.push(BigInt(`0x${strip(x).slice(0, 64)}`)); }
   else { const x = strip(await read(to, `0x${data}`)); if (x.length >= 64) words.push(BigInt(`0x${x.slice(0, 64)}`)); }
-  if (words.length < (typeof cfg.readEach === 'function' ? POOL_QUORUM : 1)) throw new Error('Too few Ethereum endpoints answered for a price. Try again in a minute; nothing was sent.');
+  if (words.length < (typeof cfg.readEach === 'function' ? quorumNeeded() : 1)) throw new Error('Too few Ethereum endpoints answered for a price. Try again in a minute; nothing was sent.');
   if (words.length === 1) return words[0];
   // A price sets the swap's floor: one endpoint answering high would make the swap revert, one answering low would let it be taken. So the answers
-  // must agree (within POOL_AGREE_BPS of their median, at least POOL_QUORUM of them), and the lowest of those that agree is taken.
+  // must agree (within POOL_AGREE_BPS of their median, at least quorumNeeded() of them), and the lowest of those that agree is taken.
   const sorted = [...words].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), mid = sorted[(sorted.length - 1) >> 1];
   const near = sorted.filter((w) => (w > mid ? w - mid : mid - w) * 10_000n <= mid * POOL_AGREE_BPS);
-  if (near.length < POOL_QUORUM) throw new Error('The Ethereum endpoints disagree about the swap price. Try again in a minute, or change your endpoints; nothing was sent.');
+  if (near.length < quorumNeeded()) throw new Error('The Ethereum endpoints disagree about the swap price. Try again in a minute, or change your endpoints; nothing was sent.');
   return near[0];
 }
 /// The quote of one Curve pool's own view: `get_dy(i, j, dx)`, the dearest answer of the endpoints that agree.
@@ -2482,7 +2499,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodus, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { exodus, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another
