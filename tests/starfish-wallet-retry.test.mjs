@@ -40,3 +40,74 @@ test('a wallet that could not start is made again on the next ask, and works onc
   assert.equal(factory.forRoot(root), second, 'and once it has started it is the one kept');
   assert.ok(reads > 0);
 });
+
+// The factory discards a failed adapter. This is still the same sign-in.
+// Drive the retry timers without another sign-in. Ordinary redraws cannot skip the backoff.
+for (const leaderDown of [true, false]) {
+  test('the wallet retries a failed start even when the leader is ' + (leaderDown ? 'down' : 'up'), async (t) => {
+    const { createV2Ui } = await import('../dapp/starfish/wallet/starfish-v2.js');
+    const timers = [], requests = [], starts = new Set();
+    let down = true, now = Date.now();
+    const timeout = globalThis.setTimeout, clock = Date.now, node = globalThis.__tacitV2, storage = globalThis.localStorage;
+    t.after(() => {
+      globalThis.setTimeout = timeout;
+      Date.now = clock;
+      globalThis.__tacitV2 = node;
+      globalThis.localStorage = storage;
+    });
+    Date.now = () => now;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+      if (![3050, 6050, 12050, 24050, 30050].includes(ms)) return timeout(fn, ms, ...args);
+      const timer = { fn, ms, unref() {} };
+      timers.push(timer);
+      return timer;
+    };
+    globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+    globalThis.__tacitV2 = { enabled: true, routeFetch: async (url, init) => {
+      requests.push(init.method || 'GET');
+      if (down && leaderDown) throw new Error('leader down');
+      const data = url.endsWith('/state') ? { height: 0 } : url.endsWith('/deposits') ? { deposits: [] }
+        : url.endsWith('/fee') ? { assets: [{ asset: 1, fee: '1', cap: '100', pool: '2' }] } : {};
+      return { ok: true, json: async () => data };
+    } };
+    configureV2Wallet({
+      chainId: 1, owner: () => addr('bb'),
+      contracts: { chain: addr('aa'), zap: addr('a1'), boxes: addr('a2'), registry: addr('a3'), tac: null, switchedTac: null, dai: null, wsteth: null, boxHash: null },
+      read: async (_, data) => {
+        if (down) throw new Error('chain down');
+        return data.startsWith('0xb5217bb4') ? '0x' + '0'.repeat(128) : word;
+      },
+    });
+    const real = v2WalletFactory(), session = { v2Root: new Uint8Array(32).fill(leaderDown ? 8 : 9) };
+    const factory = { forRoot(key) {
+      const w = real.forRoot(key);
+      starts.add(w);
+      return w;
+    } };
+    const root = { innerHTML: '', querySelector: () => null, addEventListener() {} };
+    const ui = createV2Ui({ getWallet: () => session, getBinding: () => factory });
+    ui.render({ root });
+    await ui.refresh();
+    const delays = [3050, 6050, 12050, 24050, 30050, 30050];
+    for (const [i, delay] of delays.entries()) {
+      assert.deepEqual(timers.map(t => t.ms), [delay], 'one bounded retry');
+      if (i === 0) ui.render();
+      assert.equal(starts.size, i + 1, 'one wallet start per attempt');
+      assert.equal(ui.state.readFailed, leaderDown);
+      assert.equal(ui.state.balances, null);
+      assert.match(root.innerHTML, /Trying again/);
+      if (!leaderDown) assert.doesNotMatch(root.innerHTML, /leader did not answer/);
+      if (i === delays.length - 1) down = false;
+      now += delay;
+      timers.shift().fn();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(starts.size, delays.length + 1);
+    assert.equal(ui.state.balances?.[1], '0', 'the actual scan completed on its own');
+    assert.equal(ui.state.depositIndex, 'ok');
+    assert.equal(ui.state.readFailed, false);
+    assert.doesNotMatch(root.innerHTML, /Trying again/);
+    assert.deepEqual(timers, []);
+    assert.ok(requests.length && requests.every(method => method === 'GET'));
+  });
+}

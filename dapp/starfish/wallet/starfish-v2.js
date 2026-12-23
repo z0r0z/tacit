@@ -563,7 +563,7 @@ export function confirmV2Spend(i) {
 }
 
 export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
-  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0, depositIndex: '' };
+  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, startFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0, depositIndex: '' };
   let recoveryShown = false;
   let readPromise = null, balanceWallet = null;
   let progressTimer = null;
@@ -585,7 +585,9 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const cancelled = (e) => e?.code === 4001 || /cancel/i.test(String(e?.message || ''));
   const binding = () => {
     const root = getWallet?.()?.v2Root;
-    if (!root) return null;
+    // A redraw during backoff must not start another adapter. A manual
+    // refresh resets readAt, so the visitor can still retry immediately.
+    if (!root || (ui.startFailed && retryTimer && Date.now() - ui.readAt < 10_000)) return null;
     const factory = getBinding?.();
     return factory?.forRoot ? factory.forRoot(root) : factory;
   };
@@ -644,14 +646,14 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   // how many of the leaders took the spend just posted (the one-file page posts to every leader that is on, and its router says so when they have all answered)
   globalThis.addEventListener?.('tacit:v2-post', (e) => { const d = e?.detail; if (d && Number(d.of) > 1) { ui.leaders = { taken: Number(d.taken) || 0, of: Number(d.of) }; if (ui.progress) render(); } });
   if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (!document.hidden && signedIn() && Date.now() - ui.readAt > 20_000) { ui.readAt = 0; refresh(); } schedulePoll(); });
-  const refresh = (afterSwitch = false) => {
+  const refresh = (followUp = null) => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
     const priorLandings = new Map(ui.landed);
     const scanBatch = {};
-    let landed, dropped, stale = false, switched = false;
+    let landed, dropped, stale = false, nextRead = null;
     const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit, scannedSend }) => {
       if (wallet !== binding()) return;
       // A spent input alone cannot identify a deposit. Require its scanned body.
@@ -686,15 +688,38 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       ui.limits = v.limits;
     };
     balancesRead.then((v) => { if (readPromise && v && !ui.balances && wallet === binding()) { showBalances(v); render(); } }, () => {});
-    readPromise = Promise.allSettled([feeRead, stateRead, balancesRead, Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.({ onDepositIndex: ok => { indexOk = ok; } }))]).then(([fee, state, balances, pending, incoming]) => {
+    readPromise = Promise.allSettled([
+      feeRead, stateRead, balancesRead, wallet?.pending?.({ onStage }),
+      wallet?.pendingIncoming?.({ onDepositIndex: ok => { indexOk = ok; } }), wallet?.ready,
+    ]).then(([fee, state, balances, pending, incoming, startup]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
-      if (wallet !== binding()) {
-        // Sign-in can finish while the first public read is in flight. Its
-        // render joined this read, so fetch the new wallet once afterwards.
+      const finishRead = (startFailed) => {
+        ui.readFailed = fee.status !== 'fulfilled' || state.status !== 'fulfilled';
+        ui.startFailed = startFailed;
+        clearTimeout(retryTimer); retryTimer = null;
+        if (ui.readFailed || startFailed) {
+          const wait = Math.min(30_000, 3_000 * 2 ** Math.min(retries++, 4));
+          ui.readAt = Date.now() - 10_000 + wait;   // the same gate applies to draws during backoff
+          retryTimer = setTimeout(() => { retryTimer = null; refresh(); }, wait + 50);
+          retryTimer?.unref?.();
+        } else { retries = 0; ui.readAt = stale ? 0 : Date.now(); }
+        render();
+      };
+      // A rejected start evicts this adapter. Checking binding() first would
+      // create its replacement and mistake a failed start for a sign-in.
+      if (startup.status === 'rejected') {
         clearBalances();
+        return finishRead(true);
+      }
+      const current = binding();
+      if (wallet !== current) {
+        clearBalances();
+        // Follow each change of account. If even the handoff to the next
+        // read returned a different adapter, back off instead of spinning.
+        if (followUp && followUp.wallet !== wallet) return finishRead(true);
         ui.readAt = 0;
-        switched = true;
+        nextRead = { wallet: current };
         return;
       }
       if (balances.status === 'fulfilled' && balances.value) showBalances(balances.value);
@@ -759,19 +784,10 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       }
       if (!stale) ui.depositIndex = indexOk === false || pending.status === 'rejected' || (incoming.status === 'rejected' && !indexOk) ? 'failed' : indexOk ? 'ok' : '';
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
-      // the node's fee and state are what the tile shows first: when either read failed, the next try is soon (3 s, then slower while it keeps failing)
-      ui.readFailed = fee.status !== 'fulfilled' || state.status !== 'fulfilled';
-      clearTimeout(retryTimer); retryTimer = null;
-      if (ui.readFailed) {
-        const wait = Math.min(30_000, 3_000 * 2 ** Math.min(retries++, 4));
-        ui.readAt = Date.now() - 10_000 + wait;   // (the 10 s gate in `refresh` then holds any other render back as long)
-        retryTimer = setTimeout(() => { retryTimer = null; refresh(); }, wait + 50);
-        retryTimer?.unref?.();
-      } else { retries = 0; ui.readAt = stale ? 0 : Date.now(); }
-      render();
+      finishRead(false);
     }).finally(() => {
       readPromise = null;
-      if (switched && !afterSwitch) return refresh(true);
+      if (nextRead) return refresh(nextRead);
       if (stale) refresh();
     });
     return readPromise;
@@ -923,7 +939,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     // the room under the cap is shown only when it matters: the pool is past 80% of its cap, or what is typed would not fit
     const typedIn = (() => { try { return ui.amount ? parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS) : 0n; } catch { return 0n; } })();
     const nearCap = room && room.room != null && (room.room === 0n || room.pool * 5n >= room.cap * 4n || typedIn > room.room);
-    const capLine = !room ? (ui.readFailed ? 'The leader did not answer. Trying again…' : '') : ui.mode !== 'deposit' || !nearCap ? '' : room.room > 0n ? `Room: ${Number(formatValue(room.room, 6)).toLocaleString('en-US', { maximumFractionDigits: 0 })} ${a.symbol}` : `${a.symbol} is full right now`;
+    const capLine = !room ? (ui.readFailed && !ui.startFailed ? 'The leader did not answer. Trying again…' : '') : ui.mode !== 'deposit' || !nearCap ? '' : room.room > 0n ? `Room: ${Number(formatValue(room.room, 6)).toLocaleString('en-US', { maximumFractionDigits: 0 })} ${a.symbol}` : `${a.symbol} is full right now`;
     // Three significant digits: the fee moves with gas, so more would only be noise.
     const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${Number(formatValue(fv)).toLocaleString('en-US', { maximumSignificantDigits: 3 })} ${a.symbol}`;
     const feeMore = !ui.feeOpen ? '' : fv == null ? 'The node has not quoted its fee yet. It is read again in a moment.'
@@ -959,6 +975,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const bindLine = !signed ? '<p class="v2-note">Connect an Ethereum wallet to open your Tacit V2 account.</p>'
       : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
       : !hasRoot() ? (resignable() ? '<p class="v2-note">Sign one message in your wallet to open your Tacit V2 account. It costs no gas. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
+      : ui.startFailed ? '<p class="v2-note">Could not open your Starfish wallet. Trying again…</p>'
       : binding() ? '' : '<p class="v2-note">Opening your account…</p>';
     const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : noteLimit ? 'Above payment limit' : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     const blocked = signed && !ui.busy && (zeroHeld || short || typed === 0n || !!ui.amountError);

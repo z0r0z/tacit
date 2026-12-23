@@ -219,3 +219,68 @@ for (const early of [false, true]) {
     assert.doesNotMatch(m.html(), /Deposit unconfirmed/);
   } finally { m.end(); }
 }
+
+// The next wallet can change again before the first follow-up finishes.
+{
+  const reads = [], release = [];
+  const account = id => ({
+    spendBalances: async () => {
+      reads.push(id);
+      return { balances: { 1: id }, limits: { 1: id } };
+    },
+    pending: ({ onStage }) => new Promise(resolve => {
+      if (id === '3') return resolve([]);
+      release.push(() => {
+        onStage('landed', { id, kind: 'deposit', seen: true, scannedDeposit: true });
+        resolve([{ id, kind: 'deposit', uncertain: true }]);
+      });
+    }),
+    pendingIncoming: async ({ onDepositIndex }) => {
+      onDepositIndex(id === '3');
+      return id === '3' ? [] : [{ asset: 1, value: id }];
+    },
+  });
+  let current = account('1');
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => current });
+  try {
+    const reading = m.ui.refresh();
+    for (const id of ['2', '3']) {
+      await tick();
+      current = account(id);
+      m.ui.render();
+      assert.equal(m.ui.state.balances, null);
+      release.shift()();
+    }
+    await reading;
+    assert.deepEqual(reads, ['1', '2', '3']);
+    assert.equal(m.ui.state.balances[1], '3');
+    assert.equal(m.ui.state.limits[1], '3');
+    assert.equal(m.ui.state.depositIndex, 'ok');
+    assert.equal(m.ui.state.landed.size, 0);
+    assert.deepEqual(m.ui.state.incoming, []);
+    assert.deepEqual(m.ui.state.pending, []);
+    assert.doesNotMatch(m.html(), /Deposit unconfirmed|Final on Ethereum/);
+  } finally { m.end(); }
+}
+
+// An unstable provider must not spin on ever-changing adapters. Refresh
+// should still work as soon as a stable adapter becomes available.
+{
+  let reads = 0, stable = false;
+  const wallet = { balances: async () => ({ 1: '42' }) };
+  const getBinding = () => stable || reads >= 5 ? wallet : {
+    balances: async () => { reads++; return { 1: '99' }; },
+  };
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding });
+  try {
+    await m.ui.refresh();
+    assert.equal(reads, 2, 'one immediate follow-up, then back off');
+    assert.match(m.html(), /Trying again/);
+    assert.equal(m.ui.state.balances, null);
+    stable = true;
+    m.press('data-v2-refresh');
+    await tick();
+    assert.equal(m.ui.state.balances[1], '42');
+    assert.doesNotMatch(m.html(), /Trying again/);
+  } finally { m.end(); }
+}
