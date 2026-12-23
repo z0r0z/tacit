@@ -37,6 +37,7 @@
   <div id="p-receive" hidden></div>
   <div id="p-settings" hidden>
     <div class="phead"><h2 class="ph">Settings</h2><button type="button" class="link" data-back>Done</button></div>
+    <details id="d-walkaway"><summary>If Tacit goes away</summary><div id="p-walkaway"></div></details>
     <details id="d-leaders"><summary>Leaders</summary><div id="p-leaders"></div></details>
     <details id="d-force"><summary>Post a spend to Ethereum yourself</summary><div id="p-force"></div></details>
     <details id="d-endpoints"><summary>Ethereum endpoints</summary>
@@ -63,6 +64,9 @@
   <details class="about"><summary>About Tacit V2 (Starfish)</summary>
     <details><summary>How it works</summary>
       <p>You hold a private balance of ETH, TAC, DAI and wstETH. A deposit moves coins into the pool. A send pays another Tacit V2 address privately. A withdrawal pays out to an Ethereum address. Your account comes from one signature by your Ethereum wallet, or from a 24-word recovery phrase if you choose one, and your keys and every proof are made in this page. A leader puts spends into blocks, and each block lands on Ethereum with its proofs, which the contract checks.</p>
+    </details>
+    <details><summary>If Tacit goes away, can I still get my money out?</summary>
+      <p>Yes. The contract on Ethereum holds your balance, so Tacit going away does not take it with it. You can send through a different leader, post a spend to Ethereum yourself when no leader will take it, and, if blocks stop for good, freeze the chain and take your balance out with the emergency exit. The exit needs the frozen state from one leader, which can be one you run yourself. An exit with no leader at all is not built yet. Settings → If Tacit goes away has the buttons.</p>
     </details>
     <details><summary>Can I earn by holding?</summary>
       <p>You can, if others use the pool. Every send and withdrawal leaves a small base fee in the pool, and every withdrawal also leaves 0.1%. That raises the value of everyone's balance a little each time. Deposit fees go to the leader, not the pool. Hold long enough and what you earn can be more than your withdrawal costs, but it depends on how busy the pool is.</p>

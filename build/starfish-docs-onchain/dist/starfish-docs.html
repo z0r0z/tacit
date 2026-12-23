@@ -173,7 +173,7 @@ pre code { padding: 0; background: none; overflow-wrap: normal; }
 <p>This page is a snapshot of the Starfish beta docs, including the section For researchers, kept as an ERC-8244 page so it can be read without tacit.finance. It has three parts: <a href="#part-docs">the docs</a> (<a href="#researchers">For researchers</a> is in it), <a href="#part-how">how it works</a> and <a href="#part-privacy">privacy</a>.</p>
 <p>It loads nothing: no script, no font, no image. Its links go to tacit.finance, GitHub and IPFS; they are plain links to pages that may have changed since. The numbers, hashes and addresses written on this page are those of the snapshot. If this page and the code disagree, the code is right.</p>
 <p>The pages it was made from, by SHA-256 of each file in the repository <code>z0r0z/tacit</code>:</p>
-<ul><li><code>dapp/starfish/docs/index.html</code> <code>43f7d7f82f82bc4dfa42368dffb1d2b62618306ce3434f2b8ab2fef2ef8666d4</code></li><li><code>dapp/starfish/docs/how-it-works/index.html</code> <code>635d93f4e515f893125230123191e3da8f034b2ea0d02570900abea3a373709f</code></li><li><code>dapp/starfish/docs/privacy/index.html</code> <code>2ebbad6321df1edd911af3153ac88bf6a4f3635c1b27e0544e60e0ce4e4f58f9</code></li></ul>
+<ul><li><code>dapp/starfish/docs/index.html</code> <code>a23598f302ae248732aba513064ac8f1253f923d720da57f4f78e3215fa5a9d8</code></li><li><code>dapp/starfish/docs/how-it-works/index.html</code> <code>635d93f4e515f893125230123191e3da8f034b2ea0d02570900abea3a373709f</code></li><li><code>dapp/starfish/docs/privacy/index.html</code> <code>2ebbad6321df1edd911af3153ac88bf6a4f3635c1b27e0544e60e0ce4e4f58f9</code></li></ul>
 <p>The tooling that built it, and how to check it against the contract that stores it, is in <code>build/starfish-docs-onchain/README.md</code> of the same repository.</p>
 </div></aside>
 <main id="main">
@@ -459,9 +459,9 @@ pre code { padding: 0; background: none; overflow-wrap: normal; }
             </ul></div>
             <div class="shelfgroup"><h3>Reproduce the app (one file)</h3><ul class="links">
               <li><a href="https://tacit.finance/starfish/app/">The app as one file: download, hash and how to rebuild it</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/tree/e09549f4f91e98d5c7784b22a81661e5b35dcf1a/build/tacit-v2-dapp"><span>Build source at commit <code>e09549f4</code></span></a></li>
-              <li><a href="https://tacit.finance/starfish/app/SHA256SUMS"><span>SHA-256 of the file <code>ca1350c99d0a…4c56d8</code>: the same bytes on Node 20, 22 and 24</span></a></li>
-              <li><a href="https://ipfs.filebase.io/ipfs/QmZHwphgSzZ6tPdztLWk5i37FzXBfeNkpevZXd6kkGk2Ud"><span>IPFS pin of the same file (<code>QmZHwphgSzZ6…</code>)</span></a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/63d9458b34f9a78a9575c81967f7e90aeb5d1e08/build/tacit-v2-dapp"><span>Build source at commit <code>63d9458b</code></span></a></li>
+              <li><a href="https://tacit.finance/starfish/app/SHA256SUMS"><span>SHA-256 of the file <code>e2610441ae56…43e088</code>: the same bytes on Node 20, 22 and 24</span></a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP"><span>IPFS pin of the same file (<code>QmW9bzoyQEfq…</code>)</span></a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/build/tacit-v2-dapp/README.md">What the file contacts, how it keeps data and how to rebuild it</a></li>
             </ul></div>
             <div class="shelfgroup"><h3>Check the privacy package</h3><ul class="links">
@@ -485,15 +485,16 @@ pre code { padding: 0; background: none; overflow-wrap: normal; }
               <li><a href="https://tacit.finance/starfish/app/">Download page, with the file's hash and how to check it</a></li>
               <li><a href="https://tacit.finance/starfish/app/tacit-v2.html">tacit-v2.html</a></li>
               <li><a href="https://tacit.finance/starfish/app/SHA256SUMS">SHA256SUMS: the hash of that file</a></li>
-              <li><a href="https://ipfs.filebase.io/ipfs/QmZHwphgSzZ6tPdztLWk5i37FzXBfeNkpevZXd6kkGk2Ud"><span>The same file in IPFS (CID <code>QmZHwphgSzZ6tPdztLWk5i37FzXBfeNkpevZXd6kkGk2Ud</code>)</span></a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP"><span>The same file in IPFS (CID <code>QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP</code>)</span></a></li>
             </ul></div>
             <div class="shelfgroup"><h3>Guides</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md">Self-host guide: from disk, on localhost, on IPFS, your own node and leader</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/build/tacit-v2-dapp/README.md">The build: what the file contacts, how it keeps data, how to rebuild it</a></li>
             </ul></div>
           </div>
-          <p class="fine">Rebuild it and get the same file: <code>git checkout e09549f4f91e98d5c7784b22a81661e5b35dcf1a</code>, then <code>npm ci</code> and <code>node build/tacit-v2-dapp/build.mjs</code>. The hash is <code>ca1350c99d0ae00f5d33931cc4e8418b72496c95e04125c8f4dac11cae4c56d8</code>, the same on Node 20, 22 and 24 with the esbuild version in <code>package-lock.json</code>. The same bytes are pinned in IPFS (CID <code>QmZHwphgSzZ6tPdztLWk5i37FzXBfeNkpevZXd6kkGk2Ud</code>): fetch them from a gateway and hash them, or run <code>ipfs add --only-hash tacit-v2.html</code> on your copy and compare the CID.</p>
+          <p class="fine">Rebuild it and get the same file: <code>git checkout 63d9458b34f9a78a9575c81967f7e90aeb5d1e08</code>, then <code>npm ci</code> and <code>node build/tacit-v2-dapp/build.mjs</code>. The hash is <code>e2610441ae56b7815f7a2e44e6f58cad350bf1c1d99becaf97ef47f17f43e088</code>, the same on Node 20, 22 and 24 with the esbuild version in <code>package-lock.json</code>. The same bytes are pinned in IPFS (CID <code>QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP</code>): fetch them from a gateway and hash them, or run <code>ipfs add --only-hash tacit-v2.html</code> on your copy and compare the CID.</p>
           <p class="fine">Check the file with <code>shasum -a 256 -c SHA256SUMS</code> next to it, and compare the hash with a second source: a rebuild from the commit the file names (under "Verify this file" in the app), or the release notes. Open it by double-clicking it, or serve its folder on your own computer and use <code>http://localhost</code>. Under Settings you can add your own Ethereum node, switch the house leader off and add your own. Sign in with your wallet or a 24-word phrase only on a copy you trust: the app asks first on a host it does not know. A copy of the app on Ethereum, as an ERC-8244 page of the tacit.wei line, is being prepared; nothing is stored on chain yet. The app is a beta, and the limits above and under <a href="#researchers">For researchers</a> apply to it too.</p>
+          <p class="fine"><b>If Tacit goes away.</b> The first section of Settings gathers the ways out: send to a leader of your own and switch the house leader off; post a spend to Ethereum yourself when no leader answers (the card offers it after about five minutes, and Settings an hour after a leader took a spend that no block has taken); the emergency exit if blocks stop for good (a freeze after 30 days, then your payout address is committed, bound an hour later and paid out a day after that); and your own Ethereum node. We rehearsed all of it on a fork of the beta, with the file opened from disk, Tacit's servers blocked and one leader running on the same computer. The block proofs were stubbed there, so it tests the app and the contract's timing, not the prover. Not built yet: an exit with no leader at all. It still asks a leader, any one, for the frozen state and the proofs that a note is unspent, and Ethereum checks what it gets.</p>
         </section>
       </div>
     </div>
