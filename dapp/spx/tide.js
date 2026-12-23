@@ -322,7 +322,8 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
   say('Proving the deposit on this device…');
   await wallet.completeBox(MOVE_BASE + n, TIDE.asset, units, {
-    refund: box, tip, tipTo: q?.relay ?? null, read: c.read, timeoutMs: 1,
+    // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
+    refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1,
     onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); },
     ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
   });

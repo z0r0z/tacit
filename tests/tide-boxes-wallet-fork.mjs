@@ -2,7 +2,7 @@
 // mainnet FORK (a local anvil forked from our own node): dapp/spx/tide.js completes a box filled with real SPX and ETH into a TidePool
 // deposit through a stand-in relay, then takes what the completion left out of the box. What it proves is that what the wallet signs is what
 // TideBoxes checks: the EIP-712 domain, the Complete and Reclaim messages with the box's epoch, the box's address and its owner key.
-//   TIDE_CONTRACTS=<contracts/starfish of branch starfish-spx-lp> node tests/tide-boxes-wallet-fork.mjs
+//   TIDE_CONTRACTS=<contracts/starfish of branch tidepool-live> node tests/tide-boxes-wallet-fork.mjs
 // Needs: anvil and forge (foundry), network to our node. Throwaway keys only; nothing touches mainnet. Kills only the anvil it started.
 // The chain's verifier is a stub that accepts any block and no leader runs: a deposit is made, never landed.
 import { spawn, execFileSync } from 'node:child_process';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { register } from 'node:module';
 
 const CONTRACTS = process.env.TIDE_CONTRACTS;
-if (!CONTRACTS) { console.error('Set TIDE_CONTRACTS to the contracts/starfish folder of branch starfish-spx-lp.'); process.exit(2); }
+if (!CONTRACTS) { console.error('Set TIDE_CONTRACTS to the contracts/starfish folder of branch tidepool-live.'); process.exit(2); }
 const PORT = Number(process.env.FORK_PORT || 18961);
 const FORK_URL = process.env.FORK_URL || 'https://node.tacit.finance/eth';
 const LOCAL = `http://127.0.0.1:${PORT}`;

@@ -114,7 +114,7 @@ await check('the move runs the V1 steps in order, sends every SPX note and only 
   assert.equal(index, M.MOVE_BASE + 3);
   assert.equal(asset, 1);
   assert.equal(opts.refund, BOX, 'the box is its own refund address');
-  assert.equal(opts.tip, 0n); assert.equal(opts.tipTo, null); assert.equal(opts.submit, undefined, 'no relay: the reader\'s wallet sends it');
+  assert.equal(opts.tip, 0n); assert.equal(opts.tipTo, '0x' + '99'.repeat(20), 'it names the reader\'s own account, the only one the boxes contract lets send it'); assert.equal(opts.submit, undefined, 'no relay: the reader\'s wallet sends it');
   const made = (r.box.eth + r.box.spx) * 10n ** 9n * M.TIDE.scale;
   assert.equal(units, M.unitsFor(made));
   assert.deepEqual(r.job.done, r.job.steps.map((s) => s.id));
