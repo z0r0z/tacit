@@ -3,6 +3,7 @@
 //   node tests/spx-tide-move.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import * as LP from '../dapp/spx/tide-lp.js';
 
 const BOX = '0x' + '22'.repeat(20), ZAP = '0x' + '2a'.repeat(20), SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', PAIR = '0x52c77b0cb827afbad022e6d6caf2c44452edbc39';
 const WRAP = '0x' + '77'.repeat(20);
@@ -11,6 +12,7 @@ globalThis.__tideStubs = {
   walletRpcFetch: (id, opts = {}) => { sensitive.push(opts.sensitive?.()); return 'routed'; },
   apiFetch: () => () => Promise.reject(new Error('unused')),
   jsonRpc: () => async () => { throw new Error('the test gives its own chain'); },
+  poolLive: LP.poolLive, selectorsWith: LP.selectorsWith,
 };
 const deployment = { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20), zap: ZAP, wrapper: WRAP, tokens: [WRAP, '0x' + '02'.repeat(20), '0x' + '03'.repeat(20), '0x' + '04'.repeat(20)] };
 const load = async (dep) => {

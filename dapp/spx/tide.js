@@ -11,19 +11,25 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
+import { poolLive, selectorsWith } from '/spx/tide-lp.js?cb=00000000';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
 const MAINNET = {
   chainId: 1,
   asset: 1,
-  chain: null,
-  boxes: null,
-  zap: null,
-  wrapper: null,
-  tokens: null,
+  // the Tide Pool's final mainnet addresses (vanity, fixed before deploy). Whether they hold code yet is asked of Ethereum when the page opens (tideLive), so the
+  // page turns itself on once the contracts are deployed, with no edit and no rebuild.
+  chain: '0x0000000042f1e6b752c846853c337fa0d767004d',
+  boxes: '0x000000eb141189ceff8fd5269b91c22f9dde075c',
+  zap: '0x000000cedfcb50ffff83c49061a90233f0f18128',
+  wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5',
+  // the slots' tokens, in slot order: tSPXLP, the PEPE/WETH pair itself, BOLD, tTACLP
+  tokens: ['0x0000004e95b6bd00d318551d91a879d0c0cd06e5', '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f', '0x6440f144b7e50d6a8439336510312d2f54beb01d', '0x0000000ca78696ca0b994db9def34da83b3a5df0'],
   registry: null,
-  born: null,
+  seats: '0x000000a97b7798ab0a1ee1146b455ff287b6d08d',
+  // no block before this can hold the Tide Pool (the head when the addresses were fixed): the wallet reads its logs from here
+  born: 26_692_000,
   node: 'https://api.tacit.finance/tide',
   // the relay that sends completions and is paid from the box (server/tide-move.mjs, through the private route); null: the reader's wallet sends it
   relay: '/tide-move',
@@ -32,6 +38,16 @@ const MAINNET = {
   weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
   // the slot's token is the pair's LP held at 10^4 (ScaledToken): one LP base unit is SCALE of it
   scale: 10_000n,
+  // the zaps, exit boxes and tokens of each slot. SPX/ETH (1) is the launch; PEPE (2) and TAC (4) are built the same way and not shown; BOLD (3) is supported, never shown.
+  slots: {
+    1: { key: 'spxlp', name: 'SPX/ETH', advertised: true, tokenSymbol: 'SPX', tokenDecimals: 8, token: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', pair: '0x52c77b0cb827afbad022e6d6caf2c44452edbc39',
+      zap: '0x000000cedfcb50ffff83c49061a90233f0f18128', wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5', exitBoxes: '0x00000021b7aab53dd3f32950aadc6079bf681a53' },
+    2: { key: 'pepelp', name: 'PEPE/ETH', advertised: false, tokenSymbol: 'PEPE', tokenDecimals: 18, token: '0x6982508145454ce325ddbe47a25d4ec3d2311933', pair: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f',
+      zap: '0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1', wrapper: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f', exitBoxes: '0x00000061df62aa831bc4371bb4ff63fe21f72f1c' },
+    3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d' },
+    4: { key: 'taclp', name: 'TAC/ETH', advertised: false, tokenSymbol: 'TAC', tokenDecimals: 18, token: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', pool: '0x0155358241411db868ba714ae7c83a27087e3d6e',
+      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10 },
+  },
 };
 export const TIDE = Object.freeze({ ...MAINNET, ...(globalThis.__tacitTide?.deployment || {}) });
 export const TIDE_ASSETS = Object.freeze([
@@ -46,11 +62,35 @@ export const UNIT = 10n ** 10n;
 // the rest goes back into the box as LP, and the next move takes it first
 export const ROOM_BPS = 10n;   // also the most a sandwich of the completion can take (the box value above the signed deposit)
 const FLAG = 'tacit-tide';
-export const deployed = () => !!TIDE.chain && !!TIDE.boxes && !!TIDE.zap && Array.isArray(TIDE.tokens);
-/// Shown on the SPX page: always once deployed; before then only to a browser with localStorage['tacit-tide'] = '1' (the plan, no button).
+const addressesSet = () => !!TIDE.chain && !!TIDE.boxes && !!TIDE.zap && Array.isArray(TIDE.tokens);
+// A deployment a local stack or a fork names (globalThis.__tacitTide.deployment) is taken as it is. The mainnet one is only as live as Ethereum says: `tideLive()` asks it,
+// and until it has said yes the page shows nothing new.
+const INJECTED = !!globalThis.__tacitTide?.deployment;
+const injected = () => INJECTED;
+let LIVE = null, liveAsked = 0;
+export const deployed = () => addressesSet() && (injected() || LIVE === true);
+/// Whether the Tide Pool is on mainnet and answering: it has code, and `height()` and `state()` read. Asked through the private route (the chain reader below); a yes is kept for the
+/// page's life, a no is asked again after a minute. A page leaves this running on a timer, so it opens by itself once the contracts are deployed.
+export async function tideLive({ c = chainOf(), sel = null, force = false } = {}) {
+  if (!addressesSet()) return false;
+  if (injected()) return true;
+  if (LIVE === true) return true;
+  if (!force && LIVE === false && Date.now() - liveAsked < 60e3) return false;
+  liveAsked = Date.now();
+  const s = sel || selectorsWith((await import('/vendor/tacit-deps.min.js')).keccak_256);
+  LIVE = await poolLive(c, TIDE, s);
+  return LIVE;
+}
+/// Shown on the SPX page: once the Tide Pool is on chain (`tideLive`); before then only to a browser with localStorage['tacit-tide'] = '1' (the plan, no button).
 export function tideOpen(storage = globalThis.localStorage) {
   if (deployed()) return true;
   try { return storage?.getItem(FLAG) === '1'; } catch { return false; }
+}
+/// The addresses a payout is lost at: everything the zaps and exit boxes refuse, over every slot.
+export function deadEnds() {
+  const out = new Set([TIDE.weth, TIDE.chain, TIDE.boxes, '0x000000000022d473030f116ddee9f6b43ac78ba3', '0x' + '0'.repeat(40)]);
+  for (const s of Object.values(TIDE.slots || {})) for (const a of [s.zap, s.pair, s.pool, s.token, s.wrapper, s.exitBoxes]) if (a) out.add(a);
+  return [...out].filter(Boolean).map((a) => String(a).toLowerCase());
 }
 
 const lc = (x) => String(x).toLowerCase();
@@ -80,10 +120,12 @@ export function planMove(h, now = Math.floor(Date.now() / 1000), pick = () => tr
   const spx = sum(notes, (n) => n.units) + sum(out, (x) => x.spx);
   const eth = sum(out.filter((x) => x.otherKind === 'eth'), (x) => x.other);
   const tac = sum(out.filter((x) => x.otherKind === 'tac'), (x) => x.other);
+  // unclaimed TAC rewards of the farm positions that leave: leaving a farm gives up what is not claimed, so the host claims first when it is worth the relay's fee
+  const pending = sum(open, (x) => x.pending);
   if (spx > 0n) steps.push({ id: 'spx', kind: 'spx' });
   if (eth > 0n) steps.push({ id: 'eth', kind: 'eth' });
   if (spx > 0n || eth > 0n) steps.push({ id: 'box', kind: 'box' });
-  return { steps, spx, eth, tac, kept };
+  return { steps, spx, eth, tac, pending, kept };
 }
 const PAIR_WORD = (pair) => String(pair || '').replace(/cETH/g, 'ETH');
 export function stepLabel(s) {
@@ -235,7 +277,10 @@ export function loadWallet(host) {
       chainId: TIDE.chainId,
       storeTag: 'tide',
       assets: TIDE_ASSETS,
-      contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true },
+      contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true,
+        // the LP zaps by slot, the token each takes in, and where a payout or change is lost (the wallet refuses them as a refund or exit address)
+        zaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
+        payTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap && x.token).map(([k, x]) => [k, x.token])), deadEnds: deadEnds() },
       keccak: d.keccak_256,
       owner: () => host.address(),
       read: c.read,
@@ -485,12 +530,20 @@ export function sigText(base, decimals, digits = 4) {
   return amountText(b, decimals, Math.min(decimals, Math.max(2, lead + digits)));
 }
 
+/// The panel's styles, put in the page once (the Join and Leave panel shares them).
+export function ensureStyle() { if (!document.getElementById('tide-css')) document.head.append(el('style', { id: 'tide-css' }, STYLE)); }
+let selCache = null;
+/// The selectors the page calls with, from its own hash.
+export async function selectors() { return (selCache ||= import('/vendor/tacit-deps.min.js').then((d) => selectorsWith(d.keccak_256))); }
+/// The element helper the panels build with.
+export { el };
+
 const mounted = new WeakMap();
 /// Draws the Tide Pool panel into `root`. Called again it repaints with the page's current holdings.
 export function mountTide(root, host) {
   let m = mounted.get(root);
   if (m) { m.host = host; m.look(); return m; }
-  if (!document.getElementById('tide-css')) document.head.append(el('style', { id: 'tide-css' }, STYLE));
+  ensureStyle();
   const S = { plan: null, holdings: null, worth: null, busy: false, msg: '', marks: {}, job: null, off: new Set(), done: null, painted: null, boxes: null, refunds: [], boxesAt: 0, tip: null };
   root.classList.add('tide');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.td-say'); if (p) p.textContent = S.msg; };
@@ -606,6 +659,8 @@ export function mountTide(root, host) {
   }
   function paint() {
     const h = m.host, p = S.plan, job = S.job;
+    // nothing here to move, no move under way and nothing left in a box: the panel makes way for Join and Leave
+    root.hidden = !!(h.pub() && p && !p.steps.length && !p.kept.length && !job && !S.done && !(S.boxes || []).length && !S.refunds.length);
     const key = JSON.stringify([!!h.pub(), S.busy, S.done && 1, job && job.done, p && [String(p.spx), String(p.eth), String(p.tac), p.steps.length, p.kept.length], S.worth && [String(S.worth.lp), String(S.worth.spx), String(S.worth.eth)], [...S.off], S.marks, !!h.root?.(), S.boxes && S.boxes.map((b) => [b.address, String(b.made)]), S.refunds.map((r) => [r.id, r.now, r.madeAt]), S.tip != null && String(S.tip)]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
@@ -613,7 +668,11 @@ export function mountTide(root, host) {
     sea.innerHTML = `${WAVE}${WAVE}${STAR}`;
     sea.prepend(el('h2', {}, 'TIDE POOL', el('span', {}, 'SPX THAT EARNS WHILE IT HIDES')));
     const body = [];
-    body.push(el('p', {}, 'Your SPX becomes SPX/ETH liquidity in a private pool. It earns the pair\'s trading fees and a share of every private send\'s fee. One press moves it all; your V1 pool does the first steps, the Tide Pool the last.'));
+    body.push(el('p', {}, 'Holding SPX in the V1 pool? One press moves it into the Tide Pool as private SPX/ETH liquidity, which earns the pair\'s trading fees and a share of every private send\'s fee. Your V1 pool does the first steps, the Tide Pool the last.'));
+    body.push(el('ul', { class: 'td-what' },
+      el('li', {}, el('b', {}, 'SPX in the V1 pool:'), ' your private SPX notes move whole; the SPX is turned into SPX/ETH liquidity for you.'),
+      el('li', {}, el('b', {}, 'SPX/ETH liquidity in V1:'), ' taken out, and its SPX and ETH move in together.'),
+      el('li', {}, el('b', {}, 'SPX in a V1 farm:'), ' taken out of the farm first. Unclaimed TAC rewards are claimed before you leave, when they are worth more than the relay\'s fee; a smaller amount is given up.')));
     if (!h.pub()) {
       body.push(el('button', { type: 'button', class: 'td-go', onclick: () => h.signIn() }, 'SIGN IN TO SEE YOUR SPX'));
     } else if (S.done) {
@@ -623,7 +682,7 @@ export function mountTide(root, host) {
     } else {
       const spxBase = p.spx * h.scale('spx'), ethBase = p.eth * h.scale('eth');
       const from = el('div', { class: 'td-side' }, el('small', {}, 'IN YOUR V1 POOL'), el('strong', {}, `${amountText(spxBase, 8, 2)} SPX`),
-        p.eth > 0n ? el('em', {}, `+ ${amountText(ethBase, 18, 4)} ETH beside it`) : null, p.tac > 0n ? el('em', {}, `${amountText(p.tac, 8, 2)} TAC stays in V1, private`) : null);
+        p.eth > 0n ? el('em', {}, `+ ${amountText(ethBase, 18, 4)} ETH beside it`) : null, p.tac > 0n ? el('em', {}, `${amountText(p.tac, 8, 2)} TAC from SPX/TAC liquidity stays in V1, private: only SPX and ETH move`) : null);
       const to = el('div', { class: 'td-side to' }, el('small', {}, 'IN THE TIDE POOL'),
         el('strong', {}, S.worth?.lp ? `≈ ${sigText(S.worth.lp, 18)} LP` : 'SPX/ETH LP'),
         S.worth?.lp ? el('em', {}, `worth ≈ ${amountText(S.worth.spx, 8, 0)} SPX + ${amountText(S.worth.eth, 18, 4)} ETH, earning`) : el('em', {}, 'earning fees, private'));
@@ -634,6 +693,7 @@ export function mountTide(root, host) {
         el('input', { type: 'checkbox', checked: !S.off.has(id), disabled: S.busy, onchange: (e) => { if (e.target.checked) S.off.delete(id); else S.off.add(id); look(); } }), el('span', {}, t)))))));
       const steps = job ? job.steps : p.steps;
       if (steps.length) body.push(el('ol', { class: 'td-steps' }, ...steps.map((s) => el('li', { 'data-id': s.id, 'data-s': job?.done.includes(s.id) ? 'done' : S.marks[s.id] || null }, stepLabel(s)))));
+      if (p.pending > 0n) body.push(el('p', { class: 'td-small' }, `Unclaimed TAC rewards on the farms that move: ${amountText(p.pending, 8, 4)} TAC. They are claimed first when they are worth more than the relay\'s fee; anything under that is given up when a farm is left.`));
       for (const k of p.kept) body.push(el('p', { class: 'td-small' }, `A farm position is bonded until ${new Date(k.until * 1000).toLocaleString()}; it moves once it is free.`));
       const ready = deployed();
       body.push(el('button', { type: 'button', class: 'td-go', disabled: S.busy || !ready || (!steps.length && !job) }, !ready ? 'OPENS WHEN THE TIDE POOL IS LIVE' : S.busy ? 'MOVING…' : job ? 'GO ON WITH THE MOVE' : 'MOVE IT ALL TO THE TIDE POOL'));

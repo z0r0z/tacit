@@ -17019,11 +17019,28 @@ if (poolV2Enabled()) {
 // (exitPosition, stepTakeOut, and a whole-note withdrawal through proveOr), each paid to a deposit box of the sign-in's Tide Pool keys (its v2 root,
 // as pool v2 takes it); the module holds the Tide Pool side. Drawn again when the sign-in changes.
 if (SPXP) import('/spx/tide.js?cb=5f0a95cb').then(async (m) => {
-  if (!m.tideOpen()) return;
+  // The panels open by themselves once the Tide Pool is on mainnet: its address is asked of Ethereum (through the private route) when the page opens and every 90 seconds
+  // after, and until it has code and answers, nothing new is drawn (a browser with localStorage "tacit-tide" = "1" sees the move's plan alone).
+  if (!m.tideOpen()) {
+    let waiting = false;
+    const t = setInterval(async () => { if (document.hidden || waiting) return; waiting = true; try { if (await m.tideLive()) { clearInterval(t); startTide(m); } } catch { /* asked again */ } waiting = false; }, 90e3);
+    if (await m.tideLive().catch(() => false)) { clearInterval(t); startTide(m); }
+    return;
+  }
+  await startTide(m);
+  if (!m.deployed()) {
+    // shown by the flag before the pool was on chain: the Join and Leave panel joins it once it is
+    const t = setInterval(async () => { if (!document.hidden && await m.tideLive().catch(() => false)) { clearInterval(t); TIDE_P.lp?.(); } }, 90e3);
+  }
+}).catch(() => {});
+async function startTide(m) {
+  if (TIDE_P.started) return;
+  TIDE_P.started = true;
   const [r, cr] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js')]);
   const sec = document.createElement('section'), panel = document.createElement('div'), st = document.createElement('div');
   sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool'); st.className = 'status'; st.id = 'tide-st'; st.setAttribute('role', 'status');
-  sec.append(panel, st);
+  const lpPanel = document.createElement('div');
+  sec.append(panel, lpPanel, st);
   const at = $('.hero');
   if (at) at.after(sec); else ($('#main') || document.body).append(sec);
   const spxK = `xp${SPX_A}`, lcs = (x) => String(x || '').toLowerCase();
@@ -17061,7 +17078,7 @@ if (SPXP) import('/spx/tide.js?cb=5f0a95cb').then(async (m) => {
       return {
         spx: notesOf(spxK),
         lps: pools.flatMap((p) => lpNotes.filter(isLp(p)).map((n) => ({ key: kNote(n), pid: p.pid, pair: p.pair, units: BigInt(n.value), ...split(p, n.value) }))),
-        farms: (FARM.positions || []).flatMap((pos) => { const p = pools.find((q) => lcs(q.lpAsset) === lcs(pos.lpAsset)); return p && !takenByOther(null, kPos(pos)) ? [{ key: pos.receiptLeaf, pid: p.pid, pair: p.pair, shares: big(pos.shares), unlockAt: Number(pos.unlockAt || 0), ...split(p, big(pos.shares) || 0n) }] : []; }),
+        farms: (FARM.positions || []).flatMap((pos) => { const p = pools.find((q) => lcs(q.lpAsset) === lcs(pos.lpAsset)); return p && !takenByOther(null, kPos(pos)) ? [{ key: pos.receiptLeaf, pid: p.pid, pair: p.pair, shares: big(pos.shares), unlockAt: Number(pos.unlockAt || 0), pending: big(pos.pendingUnits) || 0n, ...split(p, big(pos.shares) || 0n) }] : []; }),
       };
     },
     spxNotes: async () => notesOf(spxK), ethNotes: async () => notesOf('eth'),
@@ -17072,10 +17089,13 @@ if (SPXP) import('/spx/tide.js?cb=5f0a95cb').then(async (m) => {
     rescan: () => scanPrivate(true).catch(() => {}),
   };
   let shownFor;
-  TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); };
+  // Join and Leave (any holder, not only V1): drawn once the pool is on chain
+  let lpMount = null;
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=00000000')).mountTideLp; lpMount(lpPanel, host); };
+  TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
   TIDE_P.look();
-  setInterval(() => { if (!document.hidden) m.mountTide(panel, host); }, 60e3);
-}).catch(() => {});
+  setInterval(() => { if (!document.hidden) { m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); } }, 60e3);
+}
 if (document.documentElement.dataset.page === 'spx') {
   const SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c';
   if (!(SWC.url && SWC.ask)) SWC.ask = xtShieldAsk(SPX);
