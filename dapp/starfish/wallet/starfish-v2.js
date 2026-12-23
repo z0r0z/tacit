@@ -359,7 +359,7 @@ export const DIRECT_LABEL = 'Skip leaders: post it to Ethereum yourself';
 export const directAvailable = ({ mode, alpha = false, frozen = false } = {}) => mode === 'send' && !alpha && frozen !== true;
 // What the confirm says before a direct post: the gas, the escrow read from the chain, that it is public and linked to the address, and that blocks take it in order.
 export const directConfirmText = ({ fee, bytes } = {}) => {
-  const eth = fee != null && BigInt(fee) > 0n ? `${formatUnits(BigInt(fee), 18, 6)} ETH` : 'no ETH';
+  const eth = fee != null && BigInt(fee) > 0n ? `${formatUnits(BigInt(fee), 18, 8)} ETH` : 'no ETH';
   return `Post this spend to Ethereum yourself, skipping leaders?\n\nGas: you pay Ethereum gas for one transaction${bytes ? ` (${bytes} bytes)` : ''}, even if the spend cannot land.\nEscrow: ${eth}, read from the chain just now. It goes to the leader whose block takes the spend, and comes back to you only if the chain freezes.\nPublic: the spend is then public and linked to your Ethereum address.\nOrder: blocks must take posted spends in order. Any leader may land it after one hour.\n\nPost it?`;
 };
 const confirmDirect = (info) => typeof globalThis.confirm !== 'function' ? true : globalThis.confirm(directConfirmText(info)) === true;
