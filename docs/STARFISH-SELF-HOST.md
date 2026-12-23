@@ -94,9 +94,10 @@ What the page needs from the node:
 * `eth_call` and `eth_getLogs` over the landing contract's `Published` logs, from the contract's deployment block (the docs page names the contract and
   block). Some providers refuse wide log ranges; a node of your own does not.
 * Browser access: CORS must allow the page's origin (for a file, any origin). For a node you run, for example `--http.corsdomain '*'` on geth or reth.
-* How the badge counts: with only endpoints you typed, one is enough and the badge reads "Verified by your node". With two or more it needs two to
-  agree. For a cross-check add a second node you trust. Under Settings, "Trust only my own node" stops the page asking the on-chain registry's
-  endpoints.
+* How the badge counts: on the page's own list one endpoint's answer is enough, unless another endpoint answers differently. On a list you changed, two
+  must agree, one of them from your list or the page's (the registry's alone are never enough). With "Trust only my own node" ticked and one endpoint of
+  yours, that one is enough and the badge reads "Verified by your node". For a cross-check add a second node you trust. "Trust only my own node" also
+  stops the page asking the on-chain registry's endpoints.
 * To stop asking Tacit's node gateway and the public endpoints, remove them from the list once yours is in. Save a settings file so the list survives
   a new copy of the page.
 
@@ -150,7 +151,7 @@ stays open. The contract's waits are unchanged.
   (`tests/starfish-page-log-calls.test.mjs`): the one-file page makes 5 `eth_getLogs` calls, one for each window of 9,500 Ethereum blocks. If you list your
   own endpoints and two must give every block alike, it also asks each block once more from a second endpoint: 359 single-block calls, sent about 20 to a
   request, 24 requests in all. The main site reads 100 blocks at a time, each in 5 windows, so it makes 20 calls. The number grows with the chain.
-* *How long.* We have not timed either page in a browser on a slow connection. We timed the tool below on 23 December 2026 (UTC), through Tacit's node:
+* *How long.* We have not timed either page in a browser on a weak connection. We timed the tool below on 23 December 2026 (UTC), through Tacit's node:
   22 seconds on its default path (`--read windows`: the one-file page's windows, plus 5 calls for the `Landed` events it checks each block against, 10 calls
   in all) and 34 seconds with `--read heights` (100 blocks to a call over the whole range, 4 calls, plus the same 5: 9 calls in all), about 2 seconds of
   each to rebuild on a laptop. Through MEV Blocker the two took 55 and 65 seconds, each with one call that stalled for 45 seconds and was asked again. The
@@ -191,7 +192,7 @@ This guide does not promise that a seat is available to you; the seat terms are 
 | You trust | Why |
 |---|---|
 | The file you checked (its hash, or your own rebuild) | it holds all the code the page runs |
-| The Ethereum endpoints you set | blocks are rebuilt from their logs and compared with the contract's root; two must agree unless you set one of your own |
+| The Ethereum endpoints you set | blocks are rebuilt from their logs and compared with the contract's root; on the page's own list one is enough unless another disagrees, on a list you changed two must agree unless you tick "Trust only my own node" with one endpoint of yours |
 | Your wallet, or your 24 words | they are the key to the account |
 | The Starfish contracts and their verifiers | they hold the funds and check every block's proofs |
 | The DEX pools a zap swaps through | only when you pay with, or withdraw as, another coin |

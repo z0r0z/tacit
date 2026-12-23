@@ -118,7 +118,7 @@ rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../.
   own endpoints must give every block alike), counted with stub endpoints in `tests/starfish-page-log-calls.test.mjs`; the main site makes 20. The checking
   tool (`tools/starfish-rebuild-state.mjs`) took 22 seconds through Tacit's node and 55 through MEV Blocker on its default path (10 calls), and 34 and 65
   asking 100 blocks to a call. This page keeps every block it has checked in your browser (not when it is served from an origin shared with other sites), so
-  a later visit reads only the blocks since the last one. We have not timed it in a browser on a slow connection. All of it was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked (block proofs
+  a later visit reads only the blocks since the last one. We have not timed it in a browser on a weak connection. All of it was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked (block proofs
   stubbed there; see the [self-host guide](../../docs/STARFISH-SELF-HOST.md#if-no-leader-answers-or-every-leader-is-gone)). Not built yet: the escrow of a
   spend you posted with `force` that no block took comes back through the contract's `refundForced` and `withdraw`, which the page does not call for you.
 * **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days.
