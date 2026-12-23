@@ -17,6 +17,7 @@ on:
       - 'dapp/burn-deposit-*.js'
       - 'tests/gen-reflection-*.mjs'
       - '.github/workflows/confidential-reflection-parity.yml'
+      - '.github/actions/install-sp1/**'
   pull_request:
     branches: [main]
     paths:
@@ -31,6 +32,7 @@ on:
       - 'dapp/burn-deposit-*.js'
       - 'tests/gen-reflection-*.mjs'
       - '.github/workflows/confidential-reflection-parity.yml'
+      - '.github/actions/install-sp1/**'
   workflow_dispatch:
 
 jobs:
@@ -49,11 +51,10 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Install protoc
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
-      - name: Install SP1 toolchain
-        run: |
-          curl -L https://sp1.succinct.xyz | bash
-          echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
-          "$HOME/.sp1/bin/sp1up"
+      - name: Install SP1 v6.10.0
+        uses: ./.github/actions/install-sp1
+        with:
+          version: v6.10.0
       - name: Generate fresh reflection fixtures
         run: |
           node tests/gen-reflection-cxfer-synth.mjs > /tmp/reflection_input.json
