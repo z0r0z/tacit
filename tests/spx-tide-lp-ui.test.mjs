@@ -317,7 +317,9 @@ await check('the words on the page: no promise of a time, no claim the code does
   assert.match(all, /quantum-resistant/i);
 });
 await check('the yield is the pair\'s own growth, read from Ethereum, with the window it was measured over; the pool\'s total and a position are said in SPX and ETH first, LP small', async () => {
-  signed = true; hasRoot = true; yieldOn = true; m.state.yAt = 0; m.refresh(); await tick(); await tick();
+  signed = true; hasRoot = true; yieldOn = true; m.state.yAt = 0; let heard = null; document.addEventListener('tide-yield', (e) => { heard = e.detail; }, { once: true });
+  m.refresh(); await tick(); await tick();
+  assert.ok(heard && heard.apr > 0 && heard.swapApr === heard.apr && heard.ruleApr === null && heard.days === 7 && heard.units === 2_000_000_000n, 'the page\'s headline is handed the same numbers'); assert.equal(globalThis.__tideYield.units, 2_000_000_000n);
   const t = text(root);
   assert.match(t, /YIELD, A YEAR/); assert.match(t, /≈ \d+(\.\d)?% APR/); assert.match(t, /from the pair's swap fees over the last 7 days/);
   assert.match(t, /The pool's own rules add to it once blocks have landed/, 'no pool-rule rate is shown while there is none to read');

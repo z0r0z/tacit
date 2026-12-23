@@ -79,6 +79,11 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
         // the yield is a week of the pair's own history (read from Ethereum, every ten minutes); what the pool holds is read each time
         if (Date.now() - S.yAt > 600e3) { S.yAt = Date.now(); [S.yld, S.rule] = await Promise.all([swapFeeApr({ c: chainOf(), slot: main, sel: S.sel }).catch(() => null), ruleApr({ c: chainOf(), dep, slot: main, sel: S.sel }).catch(() => null)]); }
         S.total = await poolTotal({ c: chainOf(), dep, slot: main, sel: S.sel }).catch(() => null);
+        // for the page's own headline (the hero's yield and total): the same numbers, once per read, as a bubbling `tide-yield` event and as globalThis.__tideYield
+        try {
+          const detail = { apr: S.yld ? S.yld.apr + (S.rule?.apr || 0) : null, swapApr: S.yld?.apr ?? null, ruleApr: S.rule?.apr ?? null, days: S.yld?.days ?? null, token: S.total?.worth.token ?? null, eth: S.total?.worth.eth ?? null, units: S.total?.units ?? null };
+          globalThis.__tideYield = detail; document.dispatchEvent(new (document.defaultView?.CustomEvent || globalThis.CustomEvent)('tide-yield', { detail }));
+        } catch { /* a headline that is not listening */ }
       }
       if (main?.lpZap) {
         S.lpLive = await lpZapLive(chainOf(), dep, main, S.sel);
