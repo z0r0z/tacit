@@ -25,6 +25,7 @@ on:
       - 'contracts/sp1/tac-oracle/elf/**'
       - 'contracts/sp1/tac-oracle/elf-vkey-pin.json'
       - '.github/workflows/canonical-elf.yml'
+      - '.github/actions/install-sp1/**'
   pull_request:
     branches: [main]
     paths:
@@ -36,6 +37,7 @@ on:
       - 'contracts/sp1/tac-oracle/elf/**'
       - 'contracts/sp1/tac-oracle/elf-vkey-pin.json'
       - '.github/workflows/canonical-elf.yml'
+      - '.github/actions/install-sp1/**'
   workflow_dispatch:
   schedule:
     - cron: '0 6 * * 1'  # Mondays 06:00 UTC
@@ -48,15 +50,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install sp1up
-        run: |
-          curl -L https://sp1.succinct.xyz | bash
-          echo "$HOME/.sp1/bin" >> $GITHUB_PATH
-
-      - name: Install cargo-prove toolchain
-        run: |
-          sp1up
-          cargo prove --version
+      - name: Install SP1 v6.10.0
+        uses: ./.github/actions/install-sp1
+        with:
+          version: v6.10.0
 
       - name: Read pin
         id: pin
@@ -134,15 +131,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install sp1up
-        run: |
-          curl -L https://sp1.succinct.xyz | bash
-          echo "$HOME/.sp1/bin" >> $GITHUB_PATH
-
-      - name: Install cargo-prove toolchain
-        run: |
-          sp1up
-          cargo prove --version
+      - name: Install SP1 v6.10.0
+        uses: ./.github/actions/install-sp1
+        with:
+          version: v6.10.0
 
       - name: Committed ELF matches its pin
         id: pin

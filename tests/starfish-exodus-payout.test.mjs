@@ -35,7 +35,7 @@ let nullifierDown = false;
 const { __test: T } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const CORE = '0x000000000000001a8f86d612db457d7c0252a282', HASHER = '0x000000000000d60948f04bae9eef705346924947';
-const TO = '0x' + 'ee'.repeat(20), OWNER = 'ab'.repeat(32), COMMITMENT = 'c0'.repeat(32), BINDKEY = '1b'.repeat(32), NK = '2c'.repeat(32);
+const POSTER = '0x' + 'dd'.repeat(20), TO = '0x' + 'ee'.repeat(20), OWNER = 'ab'.repeat(32), COMMITMENT = 'c0'.repeat(32), BINDKEY = '1b'.repeat(32), NK = '2c'.repeat(32);
 const DAY = 86_400n;
 const { createHash } = await import('node:crypto');
 const STATE_HASH = createHash('sha256').update(Buffer.concat([Buffer.from('tacit-v2-state'), Buffer.from(STATE)])).digest('hex');
@@ -57,7 +57,13 @@ T.configure({
     if (a === HASHER && sel === 'd3b4feca') return '0x' + (data.slice(202, 202 + 64 * 32) === '77'.repeat(32 * 32) ? NFROOT : 'ff'.repeat(32));
     if (a === HASHER && sel === 'a67e84b1') { assert.equal(data.slice(10), BINDKEY + NK); return '0x' + OWNER; }
     if (a === CORE && sel === '2680c7d8') { assert.equal(data.slice(10), OWNER); return '0x' + word(BigInt(chain.boundTo)) + word(chain.committed) + word(chain.boundAt); }
-    if (a === CORE && sel === 'a7bd6f1b') { assert.equal(data.slice(74), word(BigInt(TO))); return '0x' + word(chain.owed[Number(BigInt('0x' + data.slice(10, 74)))] || 0n); }
+    if (a === CORE && sel === 'a7bd6f1b') {
+      const asset = Number(BigInt('0x' + data.slice(10, 74)));
+      // what refunded spends credited the account that posted them (refundForced credits the poster, in ETH)
+      if ('0x' + data.slice(98, 138) === POSTER) return '0x' + word(chain.credit?.[asset] || 0n);
+      assert.equal(data.slice(74), word(BigInt(TO)));
+      return '0x' + word(chain.owed[asset] || 0n);
+    }
     throw new Error(`unexpected read ${to} ${data.slice(0, 10)}`);
   },
   getBlock: async (tag) => ({ number: tag === 'latest' ? '0x100' : tag, timestamp: '0x' + chain.now.toString(16) }),
@@ -145,6 +151,31 @@ test('a day after binding: every exit call goes to the core, an already-paid one
   ]);
   assert.ok(chain.sent.every((t) => t.value === 0n));
   assert.ok(asked.some((u) => u.endsWith('/exodus')) && asked.filter((u) => u.includes('nullifier=')).length === 3);
+});
+
+test('the refund of a spend the connected account posted is withdrawn with the payout: to that account when it is not the payout address', async () => {
+  const refund = 40n * 10n ** 10n;
+  reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n }, credit: { 1: refund } });
+  T.configure({ owner: () => POSTER });
+  try {
+    assert.equal((await T.exodusStatus(wallet)).stage, 'payable');
+    const r = await T.exodusPayout(wallet);
+    assert.deepEqual(chain.sent.map((t) => [t.to, t.data]), [
+      [CORE, '0xeeeeeeee01'], [CORE, '0xeeeeeeee02'],
+      [CORE, '0x1b258d50' + word(1) + word(BigInt(TO))],
+      [CORE, '0x1b258d50' + word(1) + word(BigInt(POSTER))],
+    ], 'each withdrawal names the address it pays: the payout address, then the poster');
+    assert.deepEqual(r.withdrawals.map((w) => [w.asset, w.to, w.amount]), [[1, TO, 5n], [1, POSTER, refund]]);
+    assert.ok(chain.sent.every((t) => t.value === 0n));
+    // nothing credited to the poster: no withdrawal for it
+    reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n } });
+    const none = await T.exodusPayout(wallet);
+    assert.deepEqual(none.withdrawals.map((w) => w.to), [TO]);
+    // no wallet connected at the payout: the payout address's own are withdrawn, and no poster is named
+    reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n }, credit: { 1: refund } });
+    T.configure({ owner: () => null });
+    assert.deepEqual((await T.exodusPayout(wallet)).withdrawals.map((w) => w.to), [TO]);
+  } finally { T.configure({ owner: () => TO }); }
 });
 
 test('an exit that fails for any other reason stops the payout', async () => {
