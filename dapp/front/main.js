@@ -17042,8 +17042,10 @@ async function startTide(m) {
   sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool'); st.className = 'status'; st.id = 'tide-st'; st.setAttribute('role', 'status');
   const lpPanel = document.createElement('div');
   sec.append(panel, lpPanel, st);
-  const at = $('.hero');
-  if (at) at.after(sec); else ($('#main') || document.body).append(sec);
+  // the Tide Pool is the page's main action: it takes the tile's place beside the piece, and the V1 tile (Shield, Send, Withdraw, Bridge) moves in behind "Other ways in"
+  const at = $('.hero'), v1Tile = $('.hx'), other = document.getElementById('spx-other');
+  if (at && v1Tile && other && at.contains(v1Tile)) { other.prepend(v1Tile); at.append(sec); }
+  else if (at) at.after(sec); else ($('#main') || document.body).append(sec);
   const spxK = `xp${SPX_A}`, lcs = (x) => String(x || '').toLowerCase();
   const notesOf = (k) => freeNotes(P.scan?.[k]?.notes).map((n) => ({ key: kNote(n), units: BigInt(n.value), note: n }));
   const spxPools = () => (FARM.program?.pools || []).filter((p) => String(p.pair).split('/').includes('SPX') && p.reserves && p.lpAsset);

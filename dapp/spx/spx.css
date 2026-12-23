@@ -464,3 +464,7 @@ html[data-page="spx"] .spx-mv { min-height: 36px; padding: 6px 12px; font: 900 1
 @media (hover: hover) { html[data-page="spx"] .spx-mv:hover { background: var(--lime); } }
 html[data-page="spx"] .tl-luna:empty { display: none; }
 html[data-page="spx"] .tl-luna { margin: 4px 0; }
+html[data-page="spx"] .hero > #tide { grid-area: tile; min-width: 0; margin: 0; }
+html[data-page="spx"] .hero > #tide .tide { margin-top: 0; }
+html[data-page="spx"] .spx-other .hx { margin: 14px 0 0; }
+html[data-page="spx"] .spx-other:not([open]) .hx { display: none; }
