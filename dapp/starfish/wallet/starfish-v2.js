@@ -633,6 +633,41 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     }[s.stage] || '';
     return line ? `<p class="v2-exodus-stage">${line}</p>` : '';
   };
+  // Spends this account posted to Ethereum that no block took. Once the chain is frozen no block will, and the ETH escrowed with each is refunded to the address that posted it
+  // (one transaction each, `refundForced`); the credit is then withdrawn with the payout or on its own. Read only after the freeze (it is a read of the chain's queue).
+  const FROZEN_STAGE = /^(frozen|committed|bound|elsewhere|payable)$/;
+  const ethText = (wei) => `${formatUnits(wei, 18, 8)} ETH`;
+  const loadRefunds = () => {
+    const w = binding(), r = ui.refundSt;
+    if (!ui.recoverOpen || !w?.exodusRefunds || !FROZEN_STAGE.test(ui.exodusSt?.stage || '') || ui.refundLoading) return;
+    if (r && (!r.error || Date.now() - Number(r.at || 0) < 8000)) return;
+    ui.refundLoading = true;
+    w.exodusRefunds().then((x) => { ui.refundSt = x; }, (e) => { ui.refundSt = { error: e?.message || 'It could not be read.', at: Date.now() }; }).finally(() => { ui.refundLoading = false; render(); });
+  };
+  const refundPanel = () => {
+    const s = ui.exodusSt, r = ui.refundSt;
+    if (!binding()?.exodusRefunds || !FROZEN_STAGE.test(s?.stage || '')) return '';
+    const line = (text) => `<p class="v2-exodus-stage">${text}</p>`;
+    const log = (ui.refundLog || []).map((x) => line(`Refunded posted spend number ${esc(x.index)}: ${esc(ethText(x.amount))} credited to ${esc(shortAddr(x.to))}.`)).join('');
+    if (!r) return log + (ui.refundLoading ? line('Checking for spends you posted that no block took…') : '');
+    if (r.error) return log + line('Could not check for spends you posted that no block took. Try again later.');
+    if (!r.supported || !r.frozen) return log;
+    if (!r.account) return log + line('Connect the Ethereum wallet you posted spends from, to see whether any of them is waiting for a refund.');
+    const who = esc(shortAddr(r.account)), n = r.entries.length, out = [log];
+    if (n) {
+      const list = r.entries.map((e) => `number ${esc(e.index)} (${esc(ethText(e.amount))})`).join(', ');
+      out.push(line(`You posted ${n === 1 ? 'a spend' : `${n} spends`} from ${who} that no block took: ${list}. The chain holds ${esc(ethText(r.total))} of escrow for ${n === 1 ? 'it' : 'them'}. Refunding is one transaction for each, confirmed in your wallet. The ETH is credited to ${who}; then withdraw it, or your payout withdraws it for you.`));
+      out.push(`<button type="button" class="v2-link" data-v2-refund>Refund ${esc(ethText(r.total))} (${n === 1 ? 'one transaction' : `${n} transactions`})</button>`);
+    }
+    if (r.credited > 0n) {
+      out.push(line(`${esc(ethText(r.credited))} is credited to ${who} by refunded spends. Withdraw it now, or your payout withdraws it for you.`));
+      out.push(`<button type="button" class="v2-link" data-v2-refund-withdraw>Withdraw ${esc(ethText(r.credited))} to ${who}</button>`);
+    }
+    if (!n && !(r.credited > 0n)) {
+      out.push(line(`Nothing to refund: no spend posted from ${who} is waiting in the chain's queue.${r.zero ? ` ${r.zero === 1 ? 'One you posted has' : `${r.zero} you posted have`} no escrow left to give back.` : ''}${r.others ? ` ${r.others === 1 ? 'One waiting spend was' : `${r.others} waiting spends were`} posted from other addresses, and ${r.others === 1 ? 'is' : 'are'} refunded to ${r.others === 1 ? 'that address' : 'those addresses'}: connect one to see ${r.others === 1 ? 'it' : 'them'}.` : ''}${r.checked < r.waiting ? ` Only the first ${r.checked} of ${r.waiting} waiting spends were checked.` : ''}`));
+    }
+    return out.join('');
+  };
   // Whether the page can read the chain's block records itself, and the box that asks it to skip every leader for the freeze and the payout
   const canRebuild = () => { try { return !!binding()?.exodusRebuildable?.(); } catch { return false; } };
   const rebuildOption = () => (canRebuild() ? `<label class="v2-exodus-local"><input type="checkbox" data-v2-exodus-local${ui.exodusLocal ? ' checked' : ''}> Ask no leader: read every block from Ethereum myself (slower)</label>` : '');
@@ -656,9 +691,10 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span class="v2-token"><b>${esc(a.symbol)}</b><small>${esc(a.name === a.symbol ? (a.key === 'tac' ? 'Tacit' : 'Lido staked ETH') : a.name)}</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? (hasRoot() ? 'Scanning…' : '—') : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. You do not need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>'}</details>`;
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"${ui.recoverOpen ? ' open' : ''}><summary>Emergency exit (if blocks stop)</summary><p>This is the last way out, if blocks stop for good. First a spend must be posted to Ethereum. If no block has taken it ${V2_ALPHA ? 'long' : '30 days'} after it was due, anyone can freeze the chain. After the freeze: commit to a payout address, wait one hour, then bind your balance to it. One day later it can be paid out to that address. A spend you posted that no block took gets its ETH escrow back too: after the freeze, this panel refunds it. You do not need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${refundPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Tacit V2 account.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Connect an Ethereum wallet to prepare the emergency exit.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
     loadExodus();
+    loadRefunds();
   };
   // what a deposit pays with: the asset itself, ETH through a swap zap, or a stablecoin swapped into DAI
   const payKind = () => ({ kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-swap' : (ui.asset.id === 2 || ui.asset.id === 3) && ui.ethSwap ? 'eth-swap' : ui.asset.id === 3 && ui.payStable ? 'stable-swap' : null, payToken: ui.asset.id === 3 && !ui.ethSwap ? ui.payStable || null : null });
@@ -818,9 +854,35 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     ui.busy = true; ui.status = 'info:Getting your payout ready…'; render();
     try {
       const r = await w.exodusPayout({ fromEthereum: !!ui.exodusLocal, onStage: (stage, x) => { if (stage === 'rebuilding' || stage === 'scanning') return rebuilding(x, stage); ui.status = `info:${stage === 'exiting' ? `Paying out (${x.at} of ${x.of}). Confirm in your wallet.` : 'Withdrawing your payout. Confirm in your wallet.'}`; render(); } });
-      ui.status = `info:${r.withdrawals.length ? `Done. Your payout went to ${shortAddr(r.payout)}.` : `Nothing is owed to ${shortAddr(r.payout)} right now.`}`;
+      // a refund of a posted spend is owed to the account that posted it, which is another address when a different one was connected to post it
+      const same = (x) => !x.to || String(x.to).toLowerCase() === String(r.payout).toLowerCase(), paid = r.withdrawals.filter(same), refunds = r.withdrawals.filter((x) => !same(x));
+      ui.status = `info:${[paid.length ? `Done. Your payout went to ${shortAddr(r.payout)}.` : refunds.length ? '' : `Nothing is owed to ${shortAddr(r.payout)} right now.`, ...refunds.map((x) => `${ethText(x.amount)} of refunded escrow went to ${shortAddr(x.to)}.`)].filter(Boolean).join(' ')}`;
     } catch (e) { ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
-    finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }
+    finally { ui.busy = false; ui.exodusSt = null; ui.refundSt = null; keepStatus(); render(); }
+  };
+  const startRefund = async () => {
+    const w = binding();
+    if (ui.busy) return;
+    if (!w?.exodusRefund) return setStatus('Your account is still opening. Try again in a moment.', true);
+    ui.busy = true; ui.refundLog = []; ui.status = 'info:Refunding the spends you posted. Confirm each one in your wallet.'; render();
+    try {
+      const r = await w.exodusRefund({ onStage: (stage, x) => { if (stage === 'refunding') ui.status = `info:Refunding posted spend number ${x.index} (${x.at} of ${x.of}, ${ethText(x.amount)}). Confirm in your wallet.`; else if (stage === 'refunded') ui.refundLog.push(x); render(); } });
+      ui.status = `info:${r.refunds.length ? `Refunded ${ethText(r.total)} for ${r.refunds.length === 1 ? 'one posted spend' : `${r.refunds.length} posted spends`}. It is credited to ${shortAddr(r.account)}: withdraw it below, or your payout withdraws it for you.` : 'Nothing was left to refund: someone had refunded these already.'}`;
+    } catch (e) {
+      const done = (ui.refundLog || []).length;
+      ui.status = `error:${cancelled(e) ? `Cancelled in your wallet.${done ? ` The ${done === 1 ? 'refund' : `${done} refunds`} made before that stay${done === 1 ? 's' : ''} made.` : ' Nothing was sent.'}` : (e?.message || 'Stopped. Nothing was sent.')}`;
+    } finally { ui.busy = false; ui.refundSt = null; keepStatus(); render(); }
+  };
+  const startRefundWithdraw = async () => {
+    const w = binding();
+    if (ui.busy) return;
+    if (!w?.exodusRefundWithdraw) return setStatus('Your account is still opening. Try again in a moment.', true);
+    ui.busy = true; ui.status = 'info:Withdrawing your refund. Confirm in your wallet.'; render();
+    try {
+      const r = await w.exodusRefundWithdraw();
+      ui.status = r.tx ? `info:Done. ${ethText(r.amount)} went to ${shortAddr(r.account)}.` : `info:Nothing is owed to ${shortAddr(r.account)} right now.`;
+    } catch (e) { ui.status = `error:${cancelled(e) ? 'Cancelled in your wallet. Nothing was sent.' : (e?.message || 'Stopped. Nothing was sent.')}`; }
+    finally { ui.busy = false; ui.refundSt = null; keepStatus(); render(); }
   };
   // (the card's click handler sends a signed-out click here too, which opens the sign-in)
   const go = async () => {
@@ -959,6 +1021,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (local) { ui.exodusLocal = !!local.checked; render(); return; }
     if (e.target.closest?.('[data-v2-freeze]')) { startFreeze(); return; }
     if (e.target.closest?.('[data-v2-exodus-payout]')) { startPayout(); return; }
+    if (e.target.closest?.('[data-v2-refund-withdraw]')) { startRefundWithdraw(); return; }
+    if (e.target.closest?.('[data-v2-refund]')) { startRefund(); return; }
     const payChip = e.target.closest?.('[data-v2-pay]');
     if (payChip) {
       const k = payChip.dataset.v2Pay;
@@ -968,7 +1032,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     }
     const chip = e.target.closest?.('[data-v2-asset]');
     if (chip) { ui.asset = assetOf(chip.dataset.v2Asset); ui.amount = ''; ui.amountText = ''; ui.amountError = ''; ui.feeOpen = false; if (!ui.busy) { ui.status = ''; notify?.(''); } render(); return; }
-    if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; ui.exodusSt = null; refresh(); return; }
+    if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; ui.exodusSt = null; ui.refundSt = null; refresh(); return; }
     if (e.target.closest?.('[data-v2-withdraw]')) { setStatus('Withdrawals stay in the earlier flow for now.', false); return; }
     // the fee's details open under the fee line itself (a second press closes them), never in a message elsewhere on the page
     if (e.target.closest?.('[data-v2-fee]')) { ui.feeOpen = !ui.feeOpen; render(); return; }
