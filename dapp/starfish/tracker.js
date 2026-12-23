@@ -252,7 +252,7 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=132edec5'), import('/json-rpc.js?cb=03f17406')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=63fdc8c2'), import('/json-rpc.js?cb=03f17406')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };

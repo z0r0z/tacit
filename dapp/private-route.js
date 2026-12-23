@@ -218,6 +218,9 @@ const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|arme
   ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/],
   ['GET', /^\/v2-beta\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2-beta\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2-beta\/(spend|forced|address|register)$/],
   // the relay that completes a Starfish deposit box (server/starfish-move.mjs)
+  // the Tide Pool's node (under /tide/, server/v2-node.mjs) and the relay that completes its deposit boxes (server/tide-move.mjs)
+  ['GET', /^\/tide\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/tide\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/tide\/(spend|forced|address|register)$/],
+  ['GET', /^\/tide-move\/(quote|status\/[0-9a-f]{64})$/], ['POST', /^\/tide-move\/complete$/],
   ['GET', /^\/starfish-move\/(quote|quote-eth|quote-dai|quote-wsteth|status\/[0-9a-f]{64})$/], ['POST', /^\/starfish-move\/complete$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'No direct request was sent. The private request may still have reached the relay. Check its status before retrying.';
