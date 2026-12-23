@@ -33,7 +33,7 @@ const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=8199c13f'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=5891275f'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -234,7 +234,7 @@ function actsHtml(rows) {
   return rows.map((r) => {
     const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
     if (!a) return '';
-    const amount = `${r.kind === 'deposit' ? '+' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
+    const amount = `${r.kind === 'deposit' ? '+' : r.kind === 'combine' ? '' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
     const calm = calmLine(r);
     const body = ENDED[r.state]
       ? `<p data-bad>${ENDED[r.state]}</p>`
