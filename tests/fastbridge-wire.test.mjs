@@ -89,6 +89,31 @@ test('a form that picks a note bridges exactly that note: `only` names the notes
   T._testSetScanHoldingsOverride(null);
 });
 
+test('a quote priced for a history the proof cannot follow is costed and started with the notes it is for; a plain one that prices a long history does not take one', async () => {
+  const priv = key(6), pubHex = bytesToHex(secp.getPublicKey(priv, true));
+  openWallet(priv);
+  T._testSetScanHoldingsOverride(() => holdings([[TAC_ASSET, { utxos: [1, 2, 3, 4].map((n) => ({ utxo: utxo(n), amount: 5000n, blinding: BigInt(n) })) }]]));
+  const vet = verdicts({ 1: { state: 'unprovable', through: 'shielded' }, 2: { state: 'long', hops: 300 }, 3: { state: 'traced', hops: 254 }, 4: { state: 'traced', hops: 253 } });
+  const s = await openFast({ T, withKey: (fn) => fn(T), ux: { cfg: { pool: POOL } }, priv, pubHex, hrp: 'tb', counterFor: () => ({}), vet });
+  const provider = { ref: { kind: 'http', claimPub: '02' + 'aa'.repeat(32) }, terms: { anyTac: false, lineageBps: 200 } };
+  let given = null;
+  s.market.clientFor = () => ({ pickNotes: (ns) => (ns.length ? { notes: ns } : null), freeNotes: async (ns) => ns, cost: async ({ notes }) => { given = notes; return { short: false }; } });
+  s.market.start = async ({ notes }) => { given = notes; return { rec: {} }; };
+  const cost = (n, quote) => s.cost({ provider, quote: { btcValue: 100n, ...quote }, only: [{ txid: utxo(n).txid, vout: 0 }] });
+  const start = (n, quote) => s.start({ quotes: [{ provider, quote: { btcValue: 100n, ...quote } }], only: [{ txid: utxo(n).txid, vout: 0 }] });
+  for (const go of [cost, start]) {
+    await assert.rejects(() => go(1, {}), { code: 'lineage' }, 'a plain quote is not for it');
+    given = null; await go(1, { lineage: true }); assert.equal(given.length, 1, 'the price for it is');
+    given = null; await go(2, {}); assert.equal(given.length, 1, 'a provider that says nothing of a long history takes it as before');
+    for (const n of [2, 3]) {
+      await assert.rejects(() => go(n, { longPriced: true }), (e) => e.code === 'lineage' && e.refused[0].through === 'long', `note ${n} is too long for its plain quote`);
+      given = null; await go(n, { lineage: true }); assert.equal(given.length, 1);
+    }
+    given = null; await go(4, { longPriced: true }); assert.equal(given.length, 1, 'with room for the lock and the take it is an ordinary note');
+  }
+  T._testSetScanHoldingsOverride(null);
+});
+
 test('the steps of a key\'s bridges are taken by one page at a time: the others show what is stored, and one takes over when the first closes', async () => {
   const priv = key(7), pubHex = bytesToHex(secp.getPublicKey(priv, true));
   openWallet(priv);

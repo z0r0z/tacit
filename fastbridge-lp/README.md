@@ -457,5 +457,38 @@ contains the most recent run's wallet, so use separate `TMPDIR` directories for 
 for multiple wallets. No transaction is signed or sent by the inventory tool.
 
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
-and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
-option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin.
+
+### Stuck TAC: a price, a limit, and a way back to work
+
+TAC with more than 255 transfers behind it cannot be bridged home either. With `stuck` in the config the daemon takes both kinds only at a price, and only up to a limit:
+
+```json
+"stuck": { "feeBps": 400, "maxTac": 1000 }
+```
+
+| config | variable | meaning |
+|---|---|---|
+| `stuck.feeBps` | `FB_LP_STUCK_FEE_BPS` | what it keeps on top of its fee, 1 to 5000. Set it to at least what the TAC loses when you sell it on Bitcoin. The front page's Bridge tab leaves out a quote whose whole fee is over 5% |
+| `stuck.maxTac` | `FB_LP_STUCK_MAX_TAC` | the most stuck TAC it holds, has on its way and has promised, together (up to 8 places) |
+| `stuck.long` | `FB_LP_STUCK_LONG` | `take` (default) or `refuse`: a note with too long a history locked at the ordinary fee, by a page too old to know the price |
+
+**With the reverse side on** (`FB_LP_REVERSE=on`, "Selling the other way") the stuck TAC is also sold: the provider's take of it pays the reverse address in place of the
+main one, and the reverse side sells it at face value, less its fee, to users going to Bitcoin. It is the take the provider makes anyway, so there is no other
+transaction. `maxTac` then counts everything at the reverse address, whoever put it there. With the reverse side off, the TAC stays at the main address until you sell it.
+
+Without `stuck` nothing changes. With it, the ad says `lineageBps` in place of `anyTac: true`. What to know before turning it on (`lib/stuck.mjs`):
+
+- The price is offered, and a payout held at it, only while there is room, so a bridger is turned away before anything is locked. A page that holds nothing first, or an
+  older page with a long note when the room is gone, can still have its lock refused: its TAC comes back after the timelock.
+- An older page does not know a long note has a price. `take` answers it at the ordinary fee within the limit, which also means someone can use an older page to avoid
+  the price. Once pages have aged out, `refuse` ends that.
+- The history of every lock is read from the bridge's trace (`api.tacit.finance`). While it cannot be read the offer is asked for again, and past
+  `policy.maxOfferAgeSecs` it is not answered.
+- With the reverse side off, TAC counts until its note is spent from the main address. Moving it to yourself makes room too, though it is as stuck as before. TAC taken
+  before `stuck` was set is not counted unless you send it to the reverse address.
+- How fast the reverse side sells depends on how many users go to Bitcoin. With none, the limit is what holds.
+- Who buys it gets stuck TAC, as with all TAC from the reverse side: good on Bitcoin, and back to Ethereum only through a provider that takes it.
+- An alert says when the room is gone.
+
+`node tools/fastbridge-stuck-sim.mjs` shows what a provider holds after 50 to 400 bridges, as today, with the limit, and with the reverse side selling.

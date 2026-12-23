@@ -28,6 +28,10 @@ try { C = applyEnv(JSON.parse(readFileSync(cfgPath, 'utf8'))); if (tethLib.isTet
 const PAIR = pairLib.isPair(C);
 // tETH mode (lib/teth.mjs): pool ether for tETH locked on Bitcoin, with a key of its own
 const TETH = tethLib.isTeth(C);
+// a price and a limit for TAC the regular bridge cannot carry home (lib/stuck.mjs): only a provider of TAC takes such notes
+const { stuckConfig } = await import('./lib/stuck.mjs');
+let stuckCfg = null;
+try { stuckCfg = stuckConfig(C); if (stuckCfg && (PAIR || TETH)) throw new Error('stuck is for a provider of TAC, not for the pair or the tETH mode'); } catch (e) { console.error(String((e && e.message) || e)); process.exit(1); }
 const keyHex = String(process.env.FB_LP_KEY || '').trim().replace(/^0x/, '');
 if (!/^[0-9a-f]{64}$/i.test(keyHex)) { console.error('FB_LP_KEY must be 64 hex characters (set it in the environment)'); process.exit(1); }
 const log = (o) => console.log(JSON.stringify({ ts: new Date().toISOString(), ...o }));
@@ -172,6 +176,23 @@ if (TETH) {
   config.policy.screen = tethSide.tethLockScreen({ binding: ux.chainBindingHex(), live: tethSide.liveReader({ base: process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance', network }), tacit, fetchTx: (id) => btc.fetchTx(id) });
 }
 const data = resolve(C.dataDir || 'fastbridge-lp/data');
+// A price and a limit for TAC the regular bridge cannot carry home (lib/stuck.mjs): off unless the config has `stuck`. The ad then says it does not take any TAC.
+let stuck = null;
+if (stuckCfg) {
+  const { makeStuck, takeToReverse } = await import('./lib/stuck.mjs');
+  const { reverseKeyOf, reverseOptions } = await import('./lib/reverse.mjs');
+  const shelved = !DRY && !!reverseOptions(C);      // sold on by the reverse side: the takes of stuck TAC go to its address
+  stuck = makeStuck({ cfg: stuckCfg, vet: (ns) => tacit.bridgeUx().lineage(ns), store: DRY ? makeMemoryStore() : makeFileStore(resolve(data, 'stuck')), swaps: { list: () => swapStore.list() }, btc, log, alert, alertSecs: C.alertSecs ?? 3600, shelved });
+  await stuck.load();
+  if (shelved) {
+    const reverseKey = reverseKeyOf(key), kit = tacitKit(tacit);
+    btc.tx = { ...builder, claimTransfer: takeToReverse({ builder, kit, reverseKey, isStuck: stuck.isStuck, script: prims.p2wpkhScript(secp.getPublicKey(reverseKey, true)), make: (o) => makeAdaptorBtcTx({ prims, ...o }) }) };
+  }
+  config.anyTac = false;
+  config.quote.lineageBps = stuckCfg.feeBps;
+  config.policy.screen = stuck.screen;
+  log({ level: 'info', msg: 'stuck TAC is taken at a price', feeBps: stuckCfg.feeBps, maxTac: String(C.stuck.maxTac), long: stuckCfg.long, soldBy: shelved ? 'the reverse side' : null });
+}
 // a pair provider with no price quotes nothing: said, and again each alertSecs while it stays so, and once when the price is back
 if (PAIR) {
   let priced = true, saidAt = -Infinity;
@@ -188,6 +209,7 @@ const quoteStore = withMkt(DRY ? makeMemoryStore() : makeFileStore(resolve(data,
 const service = makeLpService({ seed, btc, evm, swaps: swapStore, quoteStore, config, log, alert });
 
 log({ level: 'info', msg: 'fast bridge LP', network, dryRun: DRY, bitcoinAddress: btc.address, claimPub: config.claimPub, poolAccount: acct.address, config: cfgPath, data });
+if (stuck) stuck.bind(service);
 await service.start();
 let busy = false;
 if (!DRY) setInterval(async () => { if (busy) return; busy = true; try { await service.tick(); } finally { busy = false; } }, (C.tickSecs ?? 15) * 1000);
@@ -260,7 +282,7 @@ if (C.refill !== false && !DRY) {
 // The reverse side (Ethereum -> Bitcoin), off unless FB_LP_REVERSE=on (lib/reverse.mjs, README "Selling the other way"). It sells TAC held at a Bitcoin address
 // of its own, derived from this key: nothing else of this process, or of anyone who lists from the main address, shares its notes or its coins. The pool side
 // is this provider's own, so what users send for it lands where the forward side lends from.
-let handle = service.handle;
+let handle = stuck ? stuck.wrap(service.handle) : service.handle;
 const { reverseOptions } = await import('./lib/reverse.mjs');
 const ropts = PAIR ? pairLib.pairReverseOptions(C, { rate: () => quoteRate() }, flat ? () => flat.rev() : null) : reverseOptions(C);
 let rside = null;
@@ -279,15 +301,17 @@ else if (ropts) {
   // (a pair provider sells plain coins, which it lists from the address itself)
   if (!PAIR) { tacit.wallet.priv = rkey; tacit.wallet.pub = rprims.wallet.pub; }
   const rswaps = makeFileStore(resolve(data, 'reverse/swaps')), rquotes = withMkt(makeFileStore(resolve(data, 'reverse/quotes')));
+  const inventory = PAIR ? pairLib.satsInventory(rbtc) : makeReverseInventory({ tacit, asset: C.btcAsset, log });
+  if (stuck) { const { shelfOf } = await import('./lib/stuck.mjs'); stuck.shelf(() => shelfOf({ inventory, swaps: rswaps })); }
   const reverse = makeReverseService({
-    seed: reverseSeedOf(key), btc: rbtc, evm, inventory: PAIR ? pairLib.satsInventory(rbtc) : makeReverseInventory({ tacit, asset: C.btcAsset, log }), config: ropts, log, alert,
+    seed: reverseSeedOf(key), btc: rbtc, evm, inventory, config: ropts, log, alert,
     swaps: rswaps, quotes: rquotes, offers: makeFileStore(resolve(data, 'reverse/offers')), evmOffers: makeFileStore(resolve(data, 'reverse/evm-offers')),
   });
   rside = { btc: rbtc, prims: rprims, swaps: rswaps, quotes: rquotes };
   await reverse.start();
   let rbusy = false;
   setInterval(async () => { if (rbusy) return; rbusy = true; try { await reverse.tick(); } catch (e) { log({ level: 'error', msg: 'reverse tick failed', error: String((e && e.message) || e).slice(0, 200) }); } finally { rbusy = false; } }, (C.tickSecs ?? 15) * 1000);
-  handle = routed(service.handle, reverse.handle);
+  handle = routed(handle, reverse.handle);
   log({ level: 'info', msg: 'the reverse side is on: the TAC and the sats at this Bitcoin address are what it sells and what it pays fees from', reverseAddress: rbtc.address, maxOpen: ropts.maxOpen, maxTac: String(ropts.maxLocked), csvBlocks: ropts.csvBlocks, feeBps: ropts.quote.feeBps });
 }
 // a tETH provider's takes go back to its pool ether by themselves (lib/teth-recycle.mjs)

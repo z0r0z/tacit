@@ -22,6 +22,9 @@
 //   FB_LP_REVERSE_FEE_BPS, FB_LP_REVERSE_FLAT_FEE, FB_LP_REVERSE_MIN_AMOUNT, FB_LP_REVERSE_MAX_AMOUNT   its terms, as the forward ones (base units)
 //   FB_LP_REVERSE_MAX_OPEN   sends under way at once (1 to 20; 2 when unset)
 //   FB_LP_REVERSE_MAX_TAC    the most TAC out at once, whatever is funded (a decimal, up to 8 places; 2000 when unset)
+//   FB_LP_STUCK_FEE_BPS, FB_LP_STUCK_MAX_TAC   take TAC the regular bridge cannot carry home only at this fee on top (1 to 5000), and hold at most this much of it
+//                        (a decimal, up to 8 places). Both or neither; with neither any TAC is taken at the ordinary fee (lib/stuck.mjs)
+//   FB_LP_STUCK_LONG     take or refuse (take when unset): a note with too long a history locked at the ordinary fee, by a page that does not know the price
 //   FB_LP_PAIR           btc-eth or off (off when unset): a provider of Bitcoin for ETH and ETH for Bitcoin (lib/pair.mjs), a process and a key of its own
 //   FB_LP_REVERSE_MAX_SATS   in that mode, the most sats out at once, whatever is funded (a whole number)
 
@@ -46,6 +49,13 @@ export function applyEnv(C, env = process.env) {
     out.btcBases = bases;
   }
   if (has('FB_LP_PAIR')) { const v = String(env.FB_LP_PAIR).trim().toLowerCase(); if (v !== 'btc-eth' && v !== 'off') throw new Error(`FB_LP_PAIR must be btc-eth or off (got "${env.FB_LP_PAIR}")`); if (v === 'btc-eth') out.pair = 'btc-eth'; else delete out.pair; }
+  if (['FEE_BPS', 'MAX_TAC', 'LONG'].some((k) => has('FB_LP_STUCK_' + k))) {
+    const s = { ...(C.stuck || {}) };
+    if (has('FB_LP_STUCK_FEE_BPS')) s.feeBps = Number(env.FB_LP_STUCK_FEE_BPS);
+    if (has('FB_LP_STUCK_MAX_TAC')) s.maxTac = String(env.FB_LP_STUCK_MAX_TAC).trim();
+    if (has('FB_LP_STUCK_LONG')) s.long = String(env.FB_LP_STUCK_LONG).trim().toLowerCase();
+    out.stuck = s;      // (judged by lib/stuck.mjs stuckConfig, which stops the process on a value that is not valid)
+  }
   const fm = {};
   if (has('FB_LP_DYNAMIC_FEE')) { const v = String(env.FB_LP_DYNAMIC_FEE).trim().toLowerCase(); if (v !== 'on' && v !== 'off') throw new Error(`FB_LP_DYNAMIC_FEE must be on or off (got "${env.FB_LP_DYNAMIC_FEE}")`); fm.dynamic = v === 'on'; }
   if (has('FB_LP_FEE_SUBSIDY')) { const t = String(env.FB_LP_FEE_SUBSIDY).trim(), n = Number(t); if (!/^\d*\.?\d+$/.test(t) || n < 0 || n > 1) throw new Error(`FB_LP_FEE_SUBSIDY must be 0 to 1 (got "${t.slice(0, 20)}")`); fm.subsidy = n; }
