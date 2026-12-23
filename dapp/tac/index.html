@@ -744,18 +744,6 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .wd-wire:hover .wd-wl, .wd-lane:has(.wd-end:hover) .wd-wl { opacity: .85; }
 .wd-wire span { position: relative; z-index: 1; padding: 2px 10px; font: 400 12px var(--mono); letter-spacing: .04em; color: var(--mute); background: var(--card); border-radius: 999px; transition: color .15s; }
 .wd-wire:hover span, .wd-lane:has(.wd-end:hover) .wd-wire span { color: var(--ink); }
-/* The picture of the two chains: what is passing between them now, and over the last day; the bridge card's last band. */
-.kept { padding: 16px 24px 12px; border-top: 1px solid var(--hair); }
-/* What is live and what is coming, told with the scroll: Starfish (the page's own story, drawn by /starfish/glyphs.js), the V2 bridge pool and Taxis (front/story.js).
-   Each is a tall box with a picture that stays put while its words pass. */
-#more { --fs-bg: #0c0d0f; --fs-fg: #eef1ed; --fs-dim: #a3aba6; --fs-or: #f7931a; --fs-blue: #7f8cf0; }
-#more .wd { margin-top: 56px; }
-/* the V2 bridge pool and Taxis: words on the left that light in turn, one picture held on the right */
-.v2-note rect { stroke-width: 2; fill: var(--card); }
-.v2-note path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.v2-note.eth rect, .v2-note.eth path { stroke: var(--fs-blue); }
-.v2-note.btc rect, .v2-note.btc path { stroke: var(--fs-or); }
-.v2-note { opacity: 0; }
 
 /* Points: one column like the card above it. */
 /* the card's side links (earn points too, join with both) are secondary, so they stay quiet */
