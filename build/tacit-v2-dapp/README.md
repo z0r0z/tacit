@@ -110,9 +110,12 @@ rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../.
 * **If Tacit goes away.** Settings opens with "If Tacit goes away": send to a leader of your own, post a spend yourself when none answers (the card offers it
   after about five minutes), the emergency exit, and your own Ethereum node. The emergency exit needs no leader: when none answers, or when you tick "Ask no
   leader", the page reads every block's record from your Ethereum endpoints, rebuilds the frozen state and each note's proof on your device, and sends
-  nothing until the rebuilt state hashes to the contract's `state()`. That read needs an endpoint that serves old logs (your own node, or a provider's
-  archive plan; free public endpoints often refuse), and at 358 blocks it took four requests and about 30 seconds through Tacit's node. We have not timed it
-  in a browser on a slow connection. All of it was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked (block proofs
+  nothing until the rebuilt state hashes to the contract's `state()`. That read needs an endpoint that serves old logs, in one call or in ranges: your own
+  node, or a provider's plan that serves `eth_getLogs`, typed into Settings. When we tried late on 23 December 2026 only Tacit's node served the whole
+  history in one call; MEV Blocker takes ranges of up to 10,000 blocks and sometimes stalls, publicnode answers 403, and the others we tried were capped,
+  needed a key or were rate limited. At 359 blocks the read took about 22 seconds through Tacit's node and about 55 through MEV Blocker (with the tool's
+  retries). This page keeps every block it has checked in your browser (not when it is served from an origin shared with other sites), so a later visit
+  reads only the blocks since the last one. We have not timed it in a browser on a slow connection. All of it was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked (block proofs
   stubbed there; see the [self-host guide](../../docs/STARFISH-SELF-HOST.md#if-no-leader-answers-or-every-leader-is-gone)). Not built yet: the escrow of a
   spend you posted with `force` that no block took comes back through the contract's `refundForced` and `withdraw`, which the page does not call for you.
 * **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days.
