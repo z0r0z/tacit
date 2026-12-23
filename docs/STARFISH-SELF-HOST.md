@@ -167,9 +167,12 @@ stays open. The contract's waits are unchanged.
   notes is not found and the payout is short: if it is, try another endpoint before you pay out.
 * *What the payout is.* Each note's full worth at the frozen rate, with no exit fee. The account line shows what a normal exit would pay, which keeps
   0.1% back, so the payout can be 0.1% more than the line showed (in the rehearsal, 0.399327 ETH paid and 0.398927 shown).
-* *Not built yet.* The escrow of a spend you posted with `force` that no block took is not in the payout. After the freeze the contract credits it back
-  to you when anyone calls `refundForced(index)` on the core contract (the index is in the `Forced` event of your posting transaction), and `withdraw`
-  then pays it. The page does not make that call for you yet.
+* *Spends you posted that no block took.* The escrow of a spend you posted with `force` that no block took is not in the payout. After the freeze the
+  contract credits it back to the address that posted it when anyone calls `refundForced(index)`, and `withdraw` then pays it. The page does this for the
+  connected Ethereum wallet: it reads the contract's own queue (`queueDone`, `queued`, `forcedBy`, `forcedFee`, up to 2,048 waiting entries in one look),
+  lists your entries with what each holds, and refunds them with one transaction each, confirmed in your wallet. The payout then withdraws that credit
+  too, or a button withdraws it on its own. It has been tested against stubbed chain answers (`tests/starfish-exodus-refund.test.mjs`), not against a
+  real freeze.
 
 The limits of the emergency exit are also in the [build README](../build/tacit-v2-dapp/README.md#limits) and in the site docs.
 

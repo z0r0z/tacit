@@ -119,8 +119,9 @@ rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../.
   tool (`tools/starfish-rebuild-state.mjs`) took 22 seconds through Tacit's node and 55 through MEV Blocker on its default path (10 calls), and 34 and 65
   asking 100 blocks to a call. This page keeps every block it has checked in your browser (not when it is served from an origin shared with other sites), so
   a later visit reads only the blocks since the last one. We have not timed it in a browser on a weak connection. All of it was rehearsed on a fork of the beta, with the file opened from disk and Tacit's servers blocked (block proofs
-  stubbed there; see the [self-host guide](../../docs/STARFISH-SELF-HOST.md#if-no-leader-answers-or-every-leader-is-gone)). Not built yet: the escrow of a
-  spend you posted with `force` that no block took comes back through the contract's `refundForced` and `withdraw`, which the page does not call for you.
+  stubbed there; see the [self-host guide](../../docs/STARFISH-SELF-HOST.md#if-no-leader-answers-or-every-leader-is-gone)). After a freeze the page also
+  refunds the escrow of spends you posted with `force` that no block took (the contract's `refundForced`, one transaction each, then `withdraw`); that step
+  is tested against stubbed chain answers, not against a real freeze.
 * **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days.
 * **A beta.** What the reviews cover and what they leave out is under "For researchers" at <https://tacit.finance/starfish/docs/#researchers>. Not
   everything here is post-quantum: the page's "Post-quantum protection" box says which parts are and which are not.
