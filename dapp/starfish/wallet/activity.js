@@ -92,7 +92,7 @@ export function totalsOf(rows, incoming = []) {
   const out = {};
   const at = (a) => (out[a] ||= { arriving: 0n, leaving: 0n });
   for (const r of rows) {
-    if (!OPEN.has(r.state)) continue;
+    if (!OPEN.has(r.state) || r.kind === 'combine') continue;   // a merge moves nothing out: its notes stay the wallet's
     at(r.asset)[r.kind === 'deposit' ? 'arriving' : 'leaving'] += BigInt(r.units);
   }
   for (const n of incoming) if (BigInt(n.units) > 0n) at(n.asset).arriving += BigInt(n.units);
