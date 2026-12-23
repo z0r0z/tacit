@@ -1388,8 +1388,9 @@ async function reconcilePending(wallet, options = {}) {
       options.onStage?.(stage, { ...record, scannedDeposit, scannedSend, seen: true });
       continue;
     }
-    if (record.forcedOutcome !== 'mined' && (forceOutstanding(record) ||
-        record.forcedOutcome === 'reviewed' || record.reviewedPosts?.length)) {
+    // A mined retry still has a place for an earlier unsaved wallet reply.
+    if ((record.forcedOutcome !== 'mined' && forceOutstanding(record)) ||
+        record.forcedOutcome === 'reviewed' || record.reviewedPosts?.length) {
       // A tab may have closed before its Ethereum receipt came back. Don't
       // wait for mining here, or treat a missing receipt as a failed post.
       await refreshForce(wallet, short, record);

@@ -495,6 +495,7 @@ for (const [short, lostWrite, retryResult] of [
 ]) test('a late ' + (lostWrite ? 'unsaved hash' : 'wallet reply') + ' survives a ' + retryResult + ' retry in another tab', async t => {
   const { T, wallet, post, row, payload, activity } = await directDraft(t, short);
   const storage = globalThis.localStorage, second = '0x' + 'b8'.repeat(32);
+  const minedBeforeRefresh = lostWrite && retryResult === 'mined';
   let held = false, sends = 0, firstAt;
   if (lostWrite) installLocks(t, async (name, options, run) => {
     if (held) return run(null);
@@ -503,7 +504,7 @@ for (const [short, lostWrite, retryResult] of [
   });
   const retry = async () => {
     const other = await reviewElsewhere(wallet);
-    other.configure({ txStatus: undefined, sendTx: async () => { sends++; return second; } });
+    other.configure({ txStatus: minedBeforeRefresh ? async () => 'mined' : undefined, sendTx: async () => { sends++; return second; } });
     await other.force(wallet, payload, { direct: true, confirmPost: () => true });
     assert.equal(row().forcedTx, second);
     assert.ok(row().forcedAt > firstAt);
@@ -523,7 +524,8 @@ for (const [short, lostWrite, retryResult] of [
   } else await post();
   await T.reconcilePending(wallet);
   assert.equal(row().forcedTx, second);
-  assert.equal(row().forcedOutcome, null);
+  assert.equal(row().forcedOutcome, minedBeforeRefresh ? 'mined' : null);
+  assert.ok(row().reviewedPosts?.some(p => p.at === firstAt && p.hash === postHash));
   await assert.rejects(post(), /already forced/);
   assert.equal(sends, 2);
 
