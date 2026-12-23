@@ -432,7 +432,11 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
     try { await sf.cycle(env.POINTS_STARFISH_ETHERSCAN_KEY || null); } catch (err) { log('Starfish scan cycle failed:', err?.shortMessage || err?.message || err); }
     if (!stopped) { timer = setTimeout(loop, 60_000); timer.unref?.(); }
   };
-  if (run) { log('Starfish deposit points on'); loop(); }
+  if (run) {
+    log('Starfish deposit points on');
+    if (!env.POINTS_STARFISH_ETHERSCAN_KEY) log('Starfish: no POINTS_STARFISH_ETHERSCAN_KEY, so a box funded without a claim or a link is not credited from the explorer');
+    loop();
+  }
   function handle(url, res, req) {
     if (req?.method === 'POST' && (url.pathname === '/starfish/box-bind' || url.pathname === '/starfish/box-claim')) {
       (async () => {
