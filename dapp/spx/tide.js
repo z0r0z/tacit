@@ -626,7 +626,7 @@ export function mountWait(box, { kinds = null, sel = null, c = null, now = () =>
     box.replaceChildren(...items.map((x) => {
       const stage = x.stage || (x.tx ? 'sent' : 'waiting');
       return el('div', { class: 'td-wait-row', 'data-stage': stage, 'data-kind': x.kind },
-        el('b', {}, `${KIND_LABEL[x.kind]} · ${clock(x.at)}`), el('span', {}, waitText(stage, { kind: x.kind, error: x.error, stale: !!x.stale })),
+        el('b', {}, `${KIND_LABEL[x.kind]} · ${clock(x.at)}`), el('span', {}, waitText(stage, { kind: x.kind, error: x.error, stale: !!x.stale, missing: !!x.missing })),
         txUrl(x.tx) ? el('a', { href: txUrl(x.tx), target: '_blank', rel: 'noopener noreferrer' }, 'View the transaction') : null);
     }));
   }
@@ -642,8 +642,8 @@ export function mountWait(box, { kinds = null, sel = null, c = null, now = () =>
         const read = await readWaitState(it, { sel, ...(c ? { c } : {}) }).catch(() => ({ down: true }));
         if (read.down) down = true;
         const next = stepWait(it, read, now());
-        if (next.stage !== it.stage || !!next.stale !== !!it.stale || (next.endedAt ?? null) !== (it.endedAt ?? null)) {
-          patchWait(pub, it.id, { stage: next.stage, stale: next.stale, endedAt: next.endedAt ?? null, height: next.height, error: next.error }, storage);
+        if (next.stage !== it.stage || !!next.stale !== !!it.stale || !!next.missing !== !!it.missing || (next.endedAt ?? null) !== (it.endedAt ?? null)) {
+          patchWait(pub, it.id, { stage: next.stage, stale: next.stale, missing: next.missing, endedAt: next.endedAt ?? null, height: next.height, error: next.error }, storage);
           if (next.stage !== it.stage) lunaShow(next.stage);
         }
       }

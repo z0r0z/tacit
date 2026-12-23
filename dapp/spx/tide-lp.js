@@ -215,8 +215,16 @@ export async function planLeave({ c, dep, slot, units, kind, recipient, settler,
 
 // ---- LEAVE: the record of an exit (the terms are the address: lose them and the box is still found only by them) ----------------------------
 const jobKey = (pub) => `tacit-tide-exits-v1:${String(pub).slice(0, 16)}`;
+// A record kept by an older page, or damaged, would stop the panel drawing: only one whose terms and amounts still read is kept.
+const wholeExit = (x) => {
+  try {
+    if (!x || x.v !== 1 || !isAddr(x.box) || !x.terms || typeof x.terms !== 'object' || Array.isArray(x.terms) || !Number.isInteger(Number(x.slot)) || Number(x.slot) <= 0) return false;
+    const t = termsIn(x.terms);
+    return [0, 1, 2].includes(t.kind) && isAddr(t.recipient) && isAddr(t.settler) && /^0x[0-9a-f]{64}$/i.test(String(t.salt)) && t.minOut >= 0n && t.deadline >= 0n && t.tip >= 0n && BigInt(x.paid) >= 0n && BigInt(x.units) >= 0n;
+  } catch { return false; }
+};
 export function readExits(pub, storage = globalThis.localStorage) {
-  try { const j = JSON.parse(storage.getItem(jobKey(pub)) || '[]'); return Array.isArray(j) ? j.filter((x) => x && x.v === 1 && isAddr(x.box) && x.terms) : []; } catch { return []; }
+  try { const j = JSON.parse(storage.getItem(jobKey(pub)) || '[]'); return Array.isArray(j) ? j.filter(wholeExit) : []; } catch { return []; }
 }
 export function writeExits(pub, list, storage = globalThis.localStorage) {
   try { if (list.length) storage.setItem(jobKey(pub), JSON.stringify(list)); else storage.removeItem(jobKey(pub)); } catch { /* the page shows what it knows */ }
@@ -366,10 +374,10 @@ export function stateText({ height = null, deposits = null } = {}) {
 }
 const reasonText = (e) => { const m = String(e || '').replace(/\s+/g, ' ').trim(); return m && m.length <= 160 && !/[{}<>\[\]]|0x[0-9a-f]{8,}|https?:/i.test(m) ? m.replace(/[.!?]*$/, '') : ''; };
 /// The words for a stage, in plain terms. `kind`: what is in flight. Nothing is promised but what the stage is.
-export function waitText(stage, { kind = 'join', error = '', stale = false } = {}) {
+export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false } = {}) {
   const base = {
     sent: 'Sent. Waiting for Ethereum to confirm it.',
-    waiting: 'Confirmed. Waiting for the leader to pick it up.',
+    waiting: missing ? `The leader does not list it just now. ${kind === 'exit' ? 'Your private balance is unchanged until a block takes it in.' : 'If no block takes your deposit in, it can be sent back to your wallet after 7 days.'}` : 'Confirmed. Waiting for the leader to pick it up.',
     proving: 'The leader is proving the block that takes it in. This usually takes 5 to 40 minutes.',
     landing: 'Proved. The block is landing on Ethereum.',
     done: kind === 'exit' ? 'Landed on Ethereum. Settle it below to be paid.' : 'Landed on Ethereum. It is in the pool and shows in your balance.',

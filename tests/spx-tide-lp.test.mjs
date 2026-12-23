@@ -72,6 +72,14 @@ await check('every dead end is refused as a recipient, a refund or a settler, in
   assert.throws(() => L.screenTarget('vitalik.eth', slots[1]), /not an Ethereum address/);
   assert.ok(Off.deadEnds().includes(dep.weth) && Off.deadEnds().includes(slots[1].pair) && Off.deadEnds().includes(slots[4].pool), 'the wallet is given the same list');
 });
+await check('the list of accounts a refund must never go to has every address LpDepositZap refuses (WETH, the SPX and PEPE tokens, the pairs, the zaps, the chain, Permit2, the wrappers, zero), and the LP zap itself once it is named', async () => {
+  const ends = Off.deadEnds(), WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  for (const a of [WETH, FINAL.spx, '0x6982508145454ce325ddbe47a25d4ec3d2311933', FINAL.spxPair, FINAL.pepePair, FINAL.zapSpx, FINAL.zapPepe, FINAL.zapTac, FINAL.chain, '0x000000000022D473030F116dDEE9F6B43aC78BA3', FINAL.tSPXLP, FINAL.tTACLP, FINAL.tacPool, FINAL.tac, '0x' + '0'.repeat(40)]) assert.ok(ends.includes(lc(a)), a);
+  const LPZAP = '0x' + '5e'.repeat(20);
+  const On = await load({ ...Off.TIDE, slots: { ...Off.TIDE.slots, 1: { ...Off.TIDE.slots[1], lpZap: LPZAP } } });
+  assert.ok(On.deadEnds().includes(LPZAP), 'a deposit zap is a dead end for every payout');
+  assert.ok(!Off.deadEnds().includes(LPZAP));
+});
 await check('the bound is always set and tight: 30 bps, 10 bps on the thin TAC/ETH pool, never looser than 1%', () => {
   assert.equal(L.boundBps(slots[1]), 30n); assert.equal(L.boundBps(slots[2]), 30n); assert.equal(L.boundBps(slots[4]), 10n);
   assert.equal(L.underQuote(1_000_000n, 30n), 997_000n); assert.equal(L.underQuote(1_000_000n, 10n), 999_000n);
@@ -284,6 +292,9 @@ await check('a stage item is stepped without being changed, kept 10 minutes afte
   assert.match(L.waitText('refused', { kind: 'join', error: 'queue is full' }), /queue is full.*after 7 days/);
   assert.ok(!/0x/.test(L.waitText('refused', { error: 'bad 0xdeadbeefcafebabe thing' })) && !/\{|http/.test(L.waitText('refused', { error: '{"a":1}' })), 'a raw reason is never shown');
   assert.match(L.waitText('proving', { stale: true }), /did not answer just now, so this is where it was last seen/);
+  assert.equal(L.waitText('waiting', { kind: 'exit', missing: true }), 'The leader does not list it just now. Your private balance is unchanged until a block takes it in.');
+  assert.equal(L.waitText('waiting', { kind: 'join', missing: true }), 'The leader does not list it just now. If no block takes your deposit in, it can be sent back to your wallet after 7 days.');
+  assert.deepEqual(L.stepWait({ id: 'r', kind: 'exit' }, { receipt: { status: 'missing' }, chainHeight: 0 }, 1), { id: 'r', kind: 'exit', stage: 'waiting', stale: false, height: null, error: '', missing: true });
   assert.ok(!/did not answer/.test(L.waitText('done', { stale: true })), 'a finished stage is not marked stale');
 });
 
@@ -351,6 +362,14 @@ await check('an exit is recorded before it is sent, kept once sent, and forgotte
   const refuse = { send: async () => { throw Object.assign(new Error('Cancelled. Nothing was sent.'), { said: true }); } };
   await assert.rejects(L.leave({ wallet: refuse, slot, plan: { ...plan, box: '0x' + '9'.repeat(40) }, pub: 'pub', storage: store }), /Cancelled/);
   assert.deepEqual(L.readExits('pub', store).map((x) => x.box), [plan.box], 'a refused exit leaves no record');
+});
+await check('a stale or damaged exit record never reaches the panel: only a record whose terms still read is kept', () => {
+  const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
+  const ok = '0x' + '9'.repeat(40), good = { v: 1, slot: 1, box: ok, terms: { kind: 1, recipient: ok, minOut: '5', deadline: '9', salt: '0x' + '1'.repeat(64), tip: '0', settler: ok }, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' };
+  store.setItem('tacit-tide-exits-v1:pubD', JSON.stringify([good, { ...good, terms: { kind: 1 } }, { ...good, terms: { ...good.terms, minOut: 'lots' } }, { ...good, terms: { ...good.terms, salt: 'nope' } }, { ...good, slot: 'x' }, { ...good, paid: '4.5' }, { ...good, box: 'not an address' }, { ...good, terms: [] }, null, 42, 'junk']));
+  const got = L.readExits('pubD', store);
+  assert.equal(got.length, 1, 'one record is whole'); assert.deepEqual(L.exitTerms(got[0]).minOut, 5n);
+  for (const rec of got) assert.doesNotThrow(() => { L.exitTerms(rec); BigInt(rec.paid); });
 });
 await check('settling asks Ethereum first, from the reader\'s account, and only the settler or recipient is let send a swapping payout early', async () => {
   const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'eth', recipient: ME, settler: ME, now: Math.floor(Date.now() / 1000), keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });

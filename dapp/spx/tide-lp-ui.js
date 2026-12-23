@@ -179,6 +179,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   });
   const doSettle = (rec) => act(async () => {
     const slot = slots[rec.slot]; S.sel ||= await selectors();
+    if (!slot?.exitBoxes) throw said('This exit belongs to a slot this page does not open. Nothing was sent.');
     if (!h().address()) throw said('Connect an Ethereum wallet to settle this.');
     const can = await canSettle({ c: chainOf(), slot, rec, from: h().address(), sel: S.sel });
     if (!can.ok) throw said(can.why);
