@@ -2,8 +2,8 @@
 //   node build/tacit-v2-dapp/build.mjs
 // Everything the page runs is bundled from this repository's own wallet modules (dapp/starfish/wallet/*, dapp/evm-wallet.js and friends), the
 // wallet's WebAssembly (dapp/starfish/wallet/tacit_wallet_v2_bg.wasm) and three font files. The output is byte-for-byte reproducible from the
-// same sources, the same esbuild version (see package-lock.json) and the same Node version (its zlib deflates the wasm).
-import { build, transform } from 'esbuild';
+// same sources, the same esbuild version (the repository root's package-lock.json) and the same Node version (its zlib deflates the wasm).
+import { build, transform, version as ESBUILD_VERSION } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execSync, execFileSync } from 'node:child_process';
@@ -13,6 +13,11 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
+// `npm ci` at the root installs the esbuild this file is made with. build/ has its own lockfile and a different esbuild, and `import 'esbuild'` takes build/node_modules first when it is installed.
+const LOCKED_ESBUILD = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')).packages['node_modules/esbuild'].version;
+if (ESBUILD_VERSION !== LOCKED_ESBUILD) {
+  throw new Error(`build: esbuild ${ESBUILD_VERSION} is loaded but the root package-lock.json pins ${LOCKED_ESBUILD}: run \`npm ci\` at the repository root and build without build/node_modules (it carries the other esbuild)`);
+}
 const DAPP = join(ROOT, 'dapp');
 const WALLET = join(DAPP, 'starfish', 'wallet');
 
