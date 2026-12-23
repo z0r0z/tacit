@@ -45,7 +45,8 @@ await check('the deployment names the final addresses, slot by slot, and shows o
 });
 await check('selectors are the real ones (checked against `cast sig`)', () => {
   const want = { height: '0ef26743', state: 'c19d93fb', noteRoot: 'aec543b9', quoteInV2: 'b03c4485', quoteInPrecision: 'bd8c772c', quoteOut: 'c5dbdcf7', lpPerUnit: '33586de9', boxOf: '803122cd', settle: 'd6639c9b',
-    boxCodeHash: '34ec6c91', zapInEth: '0566cdd3', zapInToken: '69efe931', zapInTokenPermit2: '1d22d6c3', errNotSettler: '05b94333', reserve0: '443cb4bc', reserve1: '5a76f25e', balanceOf: '70a08231', getReserves: '0902f1ac', totalSupply: '18160ddd' };
+    boxCodeHash: '34ec6c91', zapInEth: '0566cdd3', zapInToken: '69efe931', zapInTokenPermit2: '1d22d6c3', errNotSettler: '05b94333', reserve0: '443cb4bc', reserve1: '5a76f25e', balanceOf: '70a08231', getReserves: '0902f1ac', totalSupply: '18160ddd',
+    lpZapChain: '43ee8213', lpZapAsset: '4800d97f', lpZapLp: 'b6fccf8a', lpZapWrapper: 'e1eb13c1', lpZapPermit2: '6afdd850' };
   for (const [k, v] of Object.entries(want)) assert.equal(sel[k], v, k);
   // the wallet's own copy of the two chain reads agrees
   const w = readFileSync(new URL('../dapp/starfish/wallet/starfish-v2-wallet.js', import.meta.url), 'utf8');
@@ -148,16 +149,143 @@ await check('join hands the wallet the bounded amount, refuses a dead-end accoun
   const c = fakeChain();
   const r = await L.join({ wallet, c, dep, slot, pay: 'eth', amount: 10n ** 18n, sel, address: ME, confirm: () => true });
   assert.equal(sent[0][0], 1); assert.equal(sent[0][1], 4985n); assert.equal(sent[0][2].pay.kind, 'eth'); assert.equal(sent[0][2].pay.amount, 10n ** 18n);
-  assert.match(sent[0][2].note, /0\.3%/); assert.equal(r.quote.units, 4985n);
+  assert.match(sent[0][2].note, /Price limit 0\.3%/); assert.match(sent[0][2].note, /up to 15000000 LP/); assert.equal(r.quote.units, 4985n);
   await L.join({ wallet, c, dep, slot, pay: 'token', amount: 10n ** 8n, sel, address: ME });
-  assert.equal(sent[1][2].pay.via, 'permit2'); assert.match(sent[1][2].more, /Permit2/);
+  assert.equal(sent[1][2].pay.via, 'permit2'); assert.match(sent[1][2].more, /Approve exactly 100000000 SPX for Permit2/);
   await L.join({ wallet, c, dep, slot, pay: 'token', amount: 10n ** 8n, via: 'allowance', sel, address: ME });
-  assert.equal(sent[2][2].pay.via, 'allowance'); assert.match(sent[2][2].more, /exactly this amount for the zap/);
+  assert.equal(sent[2][2].pay.via, 'allowance'); assert.match(sent[2][2].more, /Approve exactly 100000000 SPX for the deposit zap/);
+  // the page's formatters show the amounts the way the reader reads them
+  await L.join({ wallet, c, dep, slot, pay: 'token', amount: 10n ** 8n, via: 'allowance', sel, address: ME, fmt: { lp: (x) => `${x} lp`, token: (x) => `${Number(x) / 1e8}` } });
+  assert.match(sent[3][2].more, /Approve exactly 1 SPX/); assert.match(sent[3][2].note, /up to 15000000 lp/);
+  sent.pop();
   for (const bad of [slot.zap, slot.pair, dep.weth, slot.token, slot.wrapper, '0x' + '0'.repeat(40)]) await assert.rejects(L.join({ wallet, c, dep, slot, pay: 'eth', amount: 1n, sel, address: bad }), /lost|pool's own/);
   await assert.rejects(L.join({ wallet, c, dep, slot, pay: 'gas', amount: 1n, sel, address: ME }), /Pick ETH/);
   await assert.rejects(L.join({ wallet, c, dep, slot: slots[3], pay: 'eth', amount: 1n, sel, address: ME }), /not open/);
   assert.equal(sent.length, 3, 'no refused join reached the wallet');
 });
+// ---- joining with LP tokens the holder already has --------------------------------------------------------------------------------------------
+const LPZAP = '0x' + 'a7'.repeat(20), padA = (a) => word(BigInt(a));
+// a chain whose LpDepositZap answers its immutables as given (`over` swaps any one of them), with `held` LP in the reader's wallet
+function lpChain({ held = 12_345_678n, per = 1_000_000n, quotePer = per, code = '0x6001', over = {}, slotId = 1 } = {}) {
+  const calls = [], me = lc(ME);
+  const ans = { lpZapChain: padA(dep.chain), lpZapAsset: word(slotId), lpZapLp: padA(slot.lp), lpZapWrapper: padA(slot.wrapper), lpZapPermit2: padA(L.PERMIT2), ...over };
+  return {
+    calls,
+    rpc: async (m, p) => { calls.push([m, p]); if (m === 'eth_getCode') return p[0] === LPZAP ? code : '0x6001'; throw new Error('unexpected ' + m); },
+    read: async (to, data) => {
+      calls.push(['read', to, data]);
+      const s = data.slice(2, 10);
+      for (const [k, v] of Object.entries(ans)) if (s === sel[k]) { if (to !== LPZAP) throw new Error('asked the wrong contract ' + to); return '0x' + v; }
+      if (s === sel.lpPerUnit) return '0x' + word(to === LPZAP ? per : quotePer);
+      if (s === sel.balanceOf) { if (to !== slot.lp || data.slice(34) !== me.slice(2)) throw new Error('balance of the wrong account or token'); return '0x' + word(held); }
+      throw new Error('unexpected read ' + s);
+    },
+  };
+}
+const slotLp = L.slotsOf({ ...dep, slots: { ...dep.slots, 1: { ...dep.slots[1], lpZap: LPZAP } } })[1];   // as the page builds it: the zap joins the dead ends
+await check('the LP-token option is on only when the slot names a zap that has code and is this slot\'s: every immutable is checked, and a bad answer is "off", never a throw', async () => {
+  const none = lpChain();
+  assert.equal(await L.lpZapLive(none, dep, slot, sel), null, 'no address in the deployment: off');
+  assert.equal(none.calls.length, 0, '... and nothing was asked');
+  assert.deepEqual(await L.lpZapLive(lpChain(), dep, slotLp, sel), { per: 1_000_000n });
+  assert.equal(await L.lpZapLive(lpChain({ code: '0x' }), dep, slotLp, sel), null, 'no code at the address');
+  for (const [k, bad] of [['lpZapChain', padA('0x' + '11'.repeat(20))], ['lpZapAsset', word(2)], ['lpZapLp', padA(slots[2].pair)], ['lpZapWrapper', padA(slots[4].wrapper)], ['lpZapPermit2', padA('0x' + '22'.repeat(20))]]) {
+    assert.equal(await L.lpZapLive(lpChain({ over: { [k]: bad } }), dep, slotLp, sel), null, k);
+  }
+  assert.equal(await L.lpZapLive(lpChain({ per: 1_000_001n, quotePer: 1_000_000n }), dep, slotLp, sel), null, 'the deposit zap and the quote zap must name one unit');
+  assert.equal(await L.lpZapLive(lpChain({ per: 0n, quotePer: 0n }), dep, slotLp, sel), null, 'a unit of zero');
+  const broken = lpChain(); broken.read = async () => { throw new Error('http 503'); };
+  assert.equal(await L.lpZapLive(broken, dep, slotLp, sel), null, 'an unreadable chain: off');
+  assert.equal(await L.lpZapLive(lpChain(), dep, { ...slotLp, lpZap: 'not an address' }, sel), null);
+});
+await check('what a holder can deposit of their LP: whole units (floor), the LP those cost, and the dust under one unit that stays in the wallet', async () => {
+  const h = await L.lpHolding(lpChain({ held: 12_345_678n }), slotLp, ME, 1_000_000n, sel);
+  assert.deepEqual([h.balance, h.units, h.take, h.dust], [12_345_678n, 12n, 12_000_000n, 345_678n]);
+  const z = await L.lpHolding(lpChain({ held: 999_999n }), slotLp, ME, 1_000_000n, sel);
+  assert.deepEqual([z.units, z.take, z.dust], [0n, 0n, 999_999n]);
+  assert.equal((await L.lpHolding(lpChain({ held: 5_000_000n }), slotLp, ME, 1_000_000n, sel)).dust, 0n);
+});
+await check('depositing LP tokens: the wallet is handed exactly units x LP_PER_UNIT and nothing else; refusals never reach it', async () => {
+  const sent = [];
+  const wallet = { zapDeposit: async (id, units, o) => { sent.push([id, units, o]); return { ok: true }; } };
+  const r = await L.joinLp({ wallet, c: lpChain(), dep, slot: slotLp, units: 12n, sel, address: ME, confirm: () => true });
+  assert.equal(sent[0][0], 1); assert.equal(sent[0][1], 12n); assert.deepEqual(sent[0][2].pay, { kind: 'lp', amount: 12_000_000n, via: 'auto' });
+  assert.match(sent[0][2].note, /no swap and no price/); assert.match(sent[0][2].note, /under one unit stays in your wallet/);
+  assert.equal(r.units, 12n); assert.equal(r.lp, 12_000_000n);
+  const before = sent.length, go = (o) => L.joinLp({ wallet, c: lpChain(), dep, slot: slotLp, units: 1n, sel, address: ME, ...o });
+  await assert.rejects(go({ units: 13n }), /You hold less than that/);
+  await assert.rejects(go({ units: 0n }), /less than one unit/);
+  await assert.rejects(go({ units: -3n }), /less than one unit/);
+  await assert.rejects(go({ slot }), /takes no liquidity tokens here/);
+  await assert.rejects(go({ c: lpChain({ code: '0x' }) }), /not taking liquidity tokens just now/);
+  await assert.rejects(go({ c: lpChain({ over: { lpZapWrapper: padA(slots[4].wrapper) } }) }), /not taking liquidity tokens just now/);
+  await assert.rejects(go({ address: '' }), /Connect an Ethereum wallet/);
+  for (const bad of [slot.zap, slot.pair, dep.weth, slot.token, slot.wrapper, LPZAP, '0x' + '0'.repeat(40)]) await assert.rejects(go({ address: bad }), /lost|pool's own/, 'account ' + bad);
+  assert.equal(sent.length, before, 'no refused deposit reached the wallet');
+});
+await check('before each signature the reader is told the exact amount, in plain words: permit, Permit2, allowance, nothing to sign', () => {
+  assert.equal(L.askText('permit', '0.12', 'SPX/ETH liquidity tokens'), 'Sign a permit for exactly 0.12 SPX/ETH liquidity tokens: the deposit zap may take that much from your wallet, once. Signing sends nothing and costs no gas.');
+  assert.match(L.askText('permit2', '0.12', 'SPX/ETH liquidity tokens'), /^Sign a Permit2 transfer of exactly 0\.12 SPX\/ETH liquidity tokens to the deposit zap, once\./);
+  assert.match(L.askText('allowance', '0.12', 'SPX/ETH liquidity tokens'), /^Approve exactly 0\.12 SPX\/ETH liquidity tokens for the deposit zap in your wallet\. It takes no more than that\. The approval is a transaction and costs gas\.$/);
+  assert.match(L.askText('approve-permit2', '5', 'SPX'), /^Approve exactly 5 SPX for Permit2 in your wallet, then sign one transfer of that amount\./);
+  assert.match(L.askText('held', '0.12', 'SPX/ETH liquidity tokens'), /already take 0\.12 SPX\/ETH liquidity tokens .* nothing to sign/);
+  for (const v of ['permit', 'permit2', 'allowance', 'approve-permit2', 'held']) assert.ok(!/unlimited|infinite|all of your|any amount/i.test(L.askText(v, '1', 'X')), v + ': never asks for more than the amount');
+});
+
+// ---- the stage of a deposit or an exit, from real state ---------------------------------------------------------------------------------------
+await check('the stage model: each real state is one stage, in order, and the wait promises a range only for proving', () => {
+  const dep1 = { id: 'r1', kind: 'join', tx: '0x' + 'ab'.repeat(32) }, exit = { id: 'r2', kind: 'exit' };
+  const at = (item, read, last) => L.waitStage(item, read, last);
+  // a deposit: its own transaction first
+  assert.equal(at(dep1, { receipt: null, chainHeight: 0, tx: null }).stage, 'sent');
+  assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: null }).stage, 'sent', 'the node has the spend, Ethereum has not yet mined the deposit');
+  assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'waiting');
+  assert.equal(at(dep1, { receipt: { status: 'building', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'proving');
+  assert.equal(at(dep1, { receipt: { status: 'building', expectedHeight: 1 }, chainHeight: 1, tx: 'mined' }).stage, 'landing', 'Ethereum is at the expected height but the node still says building');
+  assert.equal(at(dep1, { receipt: { status: 'landed', height: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'landing', 'the node says landed before this reader\'s Ethereum read does');
+  assert.deepEqual(at(dep1, { receipt: { status: 'landed', height: 1 }, chainHeight: 1, tx: 'mined' }), { stage: 'done', height: 1 });
+  assert.equal(at(dep1, { receipt: { status: 'landed', height: 4 }, chainHeight: 9, tx: 'mined' }).stage, 'done');
+  // an exit has no transaction of its own: the spend goes to the node
+  assert.equal(at(exit, { receipt: { status: 'queued', expectedHeight: 3 }, chainHeight: 2 }).stage, 'waiting');
+  assert.equal(at(exit, { receipt: null, chainHeight: 2 }).stage, 'waiting');
+  assert.equal(at(exit, { receipt: { status: 'building', expectedHeight: 3 }, chainHeight: 2 }).stage, 'proving');
+  assert.equal(at(exit, { receipt: { status: 'landed', height: 3 }, chainHeight: 3 }).stage, 'done');
+  // endings that are not "done"
+  assert.deepEqual(at(dep1, { receipt: { status: 'refused', error: 'queue is full' }, chainHeight: 0, tx: 'mined' }), { stage: 'refused', error: 'queue is full' });
+  assert.equal(at(dep1, { receipt: null, chainHeight: 0, tx: 'reverted' }).stage, 'reverted');
+  // a node that does not answer: the last stage stays, marked stale; it never moves a deposit forward on no information
+  assert.deepEqual(at(dep1, { receipt: null, chainHeight: null, tx: 'mined', down: true }, 'proving'), { stage: 'proving', stale: true });
+  assert.deepEqual(at(dep1, { receipt: null, down: true }, null), { stage: 'sent', stale: true });
+  assert.deepEqual(at(exit, { receipt: null, down: true }, null), { stage: 'waiting', stale: true });
+  assert.equal(at(dep1, { receipt: null, down: true }, 'done').stage, 'sent', 'an ended stage is not carried over a gap');
+  // the last known chain height may be missing: a landed receipt is then "landing", never "done"
+  assert.equal(at(exit, { receipt: { status: 'landed', height: 3 }, chainHeight: null }).stage, 'landing');
+  assert.deepEqual(L.STAGES, ['sent', 'waiting', 'proving', 'landing', 'done']);
+});
+await check('a stage item is stepped without being changed, kept 10 minutes after it ended, then forgotten; every stage has words, and a time only for proving', () => {
+  const item = { id: 'r1', kind: 'exit', at: 1000 }, frozen = Object.freeze({ ...item });
+  const a = L.stepWait(frozen, { receipt: { status: 'building', expectedHeight: 2 }, chainHeight: 1 }, 5000);
+  assert.equal(a.stage, 'proving'); assert.equal(a.endedAt, undefined); assert.equal(frozen.stage, undefined);
+  const b = L.stepWait(a, { receipt: { status: 'landed', height: 2 }, chainHeight: 2 }, 6000);
+  assert.equal(b.stage, 'done'); assert.equal(b.endedAt, 6000);
+  assert.equal(L.stepWait(b, { receipt: { status: 'landed', height: 2 }, chainHeight: 2 }, 9000).endedAt, 6000, 'the end is stamped once');
+  const stale = L.stepWait(a, { receipt: null, down: true }, 7000); assert.deepEqual([stale.stage, stale.stale], ['proving', true]);
+  assert.equal(L.liveWaits([a, b], 6000 + 599_999).length, 2); assert.equal(L.liveWaits([a, b], 6000 + 600_000).length, 1);
+  for (const st of ['sent', 'waiting', 'proving', 'landing', 'done', 'reverted', 'refused']) {
+    for (const kind of ['join', 'move', 'exit']) {
+      const t = L.waitText(st, { kind, error: 'queue is full' });
+      assert.ok(/^[A-Z].*[.]$/.test(t) && !/0x|http|{|}|undefined/.test(t), `${st}/${kind}: ${t}`);
+      assert.ok(/5 to 40 minutes/.test(t) === (st === 'proving'), `${st}: a range is said for proving only`);
+      assert.ok(!/minute|hour|second/i.test(t.replace('5 to 40 minutes', '')), `${st}: no other time is promised`);
+    }
+  }
+  assert.match(L.waitText('done', { kind: 'exit' }), /Settle it below/); assert.match(L.waitText('done', { kind: 'join' }), /in the pool/);
+  assert.match(L.waitText('refused', { kind: 'join', error: 'queue is full' }), /queue is full.*after 7 days/);
+  assert.ok(!/0x/.test(L.waitText('refused', { error: 'bad 0xdeadbeefcafebabe thing' })) && !/\{|http/.test(L.waitText('refused', { error: '{"a":1}' })), 'a raw reason is never shown');
+  assert.match(L.waitText('proving', { stale: true }), /did not answer just now, so this is where it was last seen/);
+  assert.ok(!/did not answer/.test(L.waitText('done', { stale: true })), 'a finished stage is not marked stale');
+});
+
 await check('a leave: the exit\'s own quote, 30 bps under it as the least, the reader\'s own account settling, an LP payout open to anyone', async () => {
   const c = fakeChain({ quoteOut: 10n ** 18n });
   const rand = (k) => Uint8Array.from({ length: k }, (_, i) => i + 1);

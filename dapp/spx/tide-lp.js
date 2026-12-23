@@ -34,6 +34,8 @@ export const SIGS = Object.freeze({
   boxCodeHash: 'BOX_CODE_HASH()', balanceOf: 'balanceOf(address)', getReserves: 'getReserves()', totalSupply: 'totalSupply()', reserve0: 'reserve0()', reserve1: 'reserve1()',
   zapInEth: 'zapInEth((bytes32,uint256,uint256,bytes32,address))', zapInToken: 'zapInToken((bytes32,uint256,uint256,bytes32,address),uint256)',
   zapInTokenPermit2: 'zapInTokenPermit2((bytes32,uint256,uint256,bytes32,address),uint256,uint256,uint256,bytes)', errNotSettler: 'NotSettler()',
+  // the LpDepositZap's immutables (contracts/starfish/src/LpDepositZap.sol): what a page checks before it offers to deposit LP tokens
+  lpZapChain: 'CHAIN()', lpZapAsset: 'ASSET()', lpZapLp: 'LP()', lpZapWrapper: 'WRAPPER()', lpZapPermit2: 'PERMIT2()',
 });
 // the selectors a page calls with, set once from the signatures (the module has no hash of its own: `keccak` is the page's)
 export function selectorsWith(keccak) {
@@ -50,7 +52,7 @@ export function slotsOf(dep) {
     out[id] = Object.freeze({
       ...s, id: Number(id), kindOfPair: s.pool ? 'precision' : 'v2', lp: s.pool || s.pair,
       bps: BigInt(s.bps ?? (s.pool ? BPS_THIN : BPS_DEFAULT)),
-      deadEnds: Object.freeze([ZERO, s.zap, s.pair, s.pool, dep.weth, s.token, s.wrapper, dep.chain, PERMIT2, s.exitBoxes, dep.boxes].filter(Boolean).map(lc)),
+      deadEnds: Object.freeze([ZERO, s.zap, s.lpZap, s.pair, s.pool, dep.weth, s.token, s.wrapper, dep.chain, PERMIT2, s.exitBoxes, dep.boxes].filter(Boolean).map(lc)),
     });
   }
   return out;
@@ -102,21 +104,67 @@ export async function quoteJoin({ c, dep, slot, pay, amount, sel }) {
 }
 
 // ---- JOIN: the flow -----------------------------------------------------------------------------------------------------------------------
+/// What the reader is told before each approval or signature of a join, with the exact amount (`amt`, as text, of `what`): the same words are in the confirmation and
+/// on the status line while the wallet asks. 'allowance' and 'permit2' for the token, 'held'/'permit'/'permit2'/'allowance' for LP tokens.
+export function askText(via, amt, what) {
+  if (via === 'permit') return `Sign a permit for exactly ${amt} ${what}: the deposit zap may take that much from your wallet, once. Signing sends nothing and costs no gas.`;
+  if (via === 'permit2') return `Sign a Permit2 transfer of exactly ${amt} ${what} to the deposit zap, once. Signing sends nothing and costs no gas.`;
+  if (via === 'allowance') return `Approve exactly ${amt} ${what} for the deposit zap in your wallet. It takes no more than that. The approval is a transaction and costs gas.`;
+  if (via === 'approve-permit2') return `Approve exactly ${amt} ${what} for Permit2 in your wallet, then sign one transfer of that amount. The approval is a transaction and costs gas.`;
+  return `The deposit zap may already take ${amt} ${what} from your wallet, so there is nothing to sign.`;
+}
+const pct = (bps) => `${Number(bps) / 100}%`;
 /// Joins slot `slot` paying `amount` of ETH (`pay: 'eth'`) or of the pair's token (`'token'`, by Permit2 or an exact approval): the wallet proves the deposit, and the zap
 /// swaps, adds liquidity and deposits it, as one transaction. Refuses a dead-end refund, a missing zap, an unset bound.
-export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address }) {
+export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String } }) {
   if (!slot?.zap) throw said('This slot is not open for deposits. Nothing was sent.');
   if (pay !== 'eth' && pay !== 'token') throw said('Pick ETH or the token to pay with. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
   const q = await quoteJoin({ c, dep, slot, pay, amount, sel });
-  const per = (bps) => `${Number(bps) / 100}%`;
-  const note = `Your payment buys the pool's liquidity share in one transaction, and its deposit into the Tide Pool is private once a block takes it in. If the price moves more than ${per(q.bps)} against you before it lands, the transaction fails and only its gas is spent. Up to ${per(q.bps)} of the liquidity share (the change) comes back to your wallet as ordinary liquidity tokens.`;
-  const more = pay === 'token' && via === 'permit2'
-    ? 'The token has no signing of its own here, so Permit2 moves it: your wallet first approves exactly this amount for Permit2, then you sign once for this deposit.'
-    : pay === 'token' ? 'Your wallet first approves exactly this amount for the zap, then sends the deposit.' : '';
-  const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : slot.tokenSymbol}, plus network gas`, confirm, onStage });
+  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.lp(q.change)} LP) comes back to your wallet.`;
+  const what = slot.tokenSymbol, amt = fmt.token(amount);
+  const more = pay === 'token' ? askText(via === 'permit2' ? 'approve-permit2' : 'allowance', amt, what) : '';
+  const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : what}, plus network gas`, confirm, onStage });
   return { ...r, quote: q };
+}
+
+// ---- JOIN with LP tokens the holder already has: the slot's LpDepositZap -----------------------------------------------------------------------------
+/// Whether the slot's LpDepositZap is there and is this slot's: code at the address the deployment names, its CHAIN, ASSET, LP, WRAPPER and PERMIT2 the deployment's, and its LP_PER_UNIT the
+/// same as the slot's quote zap's. → { per } or null (never throws). The page offers "I already hold liquidity tokens" only on a yes: with no address set, it asks nothing.
+export async function lpZapLive(c, dep, slot, sel) {
+  try {
+    if (!slot?.lpZap || !isAddr(slot.lpZap) || !slot.lp) return null;
+    const code = await c.rpc('eth_getCode', [slot.lpZap, 'latest']);
+    if (!code || code === '0x' || String(code).length < 4) return null;
+    const ask = (k) => c.read(slot.lpZap, `0x${sel[k]}`);
+    const [chain, asset, lp, wrapper, permit2, unit] = await Promise.all(['lpZapChain', 'lpZapAsset', 'lpZapLp', 'lpZapWrapper', 'lpZapPermit2', 'lpPerUnit'].map(ask));
+    const who = (w) => '0x' + String(w || '').replace(/^0x/, '').padStart(64, '0').slice(-40).toLowerCase();
+    if (who(chain) !== lc(dep.chain) || asWord(asset) !== BigInt(slot.id) || who(lp) !== lc(slot.lp) || who(wrapper) !== lc(slot.wrapper) || who(permit2) !== PERMIT2) return null;
+    const per = asWord(unit);
+    if (per <= 0n || per !== await lpPerUnitOf(c, slot, sel)) return null;   // the quote zap and the deposit zap must name one unit
+    return { per };
+  } catch { return null; }
+}
+/// What `holder` can deposit of the slot's LP: its balance, the whole units that makes (floor), the LP they cost, and the dust under one unit that stays in the wallet.
+export async function lpHolding(c, slot, holder, per, sel) {
+  const balance = asWord(await c.read(slot.lp, `0x${sel.balanceOf}${addrWord(holder)}`));
+  const units = balance / per;
+  return { balance, per, units, take: units * per, dust: balance - units * per };
+}
+/// Deposits `units` of LP tokens the holder has: the wallet signs or approves for exactly `units * LP_PER_UNIT` and nothing else, the zap takes exactly that, no swap and no price.
+export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStage, address }) {
+  if (!slot?.lpZap) throw said('This slot takes no liquidity tokens here. Nothing was sent.');
+  if (!address) throw said('Connect an Ethereum wallet first.');
+  screenTarget(address, slot, 'account');
+  const live = await lpZapLive(c, dep, slot, sel);
+  if (!live) throw said('This pool is not taking liquidity tokens just now. Nothing was sent.');
+  const u = BigInt(units);
+  if (u <= 0n) throw said('That is less than one unit of the pool. Nothing was sent.');
+  const need = u * live.per;
+  if ((await lpHolding(c, slot, address, live.per, sel)).balance < need) throw said('You hold less than that. Nothing was sent.');
+  const r = await wallet.zapDeposit(slot.id, u, { pay: { kind: 'lp', amount: need, via: 'auto' }, payText: `${slot.name} LP, plus network gas`, note: 'Exactly what you pay is taken, with no swap and no price in between. What is under one unit stays in your wallet.', confirm, onStage });
+  return { ...r, units: u, lp: need };
 }
 
 // ---- LEAVE: the terms, the box ------------------------------------------------------------------------------------------------------------
@@ -244,6 +292,49 @@ export async function positions({ c, dep, slots, balances, sel }) {
     out.push({ slot, units, lp, worth });
   }
   return out;
+}
+
+// ---- where a deposit or an exit is: the stage model --------------------------------------------------------------------------------------------
+// From real state only: the node's receipt of the spend (queued, building, landed, refused), Ethereum's `height()`, and the deposit's own transaction. It promises no time: the one
+// range said ("usually 5 to 40 minutes") is of proving. A page hands each stage change to `globalThis.lunaWait?.show(stage)` (the animation, made apart), and keeps the stage text
+// in an element with role="status" aria-live="polite".
+export const STAGES = Object.freeze(['sent', 'waiting', 'proving', 'landing', 'done']);
+const ENDED = new Set(['done', 'refused', 'reverted']);
+export const WAIT_SHOW_MS = 10 * 60e3;   // an item that has ended is shown this long, then forgotten
+/// Where `item` ({ id, kind: 'join' | 'move' | 'exit', tx? }) is, from `read`: { receipt: { status, height?, expectedHeight?, error? } | null, chainHeight: number | null,
+/// tx: 'mined' | 'reverted' | null, down: bool } (down: the node did not answer), and `last`, the stage shown before. → { stage, stale?, height?, error? }
+export function waitStage(item, read = {}, last = null) {
+  const r = read.receipt || null, h = Number(read.chainHeight);
+  if (read.tx === 'reverted') return { stage: 'reverted' };
+  if (read.down && !r) return { stage: last && !ENDED.has(last) ? last : (item.tx ? 'sent' : 'waiting'), stale: true };
+  if (r?.status === 'refused') return { stage: 'refused', error: r.error ? String(r.error) : '' };
+  if (r?.status === 'landed') return { stage: Number.isFinite(h) && h >= Number(r.height) && Number(r.height) > 0 ? 'done' : 'landing', height: Number(r.height) || null };
+  if (r?.status === 'building') return { stage: Number.isFinite(h) && Number(r.expectedHeight) > 0 && h >= Number(r.expectedHeight) ? 'landing' : 'proving' };
+  // a deposit's spend is with the node before its transaction is out: until Ethereum has mined that, the deposit is still being sent
+  if (item.tx && read.tx !== 'mined') return { stage: 'sent' };
+  return { stage: 'waiting', ...(r?.status === 'missing' ? { missing: true } : {}) };
+}
+/// The item as it stands after `read`: its stage, whether the reading is stale, and when it ended (kept for WAIT_SHOW_MS). Never mutates.
+export function stepWait(item, read, now = Date.now()) {
+  const w = waitStage(item, read, item.stage || null), out = { ...item, stage: w.stage, stale: !!w.stale, height: w.height ?? item.height ?? null, error: w.error || '', missing: !!w.missing };
+  if (ENDED.has(w.stage) && !item.endedAt) out.endedAt = now;
+  return out;
+}
+/// The items still worth showing at `now` (an ended one only for WAIT_SHOW_MS).
+export const liveWaits = (items, now = Date.now()) => items.filter((x) => !x.endedAt || now - Number(x.endedAt) < WAIT_SHOW_MS);
+const reasonText = (e) => { const m = String(e || '').replace(/\s+/g, ' ').trim(); return m && m.length <= 160 && !/[{}<>\[\]]|0x[0-9a-f]{8,}|https?:/i.test(m) ? m.replace(/[.!?]*$/, '') : ''; };
+/// The words for a stage, in plain terms. `kind`: what is in flight. Nothing is promised but what the stage is.
+export function waitText(stage, { kind = 'join', error = '', stale = false } = {}) {
+  const base = {
+    sent: 'Sent. Waiting for Ethereum to confirm it.',
+    waiting: 'Confirmed. Waiting for the leader to pick it up.',
+    proving: 'The leader is proving the block that takes it in. This usually takes 5 to 40 minutes.',
+    landing: 'Proved. The block is landing on Ethereum.',
+    done: kind === 'exit' ? 'Landed on Ethereum. Settle it below to be paid.' : 'Landed on Ethereum. It is in the pool and shows in your balance.',
+    reverted: 'Ethereum refused the transaction, so nothing moved. Only the network fee was spent.',
+    refused: `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}. ${kind === 'exit' ? 'Your balance is unchanged.' : 'Your deposit is still yours: it can be sent back to your wallet after 7 days.'}`,
+  }[stage] || 'Waiting.';
+  return stale && !ENDED.has(stage) ? `${base} The node did not answer just now, so this is where it was last seen.` : base;
 }
 
 // ---- is it on chain: the page turns itself on when this says yes ------------------------------------------------------------------------------
