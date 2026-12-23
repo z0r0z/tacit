@@ -74,7 +74,7 @@ async function pool(jobs, n) {
 // way, and no block above that height is served. Blocks are served only in an unbroken run from 1, and only up to a tip whose note root is the
 // contract's. A log that changes at a height already held drops that height and everything above it, and `onReorg(height)` is told, once two
 // endpoints serve the new log alike. With `solo()` true (the user turned on "Trust only my own node" and lists one endpoint) one endpoint is enough.
-export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = WINDOW, conf = 2, overlap = 64, concurrency = 3, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 20000, hedgeMs = 2500, callsOnly = [], store = null, trusted = () => null, solo = () => false, onReorg = () => {} }) {
+export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = WINDOW, conf = 2, overlap = 64, concurrency = 3, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 20000, hedgeMs = 2500, callsOnly = [], store = null, trusted = () => null, solo = () => false, onReorg = () => {}, minGapMs = 0 }) {
   landing = String(landing).toLowerCase();
   const byHeight = new Map(), rawByHeight = new Map(), keyByHeight = new Map();
   const caps = new Map(), chainOf = new Map(), servedBy = new Set(), noLogs = new Set(callsOnly);
@@ -198,10 +198,12 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
     // one URL per host: two paths on one server are one witness
     const list = [], hostsSeen = new Set();
     for (const u of reachable(urls())) { const k = host(u); if (!hostsSeen.has(k)) { hostsSeen.add(k); list.push(u); } }
-    const chains = await Promise.all(list.map(async (u) => [u, await onMainnet(u)]));
+    // an endpoint's chain id and its head are asked together (one round trip, not two); a head from an endpoint that is not on Ethereum mainnet is not used
+    const probes = list.map((u) => ({ u, chain: onMainnet(u), head: call(u, 'eth_blockNumber', []).then((r) => ({ u, n: Number(BigInt(r)) }), () => null) }));
+    const chains = await Promise.all(probes.map(async (x) => [x.u, await x.chain]));
     const fit = chains.filter(([, c]) => c === 'ok').map(([u]) => u);
     const wrong = chains.filter(([, c]) => /^chain/.test(c)).map(([u, c]) => `${host(u)} (${c})`);
-    const heads = (await Promise.all(fit.map((u) => call(u, 'eth_blockNumber', []).then((r) => ({ u, n: Number(BigInt(r)) }), () => null)))).filter(Boolean).sort((x, y) => y.n - x.n);
+    const heads = (await Promise.all(probes.filter((x) => fit.includes(x.u)).map((x) => x.head))).filter(Boolean).sort((x, y) => y.n - x.n);
     const few = q === 1 ? 'no Ethereum endpoint answered' : 'fewer than two Ethereum endpoints answered';
     if (heads.length < q) { st = { ...st, quorum: q, error: `${few}${wrong.length ? `; not Ethereum mainnet: ${wrong.join(', ')}` : ''}`, at: Date.now() }; return; }
     // the head most endpoints have reached: endpoints that claim a head far past it, or have fallen far behind it, are not asked
@@ -320,7 +322,15 @@ export function makeVerifiedChain({ urls, landing, born = BORN_BLOCK, window = W
     const below = rawByHeight.get(top);
     covered = below ? Number(BigInt(below.blockNumber)) : born - 1;
   }
-  const refresh = () => (running ||= sync().catch((e) => { st = { ...st, error: e?.message || String(e), at: Date.now() }; }).finally(() => { running = null; }));
+  // `minGapMs`: a read that finished without a fault less than that long ago answers the next refresh as it is (the page asks for the chain several times in one
+  // pass: the wallet's scan, the badge and the leader reads each do), since Ethereum has a new block every 12 s and Starfish one every few minutes. A read that
+  // found a fault, or `refresh({ force: true })`, reads again at once.
+  let doneAt = 0;
+  const refresh = (o) => {
+    if (running) return running;
+    if (minGapMs && !o?.force && doneAt && Date.now() - doneAt < minGapMs) return Promise.resolve();
+    return (running = sync().catch((e) => { st = { ...st, error: e?.message || String(e), at: Date.now() }; }).finally(() => { running = null; doneAt = st.error ? 0 : Date.now(); }));
+  };
   return {
     refresh,
     // forget the blocks kept in this browser (they are read from Ethereum again)
