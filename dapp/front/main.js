@@ -10874,9 +10874,16 @@ const usdSmall = (n) => (n > 0 && n < 0.005 ? '<$0.01' : usdFmt(n));
 function paintDash() {
   try { return paintDash0(); } finally { hxHomePaint(); paintHints(); try { hxFinishPaint(); } catch { } }
 }
+/** The first screen's line about what waits for its holder: Your Tacit is under the story, too far down to be seen from there. */
+function heroDue(n) {
+  const b = $('#hero-due');
+  if (!b) return;
+  b.hidden = !n; b.textContent = n ? `${n === 1 ? '1 thing is' : `${n} things are`} waiting for you ↓` : '';
+  b.onclick = () => { const sec = $('#dash'); sec.scrollIntoView({ block: 'center' }); sec.tabIndex = -1; sec.focus({ preventScroll: true }); };
+}
 function paintDash0() {
   const id = dashId(), sec = $('#dash');
-  if (!id) { sec.hidden = true; DASH.id = null; DASH.view = ''; DASH.items = DASH.worth = DASH.groups = null; paintPortfolio(); return; }
+  if (!id) { sec.hidden = true; heroDue(0); DASH.id = null; DASH.view = ''; DASH.items = DASH.worth = DASH.groups = null; paintPortfolio(); return; }
   if (DASH.id !== id) { if (!(id in DASH.bases)) DASH.bases[id] = store.get(id); Object.assign(DASH, { id, base: DASH.bases[id], cur: {} }); }
   const base = DASH.base?.v || {}, k = S.key?.pubHex;
   const items = dashItems().filter((it) => it.core || it.show || Number(base[it.key]?.v || 0) > 0);
@@ -10975,7 +10982,7 @@ function paintDash0() {
     : label ? html`<button class="btn ghost" type="button" data-dash-do="${go}">${label}</button>` : html``}</div>`)}`.s;
   const held = groups.filter((g) => DASH_HELD.has(g.id) && g.rows.some((r) => r.v == null || r.v > 0n));
   const goHtml = html`${held.map((g) => html`<button type="button" data-port="${g.id}"><span>${g.name}</span>${g.usd != null && g.usd >= 0.005 ? html`<b class="num">${usdFmt(g.usd)}</b>` : ''}</button>`)}<button type="button" class="all" data-port="">Portfolio</button>`.s, view = dueHtml + goHtml;
-  sec.hidden = false;
+  sec.hidden = false; heroDue(due.length);
   if (PF.want) { const fresh = Date.now() - PF.want < 300e3; PF.want = 0; if (fresh) openPortfolio(); }
   if (view !== DASH.view) {
     const f = document.activeElement?.closest?.('#dash button');

@@ -89,6 +89,37 @@ try {
       ok(await on(page, 'shield'), 'and it is on Shield once the module is there');
       await ctx.close();
     })(),
+    // connected, the first screen is the same one: the card stays shut until it is asked for, and what the wallet holds is under the story
+    ...[['a Tacit key', false], ['a wallet alone, with a bridge under way', true]].map(async ([who, wallet]) => {
+      const { ctx, page, errors } = await open(1280, 900);
+      if (wallet) await page.addInitScript(() => {
+        localStorage.setItem('tacit-trade-wallet', 'test.wallet');
+        const me = '0x' + '5a'.repeat(20), on = {};
+        window.ethereum = { on: (k, f) => { on[k] = f; }, removeListener() {}, request: async ({ method }) => { if (/^eth_(requestAccounts|accounts)$/.test(method)) return [me]; if (method === 'eth_chainId') return '0x1'; throw Object.assign(new Error('refused'), { code: 4001 }); } };
+        const info = { uuid: 'a1', name: 'Test wallet', icon: 'data:image/svg+xml,<svg/>', rdns: 'test.wallet' };
+        const say = () => dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info, provider: window.ethereum }) }));
+        addEventListener('eip6963:requestProvider', say); say();
+        Object.defineProperty(window, 'tacitBridges', { get: () => () => ({ under: 1, needs: 0 }), set() {} });
+      });
+      await page.goto(BASE + '/'); await page.waitForSelector('#hx-body [data-hxm]', { state: 'attached', timeout: 30000 });
+      const h1 = () => page.evaluate(() => { const r = document.querySelector('.hero h1').getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round).join(); });
+      const before = await h1();
+      if (!wallet) {      // a wallet used before is back by itself
+        await page.click('#wallet'); await page.waitForSelector('#sheet-wallet[open] #ws-in');
+        await page.click('#ws-in [data-in="paste"]'); await page.fill('#ws-hex', '11'.repeat(31) + '22'); await page.click('#ws-in [data-in="key"]');
+      }
+      ok(await page.waitForFunction(() => !document.querySelector('#dash').hidden, null, { timeout: 20000 }).then(() => true, () => false), `${who}: connected`);
+      await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+      const after = await h1();
+      ok(before === after && !(await page.isVisible('#hx')) && await inside(page, '.hero-go [data-hx="shield"]'), `${who}: the headline and buttons are where they were, and the card is shut (${before} / ${after})`);
+      ok(await page.isVisible('#hero-due') === wallet, `${who}: ${wallet ? 'a line says something waits' : 'no line about anything waiting'} (${await page.textContent('#hero-due')})`);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/connected-${wallet ? 'wallet' : 'key'}.png` });
+      if (wallet) { await page.click('#hero-due'); await page.waitForTimeout(900); ok(await inside(page, '#dash-due .callout'), `${who}: which goes to it`); await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' })); }
+      await page.click('.hero-go [data-hx="shield"]');
+      ok(await on(page, 'shield') && await page.isVisible('#hx'), `${who}: Go private opens the card`);
+      ok(!errors.length, `${who}: no page errors ${errors[0] || ''}`);
+      await ctx.close();
+    }),
     (async () => {
       // the menu: across the top at first, at the side once the page is scrolled, and back; on the app's own views at the side from the start
       const { ctx, page, errors } = await open(1280, 900);

@@ -384,6 +384,11 @@ function spxPageOf(text) {
   if (text.split(card).length !== 2 || !live.test(text)) throw new Error('index.html should have one front-live section and one #hx-fback line: update spxPageOf in build/build.mjs');
   const rows = live.exec(text)[1];
   text = text.replace(live, '').replace(card, (m) => m + rows);
+  // what the wallet holds is under the front page's story; SPX's page has it under its card
+  const dash = /  <section class="dash" id="dash"[\s\S]*?<\/section>\n\n/;
+  if (!dash.test(text)) throw new Error('index.html should have a #dash section: update spxPageOf in build/build.mjs');
+  const held = dash.exec(text)[0];
+  text = text.replace(held, '').replace(below, () => held + below);
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);

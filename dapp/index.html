@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=3ea30f5a">
+<link rel="modulepreload" href="/front/main.js?cb=7880f553">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1268,9 +1268,10 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) .pgf {
   @media (max-width: 820px) { margin-top: 72px; & > .pgf-in { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-bottom: 46vw; } & .pgf-n { grid-template-columns: repeat(2, minmax(0, 1fr)); } & > .pgf-c { height: 46vw; bottom: calc(96px + env(safe-area-inset-bottom)); } }
 }
 /* ── the first screen: a line, two buttons and the story's coins; the card is there, shut, until a button (or a link to it) opens it in the coins' place.
-   `hx-on` on <html> is "open" (front-route.js for a link, hxPreset for everything else). Every other view, the SPX page, the phone's home and a wallet with something due have the card as it was ── */
+   `hx-on` on <html> is "open" (front-route.js for a link, hxPreset for everything else). The same with a wallet connected: what it holds (#dash) is under the story, and `#hero-due` says when something
+   there waits for its holder. Every other view, the SPX page and the phone's home have the card as it was. `#_` is no element: it gives these rules an id's weight ── */
 .hero-go { display: none; }
-html:not([data-page], [data-view], [data-sec], .mobile-home, :has(#dash:not([hidden]))) {
+html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
   & .hero { position: relative; z-index: 2; box-sizing: border-box; display: grid; grid-template: "words card" calc(50svh - 50px) "go card" auto / minmax(0, 40%) minmax(0, 1fr); align-content: start; column-gap: 40px; min-height: calc(100svh - 84px); padding: 0 0 40px; pointer-events: none; }
   & .hero > * { pointer-events: auto; }
   & .hero-t { grid-area: words; align-self: end; margin: 0; text-align: left; }
@@ -1281,6 +1282,9 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, :has(#dash:not([hid
   & .hero-go .btn:not(.ghost) { color: var(--card); background: var(--ink); border-color: var(--ink); }
   & .hero-x { display: none; min-height: 44px; padding: 0; font: 500 15px var(--sans); color: var(--mute); background: none; border: 0; cursor: pointer; }
   & .hero-x:hover { color: var(--ink); }
+  & .hero-due:not([hidden]) { flex-basis: 100%; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0; font: 500 15px var(--sans); color: var(--mute); text-align: left; background: none; border: 0; cursor: pointer; }
+  & .hero-due::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
+  & .hero-due:hover { color: var(--ink); }
   & .hero > #hx:focus { outline: none; }
   & .hero > #hx { grid-area: card; justify-self: end; align-self: start; margin-top: clamp(12px, 9svh, 96px); }      /* held by its top: a tab of another height must not move the tabs */
   & .hero > #hx-fback { grid-area: card; align-self: end; }
@@ -3210,18 +3214,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="hero-go">
       <button type="button" class="btn" data-hx="shield">Go private</button><button type="button" class="btn ghost" id="hero-how">How it works</button>
       <button type="button" class="hero-x" id="hero-x">← Back</button>
+      <button type="button" class="hero-due" id="hero-due" hidden></button>
     </div>
     <section class="hx" id="hx" aria-label="Shield, swap, send, earn, withdraw, bridge or borrow"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
     <p class="fback" id="hx-fback" hidden></p>
   </section>
 
   <code id="wd-id" hidden>tacit1…</code>      <!-- the signed-in address, for the browser checks -->
-  <section class="dash" id="dash" aria-labelledby="dash-h" hidden>
-    <div class="dash-h"><h2 id="dash-h">Your Tacit</h2><span class="dash-worth" id="dash-worth"></span></div>
-    <div id="dash-due"></div>
-    <div class="dash-go" id="dash-go"></div>
-  </section>
-
   <section class="ld" id="how" aria-labelledby="ld-h">
     <div class="ld-in">
       <h2 class="sr" id="ld-h">How Tacit works</h2>
@@ -3235,6 +3234,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div class="ld-step"><h3><span><b>BTC</b></span> <em>Leave whenever you want</em></h3><p>Turn txBTC back into BTC, on Bitcoin. Or send it to anyone, privately.</p><dl><div><dt>Back on Bitcoin</dt><dd>real BTC</dd></div><div><dt>Who can freeze it</dt><dd>nobody</dd></div><div><dt>If a pool ever stops</dt><dd>notes can still leave, after a wait</dd></div></dl></div>
       </div>
     </div>
+  </section>
+
+  <section class="dash" id="dash" aria-labelledby="dash-h" hidden>
+    <div class="dash-h"><h2 id="dash-h">Your Tacit</h2><span class="dash-worth" id="dash-worth"></span></div>
+    <div id="dash-due"></div>
+    <div class="dash-go" id="dash-go"></div>
   </section>
 
   <section class="sx pi lv" aria-label="Tacit right now">
@@ -3479,7 +3484,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=3ea30f5a"></script>
+<script type="module" src="/front/main.js?cb=7880f553"></script>
 <script type="module" src="/lander/lander.js?cb=8375b342"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
