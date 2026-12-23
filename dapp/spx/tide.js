@@ -113,7 +113,8 @@ export function writeJob(pub, job, storage = globalThis.localStorage) {
 }
 /// A new move into box `n` (at `box`), with the steps of `plan` and the ETH notes held now: only ETH that arrives after this is the move's.
 /// SPX notes held now are kept out too when the reader left "Private SPX" out (`spxKeys`): then only the SPX the liquidity steps free is sent.
-export const newJob = (n, box, plan, ethKeys, spxKeys = []) => ({ v: 1, n, box: lc(box), steps: plan.steps, done: [], sent: [], eth0: [...ethKeys], spx0: [...spxKeys], at: Date.now() });
+// A job names the deployment it began on (its boxes contract and chain): pressed again on another one, it stops before anything is sent.
+export const newJob = (n, box, plan, ethKeys, spxKeys = []) => ({ v: 1, n, box: lc(box), dep: [lc(TIDE.boxes || ''), lc(TIDE.chain || '')].join(':'), steps: plan.steps, done: [], sent: [], kinds: [], eth0: [...ethKeys], spx0: [...spxKeys], at: Date.now() });
 
 // ---- chain reads: every read that names a box goes through the private route or not at all -----------------------------------------------
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
@@ -150,13 +151,13 @@ export async function lpWorth(lp, c = chainOf()) {
   const spxFirst = lc(TIDE.spx) < lc(TIDE.weth);
   return { spx: BigInt(lp) * (spxFirst ? r0 : r1) / ts, eth: BigInt(lp) * (spxFirst ? r1 : r0) / ts };
 }
-/// About the LP that `spx` (base units) and `eth` (wei) make: LpZap's own quote once deployed, before then the pair's value share less its
+/// About the LP that `spx` (base units) and `eth` (wei) make: the pair's value share, computed here from its reserves, less its
 /// fee on the half that is swapped. With what that LP is worth. For the panel's figure only: a completion asks the zap again.
 export async function estimate(spx, eth, c = chainOf()) {
   if (spx <= 0n && eth <= 0n) return { lp: 0n, spx: 0n, eth: 0n };
+  // always from the pair's public reserves, never by asking the zap with the person's amounts (those would name what they hold to the RPC)
   let lp;
-  if (deployed()) lp = asWord(await c.read(TIDE.zap, `0x${SEL.quoteMint}${word(eth)}${word(spx)}`));
-  else {
+  {
     const [r, s] = await Promise.all([c.read(TIDE.pair, `0x${SEL.getReserves}`), c.read(TIDE.pair, `0x${SEL.totalSupply}`)]);
     const spxFirst = lc(TIDE.spx) < lc(TIDE.weth), rS = asWord(r, spxFirst ? 0 : 1), rE = asWord(r, spxFirst ? 1 : 0), ts = asWord(s);
     if (!rS || !rE || !ts) return null;
@@ -281,7 +282,9 @@ export function loadWallet(host) {
 // say(text) narrates; mark(id, state) moves the step list ('now' | 'done' | 'skipped'); save(job) keeps the record. Each step is done once:
 // pressed again after a reload, the move goes on from the first step not done.
 export async function runMove({ host, wallet, job, say = () => {}, mark = () => {}, save = () => {}, confirm = () => true, c = chainOf(), waitMs = 180e3, pollMs = 5000 }) {
-  const done = new Set(job.done), sent = new Set(job.sent);
+  if (job.dep && deployed() && job.dep !== [lc(TIDE.boxes || ''), lc(TIDE.chain || '')].join(':')) throw said('This move was started on another Tide Pool deployment. Nothing was sent. Clear it and start again.');
+  if (deployed() && wallet?.boxAt && lc(await wallet.boxAt(MOVE_BASE + job.n, TIDE.asset)) !== lc(job.box)) throw said('This move\'s box is not the one this wallet derives now. Nothing was sent.');
+  const done = new Set(job.done), sent = new Set(job.sent), kinds = new Set(job.kinds || []);
   const finish = (id) => { done.add(id); job.done = [...done]; save(job); mark(id, 'done'); };
   const sendAll = async (notes, what) => {
     let left = 0;
@@ -290,7 +293,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
       const fee = BigInt(await host.feeOf(n.note));
       if (BigInt(n.units) <= fee) { left++; continue; }
       await host.withdraw(n.note, job.box, (t) => say(`${what}: ${t}`));
-      sent.add(n.key); job.sent = [...sent]; save(job);
+      sent.add(n.key); job.sent = [...sent]; kinds.add(what === 'SPX' ? 'spx' : 'eth'); job.kinds = [...kinds]; save(job);
     }
     return left;
   };
@@ -313,10 +316,20 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
     } else if (s.kind === 'box') {
       if (!deployed()) throw said('The Tide Pool is not on mainnet yet. Everything is in your box; this finishes once it is.');
       say('Waiting for your withdrawals to land in your box…');
+      // every withdrawal sent must have landed (a completion made while one is still on its way would leave it out of the deposit)
+      const landed = (x) => (!kinds.has('spx') || x.spx > 0n) && (!kinds.has('eth') || x.eth > 0n) && (x.eth > 0n || x.spx > 0n || x.lp > 0n || x.wrapped > 0n);
       let b = await boxHolds(job.box, c);
-      for (const until = Date.now() + waitMs; !(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n) && Date.now() < until;) { await pause(pollMs); b = await boxHolds(job.box, c); }
-      if (!(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n)) throw said('Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.');
-      job.units = String(await completeInto({ host, wallet, n: job.n, box: job.box, b, say, confirm, c }));
+      for (const until = Date.now() + waitMs; !landed(b) && Date.now() < until;) { await pause(pollMs); b = await boxHolds(job.box, c); }
+      if (!landed(b)) throw said(!(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n) ? 'Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.' : 'One of your withdrawals has not landed in the box yet. Press again in a minute.');
+      try {
+        // `submitted` is kept once the proof is made, i.e. once a completion may have gone out
+        job.units = String(await completeInto({ host, wallet, n: job.n, box: job.box, b, say, confirm, c, onProof: () => { job.submitted = true; save(job); } }));
+      } catch (e) {
+        // an answer that never came back (the relay's wait ran out) may still have been mined: the box then holds only the sliver a completion leaves, and
+        // asking again can only fail. Rather than wedge the job, finish it: what is left shows under "Left in your boxes"
+        if (job.submitted && /less than the completion costs/.test(String(e?.message || e))) { say('This box looks completed already. What is left in it shows under "Left in your boxes".'); job.units = '0'; finish(s.id); return job; }
+        throw e;
+      }
       finish(s.id);
     }
   }
@@ -325,7 +338,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
 
 /// Completes box MOVE_BASE + n (address `box`, holding `b`) into a deposit of what it makes, less ROOM_BPS and the relay's tip; its refund is the box
 /// itself. The relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, once told what that shows. -> units
-export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf() }) {
+export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf(), onProof = () => {} }) {
   const made = await boxMakes(b, c);
   if (!made) throw said('This box holds nothing to move.');
   const q = TIDE.relay ? await relayQuote().catch(() => null) : null;
@@ -340,7 +353,7 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   await wallet.completeBox(MOVE_BASE + n, TIDE.asset, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
     refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1,
-    onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); },
+    onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } },
     ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
   });
   return units;

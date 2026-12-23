@@ -182,17 +182,25 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   const chainCall = (to, data) => call('eth_call', [{ to, data }, 'latest']);
   const weiPer = (asset) => (weiPerOf ? weiPerOf(asset, { call: chainCall, now, env })
     : asset === 1n ? Promise.resolve(10n ** 18n) : asset === 3n ? weiPerDai() : asset === 4n ? weiPerWsteth() : weiPerTac());
-  const quotes = new Map();
+  const quotes = new Map(), quoting = new Map();
   async function quote(asset = 2n) {
     today();
     let quoted = quotes.get(asset);
     if (!quoted || now() - quoted.at > 12_000) {
-      const [g, v] = await Promise.all([gasTerms(), weiPer(asset)]);
-      // room for the base fee to rise for a few blocks between the quote and the send
-      const wei = quoteGas * (g.base * 3n / 2n + g.prio);
-      const tip = ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT;
-      quoted = { at: now(), tip };
-      quotes.set(asset, quoted);
+      // concurrent asks share one read: a burst of quote requests costs the RPC one set of calls, not one each
+      let p = quoting.get(asset);
+      if (!p) {
+        p = (async () => {
+          const [g, v] = await Promise.all([gasTerms(), weiPer(asset)]);
+          // room for the base fee to rise for a few blocks between the quote and the send
+          const wei = quoteGas * (g.base * 3n / 2n + g.prio);
+          const tip = ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT;
+          quotes.set(asset, { at: now(), tip });
+        })().finally(() => quoting.delete(asset));
+        quoting.set(asset, p);
+      }
+      await p;
+      quoted = quotes.get(asset);
     }
     return { relay, tip: String(quoted.tip), ready: reverts < MAX_REVERTS && reserved < dailyWei };
   }

@@ -227,6 +227,26 @@ await check('with no relay and no connected account nothing is proved', async ()
   await assert.rejects(M.runMove(r.args), /Connect an Ethereum wallet first/);
   assert.equal(r.signed.length, 0);
 });
+await check('a job from another deployment stops before anything is sent, and the box step waits for every withdrawal that was sent', async () => {
+  const R = await load(deployment);
+  const side = v1(); side.st.spx.push({ key: 's', units: 10n, note: { v: 10n } }); side.feeOf = async () => 0n;
+  const job = R.newJob(0, BOX, R.planMove({ spx: [{ key: 's', units: 10n }] }), []);
+  assert.ok(job.dep.includes(':'), 'the job names its deployment');
+  await assert.rejects(R.runMove({ host: side, job: { ...job, dep: '0x1:0x2' }, c: chainWith({ created: true, eth: 0n, spx: 0n, lp: 0n, wrapped: 0n }), waitMs: 0, pollMs: 0 }), /another Tide Pool deployment/);
+  // SPX and ETH were both sent; only the ETH has landed: no completion yet
+  const both = { ...job, kinds: ['spx', 'eth'], steps: [{ id: 'box', kind: 'box' }], done: [] };
+  await assert.rejects(R.runMove({ host: side, job: both, c: chainWith({ created: true, eth: 10n ** 18n, spx: 0n, lp: 0n, wrapped: 0n, mint: (e, x) => e }), waitMs: 0, pollMs: 0, wallet: { completeBox: async () => { throw new Error('must not prove'); } } }), /One of your withdrawals has not landed/);
+});
+await check('a box a lost relay answer left completed finishes the job instead of wedging it', async () => {
+  const R = await load(deployment);
+  const side = v1();
+  const job = { ...R.newJob(0, BOX, { steps: [{ id: 'box', kind: 'box' }] }, []), submitted: true };
+  const sliver = { created: true, eth: 0n, spx: 0n, lp: 3n, wrapped: 0n, mint: (e, x) => 0n };
+  const out = await R.runMove({ host: side, job, c: chainWith(sliver), waitMs: 0, pollMs: 0, wallet: { completeBox: async () => { throw new Error('must not prove'); } } });
+  assert.ok(out.done.includes('box'));
+  const fresh = { ...R.newJob(0, BOX, { steps: [{ id: 'box', kind: 'box' }] }, []) };   // never sent: the same sliver is just too small, and says so
+  await assert.rejects(R.runMove({ host: side, job: fresh, c: chainWith(sliver), waitMs: 0, pollMs: 0, wallet: {} }), /less than the completion costs/);
+});
 await check('before the Tide Pool is on mainnet the box step holds, and the panel stays hidden without the flag', async () => {
   assert.equal(Off.deployed(), false);
   assert.equal(Off.tideOpen({ getItem: () => null }), false);
