@@ -38,7 +38,7 @@ try {
   for (const seconds of [299, 300, 630, 2700]) {
     Date.now = () => start + seconds * 1000;
     m.ui.render();
-    assert.equal(m.html().includes('Accepted, waiting for a block'), seconds >= 300);
+    assert.equal(m.html().includes('Accepted. Waiting for a block'), seconds >= 300);
     assert.equal(m.html().includes('you do not need to resend'), seconds >= 300);
     assert.ok(m.html().includes(`${Math.floor(seconds / 60)} min so far`));
     assert.doesNotMatch(m.html(), /landing in ~|aria-valuenow="94"/);

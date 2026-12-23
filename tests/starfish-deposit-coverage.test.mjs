@@ -81,7 +81,7 @@ function mount(options = {}, { nodeUp = true } = {}) {
   await m.go();
   assert.doesNotMatch(m.html(), none, 'during the prompt');
   reply.ok(); await tick();
-  assert.match(m.html(), /min so far/);
+  assert.match(m.html(), /over a day so far/);
   assert.doesNotMatch(m.html(), none, 'after it is sent');
   // A repeat that is cancelled clears the card. The first deposit is still pending.
   next = async () => { throw cancelled(); };
@@ -119,7 +119,7 @@ function mount(options = {}, { nodeUp = true } = {}) {
   gate = null; answer(); await read; await tick();
   assert.ok(drawn.length);
   for (const v of drawn) assert.doesNotMatch(v, none, 'an out-of-date read');
-  assert.match(m.html(), /min so far/);
+  assert.match(m.html(), /over a day so far/);
   m.end();
 }
 
@@ -168,4 +168,54 @@ function mount(options = {}, { nodeUp = true } = {}) {
   answer(); await read;
   assert.doesNotMatch(m.html(), /data-coverage/);
   m.end();
+}
+
+// The page can paint a balance before recovery finishes. An older binding's
+// balance, spend limit and callbacks must not populate the newly opened wallet.
+for (const early of [false, true]) {
+  let current, releaseBalance, releaseRows, readCount = 0;
+  const first = {
+    spendBalances: () => new Promise(resolve => { releaseBalance = () => resolve({ balances: { 1: '400000' }, limits: { 1: '300000' } }); }),
+    pending: ({ onStage }) => new Promise(resolve => { releaseRows = () => {
+      onStage('landed', { id: 'old', kind: 'deposit', seen: true, scannedDeposit: true });
+      resolve([{ id: 'old', kind: 'deposit', uncertain: true }]);
+    }; }),
+    pendingIncoming: async ({ onDepositIndex }) => { onDepositIndex(false); return [{ asset: 1, value: '100000' }]; },
+  };
+  const second = {
+    spendBalances: async (quote) => {
+      readCount++;
+      assert.deepEqual(await quote, feeBody);
+      return { balances: { 1: '220000' }, limits: { 1: '200000' } };
+    },
+    pending: async () => [],
+    pendingIncoming: async ({ onDepositIndex }) => { onDepositIndex(true); return []; },
+  };
+  current = first;
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => current });
+  try {
+    const reading = m.ui.refresh();
+    if (early) {
+      releaseBalance(); await tick();
+      assert.equal(m.ui.state.balances[1], '400000');
+      assert.equal(m.ui.state.limits[1], '300000');
+    }
+    current = second;
+    m.ui.render();
+    assert.equal(m.ui.state.balances, null);
+    assert.equal(m.ui.state.limits, undefined);
+    if (!early) {
+      releaseBalance(); await tick();
+      assert.equal(m.ui.state.balances, null);
+    }
+    releaseRows(); await reading;
+    assert.equal(readCount, 1);
+    assert.equal(m.ui.state.balances[1], '220000');
+    assert.equal(m.ui.state.limits[1], '200000');
+    assert.equal(m.ui.state.depositIndex, 'ok');
+    assert.deepEqual(m.ui.state.incoming, []);
+    assert.deepEqual(m.ui.state.pending, []);
+    assert.equal(m.ui.state.landed.has('old'), false);
+    assert.doesNotMatch(m.html(), /Deposit unconfirmed/);
+  } finally { m.end(); }
 }

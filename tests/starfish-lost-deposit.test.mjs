@@ -53,14 +53,14 @@ function mount(options = {}, { nodeUp = true } = {}) {
   assert.match(n.html(), /Room:/, 'show available room when the typed deposit exceeds it');
   assert.ok(n.html().includes(new Date(row.acceptedAt).toLocaleString()));
   assert.match(n.html(), /Check your wallet activity/);
-  assert.doesNotMatch(n.html(), /min so far|Send it yourself|Nothing was sent/);
+  assert.doesNotMatch(n.html(), /so far|Send it yourself|Nothing was sent/);
   rows = []; landed = true;
   n.ui.state.readAt = 0; await n.ui.refresh();
-  assert.match(n.html(), /block 7 took it. Confirming on Ethereum/);
+  assert.match(n.html(), /block 7 took it\. Your wallet is checking that block against Ethereum before it counts\./);
   n.end();
   const cold = open();
   await cold.ui.refresh();
-  assert.match(cold.html(), /block 7 took it. Confirming on Ethereum/, 'already landed when the tab reopens');
+  assert.match(cold.html(), /block 7 took it\. Your wallet is checking that block against Ethereum before it counts\./, 'already landed when the tab reopens');
   cold.end();
 }
 
@@ -130,7 +130,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
     assert.match(m.html(), /Deposit unconfirmed/, ends);
     assert.match(m.html(), /data-v2-reclaim="own"/, ends);
   } else assert.doesNotMatch(m.html(), /Deposit recovery|Deposit unconfirmed|may have been sent/, ends);
-  if (ends === 'after the hash') assert.match(m.html(), /min so far/);
+  if (ends === 'after the hash') assert.match(m.html(), /over a day so far/);
   m.end();
 }
 
@@ -175,7 +175,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
 
   // The read began before the second deposit was saved, and ends after its reply is lost.
   let m = await open([first]);
-  assert.match(m.html(), /min so far/);
+  assert.match(m.html(), /over a day so far/);
   gated = true;
   let read = m.read();
   await m.go(); proved(); await tick(); reply(); await tick();
@@ -228,7 +228,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
     if (lost) reply(); else cancel();
     await tick();
     if (lost) assert.match(m.html(), warned);
-    else assert.doesNotMatch(m.html(), /min so far|data-v2-reclaim="second"/);
+    else assert.doesNotMatch(m.html(), /so far|data-v2-reclaim="second"/);
     m.end();
   }
 
@@ -254,20 +254,20 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   m.press('data-v2-review-deposit', { v2ReviewDeposit: 'second' }); await tick();
   delete globalThis.confirm;
   answers[0](); await read; await tick();
-  assert.match(m.html(), /block 7 took it. Confirming on Ethereum/);
+  assert.match(m.html(), /block 7 took it\. Your wallet is checking that block against Ethereum before it counts\./);
   assert.doesNotMatch(m.html(), /Deposit unconfirmed|data-v2-reclaim="first"/);
   answers[1](); await tick();
-  assert.match(m.html(), /block 7 took it. Confirming on Ethereum/);
+  assert.match(m.html(), /block 7 took it\. Your wallet is checking that block against Ethereum before it counts\./);
   m.end();
 
   // An older read does not take a landing back.
   m = await open([]);
   await m.go(); proved(); await tick(); accept(); await tick();
-  assert.match(m.html(), /min so far/);
+  assert.match(m.html(), /over a day so far/);
   gated = true; read = m.read(); await tick();
   next.landed(); await tick();
   answers[0](); await read; await tick();
-  assert.match(m.html(), /block 8 took it. Confirming on Ethereum/);
+  assert.match(m.html(), /block 8 took it\. Your wallet is checking that block against Ethereum before it counts\./);
   m.end();
 
   // A refused deposit can still land (it may be posted to Ethereum directly).
@@ -276,7 +276,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
     assert.match(m.html(), /The node refused this submission/);
     if (posted) m.ui.state.progress = { ...m.ui.state.progress, stage: 'forced' };
     land = 'first'; await m.read();
-    assert.match(m.html(), /block 7 took it. Confirming on Ethereum/, 'posted: ' + posted);
+    assert.match(m.html(), /block 7 took it\. Your wallet is checking that block against Ethereum before it counts\./, 'posted: ' + posted);
     assert.doesNotMatch(m.html(), /refused/);
     m.end();
   }
@@ -289,8 +289,8 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
     assert.match(m.html(), /Nothing moves until you do/);
     if (lost) reply(); else accept();
     await tick();
-    assert.match(m.html(), verified ? /Final on Ethereum/ : /block 7 took it. Confirming on Ethereum/, 'reply lost: ' + lost);
-    assert.doesNotMatch(m.html(), /min so far|Deposit unconfirmed|data-v2-reclaim="second"/, 'reply lost: ' + lost);
+    assert.match(m.html(), verified ? /Final on Ethereum/ : /block 7 took it\. Your wallet is checking that block against Ethereum before it counts\./, 'reply lost: ' + lost);
+    assert.doesNotMatch(m.html(), /so far|Deposit unconfirmed|data-v2-reclaim="second"/, 'reply lost: ' + lost);
     assert.ok(!m.goDisabled(), 'another deposit can be made');
     m.end();
   }
@@ -304,7 +304,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   await m.go(); landed(); await tick();
   answers[0](); await read; await tick();
   assert.match(m.html(), /You cancelled/);
-  assert.doesNotMatch(m.html(), /min so far/);
+  assert.doesNotMatch(m.html(), /so far/);
   m.end();
 
   // An older deposit's lost reply is listed, but does not take the card from a newer deposit.
@@ -336,7 +336,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   rows = [old];
   m.ui.state.progress = null;
   m.ui.state.readAt = 0; await m.ui.refresh();
-  assert.match(m.html(), /1197 min so far/);
+  assert.match(m.html(), /19 h 57 min so far/);
   landed = true;
   rows = [{ ...old, revertedTx: '0x' + 'ab'.repeat(32) }];
   let scrolls = 0;
@@ -348,13 +348,13 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
     assert.equal(scrolls, 1);
     assert.match(m.html(), /id="deposit-recovery"/);
   } finally { delete globalThis.location; }
-  assert.doesNotMatch(m.html(), /1197 min|Send it yourself|in the queue and safe/);
+  assert.doesNotMatch(m.html(), /19 h 57 min|Send it yourself|in the queue and safe/);
   assert.match(m.html(), /Ethereum transaction reverted/);
   assert.match(m.html(), /data-v2-review-deposit="old"/);
   globalThis.confirm = () => true;
   try { m.press('data-v2-review-deposit', { v2ReviewDeposit: 'old' }); await tick(); }
   finally { delete globalThis.confirm; }
-  assert.doesNotMatch(m.html(), /data-v2-review-deposit="old"|Ethereum transaction reverted|1197 min/);
+  assert.doesNotMatch(m.html(), /data-v2-review-deposit="old"|Ethereum transaction reverted|19 h 57 min/);
   assert.match(m.html(), /data-v2-reclaim="old"/);
   m.end();
 }
@@ -376,7 +376,7 @@ for (const status of ['unsent', 'effects']) {
     if (status === 'unsent') {
       assert.match(m.html(), /Not accepted/);
       assert.match(m.html(), /data-v2-force/);
-      assert.doesNotMatch(m.html(), /Accepted,/);
+      assert.doesNotMatch(m.html(), /Accepted[., ·]/);
     } else assert.match(m.html(), /Landed in block 28 \(a block by another Starfish leader\)/);
   } finally { m.end(); }
 }

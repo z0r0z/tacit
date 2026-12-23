@@ -111,6 +111,24 @@ reset();
   assert.equal(confirms, 1, 'confirmed once');
 }
 
+// Only an actual Ethereum receipt advances the deposit step. A queued
+// leader proof and a transaction hash alone leave the step unconfirmed.
+for (const mined of [false, true]) {
+  reset();
+  const hash = '0x' + 'ee'.repeat(32);
+  receipts = [{ status: 'landed', id: ID, height: 9 }];
+  const receipt = { transactionHash: hash, blockHash: '0x' + word(7), status: '0x1' };
+  T.configure({ depositReceipt: mined ? async () => receipt : undefined });
+  try {
+    const { stages } = await run(300_000n);
+    const accepted = stages.find(([stage]) => stage === 'accepted')[1];
+    assert.equal(accepted.txHash, hash);
+    assert.equal(accepted.depositMined, mined);
+    assert.equal(sent.length, 1);
+    assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
+  } finally { T.configure({ depositReceipt: undefined }); }
+}
+
 // An Ethereum revert overrides a queued leader receipt without losing the recovery record.
 reset();
 {
