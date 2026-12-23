@@ -60,7 +60,7 @@ const PUBLIC_MS = 180e3;             // and one that still simulates is offered 
 const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 const ZERO = '0x' + '00'.repeat(20);
 
-class Refusal extends Error {
+export class Refusal extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
 }
 const bytesOf = (h) => Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
@@ -95,12 +95,23 @@ function bucket({ max, ms }, now) {
 }
 
 export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null } = {}) {
-  const key = String(env.STARFISH_MOVE_RELAY_KEY || '').trim().replace(/^0x/, '');
+  return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice });
+}
+
+/// A relay that completes deposit boxes of one boxes contract (TacitV2Boxes, or TideBoxes, whose `complete` is the same call). Starfish beta's is
+/// makeStarfishMove; server/tide-move.mjs makes the Tide Pool's with its own path, contract, key, assets and gas. `weiPerOf(asset, ctx)` (optional)
+/// prices a whole token of an asset (1e18 base units) in wei, for an asset this relay's own table does not price; `routes` are the requests it serves.
+export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null,
+  envPrefix = 'STARFISH_MOVE', prefix = '/starfish-move', boxes = BOXES, assets = [1n, 2n, 3n, 4n], weiPerOf = null, quoteGas = QUOTE_GAS, maxGas = MAX_GAS, routes = MOVE_CARRIED,
+  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true } = {}) {
+  const E = (k) => env[`${envPrefix}_${k}`];
+  const key = String(E('RELAY_KEY') || '').trim().replace(/^0x/, '');
   if (!key) return null;
-  if (!/^[0-9a-fA-F]{64}$/.test(key)) { log('STARFISH_MOVE_RELAY_KEY is not a 32-byte hex key: the relay stays off'); return null; }
+  if (!/^[0-9a-fA-F]{64}$/.test(key)) { log(`${envPrefix}_RELAY_KEY is not a 32-byte hex key: the relay stays off`); return null; }
+  if (!/^0x[0-9a-f]{40}$/.test(String(boxes || ''))) { log('no boxes contract is named: the relay stays off'); return null; }
   secp.etc.hmacSha256Sync ||= (k, ...m) => hmac(sha256, k, concatBytes(...m));
   const relay = addressOf(key);
-  const urls = String(env.STARFISH_MOVE_RPC_URLS || 'https://ethereum-rpc.publicnode.com,https://eth.drpc.org').split(',').map((u) => u.trim()).filter(Boolean);
+  const urls = String(E('RPC_URLS') || 'https://ethereum-rpc.publicnode.com,https://eth.drpc.org').split(',').map((u) => u.trim()).filter(Boolean);
   const call = rpc || (async (method, params) => {
     let last;
     for (const u of urls) {
@@ -114,7 +125,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     }
     throw last;
   });
-  const sendUrls = String(env.STARFISH_MOVE_SEND_URLS || SEND_URLS).split(',').map((u) => u.trim()).filter(Boolean);
+  const sendUrls = String(E('SEND_URLS') || SEND_URLS).split(',').map((u) => u.trim()).filter(Boolean);
   const sendQuietly = send || (rpc ? (raw) => call('eth_sendRawTransaction', [raw]) : async (raw) => {
     const asks = sendUrls.map(async (u) => {
       const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(12_000) });
@@ -123,8 +134,8 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     });
     await Promise.any(asks).catch((e) => { throw e.errors?.[0] || e; });
   });
-  const dailyWei = BigInt(env.STARFISH_MOVE_DAILY_WEI || 20_000_000_000_000_000n);
-  const maxWeiPerTac = env.STARFISH_MOVE_MAX_WEI_PER_TAC ? BigInt(env.STARFISH_MOVE_MAX_WEI_PER_TAC) : null;
+  const dailyWei = BigInt(E('DAILY_WEI') || 20_000_000_000_000_000n);
+  const maxWeiPerTac = E('MAX_WEI_PER_TAC') ? BigInt(E('MAX_WEI_PER_TAC')) : null;
   const evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
   const jobs = new Map();
   const prices = [];
@@ -168,18 +179,28 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     return v;                             // wei per wstETH, taking a stETH to be an ETH
   }
   // wei one whole token of the box's asset is taken to be worth: ETH is itself
-  const weiPer = (asset) => (asset === 1n ? Promise.resolve(10n ** 18n) : asset === 3n ? weiPerDai() : asset === 4n ? weiPerWsteth() : weiPerTac());
-  const quotes = new Map();
+  const chainCall = (to, data) => call('eth_call', [{ to, data }, 'latest']);
+  const weiPer = (asset) => (weiPerOf ? weiPerOf(asset, { call: chainCall, now, env })
+    : asset === 1n ? Promise.resolve(10n ** 18n) : asset === 3n ? weiPerDai() : asset === 4n ? weiPerWsteth() : weiPerTac());
+  const quotes = new Map(), quoting = new Map();
   async function quote(asset = 2n) {
     today();
     let quoted = quotes.get(asset);
     if (!quoted || now() - quoted.at > 12_000) {
-      const [g, v] = await Promise.all([gasTerms(), weiPer(asset)]);
-      // room for the base fee to rise for a few blocks between the quote and the send
-      const wei = QUOTE_GAS * (g.base * 3n / 2n + g.prio);
-      const tip = ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT;
-      quoted = { at: now(), tip };
-      quotes.set(asset, quoted);
+      // concurrent asks share one read: a burst of quote requests costs the RPC one set of calls, not one each
+      let p = quoting.get(asset);
+      if (!p) {
+        p = (async () => {
+          const [g, v] = await Promise.all([gasTerms(), weiPer(asset)]);
+          // room for the base fee to rise for a few blocks between the quote and the send
+          const wei = quoteGas * (g.base * 3n / 2n + g.prio);
+          const tip = ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT;
+          quotes.set(asset, { at: now(), tip });
+        })().finally(() => quoting.delete(asset));
+        quoting.set(asset, p);
+      }
+      await p;
+      quoted = quotes.get(asset);
     }
     return { relay, tip: String(quoted.tip), ready: reverts < MAX_REVERTS && reserved < dailyWei };
   }
@@ -208,8 +229,8 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
         if (job.gone >= 3) { job.state = 'dropped'; job.error = 'the completion was not mined'; return; }
         if (!job.dead && !job.gone && job.hashes.length === 1 && now() - job.sentAt > STALL_MS) {
           try {
-            await call('eth_estimateGas', [{ from: relay, to: BOXES, data: job.data }]);
-            if (now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
+            await call('eth_estimateGas', [{ from: relay, to: job.to || boxes, data: job.data }]);
+            if (publicFallback && now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
         // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
@@ -219,6 +240,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
           const cancel = signed({ nonce: job.nonce, maxPriorityFeePerGas: job.prio, maxFeePerGas: job.maxFee, gasLimit: 21_000n, to: relay, data: '0x' });
           job.hashes.push(cancel.txHash);
+          reserved += 21_000n * job.maxFee;   // a cancel's gas counts against the day's cap
           await broadcast(cancel.raw);
         }
       } catch (e) { log(`watch ${job.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }
@@ -230,7 +252,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     const id = idOf(data);
     const had = jobs.get(id);
     if (had && had.state !== 'refused') return had;
-    if (c.asset < 1n || c.asset > 4n) throw new Refusal(400, 'this relay completes ETH, TAC, DAI and wstETH boxes only');
+    if (!assets.includes(c.asset)) throw new Refusal(400, `this relay completes ${assetWords} boxes only`);
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
     const secs = BigInt(Math.floor(now() / 1000));
@@ -248,13 +270,13 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     try {
       await inTurn(async () => {
         let est;
-        try { est = BigInt(await call('eth_estimateGas', [{ from: relay, to: BOXES, data }])); }
+        try { est = BigInt(await call('eth_estimateGas', [{ from: relay, to: boxes, data }])); }
         catch (e) {
           if (e.revert) { fails.add(client); throw new Refusal(400, 'the completion would not go through now'); }
           throw new Refusal(503, 'Ethereum cannot be read just now');
         }
         const gasLimit = est * 5n / 4n;
-        if (gasLimit > MAX_GAS) { fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
+        if (gasLimit > maxGas) { fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
         const [g, v] = await Promise.all([gasTerms(), weiPer(c.asset)]);
         const worth = c.tip * v / 10n ** 18n;
         const afford = worth / gasLimit;
@@ -274,7 +296,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
         clients.add(client);
         reserved += cost;
         Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase() });
-        const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: BOXES, data: data.toLowerCase() });
+        const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: boxes, data: data.toLowerCase() });
         job.txHash = tx.txHash;
         job.raw = tx.raw;
         job.hashes.push(tx.txHash);
@@ -292,20 +314,54 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     return job;
   }
 
+  // The relay's own call (the Tide Pool relay turning its tips into ETH, server/tide-move.mjs): sent in the same turn and nonce order as completions,
+  // under the same day's gas reservation, watched the same way, and its nonce taken back with a transfer of nothing once `until` (seconds) has passed.
+  async function sendOwn({ to, data, until, label = 'own' }) {
+    to = String(to || '').toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(to) || to === boxes) throw new Error('not a call this relay makes of its own');
+    const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
+    if (open.length) throw new Refusal(409, 'the relay has sends in flight');
+    const id = idOf(data);
+    const job = { id, state: 'queued', owner: `own:${label}`, validUntil: BigInt(until), at: now(), hashes: [], to };
+    await inTurn(async () => {
+      today();
+      if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
+      let est;
+      try { est = BigInt(await call('eth_estimateGas', [{ from: relay, to, data }])); }
+      catch (e) { if (e.revert) throw new Refusal(400, 'the call would not go through now'); throw e; }
+      const gasLimit = est * 5n / 4n;
+      if (gasLimit > maxGas) throw new Refusal(400, 'the call takes more gas than this relay sends');
+      const g = await gasTerms();
+      const cost = gasLimit * g.most;
+      if (reserved + cost > dailyWei) throw new Refusal(503, 'the relay is not sending just now');
+      let [nonce, bal] = await Promise.all([call('eth_getTransactionCount', [relay, 'pending']), call('eth_getBalance', [relay, 'latest'])]);
+      nonce = BigInt(nonce);
+      for (const j of jobs.values()) if (j.state === 'sent' && j.nonce >= nonce) nonce = j.nonce + 1n;
+      if (BigInt(bal) < cost) throw new Refusal(503, 'the relay is out of ETH');
+      reserved += cost;
+      Object.assign(job, { nonce, maxFee: g.most, prio: g.prio, sentAt: now(), data: data.toLowerCase(), gasLimit });
+      const tx = signed({ nonce, maxPriorityFeePerGas: g.prio, maxFeePerGas: g.most, gasLimit, to, data: data.toLowerCase() });
+      Object.assign(job, { txHash: tx.txHash, raw: tx.raw, state: 'sent' });
+      job.hashes.push(tx.txHash);
+      jobs.set(id, job);
+      await sendQuietly(tx.raw).catch((e) => log(`send own ${label}: ${String(e?.message || e).slice(0, 200)}`));
+    });
+    watch(job);
+    return job;
+  }
+
   const shown = (j) => ({ id: j.id, state: j.state, ...(j.txHash ? { txHash: j.txHash } : {}), ...(j.error ? { error: j.error } : {}) });
   const json = (res, code, body) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
   const handler = async (nodeReq, nodeRes) => {
     const method = String(nodeReq.method || 'GET').toUpperCase();
     const path = String(nodeReq.url).split('?')[0];
     if (method === 'OPTIONS') { nodeReq.resume(); nodeRes.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }); return nodeRes.end(); }
-    if (!MOVE_CARRIED.some(([m, re]) => m === method && re.test(path))) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a relay call' }); }
+    if (!routes.some(([m, re]) => m === method && re.test(path))) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a relay call' }); }
     try {
-      if (path === '/starfish-move/quote') return json(nodeRes, 200, await quote());
-      if (path === '/starfish-move/quote-eth') return json(nodeRes, 200, await quote(1n));
-      if (path === '/starfish-move/quote-dai') return json(nodeRes, 200, await quote(3n));
-      if (path === '/starfish-move/quote-wsteth') return json(nodeRes, 200, await quote(4n));
+      const asked = path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : '';
+      if (method === 'GET' && Object.hasOwn(quotePaths, asked)) return json(nodeRes, 200, await quote(quotePaths[asked]));
       if (method === 'GET') {
-        const j = jobs.get(path.slice('/starfish-move/status/'.length));
+        const j = jobs.get(path.slice(`${prefix}/status/`.length));
         return j ? json(nodeRes, 200, shown(j)) : json(nodeRes, 404, { error: 'no such completion' });
       }
       const chunks = []; let n = 0;
@@ -318,5 +374,15 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     }
   };
   handler.relay = relay;
+  handler.boxes = boxes;
+  // what server/tide-move.mjs's tip sweep uses: the key itself never leaves this closure, only signatures of a 32-byte digest it is handed
+  handler.own = {
+    send: sendOwn,
+    open: () => [...jobs.values()].filter((j) => OPEN.has(j.state)).length,
+    job: (id) => jobs.get(id),
+    call: chainCall,
+    gas: gasTerms,
+    sign: (digest) => { const sig = secp.sign(bytesOf(digest), bytesOf(key)); return { v: 27 + sig.recovery, r: sig.r, s: sig.s }; },
+  };
   return handler;
 }
