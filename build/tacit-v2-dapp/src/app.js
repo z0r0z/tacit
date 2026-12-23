@@ -62,21 +62,23 @@ export function mountApp(ctx) {
   const badge = (state, text, title = '') => { const b = $('vbadge'); b.dataset.state = state; $('vtext').textContent = text; b.title = title; if (!$('vpanel').hidden) drawPanel(); };
   // The badge's panel: one plain sentence first, the details muted underneath, endpoint hosts as chips. It closes with ×, a second press on the
   // badge, Escape, or a press anywhere outside it.
+  // how the blocks' logs were confirmed: the page's own list needs one endpoint (another that disagrees stops it), a list of the user's needs two, "my own node" one
+  const howLogs = (one) => (one ? (settings.own ? 'came from your own node' : "came from the page's own endpoints (one is enough there, unless another disagrees)") : 'came back identical from at least two endpoints');
   const chips = (xs) => xs.length ? `<span class="vchips">${xs.map((x) => `<span class="vchip">${esc(String(x).replace(/^www\./, ''))}</span>`).join('')}</span>` : '';
   function drawPanel() {
-    const b = $('vbadge'), c = chain.status(), ok = b.dataset.state === 'ok', one = c.quorum === 1, open = !!S.key?.v2Root;
-    const lead = ok ? (one ? `Verified against Ethereum through ${settings.own ? 'your own node' : hostList(c.hosts)}: block ${c.height} matches the contract.` : `Verified against Ethereum: block ${c.height} matches the contract (${c.agree} of ${c.asked} endpoints agree).`)
+    const b = $('vbadge'), c = chain.status(), ok = b.dataset.state === 'ok', one = c.quorum === 1, mine = one && settings.own, open = !!S.key?.v2Root;
+    const lead = ok ? (mine ? `Verified against Ethereum through your own node: block ${c.height} matches the contract.` : `Verified against Ethereum: block ${c.height} matches the contract (${c.agree} of ${c.asked} endpoints agree).`)
       : esc((b.title || $('vtext').textContent).split(/(?<=\.) /)[0]);
     const rows = [];
     if (c.pinned) rows.push(['Checked at', `Ethereum block ${c.pinned.toLocaleString('en-US')}`]);
-    if (c.hosts.length) rows.push([one ? 'Endpoint' : 'Agree', chips(c.hosts)]);
+    if (c.hosts.length) rows.push([mine ? 'Endpoint' : 'Agree', chips(c.hosts)]);
     if (c.top > 0) rows.push(['Logs from', c.logHosts.length ? chips(c.logHosts) : 'this browser\'s verified copy, checked against the contract at the tip']);
     if (c.behind.length) rows.push(['Behind', chips(c.behind)]);
     if (c.ahead?.length) rows.push(['Set aside', chips(c.ahead)]);
     if (c.dissent?.length) rows.push(['Other answer', chips(c.dissent)]);
     if (open && scan) rows.push(['Your wallet', `scanned ${scan.height.toLocaleString('en-US')} of ${c.height.toLocaleString('en-US')} blocks, its note tree checked against each`]);
     if (ok && c.state) rows.push(['State digest', `<span class="mono">${esc(String(c.state).slice(0, 18))}…</span>`]);
-    const how = !ok && b.dataset.state === 'checking' ? '<p class="vhow">The page reads every Starfish block from Ethereum and compares the newest with the contract. The dot turns green when they match.</p>' : ok ? `<p class="vhow">Every block's Published log came back identical from ${one ? 'your node' : 'at least two endpoints'}, and the newest block's note root equals the one the contract holds.</p>` : '';
+    const how = !ok && b.dataset.state === 'checking' ? '<p class="vhow">The page reads every Starfish block from Ethereum and compares the newest with the contract. The dot turns green when they match.</p>' : ok ? `<p class="vhow">Every block's Published log ${howLogs(one)}, and the newest block's note root equals the one the contract holds.</p>` : '';
     $('vpanel').innerHTML = `<div class="vtop"><p class="vlead">${lead}</p><button type="button" class="vx" data-vclose aria-label="Close">×</button></div>${how}${rows.length ? `<dl class="vrows">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}`;
   }
   const panelOpen = (on) => { const p = $('vpanel'); p.hidden = !on; $('vbadge').setAttribute('aria-expanded', String(on)); if (on) drawPanel(); };
@@ -104,7 +106,7 @@ export function mountApp(ctx) {
       if (open && (!scan || scan.height < c.height)) return badge('checking', `Syncing wallet · ${scan?.height ?? 0} of ${c.height}`, why);
       const one = c.quorum === 1;
       loadTvl();
-      badge('ok', one && settings.own ? `Verified by your node · block ${c.height}` : `Verified · block ${c.height}`, `Verified against Ethereum${one ? (settings.own ? ' through your own node alone (add a second endpoint for a cross-check)' : ` through ${hostList(c.hosts)}`) : ''}. Every block's Published log came back identical from ${one ? 'your node' : 'at least two endpoints'}, and block ${c.height}'s note root equals the contract's at Ethereum block ${c.pinned} (${c.agree} of ${c.asked} endpoints agree).${open ? ` Your wallet scanned all ${c.height} blocks, checking its note tree against each.` : ''} ${why} State digest ${String(c.state).slice(0, 18)}…`);
+      badge('ok', one && settings.own ? `Verified by your node · block ${c.height}` : `Verified · block ${c.height}`, `Verified against Ethereum${one && settings.own ? ' through your own node alone (add a second endpoint for a cross-check)' : ''}. Every block's Published log ${howLogs(one)}, and block ${c.height}'s note root equals the contract's at Ethereum block ${c.pinned} (${c.agree} of ${c.asked} endpoints agree).${open ? ` Your wallet scanned all ${c.height} blocks, checking its note tree against each.` : ''} ${why} State digest ${String(c.state).slice(0, 18)}…`);
       $('vbadge').dataset.detail = `${c.agree}/${c.asked}`;
     } catch (e) { badge('bad', 'Not verified · retrying', String(e?.message || e).slice(0, 200)); } finally {
       verifying = false;
@@ -181,18 +183,19 @@ export function mountApp(ctx) {
   if (shared) { $('s-save').textContent = 'Save'; const n = $('s-shared'); if (n) n.hidden = false; }
 
   // ---- tabs ----------------------------------------------------------------------------------------------------------------------------------
-  // Three actions up front; Receive opens from the account bar, and leaders, force, endpoints and swap backups sit behind the gear.
+  // Four tabs up front, like the main Starfish card; leaders, force, endpoints and swap backups sit behind the gear.
   const MAIN = ['p-card', 'p-activity'];
   const panelOf = { deposit: MAIN, send: MAIN, withdraw: MAIN, receive: ['p-receive'], settings: ['p-settings'] };
-  let lastMain = 'deposit';
+  let lastMain = 'deposit', lastView = 'deposit';
   function setTab(t, { push = true, open = null } = {}) {
     t = OLD_TABS[t] || t;
     if (!TABS.includes(t)) t = 'deposit';
     const tab0 = tab;
     tab = t;
     if (MAIN === panelOf[t]) lastMain = t;
+    if (t !== 'settings') lastView = t;
     for (const b of tabs.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
-    tabs.hidden = MAIN !== panelOf[t];
+    tabs.hidden = t === 'settings';
     for (const id of ['p-card', 'p-activity', 'p-receive', 'p-settings']) $(id).hidden = !panelOf[t].includes(id);
     $('gear').setAttribute('aria-pressed', String(t === 'settings'));
     document.body.dataset.view = t;
@@ -207,12 +210,19 @@ export function mountApp(ctx) {
     if (t !== 'settings' && t !== 'receive') globalThis.scrollTo?.({ top: 0 });
   }
   tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
-  $('gear').addEventListener('click', () => setTab(tab === 'settings' ? lastMain : 'settings'));
-  $('receive-btn').addEventListener('click', () => setTab('receive'));
-  for (const id of ['p-settings', 'p-receive']) $(id).addEventListener('click', (e) => { if (e.target.closest('[data-back]')) setTab(lastMain); });
+  $('gear').addEventListener('click', () => setTab(tab === 'settings' ? lastView : 'settings'));
+  $('p-settings').addEventListener('click', (e) => { if (e.target.closest('[data-back]')) setTab(lastView); });
+  { const bar = $('notebar'), line = $('note'); let gone = null;
+    const show = () => { clearTimeout(gone); const s = line.textContent; bar.hidden = !s; if (s && s.length <= 40 && !s.includes('…')) gone = setTimeout(() => { bar.hidden = true; }, 8000); };
+    new MutationObserver(show).observe(line, { childList: true, characterData: true, subtree: true }); show();
+    $('note-x').addEventListener('click', () => { bar.hidden = true; }); }
   $('vbadge').addEventListener('click', () => panelOpen($('vpanel').hidden));
   $('vpanel').addEventListener('click', (e) => { if (e.target.closest('[data-vclose]')) panelOpen(false); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('vpanel').hidden) { panelOpen(false); $('vbadge').focus(); } });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (!$('vpanel').hidden) { panelOpen(false); $('vbadge').focus(); }
+    else if (tab === 'settings') { const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) a.blur(); else setTab(lastView); }
+  });
   document.addEventListener('pointerdown', (e) => { if (!$('vpanel').hidden && !e.target.closest('#vpanel, #vbadge')) panelOpen(false); });
 
   // ---- withdraw as a stablecoin (zap out) ----------------------------------------------------------------------------------------------------
@@ -315,7 +325,7 @@ export function mountApp(ctx) {
   }
   function renderSwaps() {
     const el = $('p-swaps'); if (!el) return;
-    el.innerHTML = `<div class="swap-tools"><button type="button" class="pill" data-swap-tool="recover">Recover swaps</button><button type="button" class="pill" data-swap-tool="backup">Back up swaps</button><button type="button" class="pill" data-swap-tool="restore">Restore a backup</button></div>` + (W.toolNote ? `<p class="hint swap-note" role="status">${esc(W.toolNote)}</p>` : '') + (W.swaps.length ? `<p class="k">Swaps to finish</p>${W.swaps.map((r) => `<div class="swap-row"><span>${esc(r.note)}, ${esc(formatValue(r.dai))} ${r.sym}: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? `time ran out, take the ${r.sym} back` : r.state === 'short' ? 'the escrow holds less than the swap needs' : 'waiting for its block'}</span>${r.state === 'ready' || r.state === 'refundable' ? `<button type="button" class="pill" data-swap="${esc(r.escrow)}" data-act="${r.state === 'ready' ? 'run' : 'refund'}">${r.state === 'ready' ? 'Finish swap' : 'Refund'}</button>` : ''}</div>`).join('')}` : W.swapsReading ? '<p class="hint" role="status">Reading your swaps…</p>' : '');
+    el.innerHTML = `<div class="swap-tools"><button type="button" class="link" data-swap-tool="recover">Recover swaps</button><button type="button" class="link" data-swap-tool="backup">Back up swaps</button><button type="button" class="link" data-swap-tool="restore">Restore a backup</button></div>` + (W.toolNote ? `<p class="hint swap-note" role="status">${esc(W.toolNote)}</p>` : '') + (W.swaps.length ? `<p class="k">Swaps to finish</p>${W.swaps.map((r) => `<div class="swap-row"><span>${esc(r.note)}, ${esc(formatValue(r.dai))} ${r.sym}: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? `time ran out, take the ${r.sym} back` : r.state === 'short' ? 'the escrow holds less than the swap needs' : 'waiting for its block'}</span>${r.state === 'ready' || r.state === 'refundable' ? `<button type="button" class="pill" data-swap="${esc(r.escrow)}" data-act="${r.state === 'ready' ? 'run' : 'refund'}">${r.state === 'ready' ? 'Finish swap' : 'Refund'}</button>` : ''}</div>`).join('')}` : W.swapsReading ? '<p class="hint" role="status">Reading your swaps…</p>' : `<p class="hint">${binding() ? 'No swaps to finish.' : 'Sign in to see your swaps.'} A withdrawal received as another coin waits here for its last step.</p>`);
   }
   function saveSwapsFile(text) {
     const a = document.createElement('a');
@@ -414,7 +424,7 @@ export function mountApp(ctx) {
     const el = $('p-walkaway'); if (!el) return;
     const on = settings.leaders.filter((l) => l.on), house = on.some((l) => l.url === HOUSE.url), others = on.length - (house ? 1 : 0);
     const own = settings.own && settings.rpcs.length > 0;
-    const row = (title, stat, ok, text, act, label) => `<li class="lrow"><div class="lmain"><div><b>${esc(title)}</b></div></div><div class="lact"><button type="button" class="pill" data-wk="${act}">${esc(label)}</button></div><p class="lstat"${ok ? ' data-ok="1"' : ''}>${esc(stat)}</p><p class="hint wk-t">${esc(text)}</p></li>`;
+    const row = (title, stat, ok, text, act, label) => `<li class="lrow wk"><div class="wk-h"><div><b>${esc(title)}</b><p class="lstat"${ok ? ' data-ok="1"' : ''}>${esc(stat)}</p></div><button type="button" class="pill" data-wk="${act}">${esc(label)}</button></div><details class="wk-more"><summary>How it works</summary><p class="hint wk-t">${esc(text)}</p></details></li>`;
     paint(el, `<p class="hint">Tacit's servers are never needed to keep your money, or to get it out. Four ways, lightest first.</p><ul class="llist">`
       + row('Send to a different node', `${on.length ? `${on.length} leader${on.length === 1 ? '' : 's'} on` : 'No leader on'} · the house leader is ${house ? 'on' : 'off'}${others > 0 ? ' · you can send without it' : ''}`, others > 0, "Add any leader's address, one on this computer included. A spend goes to every leader you switch on.", 'leaders', 'Leaders')
       + row('Force a spend if the node is down', 'Posted straight to Ethereum', true, 'Press Send or Withdraw as usual. The page proves the spend on your device. If no leader answers for about five minutes, it offers to post the spend to Ethereum yourself; so it does an hour after a leader took it and no block did. Block builders must then take it, in order.', 'force', 'Open')
@@ -445,10 +455,10 @@ export function mountApp(ctx) {
       const s = L.stat[l.url];
       const n = (x) => (Number.isSafeInteger(x) ? String(x) : '?');
       const status = L.busy[l.url] ? 'Checking…' : !s ? (l.on ? 'Not checked yet' : 'Off. Not contacted.') : s.online ? `Online · block ${n(s.height)} · ${n(s.pending)} waiting · ${n(s.ms)} ms` : s.error.startsWith('not a Starfish') ? 'Not a Tacit V2 leader' : `No answer (${esc(s.error)})`;
-      return `<li class="lrow"><div class="lmain"><label class="sw"><input type="checkbox" data-l-toggle="${esc(l.url)}"${l.on ? ' checked' : ''}><span></span></label><div><b>${esc(l.name)}</b><small class="mono">${esc(l.url)}</small></div></div><p class="lstat" data-ok="${s?.online ? '1' : ''}">${status}</p>${s?.fee ? `<p class="lfee">${esc(feeText(s.fee))}</p>` : ''}<div class="lact"><button type="button" class="pill" data-l-check="${esc(l.url)}">Check</button><button type="button" class="pill" data-l-del="${esc(l.url)}">Remove</button></div></li>`;
+      return `<li class="lrow"><div class="lmain"><label class="sw"><input type="checkbox" data-l-toggle="${esc(l.url)}"${l.on ? ' checked' : ''}><span></span></label><div><b>${esc(l.name)}</b><small class="mono">${esc(l.url)}</small></div></div><p class="lstat" data-ok="${s?.online ? '1' : ''}">${status}</p>${s?.fee ? `<p class="lfee">${esc(feeText(s.fee))}</p>` : ''}<div class="lact"><button type="button" class="link" data-l-check="${esc(l.url)}">Check</button><button type="button" class="link" data-l-del="${esc(l.url)}">Remove</button></div></li>`;
     };
     const lead = !L.seats?.done ? 'Reading who leads…' : L.seats.leader ? `Leading now: ${esc(short(L.seats.leader))}${L.seats.leader.toLowerCase() === L.seats.house?.toLowerCase() ? ' (the house)' : ''}.` : '';
-    paint(el, `<h2 class="ph">Leaders</h2><p class="hint">${settings.leaders.some((l) => l.on && l.url === HOUSE.url) ? 'The house leader is on, so you can send right away. ' : 'The house leader is off. '}A spend goes to every leader you switch on, and any of them can put it in a block. Add others, switch any off, or force a spend on Ethereum yourself below.</p><ul class="llist">${settings.leaders.map(row).join('') || '<li class="lrow"><p class="hint">No leader is set.</p></li>'}</ul><form id="l-add" class="ladd"><input id="l-url" type="text" placeholder="https://leader.example/v2-beta" spellcheck="false" autocomplete="off"><button class="pill" type="submit">Add leader</button></form>${L.addErr ? `<p class="err" role="alert" id="l-err">${esc(L.addErr)}</p>` : ''}${sugg.length ? `<p class="k">Suggestions</p><ul class="llist">${sugg.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.name)}</b><small class="mono">${esc(x.url)}</small></div></div><p class="lstat">${esc(x.from)}</p><div class="lact"><button type="button" class="pill" data-l-add="${esc(x.url)}" data-l-name="${esc(x.name)}">Add</button></div></li>`).join('')}</ul>` : ''}<p class="fine">${lead} ${L.seats?.err ? `The seats' announcements could not be read (${esc(L.seats.err)}).` : ''}</p><details class="inner"><summary>How leaders and seats work</summary><p>The seats contract (<span class="mono">${SEATS}</span>) says whose turn it is to land the next block. A seat is 1,000 TAC locked there; the house holds standing seats, and a seat holder can announce the address its node takes spends at, which appears under Suggestions. A spend is posted to a leader's node, and this page posts the same signed spend to each leader you have switched on. Between themselves, leaders can be set up to pass spends on to each other. If no leader takes a spend, Settings (Force a spend) posts it to Ethereum.</p></details>`);
+    paint(el, `<h2 class="ph">Leaders</h2><p class="hint">${settings.leaders.some((l) => l.on && l.url === HOUSE.url) ? 'The house leader is on, so you can send right away. ' : 'The house leader is off. '}A spend goes to every leader you switch on, and any of them can put it in a block.</p><ul class="llist">${settings.leaders.map(row).join('') || '<li class="lrow"><p class="hint">No leader is set.</p></li>'}</ul><form id="l-add" class="ladd"><input id="l-url" type="text" placeholder="https://leader.example/v2-beta" spellcheck="false" autocomplete="off"><button class="pill" type="submit">Add leader</button></form>${L.addErr ? `<p class="err" role="alert" id="l-err">${esc(L.addErr)}</p>` : ''}${sugg.length ? `<p class="k">Suggestions</p><ul class="llist">${sugg.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.name)}</b><small class="mono">${esc(x.url)}</small></div></div><p class="lstat">${esc(x.from)}</p><div class="lact"><button type="button" class="pill" data-l-add="${esc(x.url)}" data-l-name="${esc(x.name)}">Add</button></div></li>`).join('')}</ul>` : ''}<p class="fine">${lead} ${L.seats?.err ? `The seats' announcements could not be read (${esc(L.seats.err)}).` : ''}</p><details class="inner"><summary>How leaders and seats work</summary><p>The seats contract (<span class="mono">${SEATS}</span>) says whose turn it is to land the next block. A seat is 1,000 TAC locked there; the house holds standing seats, and a seat holder can announce the address its node takes spends at, which appears under Suggestions. A spend is posted to a leader's node, and this page posts the same signed spend to each leader you have switched on. Between themselves, leaders can be set up to pass spends on to each other. If no leader takes a spend, Settings (Force a spend) posts it to Ethereum.</p></details>`);
   }
   const saveLeaders = () => { saveSettings(settings); settingsShown(); st.readAt = 0; ui.refresh(); try { renderLline(); } catch { /* drawn once the app is up */ } try { renderWalkaway(); } catch { /* drawn with the panel */ } };
   $('p-leaders').addEventListener('click', (e) => {
@@ -502,7 +512,7 @@ export function mountApp(ctx) {
       const stat = trying ? 'The page is asking your leaders. If none answers in about five minutes, you can post it yourself.' : left == null ? 'Waiting' : left > 0 ? `You can post it yourself in ${clock(left)}` : 'Ready to post yourself';
       return `<li class="lrow"><div class="lmain"><div><b>${esc(a.symbol)} ${esc(formatValue(BigInt(p.amount || 0)))}</b><small>${esc(p.kind || 'spend')} · ${where}</small></div></div><p class="lstat">${stat}</p><div class="lact"><button type="button" class="pill" data-go-send>${!trying && left != null && left <= 0 ? 'Post it yourself' : 'Open it'}</button></div></li>`;
     }).join('') : '<li class="lrow"><p class="hint">No spend of yours is waiting for a block.</p></li>';
-    paint($('p-force'), `<p class="hint">If no block has taken your spend after one hour, you can post it to Ethereum yourself. Blocks must then take it, in order.</p><div class="fstat"><p>${status}</p>${r && !r.err ? `<p class="fine">Spends posted to Ethereum and waiting: ${r.queued - r.queueDone}${r.back ? ' · one has waited over 1 h 20 min, so anyone may land' : ''}${r.lead ? ` · leading now: ${esc(short(r.lead))}` : ''}</p>` : ''}</div><p class="k">Your spends</p><ul class="llist">${rows}</ul><div class="fgrid"><div><b>1 hour</b><small>then you can post a spend yourself</small></div><div><b>${r?.fee ? fmtEth(r.fee) : '0.001'} ETH</b><small>to post one now (plus gas)</small></div><div><b>20 min</b><small>with no block, then anyone may land</small></div><div><b>30 days</b><small>after a posted spend is due and not taken, the chain can be frozen</small></div></div><p class="fine">The emergency exit is the last way out. Once the chain is frozen, each holder's balance is paid out by the contract itself. It starts from "Emergency exit" under your private balances.</p><details class="inner"><summary>How posting a spend works</summary><p>Your wallet makes the proof on this device and posts the spend to Ethereum in one transaction (at least ${MIN_FORCED_LEN.toLocaleString('en-US')} bytes, which a real spend always is). The ETH you pay with it goes to whoever lands the block that takes it; if the chain is ever frozen, it comes back to you. Once a posted spend has waited one hour, blocks must take it. If it has waited 1 hour 20 minutes, anyone may land a block that does. It is public and linked to the Ethereum address that posted it.</p></details>`);
+    paint($('p-force'), `<p class="hint">If no block has taken your spend after one hour, you can post it to Ethereum yourself. Blocks must then take it, in order.</p><div class="fstat"><p>${status}</p>${r && !r.err ? `<p class="fine">Spends posted to Ethereum and waiting: ${r.queued - r.queueDone}${r.back ? ' · one has waited over 1 h 20 min, so anyone may land' : ''}${r.lead ? ` · leading now: ${esc(short(r.lead))}` : ''}</p>` : ''}</div><p class="k">Your spends</p><ul class="llist">${rows}</ul><div class="fgrid"><div><b>1 hour</b><small>then you can post a spend yourself</small></div><div><b>${r?.fee ? fmtEth(r.fee) : '0.001'} ETH</b><small>to post one now (plus gas)</small></div><div><b>20 min</b><small>with no block, then anyone may land</small></div><div><b>30 days</b><small>a posted spend overdue this long can freeze the chain, at the earliest</small></div></div><p class="fine">The emergency exit is the last way out. Once the chain is frozen, each holder's balance is paid out by the contract itself. It starts from "Emergency exit" under your private balances.</p><details class="inner"><summary>How posting a spend works</summary><p>Your wallet makes the proof on this device and posts the spend to Ethereum in one transaction (at least ${MIN_FORCED_LEN.toLocaleString('en-US')} bytes, which a real spend always is). The ETH you pay with it goes to whoever lands the block that takes it; if the chain is ever frozen, it comes back to you. Once a posted spend has waited one hour, blocks must take it. If it has waited 1 hour 20 minutes, anyone may land a block that does. It is public and linked to the Ethereum address that posted it.</p></details>`);
   }
   $('p-force').addEventListener('click', (e) => { if (e.target.closest('[data-go-send]')) setTab('send'); });
 
@@ -521,8 +531,8 @@ export function mountApp(ctx) {
     const el = $('p-receive'); if (tab !== 'receive') return;
     const rows = inbox();
     R.fresh ||= new Set(); for (const x of rows) if (!R.seen.has(x.id)) R.fresh.add(x.id);
-    const mine = R.whole ? `<p class="k">Your Tacit V2 address</p><div class="abox"><code id="r-whole">${esc(R.whole)}</code></div><div class="btns"><button type="button" class="pill" data-copy="whole">Copy address</button>${R.short ? '<button type="button" class="pill" data-copy="short">Copy short address</button>' : ''}</div><div class="qr">${R.qr}</div>${R.qrShort ? '<p class="fine">The QR code holds the short address; the full one is too long for a QR code.</p>' : ''}<p class="fine mono">${esc(R.short || '')}</p>` : `<p class="hint">${S.key?.v2Root ? (R.err ? esc(R.err) : 'Reading your address…') : 'Connect and open your Tacit V2 account to see your address.'}</p>`;
-    paint(el, `<div class="phead"><h2 class="ph">Receive</h2><button type="button" class="link" data-back>Done</button></div><p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div><details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to your leaders, which record it in the ERC-6538 registry on Ethereum, so anyone can read it back and check it.</p></details><h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}`);
+    const mine = R.whole ? `<p class="k">Your Tacit V2 address</p><div class="abox"><code id="r-whole">${esc(R.whole)}</code></div><div class="btns"><button type="button" class="pill primary" data-copy="whole">Copy address</button>${R.short ? '<button type="button" class="link" data-copy="short">Copy short address</button>' : ''}</div><div class="qr">${R.qr}</div>${R.qrShort ? '<p class="fine">The QR code holds the short address; the full one is too long for a QR code.</p>' : ''}<p class="fine mono">${esc(R.short || '')}</p>` : `<p class="hint">${S.key?.v2Root ? (R.err ? esc(R.err) : 'Reading your address…') : 'Connect and open your Tacit V2 account to see your address.'}</p>`;
+    paint(el, `<p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to your leaders, which record it in the ERC-6538 registry on Ethereum, so anyone can read it back and check it.</p><div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div></details>${S.key?.v2Root ? `<h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}` : ''}`);
     for (const x of rows) R.seen.add(x.id);   // "New" stays on what arrived since the last visit for as long as this page is open (R.fresh)
     try { globalThis.localStorage?.setItem('tacit-v2-dapp-seen', JSON.stringify([...R.seen].slice(-100))); } catch { /* not kept */ }
   }
@@ -543,7 +553,7 @@ export function mountApp(ctx) {
   setInterval(() => { if (!document.hidden && tab === 'settings' && $('d-force').open) renderForce(); }, 1000);
   setInterval(() => { if (!document.hidden) verify(); }, 300000);
   let lastKey = null;
-  const sync = () => { const k = S.key?.v2Root ? 'open' : 'closed'; $('p-activity')?.classList.toggle('closed', k === 'closed'); if (k !== lastKey) { lastKey = k; R.whole = null; W.swapsAt = 0; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
+  const sync = () => { const k = S.key?.v2Root ? 'open' : 'closed'; $('p-activity')?.classList.toggle('closed', k === 'closed'); document.body.dataset.open = k === 'open' ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = null; W.swapsAt = 0; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
   // Fees and spends come from a leader. With none switched on the card would blame "the node": say what is true, and give a one-click way to switch the house leader on.
   const NEUTRAL = 'Fees come from a leader. Turn one on.';
   const leaderOn = () => settings.leaders.find((l) => l.on);
@@ -610,7 +620,9 @@ export function mountApp(ctx) {
   }
   const child = (b, tag, cls) => { let el = b.querySelector(`${tag}.${cls}`); if (!el) { el = document.createElement(tag); el.className = cls; b.append(el); } return el; };
   const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const totalLine = (grid) => { let t = grid.previousElementSibling?.classList?.contains('tvl-total') ? grid.previousElementSibling : null; if (!t) { t = document.createElement('p'); t.className = 'tvl-total'; grid.before(t); } return t; };
   function drawTvl() {
+    const g = $('card').querySelector('.v2-assets'); if (g) totalLine(g);
     if (!TVL.rows) return;
     const grid = $('card').querySelector('.v2-assets');
     for (const b of $('card').querySelectorAll('[data-v2-asset]')) {
@@ -630,10 +642,7 @@ export function mountApp(ctx) {
     // one line above the tiles: the whole pool in dollars, only when every asset has a price
     if (grid) {
       const all = TVL.rows.every((x) => x.usd != null), sum = TVL.rows.reduce((a, x) => a + (x.usd || 0), 0);
-      let t = grid.previousElementSibling?.classList?.contains('tvl-total') ? grid.previousElementSibling : null;
-      if (!all) { t?.remove(); return; }
-      if (!t) { t = document.createElement('p'); t.className = 'tvl-total'; grid.before(t); }
-      setText(t, `Total in Tacit V2: ${shortNum(sum, true)}`);
+      setText(totalLine(grid), all ? `Total in Tacit V2: ${shortNum(sum, true)}` : '');
     }
   }
   // signed out, a second way in under the sign-in button: a 24-word recovery phrase instead of a wallet signature

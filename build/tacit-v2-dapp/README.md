@@ -89,9 +89,10 @@ No endpoint is asked for code: everything the page runs is in the file. A leader
 ## How it is checked against Ethereum
 
 The page rebuilds each block from the landing contract's `Published` logs (leaves, memos, nullifiers, deposit records) and compares the rebuilt note
-root with the contract's. The badge says "Verified" only when they match, as answered by at least two endpoints, one of them from the page's list or
-yours (the registry's alone are never enough). With only endpoints you typed, one is enough and the badge says so ("Verified by your node"). Anything
-else shows "Not verified" and why. Because the logs carry every block's data, a leader cannot hide, add or change a block for this page.
+root with the contract's. The badge says "Verified" only when they match, as answered by the endpoints the page asks. On the page's own list one
+endpoint's answer is enough, unless another endpoint answers differently. On a list you changed, two must agree, one of them from your list or the page's
+(the registry's alone are never enough). With "Trust only my own node" and one endpoint of yours, that one is enough and the badge says so ("Verified by
+your node"). Anything else shows "Not verified" and why. Because the logs carry every block's data, a leader cannot hide, add or change a block for this page.
 
 The badge checks the chain's records against the contract's root. It does not re-run the Ziren and SP1 proofs: the contract checks those on chain, and how to
 rebuild the verifiers and compare their keys is in [docs/REPRODUCE-BETA.md](../../docs/REPRODUCE-BETA.md).
