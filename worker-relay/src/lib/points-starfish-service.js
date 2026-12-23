@@ -302,7 +302,9 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
   /// never credited this way. A token's transfers must all be in transactions the account signed itself.)
   const looked = new Map();
   let lookSeq = 0;
-  async function fromExplorer(key, fetchImpl = fetch) {
+  // A call that hangs would hold up the whole scan loop, so each one is cut off after 20 seconds (and looked at again next cycle).
+  async function fromExplorer(key, rawFetch = fetch) {
+    const fetchImpl = (url) => rawFetch(url, { signal: AbortSignal.timeout(20_000) });
     const open = db.prepare(`SELECT DISTINCT refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL AND NOT EXISTS (SELECT 1 FROM sf_claims c WHERE c.box = sf_deposits.refund AND c.block IS NOT NULL)`).all()
       .filter(({ refund }) => !db.prepare('SELECT 1 FROM sf_binds WHERE box = ?').get(refund))
       .sort((x, y) => (looked.get(x.refund) ?? 0) - (looked.get(y.refund) ?? 0)).slice(0, 20); // the ones looked at longest ago first, so boxes that cannot be credited do not hold the rest back
