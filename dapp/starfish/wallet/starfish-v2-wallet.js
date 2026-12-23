@@ -1347,16 +1347,44 @@ async function confirmSpend(options, info) {
 function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) === Number(asset)) || {}; }
 // An error whose words are already plain: the page shows its message as it is (`said`).
 const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
+// What each refusal of the slot's LpDepositZap (contracts/starfish/src/LpDepositZap.sol) means to the person who pressed the button, by the error's selector (`cast sig`) or its name.
+// The zap takes exactly `amount * LP_PER_UNIT` of the LP token and swallows a permit that does not fit (a different value, a used nonce, a deadline gone), so the pull then reverts
+// with TransferFromFailed: that one error is what a permit, a Permit2 transfer or an approval that does not match the cost looks like.
+const LP_ZAP_REFUSALS = [
+  { sel: '7939f424', name: 'TransferFromFailed', text: 'The zap could not take your liquidity tokens: what you signed or approved does not match what this deposit costs, or it ran out. Nothing was sent. Press again and sign exactly the amount shown.' },
+  { sel: 'f7242ea2', name: 'BadRefund', text: 'This account cannot receive a refund from the pool, so the zap refused the deposit. Use another account. Nothing was sent.' },
+  { sel: 'ce846e1f', name: 'ShortArrival', text: 'Fewer liquidity tokens reached the zap than this deposit costs (a token that takes a fee on every transfer does this), so it refused. Nothing was sent.' },
+  { sel: '749b5939', name: 'BadAmount', text: 'That deposit is empty, so the zap refused it. Nothing was sent.' },
+  { sel: '1b5580b2', name: 'BadAsset', text: 'This zap does not take that slot\'s deposits. Nothing was sent.' },
+  { sel: '1aef8a01', name: 'BadWrap', text: 'The pool\'s token did not take the deposit as expected, so the zap refused it. Nothing was sent.' },
+];
+/// The 4-byte selector of the revert data a wallet's error carries, wherever the wallet or its library put it (`data`, a nested `error`, `cause` or `info`, or the message's own text): '' if none.
+/// An address or a hash is not one: a selector is 8 hex digits followed by whole 32-byte words or nothing.
+function revertSelector(e, depth = 0) {
+  if (e == null || depth > 5) return '';
+  if (typeof e === 'string') { const m = /0x([0-9a-f]{8})(?:[0-9a-f]{64})*(?![0-9a-f])/i.exec(e); return m ? m[1].toLowerCase() : ''; }
+  if (typeof e !== 'object') return '';
+  for (const k of ['data', 'error', 'cause', 'info', 'originalError', 'shortMessage', 'message']) { const found = revertSelector(e[k], depth + 1); if (found) return found; }
+  return '';
+}
+function lpRefusalText(e, message) {
+  const sel = revertSelector(e);
+  const hit = LP_ZAP_REFUSALS.find((x) => x.sel === sel || new RegExp(`\\b${x.name}\\b`).test(message));
+  return hit ? hit.text : '';
+}
 // What a failed Ethereum send says, in plain words and never the wallet's own raw text (a JSON-RPC body, a node's URL, a storage slot).
 // `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
 function sendFailureText(e, asset, kind = '') {
   const m = String(e?.shortMessage || e?.message || e || '');
   if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. No funds moved.';
+  // a sentence the caller's own hook made for the reader (a wallet on the wrong network, no wallet connected) is theirs to say, not ours to replace
+  if (e?.said && m.length <= 240 && /^[A-Z0-9][^{}<>[\]]*[.!?]$/.test(m) && !/0x[0-9a-f]{8,}|https?:/i.test(m)) return m;
   if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 && kind !== 'lp' ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
   let known = ''; try { known = typeof cfg.revertText === 'function' ? cfg.revertText(e) || '' : ''; } catch {}
   if (known) return `${String(known).replace(/\s+$/, '')} Nothing was sent.`;
+  if (kind === 'lp') { const refusal = lpRefusalText(e, m); if (refusal) return refusal; }
   if (/allowance|TRANSFER_FROM_FAILED|AllowanceExpired|InsufficientAllowance|transfer amount exceeds allowance/i.test(m)) return kind === 'lp' ? 'The zap is not allowed to take that much of your liquidity tokens, so nothing moved. Press again to give it exactly that much.' : 'Permit2 is not allowed to move enough of that coin from your account, so nothing moved. Press Deposit again to approve the amount.';
-  if (/revert|out of gas|intrinsic gas|unpredictable_gas_limit|always failing/i.test(m)) return 'Ethereum refused this deposit when your wallet checked it, so nothing moved. The pool rate or the cap may have just changed. Press again for a fresh quote.';
+  if (/revert|out of gas|intrinsic gas|unpredictable_gas_limit|always failing/i.test(m)) return kind === 'lp' ? 'Ethereum refused this deposit when your wallet checked it, so nothing moved. Your liquidity tokens are still in your wallet. Press again.' : 'Ethereum refused this deposit when your wallet checked it, so nothing moved. The pool rate or the cap may have just changed. Press again for a fresh quote.';
   if (/failed to fetch|network|load failed|timed? ?out|timeout|rate.?limit|too many requests|\b[45]\d\d\b|rpc|archive|storage|estimate ?gas|gas required|econn|offline/i.test(m)) return 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.';
   return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
 }
@@ -1649,7 +1677,7 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   const token = lp ? c.lpTokens?.[Number(asset)] : pay.kind === 'token' ? c.payTokens?.[Number(asset)] : null;
   if ((lp || pay.kind === 'token') && !/^0x[0-9a-f]{40}$/i.test(String(token || ''))) throw said(lp ? 'That liquidity token is not set for this slot. Nothing was sent.' : 'That token is not set for this slot. Nothing was sent.');
   const who = owner(), refund = refundAddress();
-  if ([zap, c.chain, token, ...(c.deadEnds || [])].filter(Boolean).some((a) => lcAddr(a) === lcAddr(refund)) || /^0x0{40}$/.test(lcAddr(refund))) throw said('The connected account cannot take the change from this deposit. Nothing was sent.');
+  if ([zap, c.chain, token, ...(c.deadEnds || [])].filter(Boolean).some((a) => lcAddr(a) === lcAddr(refund)) || /^0x0{40}$/.test(lcAddr(refund))) throw said(lp ? 'This account cannot receive a refund from the pool, so the deposit was not started. Use another account. Nothing was sent.' : 'The connected account cannot take the change from this deposit. Nothing was sent.');
   let value = BigInt(units);
   if (value <= 0n) throw said(lp ? 'That is less than one unit of the pool. Nothing was sent.' : 'What you pay buys too little to deposit. Nothing was sent.');
   if (value >= 1n << 64n) throw said('That amount is too large. Nothing was sent.');

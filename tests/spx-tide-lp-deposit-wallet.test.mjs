@@ -232,7 +232,7 @@ test('refused before anything is proved, sent or signed: a wrong amount, too lit
   reset(); configure({ lpTokens: {} }); await assert.rejects(run(2000n), /liquidity token is not set/); assert.deepEqual(ev, []);
   reset(); await assert.rejects(run(0n, { pay: { amount: 5n } }), /less than one unit/); await assert.rejects(run(2000n, { pay: { amount: 0n } }), /Enter an amount/);
   await assert.rejects(run(1n << 64n), /too large/); assert.deepEqual(ev, []);
-  for (const bad of [ZAP, LPZAP, PAIR, CHAIN, PERMIT2, '0x' + '0'.repeat(40)]) { reset(); T.configure({ owner: () => bad }); await assert.rejects(run(2000n), /cannot take the change/, bad); assert.deepEqual(ev, []); }
+  for (const bad of [ZAP, LPZAP, PAIR, CHAIN, PERMIT2, '0x' + '0'.repeat(40)]) { reset(); T.configure({ owner: () => bad }); await assert.rejects(run(2000n), /cannot receive a refund from the pool/, bad); assert.deepEqual(ev, []); }
   reset(); await assert.rejects(run(2000n, { pay: { via: 'carrier-pigeon' } }), /cannot be paid that way/);
   reset(); chain.typehash = null; await assert.rejects(run(2000n, { pay: { via: 'permit' } }), /cannot be paid that way/, 'a permit is never signed for a token that would not take it'); assert.deepEqual(ev, []);
   reset(); chain.fail = new Error('http 503'); await assert.rejects(run(2000n)); assert.equal(sentTx.length, 0); assert.equal(signed.length, 0);
@@ -245,6 +245,90 @@ test('a cancelled confirmation, or a wallet that refuses to sign, leaves nothing
   reset(); chain.typehash = null; chain.allow = {};
   T.configure({ sendTx: async (tx) => { sentTx.push(tx); if (String(tx.data).startsWith('0x095ea7b3')) throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); return '0x' + 'ab'.repeat(32); } });
   await assert.rejects(run(2000n), /cancelled the approval/); assert.equal(sentTx.length, 1, 'only the approval was asked; nothing was deposited'); assert.ok(!ev.some((x) => x[0] === 'post-spend'));
+});
+
+test('what the page\'s own wallet hooks say, in their own plain words, reaches the reader: a wrong network is never turned into "could not send"', async () => {
+  const wrong = () => Object.assign(new Error('Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.'), { said: true });
+  reset(); T.configure({ signTypedData: async () => { throw wrong(); } });
+  await assert.rejects(run(2000n), (e) => e.message === 'Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.'); assert.equal(sentTx.length, 0);
+  reset(); T.configure({ sendTx: async () => { throw wrong(); } });
+  await assert.rejects(run(2000n), (e) => e.message === 'Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.' && e.dropped === true);
+  assert.ok(!ev.some((x) => x[0] === 'tx'), 'nothing reached Ethereum');
+  // a raw wallet error still never reaches the reader as it is
+  reset(); T.configure({ sendTx: async () => { throw new Error('{"code":-32603,"message":"Internal JSON-RPC error."}'); } });
+  await assert.rejects(run(2000n), (e) => /^Your wallet could not (reach Ethereum to set up this deposit|send the deposit)\. Nothing was sent\./.test(e.message) && !/[{}]|JSON/.test(e.message));
+});
+
+test('a permit and a Permit2 transfer are signed for exactly units x the zap\'s LP_PER_UNIT, as LpDepositZap checks it: never the maximum, never one more, for every slot\'s unit', async () => {
+  // LpDepositZap takes `amount * LP_PER_UNIT`; a permit for another value is swallowed there (try/catch) and the pull then reverts, so the value is the cost to the base unit
+  const MAX = (1n << 256n) - 1n;
+  for (const per of [1_000_000n, 10_000_000_000n, 100_000_000_000n]) {
+    for (const units of [2000n, 4985n, 30_000_000n]) {
+      for (const way of ['permit', 'permit2']) {
+        reset(); stages.length = 0; chain.per = per; chain.balance = 10n ** 40n;
+        if (way === 'permit2') { chain.typehash = null; chain.allow[PERMIT2] = 10n ** 40n; }
+        await run(units, { pay: { amount: units * per } });
+        const [{ typed }] = signed, cost = units * per, said = BigInt(way === 'permit' ? typed.message.value : typed.message.permitted.amount);
+        assert.equal(said, cost, `${way} ${units} x ${per}`);
+        assert.ok(said !== cost + 1n && said !== MAX && said !== cost - 1n);
+        assert.equal(lc(typed.message.spender), LPZAP, 'the spender is the zap that takes it');
+        if (way === 'permit') assert.equal(lc(typed.domain.verifyingContract), PAIR, 'the token is the LP token'); else assert.equal(lc(typed.message.permitted.token), PAIR);
+        assert.equal(stages.find((s) => s[0] === 'sign')[1].amount, String(cost), 'and what the reader is told they sign is that amount');
+        assert.equal(sentTx.length, 1, 'one transaction to the zap and no approval of anything else');
+      }
+    }
+  }
+});
+
+test('every address LpDepositZap refuses as a refund (WETH, the SPX and PEPE tokens, the pair, the zaps, the chain, Permit2, the wrapper, zero) stops the page before it proves, signs or sends', async () => {
+  const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', PEPE = '0x6982508145454ce325ddbe47a25d4ec3d2311933', WRAPPER = '0x0000004e95b6bd00d318551d91a879d0c0cd06e5';
+  const ends = [WETH, SPX, PEPE, PAIR, ZAP, LPZAP, CHAIN, PERMIT2, WRAPPER, '0x' + '0'.repeat(40)];
+  for (const bad of ends) {
+    reset(); configure({ deadEnds: ends }); T.configure({ owner: () => bad });
+    await assert.rejects(run(2000n), /cannot receive a refund from the pool/, bad); assert.deepEqual(ev, [], bad); assert.equal(signed.length + sentTx.length, 0);
+  }
+  reset(); configure({ deadEnds: ends }); await run(2000n); assert.equal(sentTx.length, 1, 'an ordinary account goes through');
+});
+
+test('a refusal by LpDepositZap is told as what it means, never as a pool rate that moved: a permit, Permit2 transfer or approval that does not fit the cost is "could not take your liquidity tokens"', async () => {
+  const sig = (s) => hx(kec(utf8(s)).slice(0, 4));
+  const SEL = { TransferFromFailed: sig('TransferFromFailed()'), BadRefund: sig('BadRefund()'), ShortArrival: sig('ShortArrival()'), BadAmount: sig('BadAmount()'), BadWrap: sig('BadWrap()'), BadAsset: sig('BadAsset(bytes32)') };
+  assert.deepEqual(SEL, { TransferFromFailed: '7939f424', BadRefund: 'f7242ea2', ShortArrival: 'ce846e1f', BadAmount: '749b5939', BadWrap: '1aef8a01', BadAsset: '1b5580b2' }, 'the selectors are `cast sig`\'s');
+  const asset = '00'.repeat(31) + '01';
+  // the shapes real wallets and libraries give an estimate that reverted: the data on the error, nested in a JSON-RPC error, in an ethers message, in a viem cause, or named
+  const shapes = (name) => {
+    const data = '0x' + SEL[name] + (name === 'BadAsset' ? asset : '');
+    return [
+      Object.assign(new Error('execution reverted'), { data }),
+      { code: -32603, message: 'Internal JSON-RPC error.', data: { code: 3, message: 'execution reverted', data } },
+      new Error(`execution reverted (unknown custom error) (action="estimateGas", data="${data}", reason=null, transaction={ "to": "${LPZAP}" }, invocation=null, revert=null, code=CALL_EXCEPTION, version=6.13.0)`),
+      Object.assign(new Error('The contract function "depositLpPermit" reverted with the following signature: ' + data), { cause: { name: 'ContractFunctionRevertedError', data } }),
+      new Error(`execution reverted: ${name}()`),
+      Object.assign(new Error('Internal JSON-RPC error.'), { error: { code: -32000, message: 'execution reverted', data: { originalError: { data } } } }),
+    ];
+  };
+  const want = {
+    TransferFromFailed: /could not take your liquidity tokens.*does not match what this deposit costs.*Nothing was sent\./,
+    BadRefund: /cannot receive a refund from the pool.*Nothing was sent\./,
+    ShortArrival: /fewer liquidity tokens (arrived|reached).*Nothing was sent\./i,
+    BadAmount: /deposit is empty.*Nothing was sent\./,
+    BadWrap: /did not take the deposit as expected.*Nothing was sent\./,
+    BadAsset: /does not take that slot.*Nothing was sent\./,
+  };
+  for (const name of Object.keys(want)) for (const e of shapes(name)) {
+    const text = T.sendFailureText(e, 1, 'lp');
+    assert.match(text, want[name], `${name}: ${String(e.message || e.data)}`); assert.doesNotMatch(text, /pool rate|the cap|0x[0-9a-f]{8}|\{|JSON|revert/i, text);
+  }
+  // an unnamed revert on this path never blames a rate or a cap (an LP deposit has neither), and a cancel or a wrong network keep their own words
+  const bare = T.sendFailureText(new Error('execution reverted'), 1, 'lp');
+  assert.match(bare, /^Ethereum refused this deposit when your wallet checked it, so nothing moved\. Your liquidity tokens are still in your wallet\./); assert.doesNotMatch(bare, /pool rate|cap/);
+  assert.equal(T.sendFailureText(Object.assign(new Error('User rejected the request.'), { code: 4001 }), 1, 'lp'), 'You cancelled the deposit in your wallet. No funds moved.');
+  // the other zaps keep what they said (the Starfish beta page shares this wallet)
+  assert.match(T.sendFailureText(new Error('execution reverted'), 1, ''), /pool rate or the cap may have just changed/);
+  assert.match(T.sendFailureText(Object.assign(new Error('execution reverted'), { data: '0x' + SEL.TransferFromFailed }), 1, ''), /pool rate or the cap may have just changed/);
+  // end to end: the wallet's estimate reverts with TransferFromFailed after the signature, so the leader's spend is dropped and the reader gets the plain sentence
+  reset(); T.configure({ sendTx: async () => { throw { code: -32603, message: 'Internal JSON-RPC error.', data: { code: 3, message: 'execution reverted', data: '0x' + SEL.TransferFromFailed } }; } });
+  await assert.rejects(run(2000n), (e) => e.said === true && e.dropped === true && want.TransferFromFailed.test(e.message) && !/pool rate|0x[0-9a-f]{8}|\{/.test(e.message));
 });
 
 test('the Tide config names the LP zaps and tokens by slot, and a deposit with no LpDepositZap in the deployment is refused', () => {
