@@ -90,7 +90,7 @@ const isHost = (host, domain) => host === domain || host.endsWith(`.${domain}`);
 // (anyone can open tacit-claim.onrender.com), and a test keeps this list in step with the hosts the repo itself mentions. WATCH_ALLOW_HOSTS adds to it without a code change.
 export const OUR_HOSTS = ['tacit.finance', 'tacitscan.io', 'tacit.wei.limo', 'tacit.gwei.limo', 'tacit.wei.is', 'tacit-pin.rosscampbell9.workers.dev',
   ...['api', 'btc-pool-mainnet', 'btc-pool-relay-mainnet', 'btc-pool-relay', 'btc-pool', 'chain-leader', 'evm-pool-forwarder-2', 'evm-pool-forwarder', 'evm-pool-keeper-base', 'evm-pool-keeper-megaeth', 'evm-pool-keeper-robinhood',
-    'evm-pool-keeper', 'evm-pool-keepers', 'evm-pool-rpc', 'fast-board', 'fastbridge-pair-lp', 'helpdesk', 'ioq0', 'node-gw', 'p1-ceremony', 'p2-pool', 'p2-wrap', 'points', 'praxis-ceremony', 'sats-faucet'].map((n) => `tacit-${n}.onrender.com`)];
+    'evm-pool-keeper', 'evm-pool-keepers', 'evm-pool-rpc', 'fast-board', 'fastbridge-pair-lp', 'helpdesk', 'ioq0', 'node-gw', 'p1-ceremony', 'p2-pool', 'p2-wrap', 'points', 'points-s2', 'praxis-ceremony', 'sats-faucet'].map((n) => `tacit-${n}.onrender.com`)];
 // Hosting that anyone can use: WATCH_ALLOW_HOSTS refuses these names themselves (it would let tacit-claim.onrender.com through), and wants the exact host.
 export const SHARED_PLATFORMS = ['onrender.com', 'workers.dev', 'pages.dev', 'github.io', 'vercel.app', 'netlify.app', 'herokuapp.com', 'web.app', 'firebaseapp.com', 'wei.limo', 'gwei.limo', 'eth.limo', 'wei.is', 'ipfs.io',
   'dweb.link', 'notion.site', 'carrd.co', 'wixsite.com', 'blogspot.com', 'webflow.io', 'surge.sh', 'glitch.me', 'repl.co', 'replit.app', 'fly.dev', 'railway.app', 'azurewebsites.net', 'cloudfront.net', 'amazonaws.com'];
