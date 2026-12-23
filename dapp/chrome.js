@@ -550,7 +550,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
     tick.hidden = !at?.offsetHeight;
     if (tick.hidden) return;
     const row = at.getBoundingClientRect(), box = nav.getBoundingClientRect();
-    tick.classList.toggle('go', !!move);
+    tick.classList.toggle('slides', !!move);
     tick.style.transform = `translate(${inside ? 31 : 13}px, ${Math.round(row.top + row.height / 2 - box.top + nav.scrollTop - 7)}px)`;
   }
   const rows = new ResizeObserver(() => place(false));

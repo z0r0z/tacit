@@ -65,13 +65,14 @@
       ['pointerdown', 'keydown'].forEach(function (ev) { document.addEventListener(ev, free, { once: true, capture: true }); });
     }
     // the front page keeps its card shut behind its buttons; a link to the card, or with a swap in it, opens it before the first paint
-    if (loc.pathname === '/' && (/^#(?:card=|(?:shield|earn)\/)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search))) document.documentElement.classList.add('hx-on');
+    if (loc.pathname === '/' && (/^#(?:card=|(?:shield|earn)\/)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search) || (!loc.hash && history.state && history.state.hx))) document.documentElement.classList.add('hx-on');
     // at its top the front page wears the top menu; scrolled, the side one (front/menu.js). Not on the app's own views, which are links with a hash
     if (loc.pathname === '/' && (!loc.hash || loc.hash === '#' || /^#(?:card=|(?:shield|earn)\/)/.test(loc.hash))) document.documentElement.setAttribute('data-menu', 'top');
     // its buttons open it at once, whatever has loaded; the page's module takes up what was asked when it is there
     document.addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('.hero-go [data-hx]');
       if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
+      else if (window.__hxAsk && e.target.closest && e.target.closest('#hero-x')) { window.__hxAsk = null; document.documentElement.classList.remove('hx-on'); }      // shut again before the module was here
     }, true);
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {

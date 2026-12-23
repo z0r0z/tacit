@@ -12857,6 +12857,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
     return;
   }
   document.documentElement.classList.add('hx-on'); window.__hxAsk = null;      // the front page's card is shut until something asks for it
+  if (tab !== 'swap') SWC.promoFree?.();                                      // the height held for the newcomers' lane is the Swap side's alone
   HX.via = false; HX.flowAsked = true;
   route ||= r === 'private' || r === 'public' ? r : null;
   if (tab === 'swap' && (a === 'sats' || b === 'sats')) { location.href = a === 'sats' ? '/trade/tac/#btc=buy' : TAC_BOOK; return; }

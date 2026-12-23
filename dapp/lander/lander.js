@@ -1,45 +1,23 @@
 // lander.js: the story under the front page's card. The scroll is its clock (scene.js draws it, player.js plays it),
 // and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
-import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=1a8a564e';
 import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=7cd1833f';
 
-const WORKER = '/lander/worker.js?cb=c75debcd', PLAYER = '/lander/player.js?cb=795f774c';
+const WORKER_URL = '/lander/worker.js?cb=351221f6', PLAYER = '/lander/player.js?cb=4365d30b';
 const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
-
-/* ---- the labels: "Soon", or a link once contracts.js has an address ---- */
-for (const el of document.querySelectorAll('[data-part]')) {
-  const part = PARTS[el.dataset.part];
-  if (!part) continue;
-  const { live, text, href } = labelOf(part);
-  const chip = document.createElement(href ? 'a' : 'span');
-  chip.className = 'ld-chip' + (live ? ' live' : ''); chip.dataset.part = el.dataset.part;
-  if (href) { chip.href = href; if (/^https:/.test(href)) { chip.target = '_blank'; chip.rel = 'noopener noreferrer'; } }
-  const word = document.createElement('i');
-  word.textContent = text;
-  if (href) chip.setAttribute('aria-label', `${part.name}: ${text}`);
-  chip.append(word);
-  const step = el.closest('.ld-step');
-  el.replaceWith(chip);
-  if (href && step && !step.querySelector('.ld-to')) {      // a part that has just gone live gets its way in, too
-    const to = Object.assign(document.createElement('a'), { className: 'ld-to', href, textContent: `Open ${part.name} ` });
-    to.append(Object.assign(document.createElement('span'), { textContent: '→', ariaHidden: 'true' }));
-    if (chip.target) { to.target = chip.target; to.rel = chip.rel; }
-    step.append(to);
-  }
-}
-
-for (const a of document.querySelectorAll('a[data-move]')) a.href = MOVES[a.dataset.move];
-const note = document.getElementById('ld-note');
-if (note) { note.textContent = MOVES.note; note.hidden = !MOVES.note; }
 
 /* ---- the picture ---- */
 const root = document.documentElement, hero = document.querySelector('.hero');
 const CARD_LINK = /^#(?:card=|(?:shield|earn)\/)/;      // the links that open the card, as front-route.js has them
 const opened = () => root.classList.contains('hx-on');
-let send = null, started = false, near = false, at = -1, on = -1;
-const size = () => ({ width: canvas.clientWidth, height: canvas.clientHeight, ratio: devicePixelRatio || 1, narrow: canvas.clientWidth <= 820 });
+let send = null, started = false, near = false, at = -1, on = -2;
+const words = band?.querySelector('.ld-steps');
+/** The canvas, and where the words begin and end on it: the picture takes the room they leave (scene.js). Under the top menu they have not yet moved over for the side one. */
+const size = () => {
+  const c = canvas.getBoundingClientRect(), w = words.getBoundingClientRect(), over = root.dataset.menu === 'top' && innerWidth >= 960 ? 110 : 0;
+  return { width: canvas.clientWidth, height: canvas.clientHeight, ratio: devicePixelRatio || 1, narrow: canvas.clientWidth <= 820, top: Math.round(w.top - c.top), right: Math.round(w.right - c.left) + over };
+};
 function start() {
   if (started) return;
   started = true;
@@ -49,7 +27,7 @@ function start() {
   let worker = null, over = false;
   const fail = () => { if (over) return; over = true; clearTimeout(timer); worker?.terminate(); here(); };
   const timer = setTimeout(fail, 8000);
-  try { worker = new Worker(WORKER, { type: 'module' }); } catch { return fail(); }
+  try { worker = new Worker(WORKER_URL, { type: 'module' }); } catch { return fail(); }
   worker.onerror = fail;
   worker.onmessage = (e) => {
     if (e.data !== 'ready' || over) return;
@@ -69,7 +47,7 @@ function scrolled() {
   const box = band.getBoundingClientRect(), lead = Math.max(0, -parseFloat(getComputedStyle(band).marginTop) || 0), run = box.height - innerHeight - lead;
   if (!(run > 0)) return;
   const y = -box.top - lead, v = Math.min(1, Math.max(0, y / run)), k = y < -innerHeight * 0.3 ? -1 : Math.min(steps.length - 1, Math.floor(v * steps.length));
-  if (k !== on) { on = k; steps.forEach((el, i) => { el.classList.toggle('on', i === k); el.classList.toggle('past', i < k); el.inert = i !== k; }); }
+  if (k !== on) { on = k; steps.forEach((el, i) => { el.classList.toggle('on', i === k); el.classList.toggle('past', i < k); for (const a of el.querySelectorAll('a')) a.tabIndex = i === k ? 0 : -1; }); }      // its words stay for a screen reader; only the part on show takes the keys
   root.classList.toggle('ld-on', y > -lead && y < run);       // the page's glyph field holds still meanwhile (glyphs.js)
   // 0..1 through the parts; below 0 on the way to the first, above 1 while the section leaves (the clock is player.js's)
   const p = y < 0 ? -Math.min(1, -y / (lead || innerHeight)) : y > run ? 1 + Math.min(1, (y - run) / innerHeight) : v;
@@ -104,7 +82,7 @@ function glide(path, ms, pace = soft) {
 const PACE = 1.3, BACK = 0.75, HURRY = 0.45;             // seconds on the page for one on the clock: going down, going back up, and when a key is pressed again on the way
 /** The v whose clock reads c: clockAt the other way round. */
 const placeOf = (c) => { let a = 0, b = 1; for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (clockAt(m) < c) a = m; else b = m; } return b; };
-const OWN_KEYS = 'input,textarea,select,[contenteditable],dialog,#hx,[role="dialog"],[role="menu"],[role="listbox"],[role="tab"],[role="tabpanel"],[role="radio"],[role="slider"]';
+const OWN_KEYS = 'details[open],#tacit-sidebar,input,textarea,select,[contenteditable],dialog,#hx,[role="dialog"],[role="menu"],[role="listbox"],[role="tab"],[role="tabpanel"],[role="radio"],[role="slider"]';
 let aim = null;                                          // the stop a glide is on its way to: -1 the first screen, 0.. the parts, and one more for what follows the story
 function onArrow(e) {
   const way = { ArrowDown: 1, ArrowUp: -1 }[e.key];
@@ -113,7 +91,7 @@ function onArrow(e) {
   if (!(run > 0)) return;
   const y = -box.top - lead, here = halt && aim !== null ? aim : y < 0 ? -1 : y > run + 1 ? n : Math.min(n - 1, Math.floor(y / run * n)), next = here + way;
   if (next < -1 || next > n || (here === n && box.bottom < -2)) return;      // above the first screen, or well past the story: the page scrolls as it always does
-  if (here === -1 && way < 0) return;
+  if (here === -1 && way < 0 || (!lead && Math.min(here, next) < 0)) return;      // nothing before it, or the holder's own page stands between: that is read, not skipped
   e.preventDefault();
   if (e.repeat && halt) return;                          // a key held down goes on once it has arrived
   // where the page is, as a moment on the clock, and back. The way to the first part and the way out after the last are time on it, too
@@ -129,12 +107,16 @@ function onArrow(e) {
 if (band && canvas && steps.length) {
   if (hero) new ResizeObserver(() => { band.style.setProperty('--hero-h', `${hero.offsetHeight}px`); onScroll(); }).observe(hero);
   // the card opens in the coins' place, and Back shuts it. Whatever opened it, the coins turn away
+  const card = document.getElementById('hx');
   let was = opened();
   new MutationObserver(() => {
     const now = opened();
     if (now === was) return;
     was = now; send?.({ open: now });
-    if (now) { root.classList.add('hx-turn'); setTimeout(() => root.classList.remove('hx-turn'), 1100); }
+    if (!now) return;
+    root.classList.add('hx-turn'); setTimeout(() => root.classList.remove('hx-turn'), 1100);
+    // the keys go to the card with the reader, unless something in it has them already
+    if (card && !card.contains(document.activeElement)) { card.tabIndex = -1; card.focus({ preventScroll: true }); }
   }).observe(root, { attributes: true, attributeFilter: ['class'] });
   // How it works: down to the start of the story's first part, where its coin faces the reader
   document.getElementById('hero-how')?.addEventListener('click', () => {
@@ -143,10 +125,24 @@ if (band && canvas && steps.length) {
     const from = scrollY, top = band.getBoundingClientRect().top + scrollY + lead + 1;
     glide((u) => from + (top - from) * u, 2000);
   });
-  document.getElementById('hero-x')?.addEventListener('click', () => {
+  const shut = () => {
     root.classList.remove('hx-on');
     if (CARD_LINK.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search);
     hero.querySelector('.hero-go .btn')?.focus({ preventScroll: true });
+  };
+  // Go private is a step of its own in the history, so the browser's Back shuts the card and does not leave the site (and front-route.js opens it again on a reload)
+  let mine = !!history.state?.hx;                        // the step the page is on is that one: only leaving it shuts the card, which a link may have opened as well
+  hero?.querySelector('.hero-go [data-hx]')?.addEventListener('click', () => { if (!history.state?.hx) history.pushState({ hx: 1 }, ''); mine = true; });
+  const back = () => (history.state?.hx ? history.back() : shut());
+  addEventListener('popstate', () => {
+    const top = location.pathname === '/' && !location.hash, now = !!history.state?.hx;
+    if (top && now) root.classList.add('hx-on'); else if (top && mine && opened()) shut();
+    if (top) mine = now;
+  });
+  document.getElementById('hero-x')?.addEventListener('click', back);
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || !opened() || !(e.target === document.body || hero.contains(e.target)) || e.target.matches?.('input,textarea') || document.querySelector('dialog[open],#hx [aria-expanded="true"],#hx details[open]')) return;
+    back();
   });
   // coming home from one of the app's sections is coming back to the first screen
   let sec = root.dataset.sec || '';
@@ -155,6 +151,6 @@ if (band && canvas && steps.length) {
   addEventListener('keydown', onArrow);
   addEventListener('resize', onScroll);
   new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); }).observe(canvas);
-  new IntersectionObserver(([e]) => { near = e.isIntersecting; if (near) whenLoaded(start); send?.({ near }); onScroll(); }, { rootMargin: '400px 0px' }).observe(band);
+  new IntersectionObserver((es) => { near = es.at(-1).isIntersecting; if (near) whenLoaded(start); send?.({ near }); onScroll(); }, { rootMargin: '400px 0px' }).observe(band);
   scrolled();
 }

@@ -42,7 +42,12 @@ try {
     ok(await on(page, 'shield') && await page.isVisible('#hx') && new URL(page.url()).pathname === '/', `${name}: Go private opens the card on Shield, on the same page`);
     await page.waitForTimeout(1500);
     ok(await inside(page, '#hero-x') && await page.evaluate(() => document.querySelector('#hx').getBoundingClientRect().top >= 0), `${name}: the way back is on screen with it`);
-    await page.click('#hero-x');
+    const shown = () => page.evaluate(() => document.documentElement.classList.contains('hx-on'));
+    await page.goBack(); await page.waitForTimeout(400);
+    ok(!(await shown()) && new URL(page.url()).pathname === '/', `${name}: the browser's Back shuts the card and stays on the site`);
+    await page.goForward(); await page.waitForTimeout(400);
+    ok(await shown(), `${name}: and Forward opens it again`);
+    await page.click('#hero-x'); await page.waitForTimeout(400);
     ok(!(await page.isVisible('#hx')) && await page.isVisible('#hero-how'), `${name}: Back shuts it`);
     await page.click('#hero-how');
     const there = await page.waitForFunction(() => { const e = document.querySelector('.ld-step'); return scrollY > 0 && e.classList.contains('on') && getComputedStyle(e).opacity > 0.9; }, null, { timeout: 8000 }).then(() => true, () => false);

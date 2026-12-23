@@ -18,17 +18,22 @@ import { coinSolid } from "/lander/coin-solid.js?cb=ac633d01";
 const BTC = markRgb("btc"), ETH = markRgb("eth"), HELD = ["eth", "tac", "dai", "wsteth"], KINDS = ["btc", "eth", "tac", "btc", "dai", "eth", "wsteth"];
 const LENS = 420;
 
-/** made for a stage: wide and high, how much of the 960 x 540 the stage shows; narrow, a phone (the words are under the picture, not beside it) */
-export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {}) {
+/** made for a stage: wide and high, how much of the 960 x 540 the stage shows; narrow, a phone (the words are under the picture, not beside it);
+    top and right, where the words begin (a phone) and end (beside it), and bar, the page's own header, all in the stage's units */
+export function lander(G, accent, { wide = 960, high = 540, narrow = false, top = 540, right = 0, bar = 54 } = {}) {
   // Ethereum while it checks: grey and dim below the line `cut` (up is +), itself above it
   let cut = -200;
   const ethLit = coinSolid(G, "eth"), eth = { ...ethLit, shade(s) { const light = ethLit.shade(s); if (s.py > cut) return light; s.ink = 0; return light * 0.4; } };
   const btc = coinSolid(G, "btc"), tac = coinSolid(G, "tac"), star = createStarfish(G, accent);
-  const CX = narrow ? 480 : 480 + Math.min(wide * 0.258, wide / 2 - 168), CY = narrow ? 172 : 270, Z = narrow ? 0.62 : 1;
+  const CX0 = narrow ? 480 : 480 + Math.min(wide * 0.258, wide / 2 - 168), CY0 = narrow ? 172 : 270, Z0 = narrow ? 0.62 : 1;
+  // the picture keeps clear of the words: K is how much of its full size there is room for, and then it stands in the middle of that room
+  const tight = narrow ? top - 12 - bar < 222 : CX0 - right < 235, edge = 480 + wide / 2;
+  const K = tight ? Math.max(0.4, Math.min(1, narrow ? (top - 12 - bar) / 222 : (edge - right) / 2 / 215)) : 1;
+  const CX = tight && !narrow ? (right + edge) / 2 : CX0, CY = tight && narrow ? (top - 12 + bar) / 2 : CY0, Z = Z0 * K;
   // the first screen's three, as one group in the room beside the words: [x, y, size] of each. The ether is nearest; the other two stand off its shoulder
-  const HK = narrow ? Z : Math.min(1, (wide * 0.53) / 404), HX = 480 + wide * 0.18;
+  const HK = narrow ? Z0 : Math.min(1, (wide * 0.53) / 404), HX = 480 + wide * 0.18;
   const at0 = (x, y, size) => [HX + x * HK, 272 + y * HK, size * HK];
-  const HERO = narrow ? { btc: [CX + 44, CY - 98, 0.7 * Z], eth: [CX - 32, CY - 50, 0.86 * Z], tac: [CX + 60, CY - 16, 0.56 * Z] }
+  const HERO = narrow ? { btc: [CX0 + 44, CY0 - 98, 0.7 * Z0], eth: [CX0 - 32, CY0 - 50, 0.86 * Z0], tac: [CX0 + 60, CY0 - 16, 0.56 * Z0] }
     : { btc: at0(108, -96, 0.94), eth: at0(-90, 24, 1.12), tac: at0(112, 114, 0.76) };
   const live = { s: 0, v: 0, away: 0 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
 
@@ -120,7 +125,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {
     draw(F, t) {
       F.fieldLevel = 0;                                // it lies on the page itself, which has a field of its own
       const c = F.back, s = live.s, go = flown(t) + s * 30, sway = 0.22 * Math.sin(s * 0.8), roll = bank(t), cr = Math.cos(roll), sr = Math.sin(roll);
-      const say = (str, x, y, on, rgb) => F.text(str, x, y, 10, on, rgb);
+      const say = (str, x, y, on, rgb) => !(narrow && tight) && F.text(str, x, y, 10, on, rgb);
       for (const [at, hard] of hits) { const age = t - at; if (age > 0 && age < 0.6) { const e = hard * Math.exp(-age * 8); F.jolt[0] += e * Math.sin(age * 55); F.jolt[1] += e * Math.cos(age * 47); } }
 
       /* the dark going by: longer streaks the faster it runs */
@@ -153,7 +158,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {
         solidCoin(F, btc, mix(x, HERO.btc[0] + aside, first), mix(y, HERO.btc[1], first), mix(mix(1.4, 1.0, down) * Z, HERO.btc[2], first) * grow, yaw + join * 0.3 + first * 0.5 + gone * TAU * 0.67, -0.14, fade * lead);
         [2.0, 2.32, 2.64].forEach((at) => burst(F, x, y, t, at, 130 * Z, BTC, 1.2 * Z));
         shock(F, CX, CY, t, 2.64, 120 * Z, 420, BTC);
-        say("your BTC, locked on Bitcoin", CX, CY + (narrow ? 146 : 208), span(t, 2.75, 3.1) * (1 - span(t, 3.95, 4.25)), BTC);
+        say("your BTC, locked on Bitcoin", CX, CY + (narrow ? 146 : 208) * K, span(t, 2.75, 3.1) * (1 - span(t, 3.95, 4.25)), BTC);
       }
       if (t < -0.2) {
         const by = easeIn(lin(t, -LEAD, -0.25));
@@ -175,7 +180,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {
       if (t > 5 && t < 8.5) {
         // Ethereum comes up and checks it, line by line; then it stands back, and txBTC is there
         const come = easeOut(lin(t, 5.1, 6.4)), back = ease(lin(t, 6.96, 7.24)), off = span(t, 7.95, 8.45), size = mix(0.03, 1.2, Math.pow(come, 1.6)) * (1 - 0.62 * back) * (1 + off) * Z;
-        const x = CX + back * (narrow ? 66 : 150), y = CY - back * (narrow ? 84 : 128);
+        const x = CX + back * (narrow ? 66 : 150) * K, y = CY - back * (narrow ? 84 : 128) * K;
         const scan = ease(lin(t, 6.15, 6.92));             // the check runs down it: what is checked has its colour, and a green ring closes round it as it goes
         cut = 104 - 208 * scan;
         solidCoin(F, eth, x, y, size, TAU * (come - 1) + sway * back, -0.1, 1 - off);
@@ -187,7 +192,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {
           F.front.strokeStyle = F.tint(accent, 1, 1 - span(t, 7.0, 7.3)); F.front.lineWidth = 5; F.front.lineCap = "round";
           for (const way of [-1, 1]) { F.front.beginPath(); F.front.arc(x, y, 116 * size, -Math.PI / 2, -Math.PI / 2 + way * Math.PI * scan, way < 0); F.front.stroke(); }
         }
-        say("Ethereum checks it", CX, CY + (narrow ? 104 : 164), span(t, 6.2, 6.45) * (1 - span(t, 6.9, 7.05)), ETH);
+        say("Ethereum checks it", CX, CY + (narrow ? 104 : 164) * K, span(t, 6.2, 6.45) * (1 - span(t, 6.9, 7.05)), ETH);
         shock(F, CX, CY, t, 6.95, 110 * Z, 520, accent);
         burst(F, CX, CY, t, 6.95, 90 * Z, accent, 1.6 * Z);
       }
@@ -209,12 +214,12 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {
       if (t > 6.9 && t < 12.6) {
         const out = ease(lin(t, 7.08, 7.5)), small = span(t, 8.1, 9.2), seal = span(t, 9.3, 9.5), lost = span(t, 10.4, 11.8);
         const scale = mix(1.02 * out, 0.4, small) * Z, float = small * (1 - wind);
-        const x = CX + (Math.sin(t * 1.3) * 14 + lost * 150 * Z) * float + (1 - out) * (narrow ? 66 : 150), y = CY + (Math.cos(t * 1.1) * 10 - lost * 74 * Z) * float - (1 - out) * (narrow ? 84 : 128);
+        const x = CX + (Math.sin(t * 1.3) * 14 + lost * 150 * Z) * float + (1 - out) * (narrow ? 66 : 150) * K, y = CY + (Math.cos(t * 1.1) * 10 - lost * 74 * Z) * float - (1 - out) * (narrow ? 84 : 128) * K;
         const yaw = TAU * (easeOut(lin(t, 7.08, 7.54)) - 1) + TAU * ease(lin(t, 8.0, 9.25)) + sway;
         if (seal < 1) { solidCoin(F, btc, x, y, scale, yaw, -0.1, out * (1 - seal)); hoop(F, x, y, 116 * scale, -0.1 + 1.25 * (1 - out), yaw * 0.5, accent, out * (1 - seal), Math.max(3.4, 8 * scale)); }
         if (seal > 0) flat(F, F.front, x, y, 40 * Z * (1 - 0.42 * lost), "btc", seal * (1 - span(t, 12.2, 12.5)), 0, lost * t * 0.6);
         hoop(F, x, y, mix(90, 54, seal) * Z, 0.05, 0.05, accent, seal * (1 - span(t, 10.5, 11.1)), 4);
-        say("txBTC", x, y + (narrow ? 88 : 146), span(t, 7.4, 7.65) * (1 - span(t, 7.95, 8.15)), accent);
+        say("txBTC", x, y + (narrow ? 88 : 146) * K, span(t, 7.4, 7.65) * (1 - span(t, 7.95, 8.15)), accent);
         say("your note", x, y + 72 * Z, span(t, 9.55, 9.75) * (1 - span(t, 10.35, 10.6)), accent);
       }
 
@@ -276,7 +281,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {
       blocks(F, t, span(t, 16.3, 17) * (1 - span(t, 18.2, 18.8)), ETH, BTC);
       if (t > 16.2) {
         const near = ease(lin(t, 16.3, 18.15)), open = 1050 * easeOut(lin(t, 20.6, 21.85)), push = span(t, 20.6, 21.65), scale = mix(0.05, 0.84, near) * (1 + 0.6 * push) * Z, show = span(t, 17.45, 17.75);
-        const yaw = TAU * (easeOut(lin(t, 20.55, 21.95)) - 1) + 0.22 * Math.max(0, t - 21.95) + sway, fits = span(t, 18.72, 18.95), ex = Math.min(CX + (narrow ? 86 : 200), 480 + wide / 2 - (narrow ? 34 : 62)), ey = CY - (narrow ? 112 : 196);
+        const yaw = TAU * (easeOut(lin(t, 20.55, 21.95)) - 1) + 0.22 * Math.max(0, t - 21.95) + sway, fits = span(t, 18.72, 18.95), ex = Math.min(CX + (narrow ? 86 : 200) * K, 480 + wide / 2 - (narrow ? 34 : 62) * K), ey = CY - (narrow ? 112 : 196) * K;
         const here = span(t, 17.6, 18.1) * (1 - span(t, 20.2, 20.6));
         if (here > 0.02) solidCoin(F, eth, ex + (1 - here) * 120, ey - (1 - here) * 90, 0.44 * here * Z, TAU * (here - 1) * 0.6 + sway, -0.1, here);
         block(F, CX, CY, 124 * scale, 0.62 - 0.3 * near + 0.05 * Math.sin(s * 0.5), -0.32, open, fits > 0.5 ? accent : BTC, show * (1 - span(t, 21.35, 21.85)));
@@ -290,10 +295,10 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false } = {
           F.dot(mix(ex, CX, e) + Math.cos(a) * r, mix(ey, CY, e) - up + Math.sin(a) * r, 1 - 0.4 * p.lag, accent);
         }
         shock(F, CX, CY, t, 18.75, 60 * Z, 300, accent);
-        if (!narrow) say("a proof opens it", CX, CY + 196, span(t, 18.8, 19.0) * (1 - span(t, 20.25, 20.5)), accent);
+        if (!narrow) say("a proof opens it", CX, CY + 196 * K, span(t, 18.8, 19.0) * (1 - span(t, 20.25, 20.5)), accent);
         shock(F, CX, CY, t, 20.62, 120 * Z, 620, BTC);
         burst(F, CX, CY, t, 20.6, 110 * Z, BTC, 2 * Z); burst(F, CX, CY, t, 20.65, 110 * Z, accent, 1.3 * Z);
-        say("your BTC again", CX, CY + (narrow ? 146 : 214), span(t, 21.25, 21.65) * (1 - span(t, 24.2, 24.7)), BTC);
+        say("your BTC again", CX, CY + (narrow ? 146 : 214) * K, span(t, 21.25, 21.65) * (1 - span(t, 24.2, 24.7)), BTC);
       }
     },
   };

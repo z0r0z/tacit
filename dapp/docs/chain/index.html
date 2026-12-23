@@ -288,6 +288,10 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
 
 /* what DeFi and Pay hold: a small panel under the name, for a pointer or the keyboard (a finger goes to the section, whose pages the menu lists) */
 .sn-d { display: none; }
+/* one of what it holds needs its holder: a dot at the section's name, for a finger too */
+@container top (min-width: 540px) {
+  .sn > a:has(+ .sn-d .bd:not([hidden]))::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
+}
 @media (hover: hover) { @container top (min-width: 540px) {
   .sn-d { display: block; position: relative; height: 40px; flex: none; width: 0; margin-left: -2px; }
   .sn-d > div { --w: 40px; position: absolute; z-index: 6; top: calc(100% + 8px); left: calc(-1 * var(--w)); display: grid; box-sizing: border-box; width: max-content; min-width: 148px; padding: 6px;
@@ -298,7 +302,6 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
   .sn-d a { position: relative; display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 9px; color: var(--mute); font: 400 14px/1 var(--sans, var(--mono)); text-decoration: none; transition: color .15s, background-color .15s; }
   .sn-d a:hover, .sn-d a[aria-current="page"] { color: var(--ink); background: var(--hair); }
   .sn > a:has(+ .sn-d a[aria-current="page"]), .sn > a:has(+ .sn-d:hover) { color: var(--ink); }
-  .sn > a:has(+ .sn-d .bd:not([hidden]))::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
   .sn-d .bd { top: 14px; right: 10px; }
 } }
 @media (hover: hover) { @container top (min-width: 900px) {
@@ -554,8 +557,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=d0666ea5">
-<script type="module" src="/chrome.js?cb=14c380e8"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=b06bf4e7">
+<script type="module" src="/chrome.js?cb=1932e3a5"></script>
 <!-- chrome:head:end -->
 </head>
 <body>

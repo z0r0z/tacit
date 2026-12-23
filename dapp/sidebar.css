@@ -36,7 +36,7 @@
 #tacit-sidebar .ts-sub a { height:calc(var(--ts-row) * .82); padding-left:41px; font-size:13.5px }
 #tacit-sidebar .ts-tick { position:absolute; z-index:1; top:0; left:0; width:2px; height:14px; border-radius:1px; background:var(--orange); pointer-events:none }
 #tacit-sidebar .ts-tick[hidden] { display:none }
-@media (prefers-reduced-motion:no-preference) { #tacit-sidebar .ts-tick.go { transition:transform 260ms var(--ts-ease) } }
+@media (prefers-reduced-motion:no-preference) { #tacit-sidebar .ts-tick.slides { transition:transform 260ms var(--ts-ease) } }
 #tacit-sidebar .ts-group a, #tacit-sidebar button {
   display:flex; align-items:center; gap:12px; height:var(--ts-row); padding:0 12px;
   color:var(--mute); border:0; background:none;

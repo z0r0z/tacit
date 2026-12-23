@@ -59,6 +59,10 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
 
 /* what DeFi and Pay hold: a small panel under the name, for a pointer or the keyboard (a finger goes to the section, whose pages the menu lists) */
 .sn-d { display: none; }
+/* one of what it holds needs its holder: a dot at the section's name, for a finger too */
+@container top (min-width: 540px) {
+  .sn > a:has(+ .sn-d .bd:not([hidden]))::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
+}
 @media (hover: hover) { @container top (min-width: 540px) {
   .sn-d { display: block; position: relative; height: 40px; flex: none; width: 0; margin-left: -2px; }
   .sn-d > div { --w: 40px; position: absolute; z-index: 6; top: calc(100% + 8px); left: calc(-1 * var(--w)); display: grid; box-sizing: border-box; width: max-content; min-width: 148px; padding: 6px;
@@ -69,7 +73,6 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
   .sn-d a { position: relative; display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 9px; color: var(--mute); font: 400 14px/1 var(--sans, var(--mono)); text-decoration: none; transition: color .15s, background-color .15s; }
   .sn-d a:hover, .sn-d a[aria-current="page"] { color: var(--ink); background: var(--hair); }
   .sn > a:has(+ .sn-d a[aria-current="page"]), .sn > a:has(+ .sn-d:hover) { color: var(--ink); }
-  .sn > a:has(+ .sn-d .bd:not([hidden]))::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
   .sn-d .bd { top: 14px; right: 10px; }
 } }
 @media (hover: hover) { @container top (min-width: 900px) {

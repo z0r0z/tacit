@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=4ce2e1cb"></script>
+<script src="/front-route.js?cb=142e45a6"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=7da35f01">
+<link rel="modulepreload" href="/front/main.js?cb=3ea30f5a">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1274,6 +1274,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, :has(#dash:not([hid
   & .hero-go .btn:not(.ghost) { color: var(--card); background: var(--ink); border-color: var(--ink); }
   & .hero-x { display: none; min-height: 44px; padding: 0; font: 500 15px var(--sans); color: var(--mute); background: none; border: 0; cursor: pointer; }
   & .hero-x:hover { color: var(--ink); }
+  & .hero > #hx:focus { outline: none; }
   & .hero > #hx { grid-area: card; justify-self: end; align-self: start; margin-top: clamp(12px, 9svh, 96px); }      /* held by its top: a tab of another height must not move the tabs */
   & .hero > #hx-fback { grid-area: card; align-self: end; }
   &:not(.hx-on) .hero > :is(#hx, #hx-fback) { display: none; }
@@ -2689,6 +2690,10 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
 
 /* what DeFi and Pay hold: a small panel under the name, for a pointer or the keyboard (a finger goes to the section, whose pages the menu lists) */
 .sn-d { display: none; }
+/* one of what it holds needs its holder: a dot at the section's name, for a finger too */
+@container top (min-width: 540px) {
+  .sn > a:has(+ .sn-d .bd:not([hidden]))::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
+}
 @media (hover: hover) { @container top (min-width: 540px) {
   .sn-d { display: block; position: relative; height: 40px; flex: none; width: 0; margin-left: -2px; }
   .sn-d > div { --w: 40px; position: absolute; z-index: 6; top: calc(100% + 8px); left: calc(-1 * var(--w)); display: grid; box-sizing: border-box; width: max-content; min-width: 148px; padding: 6px;
@@ -2699,7 +2704,6 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
   .sn-d a { position: relative; display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 9px; color: var(--mute); font: 400 14px/1 var(--sans, var(--mono)); text-decoration: none; transition: color .15s, background-color .15s; }
   .sn-d a:hover, .sn-d a[aria-current="page"] { color: var(--ink); background: var(--hair); }
   .sn > a:has(+ .sn-d a[aria-current="page"]), .sn > a:has(+ .sn-d:hover) { color: var(--ink); }
-  .sn > a:has(+ .sn-d .bd:not([hidden]))::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
   .sn-d .bd { top: 14px; right: 10px; }
 } }
 @media (hover: hover) { @container top (min-width: 900px) {
@@ -2955,8 +2959,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=d0666ea5">
-<script type="module" src="/chrome.js?cb=14c380e8"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=b06bf4e7">
+<script type="module" src="/chrome.js?cb=1932e3a5"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -3204,7 +3208,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <p class="fback" id="hx-fback" hidden></p>
   </section>
 
-  <code id="wd-id" hidden>tacit1…</code>
+  <code id="wd-id" hidden>tacit1…</code>      <!-- the signed-in address, for the browser checks -->
   <section class="dash" id="dash" aria-labelledby="dash-h" hidden>
     <div class="dash-h"><h2 id="dash-h">Your Tacit</h2><span class="dash-worth" id="dash-worth"></span></div>
     <div id="dash-due"></div>
@@ -3219,9 +3223,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div class="ld-step"><h3><span><b>txBTC</b><span class="ld-chip" data-part="txbtc"><i>Soon</i></span></span> <em>Lock your bitcoin</em></h3><p>Your BTC never leaves Bitcoin. It sits in a lock there, and you get txBTC, which stands for it inside Tacit.</p><dl><div><dt>Your BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>You hold</dt><dd>txBTC</dd></div><div><dt>Each lock</dt><dd>has its own fresh key</dd></div></dl></div>
         <div class="ld-step"><h3><span><b>V2 bridge</b><span class="ld-chip" data-part="bridge"><i>Soon</i></span></span> <em>A proof crosses, not your coins</em></h3><p>The proof reads Bitcoin’s own blocks and shows Ethereum that your BTC is locked. Ethereum checks it for itself.</p><dl><div><dt>Custodian</dt><dd>none</dd></div><div><dt>Signers to trust</dt><dd>none</dd></div><div><dt>What crosses</dt><dd>a proof</dd></div></dl></div>
         <div class="ld-step"><h3><span><b>Bitcoin pool</b><span class="ld-chip" data-part="pool"><i>Soon</i></span></span> <em>Every note looks the same</em></h3><p>The pool for txBTC. Yours becomes a sealed note in the crowd, and only you can open it.</p><dl><div><dt>Hidden</dt><dd>how much a note holds, and whose it is</dd></div><div><dt>Public</dt><dd>what enters or leaves the pool</dd></div><div><dt>Who can change the rules</dt><dd>nobody</dd></div></dl></div>
-        <div class="ld-step"><h3><span><b>Starfish</b><a class="ld-chip live" data-part="starfish" href="/starfish/"><i>Beta</i></a></span> <em>Private money that earns</em></h3><p>Starfish is the V2 pool, live on Ethereum. Each spend and each exit leaves a fee in it, so the notes that stay are worth more.</p><dl><div><dt>Holds today</dt><dd>ETH, TAC, DAI and wstETH</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-to" href="/starfish/">Open Starfish <span aria-hidden="true">→</span></a></div>
-        <div class="ld-step"><h3><span><b>Taxis</b><a class="ld-chip live" data-part="taxis" href="/taxis/"><i>Demos</i></a></span> <em>A proof opens the lock</em></h3><p>Taxis locks bitcoin to a fact, not to a person. When the fact is true on Ethereum, a proof of it opens the lock on Bitcoin.</p><dl><div><dt>What opens it</dt><dd>a proof about Ethereum or Bitcoin</dd></div><div><dt>Oracle or signers</dt><dd>none</dd></div><div><dt>On mainnet today</dt><dd>small, experimental demos</dd></div></dl><a class="ld-to" href="/taxis/">Open Taxis <span aria-hidden="true">→</span></a></div>
-        <div class="ld-step"><h3><span><b>BTC</b></span> <em>Leave whenever you want</em></h3><p>Turn txBTC back into BTC, on Bitcoin. Or send it to anyone, privately.</p><dl><div><dt>Back on Bitcoin</dt><dd>real BTC</dd></div><div><dt>Who can block you</dt><dd>nobody</dd></div><div><dt>If a pool ever stops</dt><dd>every note can still leave</dd></div></dl></div>
+        <div class="ld-step"><h3><span><b>Starfish</b><a class="ld-chip live" data-part="starfish" href="/starfish/" aria-label="Starfish: Beta"><i>Beta</i></a></span> <em>Private money that earns</em></h3><p>Starfish is the V2 pool, live on Ethereum. Each spend and each exit leaves a fee in it, so the notes that stay are worth more.</p><dl><div><dt>Holds today</dt><dd>ETH, TAC, DAI and wstETH</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-to" href="/starfish/">Open Starfish <span aria-hidden="true">→</span></a></div>
+        <div class="ld-step"><h3><span><b>Taxis</b><a class="ld-chip live" data-part="taxis" href="/taxis/" aria-label="Taxis: Demos"><i>Demos</i></a></span> <em>A proof opens the lock</em></h3><p>Taxis locks bitcoin to a fact, not to a person. When the fact is true on Ethereum, a proof of it opens the lock on Bitcoin.</p><dl><div><dt>What opens it</dt><dd>a proof about Ethereum or Bitcoin</dd></div><div><dt>Oracle or signers</dt><dd>none</dd></div><div><dt>On mainnet today</dt><dd>small, experimental demos</dd></div></dl><a class="ld-to" href="/taxis/">Open Taxis <span aria-hidden="true">→</span></a></div>
+        <div class="ld-step"><h3><span><b>BTC</b></span> <em>Leave whenever you want</em></h3><p>Turn txBTC back into BTC, on Bitcoin. Or send it to anyone, privately.</p><dl><div><dt>Back on Bitcoin</dt><dd>real BTC</dd></div><div><dt>Who can freeze it</dt><dd>nobody</dd></div><div><dt>If a pool ever stops</dt><dd>notes can still leave, after a wait</dd></div></dl></div>
       </div>
     </div>
   </section>
@@ -3245,11 +3249,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <section class="sx as" id="tac" aria-labelledby="as-h">
     <h2 id="as-h">What you can hold</h2>
     <ul class="as-l">
-      <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/trade/tac/?src=lander" title="TAC’s price and chart">TAC</a></h3><p>Private money, born on Bitcoin. 21 million, no sale, no VC.</p><button type="button" data-hx="swap:ether:tac">Buy TAC <span aria-hidden="true">→</span></button></li>
+      <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/trade/tac/?src=lander" title="TAC’s price and chart">TAC</a></h3><p>Private money, born on Bitcoin. 21 million, fixed for good.</p><button type="button" data-hx="swap:ether:tac">Buy TAC <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>ETH that stays private and earns, on either chain.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against bitcoin you never sell.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="txbtc" aria-hidden="true"></canvas><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
+      <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
+      <li data-tile="txbtc"><canvas class="as-c" data-coin="txbtc" aria-hidden="true"></canvas><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
     </ul>
   </section>
 
@@ -3258,7 +3262,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h2>Make the move to V2</h2>
       <p>V1 is still safe today, but its proofs would not hold against a quantum computer. V2 checks every block with hash-based proofs, which have no known quantum attack.</p>
       <div class="ld-go"><a class="btn ld-open" data-move="deposit" href="/starfish/">Deposit to V2</a><a class="btn ghost ld-open" data-move="from" href="/starfish/?move=tac">Move from V1</a></div>
-      <p class="ld-note" id="ld-note">Each coin has a deposit cap, raised in steps as deposits come in. Moving from V1 works for TAC today.</p>
+      <p class="ld-note" id="ld-note">Each coin has a deposit cap, raised in steps as V2 grows. Moving from V1 works for TAC today.</p>
     </div>
   </div>
   </main>
@@ -3468,8 +3472,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=7da35f01"></script>
-<script type="module" src="/lander/lander.js?cb=779fc2da"></script>
+<script type="module" src="/front/main.js?cb=3ea30f5a"></script>
+<script type="module" src="/lander/lander.js?cb=8375b342"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
 <script type="module" src="/front/coins.js?cb=c154378e"></script>

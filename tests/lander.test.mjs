@@ -3,15 +3,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOVES, PARTS, labelOf } from '../dapp/lander/contracts.js';
+import { MOVES, PARTS } from '../dapp/lander/contracts.js';
+import { labelOf, livePage } from '../build/live.mjs';
 import { PARTS as PARTS_N, STEP, STILLS, clockAt } from '../dapp/lander/clock.js';
 
 const read = (f) => readFileSync(new URL(`../dapp/${f}`, import.meta.url), 'utf8');
 const page = read('index.html');
 
-test('a part with no address, or a wrong one, reads Soon and links nowhere', () => {
-  for (const address of [null, undefined, '', '0x', '0x1234', '0x' + '0'.repeat(40), '0x' + 'g'.repeat(40), '0x' + 'a'.repeat(41)])
-    assert.deepEqual(labelOf({ name: 'x', address, page: '/x/', word: 'Live' }), { live: false, text: 'Soon', href: null }, String(address));
+test('a part with no address reads Soon and links nowhere; one that is not an address stops the build', () => {
+  assert.deepEqual(labelOf({ name: 'x', address: null, page: '/x/', word: 'Live' }), { live: false, text: 'Soon', href: null });
+  for (const address of ['', '0x', '0x1234', '0x' + '0'.repeat(40), '0x' + 'g'.repeat(40), '0x' + 'a'.repeat(41)]) assert.throws(() => labelOf({ name: 'x', address, word: 'Live' }), /address is not one/, address);
+});
+test('pasting an address is all it takes: label, way in and tile turn live, and taking it out puts them back', () => {
+  const address = '0x' + 'ab'.repeat(20), all = structuredClone(PARTS);
+  for (const k of ['txbtc', 'bridge', 'pool']) all[k].address = address;
+  all.bridge.page = '/bridge/';
+  const live = livePage(page, all), how = live.slice(live.indexOf('id="how"'), live.indexOf('<!-- front-live:end -->')), tile = live.match(/<li data-tile="txbtc">.*/)[0];
+  assert.ok(!/<i>Soon<\/i>/.test(how)); assert.equal(how.match(/class="ld-to"/g).length, 5);
+  assert.match(how, /data-part="bridge" href="\/bridge\/"/); assert.match(how, new RegExp(`data-part="pool" href="https://etherscan.io/address/${address}" target="_blank"`));
+  assert.ok(!/Soon|demo/.test(tile) && /Open txBTC/.test(tile), tile);
+  assert.equal(livePage(live, all), live); assert.equal(livePage(live), page);
 });
 test('an address turns the label into a link: to its page, else to the contract', () => {
   const address = '0x' + 'ab'.repeat(20);
@@ -24,8 +35,9 @@ test('Taxis is no contract of ours: its label is the link to its demos', () => {
 test('the story has as many parts as the page has words for', () => {
   assert.equal(page.split('<div class="ld-step">').length - 1, Number(/PARTS = (\d+)/.exec(read('lander/clock.js'))[1]));
 });
-test('the page shows every part, and says without a script what the script will say', () => {
-  const drawn = [...page.matchAll(/<b>([^<]+)<\/b><(a|span) class="ld-chip( live)?" data-part="(\w+)"(?: href="([^"]+)")?><i>([^<]+)<\/i>/g)];
+test('the page says what contracts.js says', () => {
+  const drawn = [...page.matchAll(/<b>([^<]+)<\/b><(a|span) class="ld-chip( live)?" data-part="(\w+)"(?: href="([^"]+)")?[^>]*><i>([^<]+)<\/i>/g)];
+  assert.equal(livePage(page), page, 'run npm run build');
   assert.deepEqual([...new Set(drawn.map((m) => m[4]))].sort(), Object.keys(PARTS).sort());
   for (const [, name, tag, live, key, href, word] of drawn) {
     const want = labelOf(PARTS[key]);
