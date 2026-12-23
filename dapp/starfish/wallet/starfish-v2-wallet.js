@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=4ef98287';
+} from '/starfish/wallet/starfish-v2.js?cb=dec05be3';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=57c5f654';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -1285,6 +1285,13 @@ async function announce(spent, options = {}, wait = true) {
   // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
   if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent' }));
+  // "Skip leaders" (the card's direct post): the proven spend is saved above and no leader is asked. The caller goes on to `force`, the same call "Send it yourself" makes.
+  if (options.direct) {
+    if (!early || !pendingRead(short).some((x) => String(x.id) === localId)) throw said('This browser could not save the spend, so nothing was posted. Enable browser storage and try again.');
+    // (the card's activity row is drawn once the spend is posted, in `force`: a cancelled post leaves no row behind)
+    if (options.activity) pendingPut(short, { id: localId, activity: options.activity });
+    return { direct: true, id: localId, payload, acceptedAt: Date.now(), receipt: null, pending: { ...(options.pending || {}), id: localId, status: 'unsent' } };
+  }
   let posted;
   try {
     // a leader that is starting (503 "starting") or briefly unreachable gets the same bytes again after the wait it asks for (10 s by default),
@@ -1867,6 +1874,11 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
   if (sendLocked(wallet)) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
   options.onStage?.('sending', { asset, amount: String(amount), recipient, kind: 'send' });
+  // a direct post needs a chain that takes forced entries: not the alpha, and not a frozen one (checked before anything is proven)
+  if (options.direct) {
+    if (onAlpha('chain')) throw said('This chain takes no direct post from here. Nothing was sent.');
+    if (await chainFrozen()) throw said('The chain is frozen, so no spend can be posted to it. Nothing was sent.');
+  }
   const raw = String(recipient || '').trim();
   const resolved = await resolveRecipient(raw), { terms } = await poolTerms(wallet, Number(asset));
   const feeQuote = await readV2Fee().catch(() => null), f = feeEntry(feeQuote, Number(asset));   // no leader answering: the chain's least fee, and the spend is kept for "Force this spend"
@@ -1986,7 +1998,7 @@ async function forceFee(chain) {
   }
   return (await readFee(chain, SEL.forceFee)) ?? 0n;
 }
-async function force(wallet, payload, { confirmAnyway, confirmPost, refusal } = {}) {
+async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, direct = false } = {}) {
   const p = bytes(payload);
   checkForcedFits(p);
   const checkInputs = () => {
@@ -1996,7 +2008,8 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal } = 
   // A node can lag or refuse a valid spend. Its opinion alone cannot veto forcing.
   let checked;
   try {
-    checked = (await postV2Forced(hex(p))) || {};
+    // a direct post asks no leader at all (the spend was proven on this device a moment ago)
+    checked = direct ? {} : (await postV2Forced(hex(p))) || {};
   } catch (e) {
     checked = e?.status === 400
       ? { status: 'refused', error: e.nodeReason }
@@ -2021,6 +2034,8 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal } = 
   if (typeof confirmPost === 'function' && (await confirmPost({ fee, bytes: p.length })) !== true) throw said('Cancelled. Nothing was posted.');
   const txHash = sentHash(await sendTx({ to: c.chain, data: forcedData(p), value: fee, label: fee ? `Post forced Starfish spend (fee ${formatUnits(fee, 18, 6)} ETH)` : 'Post forced Starfish spend' }));
   if (before) pendingPut(short, { id: before.id, forced: true, forcedTx: txHash, forcedAt: Date.now(), forcedOutcome: null });
+  // a direct post (card): the spend shows in the activity list as a sent one does, so the row is the same as for a forced spend
+  if (before?.activity && short && activityStore()) addRow(activityStore(), short, { ...before.activity, id: before.id, at: Date.now(), marks: marksOf(p) });
   const outcome = await txOutcome(txHash);
   if (before) pendingPut(short, { id: before.id, forcedOutcome: outcome });
   if (outcome === 'reverted') throw said('Ethereum refused it, so the spend was not posted. Only the gas was spent. You can try again.', { txHash });
@@ -2758,6 +2773,7 @@ function adapter(root) {
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
     combine: async (asset, options = {}) => combine(await use(), Number(asset), options),
     force: async (payload, options) => force(await use(), payload, options),
+    frozen: async () => { await use(); return chainFrozen(); },
     // exit and call (beta chain, behind `__tacitV2.exitAndCall`): see the block above `adapter`
     exitAndCall: async (asset, amount, fields, options = {}) => exitAndCall(await use(), Number(asset), BigInt(amount), fields, options),
     executeIntent: async (intent, onSent) => executeIntent(intent, onSent),
