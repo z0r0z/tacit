@@ -275,7 +275,7 @@ function render(inst) {
   const paintStatus = () => { inst.status.innerHTML = `<b>STEP ${stepIdx + 1} OF ${total}</b><span class="lw-say"></span><span class="lw-eta"></span>`; inst.status.querySelector('.lw-say').textContent = say; inst.status.querySelector('.lw-eta').textContent = eta; };
   clearTimeout(inst.sayTm);
   if (inst.justShown) { inst.justShown = false; inst.sayTm = setTimeout(paintStatus, 120); } else paintStatus();
-  inst.note.textContent = sc === 'done' ? 'Your note is in the pool.' : 'The wait is for the block to be proved and land. It is not a promise.';
+  inst.note.textContent = sc === 'done' ? 'Your note is in the pool.' : 'It lands with the next block, proven and settled on Ethereum.';
   const panel = inst.forcePanel || (inst.rm ? RM_PANEL[sc] : SCENE[sc].panels[0]);
   go(inst, panel, inst.panel !== panel);
 }
