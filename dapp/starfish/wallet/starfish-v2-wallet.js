@@ -9,8 +9,8 @@ import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from 
 import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
-  postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=4e58ec7e';
+  postV2Forced, UNCERTAIN_DEPOSIT, POST_UNCERTAIN,
+} from '/starfish/wallet/starfish-v2.js?cb=aa46e841';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=57c5f654';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -1102,7 +1102,7 @@ function repeatLive(short, record) {
   return live?.repeatSwap === true && !live.released && live.kind === 'send' && live.payload === record.payload &&
     live.status !== 'landed' && live.status !== 'refused';
 }
-const forceOutstanding = row => row.forced && row.forcedOutcome !== 'reverted';
+const forceOutstanding = row => (row.forced || row.forcedTx) && row.forcedOutcome !== 'reverted';
 function canRetry(short, record, at = Date.now(), { unsaved = false, manual = false, missing = false } = {}) {
   if (!short) return true;
   const live = pendingRead(short).find(r => r.id === record.id);
@@ -1368,17 +1368,27 @@ async function reconcilePending(wallet, options = {}) {
   for (const row of rows) {
     // Startup has no UI listener. Let the first visible refresh report a late landing.
     if (options.startup && row.uncertain) { out.push(row); continue; }
-    const record = { ...row, short };
+    let record = { ...row, short };
     // only the wallet's own scan of checked blocks lets a row go: a leader saying "landed" (or dropping the receipt) cannot delete the copy a forced send needs
     if (seen(record)) {
       // A spent input alone does not identify the deposit that landed.
       const scannedDeposit = record.kind === 'deposit' && scannedDepositBody(wallet, bytes(record.payload));
+      unsavedForces.get(wallet)?.delete(record.payload);
       pendingDrop(short, record.id);
       // Another device may have spent the same input. Match an output as the activity card does.
       const scannedSend = record.kind === 'send' && marksOf(bytes(record.payload))?.out.some(leaf => scanOf(wallet).leaves.has(leaf));
       const stage = record.kind === 'send' && !scannedSend ? 'superseded' : 'landed';
       options.onStage?.(stage, { ...record, scannedDeposit, scannedSend, seen: true });
       continue;
+    }
+    if (forceOutstanding(record) && record.forcedOutcome !== 'mined') {
+      // A tab may have closed before its Ethereum receipt came back. Don't
+      // wait for mining here, or treat a missing receipt as a failed post.
+      await refreshForce(wallet, short, record);
+      const live = pendingRead(short).find(r => r.id === record.id && r.payload === record.payload);
+      if (!live) continue;
+      // A cancelled wallet request may have removed the reservation fields.
+      record = { ...live, short };
     }
     if (String(record.id).startsWith('local:')) {
       out.push(recoveryInfo(short, record));
@@ -2235,12 +2245,21 @@ async function resolveRecipient(raw) {
   if (/^0x[0-9a-f]{40}$/i.test(s)) return null;
   throw new Error('Enter a tacit2: address or a .wei, .gwei or .eth name.');
 }
-// a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
-const sendLocked = (wallet) => pendingRead(wallet.shortAddress()).some((x) => x.kind === 'send' && !(x.released === true && (x.repeatSwap || x.legacySwap)) && !['landed', 'refused', 'unsent'].includes(x.status));
+// Leader status is separate from an Ethereum post. Even a refused or unsent
+// draft reserves its notes until the post reverts or our scan retires it.
+function sendLocked(wallet) {
+  let rows;
+  try { rows = pendingRows(wallet.shortAddress()); }
+  catch { throw said('Cannot check earlier spends. Check browser storage before sending again.'); }
+  return rows.some(x => x.kind === 'send' && !(x.released === true && (x.repeatSwap || x.legacySwap)) &&
+    (forceOutstanding(x) || !['landed', 'refused', 'unsent'].includes(x.status)));
+}
+function checkSendLock(wallet) {
+  if (sendLocked(wallet)) throw said('An earlier spend is still landing. Check your wallet and refresh before sending again.');
+}
 async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
-  // a spend a leader holds blocks the next one; one marked landed, refused, or never accepted does not (it is kept only for "Force this spend")
-  if (sendLocked(wallet)) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
+  checkSendLock(wallet);
   options.onStage?.('sending', { asset, amount: String(amount), recipient, kind: 'send' });
   // a direct post needs a chain that takes forced entries: not the alpha, and not a frozen one (checked before anything is proven)
   if (options.direct) {
@@ -2288,6 +2307,7 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const { spent, posted, attempts } = await proveFitting(build, options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
     if (typeof options.beforePost === 'function') await options.beforePost();   // exit and call: its intent is published once the proof is made, before the leader is asked
+    checkSendLock(wallet);
     return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: typed ? 'withdraw' : 'send', asset: Number(asset), units: String(value + feeUnits) } });
   });
   saveCounters(wallet, wallet.shortAddress());
@@ -2308,7 +2328,7 @@ function combinePlan(values, fee) {
 }
 async function combine(wallet, asset, options = {}) {
   await scanWallet(wallet);
-  if (sendLocked(wallet)) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
+  checkSendLock(wallet);
   const quote = await readV2Fee().catch(() => null);
   if (!quote || feeEntry(quote, Number(asset)).fee == null) throw said('The leader is not answering, so nothing was sent. Try again in a minute.');
   const fee = BigInt(feeEntry(quote, Number(asset)).fee);
@@ -2322,6 +2342,7 @@ async function combine(wallet, asset, options = {}) {
   const pending = { asset: Number(asset), amount: String(merged), recipient: wallet.shortAddress(), kind: 'send', combine: true };
   const { spent, posted, attempts } = await proveFitting(() => wallet.send(terms, wallet.address(), plan.shares, fee), options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
+    checkSendLock(wallet);
     return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: 'combine', asset: Number(asset), units: String(merged + feeUnits) } });
   });
   saveCounters(wallet, wallet.shortAddress());
@@ -2413,6 +2434,63 @@ async function forceFee(chain) {
   }
   return (await readFee(chain, SEL.forceFee)) ?? 0n;
 }
+// A failed storage write after dispatch must leave the reservation in place.
+// Keep the missing hash with this wallet for the next refresh, never use it
+// for another attempt, and never resubmit a transaction during recovery.
+const unsavedForces = new WeakMap();
+const readingForces = new Set();
+const reservedForce = row => row?.forcedOutcome === 'unknown' && !row.forcedTx;
+const sameForce = (row, attempt) => row && row.payload === attempt.payload && row.forcedAt === attempt.forcedAt;
+const saveForceLater = (wallet, short, row, change) => {
+  if (!unsavedForces.has(wallet)) unsavedForces.set(wallet, new Map());
+  unsavedForces.get(wallet).set(row.payload, { short, forcedAt: row.forcedAt, ...change });
+};
+
+function recordForce(short, row, hash) {
+  if (!pendingPut(short, { id: row.id, forcedTx: hash, forcedOutcome: null })) return false;
+  if (row.direct && row.activity) addRow(activityStore(), short, { ...row.activity, id: row.id, at: row.forcedAt, marks: marksOf(bytes(row.payload)) });
+  return true;
+}
+
+async function settleForce(short, row, hash, waitMs) {
+  if (readingForces.has(hash)) return null;
+  readingForces.add(hash);
+  try {
+    const outcome = await txOutcome(hash, waitMs);
+    if (!outcome) return null;
+    // Follow the proof across leader id changes, never a replacement post.
+    const live = pendingRead(short).find(r => sameForce(r, row) && r.forcedTx === hash);
+    if (live && live.forcedOutcome == null) {
+      if (!pendingPut(short, { id: live.id, forcedOutcome: outcome })) {
+        throw said('Could not save the Ethereum result. Check browser storage and refresh before trying again.', { txHash: hash });
+      }
+      // Only the direct route created a row solely for this Ethereum post.
+      // An ordinary leader submission may still land independently.
+      if (live.direct && outcome === 'reverted') dropRow(activityStore(), short, live.id);
+    }
+    return outcome;
+  } finally { readingForces.delete(hash); }
+}
+
+async function refreshForce(wallet, short, row) {
+  // The frozen-state read may have yielded to a scan, another tab or a retry.
+  const current = pendingRead(short).find(r => r.id === row.id);
+  if (!sameForce(current, row) || current.forcedTx !== row.forcedTx || current.forcedOutcome !== row.forcedOutcome) return;
+  let hash = row.forcedTx;
+  if (reservedForce(row)) {
+    const saved = unsavedForces.get(wallet)?.get(row.payload);
+    if (!saved || saved.short !== short || saved.forcedAt !== row.forcedAt) return;
+    hash = saved.hash;
+    if (saved.restore) {
+      if (pendingPut(short, { id: row.id, ...saved.restore })) unsavedForces.get(wallet).delete(row.payload);
+      return;
+    }
+    if (!recordForce(short, row, hash)) return;
+    unsavedForces.get(wallet).delete(row.payload);
+  } else if (row.forcedOutcome != null) return;
+  if (typeof hash === 'string' && /^0x[0-9a-f]{64}$/i.test(hash)) await settleForce(short, row, hash, 0);
+}
+
 async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, direct = false } = {}) {
   const p = bytes(payload);
   checkForcedFits(p);
@@ -2447,7 +2525,10 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
   // a second press while the first forced entry is out (or once it is mined) would pay a second escrow for the same spend
   const checkRow = () => {
     const row = rowOf();
-    if (row?.forcedTx && row.forcedOutcome !== 'reverted') throw said(`This spend was already forced on Ethereum (transaction ${String(row.forcedTx).slice(0, 12)}…). It is waiting for a block to take it. No transaction was sent.`);
+    if (row && forceOutstanding(row)) {
+      if (!row.forcedTx) throw said(POST_UNCERTAIN, { forceUncertain: true });
+      throw said(`This spend was already forced on Ethereum (transaction ${String(row.forcedTx).slice(0, 12)}…). It is waiting for a block to take it. No transaction was sent.`);
+    }
     return row;
   };
   const before = checkRow();
@@ -2462,18 +2543,58 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
       (latest?.kind === 'deposit' && latest.onChain === false)) {
     throw said('This spend changed. Refresh before posting it. No transaction was sent.');
   }
-  const txHash = sentHash(await sendTx({ to: c.chain, data: forcedData(p), value: fee, label: fee ? `Post forced Starfish spend (fee ${formatUnits(fee, 18, 6)} ETH)` : 'Post forced Starfish spend' }));
-  // Follow the proof if the leader assigned a new id during the wallet prompt.
-  const submitted = before && rowOf();
-  if (submitted && submitted.forcedTx === before.forcedTx) {
-    pendingPut(short, { id: submitted.id, forced: true, forcedTx: txHash, forcedAt: Date.now(), forcedOutcome: null });
-    // A cancelled direct post never becomes a sent activity row.
-    if (submitted.activity && activityStore()) addRow(activityStore(), short, { ...submitted.activity, id: submitted.id, at: Date.now(), marks: marksOf(p) });
+  // Reserve the proof synchronously before yielding to the wallet. Even a
+  // reload between dispatch and saving the hash must block a second escrow.
+  if (!latest) throw said('The saved spend is unavailable. Check browser storage. Nothing was posted.');
+  if (typeof cfg.sendTx !== 'function') throw said('Connect your Ethereum wallet. Nothing was posted.');
+  if (latest.kind === 'send' && pendingRead(short).some(r => r.id !== latest.id && r.kind === 'send' && forceOutstanding(r))) {
+    throw said('An earlier post is still landing. Check your wallet before posting another spend.');
   }
-  const outcome = await txOutcome(txHash);
-  // A leader retry may have renamed the attempt while Ethereum was answering.
-  const live = before && rowOf();
-  if (live && live.forcedTx === txHash && live.forcedOutcome == null) pendingPut(short, { id: live.id, forcedOutcome: outcome });
+  unsavedForces.get(wallet)?.delete(latest.payload);
+  const attempt = { payload: latest.payload, forcedAt: Date.now() };
+  const restore = { forced: latest.forced, forcedAt: latest.forcedAt, forcedTx: latest.forcedTx, forcedOutcome: latest.forcedOutcome };
+  if (!pendingPut(short, { id: latest.id, forced: true, forcedTx: null, forcedAt: attempt.forcedAt, forcedOutcome: 'unknown' })) {
+    // Even a successful write can fail its read-back. Nothing was dispatched.
+    saveForceLater(wallet, short, attempt, { restore });
+    throw said('Could not save the post. Check browser storage. Nothing was posted.');
+  }
+  const reservation = () => {
+    const row = rowOf();
+    return sameForce(row, attempt) && reservedForce(row) ? row : null;
+  };
+  let phase, txHash;
+  try {
+    txHash = sentHash(await sendTx({
+      to: c.chain, data: forcedData(p), value: fee,
+      label: fee ? `Post forced Starfish spend (fee ${formatUnits(fee, 18, 6)} ETH)` : 'Post forced Starfish spend',
+      onWalletPhase: step => {
+        if (step === 'submit') {
+          checkInputs();
+          if (wallet.shortAddress() !== short || !reservation()) throw said('The spend changed. Nothing was posted.');
+        }
+        phase = step;
+      },
+    }));
+  } catch (e) {
+    if (phase === 'submitted' || (phase !== 'prepare' && ![4001, 5000, 'ACTION_REJECTED', 4100, 4200].includes(e?.code))) {
+      throw said(POST_UNCERTAIN, { forceUncertain: true });
+    }
+    // A definite refusal or preparation failure did not dispatch a post.
+    const live = reservation();
+    if (!live || !pendingPut(short, { id: live.id, ...restore })) {
+      saveForceLater(wallet, short, attempt, { restore });
+      throw said('Nothing was posted, but the wallet could not save the cancellation. Check browser storage.', { forceUncertain: true });
+    }
+    throw said(phase === 'prepare' ? 'Could not prepare the wallet. Nothing was posted.' : 'Wallet declined the request. Nothing was posted.');
+  }
+  if (typeof txHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txHash)) throw said(POST_UNCERTAIN, { forceUncertain: true });
+  const submitted = reservation();
+  const recorded = submitted ? recordForce(short, submitted, txHash) : rowOf()?.forcedTx || scannedSpend(wallet, p);
+  if (!recorded) {
+    saveForceLater(wallet, short, attempt, { hash: txHash });
+    throw said('Could not save the transaction hash. Check your Ethereum wallet and refresh this page. Do not post this spend again.', { txHash, forceUncertain: true });
+  }
+  const outcome = await settleForce(short, attempt, txHash);
   if (outcome === 'reverted') throw said('Ethereum refused it, so the spend was not posted. Only the gas was spent. You can try again.', { txHash });
   return { ...checked, txHash, outcome, ...(fee ? { forceFee: String(fee) } : {}) };
 }
@@ -2546,7 +2667,7 @@ function standing(r, p, now = Date.now()) {
   const deposit = r.kind === 'deposit';
   if (forceOutstanding(p) && p.leader !== 'paused') {
     const due = deposit && p.onChain === true && (p.reclaimNow || lastFrozen || (Number(p.reclaimAt) > 0 && now / 1000 >= Number(p.reclaimAt)));
-    return { ...r, state: due ? 'reclaimable' : 'waiting', forced: true, forcedOutcome: p.forcedOutcome, frozen: lastFrozen };
+    return { ...r, state: due ? 'reclaimable' : 'waiting', forced: true, direct: p.direct, forcedOutcome: p.forcedOutcome, frozen: lastFrozen };
   }
   if (r.state === 'reclaimable' || r.state === 'refused') {
     if (!deposit) return r;
@@ -2579,7 +2700,12 @@ async function view(wallet) {
     receipt: async (id) => { const r = await readReceipt(statusId(id)); return !r ? null : r.status === 'refused' && !needsRepost(r) ? 'refused' : 'other'; },
   });
   const kept = new Map(pendingRead(short).map((p) => [String(p.id), p]));
-  const rows = (store ? commitRows(store, short, before, settled) : []).map((r) => standing(r, kept.get(String(r.id))));
+  const rows = (store ? commitRows(store, short, before, settled) : []).filter(r => {
+    // An old build or a failed activity write may have left a reverted
+    // direct post visible. Verified inclusion always wins over the receipt.
+    const p = kept.get(String(r.id));
+    return r.state === 'landed' || !p?.direct || p.forcedOutcome !== 'reverted';
+  }).map((r) => standing(r, kept.get(String(r.id))));
   const worth = (id) => (pool, shares, held) => { const t = termsFor(id, pool, shares); try { return BigInt(t.paidOut(BigInt(held))); } finally { t.free?.(); } };
   const out = { height, balances: {}, earned: {}, rows, totals: {}, noteSplit: Object.fromEntries(pools.map((p) => [p.asset, notes.filter((n) => Number(n.asset) === p.asset && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).map((v) => String(worth(p.asset)(p.pool, p.shares, v)))])), noteCounts: Object.fromEntries(V2_ASSETS.map((a) => [a.id, notes.filter((n) => Number(n.asset) === a.id && n.spent == null && BigInt(n.value) > 0n).length])) };
   for (const p of pools) {

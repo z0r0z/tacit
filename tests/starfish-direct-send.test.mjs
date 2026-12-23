@@ -214,6 +214,259 @@ test('reopening a cancelled direct post keeps the same proof off leaders and req
   assert.deepEqual(calls, []);
 });
 
+const postHash = '0x' + '5a'.repeat(32);
+async function directDraft(t, short) {
+  const T = wm.__test, wallet = { shortAddress: () => short };
+  const storage = globalThis.localStorage;
+  t.after(() => { globalThis.localStorage = storage; });
+  T.configure({
+    read: async () => '0x' + '0'.repeat(64), pollMs: 0,
+    sendTx: async () => postHash, txStatus: async () => 'mined', depositReceipt: undefined,
+  });
+  const data = new Uint8Array(640).fill(0x32);
+  const { id, payload } = await T.announce({ payload: () => data }, {
+    short, direct: true, pending: { kind: 'send', asset: 1, amount: '12' },
+    activity: { kind: 'withdraw', asset: 1, units: '13' },
+  });
+  const post = () => T.force(wallet, payload, { direct: true, confirmPost: () => true });
+  const row = () => T.pendingRead(short).find(r => r.id === id);
+  const activity = () => JSON.parse(store.get('tacit-v2-activity:' + short) || '[]');
+  return { T, wallet, id, payload, post, row, activity };
+}
+
+test('a hash write lost after dispatch cannot collect a second escrow, even after reopening', async t => {
+  const short = 'da01', { T, wallet, post, payload } = await directDraft(t, short);
+  const storage = globalThis.localStorage;
+  let sends = 0;
+  T.configure({ sendTx: async () => {
+    sends++;
+    globalThis.localStorage = { ...storage, setItem(k, v) {
+      if (k === 'tacit-v2-pending:' + short) throw Error('quota');
+      storage.setItem(k, v);
+    } };
+    return postHash;
+  } });
+  await assert.rejects(post(), e => e.said && e.txHash === postHash && /save/i.test(e.message));
+  globalThis.localStorage = storage;
+  const freshWallet = (await import('../dapp/starfish/wallet/starfish-v2-wallet.js?reopen')).__test;
+  freshWallet.configure({ read: async () => '0x' + '0'.repeat(64), sendTx: async () => { sends++; return postHash; }, txStatus: async () => 'mined' });
+  assert.equal(freshWallet.sendLocked(wallet), true);
+  await assert.rejects(freshWallet.force(wallet, payload, { direct: true, confirmPost: () => true }), /wallet|already forced/i);
+  assert.equal(sends, 1);
+});
+
+test('outstanding posts lock subsequent sends despite a draft or refusal until a confirmed revert', async t => {
+  const { T, wallet, id, post, row } = await directDraft(t, 'da02');
+  assert.equal(T.sendLocked(wallet), false);
+  let finish;
+  const waiting = new Promise(resolve => { finish = resolve; });
+  T.configure({ txStatus: async () => waiting });
+  const sent = post();
+  await tick();
+  const pending = T.sendLocked(wallet);
+  finish('mined');
+  await sent;
+  assert.equal(pending, true);
+  assert.equal(row().status, 'unsent');
+  assert.equal(T.sendLocked(wallet), true);
+  assert.equal(T.sendLocked({ shortAddress: () => 'another' }), false);
+  T.pendingPut('da02', { id, status: 'refused' });
+  assert.equal(T.sendLocked(wallet), true);
+  T.pendingPut('da02', { id, forcedOutcome: 'reverted' });
+  assert.equal(T.sendLocked(wallet), false);
+});
+
+test('a reverted direct post stops counting as leaving, keeps the proof and permits one confirmed retry', async t => {
+  const { T, wallet, post, row, activity, payload } = await directDraft(t, 'da03');
+  let sends = 0;
+  T.configure({ sendTx: async () => '0x' + String(++sends).padStart(64, '0'), txStatus: async () => sends === 1 ? 'reverted' : 'mined' });
+  await assert.rejects(post(), /Ethereum refused/);
+  assert.equal(row().payload, payload);
+  assert.equal(row().forcedOutcome, 'reverted');
+  assert.equal(T.sendLocked(wallet), false);
+  assert.deepEqual(activity(), []);
+  await post();
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(activity().length, 1);
+  assert.equal(activity()[0].units, '13');
+  await assert.rejects(post(), /already forced/);
+  assert.equal(sends, 2);
+});
+
+test('no wallet request without a writable reservation, including silent storage failure', async t => {
+  const { T, wallet, post } = await directDraft(t, 'da04');
+  const storage = globalThis.localStorage;
+  let requests = 0;
+  T.configure({ sendTx: async () => { requests++; return postHash; } });
+  globalThis.localStorage = { ...storage, setItem() {} };
+  await assert.rejects(post(), /save.*Nothing was posted/);
+  assert.equal(requests, 0);
+  globalThis.localStorage = { ...storage, getItem() { throw Error('denied'); } };
+  assert.throws(() => T.sendLocked(wallet), /storage/);
+  globalThis.localStorage = storage;
+  assert.equal(T.sendLocked(wallet), false);
+});
+
+test('a wallet prompt holds the reservation, cancellation releases it and a lost reply does not', async t => {
+  const { T, wallet, post, row, activity } = await directDraft(t, 'da05');
+  let requests = 0, rejectPrompt, prompted;
+  const opened = new Promise(resolve => { prompted = resolve; });
+  T.configure({ sendTx: async ({ onWalletPhase }) => {
+    onWalletPhase('prepare');
+    onWalletPhase('submit');
+    requests++;
+    return new Promise((_ok, reject) => { rejectPrompt = reject; prompted(); });
+  } });
+  const first = post();
+  await opened;
+  assert.equal(T.sendLocked(wallet), true);
+  await assert.rejects(post(), /wallet|already forced/i);
+  assert.equal(requests, 1);
+  rejectPrompt(Object.assign(Error('rejected'), { code: 4001 }));
+  await assert.rejects(first, /Nothing was posted/);
+  assert.equal(T.sendLocked(wallet), false);
+  assert.ok(!row().forced);
+  assert.deepEqual(activity(), []);
+  T.configure({ sendTx: async ({ onWalletPhase }) => { onWalletPhase('prepare'); throw Error('no connection'); } });
+  await assert.rejects(post(), /Nothing was posted/);
+  assert.equal(T.sendLocked(wallet), false);
+  T.configure({ sendTx: async ({ onWalletPhase }) => {
+    onWalletPhase('prepare'); onWalletPhase('submit'); requests++;
+    throw Error('cancelled after network timeout');
+  } });
+  await assert.rejects(post(), /may have been sent/);
+  assert.equal(T.sendLocked(wallet), true);
+  await assert.rejects(post(), /Do not post/);
+  assert.equal(requests, 2);
+  assert.deepEqual(activity(), []);
+});
+
+test('unknown wallet result survives refresh without offering a second post or claiming success', async t => {
+  const { T, wallet, row } = await directDraft(t, 'da06');
+  let calls = 0;
+  T.configure({ sendTx: async () => { calls++; return { hash: 'not-a-transaction' }; } });
+  const binding = { ...wallet, pending: opts => T.reconcilePending(wallet, opts),
+    force: (payload, opts) => T.force(wallet, payload, opts) };
+  const { u, root } = open(binding, { confirmPost: () => true });
+  await u.refresh();
+  root.querySelector('[data-v2-force]').click();
+  for (let j = 0; j < 20 && u.state.busy; j++) await tick();
+  assert.equal(calls, 1);
+  assert.equal(row().forcedOutcome, 'unknown');
+  for (const card of [{ u, root }, open(binding)]) {
+    card.u.state.readAt = 0;
+    await card.u.refresh();
+    assert.match(card.root.textContent, /Post unconfirmed/);
+    assert.match(card.root.textContent, /Do not post this spend again/);
+    assert.doesNotMatch(card.root.textContent, /Sent it yourself|Posted to Ethereum|Ready to post/);
+    assert.ok(!card.root.querySelector('[data-v2-force]'));
+  }
+  assert.equal(calls, 1);
+});
+
+test('a transient storage failure recovers the original hash on refresh without another dispatch', async t => {
+  const { T, post, wallet, activity, row } = await directDraft(t, 'da07');
+  const storage = globalThis.localStorage;
+  let calls = 0;
+  T.configure({ sendTx: async () => {
+    calls++;
+    globalThis.localStorage = { ...storage, setItem() { throw Error('denied'); } };
+    return { transactionHash: postHash };
+  } });
+  await assert.rejects(post(), /save/);
+  globalThis.localStorage = storage;
+  await T.reconcilePending(wallet);
+  assert.equal(row().forcedTx, postHash);
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(T.sendLocked(wallet), true);
+  assert.equal(activity().length, 1);
+  assert.equal(calls, 1);
+});
+
+test('late receipt must match the post and agree twice before releasing its proof', async t => {
+  const { T, wallet, post, row, activity } = await directDraft(t, 'da08');
+  T.configure({ txStatus: undefined });
+  await post();
+  const reverted = { transactionHash: postHash, blockHash: '0x' + 'fe'.repeat(32), status: '0x0' };
+  for (const answers of [[null], [{ ...reverted, transactionHash: reverted.blockHash }], [reverted, null], [reverted, reverted]]) {
+    const final = answers[1] === reverted;
+    T.configure({ depositReceipt: async () => answers.shift() });
+    await T.reconcilePending(wallet, { startup: true });
+    assert.equal(row().forcedOutcome, final ? 'reverted' : null);
+    assert.equal(T.sendLocked(wallet), !final);
+    assert.equal(activity().length, final ? 0 : 1);
+  }
+});
+
+test('an older revert cannot remove the new post or its activity', async t => {
+  const { T, wallet, post, id, row, activity } = await directDraft(t, 'da09');
+  T.configure({ txStatus: undefined });
+  await post();
+  const other = '0x' + 'ee'.repeat(32);
+  let reads = 0;
+  T.configure({ txStatus: async () => {
+    if (++reads === 1) T.pendingPut('da09', { id, forcedTx: other });
+    return 'reverted';
+  } });
+  await T.reconcilePending(wallet);
+  assert.equal(reads, 2);
+  assert.equal(row().forcedTx, other);
+  assert.equal(row().forcedOutcome, null);
+  assert.equal(T.sendLocked(wallet), true);
+  assert.equal(activity().length, 1);
+});
+
+test('a lost cancellation write is repaired without opening the Ethereum wallet again', async t => {
+  const { T, wallet, post, row, activity } = await directDraft(t, 'da10');
+  const storage = globalThis.localStorage;
+  let sends = 0;
+  T.configure({ sendTx: async () => {
+    sends++;
+    globalThis.localStorage = { ...storage, setItem() { throw Error('quota'); } };
+    throw Object.assign(Error('declined'), { code: 4001 });
+  } });
+  await assert.rejects(post(), /could not save the cancellation/);
+  globalThis.localStorage = storage;
+  assert.equal(T.sendLocked(wallet), true);
+  const [restored] = await T.reconcilePending(wallet);
+  assert.ok(!restored.forced, 'the first refresh must render the repaired draft');
+  assert.equal(T.sendLocked(wallet), false);
+  assert.ok(!row().forced);
+  assert.equal(row().direct, true);
+  assert.deepEqual(activity(), []);
+  assert.equal(sends, 1);
+});
+
+test('a forced spend from a leader refusal also locks sending, without deleting the original activity', async t => {
+  const { T, wallet, id, payload, row, activity } = await directDraft(t, 'da11');
+  const original = { id, kind: 'send', units: '13', state: 'refused' };
+  store.set('tacit-v2-activity:da11', JSON.stringify([original]));
+  T.pendingPut('da11', { id, direct: false, status: 'refused', activity: undefined });
+  const force = () => T.force(wallet, payload, { refusal: 'refused', confirmAnyway: () => true, confirmPost: () => true });
+  let calls = 0;
+  T.configure({ sendTx: async () => { calls++; return postHash; }, txStatus: async () => 'reverted' });
+  await assert.rejects(force(), /Ethereum refused/);
+  assert.equal(T.sendLocked(wallet), false);
+  assert.deepEqual(activity(), [original]);
+  T.configure({ txStatus: async () => 'mined' });
+  await force();
+  assert.equal(T.sendLocked(wallet), true);
+  assert.equal(row().status, 'refused');
+  await assert.rejects(force(), /already forced/);
+  assert.equal(calls, 2);
+});
+
+test('a second saved draft cannot bypass a pending direct post', async t => {
+  const { T, wallet, post } = await directDraft(t, 'da12');
+  const next = await T.announce({ payload: () => new Uint8Array(640).fill(0x34) },
+    { short: 'da12', direct: true, pending: { kind: 'send' } });
+  let sends = 0;
+  T.configure({ sendTx: async () => { sends++; return postHash; } });
+  await post();
+  await assert.rejects(T.force(wallet, next.payload, { direct: true, confirmPost: () => true }), /earlier post/);
+  assert.equal(sends, 1);
+});
+
 test('a different wallet taking over during the direct readiness check stops the old send', async () => {
   let release, sends = 0;
   const b = {

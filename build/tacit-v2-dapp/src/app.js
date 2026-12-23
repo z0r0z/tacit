@@ -510,8 +510,10 @@ export function mountApp(ctx) {
       const untaken = p.status === 'refused' || (p.status === 'unsent' && !!p.error);
       const trying = p.status === 'unsent' && !p.error && !p.direct;
       const left = posted || p.frozen ? null : p.direct || untaken ? 0 : at ? at + FORCE_DELAY - now : null;
-      const where = posted ? 'sent to Ethereum' : p.direct ? 'saved on this device' : untaken ? 'no leader took it' : trying ? 'asking your leaders' : 'waiting for a block';
-      const stat = p.frozen ? 'The chain is frozen.' : posted ? (p.forcedOutcome === 'mined' ? 'Waiting for a block' : 'Check Ethereum for confirmation') :
+      const uncertain = p.forcedOutcome === 'unknown';
+      const where = uncertain ? 'post unconfirmed' : posted ? 'sent to Ethereum' : p.direct ? 'saved on this device' : untaken ? 'no leader took it' : trying ? 'asking your leaders' : 'waiting for a block';
+      const stat = p.frozen ? 'The chain is frozen.' : uncertain ? 'Check your Ethereum wallet. Do not post this spend again.' :
+        posted ? (p.forcedOutcome === 'mined' ? 'Waiting for a block' : 'Check Ethereum for confirmation') :
         trying ? 'The page is asking your leaders. If none answers in about five minutes, you can post it yourself.' : left == null ? 'Waiting' : left > 0 ? `You can post it yourself in ${clock(left)}` : 'Ready to post yourself';
       return `<li class="lrow"><div class="lmain"><div><b>${esc(a.symbol)} ${esc(formatValue(BigInt(p.amount || 0)))}</b><small>${esc(p.kind || 'spend')} · ${where}</small></div></div><p class="lstat">${stat}</p><div class="lact"><button type="button" class="pill" data-go-send>${!trying && left != null && left <= 0 ? 'Post it yourself' : 'Open it'}</button></div></li>`;
     }).join('') : '<li class="lrow"><p class="hint">No spend of yours is waiting for a block.</p></li>';

@@ -16,6 +16,14 @@ glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wall
 const { __test: W } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 const { sweepGift } = await import('../dapp/starfish/wallet/gift.js');
 
+// The spend lock distinguishes an empty history from an unreadable one.
+const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } });
+test.after(() => {
+  if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+  else delete globalThis.localStorage;
+});
+
 const word = n => BigInt(n).toString(16).padStart(64, '0');
 const priv = 'tacit2:' + 'a'.repeat(100), eth = '0x' + 'bb'.repeat(20);
 function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {

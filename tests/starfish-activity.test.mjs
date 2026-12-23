@@ -441,6 +441,32 @@ test('force rechecks the verified scan after escrow review', async () => {
   assert.equal(sends, 0);
 });
 
+test('wallet: a reverted direct post no longer leaves the balance, even with a stale activity record', async () => {
+  globalThis.localStorage = memStorage();
+  const w = stubWallet(), short = w.shortAddress();
+  const payload = '0x' + '00'.repeat(65 + 3 * 32) + h32(6) + h32(0) + h32(4) + h32(9) + '00'.repeat(96);
+  const id = 'local:revert', tx = '0x' + h32(3);
+  height = 0;
+  const row = { id, payload, kind: 'send', status: 'unsent', direct: true, forced: true, forcedTx: tx, forcedOutcome: 'reverted' };
+  W.pendingPut(short, row);
+  A.addRow(localStorage, short, { id, kind: 'withdraw', asset: 1, units: '123', marks: A.marksOf(Buffer.from(payload.slice(2), 'hex')) });
+  let view = await W.view(w);
+  assert.deepEqual(view.rows, []);
+  assert.deepEqual(view.totals, {});
+  assert.equal(W.sendLocked(w), false);
+  W.pendingPut(short, { id, forcedTx: '0x' + h32(5), forcedOutcome: 'mined' });
+  view = await W.view(w);
+  assert.equal(view.totals[1].leaving, 123n);
+  assert.equal(W.sendLocked(w), true);
+  height = 2;
+  await W.scanWallet(w);
+  await W.reconcilePending(w);
+  assert.equal(W.sendLocked(w), false);
+  view = await W.view(w);
+  assert.equal(view.rows[0].state, 'landed');
+  assert.equal(view.totals[1], undefined);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try { await f(); console.log('  ok  ' + name); } catch (e) { failed++; console.log('FAIL  ' + name + '\n', e); }

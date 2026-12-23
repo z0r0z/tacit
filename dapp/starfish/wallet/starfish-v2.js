@@ -265,6 +265,7 @@ export function landingEstimateSeconds(quote, state, receipt) {
 // the status line of an accepted submission; its card says the same, with the time so far
 const CONFIRMING = 'The leader says it landed. Confirming on Ethereum…';
 const POSTED = 'Posted to Ethereum. A block must now take it.';
+export const POST_UNCERTAIN = 'A post may have been sent. Check your Ethereum wallet. Do not post this spend again.';
 const WAITING = 'Accepted. Waiting for confirmation.';
 function acceptedTiming(progress) {
   // a deposit's proof is accepted before its wallet prompt: its wait starts once it is sent
@@ -511,8 +512,8 @@ function progressPanel(label, progress, ctx = null) {
       force = '<button type="button" class="v2-link" data-v2-unlock>Unlock sending</button>';
     }
     if (posted(progress)) {
-      title = 'Sent it yourself';
-      if (!progress.frozen) detail = POSTED + ' ' + detail;
+      title = progress.forcedOutcome === 'unknown' ? 'Post unconfirmed' : 'Sent it yourself';
+      if (!progress.frozen) detail = (progress.forcedOutcome === 'unknown' ? POST_UNCERTAIN : POSTED) + ' ' + detail;
       else force += forceButtons(progress);
     } else if (progress.direct || progress.forceReady || progress.frozen) force += forceButtons(progress);
   } else if (progress.stage === 'retrying') {
@@ -529,8 +530,9 @@ function progressPanel(label, progress, ctx = null) {
     if (progress.recipient) detail = withdrawalLabel(progress) + '. ' + detail;
     force = forceButtons(progress);
   } else if (progress.stage === 'forced') {
-    title = 'Sent it yourself';
-    detail = progress.direct && progress.forcedOutcome !== 'mined' ? 'Transaction sent. Check Ethereum for confirmation.' :
+    title = progress.forcedOutcome === 'unknown' ? 'Post unconfirmed' : 'Sent it yourself';
+    detail = progress.forcedOutcome === 'unknown' ? POST_UNCERTAIN :
+      progress.direct && progress.forcedOutcome !== 'mined' ? 'Transaction sent. Check Ethereum for confirmation.' :
       progress.frozen ? 'Posted to Ethereum.' : POSTED;
     force = forceButtons(progress);
   } else if (progress.stage === 'superseded') {
@@ -840,7 +842,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
             if (!keeping()) ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
           } else if (posted(next) && !reviewableWithdrawal(next, ui.pending)) {
             ui.progress = { ...next, stage: 'forced', txHash: next.forcedTx };
-            if (!keeping()) ui.status = next.frozen ? '' : 'info:' + POSTED;
+            if (!keeping()) ui.status = next.frozen || next.forcedOutcome === 'unknown' ? '' : 'info:' + POSTED;
           } else if (next.direct && next.status === 'unsent' && !reviewableWithdrawal(next, ui.pending)) {
             ui.progress = { ...next, stage: 'direct' };
             if (!keeping()) ui.status = '';
@@ -1320,7 +1322,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (ui.busy) return;
     const p = ui.progress, w = binding();
     if (p?.frozen) return setStatus('The chain is frozen.');
-    if (p && (posted(p) || p.stage === 'forced')) return setStatus(POSTED);
+    if (p && (posted(p) || p.stage === 'forced')) return setStatus(p.forcedOutcome === 'unknown' ? POST_UNCERTAIN : POSTED);
     if (!p?.payload || !w?.force) return setStatus('This spend is still being prepared. Try again in a moment.', true);
     // A replacement can already have landed and disappeared from pending.
     // An explicit false marks the original swap. Older escrows use legacySwap.
@@ -1342,7 +1344,11 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       render();
     }
     catch (e) {
-      if (direct && (directWallet !== w || w !== binding())) return;
+      if (w !== binding() || (direct && directWallet !== w)) return;
+      if (e?.forceUncertain && ui.progress?.payload === p.payload) {
+        ui.progress = { ...p, stage: 'forced', forced: true, forcedOutcome: 'unknown', txHash: e.txHash };
+        ui.readAt = 0;
+      }
       ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`;
     }
     finally { ui.busy = false; keepStatus(); render(); }
