@@ -1,0 +1,67 @@
+== 1. chain constants
+ok   chain id is 1
+ok   genesis: pinned 0 0x00000000, config 0 0x00000000
+ok   altair: pinned 74240 0x01000000, config 74240 0x01000000
+ok   bellatrix: pinned 144896 0x02000000, config 144896 0x02000000
+ok   capella: pinned 194048 0x03000000, config 194048 0x03000000
+ok   deneb: pinned 269568 0x04000000, config 269568 0x04000000
+ok   electra: pinned 364032 0x05000000, config 364032 0x05000000
+ok   fulu: pinned 411392 0x06000000, config 411392 0x06000000
+ok   gloas: pinned 505600 0x07000000, config 505600 0x07000000
+ok   every later fork in the config is unscheduled (none)
+ok   https://ethereum-beacon-api.publicnode.com: genesis
+ok   https://ethereum-beacon-api.publicnode.com: lists genesis at 0
+ok   https://ethereum-beacon-api.publicnode.com: lists altair at 74240
+ok   https://ethereum-beacon-api.publicnode.com: lists bellatrix at 144896
+ok   https://ethereum-beacon-api.publicnode.com: lists capella at 194048
+ok   https://ethereum-beacon-api.publicnode.com: lists deneb at 269568
+ok   https://ethereum-beacon-api.publicnode.com: lists electra at 364032
+ok   https://ethereum-beacon-api.publicnode.com: lists fulu at 411392
+note https://ethereum-beacon-api.publicnode.com: its release does not list gloas yet
+ok   https://lodestar-mainnet.chainsafe.io: genesis
+ok   https://lodestar-mainnet.chainsafe.io: lists genesis at 0
+ok   https://lodestar-mainnet.chainsafe.io: lists altair at 74240
+ok   https://lodestar-mainnet.chainsafe.io: lists bellatrix at 144896
+ok   https://lodestar-mainnet.chainsafe.io: lists capella at 194048
+ok   https://lodestar-mainnet.chainsafe.io: lists deneb at 269568
+ok   https://lodestar-mainnet.chainsafe.io: lists electra at 364032
+ok   https://lodestar-mainnet.chainsafe.io: lists fulu at 411392
+ok   https://lodestar-mainnet.chainsafe.io: lists gloas at 505600
+ok   every node serves the same bootstrap (hex case aside)
+ok   every node serves the same anchor header
+ok   the bootstrap header is the anchor header
+ok   the anchor header hashes to ANCHOR
+ok   the anchor header is at ANCHOR_SLOT (15926592)
+ok   the current sync committee is in the anchor state at gindex 86
+ok   the anchor is a Fulu block, before Gloas
+all checks hold
+== 2. the ELF in ghcr.io/succinctlabs/sp1:v6.2.4
+cargo:warning=docker: rustc +succinct --version: "rustc 1.94.0-dev\n"
+cargo:warning=docker: rustc_bin: "/root/.sp1/toolchains/AXkzNgm8dZ/bin/rustc"
+[sp1] [docker]  info: `cargo` is unavailable for the active toolchain
+[sp1] [docker]  info: falling back to "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
+[sp1] [docker]  [1m[92m    Updating[0m git repository `https://github.com/sp1-patches/RustCrypto-hashes`
+[sp1] [docker]  [1m[92m    Updating[0m git repository `https://github.com/sp1-patches/RustCrypto-hashes`
+[sp1] [docker]  [1m[92m    Updating[0m git repository `https://github.com/sp1-patches/RustCrypto-hashes`
+[sp1] [docker]  [1m[33mwarning[0m: patch `tiny-keccak v2.0.2 (https://github.com/sp1-patches/tiny-keccak?tag=patch-2.0.2-sp1-6.0.0#957430a4)` was not used in the crate graph
+[sp1] [docker]  [1m[96mhelp[0m: Check that the patched package version and available features are compatible
+[sp1] [docker]        with the dependency requirements. If the patch has a different version from
+[sp1] [docker]        what is locked in the Cargo.lock file, run `cargo update` to use the new
+[sp1] [docker]        version. This may also occur with an optional dependency that is not enabled.
+[sp1] [docker]  [1m[33mwarning[0m[1m: constant `GENESIS_TIME` is never used[0m
+[sp1] [docker]    [1m[94m--> [0msrc/shared.rs:45:15
+[sp1] [docker]     [1m[94m|[0m
+[sp1] [docker]  [1m[94m45[0m [1m[94m|[0m     pub const GENESIS_TIME: u64 = 1_606_824_023;
+[sp1] [docker]     [1m[94m|[0m               [1m[33m^^^^^^^^^^^^[0m
+[sp1] [docker]     [1m[94m|[0m
+[sp1] [docker]     [1m[94m= [0m[1mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+[sp1] [docker]  
+[sp1] [docker]  [1m[33mwarning[0m: `taxis-gate` (bin "taxis-gate") generated 1 warning
+[sp1] [docker]  [1m[92m    Finished[0m `release` profile [optimized] target(s) in 6.17s
+cargo:rustc-env=SP1_ELF_taxis-gate=/root/src/taxis/gate/program/target/elf-compilation/docker/riscv64im-succinct-zkvm-elf/release/taxis-gate
+ELF sha256 5aa543644c1f138c73af5176fcb78c95a69c7b3563a9be4eff069b6047e6f665
+== 3. the vkey, with the port at b3baaf102f3b174283bac212f17bdfcae5251090
+79 crates patched to /root/sp1-port at b3baaf102f3b174283bac212f17bdfcae5251090
+vkey 0x006ad73852eb9de4f975da1c8d30b5ef6d4bfb4c8aa5e4bd6824060a3ba864a3
+ok   elf_sha256 matches the pin
+ok   vkey matches the pin
