@@ -337,7 +337,7 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 /* $TAC's views open on their own figures: the section's name and tabs say where this is, so the head is short (the same on every view, so the tabs stay put) */
 .sh[data-of="tac"] { margin-top: 14px; }
 .sh[data-of="tac"] h1 { font-size: clamp(34px, 4vw, 42px); }
-.sh[data-of="tac"] > p:not(.sh-n) { display: none; }
+.sh:is([data-of="tac"], [data-of="chains"]) > p:not(.sh-n) { display: none; }      /* every view of these has a line of its own */
 .sh[data-of="tac"] .sh-t { margin-top: 12px; }
 html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
@@ -494,7 +494,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=d0666ea5">
-<script type="module" src="/chrome.js?cb=09ea93df"></script>
+<script type="module" src="/chrome.js?cb=9df309b1"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -556,7 +556,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main class="bx">
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a><a href="/providers/" data-v="providers" aria-current="page">Providers</a></nav><p class="sh-n">Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one.</p></div>
+    <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a><a href="/providers/" data-v="providers" aria-current="page">Providers</a></nav><p class="sh-n">Who swaps across the chains for a fee, how much each can take, and how to run one.</p></div>
     <!-- chrome:sec:end -->
     <h1 class="sr">Providers</h1>
     <div class="stats" aria-label="Providers now">

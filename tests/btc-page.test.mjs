@@ -3,7 +3,7 @@
 // the market read (swap/atomic-market.js) and the card are the real files; the wallet module (/trade/btc.js), the pair opener (/fast/pair-wire.js openPair) and the pair
 // client behind it are stand-ins of the shape fastbridge-pair.js gives, as in tests/swap-atomic-lane.test.mjs. The board is answered by the test with an ad that is
 // really signed, and the public nodes with Chainlink's ETH / BTC answer, so the real check of ads and the real price read run. Nothing reaches Bitcoin or Ethereum.
-//   checks: the page (title, the two marks, one line, the lane), the providers (each way's limits, what is available, the fee, the totals), becoming a provider,
+//   checks: the page (title, the lane at the top, one line under it), the providers (each way's limits, what is available, the fee, the totals), becoming a provider,
 //   an estimate before the wallet opens, the swaps after it opens (steps, when to be back, a copy to save), links (?dir=e2b&amt=, ?from=ETH&to=BTC) and the address,
 //   stepping while the tab is hidden, the leave guard, a phone width and the dark scheme; the front page's ?from=BTC&to=ETH&from-at=btc opens the lane.
 //   One press (btc/add-eth.js, the real module, over stand-ins of the deposit (teth/wrap.js), the relay's quote (teth/read.js) and the Ethereum wallet (trade/wallet.js)):
@@ -311,25 +311,22 @@ async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, h
   await page.waitForFunction(() => window.__btc, null, { timeout: 15000 });
   return { page, errs, csp, untouched };
 }
-const listed = (page) => page.waitForFunction(() => document.querySelectorAll('#pv-list li').length > 0 && /1 BTC =/.test(document.querySelector('#live').textContent), null, { timeout: 20000 });
+const listed = (page) => page.waitForFunction(() => document.querySelectorAll('#pv-list li').length > 0 && /1 (?:BTC|ETH) =/.test(document.querySelector('#atomic').textContent), null, { timeout: 20000 });
 const atom = (page, expr) => page.evaluate((e) => new Function('A', `return (${e})`)(window.__atom), expr);
 
-console.log('the page: the marks, the line, the lane');
+console.log('the page: the head, the lane, the line');
 {
   const { page, errs, csp, untouched } = await fresh();
   ok(untouched, 'a visitor who only looks does not fetch the wallet\'s modules');
   ok((await page.title()) === 'tacit btc', `the title is "tacit btc" (${await page.title()})`);
-  const marks = await page.$$eval('.hero .mk use', (us) => us.map((u) => u.getAttribute('href')));
-  const size = await page.$eval('.hero .mk .tk', (e) => e.getBoundingClientRect().width);
-  ok(JSON.stringify(marks) === JSON.stringify(['#tk-btc', '#tk-eth']) && size >= 64, `the hero has the front page's BTC and ETH marks, large (${JSON.stringify(marks)}, ${Math.round(size)} px)`);
+  ok(await page.$eval('#atomic', (e) => e.getBoundingClientRect().top < 420), 'the swap itself is near the top: nothing stands between the head and the card');
   ok(/Bridge/.test(await text(page, '#sec-head h1')) && /BTC\s*⇄\s*ETH/.test(await text(page, '#sec-head [aria-current="page"]')) && /Swap Bitcoin for ETH or back/.test(await text(page, '#sec-head .sh-n')) && !(await page.$eval('.hero h1', (e) => e.offsetParent !== null)), 'the Bridge head names this page; the page keeps one heading, not two');
   ok(await page.isVisible('#atomic #a-go') && /Sign in to swap/.test(await text(page, '#a-go')) && /From.*Bitcoin/.test(await text(page, '#a-pay')) && /To.*Ethereum, private/.test(await text(page, '#a-get')), 'the lane is mounted, BTC to ETH, and asks for the wallet');
 
   console.log('providers, read with no wallet open');
   await listed(page);
-  const live = await text(page, '#live');
-  ok(/1 BTC = 30\.62 ETH/.test(live) && /1 provider online/.test(live) && /up to 0\.30 BTC now/.test(live), `the line under the heading: the market, who is online, what can be swapped now, to two figures (${live})`);
-  ok(await page.$$eval('#live > span', (ss) => ss.length === 3 && ss.every((s) => s.getClientRects().length === 1)), 'each part of that line is kept whole');
+  const card = await text(page, '#atomic');
+  ok(/Market\s*1 BTC = 30\.62/.test(card) && /Limits\s*0\.0005.*0\.3/.test(card) && /Provider/.test(card), `the card says the market, the limits and who is there, once (${card})`);
   const row = await text(page, '#pv-list li');
   ok(/Provider [0-9a-f]{12}\b/.test(row) && /BTC → ETH 0\.0005 to 1 BTC 0\.3 BTC available now fee 0\.4% \+ 800 sats \(2\.0% at the minimum\)/.test(row), `the forward terms: limits, available, the fee and what it is at the minimum (${row})`);
   ok(/ETH → BTC not offered/.test(row), 'ETH to BTC is not shown for a provider the site does not name (a board ad from any key), though its ad has the terms');
@@ -338,13 +335,9 @@ console.log('the page: the marks, the line, the lane');
   await page.waitForFunction(() => !document.querySelector('#pv-fund').hidden, null, { timeout: 10000 });
   const fundLine = await text(page, '#pv-fund');
   ok(/back into its capacity until it holds 10 ETH and as much in BTC\. Past that, they go to TAC buybacks\./.test(fundLine) && /3\.6 of 20 ETH/.test(fundLine) && /0\.01234567 ETH of fees reinvested since Nov 2\d/.test(fundLine) && !/TAC bought/.test(fundLine), `the house provider's fees: the rule, capacity against its target, what was reinvested; no buyback figure before buybacks start (${fundLine})`);
-  ok(/Tacit’s provider has finished 4 swaps \(3 BTC to ETH, 1 ETH to BTC\) since Nov 2\d\./.test(fundLine) && !/refunded/.test(fundLine), `the track record: swaps finished by direction, without a refund counter (${fundLine.slice(0, 140)})`);
-  await page.waitForFunction(() => document.querySelector('#rec .rt') && !document.querySelector('#rec').hidden, null, { timeout: 10000 });
+  ok(/Tacit’s provider has finished 4 swaps \(3 BTC to ETH, 1 ETH to BTC\) since Nov 2\d\. 0\.015 BTC and 0\.065 ETH moved; a swap usually takes about 22 min\./.test(fundLine) && !/refunded/.test(fundLine), `the track record: swaps finished by direction, without a refund counter (${fundLine.slice(0, 140)})`);
   const recTxt = await text(page, '#rec');
-  ok(/4\s*swaps finished\s*3\s*BTC → ETH\s*1\s*ETH → BTC\s*0\.015\s*BTC traversed\s*0\.065\s*ETH traversed\s*~22\s*min, typical swap/.test(recTxt) && !/refunded/.test(recTxt), `the track record at the top: swaps, both assets traversed, and no refund counter (${recTxt})`);
-  ok(await page.$eval('#rec', (e) => getComputedStyle(e).display === 'grid' && getComputedStyle(e).gridTemplateColumns.split(' ').length === 3), 'the track record uses a balanced three-column grid');
-  const tint = await page.evaluate(() => [...document.querySelectorAll('#rec .rt')].map((e) => getComputedStyle(e).borderTopColor));
-  ok(tint[1] === 'rgb(247, 147, 26)' && tint[2] === 'rgb(98, 126, 234)', `BTC → ETH is orange and ETH → BTC is blue (${tint.join(' | ')})`);
+  ok(/^4 swaps finished by Tacit’s provider$/.test(recTxt) && await page.isVisible('#rec') && await page.isVisible('.facts a[href="/docs/btc/"]'), `under the card: how many swaps have finished, and how it works (${recTxt})`);
   const barW = await page.$eval('#pv-fund .bar i', (e) => e.getBoundingClientRect().width / e.parentElement.getBoundingClientRect().width);
   ok(Math.abs(barW - 0.1825) < 0.01, `the bar is at 18% of the target (${barW.toFixed(3)})`);
 
@@ -496,7 +489,7 @@ console.log('no provider online');
 {
   const { page } = await fresh({ ads: [] });
   await page.waitForFunction(() => /No provider is online/.test(document.querySelector('#cap').textContent), null, { timeout: 20000 });
-  ok((await page.$$('#pv-list li')).length === 0 && /no provider online/.test(await text(page, '#live')), 'the list says so, and the line under the heading too');
+  ok((await page.$$('#pv-list li')).length === 0 && /none online/.test(await text(page, '#pv-at')) && /none online right now/.test(await text(page, '#atomic')), 'the list says so, and the card too');
   await page.close();
 }
 
@@ -504,7 +497,7 @@ console.log('the providers cannot be reached (a network that blocks them)');
 {
   const { page } = await fresh({ ads: null });
   await page.waitForFunction(() => /could not be reached/.test(document.querySelector('#cap').textContent), null, { timeout: 20000 });
-  ok(/providers not reached just now/.test(await text(page, '#live')) && !/no provider online/.test(await text(page, '#live')), `not "none online" when nothing answered (${await text(page, '#live')})`);
+  ok(/not reached just now/.test(await text(page, '#pv-at')) && !/none online/.test(await text(page, '#pv-at')), `not "none online" when nothing answered (${await text(page, '#pv-at')})`);
   ok(/not reached just now/.test(await text(page, '#atomic')) && !/none online/.test(await text(page, '#atomic')), 'the card says the same');
   await page.close();
 }
@@ -516,8 +509,6 @@ for (const scheme of ['light', 'dark']) {
   await page.fill('#a-amt', '0.01');
   await page.waitForFunction(() => /^≈/.test(document.querySelector('#a-out').textContent), null, { timeout: 8000 });
   ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `${scheme}: no sideways scroll at 390 px`);
-  const mk = await page.$eval('.hero .mk', (e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
-  ok(mk, `${scheme}: the marks fit the width`);
   await SHOT(page, `phone-${scheme}`);
   if (scheme === 'dark') { await page.setViewportSize({ width: 1200, height: 1000 }); await SHOT(page, 'desktop-dark'); }
   ok(errs.length === 0 && csp.length === 0, `${scheme}: no page errors or CSP violations (${errs.concat(csp).join(' | ')})`);
@@ -1095,8 +1086,9 @@ console.log('the sections under the tile: closed lines that open (disclosures)')
   const { page, errs, csp } = await fresh({ viewport: { width: 390, height: 800 } });
   await listed(page);
   ok((await page.$$eval('details.dd', (ds) => ds.map((d) => d.id + (d.open ? '+' : '-')).join(','))) === 'mine-,mybtc-,myeth-,pv-,be-', 'all five sections start closed');
+  ok(!(await page.isVisible('#mybtc')) && !(await page.isVisible('#myeth')) && await page.isVisible('#mine') && await page.isVisible('#pv') && await page.isVisible('#be'), 'before the wallet opens, Your Bitcoin and Your ETH are not listed: they would be empty');
   ok(/^1 online · up to 0\.30 BTC$/.test(await raw(page, '#pv-at')) && (await raw(page, '#mine-sum')) === 'sign in', `the one line of Providers carries what is live (${await raw(page, '#pv-at')}) and of Your swaps says how to see them`);
-  ok((await page.$$eval('details.dd > summary', (ss) => ss.map((s) => s.getBoundingClientRect().height))).every((h) => h >= 40), 'each line is a tap target of 40 px or more');
+  ok((await page.$$eval('details.dd > summary', (ss) => ss.filter((s) => s.offsetParent).map((s) => s.getBoundingClientRect().height))).every((h) => h >= 40), 'each line is a tap target of 40 px or more');
   ok(!(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)), 'no sideways scroll at a phone width, all closed');
   ok(await page.$$eval('details.dd > summary h2', (hs) => hs.length === 5), 'each summary holds its heading, so the section is still found by its name');
   // keyboard: the summary takes focus, Enter and Space open and close it
