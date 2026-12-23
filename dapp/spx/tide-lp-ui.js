@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them.
-import { TIDE, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, el } from '/spx/tide.js?cb=00000000';
-import { slotsOf, shown, quoteJoin, join, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, joinWarnings, parseUnits, shareOf, KIND, UNIT } from '/spx/tide-lp.js?cb=00000000';
+import { TIDE, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, el } from '/spx/tide.js?cb=6cf1cf5f';
+import { slotsOf, shown, quoteJoin, join, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, joinWarnings, parseUnits, shareOf, KIND, UNIT } from '/spx/tide-lp.js?cb=c5f481cf';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
