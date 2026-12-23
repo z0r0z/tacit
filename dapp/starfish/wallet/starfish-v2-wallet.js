@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=1ba21080';
+} from '/starfish/wallet/starfish-v2.js?cb=cd304084';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=c3d74d23';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -925,13 +925,103 @@ async function exodusPayout(wallet, options = {}) {
     }
   }
   const withdrawals = [];
-  for (const id of [1, 2, 3, 4]) {
-    const owed = readWord(await readAt(st.core, `0x${EXODUS_SEL.owed}${WORD(id)}${WORD(BigInt(to))}`, 'latest', st.chainId));
+  // `withdraw` pays the address it names. What the exits credited is owed to the payout address; the refund of a spend this account posted that no block took
+  // (`refundForced`, below) is owed to the account that posted it, which is the payout address unless another one was connected to post it: then it is a withdrawal of its own.
+  const dues = [1, 2, 3, 4].map((id) => [id, to]);
+  let poster = null; try { poster = owner(); } catch { /* no wallet is connected: nothing is owed to a poster this page can name */ }
+  if (poster && poster.toLowerCase() !== String(to).toLowerCase()) dues.push([ETH_ASSET_ID, poster]);
+  for (const [id, who] of dues) {
+    const owed = readWord(await readAt(st.core, `0x${EXODUS_SEL.owed}${WORD(id)}${WORD(BigInt(who))}`, 'latest', st.chainId));
     if (owed === 0n) continue;
-    options.onStage?.('withdrawing', { asset: id });
-    withdrawals.push({ asset: id, amount: owed, tx: await sendExodusTx({ chainId: st.chainId, to: st.core, data: `0x${EXODUS_SEL.withdraw}${WORD(id)}${WORD(BigInt(to))}` }, { label: 'Withdraw your payout' }) });
+    options.onStage?.('withdrawing', { asset: id, to: who });
+    withdrawals.push({ asset: id, to: who, amount: owed, tx: await sendExodusTx({ chainId: st.chainId, to: st.core, data: `0x${EXODUS_SEL.withdraw}${WORD(id)}${WORD(BigInt(who))}` }, { label: id === ETH_ASSET_ID && who !== to ? 'Withdraw your refund' : 'Withdraw your payout' }) });
   }
   return { payout: to, exits, withdrawals };
+}
+// ───────────── Spends posted to the queue that no block took ─────────────
+// `force` escrows ETH with a posted spend, for whoever lands the block that takes it. Once the chain is frozen no block will: the escrow stays in the contract until
+// `refundForced(i)` (anyone may call it, once for each entry no block reached) credits it, in ETH, to the address that posted the entry, and `withdraw` pays that address.
+// The entries come from the contract's own views, `queueDone` up to `queued`, each with its poster (`forcedBy`) and its escrow in value units (`forcedFee`): no event is read.
+// An entry below `queueDone` was taken by a block (its escrow went to the block's leader), and one with no escrow has nothing to give back.
+const REFUND_SEL = Object.freeze({ refundForced: '26153147', forcedFee: 'ecab9b5d', forcedBy: '04dc98f0', queueDone: '67e41467', queued: '16049ddf' });
+const FORCED_REFUNDED = '0x93946b86d47b291c1ca7411c3d1307caa7a331f5c0dd60422d478f1b391a9fe6';   // ForcedRefunded(uint256 indexed index, address indexed to, uint256 amount)
+const ETH_ASSET_ID = 1, REFUND_SCAN = 2048;   // the most waiting entries one look reads: a longer queue is said to be read in part
+/// Where the connected account stands on the posted spends no block took: `{ core, chainId, account, supported, frozen, waiting, checked, entries, zero, others, total, credited }`.
+/// `entries` are the account's own with an escrow (`{ index, fee, amount }`, amount in wei), `zero` its own with none, `others` the waiting ones of other addresses,
+/// `total` what refunding `entries` credits and `credited` what is owed to the account in ETH already (refunded, not withdrawn). Nothing is sent. Before the freeze nothing
+/// is refundable, so `frozen` false is all it reads; with no wallet connected it reads how many entries wait.
+async function exodusRefunds(options = {}) {
+  const d = exodusDeployments()[0], chainId = Number(d.chainId), core = hex(d.lander);
+  let account = null; try { account = owner(); } catch { /* no wallet is connected */ }
+  const found = { core, chainId, account, supported: !onAlpha('chain'), frozen: false, waiting: 0, checked: 0, entries: [], zero: 0, others: 0, total: 0n, credited: 0n };
+  if (!found.supported) return found;   // the alpha's contract has no refund call
+  const ask = async (sel, arg = '') => {
+    const got = await readAt(core, `0x${sel}${arg}`, 'latest', chainId);
+    if (strip(got).length < 64) throw new Error('Ethereum gave no answer about the posted spends. Nothing was sent.');
+    return got;
+  };
+  found.frozen = readWord(await ask(SEL.frozen)) !== 0n;
+  if (!found.frozen) return found;
+  const [done, queued] = (await Promise.all([ask(REFUND_SEL.queueDone), ask(REFUND_SEL.queued)])).map((x) => readWord(x));
+  const end = queued < done + BigInt(REFUND_SCAN) ? queued : done + BigInt(REFUND_SCAN);
+  found.waiting = queued > done ? Number(queued - done) : 0;
+  if (!account) return found;
+  for (let j = done; j < end; j += 16n) {
+    checkAbort(options.signal);
+    const part = [];
+    for (let k = j; k < j + 16n && k < end; k++) part.push(k);
+    const by = await Promise.all(part.map((k) => ask(REFUND_SEL.forcedBy, WORD(k))));
+    const mine = part.filter((_, n) => `0x${strip(by[n]).slice(24, 64)}`.toLowerCase() === account);
+    found.checked += part.length;
+    found.others += part.length - mine.length;
+    const fees = await Promise.all(mine.map((k) => ask(REFUND_SEL.forcedFee, WORD(k))));
+    mine.forEach((k, n) => { const fee = readWord(fees[n]); if (fee === 0n) found.zero++; else found.entries.push({ index: k, fee, amount: fee * UNIT }); });
+  }
+  found.total = found.entries.reduce((n, e) => n + e.amount, 0n);
+  found.credited = readWord(await ask(EXODUS_SEL.owed, `${WORD(ETH_ASSET_ID)}${WORD(BigInt(account))}`));
+  return found;
+}
+/// What a receipt says one `refundForced` credited (its `ForcedRefunded` log), or null when the receipt carries no such log.
+function refundedIn(receipt, core, index) {
+  for (const l of receipt?.logs || []) {
+    if (String(l?.address || '').toLowerCase() !== core.toLowerCase() || String(l?.topics?.[0] || '').toLowerCase() !== FORCED_REFUNDED) continue;
+    try { if (BigInt(l.topics[1]) === BigInt(index)) return BigInt(l.data); } catch { /* a log that is not this one's */ }
+  }
+  return null;
+}
+/// `refundForced` for each posted spend of the connected account that no block took, one transaction each, signed in the user's wallet. `onStage('refunding', { at, of, index, amount })`
+/// before each and `onStage('refunded', { index, amount, to, tx })` after; resolves `{ account, refunds, skipped, total }` (`amount` is what the transaction's log says it credited, else
+/// what the entry held). The credit is owed to `account` in ETH: the payout withdraws it (`exodusPayout`), or `exodusRefundWithdraw` does on its own. When a transaction fails, the error
+/// carries the refunds made so far as `refunds`.
+async function exodusRefund(options = {}) {
+  const found = await exodusRefunds(options);
+  if (!found.supported) throw new Error('This chain\'s contract has no call to refund a posted spend. Nothing was sent.');
+  if (!found.frozen) throw new Error('The chain is not frozen, so no posted spend is refunded yet. Nothing was sent.');
+  if (!found.account) throw new Error('Connect the Ethereum wallet that posted the spends. Nothing was sent.');
+  const refunds = [], skipped = [];
+  try {
+    for (const [k, e] of found.entries.entries()) {
+      checkAbort(options.signal);
+      // anyone may refund an entry, so one may have been refunded since it was read: its escrow is read again, and an entry that holds none is passed over
+      const fee = readWord(await readAt(found.core, `0x${REFUND_SEL.forcedFee}${WORD(e.index)}`, 'latest', found.chainId));
+      if (fee === 0n) { skipped.push({ index: e.index, reason: 'refunded' }); continue; }
+      options.onStage?.('refunding', { at: k + 1, of: found.entries.length, index: e.index, amount: fee * UNIT });
+      const tx = await sendExodusTx({ chainId: found.chainId, to: found.core, data: `0x${REFUND_SEL.refundForced}${WORD(e.index)}` }, { label: `Refund a posted spend (${k + 1} of ${found.entries.length})` });
+      const row = { index: e.index, amount: refundedIn(tx.receipt, found.core, e.index) ?? fee * UNIT, to: found.account, tx };
+      refunds.push(row);
+      options.onStage?.('refunded', row);
+    }
+  } catch (e) { if (e && typeof e === 'object') e.refunds = refunds; throw e; }
+  return { account: found.account, refunds, skipped, total: refunds.reduce((n, r) => n + r.amount, 0n) };
+}
+/// Withdraws the ETH the chain owes the connected account (what `refundForced` credited it), on its own: for an account with no balance to pay out, which never reaches the payout.
+/// `{ account, amount, tx }`, `tx` null and nothing sent when nothing is owed.
+async function exodusRefundWithdraw(options = {}) {
+  const d = exodusDeployments()[0], chainId = Number(d.chainId), core = hex(d.lander), account = owner();
+  const amount = readWord(await readAt(core, `0x${EXODUS_SEL.owed}${WORD(ETH_ASSET_ID)}${WORD(BigInt(account))}`, 'latest', chainId));
+  if (amount === 0n) return { account, amount, tx: null };
+  options.onStage?.('withdrawing', { asset: ETH_ASSET_ID, to: account });
+  return { account, amount, tx: await sendExodusTx({ chainId, to: core, data: `0x${EXODUS_SEL.withdraw}${WORD(ETH_ASSET_ID)}${WORD(BigInt(account))}` }, { label: 'Withdraw your refund' }) };
 }
 function statusId(id) { return String(id || '').replace(/^0x/, ''); }
 async function readReceipt(id) {
@@ -2596,6 +2686,10 @@ function adapter(root) {
     exodus: async (to, options = {}) => exodus(await use(), to, options),
     exodusStatus: async (to = null) => exodusStatus(await use(), to),
     exodusPayout: async (options = {}) => exodusPayout(await use(), options),
+    // the posted spends of the connected Ethereum account that no block took: what they hold, their refunds one by one, and the withdrawal of what the refunds credited (these need no Starfish key)
+    exodusRefunds: async (options = {}) => exodusRefunds(options),
+    exodusRefund: async (options = {}) => exodusRefund(options),
+    exodusRefundWithdraw: async (options = {}) => exodusRefundWithdraw(options),
     exodusCoverage: () => exodusCoverage(),
     // for the consent: whether the exit asks every leader the page knows (switched off ones too), and the address the payout goes to when a wallet is connected
     exodusAsksAllLeaders: () => typeof cfg.exodusSources === 'function',
@@ -2618,7 +2712,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another
