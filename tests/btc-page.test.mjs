@@ -288,13 +288,15 @@ async function wire(page, { ads, boardDelayMs = 0 }) {
     return route.abort();
   });
 }
-async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, height: 1000 }, scheme = 'light', init = '' } = {}) {
+async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, height: 1000 }, scheme = 'light', init = '', paused = false } = {}) {
   const page = await b.newPage({ viewport, colorScheme: scheme, acceptDownloads: true });
   const errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
   page.on('console', (m) => { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) csp.push(t.slice(0, 200)); });
   await wire(page, { ads });
   await page.addInitScript(FAKE);
+  // new swaps wait for V2 (swap/atomic.js PAUSED): the tests of the live lane turn it on
+  if (!paused) await page.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; });
   if (init) await page.addInitScript(init);
   await page.route(/\/trade\/btc\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: BTC_STUB }));
   await page.route(/\/fast\/pair-wire\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: WIRE_STUB }));
@@ -313,6 +315,16 @@ async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, h
 }
 const listed = (page) => page.waitForFunction(() => document.querySelectorAll('#pv-list li').length > 0 && /1 BTC =/.test(document.querySelector('#live').textContent), null, { timeout: 20000 });
 const atom = (page, expr) => page.evaluate((e) => new Function('A', `return (${e})`)(window.__atom), expr);
+
+console.log('paused for V2: no new swap, the way to your swaps open');
+{
+  const { page, errs } = await fresh({ paused: true });
+  ok(/Sign in to see your swaps/.test(await text(page, '#a-go')) && !(await page.$eval('#a-go', (e) => e.disabled)), `signed out, the button opens the key for the swaps kept (${await text(page, '#a-go')})`);
+  ok(await page.$eval('#a-amt', (e) => e.disabled) && await page.$eval('#a-flip', (e) => e.disabled), 'the amount and the flip are off');
+  ok(/return with Tacit V2/.test(await text(page, '#a-q')), `the lane says new swaps return with V2 (${await text(page, '#a-q')})`);
+  ok(!errs.length, `no page errors (${errs.join(' | ')})`);
+  await page.close();
+}
 
 console.log('the page: the marks, the line, the lane');
 {
@@ -1079,6 +1091,7 @@ console.log('Send BTC: the Tacit wallet\'s own bitcoin to any address');
 console.log('the front page: a link for BTC and ETH opens the lane');
 for (const [path, dir] of [['/?from=BTC&to=ETH&from-at=btc', 'b2e'], ['/?from=ETH&to=BTC&to-at=btc&amt=0.05', 'e2b']]) {
   const page = await b.newPage({ viewport: { width: 1200, height: 1000 } });
+  await page.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; });   // the live lane (swap/atomic.js PAUSED)
   await wire(page, { ads: [ad()], boardDelayMs: 2500 });
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
   const early = await page.waitForFunction(() => document.querySelector('#hx-swap.swc'), null, { timeout: 60000 }).then(() => page.url());
