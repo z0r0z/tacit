@@ -150,7 +150,7 @@ stays open. The contract's waits are unchanged.
   (`tests/starfish-page-log-calls.test.mjs`): the one-file page makes 5 `eth_getLogs` calls, one for each window of 9,500 Ethereum blocks. If you list your
   own endpoints and two must give every block alike, it also asks each block once more from a second endpoint: 359 single-block calls, sent about 20 to a
   request, 24 requests in all. The main site reads 100 blocks at a time, each in 5 windows, so it makes 20 calls. The number grows with the chain.
-* *How long.* We have not timed either page in a browser on a slow connection. We timed the tool below on 23 December 2026 (UTC), through Tacit's node:
+* *How long.* We have not timed either page in a browser on a weak connection. We timed the tool below on 23 December 2026 (UTC), through Tacit's node:
   22 seconds on its default path (`--read windows`: the one-file page's windows, plus 5 calls for the `Landed` events it checks each block against, 10 calls
   in all) and 34 seconds with `--read heights` (100 blocks to a call over the whole range, 4 calls, plus the same 5: 9 calls in all), about 2 seconds of
   each to rebuild on a laptop. Through MEV Blocker the two took 55 and 65 seconds, each with one call that stalled for 45 seconds and was asked again. The
