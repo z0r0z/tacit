@@ -1,0 +1,51 @@
+== 03:17:11 wait for the proving key
+== 03:18:11 execute until the burn is finalized
+anchor slot 11734464 -> finalized slot 11855104 with 16 handoffs; execution block 12393641, state root 0xd073bcef00ef8b02dfe84d4c96b2eefc460a077651e01bf37ed7c3df7002d516
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393641: no burn there yet
+Error: eth_getBlockByHash: {"error":{"code":-32005,"data":{"code":"ErrAuthRateLimitRuleExceeded","details":{"budget":"key_ethpandaops_revoke","clientIp":"10.128.2.3","projectId":"main","rule":"method:eth_getBlockByHash","strategy":"secret","userId":"ethpandaops_revoke"},"message":"auth-level rate li
+anchor slot 11734464 -> finalized slot 11855136 with 16 handoffs; execution block 12393670, state root 0x2e1efe22b057f39670cbf787d35188d58d7c5c4327e91f58f73ee2e1e45749bb
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393670: no burn there yet
+anchor slot 11734464 -> finalized slot 11855136 with 16 handoffs; execution block 12393670, state root 0x2e1efe22b057f39670cbf787d35188d58d7c5c4327e91f58f73ee2e1e45749bb
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393670: no burn there yet
+anchor slot 11734464 -> finalized slot 11855136 with 16 handoffs; execution block 12393670, state root 0x2e1efe22b057f39670cbf787d35188d58d7c5c4327e91f58f73ee2e1e45749bb
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393670: no burn there yet
+anchor slot 11734464 -> finalized slot 11855136 with 16 handoffs; execution block 12393670, state root 0x2e1efe22b057f39670cbf787d35188d58d7c5c4327e91f58f73ee2e1e45749bb
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393670: no burn there yet
+anchor slot 11734464 -> finalized slot 11855136 with 16 handoffs; execution block 12393670, state root 0x2e1efe22b057f39670cbf787d35188d58d7c5c4327e91f58f73ee2e1e45749bb
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393670: no burn there yet
+anchor slot 11734464 -> finalized slot 11855136 with 16 handoffs; execution block 12393670, state root 0x2e1efe22b057f39670cbf787d35188d58d7c5c4327e91f58f73ee2e1e45749bb
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393670: no burn there yet
+anchor slot 11734464 -> finalized slot 11855136 with 16 handoffs; execution block 12393670, state root 0x2e1efe22b057f39670cbf787d35188d58d7c5c4327e91f58f73ee2e1e45749bb
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393670: no burn there yet
+anchor slot 11734464 -> finalized slot 11855168 with 16 handoffs; execution block 12393699, state root 0x7a086241d476b50743d97e3515a7d9243838b0f4709d3b5fbadb4ea3ed6c6cdc
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393699: no burn there yet
+anchor slot 11734464 -> finalized slot 11855168 with 16 handoffs; execution block 12393699, state root 0x7a086241d476b50743d97e3515a7d9243838b0f4709d3b5fbadb4ea3ed6c6cdc
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393699: no burn there yet
+anchor slot 11734464 -> finalized slot 11855168 with 16 handoffs; execution block 12393699, state root 0x7a086241d476b50743d97e3515a7d9243838b0f4709d3b5fbadb4ea3ed6c6cdc
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393699: no burn there yet
+anchor slot 11734464 -> finalized slot 11855168 with 16 handoffs; execution block 12393699, state root 0x7a086241d476b50743d97e3515a7d9243838b0f4709d3b5fbadb4ea3ed6c6cdc
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393699: no burn there yet
+anchor slot 11734464 -> finalized slot 11855168 with 16 handoffs; execution block 12393699, state root 0x7a086241d476b50743d97e3515a7d9243838b0f4709d3b5fbadb4ea3ed6c6cdc
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393699: no burn there yet
+anchor slot 11734464 -> finalized slot 11855168 with 16 handoffs; execution block 12393699, state root 0x7a086241d476b50743d97e3515a7d9243838b0f4709d3b5fbadb4ea3ed6c6cdc
+Error: redeemKeyOf[0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459] is empty at block 12393699: no burn there yet
+anchor slot 11734464 -> finalized slot 11855200 with 16 handoffs; execution block 12393729, state root 0xb2cae4502cc476ba35252e4c8638b80af44ad215074bb50d4bdcf5f37420efe8
+the burn checks natively: S = 74616369742d74617869732d73746174656d656e742d76320200000046000000a736aa0000000000efad70a0cb7dfa2c3833d6adff4fd90e8f36fb2a4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459020080d8db7000000000
+EXECUTE cycles=428724980 public=0x74616369742d74617869732d73746174656d656e742d76320200000046000000a736aa0000000000efad70a0cb7dfa2c3833d6adff4fd90e8f36fb2a4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459020080d8db7000000000 (20.0s)
+== 03:34:14 groth16 proof under the ceremony key
+[90m04:45:28[0m DBG prover done [36macceleration=[0mnone [36mbackend=[0mgroth16 [36mcurve=[0mbls12_381 [36mnbConstraints=[0m15973406 [36mtook=[0m16704.963384
+Generating proof took 21.062210672s
+[90m04:45:28[0m [33mWRN[0m [1mignoring uninitialized slice[0m [36mslice name=[0mVars [36mslice type=[0m[]frontend.Variable
+[90m04:45:28[0m [33mWRN[0m [1mignoring uninitialized slice[0m [36mslice name=[0mVars [36mslice type=[0m[]frontend.Variable
+[90m04:45:28[0m [33mWRN[0m [1mignoring uninitialized slice[0m [36mslice name=[0mVars [36mslice type=[0m[]frontend.Variable
+[90m04:45:28[0m DBG verifier done [36mbackend=[0mgroth16 [36mcurve=[0mbls12_381 [36mtook=[0m1.007156
+PROVED groth16 nonce=[551773464, 2107770721, 1767187018, 488979501] public=0x74616369742d74617869732d73746174656d656e742d76320200000046000000a736aa0000000000efad70a0cb7dfa2c3833d6adff4fd90e8f36fb2a4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459020080d8db7000000000 (4254.7s)
+[90m04:45:28[0m [33mWRN[0m [1mignoring uninitialized slice[0m [36mslice name=[0mVars [36mslice type=[0m[]frontend.Variable
+[90m04:45:28[0m [33mWRN[0m [1mignoring uninitialized slice[0m [36mslice name=[0mVars [36mslice type=[0m[]frontend.Variable
+[90m04:45:28[0m [33mWRN[0m [1mignoring uninitialized slice[0m [36mslice name=[0mVars [36mslice type=[0m[]frontend.Variable
+[90m04:45:28[0m DBG verifier done [36mbackend=[0mgroth16 [36mcurve=[0mbls12_381 [36mtook=[0m1.151506
+VERIFIED by the SDK
+== 04:45:37 export
+public inputs ['2115969128478399634907240605430028406325294263465108511644286294932547939', '6986855957219351341418307616881740822101610428686448042650416126223124150322', '0', '83960146348496814183195590144795274058764451818716359375255161226434597714', '5464499719326699638588216102304955437']
+14 export-proof.txt
+DONE proof run ended

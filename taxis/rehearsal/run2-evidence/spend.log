@@ -1,0 +1,18 @@
+  sequences to 32: 17,179,869,184 tries in 13 s, 23 solver reports, none in its blocks
+  sequences to 64: 34,359,738,368 tries in 26 s, 46 solver reports, none in its blocks
+  sequences to 96: 51,539,607,552 tries in 39 s, 65 solver reports, none in its blocks
+  sequences to 128: 68,719,476,736 tries in 52 s, 81 solver reports, none in its blocks
+  sequences to 160: 85,899,345,920 tries in 65 s, 93 solver reports, none in its blocks
+  sequences to 192: 103,079,215,104 tries in 79 s, 109 solver reports, none in its blocks
+parent {"txid": "fd4b7b9c2d9dee4accba23b2c6433f324ad4e8f0100bc269b68b2f5d1f396627", "wtxid": "26779e8da3087d148608dbc07446a522b84a59e1c5c68e5cbb0d9a1380ad1ba2", "vsize": 1143, "weight": 4570, "witness_items": 52}
+refused: forged opening, last maker | min relay fee not met
+refused: ordinary key missing one share | min relay fee not met
+refused: last block opened with another maker's openings | min relay fee not met
+refused: last maker's component missing | min relay fee not met
+refused: same witness, one satoshi less to the opener | dust
+Traceback (most recent call last):
+  File "/root/reh/signet_spend.py", line 190, in <module>
+    spend(work, Q, *sys.argv[3:8])
+  File "/root/reh/signet_spend.py", line 166, in spend
+    ch = pay['change']
+KeyError: 'change'

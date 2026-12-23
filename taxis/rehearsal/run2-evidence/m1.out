@@ -1,0 +1,5 @@
+encode the statement: 674.8 s
+encrypt and write the seed: 2789.7 s
+shareBlock(seed 0x4749821f1abfa8fbd8c1ff3caafd1f29220fd3cc9fc7d47ba12b3050baeac459, point 0x0215d77ea6fe2b1bd60109983bfd2ab668d24e4375a185bc7950b8aeea03dee341, proof 0x7bf0e9b058115afa3c98239614a0c705db72b062cf8e3da56a7bebbe07f3bab975afc62425982dda202e476624031791a6fe9e0c3bee8c37e962fb7135658cee, uri <where m1.lock is posted>, comRoot 0xf62c16a1586d94888c14267f8e2cfd31c436dcd4e31dfaf6be6a02147138e311)
+commitment 7977cefce200b5687b40ed45dfc6e17d1a8bfcb71d8552f59a5f7f2ba16d6598
+exit 0 secs 3472

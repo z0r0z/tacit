@@ -24,7 +24,7 @@ case $1 in
     echo "program (call) $(cast call $G 'listBlocks(bytes32,bytes)(bytes32)' $SEED $C --from $USER)"
     send user.key $G 'listBlocks(bytes32,bytes)' $SEED $C ;;
   reserve)
-    send user.key $G 'reserve(bytes32,address,bytes32,address,uint256)' $2 $USER 0x0000000000000000000000000000000000000000000000000000000000000000 $TAC 1000000000000000000 ;;
+    send user.key $G 'reserve(bytes32,address,bytes32,address,uint256)' $2 $USER 0x0000000000000000000000000000000000000000000000000000000000000000 $TAC 2000000000000000000 ;;
   deposit)
     DJ=$3; a() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$DJ" $1; }
     send user.key $G 'deposit(bytes32,bytes,bytes,uint256,bytes,bytes,uint256,uint256)' $2 0x "$(a headers)" "$(a height)" "$(a rawTx)" "$(a proof)" "$(a index)" 0 ;;
