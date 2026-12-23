@@ -105,7 +105,8 @@ on Bitcoin, when its fees are spent and its TAC waits out the timelock. The refe
 its `/info` and its signed ad carry `anyTac: true`. A provider that says nothing of it is taken to screen. A provider run from the
 `/fast/` page has a switch for it ("Take TAC that came out of the shielded pool", on by default): switched off, it leaves `anyTac` out
 of its terms and refuses a lock that spends a note the bridge's proof cannot follow, before it takes the lock (`policy.screen` in
-`dapp/fastbridge-el.js`, built from the same check the page uses). The LP daemon has no such switch: it takes any TAC and says so.
+`dapp/fastbridge-el.js`, built from the same check the page uses). The LP daemon takes any TAC and says so,
+unless its operator sets a price and a limit for such notes (`stuck`, `fastbridge-lp/README.md`).
 
 The holder never picks a kind of TAC. The page sends each lock to the best provider that takes what it must spend (`begin` in
 `dapp/fast/wire.js`). Notes the proof follows go to any provider; a provider that screens is given only such notes, looked at before
@@ -263,9 +264,12 @@ kept on top of its fee. A provider that takes any TAC (`anyTac`) needs none, and
   be read still asks again, so a price never buys a guess.
 - **Page.** When every provider turns a history away, the page asks those that name a price for it (`quoteAll(..., { lineage: true })`), shows the quote with
   a line saying why it costs more, and locks as for any quote (`takesAny` is true for a lineage quote). The press asks again at the same kind of price.
+- **A history too long.** A note with more transfers than the proof folds passes the screen above. A provider that has the same price for it says so in its plain
+  quote (`longPriced: true`, not in the ad, so no page hides it): the page then treats such a note as one the proof cannot follow, and asks for the price. The lock and
+  the take each add a transfer, so a note counts as too long from 254. A page that does not read the member locks as it always did.
 - **Rollout.** Ads with an unknown member are hidden from a page that does not know it, so the order is: ship the page and the board's `AD_MEMBERS` first, let
   the cached pages age out (the service worker updates within a visit or two), and only then let providers advertise `lineageBps`. Nothing advertises it yet.
-- **Provider setting.** In the `/fast/` provider panel, with "Take TAC that came out of the shielded pool" switched off, an "Extra fee for them, %" field appears (0.01 to 50, two places; blank keeps refusing). It is kept for the key and sent with the start, and the ad and `/info` then carry `lineageBps`. The LP daemon takes any TAC and has no such switch, so it needs none.
+- **Provider setting.** In the `/fast/` provider panel, with "Take TAC that came out of the shielded pool" switched off, an "Extra fee for them, %" field appears (0.01 to 50, two places; blank keeps refusing). It is kept for the key and sent with the start, and the ad and `/info` then carry `lineageBps`. The LP daemon has the same price, with a limit on what it holds, as `stuck` in its config (`fastbridge-lp/README.md`).
 - **Not done.** The Bridge tab's use of a lineage quote
   (`dapp/fast/route.js` still says "the providers online do not take this note's history"), and what a provider does with the notes it then holds (they can
   only be traded on Bitcoin: the notes buyer, or its own book).

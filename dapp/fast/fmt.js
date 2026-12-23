@@ -38,7 +38,7 @@ export const timelockText = (csvBlocks) => {
 export const highFee = (q) => (q.highFee != null ? !!q.highFee : BigInt(q.fee) * 10000n > BigInt(q.btcValue) * FEE_WARN_BPS);
 
 // Why a lock was not built: no provider online takes TAC whose history passes through something the bridge's proof does not follow.
-const THROUGH = { shielded: 'a move through Bitcoin’s shielded pool', pool: 'a pool or farm trade on Bitcoin', arrived: 'TAC that came over from Ethereum' };
+const THROUGH = { shielded: 'a move through Bitcoin’s shielded pool', pool: 'a pool or farm trade on Bitcoin', arrived: 'TAC that came over from Ethereum', long: 'more transfers than the bridge can carry' };
 export function lineageText(e) {
   const refused = (e && e.refused) || [], kinds = [...new Set(refused.map((r) => THROUGH[r.through] || 'a transaction'))];
   const sum = refused.reduce((s, r) => s + BigInt(r.amount || 0), 0n), left = e && e.left != null ? BigInt(e.left) : 0n;

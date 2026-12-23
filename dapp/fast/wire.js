@@ -110,6 +110,11 @@ export function lineageScreen(vet) {
   };
 }
 
+// A provider that has a price for a history the proof cannot follow may have the same one for a history too long for it, and says so in its quote (`longPriced`). Its
+// lock and its take each add a transfer, so a note is too long for it two short of what the proof folds (255). Such a note is one its plain quote does not take.
+const MAX_NOTE_HOPS = 253;
+export const longUnfollowed = (verdicts) => new Map([...verdicts].map(([id, v]) => [id, v && (v.state === 'long' || (v.state === 'traced' && v.hops > MAX_NOTE_HOPS)) ? { ...v, state: 'unprovable', through: 'long' } : v]));
+
 // The counter of a provider from the reference kept with its swaps: one that serves HTTP, or one reached through a board.
 export function counterFor(ref, { fetchImpl = (...a) => fetch(...a), call = {} } = {}) {
   if (ref && ref.kind === 'http') return makeHttpCounter({ base: ref.base, fetchImpl });
@@ -201,7 +206,8 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // TAC (`terms.anyTac`) is given whatever covers the amount, with no look at all. So a holder never picks a kind of TAC: the lock goes
   // to the best provider that takes what it must spend.
   const takesAny = (x) => !!(x.quote && x.quote.lineage === true) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
-  const pool = async (quotes, only, any = false, onProgress = null) => {
+  const pricesLong = (x) => !takesAny(x) && !!(x.quote && x.quote.longPriced === true);
+  const pool = async (quotes, only, any = false, onProgress = null, long = false) => {
     const all = await notes();
     let tiers;
     if (only) {
@@ -214,16 +220,16 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     if (!quotes.length || (!vet && !any)) return tiers[0];
     const client = market.clientFor(quotes[0].provider.ref), amount = quotes[0].quote.btcValue;
     const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), amount); return p && p.notes; };
-    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }));
+    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : async (ns) => { const v = await vet(ns, { onProgress }); return long ? longUnfollowed(v) : v; });
   };
   // The quotes are tried best first, each with the notes its provider takes; one whose notes the bridge's proof cannot follow is passed
   // over for a provider that takes any TAC, and when there is none the holder is told (code 'lineage') and nothing is locked.
   async function begin(quotes, only, onProgress) {
     const plans = new Map();
-    const planFor = (any) => { if (!plans.has(any)) plans.set(any, pool(quotes, only, any, onProgress).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(any); };
+    const planFor = (any, long) => { const k = `${any}|${long}`; if (!plans.has(k)) plans.set(k, pool(quotes, only, any, onProgress, long).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(k); };
     let refused = null, last = null;
     for (const x of quotes) {
-      const plan = await planFor(takesAny(x));
+      const plan = await planFor(takesAny(x), pricesLong(x));
       if (plan.error) { if (plan.error.code === 'lineage') { refused ||= plan.error; continue; } throw plan.error; }
       try { return await market.start({ quotes: [x], notes: plan.notes }); } catch (e) {
         last = e;
@@ -279,8 +285,8 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     sweepOffer, startSweep, maxNow,
     // what the lock would cost on Bitcoin for a quote and whether the address can pay it (nothing is stored or sent)
     cost: async ({ quote, provider, only, onProgress }) => {
-      const ref = provider ? provider.ref : null, p = provider || { ref };
-      return market.clientFor(ref).cost({ quote, notes: await pool([{ provider: p, quote }], only, takesAny({ provider: p }), onProgress) });
+      const ref = provider ? provider.ref : null, x = { provider: provider || { ref }, quote };
+      return market.clientFor(ref).cost({ quote, notes: await pool([x], only, takesAny(x), onProgress, pricesLong(x)) });
     },
     start: async ({ quotes, only, onProgress }) => begin(quotes, only, onProgress),
     // Which providers could take a lock for `units` of this key's TAC: 'all' (it can be built from notes the bridge's proof follows, so any
