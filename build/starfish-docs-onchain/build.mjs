@@ -10,14 +10,19 @@
 //   node build/starfish-docs-onchain/build.mjs --chunks   also write out/chunkNN.initcode.hex (the data-contract creation code, git-ignored)
 //   node build/starfish-docs-onchain/build.mjs --check    change nothing; exit 1 if dist/ is not what the docs pages now build to
 //
-// The same three source files and the same jsdom version (package-lock.json) give the same bytes: nothing here reads the clock, the git commit or
+// The same three source files give the same bytes under either jsdom below: nothing here reads the clock, the git commit or
 // the network. The sources' SHA-256 are written into the page, so the snapshot says which version of the docs it is.
-import { JSDOM } from 'jsdom';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// jsdom: the repo root lists jsdom 30 (Node 22+) as a dev dependency, which a CI run on Node 20 (`npm ci --omit=dev`) does not install; tests/ lists
+// jsdom 24 (Node 18+), which it does. The first that loads is used: both give the same bytes (`node build/starfish-docs-onchain/build.mjs --check` passes under each).
+const { JSDOM } = await (async () => {
+  try { const m = await import('jsdom'); return m.JSDOM ? m : m.default; } catch { return createRequire(new URL('../../tests/', import.meta.url))('jsdom'); }
+})();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
