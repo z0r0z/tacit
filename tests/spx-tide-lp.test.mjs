@@ -76,6 +76,25 @@ await check('the bound is always set and tight: 30 bps, 10 bps on the thin TAC/E
   for (const bad of [0n, -1n, 101n, 5000n]) assert.throws(() => L.underQuote(1n, bad), /between 0.01% and 1%/);
   assert.deepEqual(L.joinWarnings(slots[4], 2n * 10n ** 18n).length, 1); assert.deepEqual(L.joinWarnings(slots[4], 10n ** 18n), []); assert.deepEqual(L.joinWarnings(slots[1], 50n * 10n ** 18n), []);
 });
+await check('a failure is told in plain words: the page\'s and the wallet\'s own sentences pass, a status, a parse error, a node\'s name or JSON never do', () => {
+  const P = Off.plainError, said = (m) => Object.assign(new Error(m), { said: true });
+  // their own sentences, as they are (a said error may tell a step before it was sent, which a flat "Nothing was sent" would deny)
+  assert.equal(P(said('You cancelled the deposit in your wallet. No funds moved.')), 'You cancelled the deposit in your wallet. No funds moved.');
+  assert.equal(P(said('Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.')), 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.');
+  assert.equal(P(Object.assign(new Error('User rejected the request.'), { code: 4001 })), 'Cancelled. Nothing was sent.');
+  assert.equal(P(new Error('Cancelled. Nothing was sent.')), 'Cancelled. Nothing was sent.');
+  assert.equal(P(Object.assign(new Error('MetaMask Tx Signature: User denied transaction signature.'), { code: 'ACTION_REJECTED' })), 'Cancelled. Nothing was sent.');
+  const raw = [new Error('http 503'), new SyntaxError('Unexpected token \'<\', "<html>clou"... is not valid JSON'), new Error('header not found'), new TypeError('Failed to fetch'), new TypeError('Load failed'),
+    new Error('The Starfish node returned 503.'), new Error('{"code":-32000,"message":"insufficient funds for gas * price + value"}'), new Error('execution reverted: 0x08c379a0'), new Error('Internal JSON-RPC error.'),
+    new Error('rpc timeout'), Object.assign(new Error('boom'), { status: 502 }), new Error('Cannot read properties of undefined (reading \'then\')'), 'plain string', null, undefined, {}];
+  for (const e of raw) for (const what of ['read', 'send']) {
+    const t = P(e, what);
+    assert.ok(/^[A-Z].*[.!?]$/.test(t) && !/http|Unexpected|<|JSON|header not found|Failed to fetch|Load failed|node returned|[{}]|0x|rpc|undefined|reading|boom|reverted|status/i.test(t), `${what}: ${String(e?.message ?? e)} -> ${t}`);
+  }
+  assert.match(P(new Error('http 503'), 'read'), /Ethereum could not be read/); assert.match(P(new Error('http 503'), 'send'), /nothing was sent/);
+  assert.ok(P(said('x'.repeat(400) + '.'), 'read').length < 120, 'a long message is not shown');
+  assert.ok(!/0x[0-9a-f]{8}/i.test(P(said('The relay answered: 0xdeadbeefcafe0000.'), 'send')), 'hex in a message is never shown');
+});
 await check('typed amounts parse exactly, and refuse more places than the token has', () => {
   assert.equal(L.parseUnits('1.5', 18), 1_500_000_000_000_000_000n); assert.equal(L.parseUnits('0.00000001', 8), 1n); assert.equal(L.parseUnits('.5', 8), 50_000_000n);
   for (const bad of ['', '.', 'abc', '1.123456789', '-1', '1e5', '1,5']) assert.equal(L.parseUnits(bad, 8), null, bad);

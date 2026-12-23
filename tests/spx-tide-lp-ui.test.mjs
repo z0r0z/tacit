@@ -16,12 +16,13 @@ const ME = '0x' + '5a'.repeat(20);
 
 // the chain, answering the reads the panel makes, and noting each
 const reads = [];
+let failWith = null;   // set to an error: the quote read then fails with it
 const wethFirst = (d) => BigInt(d.weth) < BigInt(d.slots[1].token);
 const chain = {
   rpc: async (m, p) => { reads.push([m]); if (m === 'eth_getCode') return '0x6001'; if (m === 'eth_call') return '0x' + word(1); throw new Error('unexpected ' + m); },
   read: async (to, data) => {
     const s = data.slice(2, 10); reads.push(['read', to, s]);
-    if (s === sel.quoteInV2) return '0x' + word(5_000_000_000n);
+    if (s === sel.quoteInV2) { if (failWith) throw failWith; return '0x' + word(5_000_000_000n); }
     if (s === sel.lpPerUnit) return '0x' + word(1_000_000n);
     if (s === sel.quoteOut) return '0x' + word(2n * 10n ** 18n);
     if (s === sel.boxCodeHash) return '0x' + '11'.repeat(32);
@@ -132,6 +133,20 @@ await check('a dead-end payout address is refused with no button, and nothing is
   assert.equal(calls.send.length, 1);
   type(to, ''); await sleep(500); await tick();
   assert.equal(btn(root, 'TAKE IT OUT').disabled, false);
+});
+await check('a failing Ethereum read is told in plain words: never a status, a parse error, a node name or raw JSON', async () => {
+  const input = root.querySelector('input[aria-label="Amount to pay"]');
+  const raw = [new Error('http 503'), new SyntaxError('Unexpected token \'<\', "<html>clou"... is not valid JSON'), new Error('header not found'), new TypeError('Failed to fetch'),
+    new Error('{"code":-32000,"message":"execution reverted","data":"0x08c379a0000000000000000000000000000000000000000000000000000000000000002"}'), new Error('rpc eth_call: 0x08c379a0 reverted')];
+  let k = 0;
+  for (const err of raw) {
+    failWith = err; type(input, `0.${++k}`); await sleep(500); await tick();
+    const t = text(root);
+    assert.ok(!/http|Unexpected|<html|header not found|Failed to fetch|[{}]|0x[0-9a-f]{6}|execution reverted|rpc |SyntaxError|TypeError/i.test(t), `raw text shown for ${err.message}: ${t.slice(0, 200)}`);
+    assert.match(t, /could not be read|Try again/, `no plain words for ${err.message}`);
+  }
+  failWith = null; type(input, '1'); await sleep(500); await tick();
+  assert.match(text(root), /YOU GET, AT LEAST/, 'the quote comes back once Ethereum answers');
 });
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);

@@ -97,6 +97,20 @@ const lc = (x) => String(x).toLowerCase();
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+// What a person is told of a failure: the sentence the page or the wallet made for them, or one of ours; never a status line, a parser's complaint, a JSON-RPC body, a
+// node's name or hex. `what`: 'read' for something asked of Ethereum or the node (nothing was sent), 'send' for a step that sends (the wallet's own words, "Nothing was sent",
+// are used when it has them).
+const CANCELLED = /user (rejected|denied|cancell?ed)|rejected the request|request (was )?rejected|denied transaction|cancell?ed|declined/i;
+const RAW = /[{}<>[\]]|0x[0-9a-f]{8,}|https?:|\bundefined\b|\bNaN\b|\bat \S+:\d+|Unexpected|is not valid|JSON|Failed to fetch|NetworkError|Load failed|\bECONN|ETIMEDOUT|\brpc\b|header not found|\bhttp \d{3}\b|\bnode returned \d|SyntaxError|TypeError|ReferenceError|execution reverted|\bstatus\b \d/i;
+export function plainError(e, what = 'send') {
+  const m = String(e?.message ?? e ?? '').replace(/\s+/g, ' ').trim();
+  const plain = m.length <= 320 && !RAW.test(m) && /^[A-Z0-9].*[.!?…]$/.test(m);
+  if (e?.said && plain) return m;   // made for the reader (it may say a step before it was sent: kept as it is)
+  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || CANCELLED.test(m)) return 'Cancelled. Nothing was sent.';
+  if (plain) return m;
+  return what === 'read' ? 'Ethereum could not be read just now. Try again in a moment.' : 'That did not go through, and nothing was sent. Try again in a moment.';
+}
 const shortAddr = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
 const sum = (xs, f = (x) => x) => xs.reduce((a, x) => a + BigInt(f(x) ?? 0), 0n);
 
@@ -597,7 +611,7 @@ export function mountTide(root, host) {
       });
       S.done = job; writeJob(pub, null); S.job = null;
       say('');
-    } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e)); }
+    } catch (e) { say(plainError(e)); }
     S.busy = false; look();
   };
   const askMove = (x) => globalThis.confirm(x.kind === 'tip'
@@ -607,7 +621,7 @@ export function mountTide(root, host) {
   const act = async (fn) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
-    try { await fn(); } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e)); }
+    try { await fn(); } catch (e) { say(plainError(e)); }
     S.busy = false; S.boxesAt = 0; look();
   };
   const walletNow = async () => {

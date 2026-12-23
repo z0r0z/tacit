@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them.
-import { TIDE, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, el } from '/spx/tide.js?cb=6cf1cf5f';
+import { TIDE, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el } from '/spx/tide.js?cb=6cf1cf5f';
 import { slotsOf, shown, quoteJoin, join, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, joinWarnings, parseUnits, shareOf, KIND, UNIT } from '/spx/tide-lp.js?cb=c5f481cf';
 
 const EXTRA = `
@@ -24,7 +24,7 @@ const EXTRA = `
 
 const READ_EVERY = 60e3;
 const slotShown = (slots) => shown(slots)[0] || null;
-const say2 = (e) => (e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e));
+const say2 = (e, what = 'send') => plainError(e, what);
 const shortAddr = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
 
 /// Draws the panel into `root`. `host` is the page's (pub, root, canResign, resign, address, provider). Called again it repaints.
@@ -88,7 +88,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
         if (seq !== qSeq) return;
         q.worth = null;
         S.quote = q;
-      } catch (e) { if (seq !== qSeq) return; S.qErr = say2(e); }
+      } catch (e) { if (seq !== qSeq) return; S.qErr = say2(e, 'read'); }
       paint();
     }, 350);
     paint();
@@ -107,7 +107,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
       const to = (S.to || h().address()).trim();
       const plan = await planLeave({ c: chainOf(), dep, slot, units, kind: S.kind, recipient: to, settler: h().address(), paid, keccak: S.d.keccak_256, sel: S.sel, rand: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)) });
       if (seq === pSeq) S.plan = plan;
-    } catch (e) { if (seq === pSeq) S.pErr = say2(e); }
+    } catch (e) { if (seq === pSeq) S.pErr = say2(e, 'read'); }
     paint();
   }
 
