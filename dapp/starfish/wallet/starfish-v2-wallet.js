@@ -1599,8 +1599,10 @@ async function announce(spent, options = {}, wait = true) {
     // leader request is retrying. Exclude it until that reply is saved,
     // then release the lock before any receipt polling.
     const { posted, record, unsaved } = short && options.pending?.kind === 'send'
-      ? await withPostLock(short, () => {
-        checkSendLock(short);
+      ? await withPostLock(short, lock => {
+        // Send and Combine just checked before calling announce. Only
+        // waiting for a browser lock yields before the draft is saved.
+        if (lock) checkSendLock(short);
         return postProof(payload, short, options);
       })
       : await postProof(payload, short, options);
@@ -2572,7 +2574,7 @@ async function withPostLock(short, post) {
   }
   return locks.request(pendingKey(short), { ifAvailable: true }, lock => {
     if (!lock) throw said('Another tab is waiting for the leader or wallet. Refresh after it finishes. Nothing was posted here.');
-    return post();
+    return post(lock);
   });
 }
 
