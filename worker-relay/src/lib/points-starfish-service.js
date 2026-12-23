@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress } from 'viem';
 import { readJson } from './http-json.js';
-import { DAY, BUILTIN_EXCLUDED, attribute, extraAt, nextCurve, decodeCaps, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
+import { DAY, UNIT, BUILTIN_EXCLUDED, attribute, extraAt, nextCurve, decodeCaps, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
 
 const DEPOSITED = parseAbiItem('event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from)');
 const PUBLISHED = parseAbiItem('event Published(uint256 indexed height, bytes publicValues, (bytes leaves, bytes memos, bytes32[] nullifiers, bytes32[] anchors, bytes deposits, bytes exits, address[] refunds, bytes migrations, bytes migrationTotals) lists)');
@@ -16,6 +16,7 @@ const CAPS_TOPIC = toEventSelector(parseAbiItem('event CapsSet(bytes32 caps, uin
 const ORACLE_ABI = parseAbi(['function spot() view returns (uint256)']);
 const FEED_ABI = parseAbi(['function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)']);
 const WSTETH_ABI = parseAbi(['function getStETHByWstETH(uint256) view returns (uint256)']);
+const ERC20_ABI = parseAbi(['function balanceOf(address) view returns (uint256)']);
 const WAD = 10n ** 18n;
 
 // The excluded addresses: the built-in public ones, the service's other exclusions, and the private list (a file, an env var or both).
@@ -52,6 +53,8 @@ export async function priceWeiAt(client, asset, block, p) {
 export const bindMessage = (box, address) => `Tacit Starfish points\nDeposits from box ${box.toLowerCase()} count for ${address.toLowerCase()}`;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
+// An ordinary account has no code, or only the pointer an EIP-7702 delegation leaves (0xef0100 and the delegate's address): that is still a wallet someone signs with.
+const isPlain = (code) => !code || code === '0x' || /^0xef0100[0-9a-fA-F]{40}$/.test(code);
 const HASH = /^0x[0-9a-fA-F]{64}$/;
 
 export function createStarfish({ db, client, params, excluded, chunk = 2000, maxChunksPerCycle = 25, nowSec = () => Math.floor(Date.now() / 1000), log = () => {} }) {
@@ -72,9 +75,13 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       block INTEGER NOT NULL, log_index INTEGER NOT NULL, time INTEGER NOT NULL, caps_json TEXT NOT NULL, prices_json TEXT NOT NULL,
       PRIMARY KEY (block, log_index)
     );
+    CREATE INDEX IF NOT EXISTS sf_deposits_refund ON sf_deposits (refund);
     CREATE TABLE IF NOT EXISTS sf_binds (box TEXT PRIMARY KEY, address TEXT NOT NULL, signature TEXT NOT NULL, time INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS sf_claims (tx_hash TEXT PRIMARY KEY, box TEXT NOT NULL, payer TEXT NOT NULL, source TEXT NOT NULL, time INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sf_claims (tx_hash TEXT PRIMARY KEY, box TEXT NOT NULL, payer TEXT NOT NULL, source TEXT NOT NULL, time INTEGER NOT NULL, block INTEGER);
+    CREATE INDEX IF NOT EXISTS sf_claims_box ON sf_claims (box);
   `);
+  // A claim stored before its funds were checked has no block, and counts for nothing until it is checked (reviewBoxes, or a claim of the same transaction).
+  if (!db.prepare('PRAGMA table_info(sf_claims)').all().some((c) => c.name === 'block')) db.exec('ALTER TABLE sf_claims ADD COLUMN block INTEGER');
   const getMeta = (k) => db.prepare('SELECT value FROM sf_meta WHERE key = ?').get(k)?.value ?? null;
   const setMeta = (k, v) => db.prepare('INSERT INTO sf_meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(k, v);
   const insDeposit = db.prepare(`INSERT OR IGNORE INTO sf_deposits VALUES (@block, @logIndex, @time, @txHash, @key, @asset, @shares, @amount, @refund, @payer, @why, @priceWei)`);
@@ -199,10 +206,31 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     return snap;
   }
 
-  // ---- boxes: a deposit a box made has no signer to credit, so its payer is who bound the box before it was funded, or who sent it the funds
-  // (a claim by transaction, or the explorer's list of what the box was sent). The earliest of them counts; a bind comes first.
+  // ---- boxes: a deposit a box made has no signer to credit, so its payer is who bound the box before it was funded, or who paid for it (a claim by
+  // transaction, or the explorer's list of what the box was sent). A bind comes first, then the earliest funding.
+  // A box's deposit is matched to the transfer that funded it: the deposit's own asset, mined no later than the deposit, and at least 99% of its
+  // amount (the rest allows for small extra sends that landed in the same deposit). Claims count in the order their funds arrived.
+  const COVER_NUM = 99n, COVER_DEN = 100n;
+  const firstDeposit = (box) => db.prepare(`SELECT block, log_index AS logIndex, time, asset, amount FROM sf_deposits WHERE refund = ? AND why LIKE 'box%' ORDER BY block, log_index LIMIT 1`).get(box) ?? null;
+  const covers = (dep, asset, amount, block) => !!dep && asset === dep.asset && Number(block) <= dep.block && BigInt(amount) * COVER_DEN >= BigInt(dep.amount) * UNIT * COVER_NUM;
+  const assetOf = (token) => { const t = String(token).toLowerCase(); for (const [a, addr] of Object.entries(p.tokens)) if (String(addr).toLowerCase() === t) return Number(a); return null; };
+  // What a transaction its signer `from` made moved into other addresses: ETH sent to its `to`, and ERC-20 transfers of the chain's tokens that `from` made.
+  const movedBy = (tx, receipt, from) => {
+    const sums = new Map();
+    const add = (box, asset, amount) => { const k = `${box}:${asset}`; sums.set(k, (sums.get(k) ?? 0n) + amount); };
+    if (tx.to && tx.value > 0n) add(tx.to.toLowerCase(), 1, tx.value);
+    for (const l of receipt.logs || []) {
+      if (l.topics?.[0] !== TRANSFER || l.topics.length !== 3 || `0x${l.topics[1].slice(26)}`.toLowerCase() !== from) continue;
+      const asset = assetOf(l.address);
+      if (asset !== null) add(`0x${l.topics[2].slice(26)}`.toLowerCase(), asset, BigInt(l.data));
+    }
+    return [...sums].map(([k, amount]) => { const [box, asset] = k.split(':'); return { box, asset: Number(asset), amount }; });
+  };
+  // Only a claim whose funds were checked (it has the block they arrived in) counts. A claim stored before that check has none until reviewBoxes
+  // or a new claim of the same transaction checks it.
+  const claimOrder = (a, b) => a.block - b.block || a.time - b.time || (a.tx_hash < b.tx_hash ? -1 : 1);
   const boxPayer = (box) => db.prepare('SELECT address FROM sf_binds WHERE box = ?').get(box)?.address
-    ?? db.prepare('SELECT payer FROM sf_claims WHERE box = ? ORDER BY time, tx_hash LIMIT 1').get(box)?.payer ?? null;
+    ?? db.prepare('SELECT payer FROM sf_claims WHERE box = ? AND block IS NOT NULL ORDER BY block, time, tx_hash LIMIT 1').get(box)?.payer ?? null;
   async function resolveBoxes() {
     const open = db.prepare(`SELECT block, log_index AS logIndex, asset, refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL`).all();
     const upd = db.prepare('UPDATE sf_deposits SET payer = ?, why = ?, price_wei = ? WHERE block = ? AND log_index = ?');
@@ -224,8 +252,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
   }
   const isBox = (a) => !!db.prepare(`SELECT 1 FROM sf_deposits WHERE refund = ? AND why LIKE 'box%'`).get(a);
 
-  /// A person's word, signed before the box is funded, that its deposits are theirs. Refused for a box that has been funded or has deposited:
-  /// by then its address is public, and anyone could say it was theirs.
+  /// A person's word, signed before the box is funded, that its deposits are theirs. Refused for a box that has been funded (with ETH or any of
+  /// the chain's tokens) or has deposited: by then its address is public, and anyone could say it was theirs.
   async function bind({ box, address, signature }) {
     if (!ADDR.test(String(box)) || !ADDR.test(String(address)) || !/^0x[0-9a-fA-F]{130}$/.test(String(signature))) return { status: 400, body: { error: 'a box, an address and a signature are needed' } };
     box = box.toLowerCase(); address = address.toLowerCase();
@@ -234,8 +262,12 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     if (who !== address) return { status: 400, body: { error: 'the signature is not from that address' } };
     const have = db.prepare('SELECT address FROM sf_binds WHERE box = ?').get(box);
     if (have) return have.address === address ? { status: 200, body: { ok: true, box, address } } : { status: 409, body: { error: 'this box is bound to another address' } };
-    const [code, balance] = await Promise.all([client.getCode({ address: box }), client.getBalance({ address: box })]);
-    if ((code && code !== '0x') || balance > 0n || isBox(box) || db.prepare('SELECT 1 FROM sf_deposits WHERE refund = ?').get(box)) {
+    let code, balance, held;
+    try {
+      [code, balance, held] = await Promise.all([client.getCode({ address: box }), client.getBalance({ address: box }),
+        Promise.all(Object.values(p.tokens).map((token) => client.readContract({ address: token, abi: ERC20_ABI, functionName: 'balanceOf', args: [box] })))]);
+    } catch { return { status: 503, body: { error: 'could not read the box from the chain, try again' } }; }
+    if ((code && code !== '0x') || balance > 0n || held.some((b) => b > 0n) || isBox(box) || db.prepare('SELECT 1 FROM sf_deposits WHERE refund = ?').get(box)) {
       return { status: 409, body: { error: 'this box has been funded already, so it can no longer be linked' } };
     }
     db.prepare('INSERT INTO sf_binds VALUES (?, ?, ?, ?)').run(box, address, signature.toLowerCase(), nowSec());
@@ -243,58 +275,117 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
   }
 
   /// A claim by transaction: the transaction that sent a box its funds, from an ordinary account straight to the box (ETH), or a token transfer from
-  /// the account that signed it. The credit goes to the sender, so anyone may submit it. The box must already have deposited.
+  /// the account that signed it. It must have moved the deposit's own asset, no later than the deposit landed, and (nearly) all of its amount: a
+  /// funding in several transfers is credited by the explorer path, which adds them up. The credit goes to the sender, so anyone may submit it.
+  /// The box must already have deposited.
   async function claim({ tx: hash }) {
     if (!HASH.test(String(hash))) return { status: 400, body: { error: 'a transaction hash is needed' } };
     hash = hash.toLowerCase();
-    if (db.prepare('SELECT 1 FROM sf_claims WHERE tx_hash = ?').get(hash)) return { status: 200, body: { ok: true, already: true } };
+    if (db.prepare('SELECT 1 FROM sf_claims WHERE tx_hash = ? AND block IS NOT NULL').get(hash)) return { status: 200, body: { ok: true, already: true } };
     const [tx, receipt] = await Promise.all([client.getTransaction({ hash }), client.getTransactionReceipt({ hash })]).catch(() => [null, null]);
     if (!tx || !receipt || receipt.status !== 'success') return { status: 404, body: { error: 'that transaction was not found, or it failed' } };
     const from = tx.from.toLowerCase();
-    let box = null;
-    if (tx.to && tx.value > 0n && isBox(tx.to.toLowerCase())) box = tx.to.toLowerCase();
-    else {
-      const t = (receipt.logs || []).find((l) => l.topics?.[0] === TRANSFER && l.topics.length === 3 && `0x${l.topics[1].slice(26)}`.toLowerCase() === from && isBox(`0x${l.topics[2].slice(26)}`.toLowerCase()));
-      if (t) box = `0x${t.topics[2].slice(26)}`.toLowerCase();
-    }
-    if (!box) return { status: 404, body: { error: 'that transaction did not fund a box that has deposited yet. If the deposit is still waiting for a block, try again after it lands.' } };
+    const moved = movedBy(tx, receipt, from).filter((m) => isBox(m.box));
+    if (!moved.length) return { status: 404, body: { error: 'that transaction did not fund a box that has deposited yet. If the deposit is still waiting for a block, try again after it lands.' } };
+    const hit = moved.find((m) => covers(firstDeposit(m.box), m.asset, m.amount, receipt.blockNumber));
+    if (!hit) return { status: 404, body: { error: 'that transaction did not pay for the box\'s deposit: it must send the deposit\'s own asset, no later than the deposit, and cover its amount. A deposit funded in several transfers is credited from the explorer\'s list.' } };
     if (excluded.has(from)) return { status: 403, body: { error: 'this address does not earn' } };
     const code = await client.getCode({ address: from });
-    if (code && code !== '0x') return { status: 403, body: { error: 'only an ordinary account that sent the funds itself can claim' } };
-    db.prepare('INSERT OR IGNORE INTO sf_claims VALUES (?, ?, ?, ?, ?)').run(hash, box, from, 'claim', nowSec());
+    if (!isPlain(code)) return { status: 403, body: { error: 'only an ordinary account that sent the funds itself can claim' } };
+    db.prepare('INSERT INTO sf_claims (tx_hash, box, payer, source, time, block) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tx_hash) DO UPDATE SET block = excluded.block')
+      .run(hash, hit.box, from, 'claim', nowSec(), Number(receipt.blockNumber));
     await resolveBoxes();
-    return { status: 200, body: { ok: true, box, address: boxPayer(box) } };
+    return { status: 200, body: { ok: true, box: hit.box, address: boxPayer(hit.box) } };
   }
 
-  /// Who sent the ETH to a box that has deposited and has no payer, from the explorer's list of its ordinary transactions (what contracts sent it
-  /// is not in that list: a Tornado withdrawal or a move from the old chain is never credited this way). Credited only when one account sent it all.
-  async function fromExplorer(key, fetchImpl = fetch) {
-    const open = db.prepare(`SELECT DISTINCT refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL AND NOT EXISTS (SELECT 1 FROM sf_claims c WHERE c.box = sf_deposits.refund)`).all().slice(0, 20);
+  /// Who paid for a box's deposit, from the explorer's list of what it was sent, for a box that has deposited and has no payer. It adds up what each
+  /// account sent in the deposit's asset up to the deposit's block, and credits an account only when exactly one of them covers the deposit's amount:
+  /// small sends from other accounts are not counted. (What contracts sent a box is not in the ETH list: a Tornado withdrawal or a move from the old chain is
+  /// never credited this way. A token's transfers must all be in transactions the account signed itself.)
+  const looked = new Map();
+  let lookSeq = 0;
+  // A call that hangs would hold up the whole scan loop, so each one is cut off after 20 seconds (and looked at again next cycle).
+  async function fromExplorer(key, rawFetch = fetch) {
+    const fetchImpl = (url) => rawFetch(url, { signal: AbortSignal.timeout(20_000) });
+    const open = db.prepare(`SELECT DISTINCT refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL AND NOT EXISTS (SELECT 1 FROM sf_claims c WHERE c.box = sf_deposits.refund AND c.block IS NOT NULL)`).all()
+      .filter(({ refund }) => !db.prepare('SELECT 1 FROM sf_binds WHERE box = ?').get(refund))
+      .sort((x, y) => (looked.get(x.refund) ?? 0) - (looked.get(y.refund) ?? 0)).slice(0, 20); // the ones looked at longest ago first, so boxes that cannot be credited do not hold the rest back
     for (const { refund } of open) {
-      if (db.prepare('SELECT 1 FROM sf_binds WHERE box = ?').get(refund)) continue;
+      looked.set(refund, ++lookSeq);
+      const dep = firstDeposit(refund);
+      if (!dep) continue;
       try {
-        const r = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=${refund}&startblock=0&endblock=99999999&sort=asc&apikey=${key}`)).json();
-        const list = Array.isArray(r?.result) ? r.result.filter((t) => String(t.to).toLowerCase() === refund && t.isError === '0' && BigInt(t.value) > 0n) : [];
-        let senders = new Set(list.map((t) => String(t.from).toLowerCase())), t = list[0];
-        if (!list.length) {
-          // A box funded with a token (TAC, DAI, wstETH): the transfers into it, credited when one ordinary account sent them all and
-          // signed the transaction itself (a contract's transfer, a router's or a pool's, is never credited this way).
-          await new Promise((r) => setTimeout(r, 250));
-          const tr = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&address=${refund}&startblock=0&endblock=99999999&sort=asc&apikey=${key}`)).json();
-          const tokens = new Set(Object.values(p.tokens).map((a) => a.toLowerCase()));
-          const into = Array.isArray(tr?.result) ? tr.result.filter((x) => String(x.to).toLowerCase() === refund && tokens.has(String(x.contractAddress).toLowerCase()) && BigInt(x.value) > 0n) : [];
-          senders = new Set(into.map((x) => String(x.from).toLowerCase()));
-          if (senders.size !== 1) continue;
-          t = into[0];
-          const from = String(t.from).toLowerCase();
-          const [tx, code] = await Promise.all([client.getTransaction({ hash: t.hash }), client.getCode({ address: from })]);
-          if (String(tx?.from).toLowerCase() !== from || (code && code !== '0x')) continue;
+        const token = dep.asset === 1 ? null : String(p.tokens[dep.asset] ?? '').toLowerCase();
+        if (dep.asset !== 1 && !token) continue;
+        const r = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=${token ? 'tokentx' : 'txlist'}&address=${refund}&startblock=0&endblock=${dep.block}&sort=asc&apikey=${key}`)).json();
+        const list = Array.isArray(r?.result) ? r.result.filter((t) => String(t.to).toLowerCase() === refund && (token ? String(t.contractAddress).toLowerCase() === token : t.isError === '0')
+          && BigInt(t.value) > 0n && Number(t.blockNumber) <= dep.block) : [];
+        const sums = new Map();
+        for (const t of list) {
+          const from = String(t.from).toLowerCase(), s = sums.get(from) ?? { sum: 0n, block: 0, hashes: new Set() };
+          s.sum += BigInt(t.value); s.block = Math.max(s.block, Number(t.blockNumber)); s.hashes.add(String(t.hash).toLowerCase()); sums.set(from, s);
         }
-        if (senders.size !== 1 || excluded.has(String(t.from).toLowerCase())) continue;
-        db.prepare('INSERT OR IGNORE INTO sf_claims VALUES (?, ?, ?, ?, ?)').run(String(t.hash).toLowerCase(), refund, String(t.from).toLowerCase(), 'explorer', nowSec());
+        const payers = [...sums].filter(([, s]) => covers(dep, dep.asset, s.sum, s.block));
+        if (payers.length !== 1) continue;
+        const [from, s] = payers[0];
+        if (excluded.has(from)) continue;
+        if (token) {
+          const code = await client.getCode({ address: from });
+          if (!isPlain(code)) continue;
+          const signers = await Promise.all([...s.hashes].map(async (h) => String((await client.getTransaction({ hash: h }))?.from).toLowerCase()));
+          if (signers.some((x) => x !== from)) continue;
+        }
+        db.prepare('INSERT OR IGNORE INTO sf_claims (tx_hash, box, payer, source, time, block) VALUES (?, ?, ?, ?, ?, ?)').run([...s.hashes].pop(), refund, from, 'explorer', nowSec(), s.block);
       } catch { /* looked at again next cycle */ }
       await new Promise((r) => setTimeout(r, 250));
     }
+  }
+
+  /// Goes over the boxes' credits again under the rule above. Every stored claim is read from the chain again: one that
+  /// paid for the deposit is kept (and stamped with the block its funds arrived in, so it counts), one that did not is dropped, and an explorer claim
+  /// is dropped to be worked out again by fromExplorer. A deposit credited by a claim that no longer stands goes to the claim that does, or back to
+  /// no one. By default it only reports; `apply` writes it. Binds are listed, never changed: a bind is a signature, and whether the box already held
+  /// funds when it was made is for a person to look at (the report gives its time against the deposit's).
+  async function reviewBoxes({ apply = false } = {}) {
+    const claims = db.prepare('SELECT tx_hash, box, payer, source, time, block FROM sf_claims').all();
+    const report = { claims: [], deposits: [], binds: [] };
+    const kept = [];
+    for (const c of claims) {
+      let verdict = 'invalid', block = null;
+      if (c.source === 'explorer') verdict = 'rederive';
+      else {
+        try {
+          const [tx, receipt] = await Promise.all([client.getTransaction({ hash: c.tx_hash }), client.getTransactionReceipt({ hash: c.tx_hash })]);
+          if (receipt.status === 'success' && tx.from.toLowerCase() === c.payer && movedBy(tx, receipt, c.payer).some((m) => m.box === c.box && covers(firstDeposit(c.box), m.asset, m.amount, receipt.blockNumber))) {
+            verdict = 'ok'; block = Number(receipt.blockNumber);
+          }
+        } catch { verdict = 'unknown'; block = c.block; }
+      }
+      report.claims.push({ tx: c.tx_hash, box: c.box, payer: c.payer, source: c.source, verdict });
+      if (verdict === 'ok' || (verdict === 'unknown' && block != null)) kept.push({ ...c, block });
+      if (apply) {
+        if (verdict === 'ok') db.prepare('UPDATE sf_claims SET block = ? WHERE tx_hash = ?').run(block, c.tx_hash);
+        else if (verdict !== 'unknown') db.prepare('DELETE FROM sf_claims WHERE tx_hash = ?').run(c.tx_hash);
+      }
+    }
+    const payerAfter = (box) => {
+      const bound = db.prepare('SELECT address FROM sf_binds WHERE box = ?').get(box)?.address;
+      const who = bound ?? kept.filter((c) => c.box === box).sort(claimOrder)[0]?.payer ?? null;
+      return who && !excluded.has(who) ? who : null;
+    };
+    const credited = db.prepare(`SELECT block, log_index AS logIndex, time, refund, payer FROM sf_deposits WHERE why = 'box-claim'`).all();
+    for (const d of credited) {
+      const to = payerAfter(d.refund);
+      if (to === d.payer) continue;
+      report.deposits.push({ block: d.block, logIndex: d.logIndex, day: Math.floor(d.time / DAY), box: d.refund, from: d.payer, to });
+      if (apply) db.prepare('UPDATE sf_deposits SET payer = ?, why = ? WHERE block = ? AND log_index = ?').run(to, to ? 'box-claim' : 'box', d.block, d.logIndex);
+    }
+    for (const b of db.prepare('SELECT box, address, time FROM sf_binds').all()) {
+      const dep = firstDeposit(b.box);
+      if (dep) report.binds.push({ box: b.box, address: b.address, boundAt: b.time, depositTime: dep.time, depositBlock: dep.block });
+    }
+    if (apply && report.deposits.length) snapKey = '';
+    return report;
   }
 
   async function cycle(explorerKey = null) {
@@ -312,7 +403,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
   }
 
   // params and excluded: what the ledger scores with, for lib/points-sfbucket.js, which pays from the same dayRows rows under the same terms.
-  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer, params: p, excluded };
+  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer, reviewBoxes, params: p, excluded };
 }
 
 // The service's part: opens the ledger, runs the scan on its own timer and answers GET /starfish (totals and every account) and
@@ -341,7 +432,11 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
     try { await sf.cycle(env.POINTS_STARFISH_ETHERSCAN_KEY || null); } catch (err) { log('Starfish scan cycle failed:', err?.shortMessage || err?.message || err); }
     if (!stopped) { timer = setTimeout(loop, 60_000); timer.unref?.(); }
   };
-  if (run) { log('Starfish deposit points on'); loop(); }
+  if (run) {
+    log('Starfish deposit points on');
+    if (!env.POINTS_STARFISH_ETHERSCAN_KEY) log('Starfish: no POINTS_STARFISH_ETHERSCAN_KEY, so a box funded without a claim or a link is not credited from the explorer');
+    loop();
+  }
   function handle(url, res, req) {
     if (req?.method === 'POST' && (url.pathname === '/starfish/box-bind' || url.pathname === '/starfish/box-claim')) {
       (async () => {
