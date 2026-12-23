@@ -100,6 +100,28 @@ test('a forced entry is waited for, recorded, and a second press does not pay ag
   assert.equal(sent, before + 1, 'no second transaction');
 });
 
+test('one endpoint is enough only where the page says so ("Trust only my own node"); nothing else lowers the two-endpoint rule', async () => {
+  const w = (n) => '0x' + word(n), to = '0x' + '11'.repeat(20);
+  try {
+    // the page says nothing: one answer is too few, for a contract setting and for a price
+    T.configure({ quorum: undefined, readEach: async () => [w(7)] });
+    await assert.rejects(T.readWordQuorum(to, 'abcdef01'), /Too few Ethereum endpoints agreed/);
+    await assert.rejects(T.readAgreedWord(to, 'abcdef01'), /Too few Ethereum endpoints answered for a price/);
+    // the page says one is enough: the one answer is taken
+    T.configure({ quorum: () => 1, readEach: async () => [w(7)] });
+    assert.equal(await T.readWordQuorum(to, 'abcdef01'), word(7));
+    assert.equal(await T.readAgreedWord(to, 'abcdef01'), 7n);
+    // the tie rule stands even then: two endpoints that differ are never settled by taking one
+    T.configure({ quorum: () => 1, readEach: async () => [w(7), w(9)] });
+    await assert.rejects(T.readWordQuorum(to, 'abcdef01'), /Too few Ethereum endpoints agreed/);
+    // only the number 1 lowers the rule: anything else, or a page whose answer throws, keeps two
+    for (const q of [() => 0, () => 2, () => '1', () => true, () => null, () => { throw new Error('boom'); }]) {
+      T.configure({ quorum: q, readEach: async () => [w(7)] });
+      await assert.rejects(T.readWordQuorum(to, 'abcdef01'), /Too few Ethereum endpoints agreed/);
+    }
+  } finally { T.configure({ quorum: undefined }); }
+});
+
 test('one endpoint that gives another value for a contract setting does not stop the wallet; a tie does', async () => {
   const w = (n) => '0x' + word(n);
   T.configure({ readEach: async () => [w(7), w(7), w(9)] });
@@ -135,8 +157,9 @@ test('a reclaim the contract would refuse (DepositQueued) is not sent', async ()
   await assert.rejects(T.reclaim(wallet, 'local:r'), /forced entry for this deposit is queued/);
   assert.equal(sent, before);
   readFails = null;
+  receipts = ['mined'];   // the page waits for Ethereum's answer; without one it would wait its full three minutes
   const r = await T.reclaim(wallet, 'local:r');
-  assert.ok(r.txHash); assert.equal(sent, before + 1);
+  assert.ok(r.txHash); assert.equal(r.outcome, 'mined'); assert.equal(sent, before + 1);
 });
 
 test('a refused wallet prompt on the emergency exit does not lock the payout address', async () => {
@@ -148,4 +171,54 @@ test('a refused wallet prompt on the emergency exit does not lock the payout add
   await assert.rejects(T.exodus(wallet, TO, { pollMs: 1 }), /rejected|cancel/i);
   assert.equal(store.get('tacit-v2-exodus-payout:beef'), undefined, 'a refused prompt locks nothing');
   sendFails = null;
+});
+
+// A chain whose blocks come every ten minutes and whose tip moves each time the page asks for the latest block; the commit was mined just before block 100.
+const simChain = () => {
+  const T0 = 1_800_000_000, committedAt = T0 - 300, at = (n) => T0 + (n - 100) * 600;
+  let tip = 99;
+  const block = (n) => ({ number: '0x' + n.toString(16), timestamp: '0x' + at(n).toString(16) });
+  T.configure({
+    exodusConfirmations: 2,
+    getBlock: async (tag) => block(tag === 'latest' ? ++tip : parseInt(tag, 16)),
+    readAt: async (to, data) => '0x' + word(data.length > 10 ? committedAt : 1),   // commits(c), then frozen()
+  });
+  return { committedAt: BigInt(committedAt) };
+};
+const onePair = [{ to: '0x' + '11'.repeat(20), data: '0x' + 'aa'.repeat(36), chainId: 1 }];
+
+test('the wait for the hour ends only on readings from a settled block that is itself past it; cancelling stops it', async () => {
+  try {
+    const { committedAt } = simChain();
+    const first = await T.exodusReads({}, onePair, new Map(), { pollMs: 1 });
+    assert.ok(first[0].now < committedAt + 3600n, 'right after the commit the hour has not passed');
+    const seen = [];
+    const reads = await T.exodusReadsPast({}, onePair, new Map(), { pollMs: 1, onStage: (s) => seen.push(s) }, first[0].committed + 3600n, first);
+    assert.ok(reads[0].now >= committedAt + 3600n, 'the readings handed to the bind are past the hour');
+    assert.ok(seen.includes('waiting') && seen.includes('settling'), 'it waited for the hour, then for a settled block past it');
+    const stop = new AbortController(); stop.abort();
+    await assert.rejects(T.exodusReadsPast({}, onePair, new Map(), { pollMs: 1, signal: stop.signal }, committedAt + 3600n, first), /cancelled/);
+  } finally { T.configure({ getBlock: undefined, readAt: undefined }); }
+});
+
+test('the emergency exit binds with readings taken after the hour, so a page left open does not fail at the last step', async () => {
+  store = new Map();
+  try {
+    const { committedAt } = simChain();
+    T.configure({ keccak: (b) => createHash('sha256').update(b).digest() });
+    let bound = null;
+    const wallet = {
+      shortAddress: () => 'beef',
+      exodusCommitCalls: () => JSON.stringify(onePair.map(({ to, data }) => ({ to, data }))),
+      exodusBindCall: (to, elsewhere, readings) => { bound = readings; return new Uint8Array([0x12, 0x34]); },
+    };
+    const before = sent, stages = [];
+    const r = await T.exodus(wallet, '0x' + 'ee'.repeat(20), { pollMs: 1, onStage: (s) => stages.push(s) });
+    assert.equal(sent, before + 2, 'one commit and one bind');
+    assert.ok(stages.includes('waiting'), 'the page waited for the hour');
+    const view = new DataView(bound.buffer, bound.byteOffset, bound.byteLength);
+    assert.equal(view.getBigUint64(28), committedAt, 'the reading holds the commit time');
+    assert.ok(view.getBigUint64(36) >= committedAt + 3600n, 'the reading is of a block past the hour: the wallet refuses a bind built from an earlier one');
+    assert.equal(r.revealAt, committedAt + 3600n);
+  } finally { T.configure({ getBlock: undefined, readAt: undefined }); }
 });
