@@ -44,6 +44,24 @@ test('a healthy chain offers no Start, whether or not a payout is known', async 
   assert.ok(!accountRoot.querySelector('[data-v2-exodus]'));
 });
 
+test('after the page freezes the chain, the exit panel is read again until it says so, with no Refresh needed', async () => {
+  let frozen = false, freezes = 0;
+  const wallet = { shortAddress: () => 'cafe', exodus: async () => ({}), freeze: async () => { freezes++; return { txHash: '0x01' }; }, exodusStatus: async () => ({ stage: frozen ? 'frozen' : 'open', payout: null }) };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => wallet, freezeSeekMs: 5 });
+  const { root, accountRoot } = fresh();
+  ui.render({ root, accountRoot }); ui.state.recoverOpen = true; ui.render({ root, accountRoot }); await tick(); await tick();
+  assert.match(accountRoot.textContent, /nothing to start/);
+  accountRoot.querySelector('[data-v2-freeze]').click(); await tick(); await tick();
+  assert.equal(freezes, 1, 'the freeze was sent');
+  // the status is read a couple of blocks behind the tip: for a few reads it still says "running", and the panel keeps saying so
+  await new Promise((r) => setTimeout(r, 40));
+  assert.match(accountRoot.textContent, /nothing to start/);
+  frozen = true;
+  await new Promise((r) => setTimeout(r, 40));
+  assert.match(accountRoot.textContent, /The chain is frozen/);
+  assert.ok(accountRoot.querySelector('[data-v2-exodus]'), 'Start is offered without pressing Refresh');
+});
+
 test('the consent shows the payout address, says every leader is asked, and a refused wallet prompt is said by the panel', async () => {
   const TO = '0x' + 'ab'.repeat(20);
   let refuse = true;
@@ -67,6 +85,18 @@ test('the consent shows the payout address, says every leader is asked, and a re
   t.accountRoot.querySelector('[data-v2-exodus-confirm]').click(); await tick(); await tick(); await tick();
   assert.match(t.accountRoot.textContent, /Cancelled in your wallet\. Nothing was committed\./);
   refuse = false;
+});
+
+test('what the exit says when it is done is kept for a minute: the card\'s own refresh (a spend still pending) does not take it away', async () => {
+  const TO = '0x' + 'ab'.repeat(20);
+  const wallet = { shortAddress: () => 'cafe', exodusStatus: async () => ({ stage: 'frozen', payout: null }), exodus: async () => ({ payout: TO }), exodusPayoutTo: () => TO, exodusAsksAllLeaders: () => false };
+  const ui = createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => wallet, getAddress: async () => TO });
+  const { root, accountRoot } = fresh();
+  ui.render({ root, accountRoot }); ui.state.recoverOpen = true; ui.render({ root, accountRoot }); await tick(); await tick();
+  accountRoot.querySelector('[data-v2-exodus]').click(); await tick();
+  accountRoot.querySelector('[data-v2-exodus-confirm]').click(); await tick(); await tick(); await tick();
+  assert.match(ui.state.status, /Done\. Your balance is bound/);
+  assert.ok(Number(ui.state.keepStatus) > Date.now(), 'the result is kept, as a refusal or a reclaim result is');
 });
 
 test('Escape closes the fee details', async () => {

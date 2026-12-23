@@ -93,7 +93,8 @@ const NOT_HERE = () => Object.assign(new Error('Cancelled. Nothing was signed.')
 const trustedRpcs = () => new Set(settings.rpcs);
 // One endpoint is enough with the page's own list (Tacit's node, or a public fallback when it is down; another answer from any of them still stops
 // the badge), or when the user asks for it (Settings: "Trust only my own node") and typed exactly one, with no other endpoint asked
-const solo = () => !settings.own || (!!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1);
+const ownSolo = () => !!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1;
+const solo = () => !settings.own || ownSolo();
 const chain = makeVerifiedChain({ urls: endpoints, trusted: trustedRpcs, solo, landing, born: BORN_BLOCK, window: WINDOW, callsOnly: ['https://ethereum-rpc.publicnode.com'], store: SHARED_ORIGIN ? null : (() => { try { return idbBlockStore(landing); } catch { return null; } })(), onReorg: (h) => globalThis.__tacitApp?.reorg?.(h) });
 
 // Logs for the wallet's own check of each block against the chain's record. Only Published logs two endpoints served alike are handed out; a
@@ -242,6 +243,8 @@ configureV2Wallet({
   keccak: keccak_256,
   read,
   readEach: async (to, data) => (await Promise.allSettled(each().map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+  // two endpoints must agree on a read, except where the person turned on "Trust only my own node" and typed exactly one: that one is then enough
+  quorum: () => (ownSolo() ? 1 : 2),
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
   getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
   getLogs,

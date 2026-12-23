@@ -486,7 +486,7 @@ export function confirmV2Spend(i) {
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
 
-export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
+export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0, depositIndex: '' };
   let recoveryShown = false;
   let readPromise = null;
@@ -861,6 +861,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     if (!w?.newBox) return setStatus('The Starfish wallet is not loaded yet. Your earlier balance remains withdrawable.', true);
     try { const box = await w.newBox(ui.asset.id); ui.status = `info:Your deposit box for ${ui.asset.symbol} (send only ${ui.asset.symbol} to this exact address, then copy it): ${String(box)}`; render(); } catch (e) { setStatus(e?.message || 'Could not prepare the box.', true); }
   };
+  // Where the exit stands is read a couple of blocks behind Ethereum's tip, so right after a freeze it still says "running" and, once read, would say so until Refresh.
+  // The page reads it again every few seconds (ten by default, about three minutes at most) until it says anything else.
+  const seekFrozen = async (w) => {
+    for (let i = 0; i < 18; i++) {
+      await new Promise((r) => { const t = setTimeout(r, freezeSeekMs); t.unref?.(); });
+      let st = null; try { st = await w.exodusStatus(); } catch { /* read again */ }
+      if (st && st.stage !== 'open') { ui.exodusSt = st; render(); return; }
+    }
+  };
   const startFreeze = async () => {
     const w = binding();
     if (!w?.freeze) return setStatus('Your account is still opening. Try again in a moment.', true);
@@ -868,8 +877,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
     try {
       await w.freeze({ entry: ui.freezeEntry });
       ui.status = 'info:Freeze sent. Once it confirms, you can start the emergency exit.'; ui.exodusSt = null;
+      seekFrozen(w);
     } catch (e) { ui.status = `error:${e?.message || 'Nothing was sent.'}`; }
-    finally { ui.busy = false; render(); }
+    finally { ui.busy = false; keepStatus(); render(); }
   };
   const startExodus = async () => {
     if (!hasRoot()) return setStatus(NO_ROOT, true);
@@ -882,7 +892,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
       const result = await w.exodus(payout, { onStage: (stage) => { ui.status = `info:${stage === 'waiting' ? 'Waiting one hour (required by the contract)…' : stage === 'binding' ? 'Step 2 of 2: binding your balance to the payout address…' : stage === 'reading' || stage === 'settling' ? 'Checking the commit on Ethereum…' : 'Step 1 of 2: committing your payout address…'}`; render(); } });
       ui.status = `info:Done. Your balance is bound to ${shortAddr(result.payout)}. It can be paid out from one day after now.`; ui.exodusSt = null;
     } catch (e) { ui.exodusNote = cancelled(e) ? 'Cancelled in your wallet. Nothing was committed.' : (e?.message || 'Stopped. Nothing was sent.'); ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
-    finally { ui.busy = false; ui.exodusSt = null; render(); }   // read again: the wallet that was connected for the payout changes what the status says
+    finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }   // read again: the wallet that was connected for the payout changes what the status says
   };
   const startPayout = async () => {
     const w = binding();
@@ -892,7 +902,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmPost = null, c
       const r = await w.exodusPayout({ onStage: (stage, x) => { ui.status = `info:${stage === 'exiting' ? `Paying out (${x.at} of ${x.of}). Confirm in your wallet.` : 'Withdrawing your payout. Confirm in your wallet.'}`; render(); } });
       ui.status = `info:${r.withdrawals.length ? `Done. Your payout went to ${shortAddr(r.payout)}.` : `Nothing is owed to ${shortAddr(r.payout)} right now.`}`;
     } catch (e) { ui.status = `error:${e?.message || 'Stopped. Nothing was sent.'}`; }
-    finally { ui.busy = false; ui.exodusSt = null; render(); }
+    finally { ui.busy = false; ui.exodusSt = null; keepStatus(); render(); }
   };
   // (the card's click handler sends a signed-out click here too, which opens the sign-in)
   const go = async () => {
