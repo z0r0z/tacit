@@ -1,133 +1,102 @@
-# Privacy-preserving pool backing & segmented provenance anchors
+# Pool backing and segmented provenance anchors
 
-Status: design + tests. No deployed contract, verifying key, ELF, or existing source file is changed.
-Entry for [`docs/STUCK-TAC-BOUNTY.md`](STUCK-TAC-BOUNTY.md), **option D**.
+Status: design + offline tests (Option D of `docs/STUCK-TAC-BOUNTY.md`). No deployed contract, verifying key, ELF, or existing file is modified.
 
-- **Crate:** `contracts/sp1/confidential/provenance-anchor/` (`1,673` lines `src/lib.rs`, `1,690` lines `src/tests.rs`, `16` offline tests, zero new external dependencies)
-- **Mainnet fixtures (bundled, offline):**
-  - `src/mainnet_shield_969148.fixture` — Bitcoin mainnet genesis `T_BTC_SHIELD` (block `969148`, tx `2556426c6dd2a320794e57824954ca399d512ab894937e38e0567d6fc0c9cfe3`, parent `T_CXFER` `09e57853020b9ac4386d6deca46410d9ab488ab77c796d001d81bbcfc592615e:0`)
-  - `src/mainnet_exit_977247.fixture` — Bitcoin mainnet issue #92 `T_BTC_SPEND` exit (block `977247`, tx `ce03b2ef4453fda112a0c952ab1b8d70523677f2093da9c6b0612f7187191b5d`, `h_anchor = 977243`, 972.07564851 TAC)
-- **Read first:** `docs/STUCK-TAC-BOUNTY.md` §1, `contracts/sp1/confidential/DESIGN-btc-shielded-pool.md` §3–§5, `worker/src/btc-shielded-pool.js`
-- **Target fold:** `contracts/sp1/confidential/cxfer-core/src/burn_deposit.rs` (`verify_provenance_dag_leaves`, `ncx > 256`), `contracts/sp1/confidential/src/reflect.rs`
+- Crate: `contracts/sp1/confidential/provenance-anchor/` (`1,593` lines `src/lib.rs`, `1,714` lines `src/tests.rs`, `11` tests).
+- Dependencies: in-tree `cxfer-core` and `btc-pool-zk-core`; in-tree `btc-pool-halo2` in `[dev-dependencies]` to run the real pinned Halo2-KZG verifier (`dapp/btc-pool/vk.bin` + `params-k13.bin`) during `cargo test`.
+- Mainnet fixtures bundled in `src/`:
+  - `mainnet_shield_969148.fixture` — block `969148`, tx `2556426c...` (genesis `T_BTC_SHIELD`, parent `C_in` from `09e57853...:0`).
+  - `mainnet_spend_969161.fixture` — block `969161`, tx `1c6e2089...` (first internal `T_BTC_SPEND`, `h_anchor = 969150`).
+  - `mainnet_exit_969170.fixture` — block `969170`, tx `f0bc0643...` (first `T_BTC_SPEND` exit, `h_anchor = 969166`).
+  - `mainnet_exit_977247.fixture` — block `977247`, tx `ce03b2ef...` (issue #92 exit, `972.07564851` TAC, `h_anchor = 977243`, 580-leaf `PoseidonFrontier`).
 
 ## 0. One page
 
-**What it does.** A standalone Rust crate for a successor reflection fold that unblocks both stuck-TAC classes without breaking note privacy or widening the 256-transfer proving cap:
+**What it does.** Two gaps stop `cxfer_core::burn_deposit` from bridging valid Bitcoin TAC to Ethereum (`docs/STUCK-TAC-BOUNTY.md` §1):
 
-1. **Bitcoin shielded-pool exits (`T_BTC_SPEND`, `0x6D`, `has_exit = 1`) — with zero private openings.** On Bitcoin mainnet, neither shields nor exits publish plaintext amounts or blindings (`DESIGN-btc-shielded-pool.md` §3). `PoolBackingState` therefore never asks for `(value, blinding)`. Instead, it verifies supply backing directly through the pool's own zero-knowledge conservation:
-   - `fold_shield` authenticates the carrier (txid merkle + BIP141 witness commitment), checks every shielded input `vin[1..=n_in]` resolves to proven real supply, verifies the BIP-340 kernel signature `E = C_secp − Σ C_in` in-crate, verifies the 825-byte cross-curve sigma + 64-bit Bulletproofs+ boundary in-crate, derives the 12 circuit public inputs in-crate, appends the leaves to the depth-32 Poseidon tree (`btc_pool_zk_core::Tree`), and adds `C_secp` to per-asset homomorphic `c_funded`.
-   - `fold_spend` replays spends against the retained 144-block Poseidon root window and cross-block nullifier set, enforcing every carrier rule of `worker/src/btc-shielded-pool.js` (including `T_BTC_AGG` `0x6E` and `vin[0] == T_BTC_SHIELD` silencing). A verified exit emits an authenticated `ProvenanceAnchor` `(outpoint, commitment_hash, asset)` and adds `C_secp` to per-asset homomorphic `c_exited`.
-   - If a shield's input provenance is unknown, live reflection does **not** halt: the caller may prove that input with a bounded checkpoint and retry, or call `record_unbacked_shield` to keep the Poseidon tree in lockstep while quarantining (`tainted = true`) **only that asset**.
-2. **Long transfer histories (`ncx > 256`).** `AnchorSet::admit_checkpoint` invokes the existing `cxfer_core::burn_deposit::verify_provenance_dag_leaves` on any `1..=256`-hop segment rooted in `C_0`, cmints, or prior anchors, admitting the segment's output as a reusable anchor. `AnchorSet::verify_burn` proves both arbitrarily long histories (tested at 600 hops in 3 segments) and post-exit chains (tested with issue #92's real mainnet exit followed by 300 transfers) against one shared `consumed_burns` set.
+1. A `T_BTC_SPEND` (`0x6D`) exit produces a transparent note `(asset, C_secp)` with no `T_CXFER` parent.
+2. A note with more than 256 transfers hits `ncx > 256` (`burn_deposit.rs:393`), and `reflect.rs` step 4 refuses `pool_memberships` shortcuts because `bitcoinPoolRoot` leaves omit the Bitcoin outpoint (`reflect.rs:665`: *"Binding a shortcut soundly needs an outpoint→leaf accumulator the reflection does not keep — a later generation's feature"*).
 
-**What it assumes.** (1) Soundness of the pinned Halo2-KZG spend circuit (`dapp/btc-pool/pin.json`) and any `T_BTC_AGG` wrapper, supplied via `SpendProofVerifier` / `AggregateProofVerifier` against the 12 public inputs derived in-crate. (2) Header-chain PoW and relay finality remain the reflection guest's responsibility. (3) Pre-existing pool custody at activation requires choosing a genesis strategy (§0.5).
+`provenance-anchor` implements both rules for a successor reflection generation without requiring private note openings (mainnet `0x6C`/`0x6D` envelopes keep values and blindings confidential):
 
-**Numbers.** From the bounty's 2026-11-22 count, **230 of 4,546 unspent notes (5.06%)** exceed the 256-transfer limit (pool exits not counted — e.g., issue #92's real mainnet `0x6D` exit `ce03b2ef...` is 972.07564851 TAC in a single note). At 100 TAC per bridge with no screening (`anyTac`), a provider accumulates 50.6 TAC stuck after 10 bridges, 506 TAC after 100, and 2,530 TAC after 500 (at par, excluding pool exits). With genesis replay or fork-block checkpointing enabled, both stuck classes become bridgeable again (§6).
+- `PoolBackingState::fold_carrier` replays confirmed carrier transactions in input order (`0..n`), mirroring `worker/src/btc-shielded-pool.js` and `DESIGN-btc-shielded-pool-security.md` (G1, G2, G3, G9): BIP141 witness auth, `T_BTC_SHIELD` BIP-340 kernel conservation (`E = C_secp − Σ C_in`), refusal of `T_CXFER_BOUND` and fast-lane consumed inputs, in-crate 825-byte sigma + 64-bit BP+ boundary check (`verify_boundary`), depth-32 `PoseidonFrontier`, 144-block anchor window, cross-block nullifiers, and `T_BTC_AGG` (`0x6E`). Verified exits emit a `ProvenanceAnchor` `(asset, outpoint, commitment_hash)`.
+- `AnchorSet` is the outpoint→commitment accumulator uniting pool-exit anchors and `1..=256`-hop checkpoints verified through `cxfer_core::burn_deposit::verify_provenance_dag_leaves`, gated by one shared `consumed_burns` set.
 
-**Risks.** (1) `SpendProofVerifier` / `AggregateProofVerifier` is an external seam: wiring a permissive stub would let forged proofs pass. (2) State sets (`nullifiers`, `credited_shields`, `admitted_exits`, `anchors`, `consumed_burns`) grow monotonically like the existing spent/burn sets. (3) Adding `PoolBackingState::digest()` and `AnchorSet::digest()` to the reflection guest's `priorDigest` is a successor-generation fork, not digest-compatible with the live ELF. (4) An unbacked shield in mainnet history taints that asset's pool exits until provenance is supplied.
+**What it assumes.** Soundness of the pinned Halo2-KZG spend circuit (`dapp/btc-pool/pin.json`) and any `T_BTC_AGG` proof wrapper; header-chain PoW and finality stay in the reflection guest; pre-fork pool state is seeded either by genesis replay from block `969026` or by an attested `PoseidonFrontier` checkpoint (§1).
 
-**What was not tested.** No SP1 guest ELF rebuild, no proving-cycle benchmark, no live Halo2-KZG pairing check inside this crate (kept out to avoid adding `halo2_proofs` as a new dependency; the 12 circuit public inputs and exact 2,080-byte mainnet proofs are pinned and passed to `SpendProofVerifier`), and no signet/mainnet deployment.
+**Numbers.** From the 2026-11-22 count in the brief, `230 / 4,546` unspent notes (`5.06%`) exceed the 256-transfer limit, excluding pool exits (issue #92 alone is `972.08` TAC in one exit note). At `100` TAC/bridge with `anyTac`, dead inventory reaches `50.6` TAC after 10 bridges, `506` TAC after 100, and `2,530` TAC after 500 (at par, excluding exits). With genesis replay or a fork-block checkpoint, both stuck classes become bridgeable (§5).
 
-**How it sits with other entries.** Per bounty §5, Option D is a successor-generation design and composes cleanly with operational Option A/B/C entries (such as #450, #291, #166, #117, #118, #356) that handle stuck TAC today while the live VK stays frozen. Compared to larger Option D designs (e.g. #213), this entry prioritizes minimal review surface (**1 standalone crate, 2 existing path deps, zero edits to existing files**), full worker carrier parity, and non-halting per-asset taint handling.
+**Risks.** `SpendProofVerifier` / `AggregateProofVerifier` is injected at the library boundary so the library stays guest-friendly (no `halo2_proofs` in `[dependencies]`); wiring a stub breaks soundness. State sets (`nullifiers`, `credited_shields`, `admitted_exits`, `anchors`, `consumed_burns`) grow with history like `spent_root` / `burn_root`. Adding `PoolBackingState::digest()` and `AnchorSet::digest()` to `priorDigest` is a successor-generation fork. An unbacked shield taints its asset's pool exits until provenance is supplied.
 
-## 0.5 Genesis & post-activation liveness
+**What was not tested.** No SP1 guest ELF rebuild, no proving-cycle benchmark, no `T_BTC_AGG` SP1 wrapper proof verification (only statement derivation and carrier rules are tested for `0x6E`; all 4 mainnet `0x6C`/`0x6D` proofs are verified with the real pinned Halo2-KZG verifier), and no signet/mainnet deployment.
 
-An empty `PoolBackingState::new()` starts with an empty Poseidon tree and no retained roots. Three activation choices exist for the successor generation:
+## 1. Genesis and unknown shield inputs
 
-1. **Replay from pool genesis (block `969026`).** Fold every historical `T_BTC_SHIELD` and `T_BTC_SPEND` in block order. Exact, trust-minimal, and recovers every backed historical exit; costs a one-time historical replay.
-2. **Fork-block checkpoint (`PoolBackingState::from_checkpoint`).** Seed an attested `(anchor_height, anchor_root)` and spent nullifier set at the fork height. Cheaper, and tested directly against mainnet block `977243` → issue #92 exit at block `977247`; trusts the checkpoint root at the fork height.
-3. **Start empty (post-fork shields only).** Simplest, but leaves pre-fork pool exits out of scope.
+An empty `PoolBackingState::new()` replays from pool genesis (`969026`). Alternatively, `PoolBackingState::from_checkpoint(height, len, filled, anchor_root, spent_nullifiers)` restores a 32-element `PoseidonFrontier` and rejects unless the frontier hashes to `anchor_root`. Both paths are tested against real mainnet roots (`969148 → 969161 → 969170` from genesis, plus `977243 → 977247` from the 580-leaf mainnet frontier).
 
-**Post-activation unknown shield inputs (no replay halt).** If a confirmed `T_BTC_SHIELD` spends a transparent input not yet present in the reflection's live UTXO set, `fold_shield` returns `ShieldOutcome::UnprovenInput { missing_outpoint }` without mutating state or halting live reflection:
+If a confirmed `T_BTC_SHIELD` spends a transparent input missing from `proven_supply`, `fold_carrier` returns `EnvelopeOutcome::ShieldUnprovenInput { vin: 0, missing_outpoint }` without mutating state or halting live reflection:
 
-- **Preferred recovery:** prove that input's ancestry from `C_0` / cmints / existing anchors via `AnchorSet::admit_checkpoint` (or supply its same-block parent `T_CXFER`), add it to `proven_supply`, and retry `fold_shield`.
-- **Fallback without halting:** if the input genuinely cannot be proven (e.g. pre-genesis untracked supply), `record_unbacked_shield` verifies the carrier, boundary, and pool proof, appends its leaves so the Poseidon tree stays in exact lockstep with mainnet, and sets `tainted = true` **for that asset only**. Exits of that asset return `SpendOutcome::ExitWithheldTainted` (tree + nullifiers still advance), while ordinary reflection and all other assets continue uninterrupted.
+1. Normal recovery: prove that input's ancestry with `AnchorSet::admit_checkpoint` (or resolve its same-block parent `T_CXFER`), insert it into `proven_supply`, and retry `fold_carrier`.
+2. Non-halting fallback: if the input cannot be proven, `record_unbacked_shield` checks carrier BIP141 auth, boundary, and Halo2 proof, appends the shield's leaves so the Poseidon tree stays in lockstep with mainnet, and marks `tainted = true` for `body.asset` only. Subsequent exits of that asset still advance the tree and nullifier set (`SpendExitWithheldTainted`), while ordinary reflection and all other assets remain unaffected.
 
-## 1. The problem, stated as an accounting gap
+## 2. Conservation argument and worker parity
 
-`docs/STUCK-TAC-BOUNTY.md` §1 identifies two edges that block a burn-deposit provenance walk:
+Supply conservation (`Σ v_exit <= Σ v_shield` for every untainted asset) follows by induction from `DESIGN-btc-shielded-pool-security.md` §3.3 (G3) without revealing note values or blindings:
 
-1. **Shielded-pool exits (`T_BTC_SPEND`, `0x6D`, `has_exit = 1`).** Exiting Bitcoin's shielded pool creates a transparent Tacit note `(asset, C_secp)` at `(carrier_txid, exit_vout)` with no `T_CXFER` parent. Issue #92 (`tx ce03b2ef...`, block `977247`, 972.07564851 TAC) is a live mainnet example of this class.
-2. **Long histories (`ncx > 256`).** `burn_deposit.rs` caps a provenance blob at 256 transfers to bound proving cost. Splitting a note inherits its full history plus the split, so valid TAC past 256 hops is stranded.
+- Every backed shield proves `Σ v_out = v_dep = Σ v_in < 2^64` via BIP-340 kernel excess `E = C_secp − Σ C_in ≠ O`, the 825-byte boundary lemma (sigma + 64-bit BP+), and the Halo2 proof at `root = 0`. Shield inputs with `bound == true` (`T_CXFER_BOUND`, `0x39`) or present in `consumed_outpoints` are refused so fast-lane supply cannot double-enter the pool.
+- Every spend proves `Σ v_in = Σ v_out + v_exit` with 64-bit bounds against a retained root `R[h_anchor]` (`h_anchor ∈ [H − 144, H − 1]`) and fresh nullifiers.
 
-Accepting an arbitrary pool-membership leaf without proving supply backing would be unsound (`reflect.rs` refuses unbacked leaves for that reason). Conversely, requiring plaintext `(value, blinding)` openings for shields or exits fails on mainnet because `DESIGN-btc-shielded-pool.md` §3 keeps both shield and exit amounts hidden inside Pedersen commitments.
+`fold_carrier` matches `worker/src/btc-shielded-pool.js` and `worker-relay/src/btc-pool-indexer.js` across carrier rules:
 
-## 2. Privacy-preserving pool backing (`PoolBackingState`)
+- Monotonic block height (`confirmed_block_height == tip + 1` when `tip` is set; `commit_block` advances `tip` and prunes roots `< height + 1 - 144`).
+- `carrierPoolEnvelopes`: a `T_BTC_SHIELD` on `vin[0]` silences any later `T_BTC_SPEND` in that carrier; a `T_BTC_SHIELD` on `vin > 0` is rejected.
+- G9 batch independence: envelopes in one carrier are processed sequentially in input order (`0..n`). Only earlier *accepted* envelopes claim `nullifiers`, `exit_vout`, and `want.vout`, so a later invalid or colliding spend cannot poison an earlier valid spend and desync the Poseidon tree.
+- `vin0TacitOp` rejects exits when `vin[0]` carries a transparent Tacit op or `T_BTC_AGG`.
+- `bind`, `want` (`value`, `spk_hash`, collision with `exit_vout` or earlier `claimed_vouts`), `exit_vout`, and `dest_spk_hash` match `acceptSpend`.
+- `T_BTC_AGG` (`0x6E`): evaluated once per carrier over proofless spends (`proof_len == 0`) in input order, checking exact `agg.n` and `aggregate_statement` while rejecting malformed `0x6E` envelopes.
 
-Conservation holds end-to-end in zero knowledge without ever revealing a note's value or blinding:
+## 3. Wire format and two compatibility findings
 
-1. **Shield entry (`fold_shield`).** Every transparent input `vin[1..=n_in]` must resolve to a proven real-supply commitment `C_in` of `body.asset`. In-crate `verify_shield_kernel` checks `E = C_secp − Σ C_in ≠ O` and verifies `kernel_sig` under `x(E)` over `SHA-256("tacit-btc-pool-zk-shield-v1" ‖ (txid_wire ‖ vout_le)×n_in ‖ body)`, proving `value(C_secp) == Σ value(C_in)`. In-crate `verify_boundary` checks the 169-byte cross-curve sigma and 591-byte 64-bit Bulletproofs+ range proof, proving `value(C_bjj) == value(C_secp) < 2^64`. The pool proof against derived `SpendPublicInputs` (`root = 0`, `depC = C_bjj`) proves `Σ value(out_leaves) == value(depC)`.
-2. **Internal spend & exit (`fold_spend`).** Every spend proves membership in a retained Poseidon root `R[h_anchor]` (`h_anchor ∈ [H − 144, H − 1]`), spends fresh nullifiers not in the cross-block `nullifiers` set, and proves `Σ value(in_leaves) == Σ value(out_leaves) + value(exitC)`. For exits, in-crate `verify_boundary` binds `C_secp` to `exitC < 2^64`.
-3. **Homomorphic tracking (`AssetBacking`).** Per asset, `c_funded += C_secp` on backed shields and `c_exited += C_secp` on admitted exits. `net_custody_commitment() = c_funded − c_exited` commits homomorphically to the exact unexited supply without opening a single commitment, while `PoolBackingState` keeps all fields and constructors private so nothing can be credited or debited out of band.
+Parsers enforce `DESIGN-btc-shielded-pool.md` §3 (`0x6C`, `0x6D`, `0x6E`), `0 < x < P_FR` on every nullifier and leaf, and strict compressed secp256k1 points on `pk_eph` and `boundary.c_secp`:
 
-## 3. Carrier authentication & full worker parity
+1. **`k256` `0x05` compact-point divergence.** `cxfer_core::decompress` calls `k256::EncodedPoint::from_bytes`, which accepts 33-byte points tagged `0x05`, whereas `worker/src/btc-shielded-pool.js` `pointFromCompressed` accepts only `0x02`/`0x03`. `decompress_compressed_secp` checks `b[0] == 0x02 || b[0] == 0x03` explicitly.
+2. **`btc-pool-core` vs live mainnet wire layout.** `btc-pool-core::BtcPoolSpendBody` defines `BTC_POOL_OUTPUT_LEN = 218` and `BTC_POOL_EXIT_LEN = 100` (boundary out-of-line), whereas §3, `worker/src/btc-shielded-pool.js`, and mainnet transactions (`2556426c...`, `1c6e2089...`, `f0bc0643...`, `ce03b2ef...`) use `89`-byte outputs and `861`-byte exits with the `825`-byte boundary inline. This crate implements the live mainnet layout.
 
-`authenticate_carrier` verifies both the txid merkle path to `confirmed_block_root` and the BIP141 coinbase wtxid commitment (`verify_tx_witness_committed`), stopping witness-swap forgeries that preserve `txid`.
+## 4. Segmented provenance (`AnchorSet`)
 
-`fold_shield` and `fold_spend` mirror all carrier and consensus checks in `worker/src/btc-shielded-pool.js` (658 lines, read in full):
+`AnchorSet` stores `(asset, outpoint) -> commitment_hash` alongside `consumed_burns: BTreeSet<[u8; 32]>`:
 
-1. `carrierPoolEnvelopes`: if `vin[0]` holds a `T_BTC_SHIELD`, **only** `vin[0]` is read — any `T_BTC_SPEND` on a later input of the same carrier is rejected (preventing anchoring of exits the live pool ignores).
-2. `vin0TacitOp`: an exit in a carrier whose `vin[0]` holds a transparent Tacit op or `T_BTC_AGG` is rejected.
-3. `h_anchor ∈ [H − 144, H − 1]` and root retained in the 144-block sliding window (`commit_block` prunes older roots and enforces monotonic block height).
-4. `bind`: non-zero `bind` must match an actual carrier input (`extract_inputs`, exact wire byte order).
-5. `want` & `claimed(vout)`: any `want` must name a real output paying `>= want.value` with matching `sha256(scriptPubKey)`, must not collide with `exit_vout`, and no other envelope in the carrier may claim `exit_vout`.
-6. Nullifiers: unique within a spend, unique across envelopes in one carrier, and absent from the cross-block `nullifiers` set (closing `bind = 0` second-carrier replay).
-7. `exit_vout` & `dest_spk_hash`: `exit_vout` must exist in the carrier and satisfy `sha256(scriptPubKey) == dest_spk_hash`.
-8. `T_BTC_AGG` (`0x6E`): a proofless spend (`proof_len == 0`) requires exactly one canonical `T_BTC_AGG` on `vin > 0` with `agg.n` equal to the carrier's proofless spend count, verified against the in-crate derived `aggregate_statement`.
+- `mark_consumed(outpoint)` mirrors Ethereum's `consumed_outpoints_root` into the same set.
+- `valid_leaves(asset, base)` excludes any outpoint in `consumed_burns`, filters by `asset`, and lets `base` win on outpoint collisions.
+- `admit_checkpoint(asset, base, target_outpoint, cxfers)` checks `1 <= cxfers.len() <= 256`, rejects any hop spending an outpoint in `consumed_burns`, calls `cxfer_core::burn_deposit::verify_provenance_dag_leaves`, and admits `target_outpoint` as a reusable `AnchorSource::Checkpoint`.
+- `verify_burn(asset, base, burned_outpoint, cxfers)` rejects consumed outpoints, `> 256` hops, and consumed inputs; allows `0`-hop direct burns only against authenticated anchors in `self` (never unauthenticated `base`); runs `verify_provenance_dag_leaves` for `1..=256` hops; and inserts `burned_outpoint` into `consumed_burns`.
 
-## 4. Wire format & two real compatibility findings
+Both stuck classes compose: a 600-hop note verifies in `256 + 256 + 88` hops, and issue #92's mainnet pool exit followed by 300 transfers verifies as `PoolExit -> 256-hop checkpoint -> 44-hop burn`.
 
-The parser follows `DESIGN-btc-shielded-pool.md` §3 and `worker/src/btc-shielded-pool.js` byte-for-byte:
+## 5. Provider holdings after N bridges
 
-```text
-T_BTC_SHIELD = 0x6C ‖ asset(32) ‖ n_in(1) ‖ n_out(1) ‖ output(89)×n_out
-             ‖ boundary(825) ‖ kernel_sig(64) ‖ proof_len(2) ‖ proof
-T_BTC_SPEND  = 0x6D ‖ asset(32) ‖ h_anchor(4) ‖ bind(36) ‖ n_in(1) ‖ nf(32)×n_in
-             ‖ n_out(1) ‖ output(89)×n_out ‖ has_exit(1) ‖ [exit(861)]
-             ‖ has_want(1) ‖ [want(44)] ‖ proof_len(2) ‖ proof
-T_BTC_AGG    = 0x6E ‖ wrap(1) ‖ n(1) ‖ proof_len(2) ‖ proof
-```
+Using the bounty's 2026-11-22 count (`230 / 4,546 = 5.06%` of unspent notes past 256 hops, pool exits uncounted) and `L = 100` TAC/bridge under `anyTac`:
 
-Every `leaf` and `nf` is checked to be a non-zero BN254 field element (`0 < x < P_FR_BE`), and every `pk_eph` and `boundary.c_secp` is checked to be a strictly compressed secp256k1 point.
-
-**Two real findings pinned by this crate:**
-
-1. **`k256` / `sec1` `0x05` compact-point divergence.** `cxfer_core::decompress` delegates to `k256::EncodedPoint::from_bytes`, which accepts 33-byte points tagged `0x05` (`Tag::Compact`), whereas `worker/src/btc-shielded-pool.js` `pointFromCompressed` strictly requires `0x02` or `0x03`. `decompress_compressed_secp` enforces `b[0] == 0x02 || b[0] == 0x03` explicitly (pinned in `field_and_curve_canonical_checks_match_worker`).
-2. **`btc-pool-core` vs §3/`worker` layout divergence.** `btc-pool-core::BtcPoolSpendBody` uses 218-byte outputs and 100-byte exits (boundary out-of-line), while §3, `worker/src/btc-shielded-pool.js`, and live mainnet transactions (`2556426c...`, `ce03b2ef...`) use 89-byte outputs and 861-byte exits with the 825-byte boundary inline. This crate pins the live mainnet wire format.
-
-## 5. Segmented provenance for `ncx > 256` (`AnchorSet`)
-
-`AnchorSet` unifies pool-exit anchors (`AnchorSource::PoolExit`) and transfer checkpoints (`AnchorSource::Checkpoint`) behind one asset-segregated accumulator and one shared `consumed_burns` set:
-
-- `admit_checkpoint(asset, base_leaves, target_outpoint, cxfers)` enforces `1 <= cxfers.len() <= 256` and runs the real `cxfer_core::burn_deposit::verify_provenance_dag_leaves` over `base_leaves ∪ anchors[asset]`. On success, `(target_outpoint, commitment_hash)` enters `AnchorSet`.
-- `verify_burn(asset, base_leaves, burned_outpoint, cxfers)` rejects any `burned_outpoint` already in `consumed_burns`, enforces `cxfers.len() <= 256`, verifies either a `1..=256`-hop suffix via `verify_provenance_dag_leaves` or a 0-hop direct burn of an authenticated anchor in `AnchorSet` (never resolving empty `cxfers` against unauthenticated `base_leaves`), and records `burned_outpoint` in `consumed_burns`.
-
-Both classes compose seamlessly: a 600-hop note verifies in 3 bounded segments (`256 + 256 + 88`), and a pool exit followed by 300 transparent transfers verifies via `PoolExit -> 256-hop checkpoint -> 44-hop burn`.
-
-## 6. Provider holdings after N bridges
-
-Using the bounty's 2026-11-22 count (**230 of 4,546 unspent notes = 5.06%** over the 256-hop limit, pool exits not counted) and a provider taking `L = 100 TAC` per bridge with `anyTac`:
-
-| Bridges | Taken on Bitcoin | Stuck without this design (at par, excl. exits) | Recoverable with this design (given genesis seeding) |
+| Bridges | Taken on Bitcoin | Stuck today (at par, excl. exits) | Recoverable with this design (with genesis seeding) |
 | ---: | ---: | ---: | ---: |
-| 10 | 1,000 TAC | 50.6 TAC | ≤ 50.6 TAC (+ all backed pool exits) |
-| 50 | 5,000 TAC | 253.0 TAC | ≤ 253.0 TAC (+ all backed pool exits) |
-| 100 | 10,000 TAC | 506.0 TAC | ≤ 506.0 TAC (+ all backed pool exits) |
-| 500 | 50,000 TAC | 2,530.0 TAC | ≤ 2,530.0 TAC (+ all backed pool exits) |
+| 10 | 1,000 TAC | 50.6 TAC | ≤ 50.6 TAC (+ backed pool exits) |
+| 50 | 5,000 TAC | 253.0 TAC | ≤ 253.0 TAC (+ backed pool exits) |
+| 100 | 10,000 TAC | 506.0 TAC | ≤ 506.0 TAC (+ backed pool exits) |
+| 500 | 50,000 TAC | 2,530.0 TAC | ≤ 2,530.0 TAC (+ backed pool exits) |
 
-*Caveats stated plainly:* 5.06% is a count of notes, not a value-weighted share; pool exits (like issue #92's single 972.08 TAC note) add on top of that; and pre-fork exits are recovered only if genesis option 1 (full replay from block `969026`) or option 2 (fork-block checkpoint) is used.
+`5.06%` is a note-count share, not value-weighted; pool exits add on top (issue #92 is `972.08` TAC in one note). Pre-fork pool exits require genesis replay from block `969026` or a `from_checkpoint` frontier.
 
-## 7. Reflection fold integration & state digests
+## 6. Fold integration
 
-Wiring this crate into a successor reflection guest requires three changes in `reflect.rs` / `burn_deposit.rs`:
+Wiring into a successor reflection guest touches three places in `reflect.rs` / `burn_deposit.rs`:
 
-1. **Carry & commit state.** Thread `PoolBackingState` and `AnchorSet` across cycles and fold `PoolBackingState::digest()` and `AnchorSet::digest()` into the guest's `priorDigest` chain (both digests commit every counter, tree root, nullifier, idempotence set, taint flag, anchor, and consumed burn). Adding them to `priorDigest` is a successor-generation fork, not digest-compatible with the live ELF.
-2. **Fold pool blocks.** In block order, call `fold_shield` (using the live UTXO set + `AnchorSet` as `proven_supply`, falling back to `record_unbacked_shield` if unprovable) and `fold_spend` (passing the pinned Halo2-KZG / `T_BTC_AGG` verifier), admitting emitted `ProvenanceAnchor`s into `AnchorSet`, and calling `commit_block(height)` at block end.
-3. **Verify segmented burns.** Allow provenance submissions to invoke `AnchorSet::admit_checkpoint` (`<= 256` hops each) and `AnchorSet::verify_burn` against the shared `consumed_burns` set.
+1. Carry `PoolBackingState` and `AnchorSet` across cycles and fold `PoolBackingState::digest()` and `AnchorSet::digest()` into `priorDigest` (successor-generation fork; not digest-compatible with the live ELF).
+2. In block order, call `fold_carrier` on pool carriers (passing live UTXOs + `AnchorSet` as `proven_supply`, Ethereum's retired outpoints as `consumed_outpoints`, and the pinned Halo2 / `T_BTC_AGG` verifiers), admit emitted `ProvenanceAnchor`s into `AnchorSet`, and call `commit_block(height)` at block end.
+3. Route segmented provenance submissions through `AnchorSet::admit_checkpoint` and `AnchorSet::verify_burn` (replacing the `pool_memberships` refusal with outpoint-bound anchors).
 
-## 8. Offline tests & reproduction
+## 7. Running the tests
 
-Run from the crate directory (the same standalone pattern used by `cxfer-core` and `btc-pool-core`; no network, no external prover):
+Offline from the crate directory (uses the committed `dapp/btc-pool/params-k13.bin` and `vk.bin`):
 
 ```bash
 cd contracts/sp1/confidential/provenance-anchor
@@ -136,30 +105,18 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-Observed result on Rust `1.100.0`: **`16 passed; 0 failed; 0 ignored`** (~2.6s with `[profile.test] opt-level = 3`), `cargo clippy --all-targets -- -D warnings` clean, `cargo fmt --check` clean.
+Observed on Rust `1.100.0`: `11 passed; 0 failed; 0 ignored` (`3.6s` after build), clippy clean, rustfmt clean.
 
-| Test | What it verifies |
+| Test | Coverage |
 | --- | --- |
-| `mainnet_genesis_shield_block_969148_verifies_end_to_end` | Real mainnet genesis `T_BTC_SHIELD` (`2556426c...`, block `969148`): BIP141 inclusion, BIP-340 kernel conservation against real parent `C_in`, in-crate sigma + BP+ boundary, leaf #0 match (`0x18e948f3...`), idempotence, bad-`C_in` and BIP141 witness-tamper rejection |
-| `mainnet_issue_92_exit_block_977247_verifies_and_anchors_for_burn` | Real mainnet issue #92 exit (`ce03b2ef...`, block `977247`, `h_anchor = 977243`): BIP141 inclusion, `dest_spk_hash`, in-crate sigma + BP+ boundary, exact `Cx/Cy` match, cross-block nullifier replay block, direct & post-exit CXFER burn via real `verify_provenance_dag_leaves` |
-| `boundary_opens_verifies_real_dapp_prover_vector_and_rejects_tampering` | Pinned 825-byte JS prover vector: exact opening, wrong value/blinding, zero value, 1-byte sigma/BP+ flips, truncation |
-| `real_prover_envelope_parses_and_boundary_verifies` | Dapp prover-built exit envelope (`real_prover_envelope.hex`): canonical parse + boundary verify + opening (500 vs 501) |
-| `chained_exit_envelope_parses_and_boundary_verifies` | Dapp prover-built chained split exit (`chained_exit_envelope.hex`): canonical parse + boundary verify + opening (250 vs 251) |
-| `segmented_provenance_proves_600_hop_history_through_real_dag_verifier` | 600-hop history proved via 3 segments (`256 + 256 + 88`) through real `verify_provenance_dag_leaves`; double-burn, tampered commitment, empty segment, and inclusive 256-hop boundary checks |
-| `pool_exit_followed_by_300_transfers_bridges_via_checkpoint_and_burn` | Combines both stuck classes: real mainnet issue #92 exit + 300 transfers proved via 256-hop checkpoint + 44-hop burn |
-| `field_and_curve_canonical_checks_match_worker` | `0`, `P_FR`, `> P_FR`, `fr_from_be_canonical` round-trip, duplicate nullifiers, invalid `0x05` compact secp256k1 points, invalid `0x04` boundary, empty spend |
-| `shield_on_vin0_silences_later_spends_in_same_carrier` | `carrierPoolEnvelopes` parity: a `T_BTC_SHIELD` on `vin[0]` silences any `T_BTC_SPEND` on `vin[1..]` |
-| `unproven_shield_input_returns_unproven_and_taint_quarantines_only_that_asset` | Unknown shield input returns `UnprovenInput`, retry succeeds when proven, and `record_unbacked_shield` keeps Poseidon root in lockstep while tainting only that asset (`ExitWithheldTainted`) |
-| `cross_block_nullifier_blocks_bind_zero_second_carrier_replay` | Replaying a `bind = 0` exit payload in a second carrier is refused by the cross-block nullifier set |
-| `carrier_checks_mirror_all_six_worker_rules` | `ANCHOR_WINDOW = 144` bounds & pruning, monotonic `commit_block`, `vin[0]` transparent op, `bind`, `want`, `claimed(vout)`, same-carrier nullifier repeat, `dest_spk_hash`, 2-item witness |
-| `aggregate_spend_with_t_btc_agg_enforces_exact_count_and_statement` | Proofless spend requires exact 1 `T_BTC_AGG` on `vin > 0`, matching `agg.n`, and exact `aggregate_statement` |
-| `cross_asset_isolation_and_outpoint_collision_defense` | Cross-asset anchor segregation, conflicting commitment refusal, `base_leaves` precedence, no empty-`cxfers` burn on unauthenticated `base_leaves` |
-| `state_digests_commit_every_field_and_detect_reordering` | `PoolBackingState::digest()` and `AnchorSet::digest()` move on every state transition |
-| `parsers_and_witness_reader_are_panic_free_on_hostile_and_truncated_inputs` | Every prefix truncation of real mainnet tx `ce03b2ef...`, malformed envelope scripts, and 4,000 deterministic pseudo-random payloads across all three parsers |
-
-## 9. Risks & open questions for review
-
-1. **Halo2 verifier wiring.** `SpendProofVerifier` receives the exact 12 derived `SpendPublicInputs` and `proof` bytes, but the Halo2-KZG pairing check itself (`btc-pool-halo2`) is injected rather than linked here to keep zero new external dependencies. Production integration must wire the pinned VK (`dapp/btc-pool/pin.json`) and never a permissive closure.
-2. **Unbounded state sets.** `nullifiers`, `credited_shields`, `admitted_exits`, `anchors`, and `consumed_burns` are `BTreeSet`/`BTreeMap`s committed in full by `digest()`. Long-term scaling mirrors the existing spent/burn sets (e.g. IMT roots in the guest).
-3. **Wire divergence resolution.** Should `btc-pool-core::BtcPoolSpendBody` (218/100) be updated or retired in favor of the live §3/`worker` layout (89/861)?
-4. **Genesis choice.** Does a successor generation prefer full replay from pool genesis block `969026` or a fork-block checkpoint (`from_checkpoint`)?
+| `mainnet_genesis_replay_969148_to_969170_verifies_real_halo2_and_exact_roots` | Genesis replay `969148 → 969161 → 969170` with real pinned Halo2-KZG (`vk_digest == pin.json`), real BIP-340 kernel against parent `C_in`, exact mainnet Poseidon roots at all 3 heights, `from_checkpoint` resumption at `969161`, 1-bit Halo2 proof / `bodyHash` tamper refusal, `bound: true` & consumed input refusal, BIP141 tamper refusal |
+| `mainnet_issue_92_exit_977247_verifies_real_halo2_frontier_and_burn_dag` | Issue #92 mainnet exit (`ce03b2ef...`) from real 580-leaf `PoseidonFrontier` at `977243`, real Halo2-KZG + sigma/BP+ verification, exact `root[977247]` (`583` leaves) & `Cx/Cy` match, nullifier replay block, direct burn + 300-hop post-exit segmented burn via `verify_provenance_dag_leaves` |
+| `boundary_opens_verifies_dapp_vectors_and_rejects_tampering` | Pinned JS prover boundary (`12345`) + `real_prover_envelope.hex` (`500`) + `chained_exit_envelope.hex` (`250`) + sigma/BP+ 1-byte flip & truncation checks |
+| `segmented_provenance_600_hops_and_fast_lane_consumption_gate` | 600-hop history (`256 + 256 + 88`) via `verify_provenance_dag_leaves`, `mark_consumed` fast-lane gate blocking direct burns and downstream checkpoints, inclusive 256 boundary |
+| `g9_batch_independence_later_colliding_spend_never_poisons_earlier_valid_spend` | G9 batch independence: colliding `exit_vout` or nullifier on `vin[1]` never rejects valid `vin[0]`; failed `vin[0]` does not block valid `vin[1]` |
+| `shield_on_vin0_silences_later_spends_and_shield_on_vin1_is_rejected` | `carrierPoolEnvelopes` parity for `T_BTC_SHIELD` on `vin[0]` vs `vin[1]` |
+| `unproven_shield_input_does_not_halt_and_taint_quarantines_only_that_asset` | `ShieldUnprovenInput` non-halting behavior + `record_unbacked_shield` keeping exact mainnet `root[969148]` while tainting only `TAC_ASSET` |
+| `worker_carrier_rules_anchor_window_bind_want_and_bind_zero_replay` | Monotonic height guard, 144-block window & pruning, `vin[0]` transparent op, `bind`, `want`, `bind = 0` second-carrier nullifier replay |
+| `t_btc_agg_covers_batched_proofless_spends_and_rejects_mismatches` | Missing agg, wrong `agg.n`, batched 2-spend `T_BTC_AGG` exact `aggregate_statement` alongside malformed `0x6E` rejection |
+| `canonical_field_and_strict_secp_prefix_checks_match_worker` | `< P_FR`, duplicate nullifiers, `0x05` compact secp256k1 point rejection |
+| `cross_asset_isolation_digests_and_hostile_fuzz_corpus` | Cross-asset anchor isolation, `base_leaves` collision precedence, digest sensitivity, every prefix truncation of mainnet tx `ce03b2ef...`, 4,000 pseudo-random payloads |
