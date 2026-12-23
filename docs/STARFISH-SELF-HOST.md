@@ -141,21 +141,26 @@ stays open. The contract's waits are unchanged.
 
 * *What it needs.* An Ethereum endpoint that serves `eth_getLogs` back to the beta's first block, in one call or in ranges: your own node (Settings,
   "Trust only my own node") or a provider's plan that serves it, typed into Settings (the endpoints you type are asked first). Free public endpoints mostly
-  do not. We tried late on 23 December 2026, reading every event of the core contract since the beta's first block (43,496 blocks): Tacit's node served it in
-  one call (2,399 logs, 26.7 seconds). MEV Blocker refuses more than 10,000 blocks in a call and sometimes stalls; read in ranges and asked again, it served all of it.
-  publicnode answered 403 to `eth_getLogs` ("Archive requests require a personal token"), Cloudflare caps the range, Ankr needs a key, 1RPC had reached
-  its usage limit, and the rest failed or were rate limited. So whoever means to be able to walk away should have their own node, or a plan that serves
-  `eth_getLogs`, typed into Settings before they need it.
-* *What it costs.* With the tool below, the 359 blocks of that day took ten `eth_getLogs` calls and 22 seconds through Tacit's node (34 seconds asking
-  100 blocks at a time, as the page does), then 2 seconds to rebuild on a laptop. Through MEV Blocker it took 55 seconds (65 the page's way), with one
-  call that stalled for 45 seconds and was asked again. It grows with the chain. We have not timed it in a browser on a slow connection. The page keeps
-  what it has read while it stays open. The one-file page also keeps every block it has checked in your browser (not when it is served from an origin
-  shared with other sites), so on a later visit it reads only the blocks since the last one.
+  do not. We tried late on 23 December 2026, asking for every event of the core contract since the beta's first block (43,496 blocks): Tacit's node served
+  it in one call (2,399 logs, 26.7 seconds). MEV Blocker refuses more than 10,000 blocks in a call and sometimes stalls; read in ranges and asked again, it
+  served all of it. On 23 and 24 December publicnode refused `eth_getLogs` with "Archive requests require a personal token". Of the others we tried that
+  day, Cloudflare caps the range, Ankr needs a key, 1RPC had reached its usage limit, and the rest failed or were rate limited. So whoever means to be
+  able to walk away should have their own node, or a plan that serves `eth_getLogs`, typed into Settings before they need it.
+* *How many calls.* At the beta's present size of 359 blocks (43,637 Ethereum blocks since the first), counted with stub endpoints in place of Ethereum
+  (`tests/starfish-page-log-calls.test.mjs`): the one-file page makes 5 `eth_getLogs` calls, one for each window of 9,500 Ethereum blocks. If you list your
+  own endpoints and two must give every block alike, it also asks each block once more from a second endpoint: 359 single-block calls, sent about 20 to a
+  request, 24 requests in all. The main site reads 100 blocks at a time, each in 5 windows, so it makes 20 calls. The number grows with the chain.
+* *How long.* We have not timed either page in a browser on a slow connection. We timed the tool below on 23 and 24 December 2026, through Tacit's node:
+  22 seconds on its default path (`--read windows`: the one-file page's windows, plus 5 calls for the `Landed` events it checks each block against, 10 calls
+  in all) and 34 seconds with `--read heights` (100 blocks to a call over the whole range, 4 calls, plus the same 5: 9 calls in all), about 2 seconds of
+  each to rebuild on a laptop. Through MEV Blocker the two took 55 and 65 seconds, each with one call that stalled for 45 seconds and was asked again. The
+  page keeps what it has read while it stays open. The one-file page also keeps every block it has checked in your browser (not when it is served from an
+  origin shared with other sites), so on a later visit it reads only the blocks since the last one.
 * *Try it without the page.* `node tools/starfish-rebuild-state.mjs --rpc <endpoint>` only reads. It checks every block against the contract's own
   record of it. When an endpoint stalls or drops the connection it asks again (four times, with a pause), it waits out a rate limit, it cuts a range the
   endpoint refuses (to the limit the endpoint names, or by half), and it keeps every range it has read. An endpoint that will not serve the logs stops it
-  with a plain message. `--read heights` asks the way the page does (100 blocks at a time); `--timeout SECONDS` sets the time each call gets (45 by
-  default).
+  with a plain message. `--read heights` asks for 100 blocks to a call, as the main site does, over the whole range at once (cut into windows when the
+  endpoint refuses that; the main site cuts each call into windows of 9,500 blocks); `--timeout SECONDS` sets the time each call gets (45 by default).
 * *What an endpoint can and cannot do.* It cannot make the contract pay anything that is not in the chain: the contract checks every note and proof
   against the frozen chain. It can refuse or answer wrongly, and the page then stops with nothing sent. It can also garble a memo, so that one of your
   notes is not found and the payout is short: if it is, try another endpoint before you pay out.
