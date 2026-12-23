@@ -460,7 +460,7 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh:is([data-of="tac"], [data-of="chains"]) > p:not(.sh-n) { display: none; }      /* every view of these has a line of its own */
 .sh[data-of="tac"] .sh-t { margin-top: 12px; }
 html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
-.sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
+.sh.sh-l { max-width: 960px; text-align: left; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
 /* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
@@ -480,14 +480,18 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
-.sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
-.sh-more li + li { border-top: 1px solid var(--hair); }
-.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
-.sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
-.sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
-.sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
+/* the More page: a tile for each page, under the menu's own groups. The first group is what a phone's bar has no room for; wider, the menu beside it has those */
+.sh-g { margin-top: 22px; } .sh-g h2 { margin: 0 0 8px; font: 500 13px/1.4 var(--sans, var(--mono)); letter-spacing: 0; color: var(--mute); }
+.sh-g ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sh-g a { height: 100%; box-sizing: border-box; display: grid; grid-template-columns: 22px minmax(0, 1fr); align-content: center; align-items: center; gap: 2px 14px; padding: 13px 16px; color: var(--ink); background: var(--card); border: 1px solid var(--hair); border-radius: 14px; font: 400 14px/1.3 var(--sans, var(--mono)); text-decoration: none; transition: border-color .18s ease, background-color .18s ease; }
+.sh-g svg { grid-row: 1 / span 2; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); transition: color .18s ease; } .sh-g svg.fill { fill: currentColor; stroke: none; }
+.sh-g b { font-weight: 500; } .sh-g small { grid-column: 2; font-size: 12.5px; color: var(--mute); }
+@media (hover: hover) { .sh-g a:hover { border-color: var(--hair-2, var(--mute)); background: color-mix(in srgb, var(--ink) 4%, var(--card)); } .sh-g a:hover svg { color: var(--orange); } }
+@media (hover: hover) and (min-width: 540px) { .sh-g.sh-ph { display: none; } }
+@media (max-width: 900px) { .sh-g ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .sh-g { margin-top: 16px; } .sh-g a { grid-template-columns: 18px minmax(0, 1fr); align-content: start; gap: 4px 8px; padding: 11px 12px; } .sh-g svg { grid-row: auto; width: 18px; height: 18px; } .sh-g small { grid-column: 1 / -1; font-size: 12px; } .sh-g li:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 /* in Graphite the sections' words are set in the grotesk, as the header's are; a page that has no --sans keeps its own face */
-.sh p, .sh-t a, .sh-more a, .bn a { font-family: var(--sans, var(--mono)); }
+.sh p, .sh-t a, .bn a { font-family: var(--sans, var(--mono)); }
 .sh-t { border-radius: 10px; background: var(--field, color-mix(in srgb, var(--ink) 6%, transparent)); }
 .sh-t a { border-radius: 8px; }
 .sh-t a[aria-current="page"] { background: var(--raise, var(--card)); }
@@ -614,7 +618,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=d0666ea5">
-<script type="module" src="/chrome.js?cb=9df309b1"></script>
+<script type="module" src="/chrome.js?cb=14c380e8"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -630,7 +634,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="shell">
 
   <header class="top">
-    <a class="brand" href="/" aria-label="tacit v1"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>v1</i></a>
+    <a class="brand" href="/" aria-label="tacit"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b></a>
     <div class="top-r">
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">

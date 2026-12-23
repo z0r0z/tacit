@@ -299,12 +299,11 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["tac", "Against TAC", "/vault/", "Paused: repay, add TAC or withdraw only."]]],
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
-  // the More page's line for each page of the menu
-  const ABOUT = { '/#/chains': 'Move money between Bitcoin and Ethereum', '/vault/': 'Borrow against BTC; TAC vaults paused', '/rewards/': 'Airdrop, points and the leaderboard',
-    '/assets/': 'The assets and how each is backed', '/tac/': 'How the Tacit chain works', '/starfish/': 'Private DeFi on Ethereum that earns', '/trade/tac/?src=menu': 'Price, buy and sell, shield, bridge',
-    '/pay/': 'Pay BTC, TAC and ETH privately from one key', '/bridge/': 'Every way between Bitcoin and Ethereum', '/btc/': 'Swap Bitcoin and ETH directly', '/trade/tac/orders/': 'Fixed, falling and private offers for TAC',
-    '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros, for TAC', '/face/': 'The biggest TAC buyer wins the address', '/taxis/': 'Bitcoin locks that open on a proof, and a community guide', '/prove/': 'Run a prover and send waiting settles', '/tasks/': 'Small jobs paid in TAC',
-    '/praxis/': 'Help build the key for smart contracts on Bitcoin', '/govern/': 'Signal on proposals with your TAC', '/crowd/': 'Everyone building and backing Tacit', '/pq/#qday': 'Post-quantum backup for your account' };
+  // the More page's line for each page of the menu: short, for a tile
+  const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/vault/': 'Against BTC; TAC is paused', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
+    '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works', '/pay/': 'BTC, TAC and ETH from one key',
+    '/trade/tac/orders/': 'Fixed, falling or private offers', '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros', '/face/': 'Top TAC buyer wins the address', '/taxis/': 'Bitcoin locks a proof opens',
+    '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/pq/#qday': 'Post-quantum account backup' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
@@ -413,17 +412,16 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     let slid = false;
     if (a[0] === 'menu') {
       const glyph = (href) => document.querySelector(`.sm-p a[href="${href}"] svg`)?.outerHTML || '<svg viewBox="0 0 24 24" aria-hidden="true"></svg>';
-      const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}<i aria-hidden="true">→</i></a></li>`;
+      const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}</a></li>`;
       // the menu's own groups, each under its name as the sidebar's are: the sections a phone's bar has no room for first (.pr, which the build makes from the
       // same list as the bar), then the menu's named groups. The name of a page, not a count appended to it.
       const nameOf = (l) => [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
-      const label = (t) => `<li class="sh-g">${esc(t)}</li>`;
-      const items = []; let first = true;
+      const groups = [];
       for (const el of document.querySelector('.sm-p')?.children || []) {
-        if (el.matches('p.smg')) { items.push(label(el.textContent.trim())); first = false; }
-        else if (el.matches('a')) { if (first && el.matches('.pr') && !items.length) items.push(label('Sections')); items.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
+        if (el.matches('p.smg')) groups.push({ name: el.textContent.trim(), rows: [] });
+        else if (el.matches('a')) { if (!groups.length) groups.push({ name: 'Sections', phone: true, rows: [] }); groups.at(-1).rows.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
       }
-      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${items.join('')}</ul>`;
+      head.innerHTML = `<h1 tabindex="-1">More</h1>${groups.map((g) => `<section class="sh-g${g.phone ? ' sh-ph' : ''}"><h2>${esc(g.name)}</h2><ul>${g.rows.join('')}</ul></section>`).join('')}`;
       head.dataset.of = 'menu';
     } else {
       // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
@@ -487,7 +485,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   const swim = { x: 480, y: 220, vx: 0, vy: 0, turn: Math.random() * 6 }, low = matchMedia('(max-height:820px)');
   for (const [on, kinds] of [[true, ['pointerenter', 'focus']], [false, ['pointerleave', 'blur']]]) for (const k of kinds) promo.addEventListener(k, () => { eager = on; if (!on) aim = null; paint(); }, { signal });
   promo.addEventListener('pointermove', (e) => { if (e.pointerType === 'touch') return; const r = promo.getBoundingClientRect(); aim = [257 + (e.clientX - r.left) * 446 / r.width, 70 + (e.clientY - r.top) * 446 / r.width]; }, { signal });
-  let drawArt, timer, visible, loading;
+  let drawArt, timer, visible, loading, drawn = 0, cost = 0;
   async function createArt() {
     const [{ createStage }, { createStarfish, starView }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/starfish/glyph/starfish.js?cb=29820fb3')]);
     if (signal.aborted) return;
@@ -522,23 +520,24 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
     canvas.classList.add('on');
     paint();
   }
-  function paint() {
-    clearTimeout(timer);
+  // in step with the screen: every frame where one is cheap, every other where it is not
+  function paint(ms = 0) {
+    cancelAnimationFrame(timer);
     if (signal.aborted || !visible || document.hidden || root.dataset.sidebar === 'icon') return;
     if (!drawArt) {
       loading ??= createArt().catch(() => {}); // The card still links without canvas.
       return;
     }
-    drawArt();
-    if (!reduceMotion.matches) timer = setTimeout(paint, eager ? 25 : 40);
+    if (!ms || cost < 4 || ms - drawn > 30) { const from = performance.now(); drawArt(); drawn = ms; cost += (performance.now() - from - cost) * .1; }
+    if (!reduceMotion.matches) timer = requestAnimationFrame(paint);
   }
   const visibility = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     paint();
   });
   visibility.observe(promo);
-  document.addEventListener('visibilitychange', paint, { signal });
-  reduceMotion.addEventListener('change', paint, { signal });
+  document.addEventListener('visibilitychange', () => paint(), { signal });
+  reduceMotion.addEventListener('change', () => paint(), { signal });
 
   // The mark beside the page you are on: a short tick that moves to it. On the narrow rail a page DeFi or Pay holds is marked at its section.
   const tick = document.createElement('i');
@@ -682,7 +681,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
     rows.disconnect();
     visibility.disconnect();
     contentSlide?.cancel();
-    clearTimeout(timer);
+    cancelAnimationFrame(timer);
     hideTip();
     tip.remove();
     sidebar.remove();

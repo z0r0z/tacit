@@ -1,9 +1,9 @@
 // lander.js: the story under the front page's card. The scroll is its clock (scene.js draws it, player.js plays it),
 // and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
-import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=00d9caf4';
+import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=1a8a564e';
 import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=7cd1833f';
 
-const WORKER = '/lander/worker.js?cb=c448de32', PLAYER = '/lander/player.js?cb=1316a20d';
+const WORKER = '/lander/worker.js?cb=c75debcd', PLAYER = '/lander/player.js?cb=795f774c';
 const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
@@ -70,6 +70,7 @@ function scrolled() {
   if (!(run > 0)) return;
   const y = -box.top - lead, v = Math.min(1, Math.max(0, y / run)), k = y < -innerHeight * 0.3 ? -1 : Math.min(steps.length - 1, Math.floor(v * steps.length));
   if (k !== on) { on = k; steps.forEach((el, i) => { el.classList.toggle('on', i === k); el.classList.toggle('past', i < k); el.inert = i !== k; }); }
+  root.classList.toggle('ld-on', y > -lead && y < run);       // the page's glyph field holds still meanwhile (glyphs.js)
   // 0..1 through the parts; below 0 on the way to the first, above 1 while the section leaves (the clock is player.js's)
   const p = y < 0 ? -Math.min(1, -y / (lead || innerHeight)) : y > run ? 1 + Math.min(1, (y - run) / innerHeight) : v;
   if (Math.abs(p - at) > 0.00005) { at = p; send?.({ at }); }

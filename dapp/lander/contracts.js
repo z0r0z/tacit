@@ -21,7 +21,7 @@ export const PARTS = {
 export const MOVES = {
   deposit: '/starfish/',
   from: '/starfish/?move=tac',
-  note: 'Moving from V1 works for TAC today.',
+  note: 'Each coin has a deposit cap, raised in steps as deposits come in. Moving from V1 works for TAC today.',
 };
 
 const ADDRESS = /^0x(?!0{40}$)[0-9a-fA-F]{40}$/;
