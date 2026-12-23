@@ -366,15 +366,16 @@ function backupFile() {
 }
 function disconnectSheet() {
   const { open } = deviceData();
-  const sheet = document.createElement('div'); sheet.className = 'sheet';
-  const box = document.createElement('div');
-  const p = document.createElement('p'); p.textContent = 'Disconnect and clear this device?';
-  const fine = document.createElement('p'); fine.className = 'fine';
+  // the same sheet as every other question the page asks: a dialog, closed by Cancel, Escape or a press outside it
+  const sheet = document.createElement('dialog'); sheet.className = 'review';
+  const box = document.createElement('div'); box.className = 'rbox';
+  const p = document.createElement('h2'); p.className = 'rtitle'; p.textContent = 'Disconnect and clear this device?';
+  const fine = document.createElement('p'); fine.className = 'rnote';
   fine.textContent = open.length ? `Your activity list is cleared. ${open.length} record${open.length === 1 ? '' : 's'} of spends or swaps not finished yet ${open.length === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
-  const lab = document.createElement('label'); lab.className = 'fine';
+  const lab = document.createElement('label'); lab.className = 'rnote';
   const all = document.createElement('input'); all.type = 'checkbox';
   lab.append(all, ' Also clear unfinished spends, swaps and refund boxes');
-  const go = document.createElement('button'); go.type = 'button'; go.className = 'pill'; go.textContent = 'Disconnect and clear';
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'pill go danger'; go.textContent = 'Disconnect and clear';
   const keepBtn = document.createElement('button'); keepBtn.type = 'button'; keepBtn.className = 'pill'; keepBtn.textContent = 'Disconnect, keep activity';
   const no = document.createElement('button'); no.type = 'button'; no.className = 'pill'; no.textContent = 'Cancel';
   go.addEventListener('click', async () => {
@@ -385,8 +386,11 @@ function disconnectSheet() {
     await wc.endSession(); await forget(); location.reload();
   });
   keepBtn.addEventListener('click', async () => { await flushSealed(); await wc.endSession(); await forget(); location.reload(); });
-  no.addEventListener('click', () => sheet.remove());
-  box.append(p, fine, ...(open.length ? [lab] : []), go, keepBtn, no); sheet.append(box); document.body.append(sheet); go.focus();
+  no.addEventListener('click', () => sheet.close());
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+  sheet.addEventListener('close', () => sheet.remove());
+  const btns = document.createElement('div'); btns.className = 'rbtns'; btns.append(no, keepBtn, go);
+  box.append(p, fine, ...(open.length ? [lab] : []), btns); sheet.append(box); document.body.append(sheet); sheet.showModal(); no.focus();
 }
 $('connect').addEventListener('click', () => {
   if (!S.key?.v2Root) return connect();
