@@ -78,7 +78,10 @@ jobs:
 
       - name: Docker rebuild guest ELF
         working-directory: contracts/sp1/program
+        shell: bash
         run: |
+          # the committed copy goes first, so a build that fails cannot leave it behind to be hashed as the rebuilt one
+          rm -f elf/teth-pool-prover
           cargo prove build --docker 2>&1 | tail -20
           # cargo-prove writes the ELF to elf/ in the program crate
           ls -la elf/
