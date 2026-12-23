@@ -25,9 +25,10 @@ const chain = {
     throw new Error('unexpected read ' + s);
   },
 };
-const nodeSays = { receipt: { status: 'queued', expectedHeight: 1 } };
+const nodeSays = { receipt: { status: 'queued', expectedHeight: 1 }, up: false };
 const nodeFetch = async (url) => {
   const path = new URL(url).pathname.replace(/^\/tide/, '');
+  if (path === '/fee' && nodeSays.up) return { ok: true, status: 200, json: async () => ({}) };
   if (!path.startsWith('/receipt/')) return { ok: false, status: 404, json: async () => ({}) };
   return { ok: true, status: 200, json: async () => nodeSays.receipt };
 };
@@ -56,8 +57,13 @@ const root = document.getElementById('root');
 const m = T.mountTide(root, host);
 const claims = /audited|trustless|formally verified|machine-checked|unhackable|quantum-proof|quantum-secure|quantum secure|unbreakable|fully private|proven private|completely private/i;
 
-await check('signed out: what the move is in one line, a sign-in, no promise of a time and no claim the code does not carry', async () => {
+const events = [];
+document.addEventListener('tide-move', (e) => events.push(e.detail));
+await check('signed out: a one-line bar until opened; opened, what the move is in one line, a sign-in, no promise of a time and no claim the code does not carry', async () => {
   await tick();
+  assert.match(text(root), /Move from V1/); assert.match(text(root), /Sign in to see what can move here\./);
+  assert.ok(btn(root, 'OPEN') && !btn(root, 'SIGN IN TO SEE YOUR SPX'), 'the bar alone, until it is opened');
+  assert.equal(T.openMove(), true);
   const t = text(root);
   assert.match(t, /\/\/ FROM THE V1 POOL/); assert.match(t, /MOVE YOUR V1 SPX IN/);
   assert.match(t, /One press moves your V1 SPX, liquidity and farm positions into the Tide Pool\./);
@@ -66,13 +72,41 @@ await check('signed out: what the move is in one line, a sign-in, no promise of 
   assert.ok(!claims.test(t) && !/minutes|hours|usually/i.test(t), t);
   assert.ok(!/beta|young|sorry|unfortunately|apolog|experimental/i.test(t));
 });
-await check('signed in with SPX in V1: what moves and what it becomes, and one button; the withdrawals are said to show on Ethereum', async () => {
+await check('signed in with SPX in V1, relay not answering: the move is shown, its button held, and it says why; nothing starts', async () => {
   host.signIn(); m.look(); await tick();
   const t = text(root);
+  assert.match(t, /IN YOUR V1 POOL/); assert.match(t, /50 SPX/);
+  assert.equal(btn(root, 'OPENS WHEN THE RELAY IS UP').disabled, true);
+  assert.ok(!btn(root, 'MOVE IT ALL TO THE TIDE POOL'));
+  assert.match(t, /The relay that finishes a move is not answering, so a move does not start: nothing has left V1\./);
+  assert.ok(events.some((d) => d && d.spx === 5_000_000_000n && d.sources === 1), 'the page is told what can move');
+});
+await check('signed in with SPX in V1: what moves and what it becomes, in SPX and ETH, and one button; the withdrawals are said to show on Ethereum', async () => {
+  globalThis.__tacitTide.relayFetch = async () => ({ ok: true, status: 200, json: async () => ({ ready: true, relay: '0x' + 'b2'.repeat(20), tip: '1' }) });
+  nodeSays.up = true; m.state.readyAt = 0; m.look(); await tick();
+  const t = text(root);
   assert.match(t, /IN YOUR V1 POOL/); assert.match(t, /50 SPX/); assert.match(t, /IN THE TIDE POOL/);
+  assert.match(t, /IN THE TIDE POOL\s*≈ [\d,]+ SPX \+ [\d.]+ ETH/);
+  assert.ok(!/\bLP\b/.test(t), 'no LP units on the page: ' + t);
   assert.equal(btn(root, 'MOVE IT ALL TO THE TIDE POOL').disabled, false);
   assert.match(t, /The withdrawals into your box show on Ethereum, as every V1 withdrawal does\. What you hold in the Tide Pool, and every spend after, is hidden on chain\./);
   assert.ok(!claims.test(t) && !/usually 5 to 20/.test(t));
+});
+await check('several V1 holdings: one row each in SPX and ETH, each movable alone in one press; a bonded farm is shown, not offered', async () => {
+  const keep = host.holdings;
+  host.holdings = async () => ({ spx: [{ key: 'n1', units: 5_000_000_000n }],
+    lps: [{ key: 'l1', pid: 1, pair: 'SPX/cETH', units: 10n, spx: 2_000_000_000n, other: 30_000_000_000_000_000n, otherKind: 'eth' }],
+    farms: [{ key: 'f1', pid: 1, pair: 'SPX/cETH', shares: 5n, spx: 1_000_000_000n, other: 10n ** 16n, otherKind: 'eth', unlockAt: 0 },
+      { key: 'f2', pid: 1, pair: 'SPX/cETH', shares: 5n, spx: 1_000_000_000n, other: 10n ** 16n, otherKind: 'eth', unlockAt: Math.floor(Date.now() / 1000) + 86400 }] });
+  m.look(); await tick();
+  const rows = [...root.querySelectorAll('li.td-src')].map(text);
+  assert.equal(rows.length, 4, rows.join(' | '));
+  assert.ok(rows.some((r) => /SPX\/ETH liquidity 20 SPX \+ 0\.03 ETH/.test(r)), rows.join(' | '));
+  assert.ok(rows.some((r) => /Private SPX 50 SPX/.test(r)));
+  assert.ok(rows.some((r) => /bonded/.test(r) && !/MOVE ONLY THIS/.test(r)));
+  assert.equal([...root.querySelectorAll('button')].filter((b) => b.textContent === 'MOVE ONLY THIS').length, 3);
+  assert.equal(T.moveState().sources, 3);
+  host.holdings = keep; m.look(); await tick();
 });
 await check('a move that was accepted is followed after a reload: its stage shows, and the panel stays up for it with nothing left to move', async () => {
   host.holdings = async () => ({ spx: [], lps: [], farms: [] });
