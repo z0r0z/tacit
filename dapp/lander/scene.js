@@ -11,21 +11,9 @@
 // Everything is a pure function of the clock (and of `live`, the slow drift while nobody scrolls), so it plays backwards too.
 import { clamp01, ease, easeIn, easeOut, span, lin, mix, rnd, TAU, rotX, rotY, mul, project } from "/starfish/glyph/engine.js?cb=ab298180";
 import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=29820fb3";
-import { coin, markRgb } from "/starfish/glyph/coins.js?cb=87010722";
-import { coinSolid } from "/lander/coin-solid.js?cb=154ddddf";
-
-export const STEP = 4, PARTS = 6, T = STEP * PARTS;
-/** The clock starts this long before the first part: the coin is already turning as the section scrolls in. */
-export const LEAD = 1.5;
-/** ...and runs on this long after the last one, while the section scrolls away. */
-export const TAIL = 1.2;
-/** Where the clock is, v (0..1) of the way down: quick where one part turns into the next, slow where its picture has landed and is read. */
-export function clockAt(v) {
-  const x = Math.min(PARTS - 1e-9, Math.max(0, v * PARTS)), k = Math.floor(x), u = x - k;
-  return STEP * (k + u + 0.1 * (Math.sin(TAU * (u - 0.22)) + Math.sin(TAU * 0.22)));
-}
-/** For where nothing may move: one frame for each part. */
-export const STILLS = [3.0, 7.75, 10.3, 15.6, 19.75, 23.8];
+import { coin, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
+import { STEP, PARTS, T, LEAD } from "/lander/clock.js?cb=7cd1833f";
+import { coinSolid } from "/lander/coin-solid.js?cb=ac633d01";
 
 const BTC = markRgb("btc"), ETH = markRgb("eth"), HELD = ["eth", "tac", "dai", "wsteth"], KINDS = ["btc", "eth", "tac", "btc", "dai", "eth", "wsteth"];
 const LENS = 420;

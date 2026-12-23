@@ -18,7 +18,7 @@ const painter = (id) => (ctx, size) => {
 };
 
 async function start() {
-  const [{ createStage, mul, rotX, rotY }, { coinSolid }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/lander/coin-solid.js?cb=154ddddf')]);
+  const [{ createStage, mul, rotX, rotY }, { coinSolid }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/lander/coin-solid.js?cb=ac633d01')]);
   const coins = boxes.map((canvas, i) => {
     const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid: 1.5 }), body = coinSolid(stage, painter(canvas.dataset.coin));
     const me = { canvas, stage, i, from: 0, seen: false, over: false, last: 0, width: 0 };

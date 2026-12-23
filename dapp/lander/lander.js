@@ -1,8 +1,9 @@
 // lander.js: the story under the front page's card. The scroll is its clock (scene.js draws it, player.js plays it),
 // and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
 import { MOVES, PARTS, labelOf } from '/lander/contracts.js?cb=00d9caf4';
+import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=7cd1833f';
 
-const WORKER = '/lander/worker.js?cb=de7bcc6b', PLAYER = '/lander/player.js?cb=dff4063c';
+const WORKER = '/lander/worker.js?cb=c448de32', PLAYER = '/lander/player.js?cb=1316a20d';
 const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
@@ -75,20 +76,53 @@ function scrolled() {
 }
 const onScroll = () => { if (!queued) { queued = true; requestAnimationFrame(scrolled); } };
 
-/** Takes the page down at the story's pace, slow to start and slow to stop. The reader's own scroll, touch or key ends it. */
-function glide(top, ms = 2000) {
-  if (STILL.matches) return scrollTo({ top, behavior: 'instant' });
-  const from = scrollY, stop = new AbortController(), end = () => { live = false; stop.abort(); };
+/** Takes the page along `path` (0..1 of the way -> where the page is), slow to start and slow to stop. The reader's own scroll, touch or key ends it. */
+let halt = null;
+const soft = (u) => (0.5 - Math.cos(Math.PI * u) / 2);
+/** An even pace with a soft start and a soft stop, a fifth of the time each. Sent on while still moving, it does not start again from standing. */
+const even = (u, going) => { const r = 0.2, h = going ? 0 : r, k = 1 / (1 - (r + h) / 2); return k * (u < h ? u * u / (2 * h) : u <= 1 - r ? u - h / 2 : 1 - r - h / 2 + r / 2 - (1 - u) ** 2 / (2 * r)); };
+function glide(path, ms, pace = soft) {
+  const going = !!halt;
+  halt?.();
+  if (STILL.matches) return scrollTo({ top: path(1), behavior: 'instant' });
+  const stop = new AbortController(), end = () => { live = false; halt = null; stop.abort(); };
   let live = true, t0 = 0;
-  for (const k of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(k, end, { passive: true, signal: stop.signal });
+  halt = end;
+  for (const k of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(k, (e) => { if (!e.defaultPrevented) end(); }, { passive: true, signal: stop.signal });
   const step = (t) => {
     if (!live) return;
     t0 ||= t;
     const u = Math.min(1, (t - t0) / ms);
-    scrollTo({ top: from + (top - from) * (0.5 - Math.cos(Math.PI * u) / 2), behavior: 'instant' });
+    scrollTo({ top: path(pace(u, going)), behavior: 'instant' });
     if (u < 1) requestAnimationFrame(step); else end();
   };
   requestAnimationFrame(step);
+}
+
+/* ---- the up and down keys: a part at a time, played as the story's own clock runs ---- */
+const PACE = 1.3, BACK = 0.75, HURRY = 0.45;             // seconds on the page for one on the clock: going down, going back up, and when a key is pressed again on the way
+/** The v whose clock reads c: clockAt the other way round. */
+const placeOf = (c) => { let a = 0, b = 1; for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (clockAt(m) < c) a = m; else b = m; } return b; };
+const OWN_KEYS = 'input,textarea,select,[contenteditable],dialog,#hx,[role="dialog"],[role="menu"],[role="listbox"],[role="tab"],[role="tabpanel"],[role="radio"],[role="slider"]';
+let aim = null;                                          // the stop a glide is on its way to: -1 the first screen, 0.. the parts, and one more for what follows the story
+function onArrow(e) {
+  const way = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!way || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || opened() || e.target.closest?.(OWN_KEYS) || document.querySelector('dialog[open]')) return;
+  const box = band.getBoundingClientRect(), lead = Math.max(0, -parseFloat(getComputedStyle(band).marginTop) || 0), run = box.height - innerHeight - lead, n = steps.length;
+  if (!(run > 0)) return;
+  const y = -box.top - lead, here = halt && aim !== null ? aim : y < 0 ? -1 : y > run + 1 ? n : Math.min(n - 1, Math.floor(y / run * n)), next = here + way;
+  if (next < -1 || next > n || (here === n && box.bottom < -2)) return;      // above the first screen, or well past the story: the page scrolls as it always does
+  if (here === -1 && way < 0) return;
+  e.preventDefault();
+  if (e.repeat && halt) return;                          // a key held down goes on once it has arrived
+  // where the page is, as a moment on the clock, and back. The way to the first part and the way out after the last are time on it, too
+  const start = box.top + scrollY + lead, out = innerHeight;
+  const when = (top) => { const d = top - start; return d < 0 ? LEAD * d / start : d > run ? T + LEAD * (d - run) / out : clockAt(d / run); };
+  const where = (c) => start + (c < 0 ? c / LEAD * start : c > T ? run + (c - T) / LEAD * out : placeOf(c) * run);
+  const from = when(scrollY), to = next < 0 ? -LEAD : next === n ? T + LEAD : STILLS[next];
+  const rate = halt ? HURRY : way > 0 ? PACE : BACK;
+  aim = next;
+  glide((u) => where(from + (to - from) * u), Math.max(1200, Math.abs(to - from) * rate * 1000), even);
 }
 
 if (band && canvas && steps.length) {
@@ -104,7 +138,9 @@ if (band && canvas && steps.length) {
   // How it works: down to the start of the story's first part, where its coin faces the reader
   document.getElementById('hero-how')?.addEventListener('click', () => {
     const lead = Math.max(0, -parseFloat(getComputedStyle(band).marginTop) || 0);
-    glide(band.getBoundingClientRect().top + scrollY + lead + 1);
+    aim = 0;
+    const from = scrollY, top = band.getBoundingClientRect().top + scrollY + lead + 1;
+    glide((u) => from + (top - from) * u, 2000);
   });
   document.getElementById('hero-x')?.addEventListener('click', () => {
     root.classList.remove('hx-on');
@@ -115,6 +151,7 @@ if (band && canvas && steps.length) {
   let sec = root.dataset.sec || '';
   document.addEventListener('tacit:sec', () => { const now = root.dataset.sec || ''; if (sec && !now && !CARD_LINK.test(location.hash)) root.classList.remove('hx-on'); sec = now; });
   addEventListener('scroll', onScroll, { passive: true });
+  addEventListener('keydown', onArrow);
   addEventListener('resize', onScroll);
   new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); }).observe(canvas);
   new IntersectionObserver(([e]) => { near = e.isIntersecting; if (near) whenLoaded(start); send?.({ near }); onScroll(); }, { rootMargin: '400px 0px' }).observe(band);

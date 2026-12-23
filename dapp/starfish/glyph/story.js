@@ -28,7 +28,7 @@ import { clamp01, ease, easeOut, easeIn, span, lin, mix, rnd, TAU, project, CH, 
 import { starView, STUMP } from "/starfish/glyph/starfish.js?cb=29820fb3";
 import { curve as curveClip } from "/starfish/glyph/curve.js?cb=32e0bcd3";
 import { locks as locksClip, LOCKS } from "/starfish/glyph/locks.js?cb=4336f587";
-import { coinSprite, logoSprite, markRgb } from "/starfish/glyph/coins.js?cb=87010722";
+import { coinSprite, logoSprite, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
 import { water } from "/starfish/glyph/water.js?cb=b14855b7";
 // the story's timing that the page itself needs (which stretch is which part), kept where the page can read it alone
 import { H, DUST, LEAVE, DIVE, OUT, LAND, CRUMBLE, GROW, SINK, PAYS, PAYS_T, END, CHAPTERS, STILLS } from "/starfish/glyph/chapters.js?cb=b73306a4";

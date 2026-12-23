@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { MOVES, PARTS, labelOf } from '../dapp/lander/contracts.js';
+import { PARTS as PARTS_N, STEP, STILLS, clockAt } from '../dapp/lander/clock.js';
 
 const read = (f) => readFileSync(new URL(`../dapp/${f}`, import.meta.url), 'utf8');
 const page = read('index.html');
@@ -21,7 +22,7 @@ test('Taxis is no contract of ours: its label is the link to its demos', () => {
   assert.deepEqual(labelOf(PARTS.taxis), { live: true, text: 'Demos', href: '/taxis/' });
 });
 test('the story has as many parts as the page has words for', () => {
-  assert.equal(page.split('<div class="ld-step">').length - 1, Number(/PARTS = (\d+)/.exec(read('lander/scene.js'))[1]));
+  assert.equal(page.split('<div class="ld-step">').length - 1, Number(/PARTS = (\d+)/.exec(read('lander/clock.js'))[1]));
 });
 test('the page shows every part, and says without a script what the script will say', () => {
   const drawn = [...page.matchAll(/<b>([^<]+)<\/b><(a|span) class="ld-chip( live)?" data-part="(\w+)"(?: href="([^"]+)")?><i>([^<]+)<\/i>/g)];
@@ -38,4 +39,13 @@ test('Starfish is the beta contract its own page reads', () => {
 test('the two V2 buttons and their note are the ones contracts.js names', () => {
   for (const k of ['deposit', 'from']) assert.ok(page.includes(`data-move="${k}" href="${MOVES[k]}"`), k);
   assert.ok(page.includes(`id="ld-note">${MOVES.note}</p>`));
+});
+test('the story\'s clock only runs forward, and each part\'s picture lands inside its own part', () => {
+  assert.equal(STILLS.length, PARTS_N);
+  STILLS.forEach((c, k) => assert.ok(c > k * STEP && c < (k + 1) * STEP, `part ${k + 1}`));
+  for (let i = 1, was = clockAt(0); i <= 2000; i++) { const c = clockAt(i / 2000); assert.ok(c > was, `at ${i / 2000}`); was = c; }
+});
+test('Tacit\'s coin is drawn in the colour of its mark', () => {
+  const [, hex] = /<symbol id="tk-tac"[\s\S]*?<path[^>]* stroke="#(\w{6})"/.exec(page);
+  assert.ok(read('starfish/glyph/coins.js').includes(`tac: { rgb: "${hex.match(/../g).map((x) => parseInt(x, 16)).join()}"`));
 });

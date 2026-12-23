@@ -39,7 +39,7 @@ try {
     await page.goto(BASE + '/'); await page.waitForSelector('#hx-body [data-hxm]', { state: 'attached', timeout: 30000 });
     ok(!(await page.isVisible('#hx')) && await inside(page, '.hero-go [data-hx="shield"]'), `${name}: the first screen has its button and no card`);
     await page.click('.hero-go [data-hx="shield"]');
-    ok(await on(page, 'shield') && await page.isVisible('#hx') && new URL(page.url()).pathname === '/', `${name}: Get started opens the card on Shield, on the same page`);
+    ok(await on(page, 'shield') && await page.isVisible('#hx') && new URL(page.url()).pathname === '/', `${name}: Go private opens the card on Shield, on the same page`);
     await page.waitForTimeout(1500);
     ok(await inside(page, '#hero-x') && await page.evaluate(() => document.querySelector('#hx').getBoundingClientRect().top >= 0), `${name}: the way back is on screen with it`);
     await page.click('#hero-x');

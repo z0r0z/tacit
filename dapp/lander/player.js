@@ -2,7 +2,8 @@
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and at a third of the
 // frames, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
 import { createStage } from "/starfish/glyph/engine.js?cb=ab298180";
-import { lander, STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/scene.js?cb=950b7b4a";
+import { lander } from "/lander/scene.js?cb=215808ea";
+import { STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/clock.js?cb=7cd1833f";
 
 const ACCENT = "155,208,176", MOST = 3000;           // MOST: the most device pixels across that are drawn
 const FINE = [0.5, 2 / 3, 0.8], SLOW = [24, 45], CELL = 4;              // the glyph cell, finest first, against the one Starfish's clips use; and the fewest device pixels across one may have, or its glyph is a smudge

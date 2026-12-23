@@ -1,5 +1,5 @@
 // coin-solid.js: a coin as a solid for the glyph stage: a milled edge, a rim, and its mark struck on both faces.
-import { coin, markRgb } from "/starfish/glyph/coins.js?cb=87010722";
+import { coin, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
 
 /* A solid coin of radius 100 with the same mark on both faces. The mark is read from a picture M x M, one pixel to a unit.
    kind: one of coins.js's, in its one colour; or a painter (ctx, M) that draws a mark in its own colours on a clear ground. */
