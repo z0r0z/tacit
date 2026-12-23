@@ -1,0 +1,56 @@
+name: Install SP1 (exact release)
+description: Installs cargo-prove and its Rust toolchain at one SP1 release, checking both downloads against recorded sha256 values before anything from them runs.
+
+# The release is named by the caller, so a run never takes whatever the newest release is. The cargo-prove archive is hashed before it is unpacked, and the toolchain archive
+# (the one `cargo prove install-toolchain` fetches for that release) is hashed before the first build step uses the compiler.
+#
+# To add a release, record four things from the release page and from the files themselves:
+#   the cargo-prove archive digest      gh api repos/succinctlabs/sp1/releases/tags/<tag>
+#   the toolchain tag                   LATEST_SUPPORTED_TOOLCHAIN_VERSION_TAG in crates/cli/src/lib.rs at <tag>
+#   the toolchain archive digest        gh api repos/succinctlabs/rust/releases/tags/<toolchain tag>
+# and download each archive and confirm it hashes to the digest GitHub reports before writing the value into the table below.
+inputs:
+  version:
+    description: SP1 release tag, one of the releases in the table below (for example v6.10.0)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install cargo-prove and its toolchain
+      shell: bash
+      env:
+        SP1_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+
+        case "$SP1_VERSION" in
+          v6.10.0)  # toolchain succinct-1.96.0-64bit-v3
+            CARGO_PROVE_SHA256=10394a834a0ab325b3736a74d0b7087274f2c6a66e2b38f96ecf3e9ecdf9e7b5
+            TOOLCHAIN_SHA256=23905647c8ba007bed72e9207ceada06d08023f4dca73c87a122acbe7468ce07 ;;
+          v6.9.0)   # toolchain succinct-1.96.0-64bit-v3
+            CARGO_PROVE_SHA256=0eb8a2b3eef9b498443a338a545422a7acd37ee08d17d784a9c16f4c0bfb975b
+            TOOLCHAIN_SHA256=23905647c8ba007bed72e9207ceada06d08023f4dca73c87a122acbe7468ce07 ;;
+          *)
+            echo "::error::install-sp1: no sha256 values are recorded for '$SP1_VERSION'; add them to .github/actions/install-sp1/action.yml"
+            exit 1 ;;
+        esac
+
+        if [ "$(uname -s)/$(uname -m)" != "Linux/x86_64" ]; then
+          echo "::error::install-sp1: the recorded values are for the linux x86_64 build, this runner is $(uname -s)/$(uname -m)"
+          exit 1
+        fi
+
+        ASSET="cargo_prove_${SP1_VERSION}_linux_amd64.tar.gz"
+        TMP="$(mktemp -d)"
+        curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$TMP/$ASSET" \
+          "https://github.com/succinctlabs/sp1/releases/download/${SP1_VERSION}/${ASSET}"
+        echo "${CARGO_PROVE_SHA256}  $TMP/$ASSET" | sha256sum -c -
+
+        mkdir -p "$HOME/.sp1/bin"
+        tar -xzf "$TMP/$ASSET" -C "$HOME/.sp1/bin"
+        echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
+        "$HOME/.sp1/bin/cargo-prove" prove --version
+
+        "$HOME/.sp1/bin/cargo-prove" prove install-toolchain
+        echo "${TOOLCHAIN_SHA256}  $HOME/.sp1/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
