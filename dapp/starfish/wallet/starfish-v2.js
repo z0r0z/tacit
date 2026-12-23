@@ -507,7 +507,7 @@ function progressPanel(label, progress, ctx = null) {
     if (progress.frozen) detail = 'Check wallet activity for earlier payments.';
     if (progress.recipient) detail = withdrawalLabel(progress) + '. ' + detail;
     if (progress.released) detail += progress.frozen ? ' Sending is unlocked.' : ' Sending is unlocked. This withdrawal can still settle.';
-    else if (progress.leader === 'paused' && progress.status !== 'unsent') {
+    else if (progress.leader === 'paused' && progress.status !== 'unsent' && (!posted(progress) || progress.forcedTx)) {
       detail += ' Unlocking allows new payments without cancelling or resending this one.';
       force = '<button type="button" class="v2-link" data-v2-unlock>Unlock sending</button>';
     }

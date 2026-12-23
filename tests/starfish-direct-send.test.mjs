@@ -467,6 +467,93 @@ test('a second saved draft cannot bypass a pending direct post', async t => {
   assert.equal(sends, 1);
 });
 
+function installLocks(t, request) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { locks: { request } }, configurable: true });
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, 'navigator', before);
+    else delete globalThis.navigator;
+  });
+}
+
+test('two tabs cannot queue wallet prompts for the same spend, and receipt polling runs outside the lock', async t => {
+  const { T, wallet, payload, row } = await directDraft(t, 'da13');
+  let held = false, prompts = 0, sends = 0, allow;
+  const decision = new Promise(resolve => { allow = resolve; });
+  const events = [];
+  installLocks(t, async (name, options, run) => {
+    assert.equal(name, 'tacit-v2-pending:da13');
+    assert.deepEqual(options, { ifAvailable: true });
+    if (held) return run(null);
+    held = true;
+    try { return await run({ name }); }
+    finally { events.push(['unlock', row().forcedTx]); held = false; }
+  });
+  T.configure({
+    sendTx: async () => { events.push(['wallet', held]); sends++; return postHash; },
+    txStatus: async () => { events.push(['receipt', held]); return 'mined'; },
+  });
+  const post = () => T.force(wallet, payload, { direct: true, confirmPost: () => ++prompts === 1 ? decision : true });
+  const first = post();
+  await tick();
+  try { await assert.rejects(post(), /another tab/i); }
+  finally { allow(true); }
+  await first;
+  assert.equal(prompts, 1);
+  assert.equal(sends, 1);
+  assert.deepEqual(events, [['wallet', true], ['unlock', postHash], ['receipt', false]]);
+});
+
+test('lock errors and a changed spend at lock grant stop the post before confirmation', async t => {
+  const { T, wallet, payload, id } = await directDraft(t, 'da14');
+  let denied = true, prompts = 0, sends = 0;
+  installLocks(t, async (name, _options, run) => {
+    if (denied) throw new Error('Lock denied');
+    T.pendingPut('da14', { id, direct: false });
+    return run({ name });
+  });
+  T.configure({ sendTx: async () => { sends++; return postHash; } });
+  const post = () => T.force(wallet, payload, { direct: true, confirmPost: () => { prompts++; return true; } });
+  await assert.rejects(post(), /Lock denied/);
+  denied = false;
+  await assert.rejects(post(), /changed/i);
+  assert.equal(prompts, 0);
+  assert.equal(sends, 0);
+});
+
+test('a prior swap unlock cannot release a later Ethereum post', async t => {
+  const short = 'da15';
+  const { T, wallet, id, payload, row } = await directDraft(t, short);
+  T.pendingPut(short, { id, direct: false, status: 'missing', leader: 'paused', repeatSwap: true, recipient: '0x' + 'ef'.repeat(20) });
+  const prior = { ...row(), short };
+  assert.equal(T.releaseWithdrawal(wallet, prior, () => true), true);
+  assert.equal(T.sendLocked(wallet), false);
+  await T.force(wallet, payload, { confirmAnyway: () => true, confirmPost: () => true });
+  assert.equal(row().forcedOutcome, 'mined');
+  assert.equal(T.sendLocked(wallet), true);
+  const [active] = await T.reconcilePending(wallet);
+  assert.equal(active.released, false);
+  const panel = r => ui.__uiTest.progressPanel('Withdraw', { ...r, stage: 'paused' });
+  assert.match(panel(active), /data-v2-unlock/);
+  assert.doesNotMatch(panel(active), /Sending is unlocked/);
+  assert.throws(() => T.releaseWithdrawal(wallet, prior, () => true), /changed/i);
+  assert.equal(T.releaseWithdrawal(wallet, active, () => true), true);
+  assert.equal(T.sendLocked(wallet), false);
+  assert.equal(row().releasedForTx, postHash);
+  await assert.rejects(T.force(wallet, payload, { confirmAnyway: () => true, confirmPost: () => true }), /already forced/);
+  const other = await T.announce({ payload: () => new Uint8Array(640).fill(0x36) },
+    { short, direct: true, pending: { kind: 'send' } });
+  T.configure({ txStatus: async () => 'reverted', sendTx: async () => '0x' + 'ab'.repeat(32) });
+  await assert.rejects(T.force(wallet, other.payload, { direct: true, confirmPost: () => true }), /Ethereum refused/);
+  T.pendingPut(short, { id, forcedTx: null, forcedOutcome: 'unknown' });
+  const [unconfirmed] = await T.reconcilePending(wallet);
+  assert.doesNotMatch(panel(unconfirmed), /Sending is unlocked|data-v2-unlock/);
+  assert.throws(() => T.releaseWithdrawal(wallet, unconfirmed, () => true), /changed/i);
+  assert.equal(T.sendLocked(wallet), true);
+  T.pendingPut(short, { id, forcedOutcome: 'reverted' });
+  assert.equal(T.sendLocked(wallet), false);
+});
+
 test('a different wallet taking over during the direct readiness check stops the old send', async () => {
   let release, sends = 0;
   const b = {
