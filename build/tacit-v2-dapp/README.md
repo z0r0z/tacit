@@ -33,6 +33,9 @@ Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). Th
   `dapp/vendor/tacit-deps.min.js`) and the wallet's WebAssembly, and stores the WebAssembly deflated. The output depends on the sources, the esbuild
   version in `package-lock.json` and the Node version (its zlib deflates the WebAssembly). If your hash differs, use the Node version of whoever
   published the file and compare again.
+* **One esbuild.** The root `package-lock.json` pins the esbuild this build uses. `build/` has its own lockfile with a different esbuild, and Node
+  takes that one first when `build/node_modules` is installed. The build stops with a message when the esbuild it loaded is not the root's, so a
+  file made with the wrong one is never written: build from a checkout where only the root's `npm ci` was run.
 * **One script, named by its hash.** The page's content security policy is `default-src 'none'; script-src 'sha256-…' 'wasm-unsafe-eval'; …`, naming
   the one script in the file. The build prints that hash ("the CSP hash"), and the page shows the hash of the script that is running under "Verify this
   file". `connect-src` allows `https:` (the endpoints below), `http://localhost`, `http://127.0.0.1` and `wss://relay.walletconnect.org` / `.com`.
