@@ -12,7 +12,8 @@ const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const sel = L.selectorsWith(keccak_256);
 
 // ---- the tide.js deployment, loaded as the existing move test does (imports replaced by stubs) ------------------------------------------------
-globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no chain here'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith };
+globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no chain here'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith,
+  stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText };
 const load = async (dep) => {
   globalThis.__tacitTide = dep ? { deployment: dep } : undefined;
   const src = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
@@ -284,6 +285,31 @@ await check('a stage item is stepped without being changed, kept 10 minutes afte
   assert.ok(!/0x/.test(L.waitText('refused', { error: 'bad 0xdeadbeefcafebabe thing' })) && !/\{|http/.test(L.waitText('refused', { error: '{"a":1}' })), 'a raw reason is never shown');
   assert.match(L.waitText('proving', { stale: true }), /did not answer just now, so this is where it was last seen/);
   assert.ok(!/did not answer/.test(L.waitText('done', { stale: true })), 'a finished stage is not marked stale');
+});
+
+await check('what is in flight is kept per sign-in: once per receipt, only real ids and kinds, patched in place, and the pool line says what Ethereum and the node say', () => {
+  const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
+  const id = 'ab'.repeat(32), tx = '0x' + 'cd'.repeat(32);
+  L.addWait('pubA', { id, kind: 'join', tx, units: 12n }, store);
+  L.addWait('pubA', { id: '0x' + id, kind: 'join' }, store);   // the same spend with a 0x: still once
+  L.addWait('pubA', { id: 'ee'.repeat(32), kind: 'exit', box: '0x' + '9'.repeat(40) }, store);
+  assert.equal(L.readWaits('pubA', store).length, 2); assert.deepEqual(L.readWaits('pubB', store), [], 'another sign-in sees none');
+  const [a, b] = L.readWaits('pubA', store);
+  assert.deepEqual([a.id, a.kind, a.tx, a.units, a.v], [id, 'join', tx, '12', 1]); assert.deepEqual([b.kind, b.tx, b.box], ['exit', null, '0x' + '9'.repeat(40)]);
+  L.addWait('pubA', { id: 'ee'.repeat(32), kind: 'exit', tx }, store);
+  assert.equal(L.readWaits('pubA', store)[1].tx, tx, 'a transaction the record did not have is added to it');
+  L.addWait('pubA', { id: 'ab'.repeat(32), kind: 'join', tx: '0x' + '11'.repeat(32) }, store);
+  assert.equal(L.readWaits('pubA', store)[0].tx, tx, 'one it had is kept');
+  for (const bad of [{ id: '', kind: 'join' }, { id: 'zz', kind: 'join' }, { id: 'ab', kind: 'join' }, { id: 'cd'.repeat(32), kind: 'rob' }, { id: null, kind: 'exit' }]) L.addWait('pubA', bad, store);
+  assert.equal(L.readWaits('pubA', store).length, 2, 'no bad id or kind is kept'); L.addWait(null, { id, kind: 'join' }, store); assert.equal(L.readWaits(null, store).length, 0);
+  L.patchWait('pubA', id, { stage: 'proving', stale: true }, store);
+  assert.deepEqual(L.readWaits('pubA', store).map((x) => x.stage), ['proving', undefined]);
+  store.setItem('tacit-tide-wait-v1:pubB', '{not json'); assert.deepEqual(L.readWaits('pubB', store), [], 'a damaged record is no record');
+  store.setItem('tacit-tide-wait-v1:pubC', JSON.stringify([{ v: 2, id, kind: 'join' }, { v: 1, id: 'x', kind: 'join' }, null])); assert.deepEqual(L.readWaits('pubC', store), []);
+  assert.equal(L.stateText({ height: 0, deposits: 1 }), '// BLOCK 0 :: NOTHING LANDED YET :: 1 DEPOSIT WAITING FOR A BLOCK');
+  assert.equal(L.stateText({ height: 0, deposits: 0 }), '// BLOCK 0 :: NOTHING LANDED YET'); assert.equal(L.stateText({ height: 0, deposits: null }), '// BLOCK 0 :: NOTHING LANDED YET');
+  assert.equal(L.stateText({ height: 12, deposits: 3 }), '// BLOCK 12 :: LANDED :: 3 DEPOSITS WAITING FOR A BLOCK');
+  for (const bad of [{}, { height: null }, { height: -1 }, { height: 1.5 }, { height: 'x' }]) assert.equal(L.stateText(bad), '', JSON.stringify(bad));
 });
 
 await check('a leave: the exit\'s own quote, 30 bps under it as the least, the reader\'s own account settling, an LP payout open to anyone', async () => {

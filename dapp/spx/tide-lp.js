@@ -13,7 +13,7 @@ export const UNIT = 10n ** 10n;
 export const BPS_DEFAULT = 30n;            // the room under the zap's quote a join or a leave keeps
 export const BPS_THIN = 10n;               // the thin TAC/ETH Precision pool
 export const THIN_WARN_WEI = 10n ** 18n;   // over about 1 ETH into the thin pool, the page says so
-export const EXIT_DEADLINE_SECS = 2 * 3600; // long enough for the spend's block (5 to 20 minutes) and a settle; after it the payout is LP
+export const EXIT_DEADLINE_SECS = 2 * 3600; // long enough for the spend's block (proving usually takes 5 to 40 minutes) and a settle; after it the payout is LP
 export const KIND = Object.freeze({ lp: 0, eth: 1, token: 2 });
 export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const ZERO = '0x' + '0'.repeat(40);
@@ -116,7 +116,7 @@ export function askText(via, amt, what) {
 const pct = (bps) => `${Number(bps) / 100}%`;
 /// Joins slot `slot` paying `amount` of ETH (`pay: 'eth'`) or of the pair's token (`'token'`, by Permit2 or an exact approval): the wallet proves the deposit, and the zap
 /// swaps, adds liquidity and deposits it, as one transaction. Refuses a dead-end refund, a missing zap, an unset bound.
-export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String } }) {
+export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String }, timeoutMs }) {
   if (!slot?.zap) throw said('This slot is not open for deposits. Nothing was sent.');
   if (pay !== 'eth' && pay !== 'token') throw said('Pick ETH or the token to pay with. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
@@ -125,7 +125,7 @@ export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2',
   const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.lp(q.change)} LP) comes back to your wallet.`;
   const what = slot.tokenSymbol, amt = fmt.token(amount);
   const more = pay === 'token' ? askText(via === 'permit2' ? 'approve-permit2' : 'allowance', amt, what) : '';
-  const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : what}, plus network gas`, confirm, onStage });
+  const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : what}, plus network gas`, confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
   return { ...r, quote: q };
 }
 
@@ -153,7 +153,7 @@ export async function lpHolding(c, slot, holder, per, sel) {
   return { balance, per, units, take: units * per, dust: balance - units * per };
 }
 /// Deposits `units` of LP tokens the holder has: the wallet signs or approves for exactly `units * LP_PER_UNIT` and nothing else, the zap takes exactly that, no swap and no price.
-export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStage, address }) {
+export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStage, address, timeoutMs }) {
   if (!slot?.lpZap) throw said('This slot takes no liquidity tokens here. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
@@ -163,7 +163,7 @@ export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStag
   if (u <= 0n) throw said('That is less than one unit of the pool. Nothing was sent.');
   const need = u * live.per;
   if ((await lpHolding(c, slot, address, live.per, sel)).balance < need) throw said('You hold less than that. Nothing was sent.');
-  const r = await wallet.zapDeposit(slot.id, u, { pay: { kind: 'lp', amount: need, via: 'auto' }, payText: `${slot.name} LP, plus network gas`, note: 'Exactly what you pay is taken, with no swap and no price in between. What is under one unit stays in your wallet.', confirm, onStage });
+  const r = await wallet.zapDeposit(slot.id, u, { pay: { kind: 'lp', amount: need, via: 'auto' }, payText: `${slot.name} LP, plus network gas`, note: 'Exactly what you pay is taken, with no swap and no price in between. What is under one unit stays in your wallet.', confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
   return { ...r, units: u, lp: need };
 }
 
@@ -227,11 +227,11 @@ export const exitRecord = (slot, plan, extra = {}) => ({ v: 1, slot: slot.id, bo
 export const exitTerms = (rec) => termsIn(rec.terms);
 
 /// Leaves: the private exit of `units` of the slot to the box of `plan`. The record is kept before the spend is sent, so a closed tab still finds the box.
-export async function leave({ wallet, slot, plan, pub, onStage, confirm, storage }) {
+export async function leave({ wallet, slot, plan, pub, onStage, confirm, storage, timeoutMs }) {
   const list = readExits(pub, storage), rec = exitRecord(slot, plan);
   writeExits(pub, [...list, rec], storage);
   try {
-    await wallet.send(slot.id, plan.units, plan.box, { onStage, confirm });
+    await wallet.send(slot.id, plan.units, plan.box, { onStage, confirm, ...(timeoutMs != null ? { timeoutMs } : {}) });
   } catch (e) {
     // nothing left the wallet before the spend was accepted: the record goes, and the box stays empty
     if (e?.said || e?.code === 4001 || /Nothing was sent|Cancelled/.test(String(e?.message || e))) writeExits(pub, readExits(pub, storage).filter((x) => x.box !== rec.box), storage);
@@ -322,6 +322,40 @@ export function stepWait(item, read, now = Date.now()) {
 }
 /// The items still worth showing at `now` (an ended one only for WAIT_SHOW_MS).
 export const liveWaits = (items, now = Date.now()) => items.filter((x) => !x.endedAt || now - Number(x.endedAt) < WAIT_SHOW_MS);
+// what is in flight is kept in this browser, by the sign-in (a spend's receipt id is public: it is the hash of what was sent), so a reload finds it again
+const waitKey = (pub) => `tacit-tide-wait-v1:${String(pub).slice(0, 16)}`;
+const RECEIPT_ID = /^[0-9a-f]{8,128}$/i;
+export function readWaits(pub, storage = globalThis.localStorage) {
+  try { const j = JSON.parse(storage.getItem(waitKey(pub)) || '[]'); return Array.isArray(j) ? j.filter((x) => x && x.v === 1 && RECEIPT_ID.test(String(x.id)) && ['join', 'move', 'exit'].includes(x.kind)) : []; } catch { return []; }
+}
+export function writeWaits(pub, list, storage = globalThis.localStorage) {
+  try { if (list.length) storage.setItem(waitKey(pub), JSON.stringify(list)); else storage.removeItem(waitKey(pub)); } catch { /* the page shows what it knows */ }
+}
+/// Starts following a spend: `id` is the node's receipt id (hex), `tx` the deposit's Ethereum transaction (a join or a move; none for an exit). Once only per id.
+export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null }, storage = globalThis.localStorage) {
+  const key = String(id || '').replace(/^0x/, '');
+  if (!pub || !RECEIPT_ID.test(key) || !['join', 'move', 'exit'].includes(kind)) return readWaits(pub, storage);
+  const list = readWaits(pub, storage);
+  if (list.some((x) => x.id === key)) {   // already followed: only a transaction hash it did not have yet is added
+    const same = list.map((x) => (x.id === key && tx && !x.tx ? { ...x, tx: String(tx) } : x));
+    writeWaits(pub, same, storage);
+    return same;
+  }
+  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null }];
+  writeWaits(pub, next, storage);
+  return next;
+}
+/// Changes what is kept of one followed spend (its stage, when it ended).
+export function patchWait(pub, id, patch, storage = globalThis.localStorage) {
+  writeWaits(pub, readWaits(pub, storage).map((x) => (x.id === String(id).replace(/^0x/, '') ? { ...x, ...patch } : x)), storage);
+}
+/// The pool's state line, from Ethereum's `height()` and the node's count of deposits waiting for a block (null when unknown). '' when the height is unknown.
+export function stateText({ height = null, deposits = null } = {}) {
+  const h = Number(height);
+  if (height == null || !Number.isInteger(h) || h < 0) return '';
+  const wait = Number.isInteger(Number(deposits)) && deposits != null && Number(deposits) > 0 ? ` :: ${Number(deposits)} DEPOSIT${Number(deposits) === 1 ? '' : 'S'} WAITING FOR A BLOCK` : '';
+  return `// BLOCK ${h} :: ${h === 0 ? 'NOTHING LANDED YET' : 'LANDED'}${wait}`;
+}
 const reasonText = (e) => { const m = String(e || '').replace(/\s+/g, ' ').trim(); return m && m.length <= 160 && !/[{}<>\[\]]|0x[0-9a-f]{8,}|https?:/i.test(m) ? m.replace(/[.!?]*$/, '') : ''; };
 /// The words for a stage, in plain terms. `kind`: what is in flight. Nothing is promised but what the stage is.
 export function waitText(stage, { kind = 'join', error = '', stale = false } = {}) {

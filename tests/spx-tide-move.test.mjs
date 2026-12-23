@@ -13,6 +13,7 @@ globalThis.__tideStubs = {
   apiFetch: () => () => Promise.reject(new Error('unused')),
   jsonRpc: () => async () => { throw new Error('the test gives its own chain'); },
   poolLive: LP.poolLive, selectorsWith: LP.selectorsWith,
+  stepWait: LP.stepWait, liveWaits: LP.liveWaits, waitText: LP.waitText, readWaits: LP.readWaits, patchWait: LP.patchWait, addWait: LP.addWait, stateText: LP.stateText,
 };
 const deployment = { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20), zap: ZAP, wrapper: WRAP, tokens: [WRAP, '0x' + '02'.repeat(20), '0x' + '03'.repeat(20), '0x' + '04'.repeat(20)] };
 const load = async (dep) => {
@@ -346,6 +347,22 @@ await check('moving an old box in completes that box, its own refund, through th
   const tiny = { ...b, wrapped: R.UNIT };
   await assert.rejects(R.completeInto({ host: v1(), wallet: { completeBox: async () => { throw new Error('signed'); } }, n: 6, box: b.address, b: tiny, c: chainOfBoxes({}) }), /less than the completion costs/);
   globalThis.__tacitTide = undefined;
+});
+await check('a move\'s accepted spend is handed on once, with its receipt id and transaction, and a callback that fails never breaks the move', async () => {
+  const R = await load(deployment);
+  globalThis.__tacitTide.relayFetch = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/quote') ? { ready: true, relay: '0x' + '66'.repeat(20), tip: String(R.UNIT) } : { state: 'mined', txHash: '0x' + 'ab'.repeat(32) }) });
+  const b = { n: 6, address: boxAddr(6), eth: 0n, spx: 0n, lp: 0n, wrapped: 10n ** 14n };
+  const got = [], seen = [];
+  const wallet = { completeBox: async (...a) => { const tx = await a[3].submit('0x1234'); a[3].onStage('proof', {}); a[3].onStage('accepted', { id: 'ab'.repeat(32), txHash: tx }); return tx; } };
+  globalThis.lunaWait = { show: (st) => seen.push(st) };
+  const units = await R.completeInto({ host: v1(), wallet, n: b.n, box: b.address, b, c: chainOfBoxes({}), onAccepted: (info) => got.push(info), confirm: async () => true });
+  assert.equal(got.length, 1); assert.equal(got[0].id, 'ab'.repeat(32)); assert.ok(units > 0n);
+  assert.deepEqual(seen, ['proof', 'accepted'], 'the animation is handed what the wallet reports');
+  const again = await R.completeInto({ host: v1(), wallet, n: b.n, box: b.address, b, c: chainOfBoxes({}), onAccepted: () => { throw new Error('storage is full'); }, confirm: async () => true });
+  assert.equal(again, units, 'following a spend is not the move');
+  globalThis.lunaWait = { show: () => { throw new Error('the animation broke'); } };
+  await R.completeInto({ host: v1(), wallet, n: b.n, box: b.address, b, c: chainOfBoxes({}), confirm: async () => true });
+  delete globalThis.lunaWait; globalThis.__tacitTide = undefined;
 });
 await check('amounts read as their decimals say', async () => {
   assert.equal(M.amountText(123_456_789n, 8, 2), '1.23');

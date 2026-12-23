@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith } from '/spx/tide-lp.js?cb=c5f481cf';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText } from '/spx/tide-lp.js?cb=c5f481cf';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -257,6 +257,43 @@ export async function nodePreflight() {
   } catch { throw said('The Tide Pool node is not answering through the private route. Nothing was moved: try again in a minute.'); }
   if (!r?.ok) throw said('The Tide Pool node is not answering. Nothing was moved: try again in a minute.');
 }
+/// A read-only GET of the Tide Pool's node (a path such as '/state'), through the private route. → { ok, json } | { ok: false, status: 404 } | { ok: false, down: true }: never throws,
+/// so a page that polls it keeps the last thing it knew when the node does not answer.
+export async function nodeGet(path) {
+  const url = `${TIDE.node}${path}`;
+  try {
+    let r;
+    if (globalThis.__tacitTide?.nodeFetch) r = await globalThis.__tacitTide.nodeFetch(url);
+    else { routedNode ||= apiFetch({ fetchImpl: () => Promise.reject(said('The private route is not answering. Try again in a minute.', { routeDown: true })), ask: () => false }); r = await routedNode(url); }
+    if (r?.status === 404) return { ok: false, status: 404 };
+    if (!r?.ok) return { ok: false, down: true, status: r?.status };
+    return { ok: true, json: await r.json() };
+  } catch { return { ok: false, down: true }; }
+}
+/// Where a transaction can be looked at (a link the reader may open; the page itself never fetches it).
+export const txUrl = (hash) => (/^0x[0-9a-f]{64}$/i.test(String(hash || '')) ? `https://etherscan.io/tx/${hash}` : null);
+/// What the stage model reads for one followed spend: the node's receipt of it, Ethereum's height, and its deposit's own transaction. Each read fails on its own: a node that does not
+/// answer is `down`, and the others still show.
+export async function readWaitState(item, { c = chainOf(), sel = null } = {}) {
+  const s = sel || await selectors();
+  const out = { receipt: null, chainHeight: null, tx: null, down: false };
+  await Promise.all([
+    nodeGet(`/receipt/${encodeURIComponent(item.id).replace(/%3A/gi, ':')}`).then((r) => { if (r.ok) out.receipt = r.json; else if (r.status === 404) out.receipt = { status: 'missing' }; else out.down = true; }),
+    Promise.resolve().then(() => c.read(TIDE.chain, `0x${s.height}`)).then((w) => { out.chainHeight = Number(asWord(w)); }).catch(() => {}),
+    item.tx ? Promise.resolve().then(() => c.rpc('eth_getTransactionReceipt', [item.tx])).then((r) => { out.tx = r?.status === '0x1' ? 'mined' : r?.status === '0x0' ? 'reverted' : null; }).catch(() => {}) : null,
+  ]);
+  return out;
+}
+/// The pool's block height (Ethereum's `height()`) and the deposits the node counts as waiting for a block: { height, deposits }, each null when it could not be read.
+export async function readPoolState({ c = chainOf(), sel = null } = {}) {
+  const s = sel || await selectors();
+  const [h, st] = await Promise.all([Promise.resolve().then(() => c.read(TIDE.chain, `0x${s.height}`)).then((w) => Number(asWord(w))).catch(() => null), nodeGet('/state')]);
+  const n = st.ok ? Number(st.json?.deposits) : NaN;
+  return { height: h, deposits: Number.isInteger(n) && n >= 0 ? n : null };
+}
+/// Hands a stage to the animation made apart (`window.lunaWait.show(stage)`), when the page has one. A missing or broken animation never reaches the flow.
+const LUNA_STAGES = new Set(['fee', 'sending', 'approve', 'sign', 'proof', 'wallet', 'sent', 'accepted', 'waiting', 'proving', 'landing', 'done']);
+export function lunaShow(stage) { try { if (LUNA_STAGES.has(stage)) globalThis.lunaWait?.show?.(stage); } catch { /* the animation is not the flow */ } }
 async function relayQuote() {
   let r, j;
   try { r = await relayFetch('/quote'); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
@@ -345,7 +382,7 @@ export function loadWallet(host) {
 //
 // say(text) narrates; mark(id, state) moves the step list ('now' | 'done' | 'skipped'); save(job) keeps the record. Each step is done once:
 // pressed again after a reload, the move goes on from the first step not done.
-export async function runMove({ host, wallet, job, say = () => {}, mark = () => {}, save = () => {}, confirm = () => true, c = chainOf(), waitMs = 180e3, pollMs = 5000 }) {
+export async function runMove({ host, wallet, job, say = () => {}, mark = () => {}, save = () => {}, confirm = () => true, c = chainOf(), waitMs = 180e3, pollMs = 5000, onAccepted = () => {} }) {
   if (job.dep && deployed() && job.dep !== [lc(TIDE.boxes || ''), lc(TIDE.chain || '')].join(':')) throw said('This move was started on another Tide Pool deployment. Nothing was sent. Clear it and start again.');
   if (deployed() && wallet?.boxAt && lc(await wallet.boxAt(MOVE_BASE + job.n, TIDE.asset)) !== lc(job.box)) throw said('This move\'s box is not the one this wallet derives now. Nothing was sent.');
   const done = new Set(job.done), sent = new Set(job.sent), kinds = new Set(job.kinds || []);
@@ -387,7 +424,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
       if (!landed(b)) throw said(!(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n) ? 'Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.' : 'One of your withdrawals has not landed in the box yet. Press again in a minute.');
       try {
         // `submitted` is kept once the proof is made, i.e. once a completion may have gone out
-        job.units = String(await completeInto({ host, wallet, n: job.n, box: job.box, b, say, confirm, c, onProof: () => { job.submitted = true; save(job); } }));
+        job.units = String(await completeInto({ host, wallet, n: job.n, box: job.box, b, say, confirm, c, onAccepted, onProof: () => { job.submitted = true; save(job); } }));
       } catch (e) {
         // an answer that never came back (the relay's wait ran out) may still have been mined: the box then holds only the sliver a completion leaves, and
         // asking again can only fail. Rather than wedge the job, finish it: what is left shows under "Left in your boxes"
@@ -402,7 +439,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
 
 /// Completes box MOVE_BASE + n (address `box`, holding `b`) into a deposit of what it makes, less ROOM_BPS and the relay's tip; its refund is the box
 /// itself. The relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, once told what that shows. -> units
-export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf(), onProof = () => {} }) {
+export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf(), onProof = () => {}, onAccepted = () => {} }) {
   const made = await boxMakes(b, c);
   if (!made) throw said('This box holds nothing to move.');
   const q = TIDE.relay ? await relayQuote().catch(() => null) : null;
@@ -417,7 +454,7 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   await wallet.completeBox(MOVE_BASE + n, TIDE.asset, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
     refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1,
-    onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } },
+    onStage: (stage, info = {}) => { lunaShow(stage); if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } else if (stage === 'accepted') { try { onAccepted(info); } catch { /* following it is not the move */ } } },
     ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
   });
   return units;
@@ -475,11 +512,12 @@ export async function takeOutBox({ wallet, b, to, say = () => {}, c = chainOf(),
 const STYLE = `
 html[data-page="spx"] .tide { position: relative; margin: 34px 0 0; padding: 0; background: var(--card); border: 2px solid var(--black); box-shadow: 8px 8px 0 var(--black); overflow: hidden; font: 400 13px/1.55 var(--mono); color: var(--ink); }
 html[data-page="spx"] .tide[hidden] { display: none; }
-.tide .td-sea { position: relative; height: 92px; overflow: hidden; background: linear-gradient(180deg, var(--cyan), #7ff3ff 70%, #c9fbff); border-bottom: 2px solid var(--black); }
+.tide .td-sea { position: relative; min-height: 92px; overflow: hidden; background: linear-gradient(180deg, var(--cyan), #7ff3ff 70%, #c9fbff); border-bottom: 2px solid var(--black); }
 .tide .td-sea .td-wave { position: absolute; left: 0; bottom: -2px; width: 200%; height: 46px; animation: td-roll 9s linear infinite; }
 .tide .td-sea .td-wave + .td-wave { bottom: -8px; height: 40px; opacity: .55; animation-duration: 14s; animation-direction: reverse; }
-.tide .td-sea h2 { position: absolute; left: 18px; top: 14px; margin: 0; font: 900 clamp(20px, 3.6vw, 30px)/1 var(--disp); letter-spacing: .04em; color: var(--black); }
-.tide .td-sea h2 span { display: block; margin-top: 7px; font: 700 11px/1.2 var(--mono); letter-spacing: .16em; }
+.tide .td-sea h2 { position: relative; z-index: 1; margin: 0; padding: 14px 18px 38px; font: 900 clamp(20px, 3.6vw, 30px)/1.08 var(--disp); letter-spacing: .04em; color: var(--black); text-wrap: balance; }
+.tide .td-sea:has(.td-star) h2 { padding-right: 76px; }
+.tide .td-sea h2 span { display: block; margin-bottom: 7px; font: 700 11px/1.2 var(--mono); letter-spacing: .16em; }
 .tide .td-star { position: absolute; right: 18px; top: 12px; width: 46px; height: 46px; animation: td-bob 4.5s ease-in-out infinite; }
 @keyframes td-roll { to { transform: translateX(-50%); } }
 @keyframes td-bob { 50% { transform: translateY(5px) rotate(8deg); } }
@@ -514,6 +552,14 @@ html[data-page="spx"] .tide[hidden] { display: none; }
 .tide .td-say:empty { display: none; }
 .tide .td-small { font-size: 11.5px; }
 .tide .td-done { padding: 14px; background: var(--lime); border: 2px solid var(--black); font-weight: 700; }
+.tide .td-wait { display: grid; gap: 10px; padding: 12px; background: var(--soft); border: 2px solid var(--black); }
+.tide .td-wait[hidden] { display: none; }
+.tide .td-wait-row { display: grid; gap: 3px; padding-left: 10px; border-left: 5px solid var(--magenta); overflow-wrap: anywhere; color: var(--ink); }
+.tide .td-wait-row[data-stage="done"] { border-left-color: var(--black); }
+.tide .td-wait-row[data-stage="refused"], .tide .td-wait-row[data-stage="reverted"] { border-left-color: #c0392b; }
+.tide .td-wait-row a { justify-self: start; color: var(--ink); font-size: 11.5px; text-decoration: underline; }
+.tide .td-chip { margin: 0; font: 700 11px/1.3 var(--mono); letter-spacing: .12em; color: var(--ink); overflow-wrap: anywhere; }
+.tide .td-chip:empty { display: none; }
 .tide .td-boxes { display: grid; gap: 10px; padding: 12px; background: var(--soft); border: 2px dashed var(--black); }
 .tide .td-boxes > small { font: 700 10px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
 .tide .td-boxes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
@@ -557,6 +603,73 @@ export async function selectors() { return (selCache ||= import('/vendor/tacit-d
 /// The element helper the panels build with.
 export { el };
 
+const KIND_LABEL = { join: 'Deposit', move: 'Move', exit: 'Exit' };
+const clock = (ms) => { try { return new Date(Number(ms)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+/// The stage of what is in flight (a deposit, a move, an exit), drawn into `box` as a status region (role="status", aria-live="polite") and kept up to date from real state: the node's
+/// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads gently: every 15 s while the page is in view, slower after
+/// a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
+/// stage is handed to `globalThis.lunaWait?.show?.(stage)` (the animation, made apart). `kinds`: which spends this view follows ('join', 'move', 'exit'; null: all).
+export function mountWait(box, { kinds = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
+  if (box.__wait) return box.__wait;
+  box.classList.add('td-wait');
+  box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); box.setAttribute('data-tide-wait', '');
+  let pub = null, items = [], timer = null, fails = 0, running = false, dead = false;
+  const mine = (x) => !kinds || kinds.includes(x.kind);
+  const load = () => { items = pub ? liveWaits(readWaits(pub, storage), now()).filter(mine) : []; };
+  function paint() {
+    box.hidden = !items.length;
+    box.dataset.stage = (items.find((x) => !x.endedAt) || items.at(-1) || {}).stage || (items.length ? 'sent' : '');
+    box.replaceChildren(...items.map((x) => {
+      const stage = x.stage || (x.tx ? 'sent' : 'waiting');
+      return el('div', { class: 'td-wait-row', 'data-stage': stage, 'data-kind': x.kind },
+        el('b', {}, `${KIND_LABEL[x.kind]} · ${clock(x.at)}`), el('span', {}, waitText(stage, { kind: x.kind, error: x.error, stale: !!x.stale })),
+        txUrl(x.tx) ? el('a', { href: txUrl(x.tx), target: '_blank', rel: 'noopener noreferrer' }, 'View the transaction') : null);
+    }));
+  }
+  const schedule = (ms) => { clearTimeout(timer); if (dead || ms == null) return; timer = setTimeout(tick, ms); timer.unref?.(); };
+  async function tick() {
+    if (dead || running) return;
+    if (globalThis.document?.hidden) return schedule(every);
+    running = true;
+    try {
+      load();
+      let down = false;
+      for (const it of items.filter((x) => !x.endedAt)) {
+        const read = await readWaitState(it, { sel, ...(c ? { c } : {}) }).catch(() => ({ down: true }));
+        if (read.down) down = true;
+        const next = stepWait(it, read, now());
+        if (next.stage !== it.stage || !!next.stale !== !!it.stale || (next.endedAt ?? null) !== (it.endedAt ?? null)) {
+          patchWait(pub, it.id, { stage: next.stage, stale: next.stale, endedAt: next.endedAt ?? null, height: next.height, error: next.error }, storage);
+          if (next.stage !== it.stage) lunaShow(next.stage);
+        }
+      }
+      fails = down ? Math.min(fails + 1, 4) : 0;
+      load(); paint();
+    } finally { running = false; }
+    schedule(items.some((x) => !x.endedAt) ? Math.min(maxEvery, every * 2 ** fails) : items.length ? 60e3 : null);
+  }
+  const onVisible = () => { if (!globalThis.document?.hidden && items.some((x) => !x.endedAt)) tick(); };
+  globalThis.document?.addEventListener('visibilitychange', onVisible);
+  const m = {
+    /// follows what this sign-in (`next`, its public key) has in flight; null: nothing
+    setPub(next) { if (next === pub) return; pub = next || null; load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
+    /// reads the kept list again and the state of what is open (a spend was just added)
+    refresh() { load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
+    stop() { dead = true; clearTimeout(timer); globalThis.document?.removeEventListener('visibilitychange', onVisible); },
+    items: () => items,
+  };
+  box.__wait = m; box.hidden = true;
+  return m;
+}
+/// A spend `info` the wallet reports accepted (its `id` is the node's receipt id) followed from now on: kept for the sign-in `pub`, and shown by every `mountWait` of the page.
+export function followSpend(pub, kind, info = {}, extra = {}, storage = globalThis.localStorage) {
+  const id = String(info?.id || '').replace(/^0x/, '');
+  if (!pub || !/^[0-9a-f]{8,128}$/i.test(id)) return false;
+  addWait(pub, { id, kind, slot: 1, tx: info.txHash ? String(info.txHash) : null, at: Date.now(), ...extra }, storage);
+  for (const e of globalThis.document?.querySelectorAll?.('[data-tide-wait]') || []) e.__wait?.refresh();
+  return true;
+}
+
 const mounted = new WeakMap();
 /// Draws the Tide Pool panel into `root`. Called again it repaints with the page's current holdings.
 export function mountTide(root, host) {
@@ -565,6 +678,7 @@ export function mountTide(root, host) {
   ensureStyle();
   const S = { plan: null, holdings: null, worth: null, busy: false, msg: '', marks: {}, job: null, off: new Set(), done: null, painted: null, boxes: null, refunds: [], boxesAt: 0, tip: null };
   root.classList.add('tide');
+  const waitBox = el('div'), waits = mountWait(waitBox, { kinds: ['move'] });
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.td-say'); if (p) p.textContent = S.msg; };
   const pick = (id) => !S.off.has(id);
   async function look() {
@@ -613,6 +727,7 @@ export function mountTide(root, host) {
         mark: (id, st) => { S.marks[id] = st; const li = [...root.querySelectorAll('li[data-id]')].find((x) => x.dataset.id === id); if (li) li.dataset.s = st; },
         save: (j) => writeJob(pub, j),
         confirm: askMove,
+        onAccepted: (info) => followSpend(pub, 'move', info),
       });
       S.done = job; writeJob(pub, null); S.job = null;
       say('');
@@ -637,8 +752,8 @@ export function mountTide(root, host) {
     return (await loadWallet(h)).forRoot(r);
   };
   const moveIn = (b) => act(async () => {
-    const units = await completeInto({ host: m.host, wallet: await walletNow(), n: b.n, box: b.address, b, say, confirm: askMove });
-    say(`Moved in: ${sigText(units * UNIT, 22)} SPX/ETH LP, private once the next block lands.`);
+    const units = await completeInto({ host: m.host, wallet: await walletNow(), n: b.n, box: b.address, b, say, confirm: askMove, onAccepted: (info) => followSpend(m.host.pub(), 'move', info) });
+    say(`Moved in: ${sigText(units * UNIT, 22)} SPX/ETH LP. Its progress shows below.`);
   });
   const takeOut = (b) => act(async () => {
     const to = m.host.address(), count = [b.wrapped, b.lp, b.spx, b.eth].filter((x) => x > 0n).length;
@@ -678,24 +793,25 @@ export function mountTide(root, host) {
   }
   function paint() {
     const h = m.host, p = S.plan, job = S.job;
+    waits.setPub(h.pub());
     // nothing here to move, no move under way and nothing left in a box: the panel makes way for Join and Leave
-    root.hidden = !!(h.pub() && p && !p.steps.length && !p.kept.length && !job && !S.done && !(S.boxes || []).length && !S.refunds.length);
-    const key = JSON.stringify([!!h.pub(), S.busy, S.done && 1, job && job.done, p && [String(p.spx), String(p.eth), String(p.tac), p.steps.length, p.kept.length], S.worth && [String(S.worth.lp), String(S.worth.spx), String(S.worth.eth)], [...S.off], S.marks, !!h.root?.(), S.boxes && S.boxes.map((b) => [b.address, String(b.made)]), S.refunds.map((r) => [r.id, r.now, r.madeAt]), S.tip != null && String(S.tip)]);
+    root.hidden = !!(h.pub() && p && !p.steps.length && !p.kept.length && !job && !S.done && !(S.boxes || []).length && !S.refunds.length && !waits.items().length);
+    const key = JSON.stringify([!!h.pub(), S.busy, S.done && 1, job && job.done, p && [String(p.spx), String(p.eth), String(p.tac), p.steps.length, p.kept.length], S.worth && [String(S.worth.lp), String(S.worth.spx), String(S.worth.eth)], [...S.off], S.marks, !!h.root?.(), S.boxes && S.boxes.map((b) => [b.address, String(b.made)]), S.refunds.map((r) => [r.id, r.now, r.madeAt]), S.tip != null && String(S.tip), waits.items().length]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
     const sea = el('div', { class: 'td-sea' });
     sea.innerHTML = `${WAVE}${WAVE}${STAR}`;
-    sea.prepend(el('h2', {}, 'TIDE POOL', el('span', {}, 'SPX THAT EARNS WHILE IT HIDES')));
+    sea.prepend(el('h2', {}, el('span', {}, '// FROM THE V1 POOL'), 'MOVE YOUR V1 SPX IN'));
     const body = [];
-    body.push(el('p', {}, 'Holding SPX in the V1 pool? One press moves it into the Tide Pool as private SPX/ETH liquidity, which earns the pair\'s trading fees and a share of every private send\'s fee. Your V1 pool does the first steps, the Tide Pool the last.'));
+    body.push(el('p', {}, 'One press moves your V1 SPX, liquidity and farm positions into the Tide Pool.'));
     body.push(el('ul', { class: 'td-what' },
-      el('li', {}, el('b', {}, 'SPX in the V1 pool:'), ' your private SPX notes move whole; the SPX is turned into SPX/ETH liquidity for you.'),
-      el('li', {}, el('b', {}, 'SPX/ETH liquidity in V1:'), ' taken out, and its SPX and ETH move in together.'),
-      el('li', {}, el('b', {}, 'SPX in a V1 farm:'), ' taken out of the farm first. Unclaimed TAC rewards are claimed before you leave, when they are worth more than the relay\'s fee; a smaller amount is given up.')));
+      el('li', {}, el('b', {}, 'SPX notes'), ' move whole and become SPX/ETH liquidity.'),
+      el('li', {}, el('b', {}, 'V1 SPX/ETH liquidity'), ' comes out and moves in as it is.'),
+      el('li', {}, el('b', {}, 'Farm positions'), ' leave the farm first.')));
     if (!h.pub()) {
       body.push(el('button', { type: 'button', class: 'td-go', onclick: () => h.signIn() }, 'SIGN IN TO SEE YOUR SPX'));
     } else if (S.done) {
-      body.push(el('div', { class: 'td-done' }, `In the Tide Pool: ${sigText(BigInt(S.done.units || 0), 12)} SPX/ETH LP, private. It shows in your balance once the next block lands, usually 5 to 20 minutes.`));
+      body.push(el('div', { class: 'td-done' }, `In the Tide Pool: ${sigText(BigInt(S.done.units || 0), 12)} SPX/ETH LP.`));
     } else if (!p) {
       body.push(el('p', {}, 'Reading your V1 balance…'));
     } else {
@@ -717,12 +833,13 @@ export function mountTide(root, host) {
       const ready = deployed();
       body.push(el('button', { type: 'button', class: 'td-go', disabled: S.busy || !ready || (!steps.length && !job) }, !ready ? 'OPENS WHEN THE TIDE POOL IS LIVE' : S.busy ? 'MOVING…' : job ? 'GO ON WITH THE MOVE' : 'MOVE IT ALL TO THE TIDE POOL'));
       body.at(-1).addEventListener('click', go);
-      body.push(el('p', { class: 'td-small' }, `Each V1 step pays V1's relay fee, shown as it goes. The withdrawals into your box are public, as every V1 withdrawal is; what you hold in the Tide Pool, and every send and exit after, is private.${ready ? '' : ' The Tide Pool is not on mainnet yet; this is what the move would be.'}`));
+      body.push(el('p', { class: 'td-small' }, `Each V1 step pays V1's relay fee, shown as it goes. The withdrawals into your box show on Ethereum, as every V1 withdrawal does. What you hold in the Tide Pool, and every spend after, is hidden on chain.${ready ? '' : ' The Tide Pool is not on mainnet yet; this is what the move would be.'}`));
     }
     if (h.pub() && deployed()) {
       body.push(...boxesPart());
       if (S.boxes == null && !h.root() && h.canResign()) body.push(el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(walletNow) }, 'CHECK MY OLD BOXES'));
     }
+    body.push(waitBox);
     body.push(el('p', { class: 'td-say', role: 'status' }, S.msg));
     root.replaceChildren(sea, el('div', { class: 'td-in' }, ...body));
   }

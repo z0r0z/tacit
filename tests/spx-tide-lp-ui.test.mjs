@@ -8,6 +8,7 @@ import * as L from '../dapp/spx/tide-lp.js';
 import * as deps from '../dapp/vendor/tacit-deps.min.js';
 
 const dom = new JSDOM('<!doctype html><html data-page="spx"><body><div id="root"></div></body></html>', { url: 'https://tacit.finance/spx/' });
+Object.defineProperty(dom.window.document, 'hidden', { get: () => false, configurable: true });   // jsdom says hidden: the page is in view in these tests
 Object.assign(globalThis, { document: dom.window.document, window: dom.window, localStorage: dom.window.localStorage });
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 const sel = L.selectorsWith(deps.keccak_256);
@@ -17,11 +18,20 @@ const ME = '0x' + '5a'.repeat(20);
 // the chain, answering the reads the panel makes, and noting each
 const reads = [];
 let failWith = null;   // set to an error: the quote read then fails with it
+let poolHeight = 0n, txStatus = '0x1';   // what `height()` answers, and what a deposit's receipt says
+const LPZAP = '0x' + 'a7'.repeat(20), HELD = 12_345_678n;
+const padA = (a) => word(BigInt(a));
 const wethFirst = (d) => BigInt(d.weth) < BigInt(d.slots[1].token);
 const chain = {
-  rpc: async (m, p) => { reads.push([m]); if (m === 'eth_getCode') return '0x6001'; if (m === 'eth_call') return '0x' + word(1); throw new Error('unexpected ' + m); },
+  rpc: async (m, p) => { reads.push([m]); if (m === 'eth_getCode') return '0x6001'; if (m === 'eth_call') return '0x' + word(1); if (m === 'eth_getTransactionReceipt') return txStatus ? { status: txStatus } : null; throw new Error('unexpected ' + m); },
   read: async (to, data) => {
     const s = data.slice(2, 10); reads.push(['read', to, s]);
+    if (s === sel.height || s === sel.state) return '0x' + word(poolHeight);
+    if (to === LPZAP) {
+      const mine = { [sel.lpZapChain]: padA(T.TIDE.chain), [sel.lpZapAsset]: word(1), [sel.lpZapLp]: padA(T.TIDE.slots[1].pair), [sel.lpZapWrapper]: padA(T.TIDE.slots[1].wrapper), [sel.lpZapPermit2]: padA(L.PERMIT2) };
+      if (mine[s]) return '0x' + mine[s];
+    }
+    if (s === sel.balanceOf) { if (to !== T.TIDE.slots[1].pair || data.slice(34) !== ME.slice(2)) throw new Error('balance of the wrong account or token'); return '0x' + word(HELD); }
     if (s === sel.quoteInV2) { if (failWith) throw failWith; return '0x' + word(5_000_000_000n); }
     if (s === sel.lpPerUnit) return '0x' + word(1_000_000n);
     if (s === sel.quoteOut) return '0x' + word(2n * 10n ** 18n);
@@ -47,13 +57,32 @@ const wallet = {
   balances: async () => ({ 1: '300000000000', 2: '0', 3: '0', 4: '0' }),
   sendable: async () => ({ send: 1000n }),
   exitPays: async (id, v) => v - 1n,
-  zapDeposit: async (id, units, o) => { calls.deposit.push([id, units, o]); return { ok: true }; },
-  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); return {}; },
+  zapDeposit: async (id, units, o) => { calls.deposit.push([id, units, o]); calls.n = (calls.n || 0) + 1;
+    // as the real wallet asks, with the same fields it gives (`lp` adds the way the tokens are authorized)
+    if (o.confirm && !o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more, ...(o.pay.kind === 'lp' ? { via: 'permit', payAmount: String(o.pay.amount), spender: LPZAP } : {}) })) throw new Error('Cancelled. Nothing was sent.');
+    if (o.pay.kind === 'lp') o.onStage?.('sign', { amount: String(o.pay.amount), via: 'permit', spender: LPZAP });
+    const rid = String(calls.n).padStart(2, '0').repeat(32); o.onStage?.('wallet', { id: rid }); o.onStage?.('sent', { id: rid, txHash: '0x' + 'cd'.repeat(32) }); return { ok: true }; },
+  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); if (o.confirm && !o.confirm({ kind: 'send', amount: String(units), recipient: to })) throw new Error('Cancelled. Nothing was sent.'); o.onStage?.('accepted', { id: 'ee'.repeat(32), receipt: { status: 'queued' } }); return {}; },
 };
-globalThis.__tacitTide = { deployment: {}, chain, walletFactory: { forRoot: () => wallet } };
-globalThis.confirm = () => true;
-globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith };
-const tideSrc = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '');
+// the Tide Pool's node: what it answers to `/state` and `/receipt/<id>` (null: it does not answer), noted
+const nodeSays = { state: { height: 0, deposits: 1, pending: 2 }, receipt: { status: 'queued', expectedHeight: 1 }, down: false };
+const nodeLog = [];
+const nodeFetch = async (url) => {
+  nodeLog.push(url);
+  if (nodeSays.down) throw new Error('Failed to fetch');
+  const path = new URL(url).pathname.replace(/^\/tide/, '');
+  const body = path === '/state' ? nodeSays.state : path.startsWith('/receipt/') ? nodeSays.receipt : null;
+  if (!body) return { ok: false, status: 404, json: async () => ({}) };
+  return { ok: true, status: 200, json: async () => body };
+};
+globalThis.__tacitTide = { deployment: {}, chain, nodeFetch, walletFactory: { forRoot: () => wallet } };
+globalThis.confirm = (t) => { calls.asked.push(t); return true; };
+calls.asked = [];
+const lunaSeen = [];
+globalThis.lunaWait = { show: (st) => lunaSeen.push(st) };
+globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith,
+  stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText };
+const tideSrc = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '').replaceAll("import('/vendor/tacit-deps.min.js')", 'Promise.resolve(globalThis.__ui.deps)');
 const T = await import('data:text/javascript;base64,' + Buffer.from(`const { ${Object.keys(globalThis.__tideStubs).join(', ')} } = globalThis.__tideStubs;\n` + tideSrc).toString('base64'));
 globalThis.__ui = { ...T, selectors: async () => sel, deps, L };
 const uiSrc = readFileSync(new URL('../dapp/spx/tide-lp-ui.js', import.meta.url), 'utf8')
@@ -78,44 +107,53 @@ const m = UI.mountTideLp(root, host);
 await check('signed out: the pitch and a sign-in button, no balance and no numbers made up', async () => {
   await tick();
   const t = text(root);
-  assert.match(t, /JOIN THE TIDE/); assert.ok(btn(root, 'SIGN IN TO JOIN OR LEAVE')); assert.ok(!/YOUR SPX\/ETH POSITION/.test(t));
-  assert.equal(btn(root, 'JOIN THE TIDE POOL').disabled, true);
+  assert.match(t, /THE QUANTUM-RESISTANT PRIVACY POOL FOR LPs\./); assert.match(t, /Private liquidity that pays you on every spend and exit\./); assert.match(t, /\/\/ FILE\.007 :: TIDE POOL/);
+  assert.match(t, /Deposits and exits show on Ethereum between ordinary accounts\. What happens in between is hidden on chain\./);
+  assert.ok(btn(root, 'SIGN IN TO JOIN') && !btn(root, 'SIGN IN TO JOIN').disabled, 'one sign-in button on the join side'); assert.ok(btn(root, 'SIGN IN TO LEAVE')); assert.ok(!/YOUR SPX\/ETH POSITION/.test(t));
+  assert.equal(btn(root, 'JOIN THE POOL'), undefined, 'signed out the button is the sign-in');
   assert.ok(root.classList.contains('tide-lp'));
+  assert.ok(!root.querySelector('input[name="tl-pay"][value="lp"]') || root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').hidden, 'no liquidity-token option while the deployment names no deposit zap');
   assert.match(t, /SPX/); assert.ok(!/PEPE|BOLD|TAC/.test(t.replace(/TACIT/gi, '')), 'only SPX/ETH is advertised');
 });
 await check('signed in: the private position, as LP and as what it is worth at the pair\'s reserves', async () => {
   signed = true; hasRoot = true; m.refresh(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR SPX\/ETH POSITION, PRIVATE/); assert.match(t, /≈ 0\.3 LP|≈ 0\.3000 LP/); assert.match(t, /10,000,000 SPX/); assert.match(t, /2,000 ETH|2000 ETH|2,000\.0 ETH|2,000 ETH/);
+  assert.match(t, /YOUR SPX\/ETH POSITION/); assert.match(t, /≈ 0\.3 LP|≈ 0\.3000 LP/); assert.match(t, /10,000,000 SPX/); assert.match(t, /2,000 ETH|2000 ETH|2,000\.0 ETH|2,000 ETH/);
 });
 await check('typing an amount shows the zap\'s own quote less the 0.3% limit, and JOIN passes that bound to the wallet', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
   type(input, '1'); await sleep(500); await tick();
   const t = text(root);
-  assert.match(t, /YOU GET, AT LEAST/); assert.match(t, /price limit 0\.3%/); assert.match(t, /change comes back to your wallet/);
-  const b = btn(root, 'JOIN THE TIDE POOL'); assert.equal(b.disabled, false);
+  assert.match(t, /YOU GET, AT LEAST/); assert.match(t, /Price limit 0\.3%/); assert.match(t, /Change comes back to your wallet/);
+  const b = btn(root, 'JOIN THE POOL'); assert.equal(b.disabled, false);
   b.click(); await tick();
   assert.equal(calls.deposit.length, 1);
   const [id, units, o] = calls.deposit[0];
   assert.equal(id, 1); assert.equal(units, 4985n, '5,000,000,000 quoted, 0.3% under, in units of 1e6');
   assert.equal(o.pay.kind, 'eth'); assert.equal(o.pay.amount, 10n ** 18n);
-  assert.match(text(root), /Joined/);
+  assert.match(calls.asked.at(-1), /^Join the Tide Pool\.\n\nYou pay: 1 ETH, plus network gas\.\n\nPrice limit 0\.3%/, 'the confirmation names the exact amount and the limit');
+  const w = root.querySelector('[data-tide-wait]');
+  assert.equal(w.getAttribute('role'), 'status'); assert.equal(w.getAttribute('aria-live'), 'polite');
+  assert.match(text(w), /Deposit · .*Confirmed\. Waiting for the leader to pick it up\./, 'the deposit is followed from the moment it is sent');
+  assert.ok(w.querySelector('a[href^="https://etherscan.io/tx/0x"]'), 'with a link to its transaction');
+  assert.ok(!/usually 5 to 20 minutes/.test(text(root)), 'no old promise of a time');
 });
 await check('paying in SPX takes the token\'s own decimals, and the approval is explained', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
   root.querySelector('input[name="tl-pay"][value="token"]').checked = true; root.querySelector('input[name="tl-pay"][value="token"]').dispatchEvent(new dom.window.Event('change'));
   type(input, '1000.5'); await sleep(500); await tick();
-  btn(root, 'JOIN THE TIDE POOL').click(); await tick();
+  btn(root, 'JOIN THE POOL').click(); await tick();
   const [, , o] = calls.deposit.at(-1);
-  assert.equal(o.pay.kind, 'token'); assert.equal(o.pay.amount, 100_050_000_000n); assert.equal(o.pay.via, 'permit2'); assert.match(o.more, /exactly this amount for Permit2/);
+  assert.equal(o.pay.kind, 'token'); assert.equal(o.pay.amount, 100_050_000_000n); assert.equal(o.pay.via, 'permit2'); assert.match(o.more, /^Approve exactly 1,000\.5 SPX for Permit2 in your wallet, then sign one transfer of that amount\./);
+  assert.match(calls.asked.at(-1), /You pay: 1000\.5 SPX, plus network gas\./);
   type(input, '1.123456789'); await sleep(500); await tick();
-  assert.equal(btn(root, 'JOIN THE TIDE POOL').disabled, true, 'more places than SPX has: no quote, no button');
+  assert.equal(btn(root, 'JOIN THE POOL').disabled, true, 'more places than SPX has: no quote, no button');
 });
-await check('LEAVE: the plan names the least and the settler, the box is the one worked out here, and TAKE IT OUT sends the private exit to it', async () => {
+await check('LEAVE: the plan names the least and the payee, the box is the one worked out here, and LEAVE THE POOL sends the private exit to it', async () => {
   btn(root, 'LEAVE').click(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOU GET, AT LEAST/); assert.match(t, /limit 0\.3% under the pool's own quote/); assert.match(t, /settled by 0x5a5a…5a5a/);
-  const go = btn(root, 'TAKE IT OUT'); assert.equal(go.disabled, false);
+  assert.match(t, /YOU GET, AT LEAST/); assert.match(t, /Price limit 0\.3%\. Paid to 0x5a5a…5a5a\. Settle before/); assert.match(t, /Two steps: a private exit, then one transaction to collect it\./);
+  const go = btn(root, 'LEAVE THE POOL'); assert.equal(go.disabled, false);
   go.click(); await tick();
   assert.equal(calls.send.length, 1);
   const [id, units, to] = calls.send[0];
@@ -123,16 +161,18 @@ await check('LEAVE: the plan names the least and the settler, the box is the one
   const recs = L.readExits('pubkey0123456789abcdef', globalThis.localStorage);
   assert.equal(recs.length, 1); assert.equal(recs[0].box, to); assert.equal(L.exitTerms(recs[0]).settler, ME);
   assert.ok(btn(root, 'SETTLE'), 'the exit waits to be settled');
+  assert.match(calls.asked.at(-1), /^Leave the Tide Pool\. Your private balance goes to the payout box below\.\n\nYou get, at least: .* ETH\. Price limit 0\.3%\./, 'the exit is confirmed with the least it pays');
+  assert.match(text(root.querySelector('[data-tide-wait]')), /Exit · .*Confirmed\. Waiting for the leader/, 'the exit is followed too');
 });
 await check('a dead-end payout address is refused with no button, and nothing is sent', async () => {
   const to = root.querySelector('input[aria-label^="Pay out to"]');
   for (const bad of [L.slotsOf(T.TIDE)[1].pair, T.TIDE.weth, T.TIDE.chain, '0x' + '0'.repeat(40)]) {
     type(to, bad); await sleep(500); await tick();
-    assert.match(text(root), /lost/, bad); assert.equal(btn(root, 'TAKE IT OUT').disabled, true);
+    assert.match(text(root), /lost/, bad); assert.equal(btn(root, 'LEAVE THE POOL').disabled, true);
   }
   assert.equal(calls.send.length, 1);
   type(to, ''); await sleep(500); await tick();
-  assert.equal(btn(root, 'TAKE IT OUT').disabled, false);
+  assert.equal(btn(root, 'LEAVE THE POOL').disabled, false);
 });
 await check('a failing Ethereum read is told in plain words: never a status, a parse error, a node name or raw JSON', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
@@ -148,9 +188,100 @@ await check('a failing Ethereum read is told in plain words: never a status, a p
   failWith = null; type(input, '1'); await sleep(500); await tick();
   assert.match(text(root), /YOU GET, AT LEAST/, 'the quote comes back once Ethereum answers');
 });
+const waitOf = (r) => r.querySelector('[data-tide-wait]');
+await check('the pool state line is Ethereum\'s height and the node\'s count: block 0 says nothing has landed, a silent node leaves only the height', async () => {
+  poolHeight = 0n; nodeSays.down = false; nodeSays.state = { height: 0, deposits: 1, pending: 2 };
+  m.refresh(); await tick();
+  assert.match(text(root), /\/\/ BLOCK 0 :: NOTHING LANDED YET :: 1 DEPOSIT WAITING FOR A BLOCK/);
+  nodeSays.down = true; m.refresh(); await tick();
+  assert.match(text(root), /\/\/ BLOCK 0 :: NOTHING LANDED YET(?! ::)/); assert.ok(!/WAITING FOR A BLOCK/.test(text(root)));
+  nodeSays.down = false; poolHeight = 5n; nodeSays.state = { height: 5, deposits: 3 }; m.refresh(); await tick();
+  assert.match(text(root), /\/\/ BLOCK 5 :: LANDED :: 3 DEPOSITS WAITING FOR A BLOCK/);
+  poolHeight = 0n; nodeSays.state = { height: 0, deposits: 1 }; m.refresh(); await tick();
+});
+await check('what is in flight is followed by real state: confirmed, proving (with its one range), landing, done; and the animation is handed each stage', async () => {
+  const w = waitOf(root), rows = () => [...w.querySelectorAll('.td-wait-row')];
+  assert.equal(rows().length, 3, 'two deposits and an exit');
+  nodeSays.receipt = { status: 'queued', expectedHeight: 1 }; w.__wait.refresh(); await tick();
+  assert.ok(rows().every((r) => /Confirmed\. Waiting for the leader to pick it up\./.test(r.textContent)) && w.dataset.stage === 'waiting');
+  nodeSays.receipt = { status: 'building', expectedHeight: 1 }; w.__wait.refresh(); await tick();
+  assert.ok(rows().every((r) => /proving the block that takes it in\. This usually takes 5 to 40 minutes\./.test(r.textContent)) && w.dataset.stage === 'proving');
+  assert.ok(!/minutes/.test(text(root).replace('5 to 40 minutes', '').replace(/5 to 40 minutes/g, '')), 'no other time is promised anywhere');
+  nodeSays.receipt = { status: 'landed', height: 1 }; poolHeight = 0n; w.__wait.refresh(); await tick();
+  assert.ok(rows().every((r) => /Proved\. The block is landing on Ethereum\./.test(r.textContent)), 'the node says landed before Ethereum shows the height');
+  poolHeight = 1n; w.__wait.refresh(); await tick();
+  const t = rows().map((r) => r.textContent);
+  assert.equal(t.filter((x) => /It is in the pool and shows in your balance\./.test(x)).length, 2); assert.equal(t.filter((x) => /Settle it below to be paid\./.test(x)).length, 1);
+  assert.ok(lunaSeen.includes('waiting') && lunaSeen.includes('proving') && lunaSeen.includes('landing') && lunaSeen.includes('done'), `the animation was handed ${lunaSeen.join(',')}`);
+  assert.ok(lunaSeen.every((x) => ['fee', 'sending', 'approve', 'sign', 'proof', 'wallet', 'sent', 'accepted', 'waiting', 'proving', 'landing', 'done'].includes(x)), 'only stages the animation knows');
+  poolHeight = 0n;
+});
+await check('a node that does not answer keeps the last stage, says so, and comes back by itself; a refused spend is told with what it means for the funds', async () => {
+  const pub = 'pubkey0123456789abcdef', id = 'f1'.repeat(32);
+  T.followSpend(pub, 'join', { id, txHash: '0x' + 'ab'.repeat(32) });
+  const w = waitOf(root), row = () => [...w.querySelectorAll('.td-wait-row')].find((r) => r.textContent.includes('View the transaction') && !r.dataset.done && r.dataset.stage !== 'done');
+  nodeSays.receipt = { status: 'building', expectedHeight: 2 }; w.__wait.refresh(); await tick();
+  assert.match(row().textContent, /proving the block/);
+  nodeSays.down = true; w.__wait.refresh(); await tick();
+  assert.match(row().textContent, /proving the block.*The node did not answer just now, so this is where it was last seen\./, 'the last stage stays, marked');
+  assert.ok(!/http|Failed to fetch|\{|0x[0-9a-f]{6}/.test(row().textContent.replace(/View the transaction/, '')));
+  nodeSays.down = false; w.__wait.refresh(); await tick();
+  assert.ok(!/did not answer/.test(row().textContent), 'back without a reload');
+  nodeSays.receipt = { status: 'refused', error: 'the queue is full' }; w.__wait.refresh(); await tick();
+  assert.match(text(w), /The leader did not take it: the queue is full\. Your deposit is still yours: it can be sent back to your wallet after 7 days\./);
+  nodeSays.receipt = { status: 'queued', expectedHeight: 1 };
+});
+await check('a reload finds what is in flight: a second panel for the same sign-in shows it with no wallet and no click', async () => {
+  const root2 = document.createElement('div'); document.body.append(root2);
+  UI.mountTideLp(root2, host); await tick();
+  assert.equal(waitOf(root2).querySelectorAll('.td-wait-row').length, waitOf(root).querySelectorAll('.td-wait-row').length);
+  assert.ok(!waitOf(root2).hidden); assert.equal(waitOf(root2).getAttribute('aria-live'), 'polite');
+  const other = document.createElement('div'); document.body.append(other);
+  const h2 = { ...host, pub: () => 'someoneelse0123456789' };
+  UI.mountTideLp(other, h2); await tick();
+  assert.equal(waitOf(other).querySelectorAll('.td-wait-row').length, 0, 'another sign-in sees none of it'); assert.ok(waitOf(other).hidden);
+});
+await check('liquidity tokens already held: the option shows only when the deployment\'s deposit zap is there and is this slot\'s; one button deposits exactly the whole units', async () => {
+  const depLp = { ...T.TIDE, slots: { ...T.TIDE.slots, 1: { ...T.TIDE.slots[1], lpZap: LPZAP } } };
+  const bad = { ...T.TIDE, slots: { ...T.TIDE.slots, 1: { ...T.TIDE.slots[1], lpZap: '0x' + 'b8'.repeat(20) } } };
+  const r0 = document.createElement('div'); document.body.append(r0);
+  UI.mountTideLp(r0, host, { dep: bad }); await tick();
+  assert.ok(r0.querySelector('input[name="tl-pay"][value="lp"]').closest('label').hidden, 'an address Ethereum does not confirm is not offered');
+  const r1 = document.createElement('div'); document.body.append(r1);
+  UI.mountTideLp(r1, host, { dep: depLp }); await tick();
+  const radioLp = r1.querySelector('input[name="tl-pay"][value="lp"]'); assert.equal(radioLp.closest('label').hidden, false);
+  assert.match(radioLp.closest('label').textContent, /SPX\/ETH liquidity tokens I hold/);
+  radioLp.checked = true; radioLp.dispatchEvent(new dom.window.Event('change')); await tick();
+  const t = text(r1);
+  assert.match(t, /LIQUIDITY TOKENS TO DEPOSIT/); assert.match(t, /You hold 0\.0000000000123\d* LP: 12 whole units\./);
+  assert.match(t, /YOU DEPOSIT, EXACTLY.*0\.000000000012 LP.*No swap and no price\..*under one unit, stays in your wallet\./);
+  assert.ok(!/Price limit/.test(r1.querySelector('.tl-pane').textContent), 'no price, so no price limit');
+  const go = btn(r1, 'DEPOSIT MY LIQUIDITY TOKENS'); assert.equal(go.disabled, false);
+  const n0 = calls.deposit.length; go.click(); await tick();
+  assert.equal(calls.deposit.length, n0 + 1);
+  const [id, units, o] = calls.deposit.at(-1);
+  assert.equal(id, 1); assert.equal(units, 12n); assert.deepEqual(o.pay, { kind: 'lp', amount: 12_000_000n, via: 'auto' }); assert.equal(o.timeoutMs, 1, 'the page does not block on the block');
+  assert.match(calls.asked.at(-1), /^Deposit your liquidity tokens into the Tide Pool\.\n\nYou pay: 0\.000000000012 SPX\/ETH liquidity tokens, plus network gas\.\n\n[^\n]*no swap and no price[^\n]*\n\nSign a permit for exactly 0\.000000000012 SPX\/ETH liquidity tokens: the deposit zap may take that much from your wallet, once\. Signing sends nothing and costs no gas\.\n\nContinue\?$/is);
+  // typing less deposits less; typing more than is held is refused with the most that can go in, and nothing is sent
+  const input = r1.querySelector('input[aria-label="Liquidity tokens to deposit"]');
+  type(input, '0.000000000005'); await tick(); btn(r1, 'DEPOSIT MY LIQUIDITY TOKENS').click(); await tick();
+  assert.equal(calls.deposit.at(-1)[1], 5n); assert.equal(calls.deposit.at(-1)[2].pay.amount, 5_000_000n);
+  const n1 = calls.deposit.length;
+  type(input, '1'); await tick();
+  assert.match(text(r1), /You hold less than that\. The most you can deposit is 0\.000000000012 LP\./); assert.equal(btn(r1, 'DEPOSIT MY LIQUIDITY TOKENS').disabled, true);
+  btn(r1, 'DEPOSIT MY LIQUIDITY TOKENS').click(); await tick(); assert.equal(calls.deposit.length, n1);
+  assert.ok(waitOf(r1).querySelectorAll('.td-wait-row').length >= 4, 'the LP deposits are followed like any other');
+});
+await check('the words on the page: no promise of a time, no claim the code does not carry, no apology, no hedge', async () => {
+  const all = text(root) + ' ' + text(waitOf(root));
+  assert.ok(!/audited|trustless|formally verified|machine-checked|unhackable|quantum-proof|quantum-secure|quantum secure|unbreakable|fully private|proven private|completely private|zero-knowledge/i.test(all), 'a claim the shipped code does not carry');
+  assert.ok(!/beta|young|sorry|unfortunately|apolog|experimental|at your own risk|\bAPY\b|\bAPR\b|\d+(\.\d+)?\s*%\s*(a|per)\s*(year|day)/i.test(all), 'a hedge, an apology or a rate');
+  assert.ok(!/one click|one-click/i.test(all), 'leaving is two steps and the page does not say otherwise');
+  assert.match(all, /quantum-resistant/i);
+});
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
-  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode'].includes(r[0])));
+  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt'].includes(r[0])));
 });
 console.log(`${n} passed`);
 process.exit(0);
