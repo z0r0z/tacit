@@ -137,6 +137,9 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc[data-gift="claim"] #sfc-capnote { display: none !important; }
 .sfc-caps i::after { content: ''; display: block; height: 100%; width: var(--p); min-width: 3px; border-radius: inherit; background: var(--kem); transition: width .6s ease; }
 .sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
+.sfc-combine { margin: 8px 2px 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
+.sfc-combine .sfc-mini, .sfc-say .sfc-mini { margin-left: 6px; padding: 2px 10px; min-height: 26px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; }
+.sfc-combine .sfc-mini:disabled { opacity: .5; cursor: default; }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
 .sfc-bal small { font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -490,6 +493,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <ul class="sfc-caps" id="sfc-caps" aria-label="Deposits against each cap" hidden></ul>
   <p class="sfc-capnote" id="sfc-capnote" hidden></p>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
+  <p class="sfc-combine" id="sfc-combine" hidden><span id="sfc-combine-n"></span> <button type="button" class="sfc-mini" data-combine="1">Combine notes</button></p>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
   <div id="sfc-gift" hidden></div>

@@ -1897,6 +1897,40 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent, proofAttempts: attempts };
 }
+// Merges the wallet's two largest notes of `asset` into one: a spend to the wallet's own address for the notes' whole worth less the leader's fee. The amount is given in
+// SHARES, not units, so the spend leaves no change (`Wallet::select` takes the two largest because no one note covers their sum; the spend still writes its second output,
+// a note of value 0, which `select` and every balance skip). It goes the same road as `send`: the leader's fee quote, the proof, `announce`, the kept spend and the progress stages.
+// One spend merges one pair: with more than two notes left the caller presses again. A leader that does not answer stops it before anything is proven (a merge is not worth a forced entry).
+//   → { ...posted, merged: units of the new note, fee: units, notes: { before, after } } like `send`
+const notesOf = (wallet, asset) => json(wallet.notes()).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+// what a merge would do now, from the notes and the fee alone: { count, shares, fee } or the reason it cannot
+function combinePlan(values, fee) {
+  if (values.length < 2) return { count: values.length, reason: 'You need at least two notes to combine.' };
+  const two = values[0] + values[1];
+  if (two <= fee) return { count: values.length, reason: 'The two largest notes are worth less than the fee, so they cannot be combined.' };
+  return { count: values.length, shares: two - fee, fee };
+}
+async function combine(wallet, asset, options = {}) {
+  await scanWallet(wallet);
+  if (sendLocked(wallet)) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
+  const quote = await readV2Fee().catch(() => null);
+  if (!quote || feeEntry(quote, Number(asset)).fee == null) throw said('The leader is not answering, so nothing was sent. Try again in a minute.');
+  const fee = BigInt(feeEntry(quote, Number(asset)).fee);
+  const values = notesOf(wallet, asset), plan = combinePlan(values, fee);
+  if (plan.reason) throw said(`${plan.reason} Nothing was sent.`);
+  const { terms } = await poolTerms(wallet, Number(asset));
+  const merged = BigInt(terms.paidOut(plan.shares));
+  const feeUnits = checkFee(terms, asset, fee, merged, options);
+  options.onStage?.('sending', { asset, amount: String(merged), recipient: wallet.shortAddress(), kind: 'send' });
+  await confirmSpend(options, { kind: 'combine', asset: tokenName(asset), amount: String(merged), fee: String(feeUnits), notes: values.length, after: values.length - 1 });
+  const pending = { asset: Number(asset), amount: String(merged), recipient: wallet.shortAddress(), kind: 'send', combine: true };
+  const { spent, posted, attempts } = await proveFitting(() => wallet.send(terms, wallet.address(), plan.shares, fee), options, async (made) => {
+    saveCounters(wallet, wallet.shortAddress());
+    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: 'combine', asset: Number(asset), units: String(merged + feeUnits) } });
+  });
+  saveCounters(wallet, wallet.shortAddress());
+  return { ...posted, body: hex(spent.body()), proof: spent, proofAttempts: attempts, merged: String(merged), fee: String(feeUnits), notes: { before: values.length, after: values.length - 1 } };
+}
 const spent_shares = (spent) => spent.depositShares();
 // A deposit no block took in goes back to its refund address (the contract's `reclaim`, anyone may call it once it is allowed).
 async function reclaim(wallet, id) {
@@ -2022,7 +2056,7 @@ async function sendable(wallet, asset) {
       return lo;
     };
     const all = shares.reduce((a, b) => a + b, 0n), two = (shares[0] ?? 0n) + (shares[1] ?? 0n);
-    return { send: two > fee ? unitsFor(two - fee) : 0n, gross: unitsFor(all), partial: shares.length > 2 };
+    return { send: two > fee ? unitsFor(two - fee) : 0n, gross: unitsFor(all), partial: shares.length > 2, count: shares.length, canCombine: shares.length > 2 && two > fee };
   } finally { terms.free?.(); }
 }
 // What the card draws: the balances, what is on its way in or out, and what the holdings have earned, all from one scan. Everything that reads
@@ -2063,7 +2097,7 @@ async function view(wallet) {
   const kept = new Map(pendingRead(short).map((p) => [String(p.id), p]));
   const rows = (store ? commitRows(store, short, before, settled) : []).map((r) => standing(r, kept.get(String(r.id))));
   const worth = (id) => (pool, shares, held) => { const t = termsFor(id, pool, shares); try { return BigInt(t.paidOut(BigInt(held))); } finally { t.free?.(); } };
-  const out = { height, balances: {}, earned: {}, rows, totals: {} };
+  const out = { height, balances: {}, earned: {}, rows, totals: {}, noteSplit: Object.fromEntries(pools.map((p) => [p.asset, notes.filter((n) => Number(n.asset) === p.asset && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).map((v) => String(worth(p.asset)(p.pool, p.shares, v)))])), noteCounts: Object.fromEntries(V2_ASSETS.map((a) => [a.id, notes.filter((n) => Number(n.asset) === a.id && n.spent == null && BigInt(n.value) > 0n).length])) };
   for (const p of pools) {
     out.balances[p.asset] = String(worth(p.asset)(p.pool, p.shares, balance[p.asset]));
     let earned = null;
@@ -2722,6 +2756,7 @@ function adapter(root) {
     clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
     pendingIncoming: async () => pendingIncoming(await use()),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
+    combine: async (asset, options = {}) => combine(await use(), Number(asset), options),
     force: async (payload, options) => force(await use(), payload, options),
     // exit and call (beta chain, behind `__tacitV2.exitAndCall`): see the block above `adapter`
     exitAndCall: async (asset, amount, fields, options = {}) => exitAndCall(await use(), Number(asset), BigInt(amount), fields, options),
@@ -2766,7 +2801,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

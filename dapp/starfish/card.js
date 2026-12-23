@@ -17,14 +17,17 @@ const AFTER = `\n${WAIT[0].toUpperCase()}${WAIT.slice(1)}`;
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
 const S = { move: false, gift: null, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, payStable: null, stableIn: false, stable: null, outStable: null, outQ: null, swaps: [], address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false };
+const COMBINE_FIRST = 'Combine your notes first', COMBINE_LABEL = 'Combine notes';
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
-const say = (text, { bad = false, wallet = false } = {}) => {
+const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
   const el = $('sfc-say');
   el.textContent = text || '';
   el.toggleAttribute('data-bad', bad);
   if (text && wallet) { const a = document.createElement('a'); a.href = '/starfish/wallet/'; a.textContent = 'Open wallet'; el.append(' ', a); }
+  // the one-click fix for "no two notes cover this": merge the notes first (the asset's id rides on the button)
+  if (text && combine != null) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sfc-mini'; b.dataset.combine = String(combine); b.textContent = COMBINE_FIRST; el.append(' ', b); }
 };
 
 // The wallet and its host, made once, on the first Connect.
@@ -166,7 +169,7 @@ async function balances() {
 const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state === 'waiting');
 
 // What is on its way, and what became of it. A row is solid ("Landed") only once the wallet has scanned and verified its block.
-const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal' };
+const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal', combine: 'Combined notes' };
 // A spend on its way shows as one bar. It follows the usual time of a block and never claims to be done before the wallet has seen it land.
 const USUAL = 5.5 * 60e3;
 // The leader's own estimate (GET /fee `estimateSeconds`) when it has given one: the bar then follows that, and the line says it. Without one, a block usually takes a few minutes.
@@ -249,6 +252,8 @@ function actsHtml(rows) {
 }
 function balanceRow(a) {
   const t = S.view?.totals?.[a.id], e = S.view?.earned?.[a.id], small = [];
+  const nl = notesSplit(S.view?.noteSplit?.[a.id]);
+  if (nl.count) small.push(`<small>${nl.count}</small>`);
   if (t?.arriving > 0n) small.push(`<small>+${fmt(t.arriving)} arriving</small>`);
   if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
   if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
@@ -1036,12 +1041,63 @@ function paint() {
   const bal = $('sfc-bal');
   bal.hidden = !S.root;
   if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
+  paintCombine();
   paintActs();
   $('sfc-line').textContent = line();
   paintCaps();
   paintPct();
   paintMoving();
   paintGift();
+}
+// A quiet line under the balances, only while the account holds more than two notes of the chosen asset (one spend draws on two).
+const noteCount = (id) => Number(S.view?.noteCounts?.[id] || 0);
+// the rule, kept plain for the tests: the control shows only for more than two notes; the error carries the fix only for the wallet's own "no two cover it" refusal
+export const offersCombine = (counts, id) => Number(counts?.[id] || 0) > 2;
+// What the card says about the notes of one asset: how many, and each one's amount, largest first (the largest three, then "+ N smaller")
+export function notesSplit(units, show = 3) {
+  const n = units?.length || 0;
+  if (!n) return { count: '', split: '' };
+  const shown = units.slice(0, show).map((u) => fmt(u)), rest = n - shown.length;
+  return { count: n === 1 ? '1 note' : `${n} notes`, split: shown.join(', ') + (rest > 0 ? ` + ${rest} smaller` : '') };
+}
+export const coverError = (n) => `You hold ${n} notes; one payment uses up to two, and no two cover this amount and its fee. Try a smaller amount.`;
+export const errorOffersCombine = (e, counts, id) => /not enough in two notes/i.test(String(e?.message || e)) && offersCombine(counts, id);
+function paintCombine() {
+  const el = $('sfc-combine'), id = S.asset.id, n = S.root ? noteCount(id) : 0;
+  el.hidden = !(S.root && offersCombine(S.view?.noteCounts, id));
+  if (el.hidden) return;
+  $('sfc-combine-n').textContent = `${n} ${S.asset.symbol} notes: ${notesSplit(S.view?.noteSplit?.[id]).split}. One payment uses up to two.`;
+  const b = el.querySelector('button');
+  b.dataset.combine = String(id); b.disabled = S.busy; b.textContent = COMBINE_LABEL;
+}
+// Merges the two largest notes of one asset into one, on a click and nowhere else: with more notes left the control stays and the next click takes the next pair.
+async function combineNotes(id) {
+  if (S.busy || !S.root) return;
+  const w = wallet(), a = V2_ASSETS.find((x) => x.id === Number(id));
+  if (!w || !a) return;
+  S.busy = true; S.lock = true; say(''); paint();
+  const mine = ++flow;
+  let flowDone = false;
+  const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; paint(); };
+  try {
+    const onStage = (stage, info = {}) => {
+      if (flowDone || mine !== flow) return;
+      if (stage === 'warning') say(info.message, { bad: true });
+      else if (stage === 'restarting') say('The leader is restarting. Nothing has been sent yet: this waits for it and tries again.');
+      else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Sending…');
+      else if (stage === 'accepted') { say('Sent. Your notes are combined once its block lands.'); free(); balances(); }
+      else if (stage === 'landed') balances();
+    };
+    say('Proving on this device…');
+    await new Promise((ok) => setTimeout(ok, 30));
+    await w.pending?.().catch(() => {});
+    await w.combine(a.id, { onStage, confirm: confirmSpend });
+    if (mine !== flow) return;
+    balances();
+  } catch (e) {
+    if (mine !== flow) return;
+    say(plain(e), { bad: true });
+  } finally { free(); }
 }
 // How much each pool holds against its cap, from the same public state read as the yield rows.
 function paintCaps() {
@@ -1101,6 +1157,7 @@ function confirmSpend(info) {
     const shown = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === landing().id), 'deposit');
     if (shown != null && BigInt(info.fee) <= shown + shown / 10n + 1n) return true;
   }
+  if (info.kind === 'combine') return globalThis.confirm([`Combine your ${info.notes > 2 ? 'two largest ' : ''}${info.asset} notes into one`, `New note: about ${v(info.amount)}`, `Fee: ${v(info.fee)}`, `Notes: ${info.notes} \u2192 ${info.after}`, '', 'Continue?'].join('\n'));
   const lines = [info.kind === 'deposit' ? `Deposit ${v(info.amount)}` : info.exit ? `Withdraw ${v(info.amount)} to Ethereum` : `Send ${v(info.amount)} privately`];
   if (info.exit && info.exitProceeds != null) lines.push(`About ${v(info.exitProceeds)} lands on Ethereum, after the 0.1% exit fee.`);      // exitProceeds is what the contract pays out, already net of that fee
   lines.push(`Fee: ${v(info.fee)}`);
@@ -1202,7 +1259,9 @@ async function go() {
     balances();
   } catch (e) {
     if (mine !== flow) return;
-    say(plain(e), { bad: true });
+    // "no two notes cover this" with more than two notes held: the fix is one click away
+    const offer = errorOffersCombine(e, S.view?.noteCounts, S.asset.id);
+    say(offer ? coverError(noteCount(S.asset.id)) : plain(e), { bad: true, combine: offer ? S.asset.id : null });
   } finally { free(); }
 }
 
@@ -1216,6 +1275,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint(); }
     const pct = e.target.closest('[data-pct]');
     if (pct) usePct(Number(pct.dataset.pct));
+    const comb = e.target.closest('[data-combine]');
+    if (comb && !S.lock) combineNotes(Number(comb.dataset.combine));
     if (e.target.closest('#sfc-name-go')) publishName();
     if (gone) {
       // The row goes at once; it comes back if the wallet refuses.
