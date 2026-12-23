@@ -185,10 +185,24 @@ const relayFetch = (path, init) => {
   routed ||= apiFetch({ fetchImpl: () => Promise.reject(said('The private route is not answering. Try again in a minute.', { routeDown: true })), ask: () => false });
   return routed(url, init);
 };
+// Before anything irreversible: the Tide Pool's node must answer through the private route, or the completion could be neither proved nor announced
+// once the V1 withdrawals into the box have been made.
+let routedNode = null;
+export async function nodePreflight() {
+  if (!deployed()) return;
+  const url = `${TIDE.node}/fee`;
+  let r;
+  try {
+    if (globalThis.__tacitTide?.nodeFetch) r = await globalThis.__tacitTide.nodeFetch(url);
+    else { routedNode ||= apiFetch({ fetchImpl: () => Promise.reject(said('The private route is not answering. Try again in a minute.', { routeDown: true })), ask: () => false }); r = await routedNode(url); }
+  } catch { throw said('The Tide Pool node is not answering through the private route. Nothing was moved: try again in a minute.'); }
+  if (!r?.ok) throw said('The Tide Pool node is not answering. Nothing was moved: try again in a minute.');
+}
 async function relayQuote() {
   let r, j;
   try { r = await relayFetch('/quote'); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
   if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.tip))) throw said('The relay is not taking moves right now. Try again in a little while.');
+  if (TIDE.relayAddress && lc(j.relay) !== lc(TIDE.relayAddress)) throw said('The relay answered with an address that is not the one this deployment names. Nothing was signed.');
   return { relay: lc(j.relay), tip: BigInt(j.tip) };
 }
 async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, waitMs = 12 * 60e3 } = {}) {
@@ -317,8 +331,10 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   const q = TIDE.relay ? await relayQuote().catch(() => null) : null;
   const tip = q?.tip ?? 0n, units = unitsFor(made, tip);
   if (units <= 0n) throw said('What is in this box comes to less than the completion costs. Add a little more, or take it out.');
+  if (!q && (!host.address() || /^0x0{40}$/i.test(host.address()))) throw said('Connect an Ethereum wallet first: with no relay answering, your own wallet sends this step.');
   if (!q && !(await confirm({ kind: 'self', box, from: host.address(), relayDown: !!TIDE.relay }))) throw said('Your funds wait in your box. Press again whenever you like.');
-  // a tip over a twentieth of the move is signed only once the reader has seen it
+  // a tip over a tenth of the move is never signed; over a twentieth, only once the reader has seen it
+  if (q && tip * 10n > made) throw said('The relay asked for more than a tenth of this move as its tip. Nothing was signed; try again later.');
   if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
   say('Proving the deposit on this device…');
   await wallet.completeBox(MOVE_BASE + n, TIDE.asset, units, {
@@ -506,6 +522,7 @@ export function mountTide(root, host) {
         writeJob(pub, job);
       }
       S.job = job; paint();
+      await nodePreflight();
       await runMove({
         host: h, wallet: w, job, say,
         mark: (id, st) => { S.marks[id] = st; const li = [...root.querySelectorAll('li[data-id]')].find((x) => x.dataset.id === id); if (li) li.dataset.s = st; },

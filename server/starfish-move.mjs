@@ -103,7 +103,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
 /// prices a whole token of an asset (1e18 base units) in wei, for an asset this relay's own table does not price; `routes` are the requests it serves.
 export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null,
   envPrefix = 'STARFISH_MOVE', prefix = '/starfish-move', boxes = BOXES, assets = [1n, 2n, 3n, 4n], weiPerOf = null, quoteGas = QUOTE_GAS, maxGas = MAX_GAS, routes = MOVE_CARRIED,
-  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH' } = {}) {
+  quotePaths = { quote: 2n, 'quote-eth': 1n, 'quote-dai': 3n, 'quote-wsteth': 4n }, assetWords = 'ETH, TAC, DAI and wstETH', publicFallback = true } = {}) {
   const E = (k) => env[`${envPrefix}_${k}`];
   const key = String(E('RELAY_KEY') || '').trim().replace(/^0x/, '');
   if (!key) return null;
@@ -222,7 +222,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
         if (!job.dead && !job.gone && job.hashes.length === 1 && now() - job.sentAt > STALL_MS) {
           try {
             await call('eth_estimateGas', [{ from: relay, to: job.to || boxes, data: job.data }]);
-            if (now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
+            if (publicFallback && now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
         // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
@@ -232,6 +232,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
           const cancel = signed({ nonce: job.nonce, maxPriorityFeePerGas: job.prio, maxFeePerGas: job.maxFee, gasLimit: 21_000n, to: relay, data: '0x' });
           job.hashes.push(cancel.txHash);
+          reserved += 21_000n * job.maxFee;   // a cancel's gas counts against the day's cap
           await broadcast(cancel.raw);
         }
       } catch (e) { log(`watch ${job.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }

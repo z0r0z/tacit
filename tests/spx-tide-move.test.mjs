@@ -192,6 +192,41 @@ await check('a relay tip over a twentieth of the move is signed only once the re
   await yes.p;
   assert.equal(yes.signed[0][3].tip, tip);
 });
+await check('a relay tip over a tenth of the move is never signed, and a relay address other than the deployment\'s is refused', async () => {
+  const R = await load({ ...deployment, relayAddress: '0x' + '66'.repeat(20) });
+  const made = 10n ** 12n * R.TIDE.scale;
+  const run = async (relay, tip) => {
+    globalThis.__tacitTide.relayFetch = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/quote') ? { ready: true, relay, tip: String(tip) } : { state: 'mined', txHash: '0x' + 'ab'.repeat(32) }) });
+    const signed = [], asked = [];
+    const side = v1(); side.st.spx.push({ key: 's', units: 10n, note: { v: 10n } }); side.feeOf = async () => 0n;
+    const job = R.newJob(0, BOX, R.planMove({ spx: [{ key: 's', units: 10n }] }), []);
+    const box = { created: true, eth: 0n, spx: 10n ** 12n, lp: 0n, wrapped: 0n, mint: (e, s) => s };
+    const p = R.runMove({ host: side, job, c: chainWith(box), waitMs: 0, pollMs: 0, confirm: async (x) => { asked.push(x); return true; }, wallet: { completeBox: async (...a) => { signed.push(a); return a[3].submit ? a[3].submit('0x1234') : undefined; } } });
+    return { p, signed, asked };
+  };
+  const big = await run('0x' + '66'.repeat(20), made / 4n / R.UNIT * R.UNIT);
+  await assert.rejects(big.p, /more than a tenth/); assert.equal(big.signed.length, 0);
+  const other = await run('0x' + '77'.repeat(20), 5n * R.UNIT);
+  await other.p.catch(() => {});   // the quote is dropped as if the relay were down: the reader is asked before their own wallet sends, and the foreign address is never signed
+  assert.equal(other.asked[0]?.kind, 'self'); assert.ok(other.signed.every((x) => x[3].tipTo !== '0x' + '77'.repeat(20)));
+});
+await check('the node preflight fails before any withdrawal when the Tide node is not answering', async () => {
+  const R = await load(deployment);
+  globalThis.__tacitTide.nodeFetch = async () => { throw new Error('down'); };
+  await assert.rejects(R.nodePreflight(), /Nothing was moved/);
+  globalThis.__tacitTide.nodeFetch = async () => ({ ok: false, status: 404 });
+  await assert.rejects(R.nodePreflight(), /Nothing was moved/);
+  globalThis.__tacitTide.nodeFetch = async (u) => { assert.ok(u.endsWith('/fee')); return { ok: true, status: 200 }; };
+  await R.nodePreflight();
+  assert.equal(await Off.nodePreflight(), undefined, 'not deployed: nothing to check');
+});
+await check('with no relay and no connected account nothing is proved', async () => {
+  globalThis.__tacitTide = undefined;
+  const r = await runOnce({ confirm: async () => true });
+  r.args.host.address = () => '';
+  await assert.rejects(M.runMove(r.args), /Connect an Ethereum wallet first/);
+  assert.equal(r.signed.length, 0);
+});
 await check('before the Tide Pool is on mainnet the box step holds, and the panel stays hidden without the flag', async () => {
   assert.equal(Off.deployed(), false);
   assert.equal(Off.tideOpen({ getItem: () => null }), false);

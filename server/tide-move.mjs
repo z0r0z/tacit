@@ -133,6 +133,7 @@ export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pol
   const handler = makeBoxRelay({
     env, rpc, now, pollMs, log, send, envPrefix: 'TIDE_MOVE', prefix: '/tide-move', boxes, assets: [1n], weiPerOf,
     quoteGas: QUOTE_GAS, maxGas: MAX_GAS, routes: TIDE_CARRIED, quotePaths: { quote: 1n }, assetWords: 'SPX/ETH LP',
+    publicFallback: false,   // a stalled completion is re-sent privately or expires: it is never offered to the public mempool
   });
   if (!handler) return null;
   const zap = String(env.TIDE_MOVE_ZAP || '').trim().toLowerCase();

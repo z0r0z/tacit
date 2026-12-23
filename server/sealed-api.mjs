@@ -14,7 +14,7 @@ import { Writable } from 'node:stream';
 import { makeServiceGateway } from '../worker-relay/src/lib/evm-pool-keeper-sealed.js';
 import { TOKEN, NOSTR_ROAD, senderAddress, ROAD_WRITERS, makeRoadSender } from '../worker-relay/src/lib/sealed-sender.js';
 import { clientIpFrom } from './harness.mjs';
-import { V2_CARRIED, V2_BETA_CARRIED } from './v2-node.mjs';
+import { V2_CARRIED, V2_BETA_CARRIED, TIDE_NODE_CARRIED } from './v2-node.mjs';
 import { MOVE_CARRIED } from './starfish-move.mjs';
 import { TIDE_CARRIED } from './tide-move.mjs';
 
@@ -51,7 +51,7 @@ export const API_CARRIED = [
   CHAIN_MAIN_BATCH_ENTRY,
   CHAIN_MAIN_BROADCAST_ENTRY,
   ...CHAIN_TAC_ENTRIES,
-  ...V2_CARRIED, ...V2_BETA_CARRIED,   // a v2 wallet's calls to the v2 node (server/v2-node.mjs): the node sees this service, the API the forwarder
+  ...V2_CARRIED, ...V2_BETA_CARRIED, ...TIDE_NODE_CARRIED,   // a v2 wallet's calls to the v2 node (server/v2-node.mjs): the node sees this service, the API the forwarder
   ...MOVE_CARRIED,                     // a deposit box completion and the reads that follow it (server/starfish-move.mjs)
   ...TIDE_CARRIED,                     // the same for a Tide Pool deposit box (server/tide-move.mjs)
 ];
