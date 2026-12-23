@@ -714,7 +714,7 @@ for (const failure of [new Error('Request was rejected'), new TypeError('Failed 
   }
   const card = runInNewContext(part('const RECOVERY =', '// The wallet and its host') +
     part('const restartText =', 'async function combineNotes(') +
-    part('const stablePay =', 'const stablePaid =') + part('let flow =', 'const waiting =') + part('async function go()', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
+    part('const stablePay =', 'const stablePaid =') + part('let flow =', 'const waiting =') + part('async function go(', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
     walletPrompts: await import('../dapp/wallet-prompts.js'),
     S: { root: {}, tab: 'deposit', asset: { id: 1 } }, $: byId, document: { createElement: () => ({}) },
     wallet: () => w, typed: () => 1n, zapping: noop, swapping: noop, paint: noop, cheer: noop,

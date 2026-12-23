@@ -315,7 +315,7 @@ async function connect() {
 }
 const ui = createV2Ui({
   confirmSpend: reviewSpend,
-  confirmPost: ({ fee, bytes }) => review({ title: 'Post your spend to Ethereum?', ok: 'Post to Ethereum', rows: [['What', `Your spend, ${Math.round(Number(bytes) / 1000)} KB of data, posted straight to the Starfish contract`], ['Escrow', fee ? `${formatValue(BigInt(fee) / 10n ** 10n, 8)} ETH, held for the leader that lands the block taking it` : 'None'], ['Also', 'Network gas, paid from your connected wallet']], note: 'A block must then take your spend, in order. This does not move your funds by itself.' }),
+  confirmPost: ({ fee, bytes }) => review({ title: 'Post your spend to Ethereum?', ok: 'Post to Ethereum', rows: [['What', `Your spend, ${Math.round(Number(bytes) / 1000)} KB of data, posted straight to the Starfish contract`], ['Escrow', fee ? `${formatValue(BigInt(fee) / 10n ** 10n, 8)} ETH, held for the leader that lands the block taking it` : 'None'], ['Also', 'Network gas, paid from your connected wallet']], note: 'Posting makes the spend public and links it to your Ethereum address. A block must then take your spend, in order. This does not move your funds by itself.' }),
   confirmAnyway: (reason) => review({ title: 'Post it to Ethereum anyway?', ok: 'Post anyway', danger: true, rows: [['The node said', String(reason || '')]], note: 'This page could not check that the spend\'s notes are unspent. Posting costs Ethereum gas even if the spend cannot land.' }),
   getWallet: () => S.key,
   getAddress: async () => { await fundingWallet().catch(() => {}); return S.address; },

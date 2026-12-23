@@ -471,6 +471,48 @@ try {
       assert.deepEqual(await methods(), []);
     }
 
+    // Skipping leaders never skips either decision. Disconnecting between
+    // the proof and the escrow quote invalidates the second prompt.
+    for (const phase of ['cancel', 'disconnect']) {
+      await page.reload();
+      await page.waitForFunction(() => window.reads?.length === 1);
+      await finish(0, 4);
+      assert.equal(await page.isVisible('#sfc-direct'), false);
+      await page.evaluate(() => {
+        window.prompts = []; window.posts = 0;
+        window.confirm = text => { prompts.push(text); return prompts.length === 1; };
+        mockWallet.frozen = async () => false;
+        mockWallet.send = async (id, units, recipient, opts) => {
+          if (!opts.direct || !opts.confirm({ kind: 'send', asset: 'ETH', amount: String(units), fee: '100', recipient, exit: true, exitProceeds: '99900000' })) throw Error('Expected a direct withdrawal');
+          return { direct: true, payload: 'test proof' };
+        };
+        mockWallet.force = async (payload, opts) => {
+          if (!opts.direct || payload !== 'test proof') throw Error('Wrong route or proof');
+          await new Promise(resolve => { window.finishQuote = resolve; });
+          if (!await opts.confirmPost({ fee: 1300000000000000n, bytes: 70000 })) throw Error('Cancelled. Nothing was posted.');
+          posts++;
+        };
+      });
+      await page.click('[data-tab="withdraw"]');
+      await page.fill('#sfc-to', '0x' + '22'.repeat(20));
+      await amount.fill('1');
+      await page.click('#sfc-direct');
+      await tick(50);
+      await page.waitForFunction(() => !!window.finishQuote, undefined, { timeout: 3500 });
+      if (phase === 'disconnect') await disconnect();
+      await page.evaluate(() => finishQuote());
+      await page.waitForFunction(() => !document.querySelector('#sfc-go').disabled);
+      assert.equal(await page.evaluate(() => posts), 0);
+      const prompts = await page.evaluate(() => window.prompts);
+      assert.equal(prompts.length, phase === 'cancel' ? 2 : 1);
+      assert.match(prompts[0], /Withdraw.*1 ETH/s);
+      if (phase === 'cancel') {
+        assert.match(prompts[1], /skipping leaders.*0\.0013 ETH.*public and linked/s);
+        assert.match(await notice(), /Cancelled/);
+      } else assert.equal(await notice(), '');
+      assert.deepEqual(await methods(), []);
+    }
+
     // Automatic resume checks the wallet too, without overwriting another notice.
     await page.evaluate(() => { sessionStorage.reopen = 'yes'; });
     await page.reload();

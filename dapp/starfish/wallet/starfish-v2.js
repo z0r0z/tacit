@@ -325,10 +325,12 @@ export function reclaimFact(progress, now = Date.now()) {
 /// spend of notes goes from the proof to the leader. `at` past the last step means every step is done.
 export function progressSteps(progress) {
   const deposit = progress?.kind === 'deposit', stage = progress?.stage;
-  const labels = deposit ? ['Proof', 'Wallet', 'Ethereum', 'Block', 'Done'] : ['Proof', 'Leader', 'Block', 'Done'];
+  const labels = deposit ? ['Proof', 'Wallet', 'Ethereum', 'Block', 'Done'] : ['Proof', progress?.direct ? 'Ethereum' : 'Leader', 'Block', 'Done'];
   // A node can accept the proof before Ethereum has a receipt. A hash or
   // a timeout alone must not move the Ethereum step to "done".
-  const last = labels.length - 1, wait = deposit && (progress.onChain === true || progress.depositMined === true) ? 3 : 2;
+  const last = labels.length - 1;
+  const wait = progress?.direct && progress.forcedOutcome !== 'mined' ? 1 :
+    deposit && (progress.onChain === true || progress.depositMined === true) ? 3 : 2;
   const at = stage === 'sending' ? (deposit ? (progress.sent ? 2 : progress.wallet ? 1 : 0) : 0) : stage === 'landed' ? (progress.seen ? last + 1 : last) : wait;
   return { labels, at, stopped: stage === 'refused' };
 }
@@ -338,7 +340,7 @@ const stepsHtml = (progress) => {
 };
 
 function progressPercent(progress) {
-  if (progress.stage === 'sending') return 14;
+  if (progress.stage === 'sending' || progress.stage === 'direct') return 14;
   if (progress.stage === 'landed') return progress.seen ? 100 : 96;
   const elapsed = Math.max(0, Date.now() - msOf(progress.sentAt || progress.acceptedAt || Date.now())) / 1000;
   return Math.min(94, Math.max(18, Math.round(18 + (elapsed / Math.max(30, Number(progress.estimateSeconds || V2_DEFAULT_BLOCK_SECONDS))) * 76)));
@@ -361,6 +363,23 @@ function spentRefusal(progress) {
   return progress?.stage === 'refused' && /\b(?:(?:is|are) spent|already spent)\b/i.test(progress.receipt?.error || progress.error || '');
 }
 
+// What the page says about posting a spend to Ethereum yourself: it is for leaders that are down and for leaders that are up but refuse or ignore it.
+const FORCE_COPY = {
+  refused: 'A leader refused this, or none answered. You can post it to Ethereum yourself.',
+  waiting: 'If a leader took this and no block has taken it after an hour, you can post it to Ethereum yourself.',
+  direct: 'The spend is proven and saved on this device. You can post it to Ethereum yourself.',
+};
+const FORCE_COSTS = 'That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it). The spend is then public and linked to your address, and blocks must take it in order.';
+// The control on the card that skips leaders from the start. A spend is a send or a withdraw (never a deposit or a move), and the alpha chain and a frozen chain take no forced entry.
+export const DIRECT_LABEL = 'Skip leaders: post it to Ethereum yourself';
+export const directAvailable = ({ mode, alpha = false, frozen = false } = {}) => mode === 'send' && !alpha && frozen !== true;
+// What the confirm says before a direct post: the gas, the escrow read from the chain, that it is public and linked to the address, and that blocks take it in order.
+export const directConfirmText = ({ fee, bytes } = {}) => {
+  const eth = fee != null && BigInt(fee) > 0n ? `${formatUnits(BigInt(fee), 18, 8)} ETH` : 'no ETH';
+  return `Post this spend to Ethereum yourself, skipping leaders?\n\nGas: you pay Ethereum gas for one transaction${bytes ? ` (${bytes} bytes)` : ''}, even if the spend cannot land.\nEscrow: ${eth}, read from the chain just now. It goes to the leader whose block takes the spend, and comes back to you only if the chain freezes.\nPublic: the spend is then public and linked to your Ethereum address.\nOrder: blocks must take posted spends in order. Any leader may land it after one hour.\n\nPost it?`;
+};
+const confirmDirect = (info) => globalThis.confirm?.(directConfirmText(info)) === true;
+
 function forceButtons(progress) {
   if (!progress?.payload) return '';
   // a deposit's spend and its reclaim mean something only while the contract holds the deposit (`onChain`, read by the wallet): a forced send of a
@@ -377,7 +396,7 @@ function forceButtons(progress) {
   // a leader that could not take a held deposit yet ("not takeable now") can take it later: offer the same bytes again
   const again = held && /no longer takeable|not takeable now/i.test(String(progress.receipt?.error || progress.error || '')) ? '<button type="button" class="v2-link" data-v2-resend>Resend now</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
-  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
+  return `${again}<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${FORCE_COPY[progress.stage === 'refused' ? 'refused' : progress.direct ? 'direct' : 'waiting']} ${FORCE_COSTS}</small>`;
 }
 
 export const UNCERTAIN_DEPOSIT = 'Your deposit may have been sent. Check your wallet activity before depositing again.';
@@ -495,7 +514,7 @@ function progressPanel(label, progress, ctx = null) {
       title = 'Sent it yourself';
       if (!progress.frozen) detail = POSTED + ' ' + detail;
       else force += forceButtons(progress);
-    } else if (progress.forceReady || progress.frozen) force += forceButtons(progress);
+    } else if (progress.direct || progress.forceReady || progress.frozen) force += forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
     detail = progress.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Sending it to the leader again…';
@@ -503,9 +522,16 @@ function progressPanel(label, progress, ctx = null) {
     title = 'Waiting for the leader';
     detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'Waiting for the leader to confirm the status of this spend.';
     if (progress.payload && !progress.repeatSwap) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
+  } else if (progress.stage === 'direct') {
+    title = 'Ready to post';
+    detail = progress.forcedOutcome === 'reverted' ? 'Ethereum reverted the previous post. The proof is saved on this device.' :
+      'The spend is proven and saved on this device. No leader was asked to submit it.';
+    if (progress.recipient) detail = withdrawalLabel(progress) + '. ' + detail;
+    force = forceButtons(progress);
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
-    detail = progress.frozen ? 'Posted to Ethereum.' : POSTED;
+    detail = progress.direct && progress.forcedOutcome !== 'mined' ? 'Transaction sent. Check Ethereum for confirmation.' :
+      progress.frozen ? 'Posted to Ethereum.' : POSTED;
     force = forceButtons(progress);
   } else if (progress.stage === 'superseded') {
     title = 'Input already spent';
@@ -574,6 +600,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const keeping = () => Number(ui.keepStatus || 0) > Date.now();
   let flowSeq = 0;   // each press of the main button is a flow; one that a newer press has taken over no longer paints the card
   const enabled = () => v2Enabled();
+  const directFrozen = () => ui.chainFrozen === true || ui.progress?.frozen === true || ui.pending.some((x) => x.frozen === true);
+  const FROZEN_DIRECT = 'The chain is frozen, so no spend can be posted to it. The emergency exit under Private balances pays out your balance.';
   const signedIn = () => !!getWallet?.();
   // a passkey that is not synced, a key sign-in or a Bitcoin sign-in gives no v2 root, and v2 is never made from the earlier Tacit key
   const walletRoot = () => getWallet?.()?.v2Root;
@@ -612,6 +640,16 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (!root || (ui.startFailed && retryTimer && Date.now() - ui.readAt < 10_000)) return null;
     const factory = getBinding?.();
     return factory?.forRoot ? factory.forRoot(root) : factory;
+  };
+  // A saved direct post carries a recipient and a publishable proof. Keep
+  // it in its own wallet's storage, never on the next account's card.
+  let directWallet = null;
+  const syncDirect = (wallet) => {
+    if (!directWallet || directWallet === wallet) return;
+    directWallet = null;
+    ui.pending = ui.pending.filter(row => !row.direct);
+    if (ui.progress?.direct) { ui.progress = null; ui.status = ''; }
+    ui.readAt = 0;
   };
   const clearBalances = () => {
     balanceWallet = null;
@@ -779,6 +817,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (stale) { if (landedCard) showLanded(); }
       else if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
         // (a send that failed took its record away: a read that began before that must not bring its card back)
+        syncDirect(wallet);
+        if (pending.value.some(row => row.direct)) directWallet = wallet;
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && unverified(x));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
         if (dropped) {
@@ -801,6 +841,9 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
           } else if (posted(next) && !reviewableWithdrawal(next, ui.pending)) {
             ui.progress = { ...next, stage: 'forced', txHash: next.forcedTx };
             if (!keeping()) ui.status = next.frozen ? '' : 'info:' + POSTED;
+          } else if (next.direct && next.status === 'unsent' && !reviewableWithdrawal(next, ui.pending)) {
+            ui.progress = { ...next, stage: 'direct' };
+            if (!keeping()) ui.status = '';
           } else if (next.retryActive && next.status !== 'landed') {
             ui.progress = { ...next, stage: 'restarting' };
             if (!keeping()) ui.status = 'info:Waiting for the current submission.';
@@ -1014,6 +1057,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       : binding() ? '' : '<p class="v2-note">Opening your account…</p>';
     const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : noteLimit ? 'Above payment limit' : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     const blocked = signed && !ui.busy && (zeroHeld || short || typed === 0n || !!ui.amountError);
+    // a small secondary link, only where a spend is made: a send or a withdraw, with the account open, on a chain that takes forced entries
+    const directLink = signed && hasRoot() && binding() && directAvailable({ mode: ui.mode, alpha: V2_ALPHA, frozen: directFrozen() }) ? `<button type="button" class="v2-link v2-direct" data-v2-direct ${ui.busy || blocked ? 'disabled' : ''}>${esc(DIRECT_LABEL)}</button>` : '';
     // the progress card says these itself
     const echoed = ui.progress && (ui.status === 'info:' + POSTED || ui.status === 'info:' + WAITING || /^error:The node refused this submission/.test(ui.status));
     const recoveries = ui.pending.filter(row => row.revertedTx || unsure(row));
@@ -1033,7 +1078,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span>${availLine}${noteLimit}</label>${payChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-expanded="${!!ui.feeOpen}" aria-label="${ui.feeOpen ? 'Hide' : 'Show'} fee details">i</button></span><b>${esc(feeLine)}${change ? `<span class="v2-fee-on">, ${esc(change)}</span>` : ''}</b>${!V2_ALPHA && capLine ? `<small>${esc(capLine)}</small>` : ''}${feeMore ? `<p class="v2-fee-more">${esc(feeMore)}</p>` : ''}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy || blocked ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span>${availLine}${noteLimit}</label>${payChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-expanded="${!!ui.feeOpen}" aria-label="${ui.feeOpen ? 'Hide' : 'Show'} fee details">i</button></span><b>${esc(feeLine)}${change ? `<span class="v2-fee-on">, ${esc(change)}</span>` : ''}</b>${!V2_ALPHA && capLine ? `<small>${esc(capLine)}</small>` : ''}${feeMore ? `<p class="v2-fee-more">${esc(feeMore)}</p>` : ''}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy || blocked ? 'disabled' : ''}>${esc(goLabel)}</button>${directLink}${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
     // The recovery rows arrive after the page has already handled the URL fragment.
     if (!recoveryShown && recoveries.length && globalThis.location?.hash === '#deposit-recovery') {
       ui.root.querySelector?.('#deposit-recovery')?.scrollIntoView?.({ block: 'center' });
@@ -1145,7 +1190,12 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     finally { ui.busy = false; ui.refundSt = null; keepStatus(); render(); }
   };
   // (the card's click handler sends a signed-out click here too, which opens the sign-in)
-  const go = async () => {
+  const go = async (direct = false) => {
+    const saved = await goOnce(direct === true);
+    if (saved?.stage === 'direct' && ui.progress === saved) await forcePending();
+  };
+  // Hand only this press's saved proof to the post confirmation.
+  const goOnce = async (direct) => {
     if (!signedIn()) return connect?.();
     if (ui.busy) return;
     if (!ui.amount && ui.mode !== 'move') return setStatus('Enter an amount.', true);
@@ -1158,10 +1208,23 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     }
     const w = binding();
     if (!w) return setStatus('Your account is still opening. Nothing was sent. Try again in a moment.', true);
+    // Hold the form during the chain read. Do not continue another wallet's press.
+    if (direct && ui.mode === 'send' && !V2_ALPHA) {
+      syncDirect(w); directWallet = w;
+      const { asset, amount, recipient } = ui;
+      ui.busy = true; render();
+      let frozen;
+      try { frozen = await w.frozen?.().catch(() => false); }
+      finally { ui.busy = false; }
+      if (directWallet !== w || w !== binding() || ui.mode !== 'send' || asset !== ui.asset || amount !== ui.amount || recipient !== ui.recipient) { render(); return; }
+      if (frozen) { ui.chainFrozen = true; return setStatus(FROZEN_DIRECT, true); }
+    }
     const kind = ui.mode, action = kind === 'deposit' ? 'Deposit' : kind === 'send' ? 'Send privately' : 'Move to Starfish';
-    const flow = ++flowSeq, live = () => flow === flowSeq;
+    // "Skip leaders": only for a send or withdraw, never on the alpha chain, and not once the chain is frozen
+    if (direct && !directAvailable({ mode: kind, alpha: V2_ALPHA, frozen: directFrozen() })) return setStatus(V2_ALPHA ? 'This chain takes no direct post from here.' : kind !== 'send' ? 'Only a send or a withdraw can be posted directly.' : FROZEN_DIRECT, true);
+    const flow = ++flowSeq, live = () => flow === flowSeq && (!direct || (directWallet === w && w === binding()));
     ui.leaders = null;
-    ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
+    ui.busy = true; ui.progress = { stage: 'sending', ...(direct ? { direct: true } : {}), label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     const onStage = (stage, info = {}) => {
       if (stage === 'wallet' && info.id) { ui.own.add(String(info.id)); ui.rowsSeq++; }
       if (stage === 'landed' && info.id) ui.landed.set(String(info.id), { ...(info.receipt || info), id: info.id });
@@ -1192,7 +1255,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       } else if (stage === 'proof') {
         // a proof over the size Ethereum takes for a forced entry is made again (fresh randomness, the same spend): each attempt is shown
         ui.progress = { ...base, proofAttempt: info.attempt, proofBytes: info.bytes };
-        ui.status = info.fits === false ? `info:Proof ${info.attempt} of ${info.of} came out ${info.bytes} bytes, over the ${info.limit} that can be forced on Ethereum. Proving again…` : `info:Proof ${info.attempt}${info.attempt > 1 ? ` of ${info.of}` : ''} is ${info.bytes} bytes. Sending…`;
+        ui.status = info.fits === false ? `info:Proof ${info.attempt} of ${info.of} came out ${info.bytes} bytes, over the ${info.limit} that can be forced on Ethereum. Proving again…` : direct ? 'info:Proved. Review the cost of posting to Ethereum.' : `info:Proof ${info.attempt}${info.attempt > 1 ? ` of ${info.of}` : ''} is ${info.bytes} bytes. Sending…`;
       } else if (stage === 'restarting' && info.before) {
         // A lost response does not rule out acceptance.
         ui.progress = { ...base, stage: 'sending', wallet: false };
@@ -1211,13 +1274,19 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     };
     try {
       const amount = kind === 'move' ? null : parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS);
-      const options = { confirm: confirmSpend, ...payKind(), landsExact: true, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
+      const confirm = direct ? async info => live() && (await confirmSpend(info)) === true && live() : confirmSpend;
+      const options = { confirm, ...payKind(), landsExact: true, onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
       const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This action is not available on this page. Nothing was sent.');
       if (!live()) return;
       if (result.receipt?.status === 'reverted') {
         ui.readAt = 0;
         return;
+      }
+      if (result.direct) {
+        // proven and saved here, and no leader asked: the confirm for a direct post comes next (the same path as "Send it yourself")
+        ui.progress = { ...(ui.progress || {}), ...(result.pending || {}), payload: result.payload, stage: 'direct', direct: true, acceptedAt: Date.now() };
+        return ui.progress;
       }
       if (result.receipt?.status === 'landed') onStage('landed', result.receipt);
       else if (result.receipt?.status === 'refused') {
@@ -1245,7 +1314,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (e?.dropped || ui.progress?.stage === 'sending') ui.progress = null;
       ui.status = e?.uncertain ? 'error:' + depositWarning(e.uncertain, V2_ASSETS.find(a => a.id === e.uncertain.asset)?.symbol)
         : `error:${explain(e, 'The Starfish action stopped before anything was sent.')}`;
-    } finally { if (live()) ui.busy = false; render(); }
+    } finally { if (flow === flowSeq) ui.busy = false; render(); }
   };
   const forcePending = async (review = false) => {
     if (ui.busy) return;
@@ -1258,13 +1327,24 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const reviewSwap = p.kind === 'send' && (p.repeatSwap != null || p.legacySwap);
     if ((p.stage === 'paused' || reviewSwap) && (!globalThis.confirm?.(`Submit ${withdrawalLabel(p)} directly? Another payment could still settle. Both payments could go through.`) || binding() !== w || ui.progress !== p)) return;
     if (spentRefusal(p) !== review) return setStatus(REFUSAL, true);
-    if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
+    const direct = p.direct === true;
+    if (direct && directFrozen()) return setStatus(FROZEN_DIRECT, true);
+    if (p.stage !== 'refused' && !direct && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
     ui.busy = true; ui.status = 'info:Posting the spend to Ethereum…'; render();
     try {
       const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
-      const result = await w.force(p.payload, { confirmAnyway, confirmPost, refusal });
-      ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:' + POSTED; render(); }
-    catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
+      const current = () => directWallet === w && w === binding() && ui.progress?.id === p.id && ui.progress?.payload === p.payload && !directFrozen();
+      const reviewPost = direct ? async info => current() && (await (confirmPost || confirmDirect)(info)) === true && current() : confirmPost;
+      const result = await w.force(p.payload, { confirmAnyway, confirmPost: reviewPost, refusal, ...(direct ? { direct: true } : {}) });
+      if (direct && !current()) return;
+      ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true, forcedOutcome: result?.outcome };
+      ui.status = 'info:' + POSTED;
+      render();
+    }
+    catch (e) {
+      if (direct && (directWallet !== w || w !== binding())) return;
+      ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`;
+    }
     finally { ui.busy = false; keepStatus(); render(); }
   };
   const reviewDeposit = async id => {
@@ -1336,6 +1416,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (reclaim) { reclaimPending(reclaim.dataset?.v2Reclaim); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; ui.feeOpen = false; notify?.(''); render(); return; }
+    if (e.target.closest?.('[data-v2-direct]')) { go(true); return; }
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
     if (e.target.closest?.('[data-v2-resign]')) { signAgain(); return; }
     if (e.target.closest?.('[data-v2-cancel]')) { ui.signing?.abort(); return; }
@@ -1397,6 +1478,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (!enabled()) { ui.root && (ui.root.innerHTML = ''); const host = ui.accountRoot?.querySelector('#v2-account'); if (host) host.hidden = true; return; }
     if (!styles()) return;
     syncRetry(walletRoot());
+    if (directWallet) syncDirect(binding());
     if (balanceWallet && balanceWallet !== binding()) {
       clearBalances();
       ui.readAt = 0;

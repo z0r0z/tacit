@@ -142,6 +142,8 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-combine { margin: 8px 2px 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
 .sfc-combine .sfc-mini, .sfc-say .sfc-mini { margin-left: 6px; padding: 2px 10px; min-height: 26px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; }
 .sfc-combine .sfc-mini:disabled { opacity: .5; cursor: default; }
+.sfc-combine .sfc-mini { display: block; margin: 10px 0 0; padding: 6px 16px; min-height: 32px; font-size: 13px; }
+.sfc-combine .sfc-mini:hover:not(:disabled) { border-color: var(--ink); }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
 .sfc-bal small { font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -456,7 +458,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=d927ee0d">
+<link rel="modulepreload" href="/starfish/card.js?cb=690c01c9">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -465,7 +467,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=b409e348">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=4e58ec7e">
 <link rel="modulepreload" href="/starfish/glyphs.js?cb=58f3ef33">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
@@ -526,6 +528,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     <div id="sfc-tornado" hidden></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
+  <button type="button" class="sfc-v1" id="sfc-direct" hidden>Skip leaders: post it to Ethereum yourself</button>
   <button type="button" class="sfc-v1" id="sfc-giftlink" hidden>Send a gift link to someone with no wallet</button>
   <p class="sfc-say" id="sfc-say" role="status"></p>
   <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
@@ -645,7 +648,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=5592a453"></script>
-<script type="module" src="/starfish/card.js?cb=d927ee0d"></script>
+<script type="module" src="/starfish/card.js?cb=690c01c9"></script>
 <script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>
