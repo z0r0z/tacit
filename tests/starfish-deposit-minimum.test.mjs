@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { JSDOM } from './_jsdom.mjs';
 import { VIRTUAL } from '../dapp/starfish/tracker-core.js';
-import { feeShown, formatValue, V2_ASSETS } from '../dapp/starfish/wallet/starfish-v2.js';
+import { directAvailable, feeShown, formatValue, V2_ALPHA, V2_ASSETS } from '../dapp/starfish/wallet/starfish-v2.js';
 import { initSync, AssetTerms } from '../dapp/starfish/wallet/tacit_wallet_v2.js';
 
 const assets = [
@@ -16,16 +16,17 @@ const assets = [
 initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
 const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
 const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
-const { window } = new JSDOM('<form id="sfc-form"><button id="sfc-go"></button></form>');
+const { window } = new JSDOM('<form id="sfc-form"><button id="sfc-go"></button><button type="button" id="sfc-direct"></button></form>');
 const $ = id => window.document.getElementById(id);
 const S = { root: {}, tab: 'deposit', fee: { assets } };
 let amount, calls = 0, cap = null;
 const V2_CONTRACTS = { swapZap: true };
 const { paint, depositEstimate } = runInNewContext(
   part('function depositEstimate(', '// TAC from Tacit V1') +
+  part('const stableOutPick =', 'const outKey =') + part('function directOn()', 'async function go(') +
   'function paint() { const t = S.tab, b = null;\n' + part("const go = $('sfc-go')", "const bal = $('sfc-bal')") + '}\n' +
   part("$('sfc-form').addEventListener('submit'", "window.addEventListener('tacit:evm-accounts'") +
-  ';({ paint, depositEstimate })', { V2_CONTRACTS,
+  ';({ paint, depositEstimate })', { V2_CONTRACTS, V2_ALPHA, directAvailable,
     $, S, VIRTUAL, feeShown, formatValue, capStop: () => cap, go: () => calls++,
     typed: () => amount, zapping: () => S.yield, swapping: () => S.swap,
     landing: () => S.yield ? V2_ASSETS[3] : S.asset,
@@ -35,6 +36,7 @@ function check(n, disabled) {
   amount = n;
   paint();
   assert.equal($('sfc-go').disabled, disabled, String(n));
+  assert.equal($('sfc-direct').hidden, !S.root || !['send', 'withdraw'].includes(S.tab), S.tab);
   const before = calls;
   // Dispatch directly too, since disabled buttons suppress normal clicks.
   const event = new window.Event('submit', { cancelable: true });
