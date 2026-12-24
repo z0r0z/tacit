@@ -597,11 +597,13 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const landing = signed && opened() && outgoing().some((x) => !x.endedAt);
     const landingNote = () => el('p', { class: 'td-small' }, 'Your last send or exit is waiting for a block. The next one can go once it lands.');
     const feeNote = S.fees?.spend != null ? `The leader\u2019s fee, ${valText(S.fees.spend)}, comes out of your private balance too.` : 'The leader takes a small fee from your private balance.';
+    const dearer = (units, what) => (S.fees?.spend != null && units > 0n && S.fees.spend >= units ? el('p', { class: 'tl-warn' }, `The leader\u2019s fee is more than what you are ${what}. It is the same whatever the size, and falls when Ethereum gas does.`) : null);
     sendBox.replaceChildren(...[
       signed && !opened() ? el('p', { class: 'td-small' }, 'Open your position first: one signature shows what you hold, then choose how much to send.') : null,
       signed && sUnits > 0n ? el('div', { class: 'td-side to' }, el('small', {}, 'YOU SEND'), el('strong', {}, typed ? `≈ ${tokenText(sq.gets, main)} ${main.tokenSymbol}` : valText(sUnits)),
         el('em', {}, typed ? `As ${main.name} liquidity: ${valText(sUnits)}. They can exit it to ${main.tokenSymbol}; until then it moves with the price. ${feeNote}`
           : `${S.uw ? `≈ ${lpText(sUnits)} LP. ` : ''}${feeNote}`)) : null,
+      signed ? dearer(sUnits, 'sending') : null,
       landing ? landingNote() : null,
       typed && want == null ? el('p', { class: 'tl-warn' }, `Enter a number like 100, with at most ${main.tokenDecimals} decimals.`) : null,
       sq && sq.units == null ? el('p', { class: 'tl-warn' }, mostText(sq)) : null,
@@ -659,6 +661,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     planBox.replaceChildren(...[
       signed && !opened() ? el('p', { class: 'td-small' }, 'Open your position first: one signature shows what you hold, then choose how much to take out.') : null,
       S.max <= 0n && signed && S.pos ? el('p', { class: 'td-small' }, 'Nothing to take out yet.') : null,
+      p ? dearer(p.units - (p.held?.units || 0n), 'taking out') : null,
       landing ? landingNote() : null,
       p ? el('div', { class: 'td-side to' }, el('small', {}, 'YOU GET, AT LEAST'), el('strong', {}, planAmount(p)),
         el('em', {}, `${S.fees?.spend != null ? `The leader\u2019s fee, ${valText(S.fees.spend)}, comes out of your private balance too. ` : ''}Price limit ${Number(p.bps) / 100}%. Paid to ${shortAddr(p.terms.recipient)}${p.kind === 'lp' ? '.' : `. Settle before ${new Date(Number(p.terms.deadline) * 1000).toLocaleTimeString()}; after that it pays as LP.`}`)) : null,
