@@ -100,7 +100,7 @@ try {
     ok(s.path === '/bold/' && s.title === 'tacit BOLD', `${width}: it stays at /bold/, called “${s.title}”`);
     ok(s.sw <= s.cw, `${width}: nothing scrolls sideways (${s.sw} ≤ ${s.cw})`);
     ok(s.shown === 0 && s.h1 === 1, `${width}: the front page’s own tile, story and lists are hidden, one h1 shown`);
-    ok(s.ground === 'rgb(250, 249, 247)', `${width}: the page’s own ground (${s.ground}), not the header sheet’s grey`);
+    ok(s.ground === 'rgb(230, 230, 228)', `${width}: it sits on the site’s own ground (${s.ground}), as the other Tide Pool pages do`);
     if (width === 1280) {
       for (const [tab, field] of [['send', 'Tide Pool address to send to'], ['exit', 'Ethereum address to pay out to'], ['enter', 'BOLD to deposit']]) {
         await p.click(`#bd-tab-${tab}`);
