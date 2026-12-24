@@ -365,13 +365,13 @@ export function mountBold(root, host) {
   };
   const tabBtn = (id, label) => { const b = el('button', { type: 'button', role: 'tab', id: `bd-tab-${id}` }, label); b.addEventListener('click', () => { S.tab = id; if (id === 'receive') { S.inboxAt = 0; look(); } paint(); }); return b; };
   const tabBtns = { enter: tabBtn('enter', 'Enter'), send: tabBtn('send', 'Send'), exit: tabBtn('exit', 'Exit'), receive: tabBtn('receive', 'Receive') };
-  tabs.append(tabBtns.enter, tabBtns.send, tabBtns.exit, ...(TIDE.boxes ? [tabBtns.receive] : []));
+  tabs.append(tabBtns.enter, tabBtns.exit, tabBtns.send, ...(TIDE.boxes ? [tabBtns.receive] : []));
   root.replaceChildren(
     el('div', { class: 'bd-head' }, el('h2', { id: 'bd-h' }, 'BOLD in the Tide Pool'), stateP),
     el('dl', { class: 'bd-stats' },
       el('div', {}, el('dt', {}, 'In the pool'), el('dd', {}, statPool)),
       el('div', {}, el('dt', {}, 'Yield'), el('dd', {}, statYield, yieldNote))),
-    readP, mineBox, tabs, panes.enter, panes.send, panes.exit, panes.receive, waitBox, refundBox, sayP);
+    readP, mineBox, tabs, panes.enter, panes.exit, panes.send, panes.receive, waitBox, refundBox, sayP);
   root.setAttribute('aria-labelledby', 'bd-h');
 
   function paintReceive(signed) {

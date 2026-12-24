@@ -112,7 +112,7 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   const { ctx, p, bad } = await open('/pepe/');
   let t = await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   ok(await p.evaluate(() => { const s = document.querySelector('#tide'); return !!s && !!s.closest('.hero') && !document.getElementById('pepe-hold') && getComputedStyle(s).gridArea.startsWith('tile'); }), 'the Tide Pool panel takes the placeholder’s place in the hero, in the grid’s tile column');
-  ok(/The quantum-resistant privacy pool for PEPE liquidity\./.test(t) && !/Private PEPE\/ETH liquidity that pays you/i.test(t), 'it is the PEPE panel: its heading, in the page’s own case, and no lead repeating the masthead');
+  ok(/The quantum-resistant privacy pool for PEPE\./.test(t) && !/Private PEPE\/ETH liquidity that pays you/i.test(t), 'it is the PEPE panel: its heading, in the page’s own case, and no lead repeating the masthead');
   t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 30000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('pepe-apr')?.textContent.trim());
   ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t), `it reads the pool live: block line and ${apr}% APR from the pair’s last 7 days of swap fees`);

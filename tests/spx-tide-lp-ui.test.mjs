@@ -140,7 +140,7 @@ await check('signed out: the pitch and a sign-in button, no balance and no numbe
   const t = text(root);
   assert.match(t, /THE QUANTUM-RESISTANT PRIVACY POOL FOR LPs\./); assert.match(t, /Private liquidity that pays you on every spend and exit\./); assert.match(t, /\/\/ FILE\.007 :: TIDE POOL/);
   assert.match(t, /Deposits and exits show on Ethereum between ordinary accounts\. What happens in between is hidden on chain\./);
-  assert.ok(btn(root, 'SIGN IN TO ENTER') && !btn(root, 'SIGN IN TO ENTER').disabled, 'one sign-in button on the join side'); assert.ok(btn(root, 'SIGN IN TO EXIT')); assert.ok(!/YOUR SPX\/ETH POSITION/.test(t));
+  assert.ok(btn(root, 'SIGN IN TO ENTER') && !btn(root, 'SIGN IN TO ENTER').disabled, 'one sign-in button on the join side'); assert.ok(btn(root, 'SIGN IN TO EXIT')); assert.ok(!/YOUR (PRIVATE SPX|SPX\/ETH POSITION)/.test(t));
   assert.equal(btn(root, 'ENTER THE POOL'), undefined, 'signed out the button is the sign-in');
   assert.ok(root.classList.contains('tide-lp'));
   assert.ok(!root.querySelector('input[name="tl-pay"][value="lp"]') || root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').hidden, 'no liquidity-token option while the deployment names no deposit zap');
@@ -160,7 +160,7 @@ await check('signed in with the keys not open yet: EXIT and SEND open them (one 
 await check('signed in: the private position, as LP and as what it is worth at the pair\'s reserves', async () => {
   signed = true; hasRoot = true; m.refresh(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR SPX\/ETH POSITION/); assert.match(t, /≈ 0\.3 LP|≈ 0\.3000 LP/); assert.match(t, /10,000,000 SPX/); assert.match(t, /2,000 ETH|2000 ETH|2,000\.0 ETH|2,000 ETH/);
+  assert.match(t, /YOUR PRIVATE SPX/); assert.match(t, /≈ 0\.3 LP|≈ 0\.3000 LP/); assert.match(t, /10,000,000 SPX/); assert.match(t, /2,000 ETH|2000 ETH|2,000\.0 ETH|2,000 ETH/);
 });
 await check('typing an amount shows the zap\'s own quote less the 0.3% limit, and JOIN passes that bound to the wallet', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
@@ -269,7 +269,7 @@ await check('a read of the pool that fails says the pool could not be reached (t
   assert.ok(!/Failed to fetch|TypeError|http|[{}]/.test(text(root)));
   wallet.balances = good; m.refresh(); await tick();
   assert.ok(!/could not be reached just now/.test(text(root)), 'a failure that has passed is not left on the page');
-  assert.match(text(root), /YOUR SPX\/ETH POSITION/, 'and the position is back');
+  assert.match(text(root), /YOUR PRIVATE SPX/, 'and the position is back');
   // a sentence of the page's own (what the last press said: SEARCH AGAIN, above) is neither hidden by a failed read nor wiped by a good one
   assert.match(text(root), /No unpaid exit matched your key with these addresses\./);
   wallet.balances = async () => { throw new TypeError('Failed to fetch'); };
@@ -379,9 +379,10 @@ await check('the yield is the pair\'s own growth, read from Ethereum, with the w
   assert.doesNotMatch(t, /from the pool's rules/, 'no pool-rule rate is shown while there is none to read');
   // 2e9 units of 1e6 LP base each, at the fake pair's reserves (2000 ETH and 1e15 SPX base per 0.3 LP)
   assert.match(t, /IN THE POOL.*≈ [\d,]+ SPX \+ [\d,.]+ ETH/);
-  assert.match(t, /YOUR SPX\/ETH POSITION.*≈ [\d,]+ SPX \+ [\d,.]+ ETH.*≈ 0\.3 LP underneath( now)?\. Moves with the price/);
+  // the headline is the whole position in SPX alone (the zap's quote of it), and the two sides it is held as stand under it
+  assert.match(t, /YOUR PRIVATE SPX ?≈ [\d,.]+ SPX ?If you took it all out as SPX, before exit fees\. ?Held as ≈ [\d,]+ SPX \+ [\d,.]+ ETH\..*≈ 0\.3 LP underneath( now)?\. Moves with the price/);
   // a deposit still in flight (from the checks above) is in the position already, said as arriving with the next block
-  assert.match(t, /YOUR SPX\/ETH POSITION.*arriving with the next block\./);
+  assert.match(t, /YOUR PRIVATE SPX.*arriving with the next block\./);
   yieldOn = false;
 });
 const sendPaneOf = () => root.querySelector('input[aria-label="Amount to send, in SPX"]').closest('.tl-pane');
