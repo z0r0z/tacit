@@ -1252,7 +1252,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   & .lv .tape { grid-column: 1 / -1; margin-top: 0; }
   & .fms-w { display: block; font-size: 13px; color: color-mix(in srgb, var(--mute) 80%, transparent); }
   & .as { padding-top: 120px; }
-  & .as-l { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px; margin: 36px 0 0; padding: 0; list-style: none; }
+  & .as-l { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 40px; margin: 36px 0 0; padding: 0; list-style: none; }
   & .as-l li { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   & .as-c { display: block; width: 150px; max-width: 100%; aspect-ratio: 1; margin-left: -8px; }
   & .as-l h3 { margin: 14px 0 0; font: 400 28px/1.1 var(--serif); letter-spacing: -.02em; }
@@ -3366,9 +3366,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <h2 id="as-h">What you can hold</h2>
     <ul class="as-l">
       <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/trade/tac/?src=lander" title="TAC’s price and chart">TAC</a></h3><p>Private money, born on Bitcoin. 21 million, fixed for good.</p><button type="button" data-hx="swap:ether:tac">Buy TAC <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>Private ETH, on Ethereum or Bitcoin.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
+      <li hidden><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>Private ETH, on Ethereum or Bitcoin.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
+      <li hidden><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
+      <li hidden><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
       <li data-tile="txbtc"><canvas class="as-c" data-coin="txbtc" aria-hidden="true"></canvas><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
     </ul>
     <h3 class="as-th">In the Tide Pool <em>the quantum-resistant privacy pool for liquidity</em></h3>
