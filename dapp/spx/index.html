@@ -35,9 +35,11 @@
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
+<!-- preload-roots: /lander/lander.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=a2cf561e">
+<link rel="modulepreload" href="/lander/lander.js?cb=481bf6ea">
+<link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
+<link rel="modulepreload" href="/front/main.js?cb=6df97300">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -698,9 +700,25 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .hx-recent .link::after { content: ''; position: absolute; inset: -8px -6px; }
 .hero .hx-q.warn, .hx-q.warn { color: var(--warn); }
 
-/* ── live: what happened lately, as a tape under the hero. It stops under the pointer and stands still under reduced motion
-   (the tape can then be scrolled by hand). ── */
+/* ── live: what happened lately, as a tape under the "right now" figures. It drifts slowly, stops under the pointer and stands still
+   under reduced motion (the tape can then be scrolled by hand). ── */
+.tape { display: flex; align-items: center; gap: 14px; margin-top: 20px; padding: 8px 0; font-size: 12px; color: var(--mute); }
+.tape[hidden], html[data-page] .tape { display: none; }      /* the front page's own: the pages made from it leave it out */
+.tape-l { flex: none; display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--ink); }
+.tape-l .dot { animation: tape-pulse 3.2s ease-in-out infinite; }
+.tape-v { flex: 1; min-width: 0; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 120px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 120px), transparent); }
+.tape-run { display: flex; width: max-content; margin: 0; padding: 0; list-style: none; will-change: transform; animation: tape var(--tape-s, 120s) linear infinite; }
+.tape-v:hover .tape-run, .tape-v:focus-within .tape-run { animation-play-state: paused; }
+.tape-run li { display: inline-flex; align-items: center; gap: 8px; padding-right: 32px; white-space: nowrap; }
+.tape-run .tk { flex: none; width: 16px; height: 16px; }
+.tape-run .pair .tk + .tk { margin-left: -6px; box-shadow: 0 0 0 1.5px var(--paper); }
+.tape-run b { font-weight: 500; color: color-mix(in srgb, var(--ink) 80%, var(--mute)); }
+.tape-run time::before { content: '· '; }
 @keyframes tape { to { transform: translateX(-50%); } }
+@keyframes tape-pulse { 50% { opacity: .45; } }
+@media (max-width: 640px) { .tape-v { -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 48px), transparent); } }
+@media (prefers-reduced-motion: reduce) { .tape-run { animation: none; } .tape-v { overflow-x: auto; } }
 #pts-lb { scroll-margin-top: 18px; }
 
 /* ── the sections under the hero: one idea each, a centred title, then its picture ── */
@@ -1235,6 +1253,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   @media (hover: hover) { & .lv .fms a:hover :is(small, b) { text-decoration: underline; text-underline-offset: 4px; } }
   @media (pointer: coarse) { & .lv .fms a { min-height: 44px; } }
   & .lv .pxs { grid-column: 1; align-self: end; justify-content: flex-start; margin: 0; } & .lv-y { grid-area: 1 / 2 / 3 / 3; }
+  & .lv .tape { grid-column: 1 / -1; margin-top: 0; }
   & .fms-w { display: block; font-size: 13px; color: color-mix(in srgb, var(--mute) 80%, transparent); }
   & .as { padding-top: 120px; }
   & .as-l { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px; margin: 36px 0 0; padding: 0; list-style: none; }
@@ -1310,6 +1329,11 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
   & .hero-pl button { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0; font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; }
   & .hero-pl button .tk { width: 18px; height: 18px; }
   @media (hover: hover) { & .hero-pl button:hover { text-decoration: underline; text-underline-offset: 4px; } }
+  & .hero-pl p[hidden] { display: none; }
+  & .hero-pl a { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; color: var(--ink); text-decoration: none; }
+  & .hero-pl a .pair { display: inline-flex; } & .hero-pl a .tk { width: 18px; height: 18px; } & .hero-pl a .tk + .tk { margin-left: -6px; box-shadow: 0 0 0 1.5px var(--paper); border-radius: 50%; }
+  & .hero-pl a .num { font: 400 12px/16px var(--mono); color: var(--mute); } & .hero-pl a .hero-farm-f { margin-left: -1px; }
+  @media (hover: hover) { & .hero-pl a:hover { text-decoration: underline; text-underline-offset: 4px; } }
   & .hero-pl-n { min-height: 16px; margin-top: 8px; font: 400 12px/16px var(--mono); color: var(--mute); }
   &.hx-turn .hero > #hx { animation: hx-turn .62s var(--ease) .38s backwards; }
   & .ld { height: calc(560vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
@@ -1317,7 +1341,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
     & .hero { grid-template: "words" auto "go" auto / minmax(0, 1fr); align-content: end; min-height: calc(100svh - 84px); padding-bottom: 74px; }
     & .hero h1 { font-size: clamp(46px, 13.4vw, 68px); } & .hero-t > .sub { margin-top: 12px; font-size: 16px; }
     & .hero-go { margin-top: 20px; } & .hero-go .btn { flex: 1; }
-    & .hero-pl { margin-top: 10px; gap: 0; } & .hero-pl p > b, & .hero-pl .hero-pl-n { display: none; } & .hero-pl p { gap: 0 14px; } & .hero-pl button { min-height: 34px; }
+    & .hero-pl { margin-top: 10px; gap: 0; } & .hero-pl p > b, & .hero-pl .hero-pl-n, & .hero-pl .hero-farm-f { display: none; } & .hero-pl p { gap: 0 14px; } & .hero-pl button { min-height: 34px; }
     &.hx-on .hero { grid-template: "go" auto "card" auto / minmax(0, 1fr); align-content: start; }
     &.hx-on .hero-t { display: none; } &.hx-on .hero-go { margin: 0 0 6px; } & .hero > #hx { justify-self: center; margin-top: 0; }
     & .ld { height: calc(520vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
@@ -1367,6 +1391,26 @@ html[data-menu="top"] .ld-c { --ld-from: 30%; --ld-to: 39%; }
 .ld-to { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; margin-top: 16px; font: 500 15px/1.4 var(--sans); color: var(--ink); text-decoration: none; }
 .ld-to span { transition: transform .25s var(--ease); } .ld-to:hover span { transform: translateX(4px); }
 .ld-end { display: grid; justify-items: center; gap: 44px; text-align: center; }
+/* the Community strip over the foot (tools/crowd-snapshot.mjs writes it): who builds and runs Tacit, each kind a tile with its faces and its count */
+.cw { padding-top: 72px; }
+.cw-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 0 0 14px; }
+.cw-h h2 { margin: 0; }
+.cw-h > a { font-size: 13px; color: var(--ink); text-underline-offset: 3px; }
+.cw-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.cw-l li { display: flex; min-width: 0; }
+.cw-l a { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 18px; color: inherit; text-decoration: none; border: 1px solid var(--hair); border-radius: 16px; transition: border-color .15s, transform .3s var(--spring); }
+.cw-art { display: flex; height: 36px; margin-bottom: 6px; }
+.cw-art img { width: 36px; height: 36px; flex: 0 1 36px; min-width: 0; object-fit: cover; border-radius: 9px; image-rendering: pixelated; box-shadow: 0 0 0 2px var(--paper); }
+.cw-art img + img { margin-left: -3px; }
+.cw-l li:nth-child(2) .cw-art img + img { margin-left: 8px; }
+.cw-art img.round { border-radius: 50%; image-rendering: auto; }
+.cw-l b { font: 400 34px/1 var(--serif); letter-spacing: -.01em; font-variant-numeric: lining-nums tabular-nums; }
+.cw-w { font-size: 13px; line-height: 1.4; color: var(--mute); }
+@media (hover: hover) { .cw-l a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
+.cw-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 1080px) { .cw-l { grid-template-columns: repeat(6, minmax(0, 1fr)); } .cw-l li { grid-column: span 2; } .cw-l li:nth-child(n+4) { grid-column: span 3; } }
+@media (max-width: 640px) { .cw-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cw-l li, .cw-l li:nth-child(n+4) { grid-column: auto; } .cw-l li:last-child { grid-column: 1 / -1; } }
+@media (max-width: 640px) { .cw { padding-top: 48px; } .cw-l { gap: 10px; } .cw-l a { padding: 14px; } .cw-l b { font-size: 28px; } }
 .ld-v2 h2 { margin: 0; font: 400 clamp(32px, 4.4vw, 52px)/1.08 var(--serif); letter-spacing: -.025em; text-wrap: balance; }
 .ld-v2 p { margin: 14px auto 0; max-width: 34em; font: 400 16px/1.5 var(--sans); color: var(--mute); text-wrap: pretty; }
 .ld-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 28px; }
@@ -2997,7 +3041,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <!-- chrome:head:end -->
 <link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
-<link rel="stylesheet" href="/spx/spx.css?cb=c93f23a3">
+<link rel="stylesheet" href="/spx/spx.css?cb=4733eae3">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -3232,34 +3276,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
     </section>
     <div class="spx-top">
-      <p class="spx-tick" aria-hidden="true"><span>PROXY.TERMINAL // V.6900</span><span>BLOCK.SYNC//OK</span><span>LUMINA.SIG&gt;&gt;STABLE</span><span>AEON.NET::ONLINE</span><span>TRADFI&gt;&gt;FLIPPING</span></p>
-      <div class="spx-copy">
-        <div class="spx-mast">
-          <p class="spx-tag">// FILE.6900 :: PRIVATE POOL</p>
-          <h1 id="hero-h"><img class="spx-wm" src="/spx/spx-wordmark.webp" width="1400" height="772" alt="SPX6900"><span class="sr"> in the Tacit DeFi pool</span></h1>
-          <p class="spx-flip">FLIP THE STOCK MARKET<i aria-hidden="true"></i></p>
-        </div>
-        <div class="spx-do">
-          <details class="spx-other" id="spx-other"><summary>OTHER WAYS IN <small>V1 pool: shield, send, withdraw, bridge, farm</small></summary>
-          <ol class="spx-ops" id="spx-ops" aria-label="What you can do with $SPX in the V1 pool">
-            <li><button type="button" data-hx="shield:0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c:defi"><b>01</b><span>SHIELD</span><small>wallet → private</small></button></li>
-            <li><button type="button" data-hx="send:xp0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c"><b>02</b><span>SEND</span><small>to a tacit1 ID</small></button></li>
-            <li><button type="button" data-hx="shield:0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c:wallet"><b>03</b><span>WITHDRAW</span><small>private → wallet</small></button></li>
-            <li><button type="button" data-hx="bridge:xp0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c"><b>04</b><span>BRIDGE</span><small>to Bitcoin</small></button></li>
-            <li class="spx-farm"><button type="button" data-hx="earn:ether"><b>05</b><span>FARM</span><small>earn TAC with SPX, ETH or TAC, privately</small></button></li>
-          </ol>
-          </details>
-        </div>
+      <h1 id="hero-h" class="sr">SPX6900 in the Tide Pool</h1>
+      <div class="spx-side">
+        <figure class="spx-lumina spx-art" id="spx-art">
+          <a class="spx-art-stage" id="aeon-stage" href="https://opensea.io/assets/ethereum/0xc374a204334d4edd4c6a62f0867c752d65e9579c/380" target="_blank" rel="noopener" aria-label="Project Aeon #380 on OpenSea" data-aeon-pool="380 1733 1834 3142 2048 546" data-aeon-manifest="/spx/art/gallery/manifest.json">
+            <img src="/spx/aeon-380.webp" width="480" height="655" alt="Project Aeon #380, a pixel-mosaic portrait" decoding="async" fetchpriority="high">
+          </a>
+          <figcaption><span id="aeon-name">AEON #380</span><small>Stop trading, believe in something.</small></figcaption>
+        </figure>
+        <p class="spx-ca"><span>$SPX ON ETHEREUM</span><a href="https://etherscan.io/token/0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c" target="_blank" rel="noopener"><code>0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c</code></a></p>
       </div>
-      <figure class="spx-lumina spx-art" id="spx-art">
-        <div class="spx-art-stage" id="aeon-stage" data-aeon-pool="380 1733 1834 3142 2048 546" data-aeon-manifest="/spx/art/gallery/manifest.json">
-          <img src="/spx/aeon-380.webp" width="480" height="655" alt="Project Aeon #380, a pixel-mosaic portrait" decoding="async" fetchpriority="high">
-          <i class="aeon-spin" aria-hidden="true"></i>
-        </div>
-        <figcaption><span id="aeon-name">AEON #380</span><small>Stop trading, believe in something.</small></figcaption>
-      </figure>
-      <script type="module" src="/spx/aeon-pick.js?cb=00c95e39"></script>
-      <script src="/spx/luna-wait.js?cb=3d072cc5" defer></script>
+      <div class="spx-hold" id="tide-hold" aria-hidden="true"></div>
+      <script type="module" src="/spx/aeon-pick.js?cb=31e2a20e"></script>
+      <script src="/spx/luna-wait.js?cb=7183db5a" defer></script>
     </div>
     <div class="hero-go">
       <button type="button" class="btn" data-hx="shield">Go private</button><button type="button" class="btn ghost" id="hero-how">How it works</button>
@@ -3268,6 +3297,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="hero-pl" id="hero-pl" role="group" aria-label="Pools open for deposits">
         <p data-plr="sf"><b>Starfish</b><button type="button" data-hx="pool:eth"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</button><button type="button" data-hx="pool:tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button><button type="button" data-hx="pool:dai"><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg>DAI</button><button type="button" data-hx="pool:wsteth"><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg>wstETH</button></p>
         <p data-plr="tide"><b>Tide Pool</b><button type="button" data-hx="pool:taclp"><svg class="tk" aria-hidden="true"><use href="#tk-tactide"/></svg>TAC</button><button type="button" data-hx="pool:spx"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg>SPX</button><button type="button" data-hx="pool:pepe"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg>PEPE</button><button type="button" data-hx="pool:bold"><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg>BOLD</button></p>
+        <p data-plr="farm" hidden><b>Farm</b><a href="/farm/" id="hero-farm" title="TAC/ETH pool: hold its LP shares in your wallet and earn TAC in points every day, on top of the pool’s own swap fees"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>TAC/ETH<span class="num" id="hero-farm-n"></span><span class="num hero-farm-f" id="hero-farm-f"></span></a></p>
         <p class="hero-pl-n num" id="hero-pl-n"></p>
       </div>
     </div>
@@ -3286,6 +3316,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="fms" id="fms" role="group" aria-label="What each pool pays now"></div>
     </div>
     <div class="pxs" id="pxs" role="group" aria-label="Prices in dollars"></div>
+    <div class="tape" id="tape" role="region" aria-label="Recent activity on Tacit" hidden>
+      <span class="tape-l"><span class="dot live" aria-hidden="true"></span>Live</span>
+      <div class="tape-v"><ul class="tape-run" id="tape-run"></ul></div>
+    </div>
   </section>
 
   <code id="wd-id" hidden>tacit1…</code>      <!-- the signed-in address, for the browser checks -->
@@ -3295,43 +3329,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="dash-go" id="dash-go"></div>
   </section>
 
-  <section class="spx-below" id="spx-below" aria-label="The SPX6900 community">
-    <div class="spx-sec" id="spx-aeon">
-      <header><p class="spx-tag">// FILE.006 :: COLLECTION</p><h2>PROJECT AEON</h2><p class="spx-note">3,333 aeons: the community’s own on-chain faces. Always euphoric.</p></header>
-      <ul class="spx-roster">
-        <li><a href="https://opensea.io/assets/ethereum/0xc374a204334d4edd4c6a62f0867c752d65e9579c/380" target="_blank" rel="noopener"><img src="/spx/aeon-380.webp" width="480" height="655" alt="Aeon 380: white twintails, sunglasses, a winter coat" loading="lazy" decoding="async"><span>AEON #380</span></a></li>
-        <li><a href="https://opensea.io/assets/ethereum/0xc374a204334d4edd4c6a62f0867c752d65e9579c/1733" target="_blank" rel="noopener"><img src="/spx/aeon-1733.webp" width="480" height="655" alt="Aeon 1733: a fish for a hat in a neon street" loading="lazy" decoding="async"><span>AEON #1733</span></a></li>
-        <li><a href="https://opensea.io/assets/ethereum/0xc374a204334d4edd4c6a62f0867c752d65e9579c/1834" target="_blank" rel="noopener"><img src="/spx/aeon-1834.webp" width="480" height="655" alt="Aeon 1834: a red cap and round glasses in a rain of banknotes" loading="lazy" decoding="async"><span>AEON #1834</span></a></li>
-        <li><a href="https://opensea.io/assets/ethereum/0xc374a204334d4edd4c6a62f0867c752d65e9579c/3142" target="_blank" rel="noopener"><img src="/spx/aeon-3142.webp" width="480" height="655" alt="Aeon 3142: a bear hood with a crown and a fan of notes" loading="lazy" decoding="async"><span>AEON #3142</span></a></li>
-        <li><a href="https://opensea.io/assets/ethereum/0xc374a204334d4edd4c6a62f0867c752d65e9579c/2048" target="_blank" rel="noopener"><img src="/spx/aeon-2048.webp" width="480" height="655" alt="Aeon 2048: green hair and bunny ears on a beach" loading="lazy" decoding="async"><span>AEON #2048</span></a></li>
-        <li><a href="https://opensea.io/assets/ethereum/0xc374a204334d4edd4c6a62f0867c752d65e9579c/546" target="_blank" rel="noopener"><img src="/spx/aeon-546.webp" width="480" height="655" alt="Aeon 546: chrome hair in a shop of plushies" loading="lazy" decoding="async"><span>AEON #546</span></a></li>
-      </ul>
-      <p class="spx-more"><a href="https://opensea.io/collection/project-aeon" target="_blank" rel="noopener">THE WHOLE COLLECTION ↗</a></p>
-    </div>
-    <div class="spx-sec" id="spx-code">
-      <header><p class="spx-tag">// FILE.002 :: SACRED</p><h2>COMMANDMENTS</h2></header>
-      <ol class="spx-law">
-        <li><b>01</b>THERE IS NO CHART</li>
-        <li><b>02</b>STOP TRADING AND BELIEVE IN SOMETHING</li>
-        <li><b>03</b>6900 &gt; 500</li>
-        <li><b>05</b>KILL THEM WITH LOVE</li>
-        <li><b>10</b>PERSIST FOREVER</li>
-      </ol>
-      <ul class="aeon-stats" aria-label="Item stats"><li>ARMOR <b>69</b></li><li>WEIGHT <b>0</b></li><li>VALUE <b>6900</b></li></ul>
-      <p class="spx-more"><a href="https://www.spx6900.com/commandment" target="_blank" rel="noopener">ALL TEN ↗</a></p>
-    </div>
-    <div class="spx-sec" id="spx-links">
-      <header><p class="spx-tag">// FILE.003 :: LINKS</p><h2>COMMUNITY</h2></header>
-      <ul class="spx-links">
-        <li><a href="https://www.spx6900.com" target="_blank" rel="noopener"><b>SPX6900.COM</b><small>the terminal</small></a></li>
-        <li><a href="https://x.com/SPX6900" target="_blank" rel="noopener"><b>X</b><small>@SPX6900</small></a></li>
-        <li><a href="https://t.me/spx6900portal" target="_blank" rel="noopener"><b>TELEGRAM</b><small>the portal</small></a></li>
-        <li><a href="https://www.reddit.com/r/spx6900/" target="_blank" rel="noopener"><b>REDDIT</b><small>r/spx6900</small></a></li>
-      </ul>
-      <p class="spx-ca"><span>$SPX ON ETHEREUM</span><a href="https://etherscan.io/token/0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c" target="_blank" rel="noopener"><code>0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c</code></a></p>
-    </div>
-    <p class="spx-fine">$SPX has no intrinsic value or expectation of financial return. A community page on Tacit, not made or run by the SPX6900 team.</p>
-  </section>
+  <p class="spx-fine">A community page on Tacit, not made or run by the SPX6900 team.</p>
 
   <section class="ld" id="how" aria-labelledby="ld-h">
     <div class="ld-in">
@@ -3373,6 +3371,18 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="ld-note" id="ld-note">Moving from V1 works for TAC today.</p>
     </div>
   </div>
+  <!-- crowd-preview:begin -->
+  <section class="sx pi cw" aria-labelledby="cw-h">
+    <div class="cw-h"><h2 id="cw-h">Community</h2><a href="/crowd/">28,982 in the crowd →</a></div>
+    <ul class="cw-l">
+      <li><a href="/crowd/#code"><span class="cw-art" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/Barabazs.png?v=3fd2d781" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/asianviking.jpg?v=5db9c99a" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/dialethia.png?v=fdb3fc68" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"></span><b>13</b><span class="cw-w">GitHub contributors</span></a></li>
+      <li><a href="/crowd/#nodes"><span class="cw-art" aria-hidden="true"><img src="/crowd/logos/src-co.svg?v=e0602138" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/logos/dnzn-labs.png?v=86b031f6" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>2</b><span class="cw-w">nodes: SRC CO and DNZN LABS</span></a></li>
+      <li><a href="/crowd/#swarm"><span class="cw-art" aria-hidden="true"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>3,785</b><span class="cw-w">in the prover swarm</span></a></li>
+      <li><a href="/crowd/#ceremonies"><span class="cw-art" aria-hidden="true"><img src="/crowd/art/key-282.svg?v=b8015f14" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-281.svg?v=e99f26bc" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-280.svg?v=95542a62" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-279.svg?v=ec341fac" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-278.svg?v=450f23ee" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>35,002</b><span class="cw-w">ceremony contributions</span></a></li>
+      <li><a href="/crowd/#nfts"><span class="cw-art" aria-hidden="true"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>3,739</b><span class="cw-w">NFT wearers</span></a></li>
+    </ul>
+  </section>
+  <!-- crowd-preview:end -->
   </main>
 
   <div class="pgf">
@@ -3384,9 +3394,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div><h3>Protocol</h3><a href="/starfish/docs/">Starfish</a><a href="/taxis/">Taxis</a><a href="/tac/">Tacit chain</a><a href="/govern/">Govern</a><a href="/rewards/">Rewards</a></div>
         <div><h3>Developers</h3><a href="/build/">Build</a><a href="/tacit-v1.pdf">Whitepaper</a><a href="https://github.com/src-company/tacit" target="_blank" rel="noopener noreferrer">Source</a><a href="https://github.com/src-company/tacit/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a><a href="/weld/stats/">Stats</a></div>
         <div><h3>Community</h3>
-          <!-- crowd-preview:begin -->
+          <!-- crowd-count:begin -->
           <a href="/crowd/">Crowd <small>28,982</small></a>
-          <!-- crowd-preview:end -->
+          <!-- crowd-count:end -->
           <a href="https://discord.gg/VxYx9XSBrM" target="_blank" rel="noopener noreferrer">Discord</a><a href="https://x.com/tacitfi" target="_blank" rel="noopener noreferrer">X</a><a href="https://www.bankless.com/read/news/tacit-opens-its-starfish-privacy-pool-on-ethereum" target="_blank" rel="noopener noreferrer">On Bankless</a><a href="https://wei.domains" target="_blank" rel="noopener">WNS names</a><a href="https://nani.ooo/" target="_blank" rel="noopener">nani wallet</a></div>
       </nav>
     </div>
@@ -3580,10 +3590,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=a2cf561e"></script>
-<script type="module" src="/lander/lander.js?cb=5aeed4e1"></script>
+<script type="module" src="/lander/lander.js?cb=481bf6ea"></script>
+<script type="module" src="/front/main.js?cb=6df97300"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
-<script type="module" src="/front/coins.js?cb=e37eebcc"></script>
+<script type="module" src="/front/coins.js?cb=960f1f21"></script>
 </body>
 </html>

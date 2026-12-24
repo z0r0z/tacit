@@ -308,7 +308,7 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-boost small.fine { margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--kem) 16%, transparent); font-size: 11px; line-height: 1.55; }
 .sfc-boost b { display: block; font: 500 11px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--kem); }
 .sfc:has(.sfc-tabs [data-tab="deposit"][aria-selected="true"]) .sfc-boost { display: block; }
-.sfc-line { margin: 10px 0 0; min-height: 20px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
+.sfc-line { margin: 10px 0 0; min-height: 38px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
 .sfc-say { display: flex; align-items: baseline; gap: 10px; margin: 12px 0 0; padding: 10px 12px; font-size: 12.5px; background: color-mix(in srgb, var(--ink) 4%, transparent); border-left: 2px solid var(--kem); overflow-wrap: anywhere; }
 .sfc-say:empty { display: none; }
 .sfc-say[data-bad] { border-left-color: var(--orange); }
@@ -448,6 +448,10 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 .sfc [data-tab][aria-selected="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, var(--card)); }
 @media (prefers-color-scheme: light) { .sfc [data-tab][aria-selected="true"] { background: var(--card); } }
 .sfc .sfc-caps { margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+/* its room is kept from the first paint, while the pools and then their prices are read (card.js, paintCaps): the form under it does not move as they arrive.
+   109px is the list with its total and its two rows; the bar stands where the total will be, to the pixel. */
+.sfc .sfc-caps[data-wait] { box-sizing: border-box; min-height: 109px; }
+.sfc-caps[data-wait]::before { content: ''; grid-column: 1 / -1; box-sizing: border-box; height: 30px; margin-bottom: 1px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); background: linear-gradient(color-mix(in srgb, var(--ink) 8%, transparent) 0 0) 0 4px / 44% 13px no-repeat; }
 .sfc .sfc-caps + .sfc-bal { margin-top: 8px; }
 @media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) > .hero { padding-top: 10px; } }
 /* style pass: the three notes in the card (caps, boost, points) share one radius, padding and gap; the hero's plate on a light page lines up with the copy's left edge */
@@ -458,17 +462,17 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/starfish/tracker.css?cb=0a38f378">
+<link rel="stylesheet" href="/starfish/tracker.css?cb=91ab2e9f">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js /route-nostr.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=ce1cb9b8">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=0acc6058">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=8c57f0db">
+<link rel="modulepreload" href="/starfish/card.js?cb=adabbd6d">
 <link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -477,7 +481,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=55f73af6">
 <link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=e9b94ff4">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=0c36c433">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=eec4f845">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
@@ -505,7 +509,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <section class="sfc" id="sf-card" aria-labelledby="sfc-h">
   <div class="sfc-head"><h2 id="sfc-h">Private money</h2><span class="sfc-who" id="sfc-who"></span></div>
   <p class="sfc-depth" id="sfc-depth" hidden><i aria-hidden="true"></i>Anonymity set <b id="sfc-depth-n"></b> deposits</p>
-  <ul class="sfc-caps" id="sfc-caps" aria-label="Held in each pool" hidden></ul>
+  <ul class="sfc-caps" id="sfc-caps" aria-label="Held in each pool" data-wait></ul>
   <p class="sfc-capnote" id="sfc-capnote" hidden></p>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <p class="sfc-combine" id="sfc-combine" hidden><span id="sfc-combine-n"></span> <button type="button" class="sfc-mini" data-combine="1">Combine notes</button></p>
@@ -658,8 +662,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=ce1cb9b8"></script>
-<script type="module" src="/starfish/card.js?cb=8c57f0db"></script>
-<script type="module" src="/starfish/glyphs.js?cb=0c36c433"></script>
+<script type="module" src="/starfish/glyphs.js?cb=eec4f845" async></script>
+<script type="module" src="/starfish/tracker.js?cb=0acc6058"></script>
+<script type="module" src="/starfish/card.js?cb=adabbd6d"></script>
 </body>
 </html>
