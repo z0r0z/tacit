@@ -17217,7 +17217,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=71
     const hold = document.getElementById('pepe-hold');
     if (hold) hold.replaceWith(sec); else ($('.hero') || $('#main') || document.body).append(sec);
     const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider };
-    const opts = { slot: 2, aprId: 'pepe-apr', head: { tag: '// TIDE POOL :: $PEPE', before: 'THE ', nb: 'QUANTUM-RESISTANT', after: ' PRIVACY POOL FOR $PEPE.' }, lead: 'Private PEPE liquidity that pays you on every spend and exit.' };
+    const opts = { slot: 2, aprId: 'pepe-apr', head: { tag: '// TIDE POOL :: PEPE/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for PEPE liquidity.' }, lead: 'Private PEPE/ETH liquidity that pays you on every spend and exit.' };
     TIDE_P.look = () => ui.mountTideLp(panel, host, opts);
     TIDE_P.look();
   };
