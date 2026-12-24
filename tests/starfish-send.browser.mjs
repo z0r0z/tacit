@@ -28,6 +28,7 @@ const mocks = {
   '/starfish/wallet/starfish-v2-wallet.js': `
     import { addRow, readRows, settleRows, commitRows, totalsOf } from '/starfish/wallet/activity.js';
     export function configureV2Wallet() {}
+    export function depositReceiptFrom() { throw Error('Unexpected deposit receipt in a send'); }
     const short = 'test-wallet', leaf = '12'.repeat(32);
     let scannedId;
     const wallet = {
@@ -52,7 +53,7 @@ const mocks = {
         });
       },
       async pending({ onStage }) {
-        if (scannedId) onStage('landed', { id: scannedId, seen: true });
+        if (scannedId) onStage('landed', { id: scannedId, kind: 'send', seen: true, scannedSend: true });
         return [];
       },
       async balances() { return { 1: scannedId || window.result === 'landed' ? '59900100' : '100000000' }; },
