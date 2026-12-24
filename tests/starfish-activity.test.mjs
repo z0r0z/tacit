@@ -50,15 +50,15 @@ test('a node that does not answer does not undo a refusal, and a block overrides
   assert.equal((await settle([{ ...dep, mined: true, state: 'reclaimable' }], seen(), none))[0].state, 'reclaimable');
   assert.equal((await settle([{ ...snd, state: 'refused' }], seen({ leaves: [h32(5)] }), none))[0].state, 'landed');
 });
-test('never double counted: only open, sent and waiting rows add to arriving or leaving', () => {
+test('never double counted: only rows still on their way add to arriving or leaving', () => {
   const t = (state) => A.totalsOf([{ ...dep, state }, { ...snd, state }]);
-  for (const s of ['open', 'sent', 'waiting']) assert.deepEqual(t(s), { 1: { arriving: 5000n, leaving: 0n }, 3: { arriving: 0n, leaving: 900n } });
-  for (const state of ['open', 'sent', 'waiting']) {
+  for (const state of ['open', 'sent', 'waiting', 'restarting', 'resending', 'stalled']) {
+    assert.deepEqual(t(state), { 1: { arriving: 5000n, leaving: 0n }, 3: { arriving: 0n, leaving: 900n } });
     const combine = { ...snd, state, kind: 'combine' };
     assert.deepEqual(A.totalsOf([combine]), {});
     assert.deepEqual(A.totalsOf([combine, { ...dep, state }, { ...snd, state }]), t(state));
   }
-  for (const s of ['landed', 'refused', 'reclaimable', 'failed', 'superseded']) assert.deepEqual(t(s), {});
+  for (const s of ['landed', 'refused', 'held', 'reclaimable', 'failed', 'superseded', 'notmade', 'paused']) assert.deepEqual(t(s), {});
   assert.deepEqual(A.totalsOf([], [{ asset: 2, units: 7n }, { asset: 2, units: 0n }]), { 2: { arriving: 7n, leaving: 0n } });
 });
 test('incoming leaves leave out landed notes and the change of this wallet\'s own sends', () => {
@@ -397,6 +397,7 @@ test('wallet: Tide reads and updates its own pending history even with a matchin
     assert.deepEqual(asked.sort(), [2, 4]);
     assert.deepEqual(valued, [2, 4]);
     assert.deepEqual(Object.keys(view.balances), ['2', '4']);
+    assert.deepEqual(Object.keys(view.noteCounts), ['2', '4']);
     // Only configured slots participate in recovery of the shared box counter.
     const boxKey = (id) => `tide|tacit-v2-box:${short}:${id}`;
     store.setItem(boxKey(1), '{unrelated');

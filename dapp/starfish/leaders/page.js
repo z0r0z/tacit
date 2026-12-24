@@ -2,11 +2,11 @@
 // Everything a chain or a reader typed reaches the page as text (textContent), and a link is built only from a checked address, a transaction hash or an https URL.
 import {
   CFG, getReader, readState, readLogs, cached, landingGas, readAddress, ownNode, setOwnNode, localNode,
-} from '/starfish/leaders/chain.js?cb=f4cc8b70';
+} from '/starfish/leaders/chain.js?cb=15564115';
 import {
-  landingRecord, dailyByLeader, slotClock, nextEpochChange, odds, seatsForAmount, fmtUnits, joinCalls, ageWords, countdown, latestEndpoints, safeUrl,
+  landingRecord, landingRate, recentLandings, dailyByLeader, slotClock, nextEpochChange, odds, seatsForAmount, fmtUnits, joinCalls, ageWords, countdown, latestEndpoints, safeUrl,
   isAddress, short, EPOCH_SLOTS, BLOCK_S, EXIT_DELAY_S,
-} from '/starfish/leaders/stats.js?cb=98ef6cdc';
+} from '/starfish/leaders/stats.js?cb=ef8e27ad';
 
 // preload-later:begin
 for (const u of ["/private-route.js?cb=37412e3f","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js","/bulletproofs-plus.js","/nostr-board.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
@@ -57,6 +57,9 @@ function renderLive() {
   const show = (end) => (end - t > 0 ? countdown(end - t) : '0:00');
   set('f-slot', show(slotEnd)); set('c-slot', show(slotEnd)); set('c-epoch', show(epochEnd));
   set('f-slot-s', `slot ${fmt(clk.slot)}, ${clk.slotLeft} block${clk.slotLeft === 1 ? '' : 's'} to go`);
+  const pct = (left, len) => Math.max(0, Math.min(100, 100 * (1 - left / len))) + '%';
+  const ms = $('m-slot'), me = $('m-epoch');
+  if (ms) ms.style.width = pct(clk.slotLeft, st.slotBlocks); if (me) me.style.width = pct(clk.epochLeft, st.slotBlocks * EPOCH_SLOTS);
   if (S.updated) { const age = t - S.updated; const e = $('status-text'); if (e && S.ok) e.textContent = `Live, block ${fmt(st.head)}. Updated ${age < 5 ? 'just now' : ageWords(age) + ' ago'}.`; }
   document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = ageWords(t - Number(e.dataset.since)) + ' ago'; });
 }
@@ -70,7 +73,7 @@ function renderState() {
   set('f-seats', fmt(st.draw)); set('f-seats-s', `${st.houseSeats} house standing, ${fmt(st.seats)} TAC seat${st.seats === 1 ? '' : 's'}`);
   set('c-epochno', fmt(st.epoch));
   set('c-seed', st.seedKept ? 'kept' : 'not kept');
-  set('clock-note', st.seedKept ? 'The seed is kept, so each slot is led by the seat the draw picks. Times count from the latest block at 12 s a block: close, not exact.' : 'No seed is kept for this epoch yet, so the house leads until one is. Times count from the latest block at 12 s a block: close, not exact.');
+  const sn = $('seed-note'); if (sn) { sn.classList.toggle('warn', !st.seedKept); sn.querySelector('span')?.remove(); sn.append(el('span', null, st.seedKept ? ' This epoch\'s seed is kept, so each slot is led by the seat the draw picks.' : ' No seed is kept for this epoch yet: the house leads until one is. Anyone can call it now.')); }
   // constants in the text
   document.querySelectorAll('[data-v]').forEach((e) => {
     const k = e.dataset.v;
@@ -110,10 +113,11 @@ function renderState() {
     tr.append(seatsTd, share, ep); body.append(tr);
   }
   const note = [];
-  if (!st.holdersComplete) note.push('Seat holders are listed for the first 400 seats only.');
+  if (!rows.length) { const tr = el('tr'), td = el('td', 'empty', 'No seats read yet.'); td.colSpan = 4; tr.append(td); body.append(tr); }
+  if (!st.holdersComplete) note.push('Holders are listed for the first 400 seats only.');
   const nx = nextDrawOf(st);
-  if (nx.net !== 0) note.push(`Seats taken or left this epoch change the draw to ${nx.draw} from the next epoch.`);
-  note.push('Share of draws is a leader\'s seats over all seats in the draw, the house\'s standing seats included.');
+  if (nx.net !== 0) note.push(`Seats taken or left this epoch make the draw ${nx.draw} from the next epoch.`);
+  note.push('Share is a holder\'s seats over all seats in the draw, the house\'s standing seats included. Times count from the latest block at 12 s a block: close, not exact.');
   set('leaders-note', note.join(' '));
   // join helpers
   set('j-seat', `${fmt(fmtUnits(st.SEAT, st.decimals).replace(/,/g, ''))} ${st.symbol}`);
@@ -123,6 +127,7 @@ function renderState() {
 }
 
 // ---- the landing record
+const emptyRow = (body, cols, text) => { body.textContent = ''; const tr = el('tr'), td = el('td', 'empty', text); td.colSpan = cols; tr.append(td); body.append(tr); };
 function renderRecord() {
   const t = nowS();
   const lands = S.logs.landings;
@@ -130,35 +135,40 @@ function renderRecord() {
   S.logsReady = S.logsReady || lands.length > 0;
   if (!S.logsReady) return;
   set('r-d1', fmt(rec.d1)); set('r-d7', fmt(rec.d7)); set('r-all', fmt(rec.total));
-  set('f-landed', fmt(rec.d1)); set('f-landed-s', `${fmt(rec.d7)} in 7 days`);
-  const g = rec.gap7 || rec.gapAll;
-  set('r-gap', g ? ageWords(g.avg) : '–'); set('r-gap-s', g ? `average, longest ${ageWords(g.max)}${rec.gap7 ? ', last 7 days' : ''}` : 'not enough blocks yet');
+  set('f-landed', fmt(rec.d1));
+  const rate = landingRate(lands, t), g = rec.gap7 || rec.gapAll;
+  set('r-rate', rate == null ? '–' : rate.toFixed(rate < 10 ? 1 : 0));
+  set('r-gap', g && g.med != null ? ageWords(g.med) : '–');
+  set('r-gap-s', g ? `average ${ageWords(g.avg)}, longest ${ageWords(g.max)}${rec.gap7 ? ', 7 d' : ''}` : 'not enough blocks yet');
+  set('f-landed-s', `${fmt(rec.d7)} in 7 d${g && g.med != null ? `, median gap ${ageWords(g.med)}` : ''}`);
   const body = $('record-body'); body.textContent = '';
   for (const r of rec.rows) {
     const tr = el('tr'); const th = el('th'); th.scope = 'row'; th.append(who(r.by)); tr.append(th);
-    const cells = [['24 h', fmt(r.d1)], ['7 d', fmt(r.d7)], ['all time', fmt(r.all)], ['share', (100 * r.share).toFixed(1) + '%']];
+    const cells = [['24 h', fmt(r.d1)], ['7 d', fmt(r.d7)], ['all time', fmt(r.all)]];
     for (const [k, v] of cells) { const td = el('td', 'n', v); td.dataset.k = k; tr.append(td); }
+    const sh = el('td', 'n'); sh.dataset.k = 'share'; sh.append(el('span', null, (100 * r.share).toFixed(1) + '%'));
+    const mb = el('span', 'mb'), fill = el('i'); fill.style.width = (100 * r.share).toFixed(1) + '%'; fill.style.background = colourOf(r.by); mb.append(fill); sh.append(mb); tr.append(sh);
     const lt = el('td', 'n'); lt.dataset.k = 'last landing';
     if (r.last != null) { const sp = el('span', null, ageWords(t - r.last) + ' ago'); sp.dataset.since = r.last; lt.append(sp); } else lt.textContent = '–';
     tr.append(lt); body.append(tr);
   }
-  if (!rec.rows.length) { const tr = el('tr'), td = el('td', null, 'No landings read yet.'); td.colSpan = 6; tr.append(td); body.append(tr); }
+  if (!rec.rows.length) emptyRow(body, 6, 'No landings read yet.');
   drawChart(lands, t);
-  // the latest blocks
-  const last = [...lands].sort((a, b) => b.height - a.height).slice(0, 10);
+  // the latest blocks, each with the time since the one before
   const bb = $('blocks-body'); bb.textContent = '';
-  for (const l of last) {
+  for (const l of recentLandings(lands, 8)) {
     const tr = el('tr'); const th = el('th', 'num', '#' + fmt(l.height)); th.scope = 'row'; tr.append(th);
     const by = el('td'); by.dataset.k = 'landed by'; by.append(who(l.by));
     const when = el('td', 'n'); when.dataset.k = 'when'; if (l.time != null) { const sp = el('span', null, ageWords(t - l.time) + ' ago'); sp.dataset.since = l.time; when.append(sp); } else when.textContent = '–';
-    const gs = el('td', 'n', S.gas.get(l.tx) != null ? fmt(S.gas.get(l.tx)) : '–'); gs.dataset.k = 'landing gas';
+    const gap = el('td', 'n', l.since != null ? ageWords(l.since) : '–'); gap.dataset.k = 'after previous';
     const tx = el('td'); tx.dataset.k = 'transaction'; tx.append(txLink(l.tx));
-    tr.append(by, when, gs, tx); bb.append(tr);
+    tr.append(by, when, gap, tx); bb.append(tr);
   }
-  const gases = last.map((l) => S.gas.get(l.tx)).filter((x) => x != null).sort((a, b) => a - b);
+  if (!lands.length) emptyRow(bb, 5, 'No blocks read yet.');
+  const gases = recentLandings(lands, 10).map((l) => S.gas.get(l.tx)).filter((x) => x != null).sort((a, b) => a - b);
   set('g-live', gases.length ? `${fmt(gases[Math.floor(gases.length / 2)])} (median of ${gases.length}, ${fmt(gases[0])} to ${fmt(gases[gases.length - 1])})` : '–');
   const miss = lands.filter((l) => l.time == null).length;
-  set('record-note', `${fmt(rec.total)} landings read since block ${fmt(CFG.coreFrom)}${miss ? `; ${miss} without a time are counted in all time only` : ''}. Landing gas is the whole landing transaction, and the Ziren settlement transactions come on top.`);
+  set('record-note', `${fmt(rec.total)} landings read since block ${fmt(CFG.coreFrom)}${miss ? `; ${miss} without a time are counted in all time only` : ''}.`);
 }
 
 function drawChart(lands, t) {
@@ -212,7 +222,7 @@ function renderOdds() {
   set('o-slots-s', `A slot is ${st.slotBlocks} blocks, ${Math.round(st.slotBlocks * BLOCK_S / 60)} minutes.`);
   set('o-exp', o.expectedSlotsPerDay.toFixed(o.expectedSlotsPerDay < 10 ? 1 : 0));
   set('o-exp-s', 'On average, if no one else joins or leaves. Real days vary.');
-  set('o-note', `Seats count from the next epoch (${st.slotBlocks * EPOCH_SLOTS} blocks, about ${Math.round(st.slotBlocks * EPOCH_SLOTS * BLOCK_S / 60)} minutes each). The draw has ${fmt(nx.draw)} seats next epoch (${fmt(st.draw)} now, the house's ${st.houseSeats} standing seats included). A turn is the right to land first: you still build and land the block. This share holds in an epoch whose seed is kept: in an epoch where nobody calls turn() in its first 4 blocks, the house leads every slot (step 5). Odds only: no earnings are implied.`);
+  set('o-note', `Seats count from the next epoch (${st.slotBlocks * EPOCH_SLOTS} blocks, about ${Math.round(st.slotBlocks * EPOCH_SLOTS * BLOCK_S / 60)} minutes). The draw has ${fmt(nx.draw)} seats next epoch (${fmt(st.draw)} now, the house's ${st.houseSeats} standing seats included). This share holds in an epoch whose seed is kept: if nobody calls turn() in its first 4 blocks, the house leads every slot (join step 05). A turn is the right to land first; you still build and land the block. Share of slots only, no earnings implied.`);
 }
 
 // ---- the join steps
@@ -301,8 +311,19 @@ async function pollState() {
     renderState();
   } catch (e) {
     S.ok = false;
+    if (!S.st) unread();
     setStatus(false, S.st ? 'The node is not answering. Showing the last reading.' : 'The node is not answering. Showing saved data if any.');
   }
+}
+// nothing could be read and nothing is saved: say so in the empty boxes instead of leaving them loading
+function unread() {
+  for (const id of ['f-leader', 'f-slot', 'f-seats', 'c-slot', 'c-epoch', 'c-epochno', 'c-seed']) { const e = $(id); if (e?.querySelector('.skel')) e.textContent = '–'; }
+  const lb = $('leaders-body'); if (lb?.querySelector('.skel')) emptyRow(lb, 4, 'The chain did not answer. Retrying every 15 s.');
+}
+function unreadLogs() {
+  for (const id of ['f-landed', 'r-d1', 'r-d7', 'r-all', 'r-rate', 'r-gap', 'g-live']) { const e = $(id); if (e?.querySelector('.skel')) e.textContent = '–'; }
+  const rb = $('record-body'); if (rb?.querySelector('.skel')) emptyRow(rb, 6, 'Landings could not be read. Retrying every minute.');
+  const bb = $('blocks-body'); if (bb?.querySelector('.skel')) emptyRow(bb, 5, 'Blocks could not be read. Retrying every minute.');
 }
 let logsBusy = false;
 async function pollLogs(headNow) {
@@ -310,12 +331,13 @@ async function pollLogs(headNow) {
   try {
     const r = await getReader();
     const head = headNow || S.st?.head || Number(BigInt(await r('eth_blockNumber', [])));
-    S.logs = await readLogs(r, head, (v) => { S.logs = v; if (S.st) renderState(); else renderRecord(); });
+    S.logs = await readLogs(r, head, (v) => { S.logs = v; S.logsReady = true; if (S.st) renderState(); else renderRecord(); });
+    S.logsReady = true;
     if (S.st) renderState(); else renderRecord();
-    const last = [...S.logs.landings].sort((a, b) => b.height - a.height).slice(0, 10).map((l) => l.tx);
+    const last = recentLandings(S.logs.landings, 10).map((l) => l.tx);
     const g = await landingGas(r, last); last.forEach((tx, i) => { if (g[i] != null) S.gas.set(tx, g[i]); });
     renderRecord();
-  } catch { setStatus(false, 'Landings could not be read just now. Showing saved data.'); }
+  } catch { if (!S.logsReady) unreadLogs(); setStatus(false, 'Landings could not be read just now. Showing saved data.'); }
   logsBusy = false;
 }
 
@@ -336,9 +358,10 @@ function wire() {
     setOwnNode(v); await getReader(true); renderNode(); S.logs = cached(); pollState().then(pollLogs);
   });
   $('node-clear').addEventListener('click', async () => { setOwnNode(''); await getReader(true); renderNode(); pollState().then(pollLogs); });
-  $('status-node').addEventListener('click', () => { const d = $('node'); if (d) d.open = true; });
-  if (location.hash === '#node') $('node').open = true;
-  const q = new URLSearchParams(location.search).get('address'); if (q && isAddress(q)) { $('check-in').value = q; }
+  $('status-node').addEventListener('click', () => { const d = $('node'); if (d) d.open = true; });  // the link itself scrolls to #node
+  const openHash = () => { const d = location.hash && document.querySelector(location.hash); if (d && d.tagName === 'DETAILS') d.open = true; };
+  openHash(); addEventListener('hashchange', openHash);
+  const q = new URLSearchParams(location.search).get('address'); if (q && isAddress(q)) { $('check-in').value = q; $('check').open = true; }
 }
 
 (function boot() {

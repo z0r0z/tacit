@@ -805,13 +805,36 @@ try {
     assert.equal(await page.evaluate(() => confirmations.length), 1);
     assert.equal(await page.evaluate(() => proofs), 0);
 
+    // Keep the upstream take-back lock even when a balance refresh repaints the row.
+    for (const outcome of ['mined', 'unknown']) {
+      await page.reload();
+      await page.waitForFunction(() => window.reads?.length === 1);
+      await page.evaluate(() => {
+        window.takes = 0;
+        mockWallet.reclaim = (id, current) => new Promise(resolve => {
+          if (id === 'abcd' && current()) takes++;
+          window.finishTake = outcome => resolve({ outcome });
+        });
+        reads[0](4, [{ id: 'abcd', kind: 'deposit', asset: 1, units: '10', state: 'reclaimable', at: Date.now() }]);
+      });
+      const take = page.locator('#sfc-acts [data-reclaim="abcd"]');
+      await take.click();
+      assert.equal(await take.isDisabled(), true);
+      await take.dispatchEvent('click');
+      assert.equal(await page.evaluate(() => takes), 1);
+      await page.evaluate(outcome => finishTake(outcome), outcome);
+      assert.match(await notice(), outcome === 'mined' ? /Taken back/ : /once Ethereum confirms/);
+      assert.equal(await take.isDisabled(), false);
+    }
+
     // A late resend or reclaim must not write to a different session.
     for (const action of ['resend', 'reclaim']) {
       await page.reload();
       await page.waitForFunction(() => window.reads?.length === 1);
       await finish(0, 4);
       await page.evaluate(action => {
-        mockWallet[action] = () => new Promise((resolve, reject) => {
+        mockWallet[action] = (id, current) => new Promise((resolve, reject) => {
+          if (action === 'reclaim') window.currentTake = current;
           window.finishAction = () => action === 'resend' ? resolve({}) : reject(Error('old session'));
         });
         const button = document.createElement('button');
@@ -821,6 +844,7 @@ try {
         button.click();
       }, action);
       await disconnect();
+      if (action === 'reclaim') assert.equal(await page.evaluate(() => currentTake()), false);
       const before = await notice();
       await page.evaluate(() => finishAction());
       assert.equal(await notice(), before);

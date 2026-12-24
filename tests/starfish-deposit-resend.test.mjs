@@ -233,7 +233,7 @@ test('home activity explains a forced entry without offering a blocked manual re
   const { readFileSync } = await import('node:fs');
   const { runInNewContext } = await import('node:vm');
   const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
-  const calmLine = runInNewContext(source.slice(source.indexOf('const utcDate ='), source.indexOf('function paintActs(')) + '; calmLine');
+  const calmLine = runInNewContext(source.slice(source.indexOf('const utcDate ='), source.indexOf('function paintActs(')) + '; calmLine', { S: {} });
   const activity = { kind: 'deposit', id: 'ab12', state: 'waiting', at: Date.now() - 20 * 60_000, mined: true };
   const pending = { leader: 'restarting', forced: true, onChain: true };
   for (const forcedOutcome of [null, 'mined']) {

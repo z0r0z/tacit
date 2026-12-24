@@ -31,10 +31,10 @@
 //                     Until a claim is read from a record of the pool's own, this direction is asked only of providers the site names.
 //   holdings()        the wallet's holdings scan (tacit.js scanHoldings, a Map): the coins it finds a note on are never put into a lock; when it cannot answer, no lock is built
 
-import { makeBitcoinLocker } from './fastbridge-bl.js';
+import { makeBitcoinLocker, BL_ENDED } from './fastbridge-bl.js';
 import { makeFastBridgeClient } from './fastbridge-client.js';
 import { makeReverseClient, makeReverseCounter, coversWith } from './fastbridge-reverse-client.js';
-import { recordFromLockMemo } from './fastbridge-el.js';
+import { recordFromLockMemo, EL_ENDED } from './fastbridge-el.js';
 import { OWN_PROVIDERS } from './fastbridge-board.js';
 import { planSplit, RATE_ONE, feeOf, SPLIT_POLICY } from './fast/split-plan.js';
 import * as X from './adaptor-xswap.js';
@@ -86,8 +86,8 @@ const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
 const big = (v, what) => { try { const b = BigInt(v); if (b < 0n) throw 0; return b; } catch { throw new Error(`the provider's ${what} is not a number`); } };
 const FWD_DONE = new Set(['done', 'counter-took']);
-const FWD_END = new Set(['done', 'refunded', 'counter-took', 'aborted']);
-const REV_END = new Set(['done', 'refunded', 'aborted', 'lost']);
+const FWD_END = new Set(BL_ENDED);
+const REV_END = new Set(EL_ENDED);
 
 // ETH per BTC a quote gives, and how it compares with the market in basis points (negative = worse for the user): a user who pays BTC wants more ETH for it, a user
 // who pays ETH wants it to cost less
@@ -135,7 +135,7 @@ const REV_SAYS = {
 
 // A swap that has waited ten minutes or more on Ethereum nodes that do not agree (dapp/fastbridge-el.js and -bl.js `nodesSince`), said after the detail
 const NODES_WAIT = 'The Ethereum nodes this page reads disagree about this swap, so it is read again until two match. A refund still goes out on time.';
-const nodesWait = (rec, nowSecs) => rec.nodesSince != null && !['done', 'refunded', 'aborted', 'lost', 'counter-took'].includes(rec.phase) && nowSecs - rec.nodesSince >= 600;
+const nodesWait = (rec, nowSecs) => rec.nodesSince != null && !FWD_END.has(rec.phase) && !REV_END.has(rec.phase) && nowSecs - rec.nodesSince >= 600;
 const andNodes = (detail, rec, nowSecs) => (nodesWait(rec, nowSecs) ? [detail, NODES_WAIT].filter(Boolean).join(' ') : detail);
 const CLAIM_AGAIN = 'The last try failed, so it is being sent again while there is time. If time runs out, your BTC returns to your Bitcoin address.';
 // A reason kept on a record, as a sentence of its own after the detail
@@ -441,7 +441,7 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     if (!fwdBl.has(k)) fwdBl.set(k, makeBitcoinLocker({ seed, now, store: stores.fwd, btc, evm, policy, counter: ref ? counterFor(ref) : noCounter(), recoverFloor }));
     return fwdBl.get(k);
   };
-  const TERMINAL_COINS = new Set(['done', 'refunded', 'counter-took', 'aborted']);
+  const TERMINAL_COINS = FWD_END;
   const heldCoins = async () => {
     const held = new Set();
     for (const r of await stores.fwd.list()) if (!TERMINAL_COINS.has(r.phase)) for (const i of r.feeInputs || []) held.add(`${i.txid}:${i.vout}`);

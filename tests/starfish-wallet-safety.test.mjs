@@ -187,6 +187,12 @@ test('a reclaim the contract would refuse (DepositQueued) is not sent', async ()
   await assert.rejects(T.reclaim(wallet, 'local:r'), /forced entry for this deposit is queued/);
   assert.equal(sent, before);
   readFails = null;
+  let current = true;
+  const pending = T.reclaim(wallet, 'local:r', () => current);
+  current = false;
+  await assert.rejects(pending, /Wallet changed/);
+  assert.equal(sent, before, 'a different session cannot be asked to send the reclaim');
+  assert.equal(rows()[0].id, 'local:r');
   receipts = ['mined'];   // the page waits for Ethereum's answer; without one it would wait its full three minutes
   const r = await T.reclaim(wallet, 'local:r');
   assert.ok(r.txHash); assert.equal(r.outcome, 'mined'); assert.equal(sent, before + 1);

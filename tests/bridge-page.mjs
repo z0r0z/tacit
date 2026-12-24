@@ -356,7 +356,7 @@ try {
     await page.waitForSelector('.sm summary', { state: 'attached' });
     await page.waitForTimeout(500);
     const read = () => page.evaluate(() => {
-      const s = document.querySelector('.sn > a[href="/#/chains"]'), d = s.querySelector(':scope > .bd'), l = s.getAttribute('aria-label') || '';
+      const s = document.querySelector('.sn-d a[href="/#/chains"]'), d = s.querySelector(':scope > .bd'), l = s.getAttribute('aria-label') || '';
       return { dot: !!d && !d.hidden, label: l, tag: /(\d+) needs you$/.test(l) ? `${/(\d+) needs you$/.exec(l)[1]} needs you` : /(\d+) bridges? under way$/.test(l) ? `${/(\d+) bridges? under way$/.exec(l)[1]} under way` : '' };
     });
     let m = await read();

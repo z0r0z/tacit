@@ -10,8 +10,8 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT, POST_UNCERTAIN, forceOutstanding, canReviewPost,
-} from '/starfish/wallet/starfish-v2.js?cb=36b2a7a0';
-import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=57c5f654';
+} from '/starfish/wallet/starfish-v2.js?cb=02c5fa14';
+import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=def36020';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
@@ -2678,7 +2678,7 @@ function reviewDeposit(wallet, id) {
   row.reviewed = true;
   if (!pendingWrite(short, rows)) throw new Error('Could not save this review. Check browser storage.');
 }
-async function reclaim(wallet, id) {
+async function reclaim(wallet, id, current) {
   const row = pendingRead(wallet.shortAddress()).find((x) => String(x.id) === String(id));
   if (!row?.reclaim) throw new Error('No deposit record to reclaim.');
   const r = row.reclaim, c = configuredContracts();
@@ -2690,6 +2690,8 @@ async function reclaim(wallet, id) {
       throw said(/3c8046cf/i.test(String(e?.data || e?.message || '')) ? 'A forced entry for this deposit is queued, so it cannot be taken back now. It comes back if a block does not take it. Nothing was sent.' : 'Ethereum would refuse the reclaim right now, so nothing was sent. Try again later.');
     }
   }
+  // The home card can reconnect while the contract check is pending.
+  if (current && current() !== true) throw said('Wallet changed. Please try again.');
   const txHash = sentHash(await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a Starfish deposit' }));
   // the result is Ethereum's, not the wallet's: the transaction is waited for, and only a mined reclaim takes the deposit's rows away
   const outcome = await txOutcome(txHash);
@@ -4112,7 +4114,7 @@ function adapter(root) {
     recoverIntents: async (options = {}) => recoverIntents(await use(), options),
     exportIntents: async () => exportIntents(await use()),
     importIntents: async (text) => importIntents(await use(), text),
-    reclaim: async (id) => reclaim(await use(), id),
+    reclaim: async (id, current) => reclaim(await use(), id, current),
     resend: async (id) => resendNow(await use(), id),
     releaseWithdrawal: async (row, confirm) => releaseWithdrawal(await use(), row, confirm),
     reviewForce: async (row, confirm, current) => reviewForce(await use(), row, confirm, current),
