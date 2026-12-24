@@ -8674,11 +8674,11 @@ function chainChip() {
   return html`<a href="/tac/#private" class="fms-chain" title="TAC rollup v1 (the Tacit chain): TAC shielded there earns a share of every fee on it, no lock. ${t}% a year is the past 7 days’ fees over today’s pool, compounded: what the chain paid, not a promise"><span class="pair">${icoHtml('tk-tac')}</span><b class="num">${t}%</b><small>APY</small></a>`;
 }
 setTimeout(chainYieldKick, 0);
-// The Tide Pool's pages (/spx/, /pepe/): each slot's yield a year, the figure each page's panel shows (the pair's swap fees over the last 7 days, plus what the
+// The Tide Pool's pages (/tac/tide/, /spx/, /pepe/): each slot's yield a year, the figure each page's panel shows (the pair's swap fees over the last 7 days, plus what the
 // pool's own rules add once blocks have landed). Read once the page is idle, through the private route, kept three hours, and shown as the first chips under
 // "What it pays right now", on each page's tile under "What you can hold" and on the Deposit card's pools. What the pool paid, not a promise. With it, for the Deposit
 // card: what each slot holds (as ETH, half of a pair's liquidity; a slot with no pair in its own units) and the pool's spends so far.
-const TIDEY = { key: 'tacit-tide-yield-v2', ttl: 3 * 3600e3, p: null, v: null, slots: [[1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };
+const TIDEY = { key: 'tacit-tide-yield-v3', ttl: 3 * 3600e3, p: null, v: null, slots: [[4, 'tac', 'TAC', '/tac/tide/'], [1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };      // TAC first: Tacit's own pair
 const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString('en-US'));
 async function tideYieldLoad() {
   const [t, l] = await Promise.all([import('/spx/tide.js?cb=e12e0ce9'), import('/spx/tide-lp.js?cb=0c97ccc3')]);
