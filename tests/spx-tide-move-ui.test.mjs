@@ -115,9 +115,9 @@ await check('a move that was accepted is followed after a reload: its stage show
   const w = root.querySelector('[data-tide-wait]');
   assert.equal(root.hidden, false, 'nothing to move, but a move is in flight: the panel stays');
   assert.equal(w.getAttribute('role'), 'status'); assert.equal(w.getAttribute('aria-live'), 'polite');
-  assert.match(text(w), /Move · .*Confirmed\. Waiting for the leader to pick it up\./);
+  assert.match(text(w), /Move · .*The leader has it and is proving the block that takes it in\./);
   nodeSays.receipt = { status: 'building', expectedHeight: 1 }; w.__wait.refresh(); await tick();
-  assert.match(text(w), /proving the block that takes it in\. This usually takes 5 to 40 minutes\./);
+  assert.match(text(w), /proving the block that takes it in\. This usually takes 5 to 20 minutes\./);
   nodeSays.receipt = { status: 'landed', height: 1 }; poolHeight = 1n; w.__wait.refresh(); await tick();
   assert.match(text(w), /Landed on Ethereum\. It is in the pool and shows in your balance\./);
   assert.ok(w.querySelector('a[href^="https://etherscan.io/tx/0x"]'));

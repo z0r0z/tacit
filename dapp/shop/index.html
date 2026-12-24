@@ -23,13 +23,13 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=3d844134">
-<link rel="modulepreload" href="/trade/connect.js?cb=19feee56">
+<link rel="modulepreload" href="/shop/app.js?cb=2d240af9">
+<link rel="modulepreload" href="/trade/connect.js?cb=3320f6be">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
-<link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
+<link rel="modulepreload" href="/trade/wallet.js?cb=91ef0c11">
 <link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
@@ -41,13 +41,13 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=30f59d65">
-<link rel="modulepreload" href="/shop/cards.js?cb=84e2a065">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=54c46ed9">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=cb56f7c8">
+<link rel="modulepreload" href="/shop/cards.js?cb=2758fb13">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=fc4fb8b3">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/shop/offers.js?cb=3c93be10">
-<link rel="modulepreload" href="/shop/market.js?cb=dbd9b8cb">
+<link rel="modulepreload" href="/shop/market.js?cb=4c02b687">
 <link rel="modulepreload" href="/shop/market-core.js?cb=50746fec">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
@@ -230,9 +230,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 #cards .kcs { gap: 6px; } .kcs .kc.sellgo { margin-left: auto; color: var(--ink); border-color: color-mix(in srgb, var(--orange) 55%, transparent); } #cards .kcs + .kcs { margin-top: 8px; }
 .kcthumb { display: block; width: 20px; height: 20px; border-radius: 999px; overflow: hidden; flex: none; }
 /* A chip drawn in the page itself, in the chip's own colour: a ring with the mark inside, so it reads at 20 px, follows the theme, and inverts with a picked chip. */
-.kcthumb.mark { display: grid; place-items: center; border: 1px solid currentColor; opacity: .75; }
-.kcs .kc[aria-pressed="true"] .kcthumb.mark { opacity: 1; }
-.kcthumb.mark.letter { font: 600 11px/1 var(--mono, ui-monospace, monospace); letter-spacing: 0; text-transform: lowercase; }
+.kcthumb > svg { display: block; width: 100%; height: 100%; }
 .kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
 .kcthumb .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
 .kcthumb img.art.fade { opacity: 0; transition: opacity .25s ease; }
@@ -820,14 +818,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 /* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
    its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
-   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
-   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
-:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. One page has a ground of its own and is left out: FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
   --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
   --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  :root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
     --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
     --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
   }
@@ -954,7 +951,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=3d844134"></script>
+<script type="module" src="/shop/app.js?cb=2d240af9"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">

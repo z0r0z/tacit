@@ -428,14 +428,10 @@ if (root) {
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
     // the reads start when the tracker is near the screen (a visitor who never scrolls to it costs the private route nothing, and the wallet card above gets its
-    // forwarders first), or when the page's live strip, which shows the tracker's own figures, is on it; a browser without IntersectionObserver reads at once
-    const strip = document.getElementById('sf-live');
-    const near = new Promise((ok) => {
-      if (typeof IntersectionObserver !== 'function') return ok();
-      const seen = (e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); onStrip.disconnect(); ok(); } };
-      const io = new IntersectionObserver(seen, { rootMargin: '600px 0px' }), onStrip = new IntersectionObserver(seen);
-      io.observe(root); if (strip) onStrip.observe(strip);
-    }).then(() => root.classList.add('sft-near'));      // (the placeholder's shimmer runs from here on: tracker.css)
+    // forwarders first); a browser without IntersectionObserver reads at once. The element is marked then: the placeholder's shimmer runs from there (tracker.css),
+    // and the page's live strip shows the note count's place (glyphs.js)
+    const near = new Promise((ok) => { if (typeof IntersectionObserver !== 'function') return ok(); const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '600px 0px' }); io.observe(root); })
+      .then(() => root.classList.add('sft-near'));
     // kept as the last picture, so a first read that fails redraws it with a note, not an empty page; with nothing kept, the headline figures are read (a moment later: a
     // tracker that is already near reads everything, and needs no headline)
     restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } else if (!d) setTimeout(() => { if (!armed && !drawn) headline().catch(() => {}); }, 80); }, () => {}).then(() => near).finally(() => { armed = true; go(); });

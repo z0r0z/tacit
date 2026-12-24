@@ -598,12 +598,13 @@ test('a first visit with the tracker far from the screen reads the two headline 
   assert.match(css, /\.sft-loading:not\(\.sft-near\) :is\(\.sft-skeleton, \.sft-loading-block, \.sft-loading-mark\) \{ animation-play-state: paused; \}/);
 });
 
-test('the whole read starts when the live strip is on the screen, as it does when the tracker is near, and needs no headline first', async () => {
+test('the whole read waits for the tracker itself to be near, and then needs no headline first', async () => {
+  // only the tracker is watched, from 600px off: the live strip coming on the screen starts nothing (the history read landed in the middle of the story's scroll)
   const asked = [], watched = [];
   const { views, root } = await bootTracker(null, { views: 1, rpc: (method) => { asked.push(method); throw new Error('no node'); },
-    io: (observer, e) => { watched.push([e.id, observer.o.rootMargin || '']); if (e.id === 'sf-live') queueMicrotask(() => observer.cb([{ isIntersecting: true }])); } });
-  assert.deepEqual(watched, [['sf-tracker', '600px 0px'], ['sf-live', '']]);      // the tracker from 600px off, the strip only once it shows
-  assert.equal(root.classList.contains('sft-near'), true);
+    io: (observer, e) => { watched.push([e.id, observer.o.rootMargin || '']); if (e.id === 'sf-tracker') queueMicrotask(() => observer.cb([{ isIntersecting: true }])); } });
+  assert.deepEqual(watched, [['sf-tracker', '600px 0px']]);
+  assert.equal(root.classList.contains('sft-near'), true);      // from here the placeholder moves, and the strip shows the note count's place
   assert.equal(asked[0], 'eth_blockNumber', 'the round of whole reads began');
   assert.ok(!asked.includes('eth_call'), 'and the headline call was not sent beside it');
   assert.equal(views.length, 1);

@@ -222,6 +222,9 @@ function sync() {
     strip.dataset.state = height ? 'ok' : 'soon';
     $('sfl-height').textContent = height ? '#' + height : '--';
     $('sfl-notes').textContent = d.notes || (height ? '\u2026' : '--');
+    // the note count takes the whole history, which is read once the tracker is near the screen: on a first visit, until then, the strip shows the two figures it has
+    // (the height and the last landing, read at once) and no third one standing at "\u2026"
+    $('sfl-notes').parentElement.hidden = !!height && !d.notes && !tracker.classList.contains('sft-near');
     const age = $('sfl-age');
     if (since) age.dataset.since = since; else delete age.dataset.since;
     tick();

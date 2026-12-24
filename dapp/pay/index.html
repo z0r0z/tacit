@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-dU8bzcoXllKCU+MX6cmsFrWp/0M2XImDMysAWZZriE8=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-trtIGi9XkFIzvLQZZqqjT8vQARZOSwO31SPqJ0oEkt0=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit pay</title>
 <meta name="description" content="Pay BTC, TAC and ETH privately from one key and one tacit1 address. Every payment is made on your device.">
@@ -28,7 +28,7 @@
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/tacit-chain-root.js">
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
-<link rel="modulepreload" href="/evm-wallet.js?cb=cd64dca0">
+<link rel="modulepreload" href="/evm-wallet.js?cb=c0fab6e3">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
@@ -783,14 +783,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 /* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
    its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
-   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
-   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
-:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. One page has a ground of its own and is left out: FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
   --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
   --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  :root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
     --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
     --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
   }
@@ -973,7 +972,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module">
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { waitLine, cancellable } from '/sign-wait.js?cb=ab42ced1';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=a92db6f2';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=1c295b88';
 import { esploraGet } from '/esplora-route.js';
 const forwardOld = (h) => {
   if (/^#(btc|tac)([&/]|$)/.test(h)) return false;
@@ -988,7 +987,7 @@ if (!location.hash.slice(1) && !location.search) { location.replace('/pay/eth/')
 const [{ secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes }, { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable }, { knownWallets },
   { makeEvmWallet, declinedWords }, { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID }, { makeTacitAddress }, { bip352TaggedHash }, { addressId }] = await Promise.all([
   import('/vendor/tacit-deps.min.js'), import('/prf-wallet.js'), import('/tacit-wallet-known.js?cb=ec5b5193'),
-  import('/evm-wallet.js?cb=cd64dca0'), import('/walletconnect.js?cb=ee561a77'), import('/tacit-address.js'), import('/bip352.js'), import('/address-id.js?cb=01f14d36')]);
+  import('/evm-wallet.js?cb=c0fab6e3'), import('/walletconnect.js?cb=ee561a77'), import('/tacit-address.js'), import('/bip352.js'), import('/address-id.js?cb=01f14d36')]);
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 // preload-later:begin
@@ -3305,7 +3304,7 @@ function renderWalletSheet() {
       <div class="row2"><button class="btn ghost" type="button" id="w-copy" ${k.tacit ? '' : 'disabled'}>Copy address</button><button class="btn ghost" type="button" id="w-lock">Lock</button></div></div>
     ${ethLine()}
     ${kept ? html`<p class="more"><button class="link" type="button" id="w-backup">Copy key to back up</button><button class="link" type="button" id="w-reveal" aria-expanded="false" aria-controls="w-secret">Show key</button></p><div class="keyshow" id="w-secret" role="region" aria-label="Your key" hidden></div>` : ''}
-    <p class="note">${kept ? 'This key is kept in this browser only, so clearing the browser’s data loses it. Copy it somewhere private: anyone who has it controls these funds, and pasting it back opens them again.' : k.mode === 'key' ? 'You pasted this key and it is not saved in this browser. This tab holds it until 30 minutes without use, through a reload or a reopened tab. Keep your own copy somewhere private: anyone who has it controls these funds.' : 'Your wallet or passkey is the only way back to these funds: keep it safe.'} The key stays in this tab, and locks after 30 minutes without use; payments to your addresses reach you here and everywhere on tacit.finance.</p>`);
+    <p class="note">${kept ? 'This key is kept in this browser only, so clearing the browser’s data loses it. Copy it somewhere private: anyone who has it controls these funds, and pasting it back opens them again.' : k.mode === 'key' ? 'You pasted this key and it is not saved in this browser. Your open tacit.finance tabs hold it until 30 minutes without use. Keep your own copy somewhere private: anyone who has it controls these funds.' : 'Your wallet or passkey is the only way back to these funds: keep it safe.'} The key stays in your open tacit.finance tabs, and locks after 30 minutes without use; payments to your addresses reach you here and everywhere on tacit.finance.</p>`);
   $('#w-copy').onclick = () => k.tacit && copy(k.tacit, 'Address copied');
   $('#w-backup')?.addEventListener('click', () => navigator.clipboard.writeText(k.priv).then(() => toast('Key copied. Keep it somewhere private.'), () => toast('Could not copy the key: the browser refused clipboard access.', true)));
   // Show key: on screen to read or write down, so it never passes through the clipboard; hides on a second tap, on Lock, when the sheet closes and after a minute
@@ -3319,7 +3318,7 @@ function renderWalletSheet() {
     shownFor = setTimeout(hideKey, 60000);
   });
   $('#sheet-wallet')?.addEventListener('close', hideKey, { once: true });
-  $('#w-lock').onclick = () => { if (S.paying) return toast('Finish the payment in progress first.', true); lock(); renderWalletSheet(); };
+  $('#w-lock').onclick = () => { if (S.paying) return toast('Finish the payment in progress first.', true); tabKeyLock(); lock(); renderWalletSheet(); };
   wireDisconnect(el);
 }
 const ethLine = () => (S.wallet && S.provider ? html`<div class="kv"><span>${S.provider.isWalletConnect ? 'WalletConnect' : 'Ethereum'}</span><b>${viewAddr(S.wallet, 6)} <button class="link" type="button" id="w-wc-off">Disconnect</button></b></div>` : '');
@@ -3389,13 +3388,14 @@ if (typeof IntersectionObserver === 'function') {
 } else ACT.seen = true;
 
 // The key this tab opened on another page of the site (tab-key.js) opens here with no sign-in: one that needs no wallet at once, an Ethereum wallet's once that wallet answers,
-// with no prompt, as the account that opened it (any other answer, or none, lets it go). After 30 minutes without use it is locked, as the sign-in sheets say.
+// with no prompt, as the account that opened it (another account lets it go; one that does not answer yet is asked again when it is ready). After 30 minutes without use it is locked, as the sign-in sheets say.
 function tabKeyOpen(walletRead) {
   if (S.key) return;
   let k = tabKeyRead();
   if (k?.mode === 'eth') {
     if (!walletRead) return;
-    if (!S.wallet || S.wallet !== lc(k.address)) { tabKeyClear(); k = null; }
+    if (S.wallet && S.wallet !== lc(k.address)) tabKeyClear();
+    if (S.wallet !== lc(k.address)) k = null;
   }
   if (k) { try { setKey(k, { quiet: true }); } catch { tabKeyClear(); } }
   if (KEPT.on) { KEPT.on = false; paintWallet(); render(); }
@@ -3407,7 +3407,9 @@ tabKeyOpen(false);
 paintWallet(); render();
 restoreWallet().then(() => tabKeyOpen(true), () => tabKeyOpen(true));
 setTimeout(() => { if (KEPT.on && !S.key) { KEPT.on = false; paintWallet(); render(); } }, 1500);
-evm.onElsewhere(restoreWallet);
+const walletLate = () => restoreWallet().then(() => tabKeyOpen(true));
+evm.onElsewhere(walletLate); evm.onLate(walletLate);
+onTabKey(() => tabKeyOpen(true));                       // opened in another tab
 </script>
 </body>
 </html>

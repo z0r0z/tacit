@@ -22,7 +22,7 @@ const viaMark = (k) => mark(k?.mode === 'eth' ? 'eth' : k?.mode === 'btc' ? 'btc
 // what a wallet's refusal to take a second request says, in words a person can act on
 const plain = (e) => (e?.code === -32002 || /already (pending|processing)|request of type .* pending/i.test(e?.message || '') ? 'Your wallet already has a request open. Answer it there, then try again.' : e?.message || 'Could not open your Tacit wallet. Try again.');
 const FIRST = { eth: 'Reading your wallet…', known: 'Reading your wallet…', other: 'Reading your wallet…', wc: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', passkey: 'Use your passkey when your browser asks.', new: 'Use your passkey when your browser asks.' };
-const WHY = 'Open your Tacit wallet to make ETH private. It stays open in this tab only, until you close it, lock it, or leave the site idle for 30 minutes.';
+const WHY = 'Open your Tacit wallet to make ETH private. It stays open in your tacit.finance tabs, until you close them, lock it, or leave the site idle for 30 minutes.';
 
 // Which of several Ethereum wallets signs, chosen in a sheet over the sign-in sheet: resolves to its uuid, or null when closed.
 export function pickWalletSheet(list) {

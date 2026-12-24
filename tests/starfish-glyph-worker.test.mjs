@@ -42,3 +42,13 @@ test('the starfish plays on a clock of 30 moments a second and is not timed befo
   assert.match(auto, /known\[p\.name\]\.timed = true;/);
   assert.doesNotMatch(auto, /time\(p\)/);
 });
+
+test('the live strip shows no note count standing at an ellipsis before the tracker is near', () => {
+  // glyphs.js draws the strip from the tracker's element: on a first visit the height and the last landing come at once (tracker.js, headline), the note count only
+  // with the whole history, which waits until the tracker is near the screen (`sft-near`)
+  const glyphs = read('/starfish/glyphs.js');
+  assert.match(glyphs, /\$\('sfl-notes'\)\.parentElement\.hidden = !!height && !d\.notes && !tracker\.classList\.contains\('sft-near'\);/);
+  const tracker = read('/starfish/tracker.js');
+  assert.match(tracker, /\.then\(\(\) => root\.classList\.add\('sft-near'\)\);/);
+  assert.doesNotMatch(tracker, /getElementById\('sf-live'\)/);      // the strip coming on the screen starts no read
+});

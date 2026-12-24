@@ -171,7 +171,7 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
   assert.ok(want > 0.05 && want < 0.5, `the fixture's rate (${want})`);
   const t = text(root);
   const pct = (want * 100).toFixed(want < 0.1 ? 1 : 0);
-  assert.match(t, new RegExp(`YIELD, A YEAR\\s*≈ ${pct}% APR`)); assert.match(t, /The Precision pool's swap fees over the last 7 days\./);
+  assert.match(t, new RegExp(`YIELD\\s*≈ ${pct}% APR`)); assert.match(t, /The Precision pool's swap fees over the last 7 days\./);
   assert.equal(document.getElementById('tac-tide-apr').textContent, pct);
   assert.equal(document.getElementById('spx-apr').textContent, '—'); assert.equal(document.getElementById('pepe-apr').textContent, '—');
   assert.ok(yields > 0 && Math.abs(globalThis.__tideYield.swapApr - want) < 1e-12);

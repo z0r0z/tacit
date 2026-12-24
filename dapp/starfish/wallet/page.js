@@ -1,12 +1,12 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
-import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
+import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=531b4c28';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
+import { makeEvmWallet } from '/evm-wallet.js?cb=c0fab6e3';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=eb36aab0';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=2f4ccd7f';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
@@ -27,7 +27,7 @@ const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHe
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=976621ef').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 async function sendTx({ to, data, value = 0n }) {
@@ -124,13 +124,15 @@ $('connect').addEventListener('click', () => {
 window.addEventListener('tacit:evm-accounts', (e) => {
   const a = e.detail?.accounts?.[0];
   if (a && String(a).toLowerCase() === S.address) return;
-  if (S.key) { forget(); location.reload(); }
+  if (S.key) { if (a || !stillConnected()) forget(); location.reload(); }
 });
 paint();
-recall(async () => evm).then((got) => {
+const resume = () => recall(async () => evm).then((got) => {
   if (!got || S.key) return;
   S.address = got.address;
   S.provider = evm.provider();
   S.key = { mode: 'eth', v2Root: got.root };
   paint();
 }, () => {});
+resume();
+evm.onLate(resume);
