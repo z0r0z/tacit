@@ -3,28 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://tacit-points-s2.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-StUrv23gYlEaKur2A254fYh7zvAYbpzizhujpP/s6dk='; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://tacit-points-s2.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit rewards</title>
-<meta name="description" content="Farm TAC with ETH, claim the airdrop and points, and see every way Tacit pays TAC.">
+<meta name="description" content="Claim your TAC rewards and see what Tacit pays today: Starfish deposits, pool liquidity, proving and .wei names.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/rewards/">
 <meta property="og:url" content="https://tacit.finance/rewards/">
 <meta property="og:title" content="tacit rewards">
-<meta property="og:description" content="Farm TAC with ETH, claim the airdrop and points, and see every way Tacit pays TAC.">
+<meta property="og:description" content="Claim your TAC rewards and see what Tacit pays today: Starfish deposits, pool liquidity, proving and .wei names.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<script src="/rewards/early.js?cb=236fd234"></script>
+<script>try{var d=document.documentElement,L=localStorage;var q=/[?&]q=./.test(location.search);if(q||L.getItem('tacit-trade-wallet'))d.dataset.lookup=q?'q':'';if(matchMedia('(min-width: 960px)').matches)d.dataset.side=L.getItem('tacit-sidebar')==='icon'?'icon':'expanded'}catch(e){}</script>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
-<link rel="preload" href="/rewards/ninja.png" as="image">
-<link rel="prefetch" href="/rewards/ninja-wink.png">
+<link rel="preload" href="/rewards/ninja-graphite.webp" as="image" type="image/webp">
+<link rel="prefetch" href="/rewards/ninja-graphite-wink.webp">
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
@@ -32,7 +32,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /rewards/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/rewards/app.js?cb=e4b1eae5">
+<link rel="modulepreload" href="/rewards/app.js?cb=14b5a70d">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/confidential-names.js?cb=5a3ba07b">
 <link rel="modulepreload" href="/tacit-address.js">
@@ -54,7 +54,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/trade/rewards-dot.js?cb=f63f88ea">
-<link rel="modulepreload" href="/rewards/earn.js?cb=85eb2477">
+<link rel="modulepreload" href="/rewards/earn.js?cb=9f54ad80">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <!-- preload:end -->
@@ -126,17 +126,15 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 14px 0 0; min-height: 0; }
 .chips:empty { display: none; }
-#recent:not([data-ready]) { display: flex; min-height: 36px; }       /* the row of chips has its place before the script says what goes in it */
+#recent:not([data-ready]) { display: flex; min-height: 36px; } html[data-lookup="q"] #recent:not([data-ready]) { display: none; }       /* the row of chips has its place before the script says what goes in it */
 .chip { font: 400 13px/1 var(--mono); color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; padding: 9px 14px; min-height: 36px; cursor: pointer; transition: border-color .15s, background .15s; }
 .chip:hover { border-color: var(--ink); background: var(--field); }
 .chip.x { color: var(--mute); border-color: transparent; padding: 9px 10px; }
 /* the ninja peeks over the bar: a thumbs up and a nod, then a wink, for something to claim; a thumbs down and a shake for nothing */
 .nin { position: absolute; right: 10px; bottom: calc(100% - 8px); width: 64px; height: 64px; z-index: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.nin .head { position: absolute; inset: 0; background: url('/rewards/ninja.png') center bottom / contain no-repeat; transform: translateY(17px); transform-origin: 50% 100%; transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
-.nin.wink .head { background-image: url('/rewards/ninja-wink.png'); }
-/* Graphite: the ninja drawn from the mascot's own picture */
-.nin .head { background-image: url('/rewards/ninja-graphite.png'); }
-.nin.wink .head { background-image: url('/rewards/ninja-graphite-wink.png'); }
+/* the ninja drawn from the mascot's own picture (192px WebP, 8 KB: it is drawn 64px wide) */
+.nin .head { position: absolute; inset: 0; background: url('/rewards/ninja-graphite.webp') center bottom / contain no-repeat; transform: translateY(17px); transform-origin: 50% 100%; transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+.nin.wink .head { background-image: url('/rewards/ninja-graphite-wink.webp'); }
 .nin:hover .head { transform: translateY(9px); }
 .nin[data-mood="think"] .head { transform: translateY(10px); animation: think 1s ease-in-out infinite; }
 .nin[data-mood="up"] .head { transform: translateY(-4px); animation: nod 1.1s ease-in-out .12s 1; }
@@ -255,7 +253,7 @@ button.act:disabled { opacity: .6; cursor: default; transform: none; }
 .err { color: var(--err); margin: 0; text-align: center; }
 .who { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 12px; margin: 0 0 20px; text-align: center; }
 .who b { font: 400 26px/1.1 var(--serif); letter-spacing: -.01em; word-break: break-all; }
-.who span { color: var(--mute); font-size: 13px; }
+.who > span { color: var(--mute); font-size: 13px; }
 .acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: -8px 0 18px; }
 .acts a, .acts button { font: 400 13px/1.4 var(--mono); color: var(--mute); background: none; border: 0; padding: 6px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .acts a:hover, .acts button:hover { color: var(--ink); }
@@ -282,8 +280,8 @@ button.act:disabled { opacity: .6; cursor: default; transform: none; }
 @keyframes pulse { 50% { opacity: .45; } }
 /* what pays TAC: the farms first, then the other ways to earn, one row each; a row with a body opens in place, the rest lead to their page */
 .earn { margin-top: 40px; text-align: left; }
-.sec { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 10px; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.sec span { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.sec { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 0 0 10px; font: 500 12px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
+.sec span { font-weight: 400; letter-spacing: 0; text-transform: none; } .sec > span { white-space: nowrap; }
 .lst { margin: 0 0 30px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px; }
 /* a row's hover keeps to the list's corners (the list is not clipped: an open farm's form may reach past it) */
 .lst > .ern:first-child > summary, .lst > a.ern:first-child, .lst > span.ern:first-child { border-radius: 15px 15px 0 0; }
@@ -316,7 +314,7 @@ a.ern::after { display: none; }
 .ern .sk { width: 9ch; }
 .ico { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); }
 .ico svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ern > summary > .ico, a.ern > .ico { width: 28px; margin-right: 22px; }
+.ern > summary > .ico, a.ern > .ico, span.ern > .ico { width: 28px; margin-right: 22px; }
 .ern .pairtk .tk { width: 28px; height: 28px; }
 .ern > .fm-in { border-top: 1px solid var(--hair); padding-top: 16px; }
 @media (hover: hover) { .ern > summary:hover, a.ern:hover { background: var(--field); } a.ern:hover .go.o, .ern > summary:hover .go.o { border-color: var(--ink); } .ern > summary:hover .go:not(.o) { opacity: .88; } }
@@ -327,7 +325,7 @@ a.ern::after { display: none; }
   a.ern::after { display: block; }
   .ern > summary > :first-child, a.ern > :first-child, span.ern > :first-child { width: 44px; }
   .ern .pairtk .tk { width: 24px; height: 24px; }
-  .ern > summary > .ico, a.ern > .ico { width: 28px; margin-right: 16px; }
+  .ern > summary > .ico, a.ern > .ico, span.ern > .ico { width: 28px; margin-right: 16px; }
   .ern .rt b { font-size: 20px; }
 }
 .ern .fm-in .fold { margin-top: 8px; }
@@ -354,10 +352,28 @@ a.ern::after { display: none; }
 .rw.next .act { grid-row: 1 / span 2; align-self: center; margin: 0; }
 .rw.none .st { grid-column: 1 / -1; margin-top: 2px; }
 @media (max-width: 560px) { .yh { display: block; padding: 16px 18px 10px; } .yh .tot { margin-top: 2px; } .rw { padding: 14px 18px 16px; grid-template-columns: minmax(0, 1fr); } .rw .fig { grid-column: 1; grid-row: auto; justify-self: start; text-align: left; margin: 2px 0 4px; } .rw .act { grid-column: 1; grid-row: auto; justify-self: stretch; } .rw .to { grid-row: auto; } .rw.next .act { grid-row: auto; margin-top: 8px; } .rw.none { padding: 12px 18px; } }
-/* the place of an answer that is on its way, so the lists below do not move when it arrives (early.js) */
-html[data-lookup] #out { min-height: 470px; }
-html[data-lookup] #out:empty::before { content: ''; display: block; height: 470px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px; animation: pulse 1.2s ease-in-out infinite; }
-#c-air .rw.ld { min-height: 130px; } #c-pts .rw.ld { min-height: 170px; }
+/* the side menu's place, kept from the first paint on a wide screen: chrome.js mounts the menu a moment later, and the whole page jumped right when it did.
+   (the script in the head says which width; once the menu is there its own sheet takes over, and app.js lets go if it never comes) */
+@media (min-width: 960px) {
+  :root[data-side]:not([data-sidebar]) { padding-left: 220px; } :root[data-side="icon"]:not([data-sidebar]) { padding-left: 64px; }
+  :root[data-side]:not([data-sidebar]) header.top .brand, :root[data-side]:not([data-sidebar]) header.top .sn { visibility: hidden; }
+}
+/* the place of an answer that is on its way, so the lists below do not move when it arrives (the script in the head) */
+html[data-lookup] #out { min-height: 410px; }
+html[data-lookup] #out:empty::before { content: ''; display: block; height: 410px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px; animation: pulse 1.2s ease-in-out infinite; }
+#c-pts2 .rw.ld { min-height: 150px; } #c-pts .rw.ld { min-height: 120px; }
+/* a row's title carries its state beside it; a row drawn from the last look is a shade lighter until the fresh reading takes its place */
+.rw h3 .tag { display: inline-block; margin-left: 10px; padding: 1px 8px; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 10.5px; letter-spacing: .06em; vertical-align: 1px; }
+.rw h3 .tag.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.xh { margin: 14px 0 0; font: 500 11px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
+.rw .xh + .kv { margin-top: 4px; } .rw .kv dd { text-wrap: balance; }
+.rw.past .st { grid-column: 1 / -1; }
+.rw.seen .fig { opacity: .78; }
+/* the season's days, as a line under the list's heading */
+.sec span b { margin-left: 10px; font-weight: 500; color: var(--ink); } .sec span b:empty { display: none; }
+.sbar { height: 3px; margin: -2px 0 12px; border-radius: 2px; background: var(--hair); overflow: hidden; }
+.sbar i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--ok); transition: width .7s cubic-bezier(.2, .7, .2, 1); }
+#earn { outline: none; scroll-margin-top: 16px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 /* A text field under 16px makes iOS zoom the page in when it is focused, and leave it zoomed: on a touch screen they are 16px. */
 @media (pointer: coarse) { .toform input { font-size: 16px; } }
@@ -694,7 +710,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=b06bf4e7">
-<script type="module" src="/chrome.js?cb=c5f679d5"></script>
+<script type="module" src="/chrome.js?cb=6d399d1f"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -759,7 +775,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main id="main" tabindex="-1">
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-of="rewards"><h1 tabindex="-1">Rewards</h1><p>Your airdrop, your points and the leaderboard.</p></div>
+    <div class="sh" id="sec-head" data-of="rewards"><h1 tabindex="-1">Rewards</h1><p>What is yours to claim, and what pays TAC today.</p></div>
     <!-- chrome:sec:end -->
     <section class="find" aria-labelledby="find-h">
       <h1 id="find-h">tacit <em>rewards</em></h1>
@@ -774,37 +790,36 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div id="out"></div>
     </section>
 
-    <section class="earn" aria-labelledby="farms-h">
-      <h2 class="sec" id="farms-h">Farms <span>paid in TAC</span></h2>
+    <section class="earn" aria-labelledby="earn">
+      <h2 class="sec" id="earn" tabindex="-1">Earn TAC <span><span id="pts-s">Season 2</span><b id="pts-f"></b></span></h2>
+      <div class="sbar" aria-hidden="true"><i id="pts-bar"></i></div>
       <div class="lst" id="farms">
-        <details class="ern fm" id="farm">
-          <summary><span class="pairtk"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><span class="rt"><b>TAC / ETH</b><small><span id="farm-d">Public</span><span id="farm-s"></span></small></span><span class="ra"><b class="apr" id="farm-apr"></b><small>APR now</small></span><span class="go">Farm</span><span class="cv" aria-hidden="true"></span></summary>
-          <div class="fm-in"><p class="note fm-note" id="farm-note" role="status"></p><div class="farm-host" id="farm-host"></div><p class="more fm-alt"><a href="/#farm/public">Signed in to Tacit? Farm from the app →</a></p></div>
-        </details>
-        <span class="ern wait" data-priv aria-hidden="true"><span class="pairtk"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></span><span class="rt"><b><i class="sk"></i></b><small>Private</small></span><span class="ra"><b></b><small>APR now</small></span><span class="go o">Farm</span></span><span class="ern wait" data-priv aria-hidden="true"><span class="pairtk"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></span><span class="rt"><b><i class="sk"></i></b><small>Private</small></span><span class="ra"><b></b><small>APR now</small></span><span class="go o">Farm</span></span><span class="ern wait" data-priv aria-hidden="true"><span class="pairtk"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></span><span class="rt"><b><i class="sk"></i></b><small>Private</small></span><span class="ra"><b></b><small>APR now</small></span><span class="go o">Farm</span></span>
-      </div>
-      <div class="lst" id="pf-lst">
-        <details class="ern" id="pf-row">
-          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/></svg></span><span class="rt"><b>Your private positions</b><small>Harvest and unbond</small></span><span class="cv" aria-hidden="true"></span></summary>
-          <div class="fm-in"><div id="pf-mine"><p class="more">Your positions in the private farms.</p><button class="act" type="button" data-pf="open">Show mine</button></div></div>
-        </details>
-      </div>
-      <h2 class="sec">More ways to earn</h2>
-      <div class="lst" id="more">
-        <a class="ern" id="st-row" href="/tac/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg></span><span class="rt"><b>Stake TAC</b><small>Private on the Tacit chain · earns from every payment</small></span><span class="go o">Stake</span></a>
-        <details class="ern" id="earn">
-          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg></span><span class="rt"><b>Points</b><small id="pts-s">Each day’s pot is split by points</small></span><span class="ra"><b id="pts-f"></b><small>TAC a day</small></span><span class="cv" aria-hidden="true"></span></summary>
-          <div class="fm-in"><div id="earn-b"></div>
-            <details class="fold" id="lb"><summary>Leaderboard</summary><div class="fold-b" id="lb-b"></div></details>
-          </div>
-        </details>
-        <details class="ern" id="sf-row" hidden>
-          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span><span class="rt"><b>Starfish V2</b><small>Points for deposits</small></span><span class="ra"><b id="sf-f"></b><small>points accruing</small></span><span class="cv" aria-hidden="true"></span></summary>
+        <details class="ern" id="sf-row">
+          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span><span class="rt"><b>Starfish</b><small id="sf-d">Private deposits earn points that pay TAC</small></span><span class="ra"><b id="sf-f"></b><small>TAC a day</small></span><span class="cv" aria-hidden="true"></span></summary>
           <div class="fm-in" id="sf-b"></div>
         </details>
+        <details class="ern fm" id="farm">
+          <summary><span class="pairtk"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><span class="rt"><b>TAC / ETH pool</b><small><span id="farm-d">Hold the pool’s shares</span><span id="farm-s"></span></small></span><span class="ra"><b class="apr" id="farm-apr"></b><small>a year, in TAC</small></span><span class="go">Add</span><span class="cv" aria-hidden="true"></span></summary>
+          <div class="fm-in"><p class="note fm-note" id="farm-note" role="status"></p><div class="farm-host" id="farm-host"></div><p class="more fm-alt"><a href="/farm/">The pool’s own page →</a></p></div>
+        </details>
+        <a class="ern" id="mine-row" href="/prove/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span><span class="rt"><b>Proof mining</b><small>Prove Bitcoin blocks and mine salts with your own machine</small></span><span class="ra"><b id="mine-f"></b><small>TAC a day</small></span><span class="go o">Prove</span></a>
+        <a class="ern" id="wei-row" href="https://wei.is/" target="_blank" rel="noopener noreferrer"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16M4 12h16M4 16.5h9"/><circle cx="18" cy="16.5" r="1.4"/></svg></span><span class="rt"><b>.wei names</b><small>Register a name that points at your Tacit ID</small></span><span class="ra"><b id="wei-f"></b><small>TAC a day</small></span><span class="go o">Register</span></a>
         <a class="ern" id="tk-row" href="/tasks/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span><span class="rt"><b>Tasks</b><small>Small jobs paid in TAC</small></span><span class="ra"><b id="tk-f"></b><small>TAC left</small></span><span class="go o">Open</span></a>
+        <a class="ern" id="st-row" href="/tac/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg></span><span class="rt"><b>Stake TAC</b><small>Private on the Tacit chain · earns from every payment</small></span><span class="go o">Stake</span></a>
         <a class="ern" id="tb-row" href="/#/chains/bridge" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 8h3.7a2 2 0 0 1 0 4H9.5h4.2a2 2 0 0 1 0 4H9.5M10 8v8M11.5 6.5V8m0 8v1.5"/></svg></span><span class="rt"><b>tETH on Bitcoin</b><small><span id="tb-what">Bridge tETH to Bitcoin and hold it there: TAC each day</span><span id="tb-back"></span></small></span><span class="ra"><b id="tb-f"></b><small>TAC a day per tETH</small></span><span class="go o">Bridge</span></a>
         <a class="ern" id="tbl-row" href="/swap/#pool" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg></span><span class="rt"><b>tETH in the Bitcoin pool</b><small><span id="tbl-what">Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH</span></small></span><span class="ra"><b id="tbl-f"></b><small>TAC a day per tETH</small></span><span class="go o">Add</span></a>
+      </div>
+      <h2 class="sec">Ended <span>what they earned stays claimable</span></h2>
+      <div class="lst" id="more">
+        <details class="ern" id="lb">
+          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg></span><span class="rt"><b>Season 1</b><small>23 Sep to 21 Dec · the final standings</small></span><span class="cv" aria-hidden="true"></span></summary>
+          <div class="fm-in" id="lb-b"></div>
+        </details>
+        <details class="ern" id="pf-row">
+          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/></svg></span><span class="rt"><b>Farms</b><small>Rewards ended 19 Dec · harvest and unbond your private positions</small></span><span class="cv" aria-hidden="true"></span></summary>
+          <div class="fm-in"><div id="pf-mine"><p class="more">Your positions in the private farms.</p><button class="act" type="button" data-pf="open">Show mine</button></div></div>
+        </details>
+        <span class="ern" id="air-row"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/></svg></span><span class="rt"><b>Airdrop</b><small>Closed 20 Dec 2026</small></span></span>
       </div>
       <nav class="uses" aria-label="What you can do with TAC"><span>With TAC</span><a href="/tac/" title="Stake TAC privately on the Tacit chain">Stake</a><a href="/tac/#pay" title="Pay TAC privately on the Tacit chain">Pay</a><a href="/trade/tac/" title="Buy or sell TAC">Trade</a><a href="/#tac/pool/shield" title="Shield TAC on Bitcoin">Bitcoin</a></nav>
       <p class="tok" id="tok"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><span>TAC token</span><code><span class="full">0xA1313eb9f3A445606D9583bcAc3ebeB56a858279</span><span class="short">0xA1313e…858279</span></code><button type="button" data-copy="0xA1313eb9f3A445606D9583bcAc3ebeB56a858279" data-said="Token address copied">Copy</button><a href="https://etherscan.io/token/0xA1313eb9f3A445606D9583bcAc3ebeB56a858279" target="_blank" rel="noopener noreferrer">Etherscan ↗</a></p>
@@ -837,6 +852,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/rewards/app.js?cb=e4b1eae5"></script>
+<script type="module" src="/rewards/app.js?cb=14b5a70d"></script>
 </body>
 </html>

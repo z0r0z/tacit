@@ -295,7 +295,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     "borrow": ["Borrow", "Borrow without selling your BTC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
       ["tac", "Against TAC", "/vault/", "Paused: repay, add TAC or withdraw only."]]],
-    "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
+    "rewards": ["Rewards", "What is yours to claim, and what pays TAC today.", []]
   };
   // the More page's line for each page of the menu: short, for a tile
   const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/vault/': 'Against BTC; TAC is paused', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
