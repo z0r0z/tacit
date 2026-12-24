@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=3cb8a407">
+<link rel="modulepreload" href="/front/main.js?cb=2301e27a">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -2952,7 +2952,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=b06bf4e7">
-<script type="module" src="/chrome.js?cb=70a2e649"></script>
+<script type="module" src="/chrome.js?cb=d1051b53"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -3075,7 +3075,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><a href="#tpg-rests" data-tpg-to="tpg-rests">Forced inclusion</a></li>
       </ul>
       <p class="tpg-yield" id="tpg-yield"><a href="#tpg-earn" data-tpg-to="tpg-earn">Holders earn a share of every fee<i aria-hidden="true">→</i></a></p>
-      <p class="tpg-yield" id="tpg-sfb"><a href="/starfish/">Starfish beta is live: private ETH, TAC, DAI and wstETH<i aria-hidden="true">→</i></a></p>
+      <p class="tpg-yield" id="tpg-sfb"><a href="/starfish/">Starfish is live: private ETH, TAC, DAI and wstETH<i aria-hidden="true">→</i></a></p>
     </div>
     <div class="cl-top cl-hold" id="tpg-live" aria-label="The Tacit chain, live"><div class="cl-h"><span class="cl-v" data-s=""><span class="dot"></span><span>Reading…</span></span></div><ol class="cl-chain" aria-hidden="true"><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li></ol></div>
     <div class="tac-claim" id="tac-claim" role="region" aria-label="A claim link" hidden></div>
@@ -3169,7 +3169,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="mh-actions" role="group" aria-label="Wallet actions">
         <button type="button" data-mh-mode="send" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-payments"/></svg><span>Send</span></button>
         <button type="button" data-mh-mode="swap" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-defi"/></svg><span>Swap</span></button>
-        <a href="/starfish/?asset=tac" aria-label="Shield TAC in Starfish beta"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-shield"/></svg><span>Shield</span></a>
+        <a href="/starfish/?asset=tac" aria-label="Shield TAC in Starfish"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-shield"/></svg><span>Shield</span></a>
         <button type="button" data-mh-mode="more" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#g-more"/></svg><span>More</span></button>
       </div>
       <div id="mh-overview">
@@ -3207,10 +3207,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h2 class="sr" id="ld-h">How Tacit works</h2>
       <canvas class="ld-c wait" id="ld-c" aria-hidden="true"></canvas>
       <div class="ld-steps">
-        <div class="ld-step"><h3><span><b>txBTC</b><span class="ld-chip" data-part="txbtc"><i>Soon</i></span></span> <em>Lock your bitcoin</em></h3><p>Your BTC never leaves Bitcoin. It sits in a lock there, and you get txBTC, which stands for it inside Tacit.</p><dl><div><dt>Your BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>You hold</dt><dd>txBTC</dd></div><div><dt>Each lock</dt><dd>has its own fresh key</dd></div></dl></div>
+        <div class="ld-step"><h3><span><b>txBTC</b><span class="ld-chip" data-part="txbtc"><i>Soon</i></span></span> <em>Lock your bitcoin</em></h3><p>Your BTC never leaves Bitcoin. It sits in a lock there, and you get txBTC, which stands for it inside Tacit.</p><dl><div><dt>Your BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>You hold</dt><dd>txBTC</dd></div><div><dt>Each lock</dt><dd>has its own key, split between two makers: no one maker can spend it</dd></div></dl></div>
         <div class="ld-step"><h3><span><b>V2 bridge</b><span class="ld-chip" data-part="bridge"><i>Soon</i></span></span> <em>A proof crosses, not your coins</em></h3><p>The proof reads Bitcoin’s own blocks and shows Ethereum that your BTC is locked. Ethereum checks it for itself.</p><dl><div><dt>Custodian</dt><dd>none</dd></div><div><dt>Signers to trust</dt><dd>none</dd></div><div><dt>What crosses</dt><dd>a proof</dd></div></dl></div>
         <div class="ld-step"><h3><span><b>Bitcoin pool</b><span class="ld-chip" data-part="pool"><i>Soon</i></span></span> <em>Every note looks the same</em></h3><p>The pool for txBTC. Yours becomes a sealed note in the crowd, and only you can open it.</p><dl><div><dt>Hidden</dt><dd>how much a note holds, and whose it is</dd></div><div><dt>Public</dt><dd>what enters or leaves the pool</dd></div><div><dt>Who can change the rules</dt><dd>nobody</dd></div></dl></div>
-        <div class="ld-step"><h3><span><b>Starfish</b><a class="ld-chip live" data-part="starfish" href="/starfish/" aria-label="Starfish: Beta"><i>Beta</i></a></span> <em>Private money that earns</em></h3><p>Starfish is the V2 pool, live on Ethereum. Each spend and each exit leaves a fee in it, so the notes that stay are worth more.</p><dl><div><dt>Holds today</dt><dd>ETH, TAC, DAI and wstETH</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-to" href="/starfish/">Open Starfish <span aria-hidden="true">→</span></a></div>
+        <div class="ld-step"><h3><span><b>Starfish</b><a class="ld-chip live" data-part="starfish" href="/starfish/" aria-label="Starfish: Live"><i>Live</i></a></span> <em>Private money that earns</em></h3><p>Starfish is the V2 pool, live on Ethereum. Each spend and each exit leaves a fee in it, so the notes that stay are worth more.</p><dl><div><dt>Holds today</dt><dd>ETH, TAC, DAI and wstETH</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-to" href="/starfish/">Open Starfish <span aria-hidden="true">→</span></a></div>
         <div class="ld-step"><h3><span><b>Taxis</b><a class="ld-chip live" data-part="taxis" href="/taxis/" aria-label="Taxis: Demos"><i>Demos</i></a></span> <em>A proof opens the lock</em></h3><p>Taxis locks bitcoin to a fact, not to a person. When the fact is true on Ethereum, a proof of it opens the lock on Bitcoin.</p><dl><div><dt>What opens it</dt><dd>a proof about Ethereum or Bitcoin</dd></div><div><dt>Oracle or signers</dt><dd>none</dd></div><div><dt>On mainnet today</dt><dd>small, experimental demos</dd></div></dl><a class="ld-to" href="/taxis/">Open Taxis <span aria-hidden="true">→</span></a></div>
         <div class="ld-step"><h3><span><b>BTC</b></span> <em>Leave whenever you want</em></h3><p>Turn txBTC back into BTC, on Bitcoin. Or send it to anyone, privately.</p><dl><div><dt>Back on Bitcoin</dt><dd>real BTC</dd></div><div><dt>Who can freeze it</dt><dd>nobody</dd></div><div><dt>If a pool ever stops</dt><dd>notes can still leave, after a wait</dd></div></dl></div>
       </div>
@@ -3255,7 +3255,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h2>Make the move to V2</h2>
       <p>V1 is still safe today, but its proofs would not hold against a quantum computer. V2 checks every block with hash-based proofs, which have no known quantum attack.</p>
       <div class="ld-go"><a class="btn ld-open" data-move="deposit" href="/starfish/">Deposit to V2</a><a class="btn ghost ld-open" data-move="from" href="/starfish/?move=tac">Move from V1</a></div>
-      <p class="ld-note" id="ld-note">Each coin has a deposit cap, raised in steps as V2 grows. Moving from V1 works for TAC today.</p>
+      <p class="ld-note" id="ld-note">Moving from V1 works for TAC today.</p>
     </div>
   </div>
   </main>
@@ -3465,7 +3465,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=3cb8a407"></script>
+<script type="module" src="/front/main.js?cb=2301e27a"></script>
 <script type="module" src="/lander/lander.js?cb=8375b342"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>

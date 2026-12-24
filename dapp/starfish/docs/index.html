@@ -247,6 +247,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <li><a href="#glance">At a glance</a></li>
           <li><a href="#flow">How a payment moves</a></li>
           <li><a href="#leaders">Who lands a block</a></li>
+          <li><a href="/starfish/leaders/">Run a leader</a></li>
           <li><a href="#privacy">What is visible</a></li>
           <li><a href="#exits">Your exits</a></li>
           <li><a href="#contract">What the contract enforces</a></li>
@@ -291,7 +292,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="leaders" aria-labelledby="h-leaders">
           <p class="label">03 / Leaders</p>
           <h2 id="h-leaders">Who lands a block.</h2>
-          <p class="intro">The Turns contract names the leader in turn. That leader goes first after each block, and if it doesn't deliver, anyone can.</p>
+          <p class="intro">The Turns contract names the leader in turn. That leader goes first after each block, and if it doesn't deliver, anyone can. Who leads now, how often blocks land and how to take a seat are on the <a href="/starfish/leaders/">leaders page</a>.</p>
           <div class="split">
             <div class="panel"><h3>In turn</h3><ul><li>For 20 minutes after each landing (the chain's <code>WINDOW</code>), only the leader in turn may land the next block.</li><li>The leader picks the address that receives the tips above the base fee.</li><li>A block must land within an hour of its timestamp, so it can't be held back and landed late.</li></ul></div>
             <div class="panel"><h3>Open to anyone</h3><ul><li>Once 20 minutes pass with no new block, anyone may land one.</li><li>If a queued entry has waited its forced delay plus that window, anyone may land a block that includes it, even during the leader's turn.</li><li>Every block needs both proofs, whoever lands it.</li></ul></div>

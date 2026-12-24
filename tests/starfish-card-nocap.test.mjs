@@ -66,38 +66,48 @@ const FINITE = ['1500000000000', '75000000000000', '15000000000000', '3000000000
 const rows = () => [...$('sfc-caps').querySelectorAll('li')].map((li) => li.textContent);
 const absurd = (s) => !/\d{7,}|e\+|Infinity|NaN|184467/.test(s);
 
-test('the helpers: the u64 maximum is no cap, a finite cap is one, a round needs real room', async () => {
+test('the helper: a round needs real room', async () => {
   await load(FINITE);
-  assert.equal(lib.hasCap(U64), false);
-  assert.equal(lib.hasCap('18446744073709551614'), true);
-  assert.equal(lib.hasCap('0'), false);
-  assert.equal(lib.hasCap(undefined), false);
-  assert.equal(lib.hasCap(FINITE[0]), true);
   for (const bad of [0, -1, NaN, Infinity, 1.8e11, 1e9]) assert.equal(lib.roundHasRoom(bad), false, String(bad));
   for (const ok of [0.01, 12, 150, 1e6]) assert.equal(lib.roundHasRoom(ok), true, String(ok));
 });
 
-test('finite caps: four rows with their bars, as before', async () => {
+test('finite caps: one row per asset with its pool total, no cap and no bar', async () => {
   await eventually(() => assert.equal($('sfc-caps').hidden, false));
   const r = rows();
   assert.equal(r.length, 4);
-  assert.match(r[0], /108 \/ 15k ETH/);
-  assert.match(r[1], /108 \/ 750k TAC/);
-  assert.equal($('sfc-caps').querySelectorAll('i').length, 4);
+  assert.match(r[0], /^108 ETH$/);
+  assert.match(r[1], /^108 TAC$/);
+  assert.ok(r.every((t) => !/\//.test(t)));
+  assert.equal($('sfc-caps').querySelectorAll('i').length, 0);
+  assert.equal($('sfc-capnote').hidden, true);
 });
 
-test('every asset with no cap: the list is hidden and empty, no absurd number anywhere on the card', async () => {
+test('every asset with no cap: the same four totals, no absurd number anywhere on the card', async () => {
   await load([U64, U64, U64, U64]);
-  await eventually(() => { assert.equal($('sfc-caps').hidden, true); assert.equal($('sfc-caps').children.length, 0); });
+  await eventually(() => { assert.equal($('sfc-caps').hidden, false); assert.equal(rows().length, 4); });
+  assert.ok(rows().every((t) => !/\//.test(t)));
   assert.equal($('sfc-capnote').hidden, true);
   assert.ok(absurd(document.querySelector('.sfc').textContent), document.querySelector('.sfc').textContent.slice(0, 400));
 });
 
-test('one asset with no cap: the other three still show', async () => {
+test('a mix of capped and uncapped assets: all four totals show', async () => {
   await load([FINITE[0], U64, FINITE[2], FINITE[3]]);
-  await eventually(() => assert.equal(rows().length, 3));
-  assert.ok(rows().every((t) => !/TAC/.test(t)));
+  await eventually(() => assert.equal(rows().length, 4));
   assert.ok(rows().every(absurd));
+});
+
+test('the total in dollars: priced from ETH, wstETH, TAC and DAI together, and hidden until every price is read', async () => {
+  await load(FINITE);
+  const px = { tacEth: 0.0004, wstEth: 1.2, daiPerEth: 1500 };
+  const pools = [{ key: 'eth', have: 100 }, { key: 'wsteth', have: 10 }, { key: 'tac', have: 500000 }, { key: 'dai', have: 150000 }].map((r) => ({ a: { key: r.key }, have: r.have }));
+  // 100 + 10 x 1.2 + 500,000 x 0.0004 + 150,000 / 1,500 = 100 + 12 + 200 + 100 = 412 ETH, at 1,500 DAI each
+  assert.equal(Math.round(lib.tvlUsd(pools, px)), 412 * 1500);
+  assert.equal(lib.tvlUsd(pools, null), null);
+  assert.equal(lib.tvlUsd([], px), null);
+  assert.equal(lib.usdText(412 * 1500), '$618k');
+  assert.equal(lib.usdText(2_340_000), '$2.34M');
+  assert.equal(lib.usdText(5400), '$5,400');
 });
 
 const round1 = { number: 3, opened: 1, start: 3, end: 2, roomEth: 150, filledEth: 40 };
@@ -117,7 +127,8 @@ for (const [name, roomEth] of [['no room (the caps are gone)', 0], ['a room of b
     await eventually(() => assert.match($('sfc-boost').textContent, /points now/));
     const t = $('sfc-boost').textContent;
     assert.match(t, /2\.00×/);
-    assert.match(t, /Earlier deposits are topped up to any higher later rate\./);
+    assert.match(t, /Earlier deposits earned more, and every deposit keeps the rate it earned at\./);
+    assert.doesNotMatch(t, /round \d/i);
     assert.doesNotMatch(t, /of room filled|cap raise|NaN|Infinity/);
     assert.equal($('sfc-boost').querySelectorAll('.bar').length, 0);
     assert.ok(absurd(t));

@@ -17,7 +17,7 @@ export const PARTS = {
   bridge: { name: 'V2 bridge', address: null, page: null, word: 'Live' },
   pool: { name: 'Bitcoin pool', address: null, page: null, word: 'Live' },
   // Starfish IS V2's pool for ETH, TAC, DAI and wstETH, and is live; `pool` is the one txBTC and Tacit's own assets go into (contracts/poolv2), which is not
-  starfish: { name: 'Starfish', address: '0x000000000000001a8f86d612db457d7c0252a282', page: '/starfish/', word: 'Beta' },
+  starfish: { name: 'Starfish', address: '0x000000000000001a8f86d612db457d7c0252a282', page: '/starfish/', word: 'Live' },
   taxis: { name: 'Taxis', address: null, page: '/taxis/', word: 'Demos', open: true },
 };
 
@@ -25,5 +25,5 @@ export const PARTS = {
 export const MOVES = {
   deposit: '/starfish/',
   from: '/starfish/?move=tac',
-  note: 'Each coin has a deposit cap, raised in steps as V2 grows. Moving from V1 works for TAC today.',
+  note: 'Moving from V1 works for TAC today.',
 };
