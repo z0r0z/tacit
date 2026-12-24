@@ -4,7 +4,7 @@ export const takeSatsAt = (feeRate) => 546 + Math.ceil(TAKE_VB * feeRate * 2);
 const FEE_WARM_MS = 30000;
 
 import { makeWatchdog } from './fastbridge-watch.js';
-import { makeEthereumLocker, confValue } from './fastbridge-el.js';
+import { makeEthereumLocker, confValue, EL_ENDED } from './fastbridge-el.js';
 import { isSats } from './adaptor-xswap.js';
 import { deriveLock } from './adaptor-btc-lock.js';
 import { secp, sha256, hmac, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
@@ -110,7 +110,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
   return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
 }
 
-const TERMINAL = new Set(['done', 'refunded', 'rejected', 'aborted', 'lost']);
+const TERMINAL = new Set([...EL_ENDED, 'rejected']);      // (no module writes 'rejected' now; a record kept from before may hold it)
 const DAY = 86400;
 const isId = isQuoteId;
 const cannotTake = () => Object.assign(new Error('the provider cannot take that amount right now'), { status: 400 });

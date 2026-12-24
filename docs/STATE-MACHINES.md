@@ -1,7 +1,8 @@
 # State machines in the app
 
 A map of every flow in `dapp/` that has states: where the state is kept, which module moves it, and which other places read it
-again. It was made by reading the code on 2026-11-27 (main at `e6889cef6`; the branch has since taken main to `ab3b2948e`, and only the flows the test holds were read again; the front page's code, where this map says "the front page", is `dapp/front/main.js` since 2026-11-28). Names are given as identifiers, not line numbers, so
+again. It was made by reading the code on 2026-11-27 (main at `e6889cef6`; the branch has since taken main to `ab3b2948e`, and only the flows the test holds were read again; the front page's code, where this map says "the front page", is `dapp/front/main.js` since 2026-11-28).
+On 2026-12-23 Starfish, the new front page and the flows added since were read and added, and the findings below were checked. Names are given as identifiers, not line numbers, so
 the map survives edits; search for the identifier.
 
 Read this before changing a flow, whether you are a person or an agent. Then run:
@@ -42,14 +43,18 @@ Nothing in this rule changes how a flow runs. It is safe to apply one flow at a 
 
 | Flow | Owner | States | Copies held |
 | --- | --- | --- | --- |
-| Fast swap, Bitcoin-locker side | `dapp/fastbridge-bl.js` `phase` | built, broadcast, offered, claiming, claimed, refund-wait; over: done, refunded, counter-took, aborted | 9 (client `TERMINAL` and `SAYS`, fast page `DONE_PHASES`, the front page's list, pair `FWD_END`, `TERMINAL_COINS`, `FWD_SAYS`, the regular bridge's `FAST_ENDED`, reverse provider `TERMINAL`) |
-| Fast swap, Ethereum-locker side | `dapp/fastbridge-el.js` `phase` | accepted, locking, locked, offered, taking, refunding; over: done, refunded, aborted, lost | 7 (reverse client `TERMINAL` and `SAYS`, pair `REV_END` and `REV_SAYS`, provider `TERMINAL`, `fast/wire.js` `TERMINAL`, `fast/app.js` `ENDED`) |
+| Fast swap, Bitcoin-locker side | `dapp/fastbridge-bl.js` `phase` | built, broadcast, offered, claiming, claimed, refund-wait; over: done, refunded, counter-took, aborted | `BL_ENDED` is said once and imported by the client and the pair. Held: client `SAYS`, pair `FWD_SAYS`, fast page `DONE_PHASES`, two lists on the front page, `FAST_ENDED`, reverse provider `TERMINAL` |
+| Fast swap, Ethereum-locker side | `dapp/fastbridge-el.js` `phase` | accepted, locking, locked, offered, taking, refunding; over: done, refunded, aborted, lost | `EL_ENDED` is said once and imported by the reverse client, the pair and the provider. Held: reverse client `SAYS`, pair `REV_SAYS`, `fast/wire.js` `TERMINAL`, `fast/app.js` `ENDED` |
 | Bridge, Bitcoin to Ethereum | `dapp/burndep-ux.js` `stage` | 20 stages on two paths; held: not-recorded, stopped, recovered; over: minted, reclaimed | 7 (`IN_DONE`, `IN_HELD`, `BR_AT` and `IN_AT`, `WAITS` and `BR_WAIT`, classic `_BURNDEP_STAGE_LABEL`) |
 | Bridge, Ethereum to Bitcoin | `dapp/crossout-ux.js` `stage` | settling, settled, covered, mint-signed, mint-submitted, mint-confirmed, mint-rejected; over: minted | 1 (`OUT_AT`, said once in `bridge/track.js`) |
-| Storage keys written out in several files | | `tacit-lite-bridge-plan-v1` (3 files), `tacit-burndep-bridge-v1` (4), `tacit-swap-later-v1` (2) | each file still has the key |
+| Swap that finishes later | `dapp/swap/later.js` `state` | depositing, waiting, swapping, unsure, shielding; held: held; over: done, stopped | `LATER_OVER`, `LATER_CHIP` |
+| BTC payment from the pool | `dapp/pay/index.html` `state` | posting, out, ready, listed; held: unsold; over: paid, gone | `POOL_SAY` and two lists in the page |
+| Starfish row | `dapp/starfish/wallet/activity.js` `state`, and `standing` in the wallet | open, sent, waiting, restarting, resending, stalled; held: held, reclaimable; over: landed, refused, failed, superseded, notmade | `OPEN`, and `KEPT_ROWS`, `ENDED`, `CALM` in the card |
+| Activity list | `dapp/activity.js` `status` | pending, proving, open, sending; over, by kind: proven, settled, confirmed, failed, unknown, stale | `RANK`, `statuses`, the vault's `JOB_SAYS` |
+| Storage keys written out in several files | | `tacit-lite-bridge-plan-v1` (3 files), `tacit-burndep-bridge-v1` (4), `tacit-swap-later-v1` (2), `tacit-lite-activity-v1` (2), `tacit-stage-recipes-v1` (2) | each file still has the key |
 
 Differences the test knows and lets stand, each with its reason in `tests/flow-states.mjs`: the reverse provider's `TERMINAL`
-has no `aborted` (its lock has no quote expiry); three lists for the Ethereum locker carry `rejected`, which no module writes;
+has no `aborted` (its lock has no quote expiry); two lists for the Ethereum locker carry `rejected`, which no module writes;
 the front page's `BR_WAIT` has no `traced`; the classic app's label table has no words for a bridge that is over.
 
 ## Every flow, by area
@@ -169,6 +174,39 @@ Also: the mixer's pending records; the send tab's `_pendingSend`; the govern tab
 
 Also: relay stake rows (`STATE_TEXT`); `PENDING` in `prove/ops.js`; `planRedeem`; etch and shop tabs; rewards claim states; airdrop status; the recover slot `shape`; `P.mode` in `relay/prove.js`; node state on /nodes/; the service worker's install and activate.
 
+### Starfish (`dapp/starfish/`)
+
+`W` is `wallet/starfish-v2-wallet.js`, `V2` is `wallet/starfish-v2.js`. Nothing outside this folder reads these records.
+
+1. **Row in the card's list**: `state` in localStorage `tacit-v2-activity:<address>` (see table). Stored by `addRow`, `settleRows`, `markNotMade`; `standing` in `W` lays restarting, resending, stalled, held over it as it is drawn. Held by the test.
+2. **Kept spend**: `status` queued, pending, waiting, unsent, refused, landed in `tacit-v2-pending:<address>`, with `leader`, `onChain`, `reclaimAt`, `forced`. Moved by `announce`, `waitReceipt`, `reconcilePending`, `resendRow`, `force`, `reclaim`.
+3. **Progress on the wallet page**: `ui.progress.stage` sending, accepted, retrying, restarting, forced, landed, refused (`V2`); words in `progressPanel`. Memory only.
+4. **Swap on the way out**: `status` saved, announced, done in `tacit-v2-intents:<address>`; what is shown (waiting, short, ready, refundable, done) is worked out by `intentStatus`.
+5. **Gift link**: sending, sent, failed in `tacit-starfish-gifts-v1:<address>` (`wallet/gift.js`); the claimer's `S.phase` bad, pin, opening, looking, open.
+6. **TAC and Tornado moves**: no state word; `steps()` in `wallet/move.js` and `wallet/tornado.js` works the step out from the record and the chain.
+7. **Emergency exit**: worked out by `exodusStatus`: open, frozen, committed, bound, elsewhere, payable; words in `exodusStage`.
+8. **Is the chain alive**: `liveness` in `tracker-core.js`: idle, ok, slow, stalled.
+
+### The front page's opening
+
+1. **Where the menu is**: `data-menu="top"` on `<html>` while the page is at its top; without it the side menu shows (`front/menu.js`, from the scroll position). The picture's soft edge follows it (`--ld-from`, `--ld-to`).
+2. **Opening words or the card**: `.hx-on` (the card is up) and `.hx-turn` (the coins are turning into it) on `<html>`. Set by `front-route.js` before the first paint and by `front/main.js`; `lander/lander.js` takes them off.
+3. **The scroll story**: one number, the scroll position, drawn by `lander/scene.js`. It keeps nothing, so it cannot be left half way.
+
+### Added since the first reading
+
+- **Bitcoin pool add and remove** (switched off): `state` waiting, added, removed, refunded, passed in `tacit-btc-pool-adds-v1` (`swap/bitcoin-pool.js`).
+- **cBTC redeem**: `planRedeem().step` unknown, buy, bridge, arriving, ready, toobig, done, gone, unminted, worked out each time (`cbtc-redeem.js`); worded twice, `redeemPanel` and `hxRdPaint`.
+- **Limit orders**: `tacit-trade-limit-v1` (`trade/limit.js`) and `tacit-eth-limit-v1` (`evm-trade-tile.js`).
+- **Private swap payout**: `tries`, `run`, `why` in `tacit-swap-payouts-v1` (`swap/card.js`, `payoutTick`).
+- **PQ backup**: `S.phase` in `pq/app.js`; one file, no copies.
+- **Signet mint**: `mintState` in `praxis/signet/mint.js`: open, booking, pay, seen, ready, taken, minted.
+- **Shop orders and collection requests**: `C.chain.state` (`cards-private.js`), `REQUEST_STATES` (`shop/collection-requests.js`, declared).
+- **USDT round trip**: `trace().state` in `tasks/inspect.js`; each state carries its own words, a good pattern.
+- **Pool v2 relay job** (behind `?poolv2=1`): queued, signed, sent, landed, failed, refused, unknown (`pool-v2/relay.js`).
+
+Not read again on 2026-12-23: `fast/*`, `govern/app.js`, `recover/*`, `prove/phase1.js`, `tacit-chain-*`. `farm/zap.js`, named under Other pages 11, is gone; where its steps went was not traced.
+
 ## Findings
 
 ### Fixed here
@@ -205,26 +243,38 @@ The row's buttons did not change: each of these already had its button. The same
 - The classic app's toast after a bridge step shows the bare stage when the step ends the bridge (`_BURNDEP_STAGE_LABEL[after.stage] || after.stage`).
 - `rejected` is in three lists of ended phases for the Ethereum locker and is written nowhere.
 
-### Reported from reading, not checked
+### Fixed on 2026-12-23
 
-Each is worth a look before it is believed.
+Words, lists and one double press. Nothing here changes what is signed or sent.
 
-- Activity: `okStatus` / `badStatus` leave out `proven`, which `ENDS.job` counts as an end, so an op whose main job is `proven` may stay `proving`.
-- Bridge in: a deposit-path record that reaches `not-recorded` may have no button and no timer that moves it.
-- Swap later: `plan.held` (made as held) and `state === 'held'` (the shield failed) are different things with one name; the chip shows nothing for the second.
-- Bitcoin lane: a `waiting` send is kept until dismissed.
-- /pay/: an `unsold` pool payment can be listed again but not dismissed.
-- /tasks/: `void` has no retry.
-- `succinct-net.js`: `VALIDATION_FAILED` is not treated as a failure.
-- Classic: `_MINT_STAGES` and `_BURN_STAGES` have keys the builders no longer emit, so those steps show raw text.
-- Classic ETH to tETH: a pipeline reopened at `btc_confirm` may not start its poll again until a reload.
-- `pair-keep.js` `LOCKED` leaves out `locked`.
+- **Swap later**: "Check it" said "It did not go through" for a swap that had gone through and only had to be made private. A swap whose last step failed wore no word; it says "Needs a look".
+- **Starfish**: a send or withdrawal was told "Your deposit is safe" while the leader restarted. The amount on its way vanished from the balance meanwhile. "Take it back" could be pressed twice while Ethereum was still taking the first. A refusal was said twice on the wallet page.
+- **/tasks/**: a hash the service had turned down, or one pasted with the wrong chain, was ignored when pasted again. It is asked about again.
+- **Vault**: the line stayed on "The relay is proving it" while the relay was already sending it.
+
+### Confirmed, and waiting for a decision
+
+These touch when money may be sent, taken back or asked for again.
+
+- **Starfish, no leader for 7 days**: a deposit may be taken back, and neither page offers it: `standing` says stalled, `progressPanel` says restarting, and both show only Resend.
+- **Starfish, frozen chain with the leader down**: the wallet page says "take it back below" and draws no button. The card never learns the chain is frozen (`reconcilePending` returns it, `view` drops it).
+- **Starfish, a swap out whose withdrawal never left**: it says it waits for its block for up to six hours (`exitAndCall` keeps the row before `spendTo`).
+- **Starfish, an unsent spend**: the message says "send it again" and there is no button for it.
+- **Starfish gift**: one left at `sending` by a closed tab keeps saying "Not finished".
+- **Activity**: an operation proved but not sent before the page closed stays "In progress" for ever (`opSync` has no answer for `proven`). Ending it too early invites a second try while another tab may still send the first.
+- **Bridge in**: a deposit-path bridge at `not-recorded` offers no Recover on the front page. The classic app does.
+
+### Looked at, not faults
+
+- A `waiting` send on the Bitcoin lane is kept on purpose, and has a way out once the transaction is lost.
+- An `unsold` pool payment cannot be dismissed because its TAC sits at the sale key. A plain Done would lose the way to it.
+- The classic bridge's old step names and its `btc_confirm` poll cannot be reached while `live` is false.
+- `LOCKED` in `pair-keep.js` leaves out `locked`; such a swap is found again from its sealed memo, and adding it would stop that.
+- `VALIDATION_FAILED` in `succinct-net.js`: not settled. The wait ends at the request's deadline either way.
 
 ## What is worth doing next
 
-In order of what a holder gains:
-
-1. Export the ended lists from `fastbridge-bl.js` and `fastbridge-el.js` and import them in the places that repeat them: the test holds eleven such lists, and the list written out inside `nodesWait` in `fastbridge-pair.js` is one more.
-2. Add each flow above that keeps a record (swap later, sell offer, pool payment, payment request) to `tests/flow-states.mjs` as it is next touched.
+1. Decide the list above, the two Starfish take-backs first.
+2. Sell offer (`btc-market.js`) and payment request (`/pay/eth/`): give each one declared table of words, then hold it in `tests/flow-states.mjs`.
 
 Left as it is on purpose: when a bridge to Bitcoin is the holder's turn, on the front page (see Findings).

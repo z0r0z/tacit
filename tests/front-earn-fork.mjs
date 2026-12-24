@@ -6,6 +6,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, WEB = 25000 + Math.floor(Math.random() * 1000), ANVIL = 8700 + Math.floor(Math.random() * 90);
@@ -57,7 +58,7 @@ try {
   });
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
-  await page.goto(`http://127.0.0.1:${WEB}/`, { waitUntil: 'load' });
+  await openCard(page); await page.goto(`http://127.0.0.1:${WEB}/`, { waitUntil: 'load' });
   await page.waitForTimeout(2500);
   await page.click('#hx-tab-earn'); await page.waitForTimeout(1500);
   const ethBefore0 = BigInt((await rpc('eth_getBalance', [USER, 'latest'])).result);

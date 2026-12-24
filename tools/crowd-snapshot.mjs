@@ -527,7 +527,7 @@ header{display:flex;align-items:center;justify-content:space-between}
 }
 await card(crowd);
 
-// ── the faces: under the number here, and the preview on the front page ──
+// ── the faces: under the number here, and the count on the front page ──
 const asset = (url) => `${url}?v=${sha8(readFileSync(join(ROOT, 'dapp', ...url.slice(1).split('/'))))}`;
 const avatars = readdirSync(join(DIR, 'avatars')).filter((f) => /\.(png|jpg)$/.test(f)).sort().map((f) => ({ src: asset(`/crowd/avatars/${f}`), round: true }));
 const zorgs = [42, 7, 1337, 2500, 100].map((id) => ({ src: asset(`/crowd/art/zorg-${id}.svg`) }));
@@ -536,19 +536,7 @@ const pics = (list, size) => list.map((f) => `<img src="${f.src}" alt="" width="
 put('faces', `<div class="faces" aria-hidden="true">${pics([...avatars, ...zorgs, ...zombis], 52)}</div>`);
 
 const FRONT = join(ROOT, 'dapp', 'index.html');
-const cwTile = (key, art, n, words) => `    <li><a href="/crowd/#${key}"><span class="cw-art" aria-hidden="true">${art}</span><b>${n}</b><span class="cw-w">${words}</span></a></li>`;
-const logos = ['src-co.svg', 'dnzn-labs.png'].map((f) => ({ src: asset(`/crowd/logos/${f}`) }));
-const front = `<section class="cw" aria-labelledby="cw-h">
-  <div class="cw-h"><h2 class="ig-k" id="cw-h">Community</h2><a href="/crowd/">${num(crowd)} in the crowd →</a></div>
-  <ul class="cw-l">
-${[
-    cwTile('code', pics(avatars.slice(0, 5), 36), num(attr('people')), 'GitHub contributors'),
-    cwTile('nodes', pics(logos, 36), num(logos.length), 'nodes: SRC CO and DNZN LABS'),
-    cwTile('swarm', pics(zorgs, 36), num(attr('swarm')), 'in the prover swarm'),
-    cwTile('nfts', pics(zombis, 36), num(attr('nfts')), 'NFT wearers'),
-  ].join('\n')}
-  </ul>
-</section>`;
+const front = `<a href="/crowd/">Crowd <small>${num(crowd)}</small></a>`;      // a line in the front page's foot
 const home = readFileSync(FRONT, 'utf8');
 const mark = blockRe('crowd-preview');
 if (!mark.test(home)) throw new Error('the front page has no crowd-preview markers');

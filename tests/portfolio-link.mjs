@@ -68,7 +68,7 @@ try {
       await page.click('#ws-in [data-in="paste"]');
       await page.fill('#ws-hex', KEY);
       await page.click('#ws-in [data-in="key"]');
-      await page.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
+      await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
       await page.waitForFunction(() => document.querySelectorAll('#ppg-body [data-pf-open]').length > 0 && !document.querySelector('dialog.sheet[open]'), null, { timeout: 30000 }).catch(() => {});
       s = await state(page);
       ok(s.view === 'portfolio' && !s.sheets && s.hash === '#portfolio', `once the key is open the page is there, the sheet gone, the address its link (${s.hash}, sheets ${s.sheets || 'none'})`);
@@ -130,7 +130,7 @@ try {
     await page.goto(BASE + '/vault/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector(headLink, { timeout: 30000 });
     const first = await page.$eval('.sn > a', (a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).catch(() => '');
-    ok(first === 'Portfolio:/#portfolio', `the header's first section on another page is Portfolio (${first})`);
+    ok(first === 'Home:/', `the header's first section on another page is Home (${first})`);
     await page.click(headLink);
     await page.waitForURL((u) => new URL(u).pathname === '/', { timeout: 30000 }).catch(() => {});
     const sheet = await page.waitForSelector('#sheet-wallet[open] #ws-in', { timeout: 30000 }).then(() => true, () => false);
