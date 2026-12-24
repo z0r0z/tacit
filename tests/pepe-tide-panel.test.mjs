@@ -25,6 +25,10 @@ const chain = {
     reads.push([m, p?.[0]?.to]);
     if (m === 'eth_call' && SPX_ADDRS.has(lc(p?.[0]?.to))) throw new Error('read of an SPX contract');
     if (m === 'eth_getCode') return '0x6001';
+    // an exit is planned at a reference block (tide-lp.js planLeave): a head, its block's time, and the slot zap's quote at that block
+    if (m === 'eth_blockNumber') return '0x' + (8n * (4093n * 9000n + 990n) + 3n).toString(16);
+    if (m === 'eth_getBlockByNumber') return { timestamp: '0x' + Math.floor(Date.now() / 1000).toString(16) };
+    if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { return '0x' + word(5n * 10n ** 14n); }
     if (m === 'eth_call') return '0x' + word(1);
     if (m === 'eth_getTransactionReceipt') return { status: '0x1' };
     throw new Error('unexpected ' + m);
@@ -56,7 +60,9 @@ const wallet = {
   sendable: async (id) => ({ send: id === 2 ? 1000n : 0n }),
   pending: async () => pendingRows, reclaim: async (id) => { calls.reclaim = id; return { outcome: 'mined' }; },
   register: async () => ({ short: 'tacit2:' + 'ab'.repeat(32) }), shortAddress: async () => 'tacit2:' + 'ab'.repeat(32),
-  exitPays: async (id, v) => v - 1n,
+  // the real wallet's exitTrim at one unit a share less one of exit fee, and its key's salts
+  exitTrim: async (id, u, mod, r) => { for (let x = BigInt(u); x > 1n; x--) if ((x - 1n) % BigInt(mod) === BigInt(r)) return { shares: x, paid: x - 1n, heldShares: BigInt(u) - x, heldUnits: BigInt(u) - x }; return null; },
+  exitSalt: async (k) => '0x' + (BigInt(k) + 0x5a17n).toString(16).padStart(64, '0'),
   zapDeposit: async (id, units, o) => {
     calls.deposit.push([id, units, o]);
     if (o.confirm && !o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more })) throw new Error('Cancelled. Nothing was sent.');
