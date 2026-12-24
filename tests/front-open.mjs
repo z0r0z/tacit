@@ -169,7 +169,7 @@ try {
       await page.mouse.wheel(0, -400); await page.waitForFunction(() => scrollY === 0); await page.waitForTimeout(100); await still();
       const back = await at();
       ok(back.top && !back.side, 'and back across the top at the top');
-      await page.click('header.top .sn > a[href="/#/defi"]'); await page.waitForFunction(() => document.documentElement.dataset.sec);
+      await page.evaluate(() => { location.hash = '#/defi'; }); await page.waitForFunction(() => document.documentElement.dataset.sec);   // a view the card opens (no DeFi link in the header since 12-24)
       const view = await at();
       ok(view.side && !view.top, 'a view of the app has it at the side at once');
       ok(!errors.length, `menu: no page errors ${errors[0] || ''}`);

@@ -11367,12 +11367,12 @@ await step('tradelinks', async () => {
       const seen = await p.evaluate(() => {
         const vis = (s) => { const e = document.querySelector(s); if (!e) return false; const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= window.innerWidth + 1; };
         const list = (s) => [...document.querySelectorAll(s)].map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' ');
-        return { sections: vis('.sn > a[href="/#/defi"]') && vis('.sn > a[href="/rewards/"]'), bar: [...document.querySelectorAll('nav.bn a')].filter((a) => a.getBoundingClientRect().width > 0).map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' '), menu: vis('.sn .sm > summary'), order: list('.sn > a:not(.sa)'), more: list('.sm-p a:not(.pr)'), all: list('.sm-p a'), tile: !!document.querySelector('#tac a[href^="/trade/tac/"]'),
+        return { sections: vis('.sn > a[href="/#portfolio"]') && vis('.sn > a[href="/rewards/"]') && !document.querySelector('.sn > a[href="/#/defi"], .sn > a[href="/#/payments"]'), bar: [...document.querySelectorAll('nav.bn a')].filter((a) => a.getBoundingClientRect().width > 0).map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' '), menu: vis('.sn .sm > summary'), order: list('.sn > a:not(.sa)'), more: list('.sm-p a:not(.pr)'), all: list('.sm-p a'), tile: !!document.querySelector('#tac a[href^="/trade/tac/"]'),
           chip: (() => { const l = document.getElementById('wallet-label'); return !!l && l.scrollWidth <= l.clientWidth + 1 && l.clientWidth >= 30; })(), foot: [...document.querySelectorAll('footer.sf nav a')].map((a) => a.getAttribute('aria-label')).join(', '),
           scroll: document.documentElement.scrollWidth > window.innerWidth + 1 };
       });
       ok(seen.menu, `tradelinks (${name}): the header has its menu in view`);
-      const SECTIONS = 'Portfolio:/#portfolio Pay:/#/payments DeFi:/#/defi Bridge:/#/chains Borrow:/vault/ Rewards:/rewards/';
+      const SECTIONS = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/';
       if (name === 'desktop') ok(seen.sections && seen.order === SECTIONS, `tradelinks (${name}): and the six sections beside it (${seen.order})`);
       else ok(!seen.sections && seen.bar === 'Portfolio:/#portfolio Pay:/#/payments DeFi:/#/defi Bridge:/#/chains More:/#/menu' && seen.all.startsWith('Borrow:/vault/ Rewards:/rewards/ Assets:/assets/ '), `tradelinks (${name}): four sections and More are the bar at the foot, the other two first in the menu (${seen.bar} | ${seen.all})`);
       ok(seen.more === 'Assets:/assets/ TAC:/tac/ Trade:/trade/tac/?src=menu Pay pool:/pay/ Etch:/etch/ Shop:/shop/ FACE:/face/ Prove:/prove/ Tasks:/tasks/ Praxis:/praxis/', `tradelinks (${name}): and, under the menu, the pages no section is (${seen.more})`);
