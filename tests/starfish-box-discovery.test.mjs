@@ -55,24 +55,25 @@ for (const network of ['alpha', 'beta']) {
   assert.equal(current, targets[0]);
   const counters = Array.from(wallet.counters());
   writes.length = 0;
-  let partial = true, stall, mismatch = false, live = word(33), token = word(22);
+  let failHeld = true, failCode = true, failOwed = true;
+  let stall, mismatch = false, live = word(33), token = word(22);
   const calls = [];
   const rpc = async (method, [arg, block]) => {
     calls.push(method);
     assert.equal(block, 'latest');
-    if (method === 'eth_getCode') return arg === targets[4] ? '0x6000' : partial && arg === targets[7] ? null : '0x';
+    if (method === 'eth_getCode') return arg === targets[4] ? '0x6000' : failCode && arg === targets[7] ? null : '0x';
     assert.equal(method, 'eth_call');
     if (arg.to === contracts.boxes) return arg.data === '0x2a92ee8b' ? live : mismatch ? word(99) : token;
     if (stall) await stall;
     const box = '0x' + arg.data.slice(-40);
     if (arg.data.startsWith('0xdf18e047')) {
       assert.equal(BigInt(arg.to), 33n);
-      if (partial && box === targets[6]) throw Error('unavailable');
+      if (failOwed && box === targets[6]) throw Error('unavailable');
       return word(box === prior ? 1000n * 10n ** 18n : 0);
     }
     assert.equal(BigInt(arg.to), 22n);
     assert.match(arg.data, /^0x70a08231/);
-    return partial && box === targets[5] ? '0x' : word(box === targets[7] ? 1 : 0);
+    return failHeld && box === targets[5] ? '0x' : word(box === targets[7] ? 1 : 0);
   };
   const dom = new JSDOM(source('index.html').toString());
   globalThis.document = dom.window.document;
@@ -98,7 +99,7 @@ for (const network of ['alpha', 'beta']) {
   assert.match(rows()[7], /0\.000000000000000001 TAC/);
   assert.match(rows()[7], /deployed: unknown/);
   assert.equal(button('retry').hidden, false);
-  partial = false;
+  failHeld = failCode = failOwed = false;
   await button('next').onclick();
   assert.equal(button('retry').hidden, false);
   assert.match(button('retry').textContent, /5–9/);
@@ -121,7 +122,42 @@ for (const network of ['alpha', 'beta']) {
   assert.ok(rows().every(row => row.includes('V1 not configured')));
   assert.equal(button('retry').hidden, true);
   assert.doesNotMatch(panel.querySelector('[role=status]').textContent, /unknown|failed/);
-  button('clear').click();
+  // A missing V1 deployment does not make a failed balance or code read complete.
+  failHeld = true;
+  await button('next').onclick();
+  assert.match(rows()[5], /Held: unknown · V1 not configured/);
+  assert.equal(button('retry').hidden, false);
+  assert.match(button('retry').textContent, /5–9/);
+  failHeld = false;
+  failCode = true;
+  await button('retry').onclick();
+  assert.match(rows()[5], /Held: 0 TAC/);
+  assert.match(rows()[7], /deployed: unknown/);
+  assert.equal(button('retry').hidden, false);
+  failCode = false;
+
+  // A clean first page must not revive the previous wallet's 5–9 retry.
+  const other = { ready: binding.ready, boxAt: i => targets[9 - i] };
+  reset(() => other);
+  await button('next').onclick();
+  assert.equal(rows().length, 5);
+  assert.ok(rows()[0].includes(targets[9]));
+  assert.equal(button('retry').hidden, true);
+  assert.doesNotMatch(panel.querySelector('[role=status]').textContent, /unknown/);
+  reset(get);
+
+  // Both getters must return full ABI zero words before V1 can be ruled out.
+  for (const pair of [['0x', word(0)], [word(0), '0x'], ['0x', '0x']]) {
+    [live, token] = pair;
+    const beforeMalformed = calls.length;
+    await button('next').onclick();
+    assert.equal(calls.length - beforeMalformed, 12);
+    assert.equal(rows().length, 5);
+    assert.ok(rows().every(row => row.includes('V1 owes: unknown')));
+    assert.equal(button('retry').hidden, false);
+    button('clear').click();
+  }
+  live = word(0);
 
   // Inconsistent and malformed pairs remain unknown. Rotate through both
   // incomplete pages even when the first retry still has unknown results.
