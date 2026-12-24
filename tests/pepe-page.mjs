@@ -117,27 +117,35 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('pepe-apr')?.textContent.trim());
   ok(!!apr && /IN THE POOL\s*(?:≈|Nothing yet)/i.test(t), `it reads the pool live: what it holds, and ${apr}% APR from the pair’s last 7 days of swap fees`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
-  ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ PEPE \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 2 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  t = await waitFor(p, /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ PEPE(?=, its ETH side counted too))/i, 30000);
+  const total = /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ PEPE(?=, its ETH side counted too))/i.exec(t)?.[1];
+  ok(!!total, `and the pool’s total for slot 2, as PEPE with its ETH side counted (${total ?? /IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  // the hero is written after the panel may already show the total (the token rate is one more read), so wait for it
+  let held = '—';
+  for (let i = 0; i < 75 && held === '—'; i++) { held = await p.evaluate(() => document.getElementById('pepe-held')?.textContent.trim()); if (held === '—') await p.waitForTimeout(400); }
+  ok(!!total && (/^nothing/i.test(total) ? held === '0' : total.endsWith(` ${held?.slice(1)} PEPE`)), `and the hero’s pooled figure says the same (${held})`);
   // the pair's price, read here through the page's own route (the reads are sealed on the wire, so they are checked by what they return): the quotes below must be at it
   const px = await p.evaluate(async (pair) => { const m = await import('/spx/tide.js'); const r = await m.chainOf().read(pair, '0x0902f1ac'); return [BigInt('0x' + r.slice(2, 66)).toString(), BigInt('0x' + r.slice(66, 130)).toString()]; }, PAIR).catch(() => null);
   const pepePerEth = px ? Number(BigInt(px[0]) * 1000000n / BigInt(px[1])) / 1e6 : 0;
   ok(pepePerEth > 1e6, `the PEPE/WETH pair answers through the page’s route (${Math.round(pepePerEth).toLocaleString('en-US')} PEPE per ETH)`);
   ok(!t.includes('SPX'), 'no SPX on the panel');
-  // the zap quotes, read-only: 0.01 ETH, then 1,000,000 PEPE
-  await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
-  t = await waitFor(p, /YOU GET, AT LEAST ≈ [\d,]+ PEPE \+ [\d.]+ ETH in the pool/i, 30000);
-  const worth = (t) => { const m = /YOU GET, AT LEAST ≈ ([\d,]+) PEPE \+ ([\d.]+) ETH in the pool/i.exec(t); return m ? { pepe: Number(m[1].replace(/,/g, '')), eth: Number(m[2]), text: m[0].slice(18) } : null; };
-  // the figures are what lands at least: the leader's fee, said under them, is added back to compare with the pair's price, and the headroom a deposit
+  // the zap quotes, read-only: 0.01 ETH, then 1,000,000 PEPE. The panel says what is got as PEPE alone: the ETH side of a share counted as if swapped back
+  const figure = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) PEPE in the pool/i;
+  // the figure is what lands at least: the leader's fee, said under it, is added back to compare with the PEPE/WETH pair's price, and the headroom a deposit
   // leaves for spends landing first (it comes back as change; most on an empty pool) is allowed for
   const room = await p.evaluate(async () => (await import('/spx/tide.js')).depositRoom(2, { pool: 0n }) / 10000);
-  const gross = (t, q) => { const f = /After the leader’s fee, ≈ ([\d,]+) PEPE \+ ([\d.]+) ETH/i.exec(t); return q && { pepe: q.pepe + (f ? Number(f[1].replace(/,/g, '')) : 0), eth: q.eth + (f ? Number(f[2]) : 0) }; };
-  const q1 = worth(t), g1 = gross(t, q1), in1 = g1 && pepePerEth ? g1.eth + g1.pepe / pepePerEth : 0;
-  ok(!!q1 && in1 > 0.0095 * (1 - room) && in1 <= 0.01, `the zap quotes 0.01 ETH at the PEPE/WETH pair’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH`);
+  const worth = (t) => { const m = figure.exec(t), f = /After the leader’s fee, (?:≈|under) ([\d,]+(?:\.\d+)?) PEPE/i.exec(t), n = (s) => Number(s.replace(/,/g, '')); return m ? { all: n(m[1]) + (f ? n(f[1]) : 0), text: m[0].slice(18) } : null; };
+  await p.check('#tide input[name="tl-pay"][value="eth"]');
+  await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
+  t = await waitFor(p, figure, 30000);
+  const q1 = worth(t), in1 = q1 && pepePerEth ? q1.all / pepePerEth : 0;
+  ok(!!q1 && in1 > 0.0095 * (1 - room) && in1 <= 0.01, `the zap quotes 0.01 ETH at the PEPE/WETH pair’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH with the fee`);
+  await p.fill('#tide input[aria-label="Amount to pay"]', '');   // the last quote goes, so the next figure read is the new one
   await p.check('#tide input[name="tl-pay"][value="token"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '1000000');
-  t = await waitFor(p, /YOU GET, AT LEAST ≈ [\d,]+ PEPE \+ [\d.]+ ETH in the pool/i, 30000);
-  const q2 = worth(t), g2 = gross(t, q2), in2 = g2 && pepePerEth ? g2.pepe + g2.eth * pepePerEth : 0;
-  ok(!!q2 && in2 > 950000 * (1 - room) && in2 <= 1000000 && q2.pepe < 600000, `and 1,000,000 PEPE, half swapped to ETH: ${q2?.text}, worth ${Math.round(in2).toLocaleString('en-US')} PEPE`);
+  t = await waitFor(p, figure, 30000);
+  const q2 = worth(t);
+  ok(!!q2 && q2.all > 950000 * (1 - room) && q2.all <= 1000000, `and 1,000,000 PEPE comes to about that in PEPE: ${q2?.text}, ${Math.round(q2?.all ?? 0).toLocaleString('en-US')} with the fee`);
   ok(/SIGN IN TO ENTER/i.test(t), 'with no key the button is the sign-in, so nothing can be sent');
   if (SHOTS) await small(await p.screenshot(), 960, 'desktop-1280.png');
   await p.click('#tide .tl-tabs button:nth-child(2)');
