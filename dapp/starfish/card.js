@@ -134,12 +134,12 @@ async function resume() {
 // still for it (reward-pop.js says why a first sound does that).
 function warmCheer() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  import('/reward-pop.js?cb=a1933083').then(({ warmChime }) => warmChime(), () => {});
+  import('/reward-pop.js?cb=a0245442').then(({ warmChime }) => warmChime(), () => {});
 }
 // The front page's TAC coins (reward-pop.js), without its points figure.
 function cheer(anchor = $('sfc-go')) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  import('/reward-pop.js?cb=a1933083').then(({ rewardPop, chime }) => {
+  import('/reward-pop.js?cb=a0245442').then(({ rewardPop, chime }) => {
     // the coins first, their chime once they are on the screen: where the sound could not be opened ahead (warmCheer), a browser takes about 0.2 s to open it, and the coins do not wait
     rewardPop(anchor, { pts: 1, sound: false });
     const label = document.querySelector('body > .rpop:last-child b');

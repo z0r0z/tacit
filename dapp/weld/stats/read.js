@@ -53,10 +53,12 @@ const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.co
 const TX_FINAL = 300;
 // What the Tacit pool held is read every PAST_STEP blocks (about a day) over the last PAST_DAILY of them and every seventh one before; at most PAST_MAX in one reading.
 const PAST_STEP = 7200, PAST_DAILY = 21, PAST_MAX = 40;
-// A list of record is read from a node's traces (see `traced`), TRACE_SPAN blocks a request (one that wide answers in about a second) and `traceBudget` such
-// requests' worth of blocks for an address in one reading: a long history is read over several readings.
+// A list of record is read from a node's traces (see `traced`), TRACE_SPAN blocks a request (one that wide answers in about a second), for at most
+// `traceBudget` spans and `traceMs` milliseconds for an address in one reading: a long history is read over several readings. The one keyless node that
+// serves traces cuts a busy address (a server's, shared with others) down to 100 blocks a request: then the spans are that narrow, and after TRACE_WIDEN
+// of them in a row the full width is tried again.
 const TRACE_NODES = ['https://eth.drpc.org'];
-const TRACE_SPAN = 2000;
+const TRACE_SPAN = 2000, TRACE_WIDEN = 20;
 const BOARD_MAX = 500;
 const TIMED_MAX = 300;
 
@@ -95,7 +97,7 @@ const slimTx = (t, internal) => ({
   e: String(t.isError ?? '0'), m: lc(t.methodId || String(t.input || '').slice(0, 10)), c: internal ? t.callType || t.type || 'call' : 'call', ix: t.index ?? t.traceId ?? '',
 });
 
-export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200, getApi = null, logBudget = 12, traceBudget = 4 } = {}) {
+export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200, getApi = null, logBudget = 12, traceBudget = 4, traceMs = 15e3 } = {}) {
   const COOL = 60e3;
   const eps = Object.fromEntries(Object.entries(CHAINS).map(([c, x]) => [c, x.rpc.map((url) => ({ url, cool: 0, span: Infinity }))]));
   const byHealth = (chain) => { const now = Date.now(), e = eps[chain]; return [...e.filter((x) => x.cool <= now), ...e.filter((x) => x.cool > now)]; };
@@ -251,7 +253,11 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   // reads as ETH that came in. Blockscout's rows add up to the pool's change of balance to the wei, but it refuses a server's requests. The traces carry
   // every call (over those three days the same rows as Blockscout's, to the wei) but mark only the call that itself reverted, not the calls under it: so
   // every payment out is here, and a reverted price check still reads as ETH in, which the pool's past balances settle (see `settled`).
-  // A row is undated (`ts: null`). Throws when no trace node answers; one that fails is set aside as an explorer is.
+  // A row is undated (`ts: null`). Requests go one at a time, spaced as the explorers' are. Throws when no trace node answers; one that fails is set aside
+  // as an explorer is, except that a node which names the widest span it will answer is not: the error carries that as `cap`, to be asked again narrower.
+  const tspan = { n: TRACE_SPAN, ok: 0 };
+  let tchain = Promise.resolve();
+  const tslot = (fn) => { const p = tchain.then(fn); tchain = p.catch(() => {}).then(() => sleep(gapMs)); return p; };
   async function traced(address, from, to) {
     let last = null;
     for (const node of TRACE_NODES) {
@@ -259,7 +265,7 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       try {
         const rows = [], seen = new Set();
         for (const side of ['toAddress', 'fromAddress']) {
-          const j = await post(node, { jsonrpc: '2.0', id: 1, method: 'trace_filter', params: [{ fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), [side]: [address] }] }, 30e3);
+          const j = await tslot(() => post(node, { jsonrpc: '2.0', id: 1, method: 'trace_filter', params: [{ fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), [side]: [address] }] }, 30e3));
           if (!Array.isArray(j.result)) throw new Error('no traces');
           for (const x of j.result) {
             const a = x.action || {}, at = (x.traceAddress || []).join('_'), key = `${x.transactionHash}:${at}`;
@@ -271,7 +277,11 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
           }
         }
         return rows.sort((x, y) => x.b - y.b);
-      } catch (e) { last = e; aside.set(node, Date.now() + 10 * 60e3); }
+      } catch (e) {
+        const cap = narrower(e, to - from + 1)?.cap;
+        if (cap) throw Object.assign(e, { cap });
+        last = e; aside.set(node, Date.now() + 10 * 60e3);
+      }
     }
     throw last;
   }
@@ -288,7 +298,7 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   async function read(keep = {}, { onPart = () => {}, only = null } = {}) {
     const k = { v: 2, logs: { ...(keep.v === 2 ? keep.logs : {}) }, txs: { ...(keep.v === 2 ? keep.txs : {}) }, senders: { ...(keep.v === 2 ? keep.senders : {}) }, past: [...((keep.v === 2 && keep.past) || [])] };
     for (const n of Object.keys(k.txs)) if (n.endsWith(':r')) delete k.txs[n];   // records once kept from an explorer: the traces are the record now
-    const heads = {}, lists = {};   // lists: per transaction list, the block its record reaches, the head, and why the trace node stopped answering, if it did
+    const heads = {}, lists = {};   // lists: per transaction list, the block its record reaches, the head, the span the node cut it to and why it stopped answering, if it did
     const head = (chain) => (heads[chain] ||= rpc(chain, 'eth_blockNumber', []).then((h) => Number(BigInt(h))));
 
     async function logsOf(name, chain, addresses, from, topics = null) {
@@ -318,13 +328,19 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     // dated by its place between the times of its span's two ends (within a minute or so). Never throws: `whole` is the block the record now reaches, and
     // `err` says why it stopped short of the head when a node would not answer.
     async function recordOf(key, address, first) {
-      const to = await head(1), final = to - TX_FINAL, rec = k.txs[key] || { to: first - 1, items: [] }, spans = [];
+      const to = await head(1), final = to - TX_FINAL, rec = k.txs[key] || { to: first - 1, items: [] }, spans = [], began = Date.now();
       let whole = rec.to, err = null, fresh = [];
       try {
-        for (let i = 0; whole < to && i < traceBudget; i++) {
-          const a = whole + 1, b = Math.min(whole + TRACE_SPAN, to);
-          spans.push({ a, b, rows: await traced(address, a, b) });
-          whole = b;
+        for (let i = 0; whole < to && i < traceBudget && Date.now() - began < traceMs; i++) {
+          const a = whole + 1, b = Math.min(whole + tspan.n, to);
+          try {
+            spans.push({ a, b, rows: await traced(address, a, b) });
+            whole = b;
+            if (++tspan.ok >= TRACE_WIDEN && tspan.n < TRACE_SPAN) { tspan.n = TRACE_SPAN; tspan.ok = 0; }
+          } catch (e) {
+            if (!e.cap) throw e;
+            tspan.n = e.cap; tspan.ok = 0;                      // the node named its span: the same blocks again, that narrow
+          }
         }
       } catch (e) { err = (e && e.message) || String(e); }
       try {
@@ -338,15 +354,15 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       } catch (e) { fresh = []; whole = rec.to; err = (e && e.message) || String(e); }
       const rows = [...rec.items, ...fresh], keepTo = Math.min(whole, final);
       if (keepTo > rec.to) k.txs[key] = { to: keepTo, items: rows.filter((t) => t.b <= keepTo) };
-      return { rows, whole, to, err };
+      return { rows, whole, to, err, span: tspan.n };
     }
     // A transaction list is its part of the address's record (`rec`): the transactions sent to the address, or the calls inside a transaction. Where the
     // record stops short of the head, the blocks past it stand in from whichever explorer answers, kept under `<name>` so they are not asked for again and
     // dropped as the record passes them (a list kept before there was a record is such a stand-in whole).
     async function txsOf(name, action, address, rec) {
-      const { rows, whole, to, err } = await rec(), final = to - TX_FINAL, top = action === 'txlist';
+      const { rows, whole, to, err, span } = await rec(), final = to - TX_FINAL, top = action === 'txlist';
       const mine = rows.filter((t) => (t.ix === '') === top);
-      lists[name] = { record: whole, head: to, ...(err ? { err } : {}) };
+      lists[name] = { record: whole, head: to, ...(span < TRACE_SPAN ? { span } : {}), ...(err ? { err } : {}) };
       if (whole >= to) { delete k.txs[name]; return mine; }
       const old = k.txs[name], start = Math.max(whole, old ? old.to : -1) + 1;
       const rest = [...(old ? old.items : []), ...(await bsTxs(1, address, action, start)).map((t) => slimTx(t, !top))].filter((t) => t.b > whole);
