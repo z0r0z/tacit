@@ -181,7 +181,6 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-acts div.sfc-more:empty { display: none; }
 .sfc-acts > li { animation: sfc-in .32s cubic-bezier(.2, .7, .2, 1) backwards; }
 @keyframes sfc-in { from { opacity: 0; transform: translateY(6px); } }
-.sfc-acts > li[data-state="flight"] { border-style: solid; border-color: color-mix(in srgb, var(--kem) 32%, transparent); }
 .sfc-prog[data-busy] i { width: 38%; transition: none; animation: sfc-busy 1.2s cubic-bezier(.45, 0, .55, 1) infinite; }
 @keyframes sfc-busy { from { transform: translateX(-100%); } to { transform: translateX(264%); } }
 .sfc-bal small[data-arriving]::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; vertical-align: 1px; border-radius: 50%; background: var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
@@ -235,6 +234,9 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 @media (pointer: coarse) { .sfc-self button { min-height: 36px; } }
 .sfc-pct { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 12px; color: var(--mute); }
 .sfc-pct[hidden] { display: none; }
+.sfc-pct[data-wait] > span:first-child::after { content: ''; display: inline-block; width: 52px; height: 9px; margin-left: 8px; vertical-align: -1px; border-radius: 6px; background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 7%, transparent) 30%, color-mix(in srgb, var(--ink) 17%, transparent) 50%, color-mix(in srgb, var(--ink) 7%, transparent) 70%) 0 0 / 220% 100%; animation: sfc-load 1.25s linear infinite; }
+.sfc-pct[data-wait] .sfc-pcts { opacity: .45; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .sfc-pct[data-wait] > span:first-child::after { animation: none; } }
 .sfc-pct > span:first-child { font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 .sfc-pcts { display: flex; gap: 6px; margin-left: auto; }
 .sfc-pcts button { min-height: 28px; padding: 4px 9px; font: inherit; font-size: 11px; color: var(--mute); background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .2s ease, color .2s ease; }
@@ -483,7 +485,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=4aad4ef0">
+<link rel="modulepreload" href="/starfish/card.js?cb=fa87827e">
 <link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -675,6 +677,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 </footer>
 <script type="module" src="/starfish/glyphs.js?cb=eec4f845" async></script>
 <script type="module" src="/starfish/tracker.js?cb=0acc6058"></script>
-<script type="module" src="/starfish/card.js?cb=4aad4ef0"></script>
+<script type="module" src="/starfish/card.js?cb=fa87827e"></script>
 </body>
 </html>

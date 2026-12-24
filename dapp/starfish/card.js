@@ -130,13 +130,17 @@ async function resume() {
 // The front page's TAC coins (reward-pop.js), without its points figure.
 function cheer(anchor = $('sfc-go')) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  import('/reward-pop.js?cb=88973dac').then(({ rewardPop }) => {
-    rewardPop(anchor, { pts: 1 });
+  import('/reward-pop.js?cb=88973dac').then(({ rewardPop, chime }) => {
+    // the coins first, their chime once they are on the screen: a browser takes about 0.2 s to open its sound the first time, and nothing waits for that
+    rewardPop(anchor, { pts: 1, sound: false });
     const label = document.querySelector('body > .rpop:last-child b');
     if (label) label.style.display = 'none';
+    requestAnimationFrame(() => requestAnimationFrame(() => chime()));
   }, () => {});
 }
 let flow = 0;   // a press owns the status line until the next one
+// While a press is under way the form keeps its place on the screen: a row or a line that comes or goes above it moves the page, not the button under the finger.
+let holding = false;
 
 let reading = false, again = false, readAt = 0;
 let readFails = 0;
@@ -314,7 +318,7 @@ function balanceRow(a) {
   const nl = notesSplit(S.view?.noteSplit?.[a.id]);
   if (nl.count) small.push(`<small>${nl.count}</small>`);
   // what is on its way in is in the figure from the moment it is sent, and named beside it until its block is scanned: the figure does not jump when it lands
-  if (coming > 0n) small.push(`<small data-arriving>${fmt(coming)} still arriving</small>`);
+  if (coming > 0n) small.push(`<small data-arriving>${fmt(coming)} arriving</small>`);
   if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
   if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
   const have = S.balances?.[a.id] != null ? BigInt(S.balances[a.id]) : S.balances ? 0n : null;
@@ -651,11 +655,13 @@ function usePct(pct) {
   $('sfc-amt').dispatchEvent(new Event('input'));
 }
 function paintPct() {
-  const have = available();
-  $('sfc-pct').hidden = have == null || swapping();
+  const have = available(), open = !!S.root && S.tab !== 'receive' && !swapping();
+  // the row keeps its room from the moment the wallet is open: the form does not move when a balance has been read, or when another coin is picked
+  $('sfc-pct').hidden = !open;
+  $('sfc-pct').toggleAttribute('data-wait', open && have == null);
   // a deposit on its way is in the balance above but cannot be spent before its block: Send and Withdraw say what can
-  const coming = S.tab === 'deposit' ? 0n : landingOf(S.asset.id);
-  if (have != null) $('sfc-avail').textContent = coming > 0n ? `Spendable now ${fmt(have)} ${S.asset.symbol} \u00b7 ${fmt(coming)} still arriving` : `${S.tab === 'deposit' ? 'Wallet' : 'Private'} balance ${fmt(have)} ${stablePay()?.symbol || S.asset.symbol}`;
+  const coming = S.tab === 'deposit' ? 0n : landingOf(S.asset.id), what = `${S.tab === 'deposit' ? 'Wallet' : 'Private'} balance`;
+  if (open) $('sfc-avail').textContent = have == null ? what : coming > 0n ? `Spendable now ${fmt(have)} ${S.asset.symbol} \u00b7 ${fmt(coming)} still arriving` : `${what} ${fmt(have)} ${stablePay()?.symbol || S.asset.symbol}`;
   if (S.root && S.tab === 'deposit') readPub();
 }
 const zapping = () => S.tab === 'deposit' && S.asset.id === 1 && S.yield;
@@ -1090,7 +1096,7 @@ const HERE = V2_ALPHA ? null : { name: 'Starfish beta', chainId: 1, chain: V2_CO
 const TACIT2_NOTE = 'For people already on Starfish or Tacit. They pay it privately, with no public Ethereum address in the payment.';
 const inboxLine = (symbol) => `For ${symbol} from any wallet or exchange: press Show my address.`;
 function paint() {
-  const t = S.tab;
+  const t = S.tab, held = holding ? $('sfc-form') : null, heldAt = held ? held.getBoundingClientRect().top : 0;
   card.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
   card.setAttribute('aria-busy', String(!!S.busy));
   const sp = stablePay();
@@ -1165,6 +1171,7 @@ function paint() {
   paintPct();
   paintMoving();
   paintGift();
+  if (held) { const moved = held.getBoundingClientRect().top - heldAt; if (Math.abs(moved) >= 1) scrollBy({ top: moved, behavior: 'instant' }); }
 }
 // A quiet line under the balances, only while the account holds more than two notes of the chosen asset (one spend draws on two).
 const noteCount = (id) => Number(S.view?.noteCounts?.[id] || 0);
@@ -1354,8 +1361,9 @@ async function go(direct = false) {
   if (S.busy || (S.opening && !S.root)) return;
   S.busy = true; say(''); paint();
   const mine = ++flow;
+  holding = true;
   let flowDone = false, fl = null;
-  const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; if (S.flight === fl) S.flight = null; paint(); };
+  const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; if (S.flight === fl) S.flight = null; paint(); holding = false; };
   try {
     if (!S.root) { await connect(); return; }
     S.lock = true;   // the tab and the token stay as they are until this is sent or has failed: the confirmation reads them
@@ -1445,9 +1453,9 @@ async function go(direct = false) {
     await new Promise((ok) => setTimeout(ok, 30));
     // A spend that landed after the wallet stopped waiting for it is still on record as pending, and would hold up this one.
     if (t !== 'deposit') await w.pending?.().catch(() => {});
-    // what the wallet asks before it proves carries the exact figure that will land (`lands`): the row shows that one from here on
-    const confirmIt = (info) => { if (fl && /^\d+$/.test(String(info?.lands ?? ''))) { fl.units = BigInt(info.lands); paintActs(); } return confirmSpend(info); };
-    const options = { kind, onStage, confirm: confirmIt, ...(direct === true ? { direct: true } : {}) };
+    const options = { kind, onStage, confirm: confirmSpend, ...(direct === true ? { direct: true } : {}) };
+    // what the wallet asks before it proves a deposit carries the exact figure that will land (`lands`): its row shows that one from here on. The answer is `confirmSpend`'s, as before.
+    if (fl) options.confirm = (info) => { if (/^\d+$/.test(String(info?.lands ?? ''))) { fl.units = BigInt(info.lands); paintActs(); } return confirmSpend(info); };
     if (sp) { options.payToken = sp.key; if (S.stableIn) options.payExact = stablePaid(); }
     const so = stableOutPick();
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, publishIntent }) : await w.send(id, amount, to, options);

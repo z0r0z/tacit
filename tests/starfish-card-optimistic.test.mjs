@@ -169,7 +169,7 @@ test('ETH: one row from the press to Done, counted as arriving once sent, the sa
   assert.ok(!bar.hasAttribute('data-busy') && bar.hasAttribute('data-sent') && t0 >= before && t0 <= Date.now(), 'the bar runs from when it was sent');
   assert.equal(bar.querySelector('span').textContent, 'Waiting for Ethereum to confirm');
   assert.equal(figure(1), '0.7987', 'counted into the balance at once');
-  assert.deepEqual(under(1), ['0.2987 still arriving']);
+  assert.deepEqual(under(1), ['0.2987 arriving']);
   assert.equal($('sfc-amt').value, '', 'the amount is done with');
   assert.equal($('sfc-say').textContent, 'Deposit sent. Waiting for Ethereum to confirm it.');
   assert.equal($('sfc-go').textContent, 'Confirming on Ethereum…');
@@ -193,7 +193,7 @@ test('ETH: one row from the press to Done, counted as arriving once sent, the sa
   assert.equal(steps(li), '+Proof +Wallet +Ethereum >Block');
   assert.equal(bar.querySelector('span').textContent, 'In the queue for a block (block 8 · 2 waiting)');
   assert.equal(figure(1), '0.7987', 'counted once: in the wallet\'s own count now, not twice');
-  assert.deepEqual(under(1), ['0.2987 still arriving']);
+  assert.deepEqual(under(1), ['0.2987 arriving']);
 
   // Send and Withdraw say what can be spent now
   click(document.querySelector('#sf-card [data-tab="send"]'));
@@ -265,7 +265,7 @@ test('DAI paid in USDC, sent and then refused by Ethereum: the row and its figur
   d.stage('wallet', { id: 'n3' });
   d.stage('sent', { id: 'n3', txHash: '0x' + 'cd'.repeat(32) });
   assert.equal(figure(3), '100');
-  assert.deepEqual(under(3), ['100 still arriving']);
+  assert.deepEqual(under(3), ['100 arriving']);
   assert.equal($('sfc-amt').value, '');
   d.fail(new Error('Ethereum ran the deposit transaction and refused it, so nothing moved (only its network fee was paid). Try again with a fresh quote.'));
   await eventually(() => assert.match($('sfc-say').textContent, /refused it, so nothing moved/));
@@ -319,7 +319,7 @@ test('two deposits, the second pressed before the wallet has read the first back
   b.stage('wallet', { id: 'p2' }); b.stage('sent', { id: 'p2', txHash: '0x' + '22'.repeat(32) });
   assert.deepEqual(rows().map((li) => li.dataset.key).slice(-2), ['p1', 'p2']);
   assert.equal(figure(1), '1.0787', '0.7987 held, 0.09 and 0.19 on their way');
-  assert.deepEqual(under(1), ['0.28 still arriving']);
+  assert.deepEqual(under(1), ['0.28 arriving']);
   // the wallet now has the first as its own row and counts it; the second is still the card's
   held.rows = [{ id: 'p1', kind: 'deposit', asset: 1, units: '9000000', state: 'waiting', at: Date.now(), mined: true }];
   held.totals = { 1: { arriving: 9000000n, leaving: 0n } };
@@ -327,8 +327,8 @@ test('two deposits, the second pressed before the wallet has read the first back
   await sleep(80);
   assert.deepEqual(rows().map((li) => li.dataset.key).slice(-2), ['p1', 'p2']);
   assert.equal(figure(1), '1.0787');
-  assert.deepEqual(under(1), ['0.28 still arriving']);
+  assert.deepEqual(under(1), ['0.28 arriving']);
   b.fail(Object.assign(new Error('Ethereum ran the deposit transaction and refused it, so nothing moved.'), {}));
   await eventually(() => assert.equal(figure(1), '0.8887'));
-  assert.deepEqual(under(1), ['0.09 still arriving']);
+  assert.deepEqual(under(1), ['0.09 arriving']);
 });
