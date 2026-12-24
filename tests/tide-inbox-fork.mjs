@@ -1,5 +1,5 @@
 // RECEIVE on the SPX page, with the real wallet (its wasm keys, proofs and signatures) and the DEPLOYED Tide Pool contracts, on a mainnet FORK (a local anvil): an address the page
-// shows is paid by plain transfers from someone else (SPX alone, ETH alone, SPX/ETH LP alone, all three), and one sweep makes each a private deposit. Then a payment is taken out
+// shows is paid by plain transfers from someone else (SPX alone, ETH alone, SPX/ETH LP alone, all three), and one sweep makes each a private deposit. The PEPE, TAC and BOLD slots are paid and swept too. Then a payment is taken out
 // instead, and a send sized in SPX (tide-lp.js unitsForToken) is held against the deployed zap's own quote.
 //   node tests/tide-inbox-fork.mjs          (FORK_URL, FORK_PORT to change the node and the port)
 // Needs anvil. Throwaway keys only; nothing touches mainnet. Stops only the anvil it started. The relay is a stand-in at the real relay's address, and no leader runs: a
@@ -46,7 +46,7 @@ globalThis.__tacitTide = {
   relayFetch: async (url, init = {}) => {
     if (!relayUp) throw new Error('down');
     const path = new URL(url).pathname;
-    if (path.endsWith('/quote')) return ok({ ready: true, relay: T.TIDE.relayAddress, tip: String(TIP) });
+    if (/\/quote(-[234])?$/.test(path)) return ok({ ready: true, relay: T.TIDE.relayAddress, tip: String(TIP) });
     if (path.endsWith('/complete')) {
       const { data } = JSON.parse(init.body); relayed.push(data);
       const hash = await rpc('eth_sendTransaction', [{ from: T.TIDE.relayAddress, to: T.TIDE.boxes, data, gas: hexv(2_500_000) }]), r = await receipt(hash);
@@ -135,6 +135,39 @@ try { ownUnits = BigInt(await T.completeInto({ host: { address: () => READER }, 
 for (let i = 0; i < 50 && (await bal(D.wrapper, D.chain)) === c1; i++) await pause(100);
 check('with the relay down the reader is asked, then their own wallet sweeps', asked.join() === 'self' && ownUnits > 0n && (await bal(D.wrapper, D.chain)) - c1 === ownUnits * T.UNIT);
 
+// the other slots: PEPE/ETH and TAC/ETH take ETH, their token and their pool's LP; BOLD takes BOLD, and gives back the ETH sent to it by mistake
+relayUp = true;
+await rpc('anvil_setBalance', [PAYER, hexv(20n * 10n ** 18n)]);
+await send(PAYER, ROUTER, '0xb6f9de95' + w32(0) + w32(0x80) + w32(PAYER) + dl + w32(2) + w32(D.weth) + w32(D.slots[2].token), 10n ** 17n);
+await send(PAYER, D.slots[4].pool, '0xa6220b66' + w32(0) + w32(10n ** 17n) + w32(0) + w32(PAYER), 10n ** 17n);   // swapExactIn(address,uint256,uint256,address)
+for (const slot of [2, 4]) {
+  const p = T.boxParts(slot), E = 10n ** 17n;
+  check(`${p.lpName}: a unit is the zap's own count of LP`, BigInt(await read(p.zap, '0x33586de9')) === p.per);
+  for (const [name, fund] of [
+    [`${p.sym} alone`, async (to) => { await pay(p.token, to, await bal(p.token, PAYER)); }],
+    ['ETH alone', async (to) => { await send(PAYER, to, '0x', E); }],
+  ]) {
+    const at = (await T.readInbox(w, c, slot)).next; await fund(at.address);
+    const b2 = (await T.readInbox(w, c, slot)).arrived.find((x) => x.address === at.address);
+    const c0 = await bal(p.wrapper, D.chain); let u = 0n;
+    try { u = BigInt(await T.completeInto({ host: { address: () => READER }, wallet: w, n: b2.n, box: b2.address, b: b2, c, slot, confirm: async (x) => { throw new Error(`asked: ${x.kind}`); } })); } catch (e) { console.log('   ', e?.message); }
+    check(`${p.lpName}, ${name}: one sweep puts it in the pool`, u > 0n && (await bal(p.wrapper, D.chain)) - c0 === u * T.UNIT, `${u} units, ${job.gas} gas`);
+  }
+}
+{
+  const p = T.boxParts(3), at = (await T.readInbox(w, c, 3)).next;
+  // some BOLD from an account that holds plenty of it
+  const HOLDER = '0x5721cbbd64fc7ae3ef44a0a3f9a790a9264cf9bf';
+  await rpc('anvil_impersonateAccount', [HOLDER]); await rpc('anvil_setBalance', [HOLDER, hexv(10n ** 18n)]); await send(HOLDER, p.wrapper, '0xa9059cbb' + w32(at.address) + w32(50n * 10n ** 18n)); await send(PAYER, at.address, '0x', 10n ** 16n);
+  let b3 = (await T.readInbox(w, c, 3)).arrived.find((x) => x.address === at.address);
+  const c0 = await bal(p.wrapper, D.chain), r0 = await bal(p.wrapper, READER); let u = 0n;
+  try { u = BigInt(await T.completeInto({ host: { address: () => READER }, wallet: w, n: b3.n, box: b3.address, b: b3, c, slot: 3, confirm: async (x) => { throw new Error(`asked: ${x.kind}`); } })); } catch (e) { console.log('   ', e?.message); }
+  check('BOLD: one sweep puts it in the pool', u > 0n && (await bal(p.wrapper, D.chain)) - c0 === u * T.UNIT, `${u} units, ${job.gas} gas`);
+  b3 = (await T.readInbox(w, c, 3)).arrived.find((x) => x.address === at.address);
+  await T.takeOutBox({ wallet: w, b: b3, to: READER, c, pollMs: 50, slot: 3 });
+  const end = await T.boxHolds(at.address, c, 3);
+  check('BOLD: ETH sent there by mistake is taken out again, with the change', end.eth === 0n && end.wrapped === 0n && (await bal(p.wrapper, READER)) > r0);
+}
 // a send sized in SPX
 const sel = await T.selectors(), slot = L.slotsOf(D)[1], max = sweptUnits;
 for (const part of [2n, 10n, 1000n]) {
