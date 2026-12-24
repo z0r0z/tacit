@@ -34,7 +34,7 @@ html[data-page="pepe"] header.top .chip { line-height: 1.4; }
 html[data-page="pepe"] .hero {
   display: grid; position: relative; gap: 22px 36px; padding: 0 0 8px; align-items: start;
   grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
-  grid-template-areas: 'tick tick' 'mast tile' 'art tile' 'do tile' 'proof tile';
+  grid-template-areas: 'tick tick' 'mast tile' 'art tile' 'do tile' 'proof tile' 'yield tile';
 }
 html[data-page="pepe"] .pp-top { display: contents; }
 html[data-page="pepe"] .pp-tick { grid-area: tick; display: flex; gap: 0 26px; margin: 0; padding: 9px 14px; overflow: hidden; white-space: nowrap; background: var(--black); color: var(--lime);
@@ -55,46 +55,53 @@ html[data-page="pepe"] .pp-wm i:nth-child(5) { transform: rotate(-3deg) translat
 html[data-page="pepe"] .pp-flip { display: inline-block; margin: 16px 0 0; padding: 7px 14px; background: var(--lip); color: #fff; border: 3px solid var(--black); box-shadow: var(--shadow);
   font: 900 clamp(14px, 2.2vw, 20px)/1.1 var(--chunk); letter-spacing: .05em; transform: rotate(-2deg); }
 
-/* the pond: an original cartoon frog, drawn in the page, in a sticker frame */
+/* the pond: the real Pepe (the smug one, hand on chin, as the PEPE community uses him) in a sticker frame, on a slow sunburst, $PEPE coins
+   floating up behind him and a speech bubble that changes its line. The images are this page's own files (pepe/art/), nothing is fetched elsewhere. */
 html[data-page="pepe"] .pp-art { grid-area: art; position: relative; margin: 0; min-width: 0; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); }
-html[data-page="pepe"] .pp-pond { display: block; width: 100%; height: auto; }
-html[data-page="pepe"] .pp-pond text { font: 900 30px/1 var(--chunk); fill: var(--black); letter-spacing: .02em; }
-html[data-page="pepe"] .pp-art figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 9px 12px; background: var(--black); color: var(--lime); font: 800 11px/1.2 var(--chunk); letter-spacing: .14em; }
-html[data-page="pepe"] .pp-art figcaption small { color: #fff; font-weight: 600; letter-spacing: .04em; font-size: 12px; }
-html[data-page="pepe"] .pp-art::before { content: 'TIDE POOL'; position: absolute; z-index: 2; left: -10px; top: 18px; padding: 6px 10px; background: var(--yolk); color: var(--black); border: 3px solid var(--black); box-shadow: var(--shadow);
+html[data-page="pepe"] .pp-scene { position: relative; aspect-ratio: 1 / 1; overflow: hidden; isolation: isolate; background: #fff3b0; }
+html[data-page="pepe"] .pp-scene::before { content: ''; position: absolute; z-index: -2; left: -50%; top: -50%; width: 200%; height: 200%; transform-origin: 50% 50%;
+  background: repeating-conic-gradient(from 0deg at 50% 50%, #ffe066 0deg 9deg, #fff6c9 9deg 18deg); }
+html[data-page="pepe"] .pp-scene::after { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none;
+  background: radial-gradient(circle, rgba(13, 31, 15, .13) 1.5px, transparent 1.7px) 0 0 / 13px 13px, radial-gradient(70% 60% at 50% 70%, transparent 55%, rgba(93, 180, 67, .35)); }
+html[data-page="pepe"] .pp-pepe { position: absolute; z-index: 2; left: 50%; bottom: -9%; width: 92%; height: auto; transform: translateX(-50%); transform-origin: 50% 100%;
+  filter: drop-shadow(6px 6px 0 rgba(13, 31, 15, .9)); user-select: none; -webkit-user-drag: none; }
+html[data-page="pepe"] .pp-coin { position: absolute; z-index: 1; bottom: -16%; width: 15%; height: auto; border: 3px solid var(--black); border-radius: 50%; box-shadow: 3px 3px 0 var(--black); opacity: 0; }
+html[data-page="pepe"] .pp-coin.c1 { left: 5%; }
+html[data-page="pepe"] .pp-coin.c2 { left: 80%; width: 12%; }
+html[data-page="pepe"] .pp-coin.c3 { left: 70%; width: 10%; }
+html[data-page="pepe"] .pp-say { position: absolute; z-index: 3; right: 5%; top: 6%; display: grid; margin: 0; min-width: 6.4em; padding: .5em .85em; background: #fff; border: 3px solid var(--black); border-radius: 18px;
+  box-shadow: 4px 4px 0 var(--black); font: 900 clamp(18px, 2.6vw, 30px)/1.05 var(--chunk); color: var(--black); text-align: center; transform: rotate(3deg); }
+html[data-page="pepe"] .pp-say::after { content: ''; position: absolute; left: 22%; top: 100%; width: 26px; height: 26px; margin-top: -12px; background: #fff; border: solid var(--black); border-width: 0 3px 3px 0; transform: skewY(30deg) rotate(30deg); }
+html[data-page="pepe"] .pp-say span { grid-area: 1 / 1; }
+html[data-page="pepe"] .pp-say span + span { visibility: hidden; }
+html[data-page="pepe"] .pp-art figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 10px 12px; background: var(--black); color: var(--lime); font: 800 12px/1.2 var(--chunk); letter-spacing: .14em; border-top: 3px solid var(--black); }
+html[data-page="pepe"] .pp-art figcaption small { color: #fff; font-weight: 700; letter-spacing: .04em; font-size: 14px; }
+html[data-page="pepe"] .pp-art::before { content: 'TIDE POOL'; position: absolute; z-index: 4; left: -10px; top: 18px; padding: 6px 10px; background: var(--yolk); color: var(--black); border: 3px solid var(--black); box-shadow: var(--shadow);
   font: 900 13px/1 var(--chunk); letter-spacing: .1em; transform: rotate(-8deg); }
-html[data-page="pepe"] .pp-pond :is(.pp-lids path, .pp-fly .w, .pp-pop, .pp-spark path, .pp-bubs circle, .pp-rip ellipse) { transform-box: fill-box; transform-origin: center; }
-html[data-page="pepe"] .pp-pond .pp-frog { transform-box: view-box; transform-origin: 0 0; }
-html[data-page="pepe"] .pp-pond .pp-rays { transform-box: view-box; transform-origin: 240px 220px; }
-html[data-page="pepe"] .pp-pond .pp-orb { transform-box: view-box; transform-origin: 240px 230px; }
-html[data-page="pepe"] .pp-pond .pp-fly { transform: translate(400px, 150px); }
-html[data-page="pepe"] .pp-pond .pp-lids path { transform-origin: center top; }
+html[data-page="pepe"] .pp-ico { display: inline-block; width: 1.6em; height: 1.6em; margin: -.3em .45em -.3em 0; vertical-align: middle; border: 2px solid var(--black); border-radius: 50%; box-shadow: 2px 2px 0 var(--black); }
 @media (prefers-reduced-motion: no-preference) {
-  html[data-page="pepe"] .pp-pond .pp-rays { animation: pp-spin 40s linear infinite; }
-  html[data-page="pepe"] .pp-pond .pp-frog { animation: pp-breathe 3.2s ease-in-out infinite; }
-  html[data-page="pepe"] .pp-pond .pp-lids path { animation: pp-blink 5s steps(1, end) infinite; }
-  html[data-page="pepe"] .pp-pond .pp-orb { animation: pp-spin 7s linear infinite reverse; }
-  html[data-page="pepe"] .pp-pond .pp-fly .w { animation: pp-flap .12s steps(2, jump-none) infinite; }
-  html[data-page="pepe"] .pp-pond .pp-pop { animation: pp-pop 4.6s ease-in-out infinite; }
-  html[data-page="pepe"] .pp-pond .pp-spark path { animation: pp-twinkle 1.8s ease-in-out infinite; }
-  html[data-page="pepe"] .pp-pond .pp-spark .s2 { animation-delay: .6s; }
-  html[data-page="pepe"] .pp-pond .pp-spark .s3 { animation-delay: 1.2s; }
-  html[data-page="pepe"] .pp-pond .pp-bubs circle { animation: pp-rise 4s ease-in infinite; }
-  html[data-page="pepe"] .pp-pond .pp-bubs .b2 { animation-delay: 1.4s; }
-  html[data-page="pepe"] .pp-pond .pp-bubs .b3 { animation-delay: 2.6s; }
-  html[data-page="pepe"] .pp-pond .pp-rip ellipse { animation: pp-ripple 3.6s ease-out infinite; }
-  html[data-page="pepe"] .pp-pond .pp-rip .r2 { animation-delay: 1.8s; }
+  html[data-page="pepe"] .pp-scene::before { animation: pp-spin 80s linear infinite; }
+  html[data-page="pepe"] .pp-pepe { animation: pp-bob 3.6s ease-in-out infinite; }
+  html[data-page="pepe"] .pp-coin { animation: pp-coin 9s linear infinite; }
+  html[data-page="pepe"] .pp-coin.c2 { animation-delay: 3s; animation-duration: 10s; }
+  html[data-page="pepe"] .pp-coin.c3 { animation-delay: 6.2s; animation-duration: 8s; }
+  html[data-page="pepe"] .pp-say { animation: pp-pop 9s ease-in-out infinite; }
+  html[data-page="pepe"] .pp-say span { animation: pp-line 9s steps(1, end) infinite; }
+  html[data-page="pepe"] .pp-say span + span { visibility: visible; opacity: 0; }
+  html[data-page="pepe"] .pp-say span:nth-child(2) { animation-delay: 3s; }
+  html[data-page="pepe"] .pp-say span:nth-child(3) { animation-delay: 6s; }
   html[data-page="pepe"] .pp-flip { animation: pp-wobble 2.8s ease-in-out infinite; }
-  @media (hover: hover) { html[data-page="pepe"] .pp-wm i:hover { animation: pp-boing .5s ease-out; } }
+  @media (hover: hover) {
+    html[data-page="pepe"] .pp-wm i:hover { animation: pp-boing .5s ease-out; }
+    html[data-page="pepe"] .pp-art:hover .pp-pepe { animation: pp-smug .6s ease-in-out infinite alternate; }
+  }
 }
 @keyframes pp-spin { to { transform: rotate(360deg); } }
-@keyframes pp-breathe { 0%, 100% { transform: translate(112px, 152px) scale(1.28); } 50% { transform: translate(110px, 146px) scale(1.3, 1.31); } }
-@keyframes pp-blink { 0%, 92%, 100% { transform: scaleY(1); } 94%, 97% { transform: scaleY(2.05); } }
-@keyframes pp-flap { 50% { transform: scaleY(.35); } }
-@keyframes pp-pop { 0%, 8%, 62%, 100% { transform: scale(0) rotate(-8deg); opacity: 0; } 16% { transform: scale(1.12) rotate(3deg); opacity: 1; } 22%, 54% { transform: scale(1) rotate(0); opacity: 1; } }
-@keyframes pp-twinkle { 50% { transform: scale(.55) rotate(25deg); opacity: .5; } }
-@keyframes pp-rise { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(-120px); opacity: 0; } }
-@keyframes pp-ripple { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(1.25); opacity: 0; } }
+@keyframes pp-bob { 0%, 100% { transform: translateX(-50%) translateY(0) rotate(0); } 50% { transform: translateX(-50%) translateY(-2.2%) rotate(-1.6deg); } }
+@keyframes pp-smug { from { transform: translateX(-50%) rotate(-3deg) scale(1.01); } to { transform: translateX(-50%) rotate(2deg) scale(1.03); } }
+@keyframes pp-coin { 0% { transform: translateY(0) rotate(-14deg); opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { transform: translateY(-640%) rotate(24deg); opacity: 0; } }
+@keyframes pp-line { 0% { opacity: 1; } 33.33%, 100% { opacity: 0; } }
+@keyframes pp-pop { 0%, 30%, 33.33%, 63%, 66.67%, 97%, 100% { transform: rotate(3deg) scale(1); } 1.5%, 35%, 68.5% { transform: rotate(-1deg) scale(1.08); } }
 @keyframes pp-wobble { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(1.5deg) scale(1.03); } }
 @keyframes pp-boing { 30% { transform: translateY(-.14em) rotate(-10deg) scale(1.08); } 60% { transform: translateY(.03em) rotate(6deg); } }
 
@@ -112,10 +119,31 @@ html[data-page="pepe"] .hero .proof-row { grid-area: proof; margin: 0; padding: 
 html[data-page="pepe"] .hero .proof-row :is(a, span, b, .trust) { color: #f2fbe9; }
 html[data-page="pepe"] .hero .proof-row .num { color: var(--lime); font-family: var(--chunk); font-weight: 900; letter-spacing: 0; }
 html[data-page="pepe"] .hero .proof-row .proof span[data-nums] { font-family: var(--chunk); font-style: normal; font-weight: 800; letter-spacing: .02em; }
+/* what each pool pays now (the front page's chips, #fms): on a dark panel here, so every label reads on the bright green page */
+html[data-page="pepe"] .hero .lv-y { grid-area: yield; min-width: 0; margin: 0; padding: 14px 16px 16px; background: var(--black); color: #f2fbe9; border: 3px solid var(--black); box-shadow: 6px 6px 0 rgba(13, 31, 15, .45); }
+html[data-page="pepe"] .hero .lv-y h2 { margin: 0 0 12px; font: 900 15px/1.2 var(--chunk); letter-spacing: .12em; text-transform: uppercase; color: var(--yolk); text-align: left; }
+html[data-page="pepe"] .hero .fms { justify-content: flex-start; gap: 8px; }
+html[data-page="pepe"] .hero .fms .fms-grp { gap: 6px; padding: 5px 6px 5px 12px; border-radius: 0; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .16); }
+html[data-page="pepe"] .hero .fms .fms-g { font: 800 11px/1.2 var(--chunk); letter-spacing: .12em; color: var(--lime); }
+html[data-page="pepe"] .hero .fms a { height: 30px; color: #f2fbe9; border: 1px solid rgba(255, 255, 255, .3); border-radius: 0; background: rgba(255, 255, 255, .04); font: 700 13px/1 var(--chunk); }
+html[data-page="pepe"] .hero .fms b { font-weight: 900; color: var(--yolk); }
+html[data-page="pepe"] .hero .fms small { font: 700 11.5px/1 var(--chunk); letter-spacing: .06em; color: #e3f1dc; }
+html[data-page="pepe"] .hero .fms .fms-thin { color: #e3f1dc; }
+html[data-page="pepe"] .hero .fms .fms-off { color: #ff9b8a; }
+html[data-page="pepe"] .hero .fms .pair .tk + .tk { box-shadow: 0 0 0 1.5px var(--black); }
+@media (hover: hover) { html[data-page="pepe"] .hero .fms a:hover { background: var(--yolk); color: var(--black); border-color: var(--yolk); } html[data-page="pepe"] .hero .fms a:hover :is(small, b, .fms-thin) { color: var(--black); } }
+html[data-page="pepe"] .hero .fms a:focus-visible { outline: 3px solid var(--yolk); outline-offset: 2px; }
+/* the $PEPE coin wherever the page shows one (the chips, the panel, the sheets): the token's own face, not a drawn frog */
+html[data-page="pepe"] svg:has(> use[href="#tk-pepe"]) { border-radius: 50%; background: #4c9a3f url('/pepe/art/pepe-token.webp') center / cover no-repeat; }
+html[data-page="pepe"] svg > use[href="#tk-pepe"] { visibility: hidden; }
 
 /* where the Tide Pool goes, until it is drawn: a sticker that says so, as tall as the panel will be */
 html[data-page="pepe"] .pp-hold { grid-area: tile; display: grid; align-content: start; gap: 8px; min-height: 520px; padding: 22px 18px; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); font: 600 14px/1.5 var(--chunk); }
-html[data-page="pepe"] .pp-hold b { font: 900 22px/1.1 var(--chunk); letter-spacing: .05em; }
+html[data-page="pepe"] .pp-hold b { font: 900 22px/1.1 var(--chunk); letter-spacing: .05em; color: var(--black); }
+html[data-page="pepe"] .pp-hold span { color: var(--ink); }
+html[data-page="pepe"] .pp-hold .pp-ico { width: 64px; height: 64px; margin: 0 0 6px; border-width: 3px; box-shadow: 4px 4px 0 var(--black); }
+@media (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .pp-hold .pp-ico { animation: pp-hop 1.1s ease-in-out infinite; } }
+@keyframes pp-hop { 0%, 100% { transform: translateY(0) rotate(0); } 40% { transform: translateY(-10px) rotate(-6deg); } 70% { transform: translateY(0) rotate(3deg); } }
 html[data-page="pepe"] .pp-hold i { display: block; height: 14px; margin-top: 8px; background: linear-gradient(90deg, var(--frog-lt), var(--frog) 50%, var(--frog-lt)) 0 0 / 200% 100%; border: 3px solid var(--black); }
 @media (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .pp-hold i { animation: pp-slide 1.4s linear infinite; } }
 @keyframes pp-slide { to { background-position: -200% 0; } }
@@ -124,18 +152,26 @@ html[data-page="pepe"] .pp-hold i { display: block; height: 14px; margin-top: 8p
 html[data-page="pepe"] .pp-top > #tide { grid-area: tile; display: flex; flex-direction: column; min-width: 0; margin: 0; }
 html[data-page="pepe"] .tide { position: relative; margin: 0; padding: 0; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); overflow: hidden; font: 500 14px/1.55 var(--chunk); color: var(--ink); }
 html[data-page="pepe"] .tide[hidden] { display: none; }
-html[data-page="pepe"] .tide .td-sea { background: linear-gradient(180deg, #8fdc5e, #c3f29a 70%, #e9fdd8); border-bottom: 3px solid var(--black); }
+html[data-page="pepe"] .tide .td-sea { background: linear-gradient(180deg, #8fdc5e, #c3f29a 70%, #e9fdd8); border-bottom: 3px solid var(--black); color: var(--black); }
+html[data-page="pepe"] .tide .td-sea::after { content: ''; position: absolute; z-index: 2; right: 14px; top: 10px; width: 58px; height: 58px; border: 3px solid var(--black); border-radius: 50%; box-shadow: 4px 4px 0 var(--black);
+  background: #4c9a3f url('/pepe/art/pepe-token.webp') center / cover no-repeat; transform: rotate(8deg); }
+@media (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .tide .td-sea::after { animation: pp-hop 2.6s ease-in-out infinite; } }
 html[data-page="pepe"] .tide .td-sea h2 { font: 900 clamp(22px, 3.6vw, 32px)/1.05 var(--chunk); letter-spacing: .01em; }
-html[data-page="pepe"] .tide .td-sea h2 span { font: 800 11px/1.2 var(--chunk); letter-spacing: .16em; color: var(--magenta-ink); }
+html[data-page="pepe"] .tide .td-sea h2 { color: var(--black); }
+html[data-page="pepe"] .tide .td-sea h2 span { justify-self: start; width: max-content; max-width: 100%; padding: 4px 7px; background: var(--black); font: 800 11px/1.2 var(--chunk); letter-spacing: .16em; color: var(--lime); }
 html[data-page="pepe"] .tide .td-sea h2 .td-nb { color: #fff; -webkit-text-stroke: 6px var(--black); paint-order: stroke fill; }
 html[data-page="pepe"] .tide .tl-lead { font: 800 16px/1.35 var(--chunk); color: var(--black); }
-html[data-page="pepe"] .tide .td-chip { font: 800 11px/1.3 var(--chunk); color: var(--frog-dk); }
+html[data-page="pepe"] .tide :is(.td-small, fieldset legend) { color: var(--ink); }
+html[data-page="pepe"] .tide .td-chip { font: 800 11px/1.3 var(--chunk); color: var(--black); }
 html[data-page="pepe"] .tide .tl-stat { display: grid; gap: 2px; margin: 0 0 10px; }
 html[data-page="pepe"] .tide .tl-stat > * { display: block; }
-html[data-page="pepe"] .tide .tl-stat small { font: 800 10.5px/1.2 var(--chunk); letter-spacing: .14em; color: var(--mute); }
-html[data-page="pepe"] .tide .tl-apr { padding: 10px 12px; background: var(--frog-lt); border: 3px solid var(--black); box-shadow: var(--shadow); }
-html[data-page="pepe"] .tide .tl-apr strong { font: 900 clamp(26px, 3.6vw, 34px)/1.1 var(--chunk); letter-spacing: .01em; }
-html[data-page="pepe"] .tide .tl-total strong { font: 800 16px/1.3 var(--chunk); }
+html[data-page="pepe"] .tide .tl-stat small { font: 800 11px/1.2 var(--chunk); letter-spacing: .14em; color: var(--black); }
+html[data-page="pepe"] .tide .tl-stat :is(strong, em) { color: var(--ink); opacity: 1; }
+html[data-page="pepe"] .tide .tl-stat em { font: italic 500 13px/1.45 var(--chunk); color: #1e3323; }
+html[data-page="pepe"] .tide .tl-apr { padding: 10px 12px; background: #fff; border: 3px solid var(--black); box-shadow: var(--shadow); }
+html[data-page="pepe"] .tide .tl-apr strong { font: 900 clamp(26px, 3.6vw, 34px)/1.1 var(--chunk); letter-spacing: .01em; color: var(--black); }
+html[data-page="pepe"] .tide .tl-total { padding: 10px 12px; background: var(--frog-lt); border: 3px solid var(--black); }
+html[data-page="pepe"] .tide .tl-total strong { font: 900 17px/1.3 var(--chunk); color: var(--black); }
 html[data-page="pepe"] .tide :is(.tl-stat em, .td-small, p) { font-family: var(--chunk); }
 html[data-page="pepe"] .tide .tl-tabs button { font: 900 14px/1.1 var(--chunk); letter-spacing: .08em; border-width: 3px; }
 html[data-page="pepe"] .tide .tl-tabs button[aria-pressed="true"] { color: var(--black); background: var(--yolk); box-shadow: 4px 4px 0 var(--black); }
@@ -155,6 +191,7 @@ html[data-page="pepe"] .tl-luna { margin: 4px 0; }
 html[data-page="pepe"] .pp-below { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 36px; margin: 56px 0 24px; }
 html[data-page="pepe"] .pp-stickers { grid-column: 1 / -1; display: flex; gap: 14px; margin: 0 0 4px; padding: 14px 0; overflow: hidden; white-space: nowrap; border-block: 3px solid var(--black); background: var(--yolk);
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+html[data-page="pepe"] .pp-stickers span:nth-child(odd)::before { content: ''; display: inline-block; width: 1.5em; height: 1.5em; margin: -.3em .45em -.3em 0; vertical-align: middle; border: 2px solid var(--black); border-radius: 50%; background: #4c9a3f url('/pepe/art/pepe-token.webp') center / cover no-repeat; }
 html[data-page="pepe"] .pp-stickers span { flex: none; padding: 6px 12px; background: var(--card); border: 3px solid var(--black); box-shadow: 3px 3px 0 var(--black); font: 900 14px/1 var(--chunk); letter-spacing: .06em; transform: rotate(-3deg); }
 html[data-page="pepe"] .pp-stickers span:nth-child(3n + 2) { background: var(--frog); transform: rotate(2deg); }
 html[data-page="pepe"] .pp-stickers span:nth-child(3n) { background: var(--lip); color: #fff; transform: rotate(-1deg); }
@@ -165,12 +202,16 @@ html[data-page="pepe"] #pp-how { grid-column: 1 / -1; }
 html[data-page="pepe"] .pp-sec header { margin: 0 0 16px; }
 html[data-page="pepe"] .pp-sec h2 { margin: 0; font: 900 clamp(26px, 4vw, 40px)/1.02 var(--chunk); letter-spacing: .01em; color: var(--frog); -webkit-text-stroke: 5px var(--black); paint-order: stroke fill; text-shadow: 3px 3px 0 var(--black); letter-spacing: .03em; }
 html[data-page="pepe"] .pp-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
-html[data-page="pepe"] .pp-steps li { display: grid; align-content: start; gap: 6px; padding: 14px; background: var(--soft); border: 3px solid var(--black); box-shadow: var(--shadow); }
+html[data-page="pepe"] .pp-steps li { position: relative; display: grid; align-content: start; gap: 6px; padding: 14px; padding-right: 96px; min-height: 120px; background: var(--soft); border: 3px solid var(--black); box-shadow: var(--shadow); }
+html[data-page="pepe"] .pp-step-art { position: absolute; right: 10px; top: 10px; width: 78px; height: 78px; object-fit: cover; background: #fff; border: 3px solid var(--black); border-radius: 50%; box-shadow: 3px 3px 0 var(--black); transform: rotate(6deg); }
+html[data-page="pepe"] .pp-steps li:nth-child(2) .pp-step-art { object-position: 20% 30%; transform: rotate(-5deg); }
+html[data-page="pepe"] .pp-steps li:nth-child(3) .pp-step-art { object-position: 50% 30%; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .pp-steps li:hover .pp-step-art { animation: pp-hop .7s ease-in-out infinite; } }
 html[data-page="pepe"] .pp-steps li:nth-child(2) { background: var(--frog-lt); transform: rotate(.6deg); }
 html[data-page="pepe"] .pp-steps li:nth-child(3) { background: #fff6cc; transform: rotate(-.6deg); }
 html[data-page="pepe"] .pp-steps b { justify-self: start; padding: 4px 8px; background: var(--black); color: var(--lime); font: 900 14px/1 var(--chunk); }
 html[data-page="pepe"] .pp-steps strong { font: 900 20px/1.1 var(--chunk); letter-spacing: .03em; }
-html[data-page="pepe"] .pp-steps span { font: 500 14px/1.5 var(--chunk); color: var(--mute); }
+html[data-page="pepe"] .pp-steps span { font: 500 14px/1.5 var(--chunk); color: #24372a; }
 html[data-page="pepe"] .pp-facts { display: grid; gap: 0; margin: 0; }
 html[data-page="pepe"] .pp-facts div { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 4px 12px; padding: 9px 0; border-bottom: 2px dashed var(--hair-2); }
 html[data-page="pepe"] .pp-facts dt { font: 800 11px/1.5 var(--chunk); letter-spacing: .12em; color: var(--magenta-ink); }
@@ -194,13 +235,14 @@ html[data-page="pepe"] footer.sf, html[data-page="pepe"] footer.sf :is(a, span) 
 }
 /* a phone: the masthead, then the Tide Pool so its button is on the first screen, then the pond and the card */
 @media (max-width: 719px) {
-  html[data-page="pepe"] .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'tick' 'mast' 'tile' 'art' 'do' 'proof'; gap: 18px; }
+  html[data-page="pepe"] .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'tick' 'mast' 'tile' 'art' 'do' 'proof' 'yield'; gap: 18px; }
   html[data-page="pepe"] .pp-mast { padding: 12px 14px 14px; }
   html[data-page="pepe"] .pp-wm { font-size: clamp(54px, 17vw, 84px); }
   html[data-page="pepe"] .pp-art { width: min(100%, 440px); justify-self: center; }
   html[data-page="pepe"] .pp-hold { min-height: 420px; }
   html[data-page="pepe"] .pp-below { grid-template-columns: minmax(0, 1fr); margin-top: 44px; gap: 32px; }
   html[data-page="pepe"] .pp-art::before { left: -6px; }
+  html[data-page="pepe"] .tide .td-sea::after { width: 50px; height: 50px; right: 12px; top: 10px; }
 }
 @media (max-width: 420px) {
   html[data-page="pepe"] .pp-facts div { grid-template-columns: minmax(0, 1fr); }
