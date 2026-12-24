@@ -48,6 +48,9 @@ const SECRET_SATS_HTML = join(DAPP_DIR, 'secret-sats', 'index.html'); // the lit
 const TACIT_V1_HTML = join(DAPP_DIR, 'tacit-v1', 'index.html');
 const TAC_HTML = join(DAPP_DIR, 'tac', 'index.html');            // /tac/, TAC's page: the front page made for that address (tacPage below)
 const SPX_HTML = join(DAPP_DIR, 'spx', 'index.html');            // /spx/, the SPX6900 community page: the front page with a part of its own (spxPage below)
+const PEPE_HTML = join(DAPP_DIR, 'pepe', 'index.html');          // /pepe/, the PEPE Tide Pool page: made the same way (pepePage below)
+const BOLD_HTML = join(DAPP_DIR, 'bold', 'index.html');          // /bold/, BOLD in the Tide Pool: the front page with a part of its own (boldPage below)
+const TAC_TIDE_HTML = join(DAPP_DIR, 'tac', 'tide', 'index.html');   // /tac/tide/, TAC/ETH liquidity in the Tide Pool: made as /pepe/ is (tacTidePage below)
 const OUT_DIR    = join(HERE, 'out');                        // build artifacts (gitignored)
 const BR_OUT     = join(OUT_DIR, 'tacit.js.br');             // brotli-q11 copy for the edge route
 
@@ -175,7 +178,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/tide-lp-ui.js', 'front/main.js',
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/tide-lp-ui.js', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/main.js',
   'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'lander/coin-solid.js', 'front/coins.js', 'lander/clock.js', 'lander/scene.js', 'lander/player.js', 'lander/worker.js', 'lander/lander.js', 'index.html', 'weld/stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
@@ -403,6 +406,100 @@ function spxPage(write) {
   if (got === want) return [];
   if (write) writeFileSync(SPX_HTML, want);
   return ['spx/index.html is not /index.html made for /spx/'];
+}
+// The body of a Tide Pool page made from the front page (/pepe/, /bold/, /tac/tide/), laid out as /spx/ is (spxPageOf): <dir>/hero.html in the place of the title, the live
+// numbers under the card, what the wallet holds above the explainer, <dir>/below.html above it, and the page's own styles (<dir>/<css>). `dir` is where the page lives
+// (its slug, unless it sits under another page's, as tac/tide does) and `css` its sheet's name (<slug>.css unless the page names its own).
+function tidePartBodyOf(text, slug, dir = slug, css = `${slug}.css`) {
+  const top = /    <div class="hero-t">\n      <h1 id="hero-h">[^\n]*<\/h1>\n      <p class="sub">[^\n]*<\/p>\n    <\/div>\n/, below = '  <section class="ld" id="how"', end = '<!-- chrome:head:end -->';
+  if (text.split(top).length !== 2 || text.split(below).length !== 2 || text.split(end).length !== 2) throw new Error(`index.html should have one hero title block, one #how section and one chrome:head:end marker: update tidePartBodyOf in build/build.mjs (${slug})`);
+  const live = /  <section class="sx pi lv"[^\n]*>\n([\s\S]*?)  <\/section><!-- front-live:end -->\n\n/, card = /    <p class="fback" id="hx-fback" hidden><\/p>\n/;
+  if (text.split(card).length !== 2 || !live.test(text)) throw new Error(`index.html should have one front-live section and one #hx-fback line: update tidePartBodyOf in build/build.mjs (${slug})`);
+  const rows = live.exec(text)[1];
+  text = text.replace(live, '').replace(card, (m) => m + rows);
+  const dash = /  <section class="dash" id="dash"[\s\S]*?<\/section>\n\n/;
+  if (!dash.test(text)) throw new Error(`index.html should have a #dash section: update tidePartBodyOf in build/build.mjs (${slug})`);
+  const held = dash.exec(text)[0];
+  text = text.replace(held, '').replace(below, () => held + below);
+  const part = (name) => readFileSync(join(DAPP_DIR, dir, name), 'utf8').trimEnd();
+  return text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
+    .replace(end, () => `${end}\n<link rel="stylesheet" href="/${dir}/${css}?cb=${fileToken(`${dir}/${css}`)}">`);
+}
+// The PEPE page, /pepe/, is the front page too, made as /spx/ is: pepe/hero.html in the place of the title, pepe/below.html above the explainer, its own styles
+// (pepe/pepe.css) and a mark on <html>. The front page's module draws the Tide Pool's PEPE/ETH slot in it (#pepe-hold) and its styles hide the V1 tile.
+// It is made after the tokens of index.html are final, and `--verify-only` fails when it is not what this makes.
+const PEPE_PAGE = {
+  slug: 'pepe', title: 'tacit PEPE', card: 'https://tacit.finance/pepe/card.jpg', theme: '#E6E6E4',
+  desc: 'PEPE, privately: enter the Tide Pool with ETH or $PEPE, earn while it sits there, and exit to either.',
+};
+function partPageOf(text, { slug, dir = slug, css = `${slug}.css`, title, card, theme, desc }) {
+  const swaps = [
+    ['<html lang="en">', `<html lang="en" data-page="${slug}">`],
+    ['<title>tacit defi</title>', `<title>${title}</title>`],
+    ['<link rel="canonical" href="https://tacit.finance/">', `<link rel="canonical" href="https://tacit.finance/${dir}/">`],
+    ['<meta property="og:url" content="https://tacit.finance/">', `<meta property="og:url" content="https://tacit.finance/${dir}/">`],
+    ['<meta property="og:title" content="tacit defi">', `<meta property="og:title" content="${title}">`],
+    ['<meta property="og:image" content="https://tacit.finance/tacit-card.png">', `<meta property="og:image" content="${card}">`],
+    ['<meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">', `<meta name="theme-color" content="${theme}" media="(prefers-color-scheme: light)">`],
+  ];
+  for (const [a, b] of swaps) {
+    if (text.split(a).length !== 2) throw new Error(`index.html has no single ${a}: update partPageOf in build/build.mjs`);
+    text = text.replace(a, b);
+  }
+  text = tidePartBodyOf(text, slug, dir, css);
+  const d = /(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g;
+  if ((text.match(d) || []).length !== 2) throw new Error('index.html should have one description and one og:description: update partPageOf in build/build.mjs');
+  return text.replace(d, (m, a, b) => `${a}${desc}${b}`)
+    .replace('<head>', `<head>\n<!-- Made from /index.html by \`npm run build\` (build/build.mjs): edit that file (and ${dir}/hero.html, ${dir}/below.html, ${dir}/${css}), not this one. -->`);
+}
+function pepePage(write) {
+  if (!existsSync(join(DAPP_DIR, 'pepe', 'hero.html'))) return [];
+  const want = partPageOf(readFileSync(WELD_HTML, 'utf8'), PEPE_PAGE), got = existsSync(PEPE_HTML) ? readFileSync(PEPE_HTML, 'utf8') : null;
+  if (got === want) return [];
+  if (write) writeFileSync(PEPE_HTML, want);
+  return ['pepe/index.html is not /index.html made for /pepe/'];
+}
+// The TAC Tide Pool page, /tac/tide/, is the front page too, made as /pepe/ is: tac/tide/hero.html in the place of the title, tac/tide/below.html above the explainer,
+// its own styles (tac/tide/tide.css) and the mark data-page="tac-tide" on <html>. The front page's module draws the Tide Pool's TAC/ETH slot (slot 4, liquidity of Tacit's
+// Precision pool) in it (#tac-tide-hold). It sits under /tac/ (TAC's own page, which the router tells apart by its whole path). `--verify-only` fails when it is not what this makes.
+const TAC_TIDE_PAGE = {
+  slug: 'tac-tide', dir: 'tac/tide', css: 'tide.css', title: 'tacit TAC Tide Pool', card: 'https://tacit.finance/tacit-card.png', theme: '#E6E6E4',
+  desc: 'TAC/ETH liquidity, privately: enter the Tide Pool with ETH, TAC or LP, earn on every spend and exit, and exit to any of them.',
+};
+function tacTidePage(write) {
+  if (!existsSync(join(DAPP_DIR, 'tac', 'tide', 'hero.html'))) return [];
+  const want = partPageOf(readFileSync(WELD_HTML, 'utf8'), TAC_TIDE_PAGE), got = existsSync(TAC_TIDE_HTML) ? readFileSync(TAC_TIDE_HTML, 'utf8') : null;
+  if (got === want) return [];
+  if (write) writeFileSync(TAC_TIDE_HTML, want);
+  return ['tac/tide/index.html is not /index.html made for /tac/tide/'];
+}
+// The BOLD page, /bold/, is the front page too, made the way /spx/ is: its own parts (bold/hero.html in the place of the title, bold/below.html above the explainer) and its own
+// styles (bold/bold.css) added, the mark on <html> that lets them lay it out as this page, and the head's name for it. Its panel (bold/bold.js) is opened by front/main.js
+// on that mark. Made after the tokens and pin of index.html are final; `--verify-only` fails when bold/index.html is not what this makes.
+const BOLD_PAGE_DESC = 'BOLD, privately: deposit it into the Tide Pool, send it inside the pool, take it out to any address.';
+const BOLD_PAGE_SWAPS = [
+  ['<html lang="en">', '<html lang="en" data-page="bold">'],
+  ['<title>tacit defi</title>', '<title>tacit BOLD</title>'],
+  ['<link rel="canonical" href="https://tacit.finance/">', '<link rel="canonical" href="https://tacit.finance/bold/">'],
+  ['<meta property="og:url" content="https://tacit.finance/">', '<meta property="og:url" content="https://tacit.finance/bold/">'],
+  ['<meta property="og:title" content="tacit defi">', '<meta property="og:title" content="tacit BOLD">'],
+];
+function boldPageOf(text) {
+  for (const [a, b] of BOLD_PAGE_SWAPS) {
+    if (text.split(a).length !== 2) throw new Error(`index.html has no single ${a}: update BOLD_PAGE_SWAPS in build/build.mjs`);
+    text = text.replace(a, b);
+  }
+  text = tidePartBodyOf(text, 'bold');
+  const desc = /(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g;
+  if ((text.match(desc) || []).length !== 2) throw new Error('index.html should have one description and one og:description: update boldPageOf in build/build.mjs');
+  return text.replace(desc, (m, a, b) => `${a}${BOLD_PAGE_DESC}${b}`)
+    .replace('<head>', '<head>\n<!-- Made from /index.html by `npm run build` (build/build.mjs): edit that file (and bold/hero.html, bold/below.html, bold/bold.css), not this one. -->');
+}
+function boldPage(write) {
+  const want = boldPageOf(readFileSync(WELD_HTML, 'utf8')), got = existsSync(BOLD_HTML) ? readFileSync(BOLD_HTML, 'utf8') : null;
+  if (got === want) return [];
+  if (write) writeFileSync(BOLD_HTML, want);
+  return ['bold/index.html is not /index.html made for /bold/'];
 }
 function tradeAssetPages(write) {
   const drift = [];
@@ -746,7 +843,7 @@ async function main() {
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
     drift.push(...pageCacheBust(['chrome.js'], false), ...liveParts(false), ...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
-    drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...spxPage(false));
+    drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...spxPage(false), ...pepePage(false), ...tacTidePage(false), ...boldPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
       for (const d of drift) console.error(`    ${d}`);
@@ -872,6 +969,9 @@ async function main() {
     }
     console.log(`• TAC's page: ${tacPage(true).length ? 'made again from index.html' : 'unchanged'}`);
     console.log(`• SPX page: ${spxPage(true).length ? 'made again from index.html' : 'unchanged'}`);
+    console.log(`• PEPE page: ${pepePage(true).length ? 'made again from index.html' : 'unchanged'}`);
+    console.log(`• TAC Tide Pool page: ${tacTidePage(true).length ? 'made again from index.html' : 'unchanged'}`);
+    console.log(`• BOLD page: ${boldPage(true).length ? 'made again from index.html' : 'unchanged'}`);
     const swVer = updateCacheVersion(readFileSync(SW_JS), bundle, prfWallet);
     console.log(`• SW cache version: ${swVer.token}${swVer.changed ? ' (updated — will bust STATIC_CACHE)' : ' (unchanged)'}`);
     // Brotli-q11 copy for the edge-delivery route (worker handleDappBundle).

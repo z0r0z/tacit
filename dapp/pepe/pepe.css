@@ -1,0 +1,188 @@
+/* /pepe/, the PEPE Tide Pool page: the front page's header and sheets in Tacit's own look (the front page's Graphite ground and cards, the serif for headings, the mono for
+   figures and labels, a coin and a rule in glyphs, PEPE's green for what is PEPE's), with pepe/hero.html and pepe/below.html as its parts. The coin is PEPE's own logo (the
+   page sprite's #tk-pepe) struck in glyphs. The front page's module draws the Tide Pool's PEPE/ETH slot (slot 2: PEPE/WETH Uniswap V2 liquidity) into #pepe-hold. The V1 tile,
+   the explainer and the sections under it are hidden: the Tide Pool is the page's one action. It is /tac/tide/'s look (tac/tide/tide.css): a change to it there belongs here too.
+   Every rule starts at html[data-page="pepe"], which npm run build puts on the page and nowhere else. */
+html[data-page="pepe"] {
+  /* the page's accent as a fill (--ac), as text on the light ground (--tt-ink: the fill is too light to read there), and as a wash behind what is yours */
+  --ac: #5db443; --tt-ink: #2f7a1f; --tt-tint: color-mix(in srgb, var(--ac) 13%, var(--card)); --tt-edge: color-mix(in srgb, var(--ac) 46%, transparent);
+  --tt-band: #121316; --tt-band-ink: #f1f1ef; --tt-band-mute: #9a9ba1;
+}
+@media (prefers-color-scheme: dark) { html[data-page="pepe"] { --tt-ink: #86d667; --tt-tint: color-mix(in srgb, var(--ac) 14%, var(--card)); --tt-band: #0d0e10; } }
+/* the front page's own parts that this page does not carry: the V1 tile and its notes, the live rows of the other pools, the explainer and the sections under it */
+html[data-page="pepe"] :is(#how, #tac, .pg, .sx.pi, #dash) { display: none; }
+html[data-page="pepe"] .hero :is(.hx, #hx-fback, .starts, .says, .tape, .pxs, .lv-y) { display: none; }
+html[data-page="pepe"] ::selection { background: color-mix(in srgb, var(--ac) 36%, transparent); }
+html[data-page="pepe"] :focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+
+/* the hero: the masthead over a rule of glyphs; under it the coin beside the yield and the three lines; the Tide Pool on the right */
+html[data-page="pepe"] .hero {
+  display: grid; position: relative; gap: 0 40px; padding: 40px 0 12px; align-items: start;
+  grid-template-columns: minmax(0, 236px) minmax(0, 1fr) minmax(0, 452px);
+  grid-template-areas: 'mast mast tile' 'art apr tile' 'art pts tile' 'proof proof tile' '. . tile';
+}
+html[data-page="pepe"] .tt-top { display: contents; }
+html[data-page="pepe"] .tt-mast { grid-area: mast; min-width: 0; }
+/* a rule of glyphs under the masthead, as the site's pictures are drawn in them */
+html[data-page="pepe"] .tt-mast::after { content: "*'%,:;=,@+,:##:/:#,;/,%,/,'!#';!-;+=;:,+$#*&&=!/-/:!@$*&!:;@#-*'$#,:**=$&::|$:,!&!%=.&=-;$,+!'/%%$:-&%|'#|#=%/':-'//.$-|!.'#=*'@,&%%%%;$%,+:+&-;*,;.';=.:+%'|==$;;$&$$!:';*|$-@.+@='.@!:|@=-=/@*/+/%/+@$=..|$|+=&==:/;/$+*+$.$=:;%+$-#*:%&%:--'." / ""; display: block; margin: 30px 0 26px; overflow: hidden; white-space: nowrap; font: 400 10px/1 var(--mono); letter-spacing: .34em; color: color-mix(in srgb, var(--ink) 34%, transparent); -webkit-mask: linear-gradient(90deg, #000 55%, transparent); mask: linear-gradient(90deg, #000 55%, transparent); }
+html[data-page="pepe"] .tt-tag { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; padding: 0; font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="pepe"] .tt-tag span { padding: 6px 11px; border: 1px solid var(--hair-2); border-radius: 999px; }
+html[data-page="pepe"] .tt-tag span:first-child { color: var(--tt-band-ink); background: var(--tt-band); border-color: var(--tt-band); }
+html[data-page="pepe"] .hero h1 { margin: 0; font: 400 clamp(44px, 4.8vw, 70px)/.98 var(--serif); letter-spacing: -.032em; text-align: left; text-wrap: balance; color: var(--ink); }
+html[data-page="pepe"] .hero h1 .tt-w2 { display: block; font-style: italic; color: var(--tt-ink); }
+html[data-page="pepe"] .hero .tt-mast > .sub { max-width: 33em; margin: 20px 0 0; text-align: left; font: 400 17px/1.5 var(--sans); letter-spacing: 0; color: color-mix(in srgb, var(--ink) 70%, var(--mute)); text-wrap: pretty; }
+/* the yield: the first line beside the coin. The panel writes the figure (the b) once it has read it */
+html[data-page="pepe"] .tt-apr { grid-area: apr; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; margin: 0; padding: 12px 0 13px; border-top: 1px solid var(--hair-2); }
+html[data-page="pepe"] .tt-apr::before { content: "Yield"; flex: 0 0 4.6em; margin-right: 5px; font: 500 11.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--tt-ink); }
+html[data-page="pepe"] .tt-apr b { font: 500 30px/1 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--ink); }
+html[data-page="pepe"] .tt-apr span { font: 500 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
+html[data-page="pepe"] .tt-apr small { flex-basis: 100%; padding-left: calc(4.6em + 14px); font: 400 13px/1.45 var(--sans); color: var(--mute); }
+
+/* the coin: the asset's own mark, drawn in glyphs as the front page draws its coins (front/coins.js, which turns it as it comes on screen and under the pointer) */
+html[data-page="pepe"] .tt-art { grid-area: art; align-self: center; display: grid; place-items: center; margin: 0; padding: 0; list-style: none; }
+html[data-page="pepe"] .tt-art li { width: 100%; }
+html[data-page="pepe"] .tt-c { display: block; width: min(100%, 236px); aspect-ratio: 1; margin: 0 auto; }
+@media (prefers-color-scheme: light) { html[data-page="pepe"] .tt-c { filter: invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72); } }
+html[data-page="pepe"] .tt-pts { grid-area: pts; align-self: start; display: grid; margin: 0; padding: 0; list-style: none; }
+html[data-page="pepe"] .tt-pts li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 13px 0; border-top: 1px solid var(--hair-2); }
+html[data-page="pepe"] .tt-pts li:last-child { border-bottom: 1px solid var(--hair-2); }
+html[data-page="pepe"] .tt-pts b { font: 500 11.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--tt-ink); }
+html[data-page="pepe"] .tt-pts span { font: 400 16px/1.45 var(--sans); color: var(--ink); }
+/* the front page's count of private transactions, one line under the rest, smaller than the yield */
+html[data-page="pepe"] .hero .proof-row { grid-area: proof; justify-items: start; gap: 6px; margin: 30px 0 0; text-align: left; }
+html[data-page="pepe"] .hero .proof-row .proof-f { display: none; }
+html[data-page="pepe"] .hero .proof { justify-content: flex-start; }
+html[data-page="pepe"] .hero .proof [data-nums] { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 0 10px; font: 500 11.5px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="pepe"] .hero .proof b { font: 500 22px/1 var(--mono); letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--ink); }
+
+/* where the Tide Pool goes, until it is drawn: a card that says so, as tall as the panel will be */
+html[data-page="pepe"] .tt-hold { grid-area: tile; display: grid; align-content: start; gap: 8px; min-height: 560px; padding: 26px 24px; background: var(--card); border: 1px solid var(--hair); border-radius: 22px; box-shadow: var(--float); font: 400 14px/1.5 var(--sans); color: var(--mute); }
+html[data-page="pepe"] .tt-hold b { font: 400 26px/1.15 var(--serif); letter-spacing: -.015em; color: var(--ink); }
+html[data-page="pepe"] .tt-hold i { display: block; height: 6px; margin-top: 10px; border-radius: 3px; background: linear-gradient(90deg, var(--field), var(--ac) 50%, var(--field)) 0 0 / 200% 100%; }
+@media (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .tt-hold i { animation: tt-slide 1.6s linear infinite; } }
+@keyframes tt-slide { to { background-position: -200% 0; } }
+
+/* the Tide Pool panel (spx/tide.js and spx/tide-lp-ui.js draw it; their own styles carry the parts, these the frame and this page's skin: hairlines and round corners
+   where theirs are black rules and hard shadows, the panel's accent in PEPE's green) */
+html[data-page="pepe"] .tt-top > #tide { grid-area: tile; display: flex; flex-direction: column; min-width: 0; margin: 0; }
+html[data-page="pepe"] .tide {
+  --black: var(--ink); --magenta: var(--ac); --lime: var(--tt-tint); --cyan: var(--ac); --soft: var(--field); --disp: var(--sans);
+  position: relative; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; box-shadow: var(--float); overflow: hidden; font: 400 14px/1.55 var(--sans); color: var(--ink);
+}
+html[data-page="pepe"] .tide[hidden] { display: none; }
+html[data-page="pepe"] .tide .td-sea { min-height: 0; background: var(--tt-band); border-bottom: 0; }
+html[data-page="pepe"] .tide .td-sea .td-wave { display: none; }
+html[data-page="pepe"] .tide .td-sea h2 { padding: 18px 22px 20px; font: 400 clamp(21px, 2vw, 25px)/1.16 var(--serif); letter-spacing: -.015em; color: var(--tt-band-ink); }
+html[data-page="pepe"] .tide .td-sea h2 span { margin-bottom: 10px; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; color: var(--tt-band-mute); }
+html[data-page="pepe"] .tide .td-sea h2 .td-nb { font-weight: 400; font-style: italic; color: var(--ac); }
+html[data-page="pepe"] .tide .td-in { gap: 14px; padding: 20px 22px 22px; }
+html[data-page="pepe"] .tide p { color: var(--mute); }
+html[data-page="pepe"] .tide b { font-weight: 600; }
+html[data-page="pepe"] .tide .tl-lead { display: none; }
+html[data-page="pepe"] .tide .td-chip { font: 500 11px/1.4 var(--mono); letter-spacing: .1em; color: var(--mute); }
+html[data-page="pepe"] .tide .tl-stats { display: grid; gap: 10px; }
+html[data-page="pepe"] .tide .tl-stat { display: grid; gap: 3px; margin: 0; }
+html[data-page="pepe"] .tide .tl-stat > * { display: block; }
+html[data-page="pepe"] .tide .tl-stat small { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
+html[data-page="pepe"] .tide .tl-stat em { font-style: normal; font-size: 12.5px; line-height: 1.45; color: var(--mute); }
+html[data-page="pepe"] .tide .tl-apr { padding: 13px 15px; background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 16px; }
+html[data-page="pepe"] .tide .tl-apr strong { font: 500 clamp(26px, 2.8vw, 32px)/1.1 var(--mono); letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: var(--ink); }
+html[data-page="pepe"] .tide .tl-total { padding: 0 2px; }
+html[data-page="pepe"] .tide .tl-total strong { font: 500 15px/1.35 var(--mono); letter-spacing: -.02em; overflow-wrap: anywhere; }
+/* the tabs: one segmented control, the chosen one raised */
+html[data-page="pepe"] .tide .tl-tabs { gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+html[data-page="pepe"] .tide .tl-tabs button { min-height: 40px; font: 600 12px/1.1 var(--sans); letter-spacing: .12em; color: var(--mute); background: transparent; border: 0; border-radius: 10px; box-shadow: none; }
+html[data-page="pepe"] .tide .tl-tabs button[aria-pressed="true"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px rgba(23, 24, 27, .1), 0 0 0 1px var(--hair); }
+@media (hover: hover) { html[data-page="pepe"] .tide .tl-tabs button:not([aria-pressed="true"]):hover { color: var(--ink); } }
+html[data-page="pepe"] .tide fieldset legend, html[data-page="pepe"] .tide .td-small { letter-spacing: .1em; }
+html[data-page="pepe"] .tide fieldset legend { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; }
+html[data-page="pepe"] .tide input[type="text"] { min-height: 50px; padding: 11px 14px; font: 500 17px/1.2 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; }
+html[data-page="pepe"] .tide input[type="text"]:focus { outline: 2px solid var(--ac); outline-offset: 1px; border-color: transparent; }
+html[data-page="pepe"] .tide .td-small { font-size: 12px; line-height: 1.5; letter-spacing: 0; color: var(--mute); }
+/* what goes in and what comes out; what is yours is in PEPE's wash */
+html[data-page="pepe"] .tide .td-side { padding: 12px 14px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; }
+html[data-page="pepe"] .tide .td-side.to { background: var(--tt-tint); border-color: var(--tt-edge); }
+html[data-page="pepe"] .tide .td-side.to small { color: var(--ink); }
+html[data-page="pepe"] .tide .td-side small { font: 500 10px/1.2 var(--mono); letter-spacing: .14em; }
+html[data-page="pepe"] .tide .td-side strong { font: 500 17px/1.25 var(--mono); letter-spacing: -.02em; }
+html[data-page="pepe"] .tide .td-arrow { font: 400 20px/1 var(--sans); color: var(--tt-ink); }
+html[data-page="pepe"] .tide .tl-pos { padding: 13px 15px; background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 16px; }
+html[data-page="pepe"] .tide .tl-pos small { font: 500 10.5px/1.2 var(--mono); }
+html[data-page="pepe"] .tide .tl-pos strong { font: 500 18px/1.25 var(--mono); letter-spacing: -.02em; }
+html[data-page="pepe"] .tide .tl-pos em { font-style: normal; font-size: 12.5px; color: var(--mute); }
+html[data-page="pepe"] .tide .tl-addr { font: 400 12px/1.45 var(--mono); background: var(--field); border: 1px solid var(--hair-2); border-radius: 10px; }
+/* the buttons: ink, PEPE's green under the pointer; the small ones quiet until then */
+html[data-page="pepe"] .tide .td-go { min-height: 52px; font: 600 13.5px/1.2 var(--sans); letter-spacing: .12em; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; box-shadow: none; transition: background .15s, color .15s, border-color .15s, transform .1s; }
+@media (hover: hover) { html[data-page="pepe"] .tide .td-go:hover:not(:disabled) { color: #17181b; background: var(--ac); border-color: var(--ac); transform: none; box-shadow: none; } }
+html[data-page="pepe"] .tide .td-go:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+html[data-page="pepe"] .tide .td-btn { padding: 9px 13px; font: 600 11.5px/1 var(--sans); letter-spacing: .1em; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 10px; box-shadow: none; }
+html[data-page="pepe"] .tide .td-btn.alt { color: var(--ink); background: var(--card); border-color: var(--hair-2); box-shadow: none; }
+@media (hover: hover) { html[data-page="pepe"] .tide .td-btn:hover:not(:disabled) { border-color: var(--ac); } html[data-page="pepe"] .tide .td-btn.alt:hover:not(:disabled) { background: var(--tt-tint); } }
+html[data-page="pepe"] .tide .td-btn:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+/* what the panel says, warns and waits on */
+html[data-page="pepe"] .tide .td-say { color: var(--ink); background: var(--field); border-left: 3px solid var(--ac); border-radius: 0 10px 10px 0; }
+html[data-page="pepe"] .tide .tl-warn { color: var(--ink); background: color-mix(in srgb, #e0a800 15%, var(--card)); border-left: 3px solid #d09a00; border-radius: 0 10px 10px 0; }
+html[data-page="pepe"] .tide .td-done { background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 14px; font-weight: 600; }
+html[data-page="pepe"] .tide .td-wait { background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; }
+html[data-page="pepe"] .tide .td-wait-row { border-left-width: 3px; }
+html[data-page="pepe"] .tide .td-boxes { background: var(--field); border: 1px dashed var(--hair-2); border-radius: 14px; }
+html[data-page="pepe"] .tide .td-boxes li { border: 1px solid var(--hair-2); border-radius: 10px; }
+html[data-page="pepe"] .tide ol.td-steps li::before { border: 1px solid var(--hair-2); border-radius: 50%; }
+html[data-page="pepe"] .tide ol.td-steps li[data-s="now"]::before { color: #17181b; background: var(--ac); border-color: var(--ac); }
+html[data-page="pepe"] .tide ol.td-steps li[data-s="done"]::before { color: var(--card); background: var(--ink); border-color: var(--ink); }
+html[data-page="pepe"] .tl-luna:empty { display: none; }
+html[data-page="pepe"] .tl-luna { margin: 4px 0; }
+
+/* below the hero: how it works and what it holds, as lines and type */
+html[data-page="pepe"] .tt-below { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 48px 64px; margin: 88px 0 32px; padding-top: 44px; border-top: 1px solid var(--hair-2); }
+html[data-page="pepe"] .tt-sec { min-width: 0; }
+html[data-page="pepe"] .tt-sec header { margin: 0 0 22px; }
+html[data-page="pepe"] .tt-sec .tt-tag { margin-bottom: 16px; }
+html[data-page="pepe"] .tt-sec h2 { margin: 0; font: 400 clamp(32px, 3.4vw, 46px)/1.04 var(--serif); letter-spacing: -.025em; color: var(--ink); text-wrap: balance; }
+html[data-page="pepe"] .tt-steps { display: grid; margin: 0; padding: 0; list-style: none; }
+html[data-page="pepe"] .tt-steps li { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 4px 16px; padding: 18px 0; border-top: 1px solid var(--hair-2); }
+html[data-page="pepe"] .tt-steps b { grid-row: 1 / 3; font: 500 13px/1.9 var(--mono); letter-spacing: .06em; color: var(--tt-ink); }
+html[data-page="pepe"] .tt-steps strong { font: 400 24px/1.15 var(--serif); letter-spacing: -.015em; color: var(--ink); }
+html[data-page="pepe"] .tt-steps span { font: 400 15px/1.55 var(--sans); color: var(--mute); text-wrap: pretty; }
+html[data-page="pepe"] .tt-facts { display: grid; margin: 0; }
+html[data-page="pepe"] .tt-facts div { display: grid; grid-template-columns: minmax(0, 8.6em) minmax(0, 1fr); gap: 4px 14px; padding: 11px 0; border-top: 1px solid var(--hair-2); }
+html[data-page="pepe"] .tt-facts dt { font: 500 10.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="pepe"] .tt-facts dd { margin: 0; font: 400 14.5px/1.45 var(--sans); color: var(--ink); }
+html[data-page="pepe"] .tt-ca { display: grid; gap: 3px; margin: 16px 0 0; }
+html[data-page="pepe"] .tt-ca span { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="pepe"] .tt-ca a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 3px; }
+html[data-page="pepe"] .tt-ca code { font: 400 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+html[data-page="pepe"] .tt-more { margin: 22px 0 0; }
+html[data-page="pepe"] .tt-more a { font: 500 15px/1.3 var(--sans); color: var(--ink); text-decoration: underline; text-decoration-color: var(--tt-edge); text-underline-offset: 4px; }
+@media (hover: hover) { html[data-page="pepe"] :is(.tt-ca, .tt-more) a:hover { text-decoration-color: currentColor; } }
+
+/* a narrower screen keeps the two columns: the coin goes over the three lines */
+@media (max-width: 1079px) {
+  html[data-page="pepe"] .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 420px); grid-template-areas: 'mast tile' 'art tile' 'apr tile' 'pts tile' 'proof tile' '. tile'; gap: 0 32px; }
+  html[data-page="pepe"] .tt-c { width: min(100%, 190px); margin: 0 0 18px; }
+  html[data-page="pepe"] .tt-art { place-items: start; }
+}
+/* a phone: the masthead, then the Tide Pool so its button is on the first screens, then the coin and the three lines */
+@media (max-width: 759px) {
+  html[data-page="pepe"] .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'mast' 'tile' 'art' 'apr' 'pts' 'proof'; gap: 0; padding-top: 20px; }
+  html[data-page="pepe"] .hero h1 { font-size: clamp(42px, 11.5vw, 60px); }
+  html[data-page="pepe"] .tt-tag { margin-bottom: 16px; }
+  html[data-page="pepe"] .tt-mast::after { margin: 22px 0 20px; }
+  html[data-page="pepe"] .tt-art { place-items: center; margin-top: 26px; }
+  html[data-page="pepe"] .tt-c { width: min(64%, 220px); margin: 0 auto 14px; }
+  html[data-page="pepe"] .tt-hold { min-height: 440px; }
+  html[data-page="pepe"] .tide { border-radius: 18px; }
+  html[data-page="pepe"] .tide .td-in { padding: 18px 16px 20px; }
+  html[data-page="pepe"] .tide .td-sea h2 { padding: 18px 16px 20px; }
+  html[data-page="pepe"] .tt-below { grid-template-columns: minmax(0, 1fr); margin-top: 40px; padding-top: 32px; gap: 40px; }
+}
+@media (max-width: 420px) {
+  html[data-page="pepe"] .tt-facts div { grid-template-columns: minmax(0, 1fr); }
+  html[data-page="pepe"] .tt-pts li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  html[data-page="pepe"] .tt-apr small { padding-left: 0; }
+}
+/* the asset's own mark in the tag, a row of outside links, and the fine print (the pages that have them) */
+html[data-page="pepe"] .tt-tag span { display: inline-flex; align-items: center; gap: 7px; }
+html[data-page="pepe"] .tt-ic { display: block; width: 15px; height: 15px; margin: -3px 0 -3px -3px; border-radius: 50%; }
+html[data-page="pepe"] .tt-out { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+html[data-page="pepe"] .tt-fine { grid-column: 1 / -1; max-width: 62em; margin: 0; font: 400 13px/1.5 var(--sans); color: var(--mute); }
