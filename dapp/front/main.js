@@ -8606,7 +8606,7 @@ const fmsGrp = (label, chips) => ((Array.isArray(chips) ? chips.length : chips) 
 function fmsPaint() {
   const el = $('#fms'), shown = FMS_SHOWN;
   if (!el) return;
-  const view = html`${fmsGrp('TAC rollup v1', chainChip())}${fmsGrp('Precision pool', shown.map((c) => html`<a href="${c.href}" title="${c.tip || `${c.name}, ${c.kind}: put ETH in with one transaction`}${c.off ? `. Off the market: its price for the other coin is ${pctFmt(c.off.gap * 100)} ${c.off.dear ? 'above' : 'below'} the market’s, and a zap swaps half of the deposit at it. Adding both coins together swaps nothing` : c.impact >= 0.05 ? `. A small pool: a ${HINT_ETH} ETH deposit moves its price ${pctFmt(c.impact * 100)}` : ''}"><span class="pair">${c.icons.map((i) => icoHtml(i))}</span><b class="num">${c.apr >= 10000 ? '10,000+' : Math.round(c.apr).toLocaleString('en-US')}%</b><small>${c.unit || 'APR'}${c.off ? html` · <i class="fms-thin fms-off">off the market</i>` : c.impact >= 0.05 ? html` · <i class="fms-thin">small pool</i>` : ''}</small></a>`))}${sfChips()}`;
+  const view = html`${fmsGrp('Tide Pool', tideChips())}${fmsGrp('TAC rollup v1', chainChip())}${fmsGrp('Precision pool', shown.map((c) => html`<a href="${c.href}" title="${c.tip || `${c.name}, ${c.kind}: put ETH in with one transaction`}${c.off ? `. Off the market: its price for the other coin is ${pctFmt(c.off.gap * 100)} ${c.off.dear ? 'above' : 'below'} the market’s, and a zap swaps half of the deposit at it. Adding both coins together swaps nothing` : c.impact >= 0.05 ? `. A small pool: a ${HINT_ETH} ETH deposit moves its price ${pctFmt(c.impact * 100)}` : ''}"><span class="pair">${c.icons.map((i) => icoHtml(i))}</span><b class="num">${c.apr >= 10000 ? '10,000+' : Math.round(c.apr).toLocaleString('en-US')}%</b><small>${c.unit || 'APR'}${c.off ? html` · <i class="fms-thin fms-off">off the market</i>` : c.impact >= 0.05 ? html` · <i class="fms-thin">small pool</i>` : ''}</small></a>`))}${sfChips()}`;
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   el.classList.toggle('on', shown.length > 0 || !!chainChip() || !!view.s.includes('fms-g'));
 }
@@ -8674,6 +8674,49 @@ function chainChip() {
   return html`<a href="/tac/#private" class="fms-chain" title="TAC rollup v1 (the Tacit chain): TAC shielded there earns a share of every fee on it, no lock. ${t}% a year is the past 7 days’ fees over today’s pool, compounded: what the chain paid, not a promise"><span class="pair">${icoHtml('tk-tac')}</span><b class="num">${t}%</b><small>APY</small></a>`;
 }
 setTimeout(chainYieldKick, 0);
+// The Tide Pool's pages (/spx/, /pepe/): each slot's yield a year, the figure each page's panel shows (the pair's swap fees over the last 7 days, plus what the
+// pool's own rules add once blocks have landed). Read once the page is idle, through the private route, kept three hours, and shown as the first chips under
+// "What it pays right now" and on each page's tile under "What you can hold". What the pool paid, not a promise.
+const TIDEY = { key: 'tacit-tide-yield-v1', ttl: 3 * 3600e3, p: null, v: null, slots: [[1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };
+const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString('en-US'));
+async function tideYieldLoad() {
+  const [t, l] = await Promise.all([import('/spx/tide.js?cb=e12e0ce9'), import('/spx/tide-lp.js?cb=0c97ccc3')]);
+  if (!(await t.tideLive().catch(() => false))) return null;
+  const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), apr = {};
+  await Promise.all(TIDEY.slots.map(async ([id]) => {
+    const slot = slots[id];
+    if (!slot) return;
+    const [y, r] = await Promise.all([l.swapFeeApr({ c, slot, sel }).catch(() => null), l.ruleApr({ c, dep: t.TIDE, slot, sel }).catch(() => null)]);
+    if (y || r) apr[id] = (y?.apr || 0) + (r?.apr || 0);
+  }));
+  if (!Object.keys(apr).length) return null;
+  const v = { apr, at: Date.now() };
+  try { localStorage.setItem(TIDEY.key, JSON.stringify(v)); } catch { }
+  return v;
+}
+function tideYieldShow(v) {
+  if (!v?.apr) return;
+  TIDEY.v = v;
+  for (const b of document.querySelectorAll('[data-tide-apr]')) {
+    const a = Number(v.apr[b.dataset.tideApr]);
+    b.textContent = Number.isFinite(a) && a > 0 ? `≈ ${tidePct(a * 100)}% a year` : '';
+  }
+  fmsPaint();
+}
+function tideYieldKick() {
+  if (TIDEY.p || !document.querySelector('#fms, [data-tide-apr]')) return;
+  try { const hit = JSON.parse(localStorage.getItem(TIDEY.key) || 'null'); if (hit?.apr && Date.now() - hit.at < TIDEY.ttl) { tideYieldShow(hit); return; } } catch { }
+  if (navigator.connection?.saveData) return;
+  const go = () => { TIDEY.p = tideYieldLoad().then(tideYieldShow, () => {}); };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500);
+}
+function tideChips() {
+  let v, rows;
+  try { v = TIDEY.v; rows = v ? TIDEY.slots.filter(([id]) => Number(v.apr?.[id]) > 0) : []; } catch { return ''; }   // TIDEY is declared further down the module
+  if (!rows.length) return '';
+  return rows.map(([id, k, sym, href]) => { const t = tidePct(v.apr[id] * 100); return html`<a href="${href}" title="${sym}/ETH liquidity in the Tide Pool, the quantum-resistant privacy pool: ${t}% a year is the pair's swap fees over the last 7 days plus what the pool's own rules add. What the pool paid, not a promise"><span class="pair">${icoHtml(`tk-${k}`)}</span><b class="num">${t}%</b><small>APR · ${sym}</small></a>`; });
+}
+setTimeout(tideYieldKick, 0);
 function zapEntryOf(p, eth, { split = true } = {}) {
   const x = FARM.precision, half = eth / 2, side = Number(p.reserves?.reserveA || 0) / 1e8 + (split && zapTkB(p) === 'TAC' && x?.value ? Number(x.value) / 2e18 : 0);
   if (!(half > 0)) return { impact: 0, loss: 0 };
