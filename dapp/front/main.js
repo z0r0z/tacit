@@ -11294,8 +11294,8 @@ function sfPaint() {
       sf ? `What the Starfish ${p.sym} pool holds now` : `${p.sym}/ETH liquidity the Tide Pool holds now`],
     sf ? ['Gained since it opened', s.gain ? `+${plGain(s.gain)}` : '–', `A share of the Starfish ${p.sym} pool is worth this much more than when the pool opened, from the fees that stay in it`]
       : ['Yield a year', s.apr ? plApr(s.apr) : '–', `The ${p.sym}/ETH pair's swap fees over the last 7 days, plus what the pool's own rules add. What the pool paid, not a promise`],
-    ['Arrives', sf ? (pk === p.k ? `private ${p.sym}` : `private DAI, zapped from ${psym}`) : `private ${p.sym}/ETH liquidity`, sf ? 'A private note in Starfish, yours alone to spend' : 'A private note of the pair’s liquidity in the Tide Pool, yours alone to spend'],
-    pts ? ['Points', `≈ ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% back in TAC, over ${pts.days} days`, 'Starfish points: season 2 pays TAC for them each day, at today’s deposits and prices. The pool’s own gain is on top']
+    ['Arrives', sf ? (pk === p.k ? `private ${p.sym}` : `private DAI, from ${psym}`) : `private ${p.sym}/ETH liquidity`, sf ? 'A private note in Starfish, yours alone to spend' : 'A private note of the pair’s liquidity in the Tide Pool, yours alone to spend'],
+    pts ? [`Points, over ${pts.days} days`, `≈ ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% back in TAC`, 'Starfish points: season 2 pays TAC for them each day, at today’s deposits and prices. The pool’s own gain is on top']
       : ['Exit fee', '0.1%, kept by the pool', 'Each exit leaves 0.1% in the pool, for the notes that stay'],
   ];
   const rc = $('#sf-rc', el), rcv = html`${rows.map(([t, v, tip]) => html`<div title="${tip}"><dt>${t}</dt><dd>${v}</dd></div>`)}`;
@@ -15680,7 +15680,9 @@ const hxNb = (t) => String(t ?? '').replace(/ · /g, '\u00a0· ');
 const HX_MEM = 'tacit-hx-card-v1', HX_AMT = 'tacit-hx-amt-v1';
 const hxSig = () => `${HX.tab}|${hxAmtKind()}`;
 const HX_PROMO = 'from=BTC&to=ETH', HX_PROMO_OFF = 'tacit-hx-promo-off-v1';
-const hxPromoOk = () => !SPXP && !TACP.on && !SWC.url && (HX.tab === 'swap' || HX.tab === 'starfish') && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
+// New Bitcoin and ETH swaps wait for Tacit V2 (swap/atomic.js PAUSED, the same switch): until then the card does not open on that swap for a newcomer.
+const HX_PAIR_ON = globalThis.__TACIT_PAIR_SWAPS__ === 'on';
+const hxPromoOk = () => HX_PAIR_ON && !SPXP && !TACP.on && !SWC.url && (HX.tab === 'swap' || HX.tab === 'starfish') && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
 function hxPromoStart() {
   if (!hxPromoOk()) { if (document.documentElement.dataset.hxFirst === 'lane') delete document.documentElement.dataset.hxFirst; return; }
   SWC.promo = 'shown'; SWC.promoWas = { tab: HX.tab, flow: HX.flow };
