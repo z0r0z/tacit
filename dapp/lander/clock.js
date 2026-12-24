@@ -12,4 +12,4 @@ export function clockAt(v) {
   return STEP * (k + u + 0.1 * (Math.sin(TAU * (u - 0.22)) + Math.sin(TAU * 0.22)));
 }
 /** For where nothing may move: one frame for each part. */
-export const STILLS = [3.0, 7.75, 10.3, 15.6, 19.75, 23.8];
+export const STILLS = [3.2, 6.6, 11.3, 15.4, 19.4, 23.0];
