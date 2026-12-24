@@ -346,13 +346,12 @@ export function mountBold(root, host) {
   root.setAttribute('aria-labelledby', 'bd-h');
 
   function paint() {
-    const signed = !!h().pub(), hero = document.getElementById('bold-apr');
+    const signed = !!h().pub();
     stateP.textContent = S.height == null ? '' : `Block ${S.height} landed${S.deposits ? ` · ${S.deposits} deposit${S.deposits === 1 ? '' : 's'} waiting` : ''}`;
     readP.textContent = S.readFail ? 'The pool could not be reached just now. This page keeps trying.' : ''; readP.hidden = !S.readFail;
     statPool.textContent = S.pool == null ? '…' : `${boldText(S.pool.units, 2)} BOLD`;
     statYield.textContent = S.rule ? pctText(S.rule.apr) : '—';
-    yieldNote.textContent = S.rule ? `From the pool's own fees, over the last ${S.rule.days >= 1.5 ? `${Math.round(S.rule.days)} days` : 'day'}.` : 'From the pool\'s own fees. It shows once the pool has held BOLD for a day.';
-    if (hero) hero.textContent = S.rule ? pctText(S.rule.apr) : '—';
+    yieldNote.textContent = S.rule ? `From the pool's own fees, over the last ${S.rule.days >= 1.5 ? `${Math.round(S.rule.days)} days` : 'day'}.` : 'From the pool\'s own fees, once it has held BOLD a day.';
     mineBox.replaceChildren(...(!signed ? []
       : S.mine == null ? [el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => act(async () => { await wallet(); }) }, 'Show my BOLD in the pool')]
       : [el('span', {}, 'Yours, privately'), el('strong', {}, `${boldText(S.mine, 2)} BOLD`)]));

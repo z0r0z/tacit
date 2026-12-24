@@ -1,16 +1,13 @@
   <section class="bd-below" id="bold-below" aria-labelledby="bd-how-h">
     <div class="bd-sec">
       <h2 id="bd-how-h">How it works</h2>
-      <figure class="bd-map" aria-label="BOLD goes from your wallet into the Tide Pool, moves between Tide Pool addresses inside it, and comes out to any Ethereum address">
-        <svg viewBox="0 0 720 168" role="img" aria-hidden="true" focusable="false">
-          <defs><marker id="bd-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker></defs>
-          <g class="bd-map-node"><rect x="8" y="52" width="170" height="64" rx="18"/><text x="93" y="82">Your wallet</text><text class="s" x="93" y="102">BOLD</text></g>
-          <g class="bd-map-pool"><rect x="262" y="24" width="196" height="120" rx="26"/><text x="360" y="72">Tide Pool</text><text class="s" x="360" y="94">BOLD, held privately</text><text class="s" x="360" y="114">send to any tacit2: address</text></g>
-          <g class="bd-map-node"><rect x="542" y="52" width="170" height="64" rx="18"/><text x="627" y="82">Any address</text><text class="s" x="627" y="102">BOLD</text></g>
-          <path class="bd-map-line" d="M182 84 H254" marker-end="url(#bd-arr)"/><text class="bd-map-tag" x="218" y="72">Enter</text>
-          <path class="bd-map-line" d="M462 84 H534" marker-end="url(#bd-arr)"/><text class="bd-map-tag" x="498" y="72">Exit</text>
-        </svg>
-      </figure>
+      <div class="bd-map" role="img" aria-label="BOLD goes from your wallet into the Tide Pool, moves between Tide Pool addresses inside it, and comes out to any Ethereum address">
+        <div class="bd-node" aria-hidden="true"><b>Your wallet</b><span>BOLD</span></div>
+        <div class="bd-arrow" aria-hidden="true"><span>Enter</span></div>
+        <div class="bd-node bd-pool" aria-hidden="true"><b>Tide Pool</b><span>BOLD, held privately</span><span>send to any tacit2: address</span></div>
+        <div class="bd-arrow" aria-hidden="true"><span>Exit</span></div>
+        <div class="bd-node" aria-hidden="true"><b>Any address</b><span>BOLD</span></div>
+      </div>
       <ol class="bd-flow">
         <li><span class="bd-n" aria-hidden="true">1</span><h3>Enter</h3><p>Approve exactly the amount, then deposit it. Once a leader takes it into a block, your BOLD is held privately.</p></li>
         <li><span class="bd-n" aria-hidden="true">2</span><h3>Hold and send</h3><p>Send BOLD to any Tide Pool address. A send inside the pool is not an Ethereum transaction: nothing in between shows on chain.</p></li>
