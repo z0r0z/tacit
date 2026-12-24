@@ -17185,7 +17185,7 @@ if (SPXP) import('/spx/tide.js?cb=9236652c').then(async (m) => {
   }
 }).catch(() => {});
 // what the panel is made of: the sign-in's root, and the Join and Leave panel (null when it did not load: asked again when it is drawn)
-function tideCode() { return Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=0b0c44ba').catch(() => null)]); }
+function tideCode() { return Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=09475f2c').catch(() => null)]); }
 async function startTide(m) {
   if (TIDE_P.started) return;
   TIDE_P.started = true;
@@ -17244,7 +17244,7 @@ async function startTide(m) {
   let shownFor;
   // Join and Leave (any holder, not only V1): drawn once the pool is on chain
   let lpMount = ui?.mountTideLp || null;
-  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=0b0c44ba')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: SPX/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for SPX.' }, lead: 'Pay in ETH or SPX: it becomes SPX/ETH liquidity, made private. It earns twice, from the pair\'s swap fees and from the pool\'s own fees on every spend and exit.' }); };
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=09475f2c')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: SPX/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for SPX.' }, lead: 'Pay in ETH or SPX: it becomes SPX/ETH liquidity, made private. It earns twice, from the pair\'s swap fees and from the pool\'s own fees on every spend and exit.' }); };
   TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
   TIDE_P.look();
   // drawn first, then put in the held place in one step, so nothing on the page moves twice
@@ -17259,7 +17259,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=92
   const start = async () => {
     if (started) return;
     started = true;
-    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=0b0c44ba')]);
+    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=09475f2c')]);
     const sec = document.createElement('section'), panel = document.createElement('div');
     sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool, PEPE'); sec.append(panel);
     const hold = document.getElementById('pepe-hold');
@@ -17280,7 +17280,7 @@ if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?c
   const start = async () => {
     if (started) return;
     started = true;
-    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=0b0c44ba')]);
+    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=09475f2c')]);
     const sec = document.createElement('section'), panel = document.createElement('div');
     sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool, TAC'); sec.append(panel);
     const hold = document.getElementById('tac-tide-hold');

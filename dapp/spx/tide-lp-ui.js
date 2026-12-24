@@ -107,17 +107,17 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
 
   // ---- reads --------------------------------------------------------------------------------------------------------------------------------
   // the yield is a week of the pair's own history, read again every ten minutes. A page opened again within those ten minutes starts from the figure this browser read last (a public number,
-  // kept under the pool's address and slot), as a page left open does
+  // kept under the pool's address and slot), as a page left open does. Only a whole reading is kept (both its parts): one that lost a part is read again on the next visit
   const YIELD_EVERY = 600e3, yieldKey = main ? `tacit-tide-apr:${String(dep.chain || '').toLowerCase()}:${main.id}` : '';
   const rate = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
   function keptYield() {
     try {
       const k = JSON.parse(globalThis.localStorage.getItem(yieldKey) || 'null'), age = Date.now() - Number(k?.at);
-      if (!(age >= 0 && age < YIELD_EVERY) || !rate(k.apr) || !rate(k.days) || !(k.rule == null || rate(k.rule))) return;
-      S.yld = { apr: k.apr, days: k.days }; S.rule = k.rule == null ? null : { apr: k.rule }; S.yAt = Number(k.at);
+      if (!(age >= 0 && age < YIELD_EVERY) || ![k.apr, k.days, k.rule].every(rate)) return;
+      S.yld = { apr: k.apr, days: k.days }; S.rule = { apr: k.rule }; S.yAt = Number(k.at);
     } catch { /* no storage here, or not ours: it is read */ }
   }
-  const keepYield = () => { try { if (S.yld) globalThis.localStorage.setItem(yieldKey, JSON.stringify({ apr: S.yld.apr, days: S.yld.days, rule: S.rule?.apr ?? null, at: S.yAt })); } catch { /* no storage here */ } };
+  const keepYield = () => { try { if (S.yld && S.rule) globalThis.localStorage.setItem(yieldKey, JSON.stringify({ apr: S.yld.apr, days: S.yld.days, rule: S.rule.apr, at: S.yAt })); } catch { /* no storage here */ } };
   // the hero's own yield figure, written as soon as it is known
   const heroYield = () => { const hero = aprId && document.getElementById(aprId), apr = S.yld ? S.yld.apr + (S.rule?.apr || 0) : null; if (hero && apr != null) hero.textContent = apr < 0.001 ? '<0.1' : (apr * 100).toFixed(apr < 0.1 ? 1 : 0); };
   // for the page's own headline (the yield and total): the same numbers, once per look, when all of them are in, as a bubbling `tide-yield` event and as globalThis.__tideYield
