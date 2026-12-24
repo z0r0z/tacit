@@ -8,8 +8,8 @@ confidential pool, and tries again until the contract holds none of them). Confi
     RPC_URL=… BLOCKS=0x… FROM_BLOCK=… LEADER_KEY=0x… PROVER='tacit-block-gpu elf/tacit-block {stdin} --groth16' node tacit-leader/leader.mjs
 
 Wallets talk to the node's HTTP API (`NODE_ADDR`; see `node/src/serve.rs`): reads, and `POST /spend` and `POST /settle`, which check what they
-are given. `POST /build`, `/landed`, `/pending`, `/drop` and `/fee` are the leader's own and need `Authorization: Bearer $TACIT_NODE_ADMIN` (or a
-loopback caller when none is set), because `/landed` takes the caller's word that a block landed: run the node behind a proxy that exposes only
+are given. `POST /build`, `/landed`, `/pending`, `/drop` and `/fee` are the leader's own and need `Authorization: Bearer $TACIT_NODE_ADMIN` (with
+none set, `leader.mjs` makes one; a node run by hand takes loopback callers only with `TACIT_NODE_LOOPBACK_ADMIN=1`), because `/landed` takes the caller's word that a block landed: run the node behind a proxy that exposes only
 the public routes. Every waiting spend stays one a block could take on its own (checked at admission, at each build and after each landing), so
 no one entry stops blocks being built; one that stops passing is refused with its reason on its receipt.
 

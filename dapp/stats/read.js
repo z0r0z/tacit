@@ -1,6 +1,6 @@
 
-import { ETH_LOG_NODES } from '../../eth-nodes.js';
-import { bodyType } from '../../rpc-body.js';
+import { ETH_LOG_NODES } from '../eth-nodes.js';
+import { bodyType } from '../rpc-body.js';
 
 export const A = {
   pool: '0x000000000Ed1eabD231Be41d93b719056F7febFC',
@@ -57,7 +57,8 @@ const PAST_STEP = 7200, PAST_DAILY = 21, PAST_MAX = 40;
 // `traceBudget` spans and `traceMs` milliseconds for an address in one reading: a long history is read over several readings. The one keyless node that
 // serves traces is many nodes behind one name. Some answer a span this wide at once; others refuse more than 100 blocks ("currently limited to 100 blocks")
 // and take so long over those that the request times out, so a narrower span is no way round them. A span that is refused or times out is asked again,
-// up to TRACE_TRIES points' worth (a refusal comes back at once and costs one, a timeout three), and then the node is left for the next reading.
+// up to TRACE_TRIES points' worth (a refusal comes back at once and costs one; a timeout or an answer that cannot be read, three), and then the node is
+// left for the next reading. Any other answer (the method is missing, the node is busy) leaves it at once.
 const TRACE_NODES = ['https://eth.drpc.org'];
 const TRACE_SPAN = 2000, TRACE_TRIES = 8;
 const BOARD_MAX = 500;
@@ -284,8 +285,9 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
         } catch (e) {
           if (e.left) { last ||= e; break; }
           last = e;
-          const slow = e.timeout || /time(d)? ?out/i.test(e.message || ''), refused = !slow && !!narrower(e, to - from + 1);
-          const spent = (strikes.get(node) || 0) + (slow ? 3 : refused ? 1 : TRACE_TRIES);
+          // a timeout, or an answer that could not be read (cut short, or not the node's own): worth asking again, at a price; a refusal of the span: cheap
+          const flaky = e.timeout || e.kind === 'http' || e.kind === 'transport' || /time(d)? ?out/i.test(e.message || ''), refused = !flaky && !!narrower(e, to - from + 1);
+          const spent = (strikes.get(node) || 0) + (flaky ? 3 : refused ? 1 : TRACE_TRIES);
           if (spent >= TRACE_TRIES) { strikes.set(node, 0); aside.set(node, Date.now() + 10 * 60e3); break; }
           strikes.set(node, spent);
           await sleep(gapMs * 5);
