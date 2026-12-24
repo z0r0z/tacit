@@ -42,7 +42,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
   const at0 = (x, y, size) => [HX + x * HK, 272 + y * HK, size * HK];
   const HERO = narrow ? { btc: [CX0 + 44, CY0 - 98, 0.7 * Z0], eth: [CX0 - 32, CY0 - 50, 0.86 * Z0], tac: [CX0 + 60, CY0 - 16, 0.56 * Z0] }
     : { btc: at0(108, -96, 0.94), eth: at0(-90, 24, 1.12), tac: at0(112, 114, 0.76) };
-  const live = { s: 0, v: 0, away: 0 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
+  const live = { s: 0, v: 0, away: 0, in: 1 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
 
   const dust = Array.from({ length: 150 }, (_, i) => { const a = rnd(i, 1) * TAU, r = 60 + 620 * Math.sqrt(rnd(i, 2)); return { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.75, z: rnd(i, 3) * 1500 }; });
   const crowd = Array.from({ length: 42 }, (_, i) => { const a = i * 2.39996, r = 90 + 430 * Math.sqrt(rnd(i, 4)); return { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.72, z: ((i * 0.618034) % 1) * 1700, kind: KINDS[i % KINDS.length], turn: rnd(i, 6) * TAU, seal: r / 520 }; });
@@ -174,9 +174,12 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
         const gone = easeIn(live.away) * (1 - span(t, -1.0, -0.2)), hide = gone > 0.97 ? 0 : 1, by = easeIn(lin(t, -LEAD, -0.25));
         const aside = narrow ? 0 : 54 * span(t, -LEAD, -LEAD + 0.22);            // the words move over for the side menu as the page is first scrolled, and the three with them
         const [bx, by0, bs] = HERO.btc, [ex, ey, es] = HERO.eth, [tx, ty, ts] = HERO.tac;
-        solidCoin(F, btc, bx + aside + by * 300, by0 - by * 340, bs * (1 + 1.7 * by), 0.5 + sway * 0.5 + (t + LEAD) * 1.6 + gone * TAU * 0.67, -0.14, hide);
-        solidCoin(F, tac, tx + aside + by * 250, ty + by * 390, ts * (1 + 1.7 * by), 0.36 - sway * 1.2 - (t + LEAD) * 1.8 - gone * TAU * 0.74, -0.12, hide);
-        solidCoin(F, eth, ex + aside - by * 70, ey + by * 380, es * (1 + 1.7 * by), -0.42 + sway * 1.4 + (t + LEAD) * 2 + gone * TAU * 0.82, -0.12, hide);
+        // when the page is first opened they come in one after another (live.in, 0 to 1, is the player's): each up into its place and round to face the reader, its glyphs filling as it comes
+        const come = (i) => clamp01((live.in - i * 0.16) / 0.68);
+        const put = (body, x, y, size, yaw, tilt, u, turn) => { const k = easeOut(u); solidCoin(F, body, x, y + (1 - k) * 24, size * mix(0.7, 1, k), yaw + (1 - k) * turn, tilt, hide * clamp01(u * 2.5)); };
+        put(btc, bx + aside + by * 300, by0 - by * 340, bs * (1 + 1.7 * by), 0.5 + sway * 0.5 + (t + LEAD) * 1.6 + gone * TAU * 0.67, -0.14, come(1), 2.4);
+        put(tac, tx + aside + by * 250, ty + by * 390, ts * (1 + 1.7 * by), 0.36 - sway * 1.2 - (t + LEAD) * 1.8 - gone * TAU * 0.74, -0.12, come(2), -2.6);
+        put(eth, ex + aside - by * 70, ey + by * 380, es * (1 + 1.7 * by), -0.42 + sway * 1.4 + (t + LEAD) * 2 + gone * TAU * 0.82, -0.12, come(0), 2.8);
       }
 
       /* 1. Starfish. It swims about and eats: a spend drifts in, an arm takes it and folds it to the mouth, and every coin that stayed is bigger.
