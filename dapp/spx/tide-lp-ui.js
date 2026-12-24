@@ -98,7 +98,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       if (h().pub() && h().root()) {
         const w = (await loadWallet(h())).forRoot(h().root());
         const b = await w.balances();
-        S.pos = await positions({ c: chainOf(), dep, slots, balances: b, sel: S.sel });
+        S.pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
         S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
         if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w, undefined, main?.id ?? TIDE.asset).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
       } else { S.pos = null; S.refunds = []; }

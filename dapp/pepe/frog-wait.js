@@ -33,7 +33,7 @@ const LINES = {
   wait: ['Waiting on the leader.', 'Frogs are patient.', 'Catching flies meanwhile.'],
   prove: ['Ribbit. Proving.', 'Big brain frog at work.', 'Still proving. Still a frog.'],
   land: ['Coming in to land.', 'Almost on the pad.'],
-  done: ['FEELS GOOD, MAN.'],
+  done: ['Landed. Ribbit!'],
 };
 const ETA = 'Usually 5 to 40 minutes.';
 const LONG = 45 * 60e3, LONGER = 'Longer than usual. Your funds stay yours the whole time.';
@@ -62,36 +62,37 @@ const CSS = `
   display:grid;gap:10px;width:100%;max-width:440px;margin-inline:auto;color:var(--ink,#0d1f0f);font:500 13px/1.5 var(--frw-font)}
 .frw[hidden]{display:none}
 .frw *{box-sizing:border-box}
-.frw-pond{position:relative;aspect-ratio:16/9;overflow:hidden;border:3px solid var(--frw-k);box-shadow:5px 5px 0 var(--frw-k);
-  background:linear-gradient(180deg,#f4ffe6 0 52%,#3fb6a8 52% 100%);isolation:isolate;container-type:inline-size}
-.frw-pond::before{content:'';position:absolute;left:-2%;right:-2%;top:49%;height:7%;background:radial-gradient(circle at 10px -4px,transparent 11px,#3fb6a8 12px) 0 0/24px 100% repeat-x;z-index:1}
+.frw-pond{position:relative;aspect-ratio:2/1;overflow:hidden;border:3px solid var(--frw-k);box-shadow:5px 5px 0 var(--frw-k);
+  background:radial-gradient(9% 11% at 16% 26%,#fff 96%,transparent),radial-gradient(7% 9% at 23% 20%,#fff 96%,transparent),radial-gradient(10% 11% at 80% 22%,#fff 96%,transparent),radial-gradient(6% 8% at 87% 17%,#fff 96%,transparent),
+  radial-gradient(14% 28% at 50% 0,#ffe36e 60%,transparent 62%),linear-gradient(180deg,#dff7c8 0,#f4ffe6 48%,#3fb6a8 48% 100%);isolation:isolate;container-type:inline-size}
+.frw-pond::before{content:'';position:absolute;left:-2%;right:-2%;top:45%;height:7%;background:radial-gradient(circle at 10px -4px,transparent 11px,#3fb6a8 12px) 0 0/24px 100% repeat-x;z-index:1}
 .frw-pond::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle,rgba(13,31,15,.08) 1.4px,transparent 1.6px) 0 0/12px 12px;z-index:0}
-.frw-pads{position:absolute;left:0;right:0;bottom:12%;margin:0;padding:0;list-style:none;z-index:2}
+.frw-pads{position:absolute;left:0;right:0;bottom:16%;margin:0;padding:0;list-style:none;z-index:2}
 .frw-pads li{position:absolute;bottom:0;width:17%;transform:translateX(-50%)}
 .frw-pads li svg{display:block;width:100%;height:auto}
 .frw-pads li span{position:absolute;left:50%;top:100%;transform:translate(-50%,2px);font:900 2.4cqw/1 var(--frw-font);letter-spacing:.06em;color:#e9fffb;white-space:nowrap}
 .frw-pads li[data-s="done"] span{color:var(--frw-yolk)}
 .frw-pads li[data-s="now"] span{color:#fff;text-decoration:underline;text-underline-offset:2px}
-.frw-frog{position:absolute;bottom:calc(12% + 2.2cqw);width:16%;transform:translateX(-50%);z-index:4;transition:left .7s cubic-bezier(.3,.1,.3,1)}
+.frw-frog{position:absolute;bottom:calc(16% + 2.2cqw);width:17%;transform:translateX(-50%);z-index:4;transition:left .7s cubic-bezier(.3,.1,.3,1)}
 .frw-hop{transform-origin:50% 100%}
 .frw-hop.go{animation:frw-hop .7s ease-out}
 .frw-f{display:block;width:100%;height:auto;overflow:visible}
 .frw-f .frw-lid path{transform-box:fill-box;transform-origin:center top}
 .frw-f .frw-sw{opacity:0}
 .frw-tongue{position:absolute;left:62%;top:58%;width:0;height:1cqw;background:#ff6f91;border:.3cqw solid var(--frw-k);border-radius:1cqw;transform-origin:0 50%;transform:rotate(-28deg) scaleX(0);z-index:5}
-.frw-say{position:absolute;bottom:calc(12% + 19cqw);min-width:24cqw;max-width:44cqw;padding:1.2cqw 2cqw;background:#fff;border:.6cqw solid var(--frw-k);box-shadow:.8cqw .8cqw 0 var(--frw-k);
+.frw-say{position:absolute;bottom:calc(16% + 20cqw);min-width:14cqw;max-width:44cqw;padding:1.2cqw 2cqw;background:#fff;border:.6cqw solid var(--frw-k);box-shadow:.8cqw .8cqw 0 var(--frw-k);
   font:800 2.9cqw/1.2 var(--frw-font);text-align:center;transform:translateX(-50%);z-index:6;transition:left .7s cubic-bezier(.3,.1,.3,1)}
 .frw-say::after{content:'';position:absolute;left:44%;top:100%;border:1.6cqw solid transparent;border-top-color:var(--frw-k)}
 .frw-fly{position:absolute;width:5.5%;left:40%;top:18%;z-index:6;opacity:0}
 .frw-fly svg{display:block;width:100%;height:auto}
-.frw-think{position:absolute;bottom:calc(12% + 19cqw);font:900 3.4cqw/1 ui-monospace,Menlo,monospace;color:var(--frw-k);opacity:0;z-index:6;transform:translateX(-50%)}
+.frw-think{position:absolute;bottom:calc(16% + 11cqw);padding:.6cqw 1.2cqw;background:#fff;border:.5cqw solid var(--frw-k);border-radius:3cqw;font:900 2.8cqw/1 ui-monospace,Menlo,monospace;color:var(--frw-k);opacity:0;z-index:6;transform:translateX(-50%)}
 .frw-spark{position:absolute;inset:0;z-index:7;pointer-events:none;display:none}
 .frw-spark i{position:absolute;width:5cqw}
 .frw-spark i svg{display:block;width:100%;height:auto}
 .frw-pond[data-scene="done"] .frw-spark{display:block}
-.frw-stamp{position:absolute;right:3%;top:6%;padding:1cqw 2cqw;background:var(--frw-lip);color:#fff;border:.6cqw solid var(--frw-k);box-shadow:.8cqw .8cqw 0 var(--frw-k);font:900 4cqw/1 var(--frw-font);letter-spacing:.04em;transform:rotate(8deg) scale(0);z-index:8}
-.frw-pond[data-scene="done"] .frw-stamp{transform:rotate(8deg) scale(1)}
-.frw-ripple{position:absolute;bottom:10%;width:20%;aspect-ratio:3/1;border:.5cqw solid #e9fffb;border-radius:50%;transform:translateX(-50%);opacity:0;z-index:1}
+.frw-stamp{position:absolute;left:4%;top:8%;padding:1cqw 2cqw;background:var(--frw-lip);color:#fff;border:.6cqw solid var(--frw-k);box-shadow:.8cqw .8cqw 0 var(--frw-k);font:900 4cqw/1 var(--frw-font);letter-spacing:.04em;transform:rotate(-6deg) scale(0);z-index:8}
+.frw-pond[data-scene="done"] .frw-stamp{transform:rotate(-6deg) scale(1)}
+.frw-ripple{position:absolute;bottom:13%;width:20%;aspect-ratio:3/1;border:.5cqw solid #e9fffb;border-radius:50%;transform:translateX(-50%);opacity:0;z-index:1}
 /* the steps, under the pond */
 .frw-steps{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;margin:0;padding:8px 6px;list-style:none;background:var(--frw-k);border:3px solid var(--frw-k)}
 .frw-steps li{position:relative;display:grid;justify-items:center;gap:4px;text-align:center;font:900 10px/1.1 var(--frw-font);letter-spacing:.06em;color:#a8bfa9}
@@ -119,7 +120,7 @@ const CSS = `
 .frw-pond[data-scene="prove"] .frw-lid path{transform:scaleY(1.7)}
 .frw-pond[data-scene="prove"] .frw-sw{animation:frw-sweat 2.4s ease-in infinite}
 .frw-pond[data-scene="prove"] .frw-think{opacity:1;animation:frw-float 1.6s ease-in-out infinite}
-.frw-pond[data-scene="prove"] .frw-pads li[data-s="now"] svg{animation:frw-spin 3s linear infinite}
+.frw-pond[data-scene="prove"] .frw-pads li[data-s="now"] svg{animation:frw-wob 1.6s ease-in-out infinite}
 .frw-pond[data-scene="land"] .frw-hop{animation:frw-bob 1.2s ease-in-out infinite}
 .frw-pond[data-scene="land"] .frw-ripple{animation:frw-ring 1.6s ease-out infinite}
 .frw-pond[data-scene="done"] .frw-hop{animation:frw-joy .8s ease-in-out infinite}
@@ -135,7 +136,7 @@ const CSS = `
 @keyframes frw-look{0%,100%{transform:translate(0,0)}50%{transform:translate(-4px,-3px)}}
 @keyframes frw-sweat{0%{opacity:0;transform:translateY(0)}20%{opacity:1}100%{opacity:0;transform:translateY(24px)}}
 @keyframes frw-float{50%{transform:translate(-50%,-30%)}}
-@keyframes frw-spin{to{transform:rotate(360deg)}}
+@keyframes frw-wob{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}
 @keyframes frw-bob{50%{transform:translateY(-12%)}}
 @keyframes frw-ring{0%{opacity:.9;transform:translateX(-50%) scale(.6)}100%{opacity:0;transform:translateX(-50%) scale(1.5)}}
 @keyframes frw-joy{0%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-30%) rotate(-8deg)}60%{transform:translateY(0) rotate(6deg)}}
@@ -206,7 +207,7 @@ function render(inst, key) {
   inst.pond.dataset.scene = st.scene;
   inst.root.dataset.stage = key;
   const x = `${padX(pad)}%`;
-  inst.frog.style.left = x; inst.say.style.left = x; inst.think.style.left = `calc(${x} + 8%)`; inst.ripple.style.left = x;
+  inst.frog.style.left = x; inst.say.style.left = `${Math.min(Math.max(padX(pad), 22), 74)}%`; inst.think.style.left = `calc(${x} + ${pad === 4 ? -12 : 12}%)`; inst.ripple.style.left = x;
   if (pad !== inst.pad && inst.pad >= 0 && !inst.rm) { inst.hop.classList.remove('go'); void inst.hop.offsetWidth; inst.hop.classList.add('go'); }
   inst.pad = pad;
   const mark = (li, i) => { li.dataset.s = i < pad ? 'done' : i === pad ? (st.scene === 'done' ? 'done' : 'now') : 'todo'; };
