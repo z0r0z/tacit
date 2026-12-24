@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=ef70a011';
+import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=5f9f7651';
 import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=f77b4f5f';
 
 const EXTRA = `
@@ -37,6 +37,8 @@ const EXTRA = `
 .tide.tide-lp .tl-more > summary::-webkit-details-marker { display: none; }
 .tide.tide-lp .tl-more[open] > summary { margin-bottom: 8px; }
 @media (max-width: 480px) { .tide.tide-lp .tl-tabs button { padding: 10px 4px; letter-spacing: .06em; } }
+.tide.tide-lp .tl-tabs button { position: relative; }
+.tide.tide-lp .tl-tabs button[data-new]::after { content: ''; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--magenta); }
 .tide.tide-lp details.td-boxes:not([open]) { padding: 0; background: none; border: 0; }
 `;
 
@@ -384,7 +386,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   document.addEventListener('tide-move', () => paint());
   document.addEventListener('tide-wait', (e) => { paint(); if (e.detail?.stage === 'done') { look(); setTimeout(() => look(), 6000); } });
   const radio = (name, value, label, get, set) => { const i = el('input', { type: 'radio', name: `tl-${name}`, value }); i.addEventListener('change', () => { set(value); }); i.checked = get() === value; return el('label', {}, i, el('span', {}, label)); };
-  const tabBtn = (id, t) => { const b = el('button', { type: 'button', role: 'tab', 'aria-pressed': String(S.tab === id) }, t); b.addEventListener('click', () => { S.tab = id; S.exitLink = ''; if (id === 'leave') replan(); if (id === 'receive') { S.inboxAt = 0; look(); } paint(); }); return b; };
+  const tabBtn = (id, t, n = 0) => { const b = el('button', { type: 'button', role: 'tab', 'data-new': n || null, 'aria-label': n ? `${t}, ${n} arrived` : null, 'aria-pressed': String(S.tab === id) }, t); b.addEventListener('click', () => { S.tab = id; S.exitLink = ''; if (id === 'leave') replan(); if (id === 'receive') { S.inboxAt = 0; look(); } paint(); }); return b; };
   const payName = main ? main.tokenSymbol : 'SPX';
   const pickPay = (v) => { S.pay = v; S.amount = ''; amtIn.value = ''; requote(); };
   const lpRadio = radio('pay', 'lp', `I already have ${main?.name || 'SPX/ETH'} LP`, () => S.pay, pickPay);
@@ -438,7 +440,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const canLeave = !!main?.exitBoxes, canZap = !!main?.zap;   // a flow whose contract is not set for the slot is not offered
     if (S.tab === 'leave' && !canLeave) S.tab = 'join';
     const big = (S.inbox?.arrived || []).filter((b) => !b.small);
-    tabs.replaceChildren(tabBtn('join', 'ENTER'), ...(canLeave ? [tabBtn('leave', 'EXIT')] : []), tabBtn('send', 'SEND'), ...(canReceive ? [tabBtn('receive', big.length ? `RECEIVE (${big.length})` : 'RECEIVE')] : []));
+    tabs.replaceChildren(tabBtn('join', 'ENTER'), ...(canLeave ? [tabBtn('leave', 'EXIT')] : []), tabBtn('send', 'SEND'), ...(canReceive ? [tabBtn('receive', 'RECEIVE', big.length)] : []));
     joinPane.hidden = S.tab !== 'join'; leavePane.hidden = S.tab !== 'leave'; sendPane.hidden = S.tab !== 'send'; recvPane.hidden = S.tab !== 'receive';
     ethRadio.hidden = !canZap; tokRadio.hidden = !canZap || !main?.token;
     if (!canZap && S.lpLive && S.pay !== 'lp') S.pay = 'lp';

@@ -86,6 +86,8 @@ html[data-page="bold"] .bd-mine strong { font: 500 18px/1.25 var(--mono); letter
 /* the tabs: one segmented control, the chosen one raised */
 html[data-page="bold"] .bd-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
 html[data-page="bold"] .bd-tabs button { min-height: 40px; padding: 8px 10px; cursor: pointer; font: 600 12px/1.1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); background: transparent; border: 0; border-radius: 10px; }
+html[data-page="bold"] .bd-tabs button { position: relative; }
+html[data-page="bold"] .bd-tabs button[data-new]::after { content: ''; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--ac); }
 html[data-page="bold"] .bd-tabs button[aria-selected="true"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px rgba(23, 24, 27, .1), 0 0 0 1px var(--hair); }
 @media (hover: hover) { html[data-page="bold"] .bd-tabs button:not([aria-selected="true"]):hover { color: var(--ink); } }
 html[data-page="bold"] .bd-pane { display: grid; gap: 12px; }

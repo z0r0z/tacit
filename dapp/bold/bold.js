@@ -12,7 +12,7 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=ef70a011';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=5f9f7651';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=f77b4f5f';
 
 export const SLOT = 3;
@@ -376,7 +376,7 @@ export function mountBold(root, host) {
 
   function paintReceive(signed) {
     const got = S.inbox?.arrived || [], big = got.filter((b) => !b.small), small = got.filter((b) => b.small), addr = S.inbox?.next.address, open = signed && S.mine != null;
-    tabBtns.receive.textContent = big.length ? `Receive (${big.length})` : 'Receive';
+    if (big.length) { tabBtns.receive.dataset.new = big.length; tabBtns.receive.setAttribute('aria-label', `Receive, ${big.length} arrived`); } else { delete tabBtns.receive.dataset.new; tabBtns.receive.removeAttribute('aria-label'); }
     if (S.tab !== 'receive') return;
     const row = (b) => el('div', { class: 'bd-refund' }, el('span', {}, el('b', {}, holdsText(b)), ` at ${short(b.address)}. `, b.small ? (b.wrapped > 0n ? 'Too little to cover a sweep. More BOLD sent to the same address adds to it.' : 'This address turns only BOLD into a deposit.') : S.inbox.tip != null ? `The relay's fee: ${baseText(S.inbox.tip, 4)} BOLD.` : ''),
       b.small ? null : el('button', { type: 'button', class: 'bd-go', disabled: S.busy, onclick: () => doSweep(b) }, S.busy ? 'Working…' : 'Sweep into the pool'), el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doTakeOut(b) }, 'Take out'));

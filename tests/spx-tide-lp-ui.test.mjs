@@ -426,7 +426,7 @@ await check('RECEIVE: an address to be paid at, what arrived, and one press that
   fake.inbox = { next: { n: T.INBOX + 1, address: a('b2') }, arrived: [box, { ...box, n: T.INBOX + 2, address: a('b3'), spx: 1000000n, small: true }], tip: 10n ** 10n };
   btn(root, 'RECEIVE').click(); await tick();
   assert.equal(root.querySelector('.tl-inbox').textContent, a('b2')); assert.match(text(root), /on Ethereum only/); assert.match(text(root), /Payments to it are public, and so is the sweep\./);
-  assert.match(text(root), /1,000 SPX at 0xb1b1…b1b1/); assert.ok(btn(root, 'RECEIVE (1)'), 'what is too small to sweep is not counted');
+  assert.match(text(root), /1,000 SPX at 0xb1b1…b1b1/); assert.equal(btn(root, 'RECEIVE').getAttribute('aria-label'), 'RECEIVE, 1 arrived', 'what is too small to sweep is not counted');
   assert.match(text(root), /Small change in used addresses/); assert.equal([...root.querySelectorAll('button')].filter((b) => b.textContent === 'SWEEP INTO THE POOL').length, 1);
   btn(root, 'SWEEP INTO THE POOL').click(); await tick();
   assert.equal(fake.swept.length, 1); assert.equal(fake.swept[0].n, T.INBOX); assert.equal(fake.swept[0].box, a('b1'));
