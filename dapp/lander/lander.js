@@ -2,7 +2,7 @@
 // and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
 import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=223362fc';
 
-const WORKER_URL = '/lander/worker.js?cb=2ba32e78', PLAYER = '/lander/player.js?cb=1a8297fe';
+const WORKER_URL = '/lander/worker.js?cb=6ee734e1', PLAYER = '/lander/player.js?cb=bdcb9985';
 const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');

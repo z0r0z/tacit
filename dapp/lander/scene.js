@@ -224,7 +224,7 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
         stay(false);
         star.set({ tone: [0.85, 0.85, 0.85, 0.85, 0.85], glow, fold, dip, mouth, wave: q / 3.4, swell: 1 + 0.07 * clamp01(beat), curl: 1.7 });
         const view = starView(sx, sy, size, { spin: (1 - up) * -4.2 + q * 0.13 - lean * 0.3 + away * 3, tip: -0.36 - 0.16 * Math.sin(q * 0.6), sway: 0.3 * lean });
-        F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, gain: 1.25, bound: 238, fade: show });
+        F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), slab: star.layer, view, gain: 1.25, bound: 238, fade: show });
         stay(true);
         const p3 = [0, 0, 0], p2 = [0, 0], m2 = [0, 0];
         project(view, [0, 0, 24], m2);
