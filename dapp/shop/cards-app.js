@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=84e2a065';
+  parseTokenUri, feeOn, sellerGets, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=2758fb13';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=177e3887';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=fc4fb8b3';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
-import { mountMarket } from '/shop/market.js?cb=dbd9b8cb';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=4c02b687';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -713,7 +713,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // a fixed, known-good card from each collection the page draws itself, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned
   // from the shelf (which may have none of a kind for sale right now) and never fetched
   const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n] };
-  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, vanity: VANITY_MARKET, normies: NORMIES, wns: WNS, gns: GNS };
+  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, habit: HABIT, vanity: VANITY_MARKET, normies: NORMIES, wns: WNS, gns: GNS };
   // Every other chip's mark is drawn in the page itself, in the page's own ink: nothing is fetched and nothing is read from the chain for a 20 px circle, and each one
   // follows the theme and inverts with the chip when it is picked. The picture these would otherwise need is a card's whole artwork -- Milady's and AEON's came to 111 KB
   // between them, fetched on every visit, for two circles the size of a full stop. A letter reads at this size where a shrunken card does not: a name service's suffix, or an initial.
@@ -724,6 +724,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     milady: '<span class="kcthumb mark letter" title="Milady Maker" aria-hidden="true">m</span>',
     aeon: '<span class="kcthumb mark letter" title="Project AEON" aria-hidden="true">a</span>',
     face: '<span class="kcthumb mark letter" title="FACE Contributors" aria-hidden="true">f</span>',
+    habit: '<span class="kcthumb mark letter" title="Bad Habits" aria-hidden="true">b</span>',
   };
   const chipThumb = (kind) => {
     if (CHIP_MARK[kind]) return CHIP_MARK[kind];
@@ -929,7 +930,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (html !== modalHtml) { modalHtml = html; modal.innerHTML = html; paintNote(); }
     if (!modal.open) { modal.show(); setInert(true); }
   }
-  const KIND_LABEL = { zombi: 'Project Zombi', zorgified: 'Zorgified Zombi · Project Zombi', zorgz: 'zOrgz', milady: 'Milady Maker', aeon: 'Project AEON', face: 'FACE Contributors' };
+  const KIND_LABEL = { zombi: 'Project Zombi', zorgified: 'Zorgified Zombi · Project Zombi', zorgz: 'zOrgz', milady: 'Milady Maker', aeon: 'Project AEON', face: 'FACE Contributors', habit: 'Bad Habits' };
   const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
   const addrLink = (a) => `<a href="https://etherscan.io/address/${esc(a)}" target="_blank" rel="noopener noreferrer" title="${esc(a)}">${esc(shortAddr(a))}</a>`;
   // the card's own words and traits, from its tokenURI (read with its art); a skeleton while they are on their way
