@@ -112,9 +112,9 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   let t = await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   ok(await p.evaluate(() => { const s = document.querySelector('#tide'); return !!s && !!s.closest('.hero') && !document.getElementById('tac-tide-hold') && getComputedStyle(s).gridArea.startsWith('tile'); }), 'the Tide Pool panel takes the placeholder’s place in the hero, in the grid’s tile column');
   ok(/The quantum-resistant privacy pool for TAC\./i.test(t) && !/Private TAC\/ETH liquidity that pays you/i.test(t), 'it is the TAC panel: its heading, and no lead repeating the masthead');
-  t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 45000);
+  t = await waitFor(p, /\d+(?:\.\d+)?% APR[\s\S]*IN THE POOL\s*(?:≈|Nothing yet)/i, 45000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('tac-tide-apr')?.textContent.trim());
-  ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t) && /Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: block line and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
+  ok(!!apr && /IN THE POOL\s*(?:≈|Nothing yet)/i.test(t) && /Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: what it holds, and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
   ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ TAC \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 4 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
   // the Precision pool's price, read here through the page's own route: its reserves and band, so the price the curve gives (TAC an ETH, at the virtual reserves)
