@@ -210,7 +210,7 @@ await check('LEAVE: the plan names the least and the payee, the box is the one w
   assert.equal(990n % 4093n, L.refResidue(REF)); assert.equal(quoteTags.at(-1), REF, 'the exit was quoted at its reference block');
   const recs = L.readExits('pubkey0123456789abcdef', globalThis.localStorage);
   assert.equal(recs.length, 1); assert.equal(recs[0].box, to); assert.equal(L.exitTerms(recs[0]).settler, ME);
-  assert.ok(btn(root, 'SETTLE'), 'the exit waits to be settled');
+  assert.ok(btn(root, 'SETTLE ONCE IT LANDS')?.disabled, 'the exit is listed, and cannot be settled before its block lands');
   assert.match(calls.asked.at(-1), /^Exit the Tide Pool\. Your private balance goes to the payout box below\.\n\nYou get, at least: .* ETH\. Price limit 0\.3%\./, 'the exit is confirmed with the least it pays');
   assert.match(calls.asked.at(-1), /stays in your pool balance, so your key/, 'and with what it holds back');
   // the wallet holds the next spend until this one is in a block: the button says so, and what left is shown leaving at once
@@ -222,6 +222,7 @@ await check('LEAVE: the plan names the least and the payee, the box is the one w
   assert.match(text(root.querySelector('[data-tide-wait]')), /Exit · .*The leader has it and is proving/, 'the exit is followed too');
 });
 await check('an exit made before key-recovery is tagged as kept only in this browser; FIND MY EXITS finds the new one again from the key and Ethereum alone', async () => {
+  const parked = L.readWaits('pubkey0123456789abcdef', globalThis.localStorage); await landAll();   // as landed: the log below says block 7 paid it
   const pub = 'pubkey0123456789abcdef', store = globalThis.localStorage, [mine] = L.readExits(pub, store);
   const ok = '0x' + '9'.repeat(40), old = { v: 1, slot: 1, box: ok, terms: { kind: 1, recipient: ME, minOut: '5', deadline: '9', salt: '0x' + '1'.repeat(64), tip: '0', settler: ME }, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' };
   L.writeExits(pub, [mine, old], store); root.__tlp.refresh(); await tick();
@@ -241,6 +242,7 @@ await check('an exit made before key-recovery is tagged as kept only in this bro
   btn(root, 'SEARCH AGAIN').click(); await tick(); await tick();
   assert.equal(L.readExits(pub, store).length, 1, 'searching again finds nothing twice');
   noteRows = []; logsNow = [];
+  L.writeWaits('pubkey0123456789abcdef', parked, globalThis.localStorage); root.querySelector('[data-tide-wait]').__wait.refresh(); await tick();
 });
 await check('a dead-end payout address is refused with no button, and nothing is sent', async () => {
   // (as if the exit above had landed: while it waits, the exit button waits with it)
