@@ -332,3 +332,28 @@ test('two deposits, the second pressed before the wallet has read the first back
   await eventually(() => assert.equal(figure(1), '0.8887'));
   assert.deepEqual(under(1), ['0.09 arriving']);
 });
+
+test('a Deposit press asks for the chime\'s sound ahead of the coins: the silence plays during the proof and the context is made then, not when the coins fly', async () => {
+  // a computer's Chrome with motion on: the only place the sound is opened ahead (reward-pop.js). Every case above ran with reduced motion, so the module is first loaded here.
+  const before = { matchMedia: globalThis.matchMedia, Audio: globalThis.Audio, ctx: window.AudioContext };
+  const clips = []; let contexts = 0;
+  globalThis.matchMedia = (q) => ({ matches: !/reduced-motion/.test(q), addEventListener() {} });
+  navigator.userAgentData = { mobile: false, platform: 'macOS' };
+  globalThis.Audio = class { constructor(src) { this.src = src; this.on = {}; clips.push(this); } addEventListener(name, f) { this.on[name] = f; } play() { return Promise.resolve(); } };
+  window.AudioContext = class { constructor() { contexts++; this.state = 'running'; } };
+  try {
+    asked.length = 0; held.rows = []; held.totals = {};
+    click(document.querySelector('#sf-card [data-asset="tac"]'));
+    const d = await start('250');
+    await eventually(() => assert.deepEqual(clips.map((c) => c.src), ['/silence.wav']));
+    assert.equal(contexts, 0, 'nothing blocks the press: the context waits for the silence to end');
+    d.stage('proof', { attempt: 1, of: 3, fits: true });
+    clips[0].on.ended();
+    await eventually(() => assert.equal(contexts, 1));
+    d.fail(Object.assign(new Error('User rejected the request.'), { code: 4001 }));
+    await eventually(() => assert.equal($('sfc-say').textContent, 'Cancelled. Nothing was sent.'));
+    assert.equal(clips.length, 1);
+  } finally {
+    globalThis.matchMedia = before.matchMedia; globalThis.Audio = before.Audio; window.AudioContext = before.ctx; delete navigator.userAgentData;
+  }
+});

@@ -1,11 +1,50 @@
-let audio = null, styled = false;
+let audio = null, styled = false, warming = null, owed = false;
 const CSS = `.rpop{position:fixed;z-index:2147483000;width:0;height:0;pointer-events:none}
 .rpop b{position:absolute;left:0;top:0;display:grid;justify-items:center;transform:translate(-50%,-50%);font:600 26px/1 var(--mono,ui-monospace,monospace);letter-spacing:-.02em;color:var(--ok,#1f8a4c);white-space:nowrap;text-shadow:0 1px 0 color-mix(in srgb,var(--card,#fff) 70%,transparent);will-change:transform,opacity}
 .rpop b small{font:500 11px/1.4 var(--mono,ui-monospace,monospace);letter-spacing:.02em;opacity:.8}
 .rpop svg{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.18);will-change:transform,opacity}`;
 
+// A page's first AudioContext opens the sound device on the main thread: 0.2 to 0.4 s in Chrome on a computer (measured), and the page stands still for it, coins and all.
+// A sound element opens the device off the main thread. So a moment of silence (/silence.wav: 0.02 s, a header and zeros) is played first, and the context is made when it has
+// played to its end: then it costs a few ms. Made any sooner (when the clip starts, or after a fixed wait) it still blocks.
+// Only Chrome and its kin on a computer take this road: that is where it is measured. Everywhere else the context is made as it always was (on a phone a sound element can
+// take the sound from other apps).
+const WARMABLE = (() => { try { const d = navigator.userAgentData; return !!d && d.mobile === false && d.platform !== 'Android' && typeof Audio === 'function'; } catch { return false; } })();
+const muted = () => { try { return localStorage.getItem('tacit-chime') === 'off'; } catch { return false; } };
+
+// -> 'ready' (the context is made), 'quiet' (the browser plays no sound before a press: no context, and the next call asks again) or 'plain' (no silence to play here: a page
+// whose policy lets no media load, a file that is not there, a clip that never ends; the chime then makes the context itself, as before)
+function warmUp() {
+  let limit;
+  return warming ||= new Promise((done) => {
+    const el = new Audio('/silence.wav');
+    el.addEventListener('ended', () => done('ready'), { once: true });
+    el.addEventListener('error', () => done('plain'), { once: true });
+    el.play().catch((e) => done(e?.name === 'NotAllowedError' ? 'quiet' : 'plain'));
+    limit = setTimeout(() => done('plain'), 2500);
+  }).then((how) => {
+    clearTimeout(limit);
+    if (how === 'ready') { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); } catch { } }
+    if (how === 'quiet') warming = null;
+    return how;
+  }, () => 'plain');
+}
+
+// A page that knows coins are coming (a press that starts a proof) asks for the sound ahead of them, so the chime rings with the coins. It costs the main thread nothing.
+export function warmChime() {
+  if (audio || !WARMABLE || muted()) return;
+  warmUp();
+}
+
 export function chime() {
-  try { if (localStorage.getItem('tacit-chime') === 'off') return; } catch { }
+  if (muted()) return;
+  if (audio || !WARMABLE) return ring();
+  if (owed) return;   // chimes asked for while the sound opens ring once, together
+  owed = true;
+  warmUp().then((how) => { owed = false; if (how !== 'quiet') ring(); });
+}
+
+function ring() {
   try {
     audio ||= new (window.AudioContext || window.webkitAudioContext)();
     if (audio.state === 'suspended') audio.resume();
