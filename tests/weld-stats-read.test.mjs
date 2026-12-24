@@ -3,7 +3,7 @@
 // answer, and a part that can't be read reported as such while the rest still is.
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, FROM, toJson, fromJson, mergeReadings, ZERO32, settled } from '../dapp/weld/stats/read.js';
+import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, FROM, toJson, fromJson, mergeReadings, ZERO32, settled } from '../dapp/stats/read.js';
 
 FROM.sf = FROM.main;   // this world's chain is younger than the real Starfish: here it is deployed with everything else
 

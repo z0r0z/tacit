@@ -177,7 +177,7 @@ import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
 import { makeBridgeRecover } from '../../dapp/bridge-recover.js';
 import { bppRangeVerify, bytesToPoint as bppPoint } from '../../dapp/bulletproofs-plus.js';
-import { makeStatsReader, mergeReadings, toJson as statsJson, fromJson as statsFromJson } from '../../dapp/weld/stats/read.js';
+import { makeStatsReader, mergeReadings, toJson as statsJson, fromJson as statsFromJson } from '../../dapp/stats/read.js';
 
 // Node (Render) egress: several Bitcoin explorers publish AAAA records that this host can't route, so
 // fetch() picks IPv6 and ETIMEDOUTs at connect (AggregateError in internalConnectMultiple) — which broke
