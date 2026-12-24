@@ -89,9 +89,12 @@ test('a second tab can retire the landed proof without losing Tide payout terms'
 
 test('Tide keeps exits across a late cancellation message and refuses to reuse the same box', async () => {
   store.clear();
+  const plan = { terms, box, units: 7n, shares: 6n, paid: 5n, quote: 5n };
   let sends = 0;
   const wallet = { send: async (_, __, ___, opts) => {
     sends++;
+    assert.equal(opts.exitShares, plan.shares);
+    assert.equal(opts.exitPaid, plan.paid);
     await opts.beforePost();
     throw Object.assign(Error('Cancelled. Nothing was sent.'), { said: true, code: 4001 });
   } };

@@ -44,6 +44,26 @@ const chain = {
     throw new Error('unexpected read ' + s);
   },
 };
+// an exit is planned at a reference block (tide-lp.js planLeave): the head is past one whose residue is 990, and its block's time is now; its quote is read at that block.
+// eth_getLogs answers `logsNow` (a Published log, for finding exits again)
+const BORN = 26_692_000n;   // dapp/spx/tide.js born (T is loaded below)
+const HEAD = 8n * (4093n * (BORN / (8n * 4093n) + 2n) + 990n) + 3n, REF = HEAD / 8n * 8n;
+let logsNow = []; const quoteTags = [];
+const REF_TS = BigInt(Math.floor(Date.now() / 1000));
+const baseRpc = chain.rpc;
+chain.rpc = async (m, p) => {
+  if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); return '0x' + word(2n * 10n ** 18n); }
+  if (!yieldOn && m === 'eth_blockNumber') { reads.push([m]); return '0x' + HEAD.toString(16); }
+  if (!yieldOn && m === 'eth_getBlockByNumber') { reads.push([m]); return { timestamp: '0x' + (REF_TS + BigInt(p[0]) - REF).toString(16) }; }   // a block's time is fixed: 1 s a block from the reference block's
+  if (m === 'eth_getLogs') { reads.push([m]); const want = p[0].topics[1].map((x) => BigInt(x)); return logsNow.filter((l) => want.includes(BigInt(l.topics[1]))); }
+  return baseRpc(m, p);
+};
+const publishedLog = (height, landedAt, exits) => {
+  const body = exits.map((e) => word(e.asset) + word(e.paid) + word(BigInt(e.to))).join('');
+  const tails = [0, 1, 2, 3, 4].map(() => word(0)).concat([word(BigInt(body.length / 2)) + body], [6, 7, 8].map(() => word(0)));
+  let at = 9 * 32; const heads = tails.map((t) => { const h = word(at); at += t.length / 2; return h; });
+  return { topics: [L.PUBLISHED_TOPIC, '0x' + word(height)], blockNumber: '0x' + BigInt(landedAt).toString(16), data: '0x' + word(0x40) + word(0x60) + word(0) + heads.join('') + tails.join('') };
+};
 // a box the node names as the page worked it out: answer boxOf with the same CREATE2
 const baseRead = chain.read;
 chain.read = async (to, data) => {
@@ -54,13 +74,16 @@ chain.read = async (to, data) => {
   }
   return baseRead(to, data);
 };
-let pendingRows = [];
+let pendingRows = [], noteRows = [];
 const calls = { deposit: [], send: [] };
 const wallet = {
   balances: async () => ({ 1: '300000000000', 2: '0', 3: '0', 4: '0' }),
   sendable: async () => ({ send: 1000n }),
   pending: async () => pendingRows, reclaim: async (id) => { calls.reclaim = id; return { outcome: 'mined' }; }, register: async () => ({ short: 'tacit2:' + 'ab'.repeat(32) }), shortAddress: async () => 'tacit2:' + 'ab'.repeat(32),
-  exitPays: async (id, v) => v - 1n,
+  // the real wallet's exitTrim at one unit a share less one of exit fee, and its key's salts
+  exitTrim: async (id, u, mod, r) => { for (let x = BigInt(u); x > 1n; x--) if ((x - 1n) % BigInt(mod) === BigInt(r)) return { shares: x, paid: x - 1n, heldShares: BigInt(u) - x, heldUnits: BigInt(u) - x }; return null; },
+  exitSalt: async (k) => '0x' + (BigInt(k) + 0x5a17n).toString(16).padStart(64, '0'),
+  notes: async () => noteRows,
   zapDeposit: async (id, units, o) => { calls.deposit.push([id, units, o]); calls.n = (calls.n || 0) + 1;
     // as the real wallet asks, with the same fields it gives (`lp` adds the way the tokens are authorized)
     if (o.confirm && !o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more, ...(o.pay.kind === 'lp' ? { via: 'permit', payAmount: String(o.pay.amount), spender: LPZAP } : {}) })) throw new Error('Cancelled. Nothing was sent.');
@@ -95,6 +118,7 @@ const uiSrc = readFileSync(new URL('../dapp/spx/tide-lp-ui.js', import.meta.url)
   .replace(/^import \{ ([^}]*) \} from '\/spx\/tide-lp\.js[^']*';\n/m, 'const { $1 } = globalThis.__ui.L;\n')
   .replace("import('/vendor/tacit-deps.min.js')", 'Promise.resolve(globalThis.__ui.deps)');
 const UI = await import('data:text/javascript;base64,' + Buffer.from(uiSrc).toString('base64'));
+if (BigInt(T.TIDE.born) !== BORN) throw new Error('the test\'s BORN is not the deployment\'s');
 
 let n = 0;
 const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
@@ -178,16 +202,42 @@ await check('LEAVE: the plan names the least and the payee, the box is the one w
   btn(root, 'EXIT').click(); await tick(); await tick();
   const t = text(root);
   assert.match(t, /YOU GET, AT LEAST/); assert.match(t, /Price limit 0\.3%\. Paid to 0x5a5a…5a5a\. Settle before/); assert.match(t, /Two steps: a private exit, then one transaction to collect it\./);
+  assert.match(t, / stays in your pool balance \(9 units\), so your key alone can find this exit again on any device\./, 'what the exit holds back is shown before anything is confirmed');
   const go = btn(root, 'EXIT THE POOL'); assert.equal(go.disabled, false);
   go.click(); await tick();
   assert.equal(calls.send.length, 1);
   const [id, units, to] = calls.send[0];
   assert.equal(id, 1); assert.equal(units, 1000n); assert.match(to, /^0x[0-9a-f]{40}$/);
+  assert.equal(calls.send[0][3].exitShares, 991n); assert.equal(calls.send[0][3].exitPaid, 990n, 'the exact shares: their payout carries the reference block');
+  assert.equal(990n % 4093n, L.refResidue(REF)); assert.equal(quoteTags.at(-1), REF, 'the exit was quoted at its reference block');
   const recs = L.readExits('pubkey0123456789abcdef', globalThis.localStorage);
   assert.equal(recs.length, 1); assert.equal(recs[0].box, to); assert.equal(L.exitTerms(recs[0]).settler, ME);
   assert.ok(btn(root, 'SETTLE'), 'the exit waits to be settled');
   assert.match(calls.asked.at(-1), /^Exit the Tide Pool\. Your private balance goes to the payout box below\.\n\nYou get, at least: .* ETH\. Price limit 0\.3%\./, 'the exit is confirmed with the least it pays');
+  assert.match(calls.asked.at(-1), /stays in your pool balance \(9 units\)/, 'and with what it holds back');
+  const [rec] = L.readExits('pubkey0123456789abcdef', globalThis.localStorage); assert.equal(rec.k, 0); assert.equal(rec.ref, String(REF));
   assert.match(text(root.querySelector('[data-tide-wait]')), /Exit · .*Confirmed\. Waiting for the leader/, 'the exit is followed too');
+});
+await check('an exit made before key-recovery is tagged as kept only in this browser; FIND MY EXITS finds the new one again from the key and Ethereum alone', async () => {
+  const pub = 'pubkey0123456789abcdef', store = globalThis.localStorage, [mine] = L.readExits(pub, store);
+  const ok = '0x' + '9'.repeat(40), old = { v: 1, slot: 1, box: ok, terms: { kind: 1, recipient: ME, minOut: '5', deadline: '9', salt: '0x' + '1'.repeat(64), tip: '0', settler: ME }, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' };
+  L.writeExits(pub, [mine, old], store); root.__tlp.refresh(); await tick();
+  assert.match(text(root), /kept only in this browser/); assert.match(text(root), /One exit is kept only in this browser: made before exits could be found from your key\./);
+  // an empty browser: nothing kept. The key's notes say it spent at block 7; Ethereum's log of block 7 names the exit
+  L.writeExits(pub, [], store); root.__tlp.refresh(); await tick();
+  assert.ok(!btn(root, 'SETTLE'), 'nothing kept, nothing to settle');
+  noteRows = [{ asset: 1, value: '0', spent: 7 }, { asset: 1, value: '5', spent: null }];
+  logsNow = [publishedLog(7, REF + 11n, [{ asset: 1, paid: BigInt(mine.paid), to: mine.box }, { asset: 1, paid: 3n, to: '0x' + '7c'.repeat(20) }])];
+  btn(root, 'FIND MY EXITS').click(); await tick(); await tick();
+  const found = L.readExits(pub, store);
+  assert.deepEqual(found.map((x) => [x.box, x.k]), [[mine.box, 0]], 'the exit comes back with its salt index, and the stranger\'s exit is not taken');
+  assert.deepEqual(L.exitTerms(found[0]), L.exitTerms(mine), 'with every term a settle needs');
+  assert.match(text(root), /Found one exit from your key\. SETTLE pays it out\./); assert.ok(btn(root, 'SETTLE'));
+  assert.match(text(root), /One unpaid exit in the blocks you spent in did not match your connected account\./, 'the unmatched one asks for an address');
+  assert.ok(root.querySelector('input[aria-label="Addresses your exits may have paid out to"]'));
+  btn(root, 'SEARCH AGAIN').click(); await tick(); await tick();
+  assert.equal(L.readExits(pub, store).length, 1, 'searching again finds nothing twice');
+  noteRows = []; logsNow = [];
 });
 await check('a dead-end payout address is refused with no button, and nothing is sent', async () => {
   const to = root.querySelector('input[aria-label^="Pay out to"]');
@@ -224,13 +274,13 @@ await check('a read of the pool that fails says the pool could not be reached (t
   wallet.balances = good; m.refresh(); await tick();
   assert.ok(!/could not be reached just now/.test(text(root)), 'a failure that has passed is not left on the page');
   assert.match(text(root), /YOUR SPX\/ETH POSITION/, 'and the position is back');
-  // a sentence of the page's own (what the last press said) is neither hidden by a failed read nor wiped by a good one
-  assert.match(text(root), /Exit sent to its payout box/);
+  // a sentence of the page's own (what the last press said: SEARCH AGAIN, above) is neither hidden by a failed read nor wiped by a good one
+  assert.match(text(root), /No unpaid exit matched your key with these addresses\./);
   wallet.balances = async () => { throw new TypeError('Failed to fetch'); };
   m.refresh(); await tick();
-  assert.match(text(root), /Exit sent to its payout box/); assert.match(text(root), /The pool could not be reached just now/);
+  assert.match(text(root), /No unpaid exit matched your key with these addresses\./); assert.match(text(root), /The pool could not be reached just now/);
   wallet.balances = good; m.refresh(); await tick();
-  assert.match(text(root), /Exit sent to its payout box/); assert.ok(!/could not be reached just now/.test(text(root)));
+  assert.match(text(root), /No unpaid exit matched your key with these addresses\./); assert.ok(!/could not be reached just now/.test(text(root)));
 });
 await check('a wallet on another network is told before anything is proved or announced: no confirmation, no proof, no spend posted', async () => {
   const before = { dep: calls.deposit.length, asked: calls.asked.length }, reqs = [];
@@ -339,11 +389,11 @@ await check('the yield is the pair\'s own growth, read from Ethereum, with the w
   m.refresh(); await tick(); await tick();
   assert.ok(heard && heard.apr > 0 && heard.swapApr === heard.apr && heard.ruleApr === null && heard.days === 7 && heard.units === 2_000_000_000n, 'the page\'s headline is handed the same numbers'); assert.equal(globalThis.__tideYield.units, 2_000_000_000n);
   const t = text(root);
-  assert.match(t, /YIELD, A YEAR/); assert.match(t, /≈ \d+(\.\d)?% APR/); assert.match(t, /from the pair's swap fees over the last 7 days/);
-  assert.match(t, /The pool's own rules add to it once blocks have landed/, 'no pool-rule rate is shown while there is none to read');
+  assert.match(t, /YIELD, A YEAR/); assert.match(t, /≈ \d+(\.\d)?% APR/); assert.match(t, /The pair's swap fees over the last 7 days\./);
+  assert.doesNotMatch(t, /from the pool's rules/, 'no pool-rule rate is shown while there is none to read');
   // 2e9 units of 1e6 LP base each, at the fake pair's reserves (2000 ETH and 1e15 SPX base per 0.3 LP)
   assert.match(t, /IN THE POOL.*≈ [\d,]+ SPX \+ [\d,.]+ ETH/);
-  assert.match(t, /YOUR SPX\/ETH POSITION.*≈ [\d,]+ SPX \+ [\d,.]+ ETH.*≈ 0\.3 LP\. Your share of the pair's reserves now: it moves with the pool/);
+  assert.match(t, /YOUR SPX\/ETH POSITION.*≈ [\d,]+ SPX \+ [\d,.]+ ETH.*≈ 0\.3 LP underneath\. Moves with the price/);
   yieldOn = false;
 });
 await check('SEND: a private send goes to a Tide Pool address only; an Ethereum account is turned to EXIT; it is confirmed, proved and posted with the amount and the fee said', async () => {
@@ -415,7 +465,7 @@ await check('reviewing an unknown Tide deposit requires confirmation and never s
 });
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
-  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber'].includes(r[0])));
+  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));
 });
 await check('each flow tells the animation what it is, so its words never call an exit or a send a deposit', () => {
   assert.ok(lunaKinds.has('join'), `kinds handed: ${[...lunaKinds].join(',')}`);

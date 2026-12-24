@@ -103,11 +103,8 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
       await page.waitForSelector('html[data-sidebar="icon"]');
       await page.setViewportSize(VIEWS.tablet);
       await page.waitForSelector('#tacit-sidebar', { state: 'detached' });
-      await page.hover('.sn > a[href="/#/defi"]');
-      ok(await page.locator('.sn-d a[href="/vault/"]').isVisible() && !(await page.locator('.sn-d a[href="/#/payments/send"]').isVisible()), `${tag}: DeFi opens its own panel under the pointer`);
-      await page.hover('.sn-d a[href="/vault/"]');
-      ok(await page.locator('.sn-d a[href="/vault/"]').isVisible(), `${tag}: which stays while the pointer goes down to it`);
-      await page.mouse.move(400, 600);
+      // swapping, bridging, borrowing and paying are the front page's card (z, 12-24): the header has no DeFi or Pay section, and no panel under any link
+      ok(!(await page.$('.sn > a[href="/#/defi"], .sn > a[href="/#/payments"], .sn-d')), `${tag}: no DeFi or Pay section in the header, and no panel`);
       await page.click('.sn .sm > summary');
       ok(await page.$eval('.sm', (d) => d.open), `${tag}: the menu opens`);
       await page.keyboard.press('Escape');

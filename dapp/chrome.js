@@ -242,11 +242,9 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     }
     nav.append(section);
   }
-  // the header's own, and what DeFi and Pay hold (Starfish, its last, has the tile at the foot)
+  // the header's own (Starfish, its last, has the tile at the foot). Swapping, the pools, bridging, borrowing and paying are the front page's card (z, 12-24): no section here
   group([
     ['/'], ['portfolio'], ['tac'],
-    ['defi', [['defi/swap'], ['defi/farm'], ['chains', 'Bridge'], ['borrow', 'Borrow']]],
-    ['payments', [['payments/send'], ['payments/request'], ['payments/links', 'Send via link']]],
     ['rewards'],
   ]);
   const last = el('div', { className: 'ts-group' }), more = el('a', { href: hrefs.menu });
