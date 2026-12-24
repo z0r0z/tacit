@@ -7,6 +7,8 @@ import * as snarkjs from 'snarkjs';
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const AUTH_TOKEN = process.env.VERIFY_SERVICE_TOKEN || '';
+// Without a token /verify is off, unless the operator says the service is to be open (VERIFY_SERVICE_OPEN=1).
+const OPEN = process.env.VERIFY_SERVICE_OPEN === '1';
 // 500 MB default ceiling — comfortable headroom over pot18 (288 MB), the
 // largest blob the service handles today. Operator can tighten via env if
 // a smaller circuit's ptau is the only thing in use.
@@ -177,6 +179,7 @@ const server = http.createServer(async (req, res) => {
   }
   // Constant-time-ish token check so brute force from the open internet
   // doesn't yield timing oracles. Both strings get compared via timingSafeEqual.
+  if (!AUTH_TOKEN && !OPEN) return send(res, 503, { ok: false, error: 'VERIFY_SERVICE_TOKEN is not set' });
   if (AUTH_TOKEN) {
     const hdr = String(req.headers.authorization || '');
     const supplied = hdr.startsWith('Bearer ') ? hdr.slice(7) : '';
@@ -239,5 +242,5 @@ const server = http.createServer(async (req, res) => {
 
 server.headersTimeout = 10_000; server.requestTimeout = 30_000; server.keepAliveTimeout = 5_000; server.maxConnections = 200;
 server.listen(PORT, () => {
-  console.log(`tacit-verify-service listening on :${PORT} (gateways=${GATEWAYS.length}, auth=${AUTH_TOKEN ? 'enabled' : 'disabled'})`);
+  console.log(`tacit-verify-service listening on :${PORT} (gateways=${GATEWAYS.length}, auth=${AUTH_TOKEN ? 'enabled' : OPEN ? 'open' : 'no token: /verify is off'})`);
 });
