@@ -111,8 +111,9 @@ function world() {
       if (w_.traceDown) return { error: 'the method trace_filter is not available' };
       const q = params[0], from = Number(BigInt(q.fromBlock)), to = Number(BigInt(q.toBlock)), into = (q.toAddress || []).map(lc), outOf = (q.fromAddress || []).map(lc);
       calls.traces.push({ from, to, address: lc((q.toAddress || q.fromAddress)[0]) });
-      // the real node cuts a busy address down to 100 blocks a request, and says so
+      // the real node is many behind one name: some refuse a span over 100 blocks, and say so, and take too long over a narrow one
       if (w_.traceCap && to - from + 1 > w_.traceCap(calls.traces.length)) return { error: `Block range too large; currently limited to ${w_.traceCap(calls.traces.length)} blocks` };
+      if (w_.traceSlow && w_.traceSlow(calls.traces.length)) return { error: 'Request timeout on the free plan, please upgrade to paid plan' };
       const within = (t) => Number(t.blockNumber) >= from && Number(t.blockNumber) <= to && Number(t.blockNumber) <= heads[chain] && (into.includes(lc(t.to)) || outOf.includes(lc(t.from)));
       const trace = (t, top) => ({
         action: { callType: t.callType || 'call', from: t.from, to: t.to, value: h(BigInt(t.value || 0)), input: t.methodId || '0x' }, blockNumber: Number(t.blockNumber),
@@ -587,28 +588,28 @@ test('stats reading: a long history is read from the traces a few spans a readin
   assert.equal(net(cold.reading), want, 'the same as one reading that takes it all');
 });
 
-test('stats reading: a trace node that cuts the span it will answer is asked that narrow, then wide again, and the record comes out the same', async () => {
+test('stats reading: a span the trace node refuses or times out on is asked again, and a node that keeps refusing is left for the next reading', async () => {
   const x = world(), E = 10n ** 18n, each = 10n ** 12n;
   populate(x, 1);
-  const blocks = [25_998_099, 25_998_100, 25_998_199, 25_998_200, 25_999_050, 25_999_999];
+  x.heads[1] = 26_006_500;
+  const blocks = [25_998_099, 25_999_999, 26_000_000, 26_003_100, 26_006_500];
   blocks.forEach((b, i) => x.internal.push({ transactionHash: '0x' + (0xf10000 + i).toString(16).padStart(64, '0'), index: String(i), from: '0x' + '9d'.repeat(20), to: lc(A.pool), value: String(each), callType: 'call', isError: '0', timeStamp: String(T0 + (b - 26_000_000) * 12), blockNumber: String(b) }));
   const net = (r) => r.eth.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), want = 18n * E / 10n - 2n * E / 10n + BigInt(blocks.length) * each;
-  x.traceCap = () => 100;                                    // cut down throughout
-  const cut = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 12 }).read({});
-  const l = cut.reading.lists.internal, mine = x.calls.traces.filter((q) => q.address === lc(A.pool));
-  assert.deepEqual(cut.reading.errors, {});
-  assert.ok(l.span === 100 && !l.err && l.record > FROM.main && l.record < l.head, `the record moves on a hundred blocks at a time, and the reading says so (${JSON.stringify(l)})`);
-  assert.ok(mine.filter((q) => q.to - q.from + 1 > 100).length <= 2, 'the wide span is refused once (by whichever address asked first), not again and again');
-  assert.equal(net(cut.reading), want, 'an explorer stands in for the rest');
-  assert.equal(cut.keep.txs['pool:t'].to, l.record, 'and what was read is kept');
-  // then the node lets up part of the way through a reading, on a chain that has grown: after a run of narrow spans the reader tries the full width again
-  x.heads[1] = 26_006_500;
+  // every node behind the name refuses the span: asked eight times, then left
+  x.traceCap = () => 100;
+  const shut = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 50 }).read({});
+  const l = shut.reading.lists.internal;
+  assert.deepEqual(shut.reading.errors, {});
+  assert.ok(l.record === FROM.main - 1 && /limited to 100 blocks/.test(l.err), `the record does not begin, and the reading says why (${JSON.stringify(l)})`);
+  assert.equal(x.calls.traces.length, 8, 'the span is asked eight times in all, at its full width each time, and the other address does not ask a node that was just left');
+  assert.ok(x.calls.traces.every((q) => q.to - q.from + 1 === 2000), 'never narrower: the nodes that refuse a wide span time out on a narrow one');
+  assert.equal(net(shut.reading), want, 'an explorer stands in for all of it');
+  // some refuse, one times out, most answer: one reading takes the whole record
   const before = x.calls.traces.length;
-  x.traceCap = (n) => (n - before > 30 ? 2000 : 100);
-  const { reading: r, keep } = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 200 }).read(cut.keep);
-  const asked = x.calls.traces.slice(before).filter((q) => q.address === lc(A.pool));
-  assert.ok(r.lists.internal.record === r.lists.internal.head && !r.lists.internal.span && !keep.txs.internal, `one reading finishes it, wide again once the node allows (${JSON.stringify(r.lists.internal)})`);
-  assert.ok(asked.some((q) => q.to - q.from + 1 === 100) && asked.some((q) => q.to - q.from + 1 === 2000), 'narrow spans first, then full ones');
+  x.traceCap = (n) => ((n - before) % 4 === 1 ? 100 : 2000);
+  x.traceSlow = (n) => n - before === 7;
+  const { reading: r, keep } = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 50 }).read(shut.keep);
+  assert.ok(r.lists.internal.record === r.lists.internal.head && !r.lists.internal.err && !keep.txs.internal, `asked again, each span is answered in the end (${JSON.stringify(r.lists.internal)})`);
   assert.equal(net(r), want, 'with the same total');
   const rows = keep.txs['pool:t'].items;
   assert.equal(new Set(rows.map((t) => `${t.h}:${t.ix}`)).size, rows.length, 'no row kept twice');
