@@ -383,11 +383,11 @@ await check('the yield is the pair\'s own growth, read from Ethereum, with the w
   m.refresh(); await tick(); await tick();
   assert.ok(heard && heard.apr > 0 && heard.swapApr === heard.apr && heard.ruleApr === null && heard.days === 7 && heard.units === 2_000_000_000n, 'the page\'s headline is handed the same numbers'); assert.equal(globalThis.__tideYield.units, 2_000_000_000n);
   const t = text(root);
-  assert.match(t, /YIELD, A YEAR/); assert.match(t, /≈ \d+(\.\d)?% APR/); assert.match(t, /from the pair's swap fees over the last 7 days/);
-  assert.match(t, /The pool's own rules add to it once blocks have landed/, 'no pool-rule rate is shown while there is none to read');
+  assert.match(t, /YIELD, A YEAR/); assert.match(t, /≈ \d+(\.\d)?% APR/); assert.match(t, /The pair's swap fees over the last 7 days\./);
+  assert.doesNotMatch(t, /from the pool's rules/, 'no pool-rule rate is shown while there is none to read');
   // 2e9 units of 1e6 LP base each, at the fake pair's reserves (2000 ETH and 1e15 SPX base per 0.3 LP)
   assert.match(t, /IN THE POOL.*≈ [\d,]+ SPX \+ [\d,.]+ ETH/);
-  assert.match(t, /YOUR SPX\/ETH POSITION.*≈ [\d,]+ SPX \+ [\d,.]+ ETH.*≈ 0\.3 LP\. Your share of the pair's reserves now: it moves with the pool/);
+  assert.match(t, /YOUR SPX\/ETH POSITION.*≈ [\d,]+ SPX \+ [\d,.]+ ETH.*≈ 0\.3 LP underneath\. Moves with the price/);
   yieldOn = false;
 });
 await check('SEND: a private send goes to a Tide Pool address only; an Ethereum account is turned to EXIT; it is confirmed, proved and posted with the amount and the fee said', async () => {

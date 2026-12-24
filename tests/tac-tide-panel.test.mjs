@@ -161,7 +161,7 @@ await check('signed out: the TAC heading and lead, sign-in buttons, TAC as the t
   assert.ok(btn(root, 'SIGN IN TO ENTER')); assert.ok(btn(root, 'SIGN IN TO EXIT'));
   assert.ok(root.querySelector('input[name="tl-pay"][value="token"]').closest('label').textContent.includes('TAC'), 'pay with TAC');
   assert.ok(root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').textContent.includes('I already have TAC/ETH LP'));
-  assert.match(t, /at the Precision pool's reserves now/); assert.doesNotMatch(t, /the pair's/);
+  assert.match(t, /The Precision pool's swap fees/); assert.doesNotMatch(t, /the pair's/);
   assert.match(t, /IN THE POOL\s*≈ [\d,.]+ TAC \+ [\d.]+ ETH/, 'what the slot holds, as TAC and ETH');
   assert.ok(noOther(t), 'no SPX or PEPE on the TAC panel');
   const mig = root.querySelector('.tl-mig'); assert.ok(!mig || mig.hidden, 'no V1 move button');
@@ -171,7 +171,7 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
   assert.ok(want > 0.05 && want < 0.5, `the fixture's rate (${want})`);
   const t = text(root);
   const pct = (want * 100).toFixed(want < 0.1 ? 1 : 0);
-  assert.match(t, new RegExp(`YIELD, A YEAR\\s*≈ ${pct}% APR`)); assert.match(t, new RegExp(`${pct}% from the Precision pool's swap fees over the last 7 days\\. The pool's own rules add to it once blocks have landed\\.`));
+  assert.match(t, new RegExp(`YIELD, A YEAR\\s*≈ ${pct}% APR`)); assert.match(t, /The Precision pool's swap fees over the last 7 days\./);
   assert.equal(document.getElementById('tac-tide-apr').textContent, pct);
   assert.equal(document.getElementById('spx-apr').textContent, '—'); assert.equal(document.getElementById('pepe-apr').textContent, '—');
   assert.ok(yields > 0 && Math.abs(globalThis.__tideYield.swapApr - want) < 1e-12);
@@ -180,9 +180,9 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
 await check('signed in: the slot-4 position only, its LP at 18 decimals and worth in TAC (2 places) and ETH at the Precision pool\'s reserves', async () => {
   signed = true; m.refresh(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR TAC\/ETH POSITION/); assert.match(t, /≈ 3 LP\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
+  assert.match(t, /YOUR TAC\/ETH POSITION/); assert.match(t, /≈ 3 LP underneath\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
   assert.match(t, /≈ 115\.\d\d TAC \+ 0\.09\d+ ETH/, '3 / 1,420.09 of 54,697 TAC and 46.27 ETH, TAC to 2 places, ETH to 3 figures');
-  assert.match(t, /Your share of the Precision pool's reserves now/); assert.ok(noOther(t));
+  assert.match(t, /LP underneath\. Moves with the price/); assert.ok(noOther(t));
 });
 await check('ETH in: the Precision zap is asked quoteIn(true, wei); ENTER hands slot 4 and that quote, 0.1% under, to the wallet', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');

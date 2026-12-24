@@ -114,7 +114,7 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   ok(/The quantum-resistant privacy pool for TAC liquidity\./i.test(t) && /Private TAC\/ETH liquidity that pays you on every spend and exit\./i.test(t), 'it is the TAC panel: its heading and its lead');
   t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 45000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('tac-tide-apr')?.textContent.trim());
-  ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t) && /from the Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: block line and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
+  ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t) && /Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: block line and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
   ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ TAC \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 4 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
   // the Precision pool's price, read here through the page's own route: its reserves and band, so the price the curve gives (TAC an ETH, at the virtual reserves)

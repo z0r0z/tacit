@@ -76,7 +76,7 @@ html[data-page="spx"] .spx-lumina figcaption small { color: #fff; font-weight: 4
 
 /* the tile and the figures under it, in their cells of the hero's grid */
 html[data-page="spx"] .hx { grid-area: tile; max-width: none; margin: 0; }
-html[data-page="spx"] .hero .proof-row { grid-area: proof; margin: 0; }
+html[data-page="spx"] .hero :is(.proof-row, .pxs) { display: none; }
 
 /* below the tile: the roster, the commandments, the links */
 html[data-page="spx"] .spx-below { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px 40px; margin: 64px 0 24px; }
