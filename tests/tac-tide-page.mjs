@@ -169,7 +169,7 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   await p.evaluate(() => window.lunaWait.show('proving', { since: Date.now() - 150e3 }));
   await p.waitForTimeout(1200);
   const w1 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .ttw'); return r && { shown: !r.hidden && !!r.offsetParent, status: r.querySelector('.ttw-status').textContent, cur: [...r.querySelectorAll('.ttw-steps li')].findIndex((li) => li.getAttribute('aria-current') === 'step'), el: r.querySelector('.ttw-el').textContent, scene: r.querySelector('.ttw-stage').dataset.scene, coin: r.querySelector('.ttw-coin').style.left, mark: !!r.querySelector('.ttw-coin use[href="#tk-tac"]') }; });
-  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 40 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.coin === '50%' && w1.mark, `while a block proves the TAC coin sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
+  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 20 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.coin === '50%' && w1.mark, `while a block proves the TAC coin sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
   if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .ttw'); await el.evaluate((e) => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); await small(await el.screenshot(), 460, 'waiting-proving.png'); }
   await p.evaluate(() => window.lunaWait.show('done'));
   await p.waitForTimeout(900);

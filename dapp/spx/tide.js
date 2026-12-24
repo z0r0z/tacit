@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=6211c69f';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=bd05597d';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -633,11 +633,11 @@ export { el };
 const KIND_LABEL = { join: 'Deposit', move: 'Move', exit: 'Exit', send: 'Send' };
 const clock = (ms) => { try { return new Date(Number(ms)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 /// The stage of what is in flight (a deposit, a move, an exit), drawn into `box` as a status region (role="status", aria-live="polite") and kept up to date from real state: the node's
-/// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads gently: every 15 s while the page is in view, slower after
-/// a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
+/// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads every 4 s while a deposit is mined or a block lands and every 8 s while
+/// a block is proved (then only Ethereum's height, the node every third time or when it moves) while the page is in view, slower after a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
 /// stage is handed to `globalThis.lunaWait?.show?.(stage)` (the animation, made apart). `kinds`: which spends this view follows ('join', 'move', 'exit', 'send'; null: all).
 /// `slot`: only the spends of that slot (a spend kept before slots were named is slot 1's); null: every slot.
-export function mountWait(box, { kinds = null, slot = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
+export function mountWait(box, { kinds = null, slot = null, sel = null, c = null, now = () => Date.now(), every = 8e3, fast = null, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
   if (box.__wait) return box.__wait;
   box.classList.add('td-wait');
   box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); box.setAttribute('data-tide-wait', '');
@@ -660,6 +660,10 @@ export function mountWait(box, { kinds = null, slot = null, sel = null, c = null
     }));
   }
   const schedule = (ms) => { clearTimeout(timer); if (dead || ms == null) return; timer = setTimeout(tick, ms); timer.unref?.(); };
+  // the pace follows the stage: a deposit being mined or a block landing is read every `fast` ms (each ends within a block or two of Ethereum; half of `every`
+  // when not given), a block being proved every `every` ms
+  const pace = () => (items.some((x) => !x.endedAt && (!x.stage || x.stage === 'sent' || x.stage === 'landing')) ? (fast ?? every / 2) : every);
+  let lastH = null, n = 0, force = false;   // `force`: the next read asks the node whatever the height (a refresh, a new sign-in)
   async function tick() {
     if (dead || running) return;
     if (globalThis.document?.hidden) return schedule(every);
@@ -667,27 +671,39 @@ export function mountWait(box, { kinds = null, slot = null, sel = null, c = null
     try {
       load();
       let down = false;
-      for (const it of items.filter((x) => !x.endedAt)) {
+      // while a block is being proved only Ethereum's height is read each time (one public read): the node is asked when that moves, and every third time
+      const live = items.filter((x) => !x.endedAt);
+      const hNow = live.some((x) => x.stage === 'proving' || x.stage === 'waiting') ? await Promise.resolve().then(async () => Number(asWord(await (c || chainOf()).read(TIDE.chain, `0x${(sel || await selectors()).height}`)))).catch(() => null) : null;
+      const quiet = !force && hNow != null && hNow === lastH && n % 3 !== 0;
+      force = false;
+      if (hNow != null) lastH = hNow;
+      n += 1;
+      for (const it of live) {
+        if (quiet && (it.stage === 'proving' || it.stage === 'waiting')) continue;
         const read = await readWaitState(it, { sel, ...(c ? { c } : {}) }).catch(() => ({ down: true }));
         if (read.down) down = true;
         const next = stepWait(it, read, now());
         if (next.stage !== it.stage || !!next.stale !== !!it.stale || !!next.missing !== !!it.missing || (next.endedAt ?? null) !== (it.endedAt ?? null)) {
           patchWait(pub, it.id, { stage: next.stage, stale: next.stale, missing: next.missing, endedAt: next.endedAt ?? null, height: next.height, error: next.error }, storage);
-          if (next.stage !== it.stage) lunaShow(next.stage, { since: it.at, kind: it.kind });
+          if (next.stage !== it.stage) {
+            lunaShow(next.stage, { since: it.at, kind: it.kind });
+            // the page's panels redraw on it (a deposit that lands is in the balance at once)
+            try { globalThis.document?.dispatchEvent(new (globalThis.document.defaultView?.CustomEvent || globalThis.CustomEvent)('tide-wait', { detail: { id: it.id, kind: it.kind, slot: it.slot ?? 1, stage: next.stage } })); } catch { /* nothing listens */ }
+          }
         }
       }
       fails = down ? Math.min(fails + 1, 4) : 0;
       load(); paint();
     } finally { running = false; }
-    schedule(items.some((x) => !x.endedAt) ? Math.min(maxEvery, every * 2 ** fails) : items.length ? 60e3 : null);
+    schedule(items.some((x) => !x.endedAt) ? Math.min(maxEvery, pace() * 2 ** fails) : items.length ? 60e3 : null);
   }
   const onVisible = () => { if (!globalThis.document?.hidden && items.some((x) => !x.endedAt)) tick(); };
   globalThis.document?.addEventListener('visibilitychange', onVisible);
   const m = {
     /// follows what this sign-in (`next`, its public key) has in flight; null: nothing
-    setPub(next) { if (next === pub) return; pub = next || null; load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
+    setPub(next) { if (next === pub) return; pub = next || null; force = true; load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
     /// reads the kept list again and the state of what is open (a spend was just added)
-    refresh() { load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
+    refresh() { force = true; load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
     stop() { dead = true; clearTimeout(timer); globalThis.document?.removeEventListener('visibilitychange', onVisible); },
     items: () => items,
   };

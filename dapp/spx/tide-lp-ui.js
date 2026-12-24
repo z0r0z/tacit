@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=71b94a2b';
-import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=6211c69f';
+import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=be3d0409';
+import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=bd05597d';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -27,6 +27,10 @@ const EXTRA = `
 .tide.tide-lp .tl-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; font: 700 10px/1.4 var(--mono); letter-spacing: .08em; color: var(--ink); background: #fff3c4; border: 1px solid var(--black); }
 .tide.tide-lp .tl-held { margin: 0; padding: 8px 10px; font-size: 12px; line-height: 1.4; color: var(--ink); background: var(--card); border: 2px dashed var(--black); }
 .tide.tide-lp .tl-total { margin: 0; }
+.tide.tide-lp .tl-arr { display: flex; gap: 8px; align-items: center; margin: 0; font: 700 12px/1.35 var(--mono); color: var(--ink); }
+.tide.tide-lp .tl-arr i { flex: none; width: 9px; height: 9px; background: var(--magenta); animation: tl-arr 1s steps(2, jump-none) infinite; }
+@keyframes tl-arr { 50% { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .tide.tide-lp .tl-arr i { animation: none; } }
 .tide.tide-lp .tl-total small { font: 700 10px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
 .tide.tide-lp .tl-more > summary { cursor: pointer; font: 700 12px/1.4 var(--mono); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; list-style: none; }
 .tide.tide-lp .tl-more > summary::-webkit-details-marker { display: none; }
@@ -80,12 +84,12 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     return (await loadWallet(h())).forRoot(r);
   }
   // what the reader is asked before anything is proved or signed: the action, the exact amount, the bound, and (for a token) what the wallet will ask next
-  const confirmSpend = (x) => globalThis.confirm([
+  const confirmSpend = (x) => { if (x.kind === 'deposit' && x.lands != null) S.lastLands = String(x.lands); return globalThis.confirm([
     x.send ? 'Send inside the Tide Pool. No Ethereum transaction: the leader takes it into a block.' : x.kind === 'send' ? 'Exit the Tide Pool. Your private balance goes to the payout box below.' : x.via ? 'Enter the Tide Pool with your LP.' : 'Enter the Tide Pool.',
     x.pay ? `You pay: ${S.payLine || x.pay}.` : '', x.note || '', x.more || '',
     x.via && x.payAmount ? askText(x.via, sigText(BigInt(x.payAmount), 18), lpName()) : '',
     x.recipient ? `${x.send ? 'To' : 'Payout box'}: ${x.recipient}` : '',
-  ].filter(Boolean).join('\n\n') + '\n\nContinue?');
+  ].filter(Boolean).join('\n\n') + '\n\nContinue?'); };
   const act = async (fn) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
@@ -118,8 +122,10 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       if (h().pub()) S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
       if (h().pub() && h().root()) {
         const w = (await loadWallet(h())).forRoot(h().root());
+        const posStart = Date.now();
         const b = await w.balances();
         S.pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
+        S.posAt = posStart;
         S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
         if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w, undefined, main?.id ?? TIDE.asset).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
       } else { S.pos = null; S.refunds = []; }
@@ -127,6 +133,15 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     } catch { S.readFail = true; }   // the pool (Ethereum or its node) did not answer: said under the state line, and gone once it does
     paint();
   }
+  const arriving = () => {
+    let u = 0n;
+    for (const x of waits.items()) {
+      if ((x.kind !== 'join' && x.kind !== 'move') || x.units == null || x.stage === 'refused' || x.stage === 'reverted') continue;
+      if (x.endedAt && !(x.stage === 'done' && !((S.posAt || 0) > Number(x.endedAt) + 2000))) continue;
+      try { u += BigInt(x.units); } catch { /* a kept figure that is not a number */ }
+    }
+    return u;
+  };
   const ownRefund = (r) => !!h().address() && r.refund === String(h().address()).toLowerCase();
   let qTimer = null, qSeq = 0;
   function requote() {
@@ -182,10 +197,12 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     else if (st === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm…' : askText(String(info.spender || '').toLowerCase() === PERMIT2 ? 'approve-permit2' : 'allowance', amt(info.amount), what));
     else if (st === 'sign') say(askText(info.via || 'permit2', amt(info.amount), what));
     else if (st === 'wallet') say('Confirm the deposit in your wallet.');
-    else if (st === 'sent') { followSpend(h().pub(), 'join', info, { units: S.lastUnits, slot: main.id }); say(''); }
+    else if (st === 'sent') { followSpend(h().pub(), 'join', info, { units: S.lastLands ?? S.lastUnits, slot: main.id }); say(''); paint(); }
+    else if (st === 'accepted') waits.refresh();   // Ethereum has mined it: the wait moves on now, not at its next read
   };
   const doJoin = () => act(async () => {
     const slot = needSlot();
+    S.lastLands = null; say('Getting a fresh quote…');
     if (!h().address()) throw said('Connect an Ethereum wallet to pay from.');
     // the wallet is on Ethereum before a deposit is confirmed, proved or posted to the leader (a proof is minutes of work, and a spend posted for a deposit that is never sent is left standing)
     if (h().provider()) await ensureMainnet(h().provider());
@@ -306,6 +323,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   // the move from V1 is the migration panel's (tide.js): this link opens it, and shows only while it has something to move or to finish
   migBtn.addEventListener('click', () => { if (!openMove()) say('There is nothing to move from V1.'); });
   document.addEventListener('tide-move', () => paint());
+  document.addEventListener('tide-wait', (e) => { paint(); if (e.detail?.stage === 'done') { look(); setTimeout(() => look(), 6000); } });
   const radio = (name, value, label, get, set) => { const i = el('input', { type: 'radio', name: `tl-${name}`, value }); i.addEventListener('change', () => { set(value); }); i.checked = get() === value; return el('label', {}, i, el('span', {}, label)); };
   const tabBtn = (id, t) => { const b = el('button', { type: 'button', role: 'tab', 'aria-pressed': String(S.tab === id) }, t); b.addEventListener('click', () => { S.tab = id; if (id === 'leave') replan(); paint(); }); return b; };
   const payName = main ? main.tokenSymbol : 'SPX';
@@ -331,11 +349,22 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const signed = !!h().pub();
     waits.setPub(h().pub());
     readP.textContent = S.readFail ? 'The pool could not be reached just now. This page keeps trying.' : ''; readP.hidden = !S.readFail;
+    const inbound = signed && main ? arriving() : 0n;
+    const inTok = inbound > 0n && S.uw ? inbound * S.uw.token / SAMPLE : 0n, inEth = inbound > 0n && S.uw ? inbound * S.uw.eth / SAMPLE : 0n;
+    const arrivingLine = () => el('p', { class: 'tl-arr' }, el('i', { 'aria-hidden': 'true' }), `${S.uw ? `≈ ${tokenText(inTok, main)} ${main.tokenSymbol} + ${sigText(inEth, 18, 3)} ETH` : valText(inbound)} arriving with the next block.`);
+    const mainPos = S.pos?.find((p) => p.slot.id === main?.id) || null;
+    const posCard = (p) => {
+      const add = p.slot.id === main?.id && inbound > 0n, tok = (p.worth?.token || 0n) + (add ? inTok : 0n), eth = (p.worth?.eth || 0n) + (add ? inEth : 0n);
+      return el('div', { class: `tl-pos${add ? ' tl-pos-in' : ''}` }, el('small', {}, `YOUR ${p.slot.name.toUpperCase()} POSITION`),
+        el('strong', {}, p.worth ? `≈ ${tokenText(tok, p.slot)} ${p.slot.tokenSymbol} + ${sigText(eth, 18, 3)} ETH` : `≈ ${sigText(p.lp, 18)} LP`),
+        add ? arrivingLine() : null,
+        el('em', {}, `${p.worth ? `≈ ${sigText(p.lp, 18)} LP underneath${add ? ' now' : ''}. ` : ''}Moves with the price.`));
+    };
+    const arrivingCard = () => el('div', { class: 'tl-pos tl-pos-in' }, el('small', {}, `YOUR ${main.name.toUpperCase()} POSITION`),
+      el('strong', {}, S.uw ? `≈ ${tokenText(inTok, main)} ${main.tokenSymbol} + ${sigText(inEth, 18, 3)} ETH` : valText(inbound)), arrivingLine());
     posBox.replaceChildren(...(!signed ? []
-      : S.pos == null ? [el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(async () => { await walletNow(); }) }, 'SHOW MY POSITION')]
-      : S.pos.length ? S.pos.map((p) => el('div', { class: 'tl-pos' }, el('small', {}, `YOUR ${p.slot.name.toUpperCase()} POSITION`),
-          el('strong', {}, p.worth ? `≈ ${tokenText(p.worth.token, p.slot)} ${p.slot.tokenSymbol} + ${sigText(p.worth.eth, 18, 3)} ETH` : `≈ ${sigText(p.lp, 18)} LP`),
-          el('em', {}, `${p.worth ? `≈ ${sigText(p.lp, 18)} LP underneath. ` : ''}Moves with the price.`)))
+      : S.pos == null ? [inbound > 0n ? arrivingCard() : null, el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(async () => { await walletNow(); }) }, 'SHOW MY POSITION')].filter(Boolean)
+      : S.pos.length || inbound > 0n ? [...S.pos.map(posCard), ...(inbound > 0n && !mainPos ? [arrivingCard()] : [])]
       : [el('p', { class: 'td-small' }, 'You hold nothing in the pool yet.')]));
     const pct = (x) => (x < 0.001 ? '<0.1%' : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
     const lastText = (d) => (d >= 1.5 ? `${Math.round(d)} days` : d >= 0.75 ? 'day' : `${Math.max(1, Math.round(d * 24))} hours`);

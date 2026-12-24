@@ -267,14 +267,14 @@ await check('the stage model: each real state is one stage, in order, and the wa
   // a deposit: its own transaction first
   assert.equal(at(dep1, { receipt: null, chainHeight: 0, tx: null }).stage, 'sent');
   assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: null }).stage, 'sent', 'the node has the spend, Ethereum has not yet mined the deposit');
-  assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'waiting');
+  assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'proving', 'the node lists it and Ethereum has the deposit: its block is being proved');
   assert.equal(at(dep1, { receipt: { status: 'building', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'proving');
   assert.equal(at(dep1, { receipt: { status: 'building', expectedHeight: 1 }, chainHeight: 1, tx: 'mined' }).stage, 'landing', 'Ethereum is at the expected height but the node still says building');
   assert.equal(at(dep1, { receipt: { status: 'landed', height: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'landing', 'the node says landed before this reader\'s Ethereum read does');
   assert.deepEqual(at(dep1, { receipt: { status: 'landed', height: 1 }, chainHeight: 1, tx: 'mined' }), { stage: 'done', height: 1 });
   assert.equal(at(dep1, { receipt: { status: 'landed', height: 4 }, chainHeight: 9, tx: 'mined' }).stage, 'done');
   // an exit has no transaction of its own: the spend goes to the node
-  assert.equal(at(exit, { receipt: { status: 'queued', expectedHeight: 3 }, chainHeight: 2 }).stage, 'waiting');
+  assert.equal(at(exit, { receipt: { status: 'queued', expectedHeight: 3 }, chainHeight: 2 }).stage, 'proving');
   assert.equal(at(exit, { receipt: null, chainHeight: 2 }).stage, 'waiting');
   assert.equal(at(exit, { receipt: { status: 'building', expectedHeight: 3 }, chainHeight: 2 }).stage, 'proving');
   assert.equal(at(exit, { receipt: { status: 'landed', height: 3 }, chainHeight: 3 }).stage, 'done');
@@ -303,8 +303,8 @@ await check('a stage item is stepped without being changed, kept 10 minutes afte
     for (const kind of ['join', 'move', 'exit']) {
       const t = L.waitText(st, { kind, error: 'queue is full' });
       assert.ok(/^[A-Z].*[.]$/.test(t) && !/0x|http|{|}|undefined/.test(t), `${st}/${kind}: ${t}`);
-      assert.ok(/5 to 40 minutes/.test(t) === (st === 'proving'), `${st}: a range is said for proving only`);
-      assert.ok(!/minute|hour|second/i.test(t.replace('5 to 40 minutes', '')), `${st}: no other time is promised`);
+      assert.ok(/5 to 20 minutes/.test(t) === (st === 'proving'), `${st}: a range is said for proving only`);
+      assert.ok(!/minute|hour|second/i.test(t.replace('5 to 20 minutes', '')), `${st}: no other time is promised`);
     }
   }
   assert.match(L.waitText('done', { kind: 'exit' }), /Settle it below/); assert.match(L.waitText('done', { kind: 'join' }), /in the pool/);
