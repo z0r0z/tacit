@@ -45,7 +45,10 @@ ok(new RegExp(`\\{"a":"${PEPE}","s":"PEPE","n":"Pepe","d":18`).test(read('swap/u
 ok(page.includes(`<code>${PEPE}</code>`) && page.includes(`https://etherscan.io/token/${PEPE}`), 'the contract address is shown whole, and links to the token on Etherscan');
 const out = [...parts.matchAll(/<a\b[^>]*href="(https?:\/\/[^"]+)"[^>]*>/g)];
 ok(out.length >= 4 && out.every((m) => /target="_blank"/.test(m[0]) && /rel="noopener[^"]*"/.test(m[0])), `the ${out.length} outside links in the page’s own parts open in a new tab without the opener`);
-ok(!/<img\b|url\(\s*['"]?https?:/i.test(parts + read('pepe/pepe.css')) && !/https?:\/\//.test(read('pepe/frog-wait.js')), 'its art is drawn in the page: no image file named in its parts, no outside URL in its CSS or its animation');
+// its art is the real Pepe, from the page's own files: every image its parts, its stylesheet and its animation name is a file under /pepe/art/, there and small
+const art = [...new Set([...(parts + read('pepe/pepe.css') + read('pepe/frog-wait.js')).matchAll(/(?:<img\b[^>]*\bsrc="|url\(\s*['"]?)([^"')?\s]+\.(?:webp|png|jpe?g|gif|svg|avif))/gi)].map((m) => m[1]))];
+ok(art.length >= 2 && art.every((f) => f.startsWith('/pepe/art/') && existsSync(join(DAPP, f)) && statSync(join(DAPP, f)).size < 150e3) && (parts.match(/<img\b[^>]*>/g) || []).every((t) => /\bsrc="\/pepe\/art\//.test(t) && /\balt="[^"]*"/.test(t) && /\bwidth="\d+" height="\d+"/.test(t)), `its art is the page's own image files under /pepe/art/, each there and under 150 KB, every <img> with its alt and size (${art.join(', ')})`);
+ok(!/url\(\s*['"]?https?:|src="https?:/i.test(parts + read('pepe/pepe.css')) && !/https?:\/\//.test(read('pepe/frog-wait.js')), 'no outside URL for an image in its parts or its CSS, and none at all in its animation');
 const site = [...new Set([...page.matchAll(/(?:src|href)="(\/pepe\/[^"?]+|\/fonts\/[^"?]+)(?:\?[^"]*)?"/g)].map((m) => m[1]))];
 ok(site.length >= 2 && site.every((f) => existsSync(join(DAPP, f))), `every file the page names under /pepe/ and /fonts/ is there (${site.join(', ')})`);
 const css = read('pepe/pepe.css');

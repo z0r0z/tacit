@@ -69,7 +69,7 @@ html[data-page="pepe"] .pp-coin { position: absolute; z-index: 1; bottom: -16%; 
 html[data-page="pepe"] .pp-coin.c1 { left: 5%; }
 html[data-page="pepe"] .pp-coin.c2 { left: 80%; width: 12%; }
 html[data-page="pepe"] .pp-coin.c3 { left: 70%; width: 10%; }
-html[data-page="pepe"] .pp-say { position: absolute; z-index: 3; right: 5%; top: 6%; display: grid; margin: 0; min-width: 9.5em; padding: .55em .9em; background: #fff; border: 3px solid var(--black); border-radius: 18px;
+html[data-page="pepe"] .pp-say { position: absolute; z-index: 3; right: 5%; top: 6%; display: grid; margin: 0; min-width: 6.4em; padding: .5em .85em; background: #fff; border: 3px solid var(--black); border-radius: 18px;
   box-shadow: 4px 4px 0 var(--black); font: 900 clamp(18px, 2.6vw, 30px)/1.05 var(--chunk); color: var(--black); text-align: center; transform: rotate(3deg); }
 html[data-page="pepe"] .pp-say::after { content: ''; position: absolute; left: 22%; top: 100%; width: 26px; height: 26px; margin-top: -12px; background: #fff; border: solid var(--black); border-width: 0 3px 3px 0; transform: skewY(30deg) rotate(30deg); }
 html[data-page="pepe"] .pp-say span { grid-area: 1 / 1; }
@@ -153,7 +153,7 @@ html[data-page="pepe"] .pp-top > #tide { grid-area: tile; display: flex; flex-di
 html[data-page="pepe"] .tide { position: relative; margin: 0; padding: 0; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); overflow: hidden; font: 500 14px/1.55 var(--chunk); color: var(--ink); }
 html[data-page="pepe"] .tide[hidden] { display: none; }
 html[data-page="pepe"] .tide .td-sea { background: linear-gradient(180deg, #8fdc5e, #c3f29a 70%, #e9fdd8); border-bottom: 3px solid var(--black); color: var(--black); }
-html[data-page="pepe"] .tide .td-sea::after { content: ''; position: absolute; z-index: 2; right: 16px; bottom: 20px; width: 84px; height: 84px; border: 3px solid var(--black); border-radius: 50%; box-shadow: 4px 4px 0 var(--black);
+html[data-page="pepe"] .tide .td-sea::after { content: ''; position: absolute; z-index: 2; right: 14px; top: 10px; width: 58px; height: 58px; border: 3px solid var(--black); border-radius: 50%; box-shadow: 4px 4px 0 var(--black);
   background: #4c9a3f url('/pepe/art/pepe-token.webp') center / cover no-repeat; transform: rotate(8deg); }
 @media (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .tide .td-sea::after { animation: pp-hop 2.6s ease-in-out infinite; } }
 html[data-page="pepe"] .tide .td-sea h2 { font: 900 clamp(22px, 3.6vw, 32px)/1.05 var(--chunk); letter-spacing: .01em; }
@@ -242,7 +242,7 @@ html[data-page="pepe"] footer.sf, html[data-page="pepe"] footer.sf :is(a, span) 
   html[data-page="pepe"] .pp-hold { min-height: 420px; }
   html[data-page="pepe"] .pp-below { grid-template-columns: minmax(0, 1fr); margin-top: 44px; gap: 32px; }
   html[data-page="pepe"] .pp-art::before { left: -6px; }
-  html[data-page="pepe"] .tide .td-sea::after { width: 64px; height: 64px; right: 12px; bottom: 22px; }
+  html[data-page="pepe"] .tide .td-sea::after { width: 50px; height: 50px; right: 12px; top: 10px; }
 }
 @media (max-width: 420px) {
   html[data-page="pepe"] .pp-facts div { grid-template-columns: minmax(0, 1fr); }

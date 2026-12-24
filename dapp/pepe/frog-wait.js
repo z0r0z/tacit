@@ -59,14 +59,14 @@ const CSS = `
 .frw-pads li span{position:absolute;left:50%;top:100%;transform:translate(-50%,1.2cqw);font:900 2.6cqw/1 var(--frw-font);letter-spacing:.06em;color:#e3f1dc;white-space:nowrap}
 .frw-pads li[data-s="done"] span{color:#a6e85c}
 .frw-pads li[data-s="now"] span{color:var(--frw-yolk);text-decoration:underline;text-underline-offset:2px}
-.frw-frog{position:absolute;bottom:calc(13% + 3cqw);width:19%;transform:translateX(-50%);z-index:4;transition:left .7s cubic-bezier(.3,.1,.3,1)}
+.frw-frog{position:absolute;bottom:calc(13% + 1.8cqw);width:22%;transform:translateX(-50%);z-index:4;transition:left .7s cubic-bezier(.3,.1,.3,1)}
 .frw-hop{transform-origin:50% 100%}
 .frw-hop.go{animation:frw-hop .7s ease-out}
 .frw-f{display:block;width:100%;height:auto;filter:drop-shadow(.6cqw .6cqw 0 rgba(13,31,15,.85));user-select:none;-webkit-user-drag:none}
 .frw-say{position:absolute;top:4%;min-width:14cqw;max-width:46cqw;padding:1.2cqw 2cqw;background:#fff;border:.6cqw solid var(--frw-k);box-shadow:.8cqw .8cqw 0 var(--frw-k);
   font:800 3cqw/1.2 var(--frw-font);color:var(--frw-k);text-align:center;transform:translateX(-50%);z-index:6;transition:left .7s cubic-bezier(.3,.1,.3,1)}
 .frw-say::after{content:'';position:absolute;left:44%;top:100%;border:1.6cqw solid transparent;border-top-color:var(--frw-k)}
-.frw-think{position:absolute;bottom:calc(13% + 20cqw);padding:.6cqw 1.2cqw;background:#fff;border:.5cqw solid var(--frw-k);border-radius:3cqw;font:900 2.8cqw/1 ui-monospace,Menlo,monospace;color:var(--frw-k);opacity:0;z-index:6;transform:translateX(-50%)}
+.frw-think{position:absolute;bottom:calc(13% + 21cqw);padding:.6cqw 1.2cqw;background:#fff;border:.5cqw solid var(--frw-k);border-radius:3cqw;font:900 2.8cqw/1 ui-monospace,Menlo,monospace;color:var(--frw-k);opacity:0;z-index:6;transform:translateX(-50%)}
 .frw-spark{position:absolute;inset:0;z-index:7;pointer-events:none;display:none}
 .frw-spark i{position:absolute;width:5cqw}
 .frw-spark i svg{display:block;width:100%;height:auto}
