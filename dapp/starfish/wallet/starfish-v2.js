@@ -611,6 +611,7 @@ export function confirmV2Spend(i) {
 export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce, confirmPost = null, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, startFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0, depositIndex: '' };
   let recoveryShown = false;
+  let shelfNotices = [];
   let readPromise = null, balanceWallet = null, pendingWallet = null;
   let progressTimer = null;
   let retryTimer = null, retries = 0;
@@ -736,8 +737,9 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const card = ui.progress, wallet = binding(root), seq = ui.rowsSeq;
     const priorLandings = new Map(ui.landed);
     const scanBatch = {};
+    const notices = [];
     let landed, dropped, stale = false, nextRead = null;
-    const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit, scannedSend, shelved }) => {
+    const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit, scannedSend, shelved, acceptedAt, asset }, snapshot) => {
       if (wallet !== binding()) return false;
       // A spent input alone cannot identify a deposit. Require its scanned body.
       const verified = seen === true && (kind === 'send' ? scannedSend === true : scannedDeposit === true);
@@ -750,7 +752,12 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (receipt) receipt = { ...receipt, seen: verified };
       if (stage === 'landed' && verified) rememberScan(wallet, id, { stage, receipt, scanBatch });
       if (stage === 'held') ui.landed.delete(String(id));
-      if (stage === 'dropped') dropped = { id: String(id), message, shelved };
+      // Only an explicit review clears these notices. This read may still be discarded.
+      if (stage === 'dropped' && shelved) {
+        notices.push({ id: String(id), message, acceptedAt, asset, snapshot });
+        return false;
+      }
+      if (stage === 'dropped') dropped = { id: String(id), message };
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
       // the wallet reports a landing once, then its row is gone: remembered, in case this read is out of date when it ends
       if (!(uncertain && receipt.matched === 'effects')) ui.landed.set(String(id), receipt);
@@ -839,12 +846,16 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         syncDirect(wallet);
         pendingWallet = wallet;
+        shelfNotices = notices;
+        if (notices.some(n => n.id === String(ui.progress?.id))) {
+          ui.progress = null;
+          if (ui.status === 'info:' + WAITING || ui.status === 'error:' + REFUSAL) ui.status = '';
+        }
         if (pending.value.some(row => row.direct)) directWallet = wallet;
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && unverified(x));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
         if (dropped) {
-          // A late Ethereum transaction can restore a shelved deposit on this same card.
-          if (!dropped.shelved) ui.dropped.add(dropped.id);
+          ui.dropped.add(dropped.id);
           if (String(ui.progress?.id) === dropped.id) ui.progress = null;
           ui.status = 'info:' + dropped.message;
         }
@@ -1093,6 +1104,10 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       [...results.values()].some(result => result.stage === 'superseded' &&
         (pendingCard || result.scanBatch === activeScan?.scanBatch));
     const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress, { state: ui.state, fee: ui.fee, leaders: ui.leaders }) : '')
+      + (pendingWallet && pendingWallet === binding() ? shelfNotices.map(n => {
+        const label = [V2_ASSETS.find(a => a.id === n.asset)?.symbol, Number.isFinite(n.acceptedAt) && new Date(n.acceptedAt).toLocaleString(), n.id.slice(0, 10)].filter(Boolean).join(' · ');
+        return `<p class="v2-status" role="status">${esc(label)} · ${esc(n.message)} <button type="button" class="v2-link" data-v2-review-shelf="${esc(n.id)}">Dismiss warning after checking wallet</button></p>`;
+      }).join('') : '')
       + withdrawalList(ui.pending)
       + (signed && hasRoot() && pendingWallet?.reviewForce && pendingWallet === binding() ? ui.pending.filter(canReviewPost).map(row =>
         `<p class="v2-note" style="overflow-wrap:anywhere">${esc(postLabel(row))} · <button type="button" class="v2-link" data-v2-check-post="${esc(row.id)}">Review unconfirmed post</button></p>`).join('') : '')
@@ -1394,12 +1409,19 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     } catch (e) { if (current()) { ui.status = 'error:' + e.message; ui.readAt = 0; } }
     finally { ui.busy = false; render(); }
   };
-  const reviewDeposit = async id => {
+  const reviewDeposit = async (id, shelf = false) => {
+    const notice = shelf && shelfNotices.find(n => n.id === id);
+    const current = () => w === binding() && w === pendingWallet && shelfNotices.includes(notice);
     const w = binding();
+    if (shelf && (!notice?.snapshot || !current())) return;
     if (ui.busy || !w?.reviewDeposit || !globalThis.confirm?.('Have you verified in your Ethereum wallet that this deposit was never sent, failed, or was refunded? This stops repeat warnings for this deposit. Recovery details stay saved.')) return;
     ui.busy = true;
     try {
-      await w.reviewDeposit(id);
+      if (shelf) {
+        await w.reviewDeposit(id, { shelf: notice.snapshot, current });
+        if (!current()) return;
+        shelfNotices = shelfNotices.filter(n => n !== notice);
+      } else await w.reviewDeposit(id);
       ui.rowsSeq++;
       ui.pending = ui.pending.map(x => x.id === id ? { ...x, reviewed: true } : x);
       if (ui.progress?.id === id) ui.progress = null;
@@ -1459,6 +1481,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       return;
     }
     if (e.target.closest?.('[data-v2-resend]')) { const w = binding(), p = ui.progress; if (w?.resend && p?.id) w.resend(p.id).then((r) => { ui.status = `info:${r?.status === 'restarting' ? 'The leader is still restarting. It will be sent again by itself.' : 'Sent again. Waiting for the next block.'}`; ui.readAt = 0; render(); }, (err) => { ui.status = `error:${err?.message || err}`; render(); }); return; }
+    const shelf = e.target.closest?.('[data-v2-review-shelf]');
+    if (shelf) { reviewDeposit(shelf.dataset.v2ReviewShelf, true); return; }
     const review = e.target.closest?.('[data-v2-review-deposit]');
     if (review) { reviewDeposit(review.dataset.v2ReviewDeposit); return; }
     const reclaim = e.target.closest?.('[data-v2-reclaim]');

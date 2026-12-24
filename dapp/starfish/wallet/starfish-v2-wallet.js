@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT, POST_UNCERTAIN, forceOutstanding, canReviewPost,
-} from '/starfish/wallet/starfish-v2.js?cb=8d706455';
+} from '/starfish/wallet/starfish-v2.js?cb=431e8a72';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=1a0b01ee';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -1207,7 +1207,8 @@ function saveLeaderReceipt(short, record, receipt, { resolve = false, unsaved = 
   }
   if (record.payload && live.payload !== record.payload) return;
   const { status, forceReady } = pendingInfo(live, receipt);
-  pendingPut(short, { id: live.id, status, receipt, forceReady, ...(resolve ? { uncertain: false } : {}) });
+  const patch = { id: live.id, status, receipt, forceReady, ...(resolve ? { uncertain: false } : {}) };
+  if (pendingPut(short, patch)) return patch;
 }
 // A single endpoint cannot retire the recovery record. Require the same
 // failed transaction and block from two readers, and prefer a mined success.
@@ -1496,7 +1497,9 @@ async function reconcilePending(wallet, options = {}) {
       if (current) out.push(pendingInfo(current));
       continue;
     }
-    if (receipt?.status === 'refused' && !needsRepost(receipt)) saveLeaderReceipt(short, record, receipt);   // kept: one leader's refusal is not the chain's, and Force stays possible
+    // Include only our own receipt update in the comparison after the chain reads.
+    const savedReceipt = receipt?.status === 'refused' && !needsRepost(receipt)
+      ? saveLeaderReceipt(short, record, receipt) : null;   // kept: one leader's refusal is not the chain's, and Force stays possible
     if (record.kind === 'deposit' && record.reclaim) {
       // a deposit's spend means something only while the contract holds its deposit: read that, and drop a row whose deposit never reached Ethereum
       const held = await depositOnChain(record.reclaim).catch(() => null);
@@ -1525,7 +1528,7 @@ async function reconcilePending(wallet, options = {}) {
         // Another tab can replace, resolve or remove this proof during either read.
         // Update the existing row only, preserving changes to unrelated deposits.
         const latest = pendingRead(short), live = latest.find(x => x.id === row.id);
-        if (!live || JSON.stringify(live) !== JSON.stringify(row)) {
+        if (!live || JSON.stringify(live) !== JSON.stringify({ ...row, ...savedReceipt })) {
           if (live && !live.shelved) out.push(live);
           continue;
         }
@@ -1543,7 +1546,7 @@ async function reconcilePending(wallet, options = {}) {
           if (!live.shelfNotified && options.onStage) {
             const message = 'Ethereum held no deposit at the last check. Check your private balance and pending wallet transactions before depositing again.';
             const snapshot = JSON.stringify(live);
-            if (options.onStage('dropped', { ...live, message }) !== false) {
+            if (options.onStage('dropped', { ...live, message }, snapshot) !== false) {
               const saved = pendingRead(short), same = saved.find(x => x.id === live.id);
               if (JSON.stringify(same) === snapshot) { same.shelfNotified = true; pendingWrite(short, saved); }
             }
@@ -2765,6 +2768,16 @@ async function checkRefunds(rows, asset, account, inbox = []) {
 function reviewDeposit(wallet, id, expected) {
   const short = wallet.shortAddress();
   const rows = pendingRows(short);
+  if (expected?.shelf) {
+    const saved = rows.find(x => x.id === id);
+    if (!expected.current() || !saved?.shelved || saved.shelfNotified || saved.uncertain ||
+        saved.kind !== 'deposit' || JSON.stringify(saved) !== expected.shelf) {
+      throw said('Refresh to check this deposit again.');
+    }
+    saved.shelfNotified = true;
+    if (!pendingWrite(short, rows)) throw new Error('Could not save this review. Check browser storage.');
+    return;
+  }
   const row = rows.find(x => x.id === id && (x.uncertain || x.revertedTx));
   if (!row || (expected && (!expected.current() || !row.uncertain || row.reviewed ||
       row.asset !== expected.asset || row.acceptedAt !== expected.acceptedAt ||

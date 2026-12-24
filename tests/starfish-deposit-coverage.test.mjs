@@ -16,7 +16,7 @@ function mount(options = {}, { nodeUp = true } = {}) {
   const root = { innerHTML: '', querySelector: () => null, addEventListener: (t, f) => { if (t === 'click') handler = f; } };
   const ui = createV2Ui(options);
   ui.render({ root });
-  const press = (attr) => handler({ target: { closest: (sel) => (sel === `[${attr}]` ? {} : null) } });
+  const press = (attr, dataset = {}) => handler({ target: { closest: (sel) => (sel === `[${attr}]` ? { dataset } : null) } });
   const goDisabled = () => /data-v2-go\s+disabled/.test(root.innerHTML);
   return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
 }
@@ -352,4 +352,36 @@ for (const early of [false, true]) {
     assert.equal(m.ui.state.pending[0].id, row.id);
     assert.match(m.html(), /data-v2-reclaim/);
   } finally { m.end(); }
+}
+
+// A stale refresh must not consume the notice. A newer payment can still show progress.
+{
+  const wallet = { v2Root: new Uint8Array(32).fill(1) };
+  let reads = 0, reviewed;
+  const confirm = globalThis.confirm;
+  const binding = { reviewDeposit: async (id, expected) => {
+    reviewed = [id, expected.shelf, expected.current()];
+  }, pending: async ({ onStage }) => {
+    if (++reads === 1) m.ui.state.rowsSeq++;
+    if (!reviewed) assert.equal(onStage('dropped', { id: 'old', shelved: true, message: 'Check old transaction.' }, 'snapshot'), false);
+    return [{ id: 'new', kind: 'deposit', status: 'queued', acceptedAt: 2 }];
+  } };
+  const m = mount({ getWallet: () => wallet, getBinding: () => binding });
+  try {
+    await m.ui.refresh();
+    m.ui.state.readAt = 0; await m.ui.refresh();
+    assert.ok(reads >= 2);
+    assert.match(m.html(), /Check old transaction/);
+    assert.match(m.html(), /Accepted. Waiting for/);
+    assert.match(m.html(), /data-v2-review-shelf="old"/);
+    globalThis.confirm = () => false;
+    m.press('data-v2-review-shelf', { v2ReviewShelf: 'old' });
+    assert.equal(reviewed, undefined);
+    globalThis.confirm = () => true;
+    m.press('data-v2-review-shelf', { v2ReviewShelf: 'old' });
+    await tick();
+    assert.deepEqual(reviewed, ['old', 'snapshot', true]);
+    assert.doesNotMatch(m.html(), /Check old transaction/);
+    assert.equal(m.ui.state.progress.id, 'new');
+  } finally { globalThis.confirm = confirm; m.end(); }
 }

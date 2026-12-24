@@ -168,3 +168,35 @@ test('a transaction lookup cannot shelve a changed deposit or recreate a removed
     }
   } finally { T.configure({ txStatus: undefined }); }
 });
+
+test('a new refusal does not delay restoration or shelving', async () => {
+  for (const restore of [true, false]) {
+    store = new Map(); held = restore;
+    receipt = { id: 'fresh', status: 'refused', error: 'leader declined' };
+    const row = oldRow('fresh', restore ? 'e1' : 'e2', { shelved: restore });
+    store.set('tacit-v2-pending:beef', JSON.stringify([row]));
+    const out = await T.reconcilePending(wallet);
+    assert.equal(out.length, Number(restore));
+    assert.equal(rows()[0].shelved, !restore);
+    assert.equal(rows()[0].receipt.error, receipt.error);
+  }
+});
+
+test('review a declined shelf notice only for the unchanged saved deposit', async () => {
+  store = new Map(); held = false; receipt = { id: 'owed', status: 'queued' };
+  const row = oldRow('owed', 'e3', { asset: 1 });
+  const key = 'tacit-v2-pending:beef';
+  store.set(key, JSON.stringify([row]));
+  await T.reconcilePending(wallet, { onStage: () => false });
+  const saved = rows()[0];
+  const expected = { shelf: JSON.stringify(saved), current: () => true };
+  assert.throws(() => T.reviewDeposit(wallet, row.id, { ...expected, current: () => false }));
+  for (const change of [{ shelved: false }, { payload: '0x88' }, { uncertain: true }]) {
+    store.set(key, JSON.stringify([{ ...saved, ...change }]));
+    assert.throws(() => T.reviewDeposit(wallet, row.id, expected));
+  }
+  store.set(key, JSON.stringify([saved]));
+  T.reviewDeposit(wallet, row.id, expected);
+  assert.deepEqual(rows(), [{ ...saved, shelfNotified: true }]);
+  assert.throws(() => T.reviewDeposit(wallet, row.id, expected));
+});
