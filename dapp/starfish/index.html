@@ -236,6 +236,15 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-wei input { flex: 1; min-width: 0; padding: 9px 12px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 12px; }
 .sfc-wei button { padding: 0 16px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--kem); border-radius: 12px; cursor: pointer; }
 .sfc-wei small { display: block; margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--mute); }
+/* the wallet's own tacit2 address on Receive (wallet/tacit2-id.js) */
+.sfc-id h3 { display: flex; justify-content: space-between; gap: 8px; }
+.sfc-id .t2-net { color: var(--kem); letter-spacing: .08em; }
+.sfc-id code { display: block; margin: 0 0 8px; font: inherit; font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+.sfc-id .t2-row { justify-content: space-between; align-items: center; font-size: 12px; color: var(--mute); }
+.sfc-id .t2-row b { font-weight: 500; color: var(--ink); }
+.sfc-id .t2-row button { min-height: 30px; }
+.sfc-id textarea { display: block; box-sizing: border-box; width: 100%; margin: 8px 0 0; padding: 8px 10px; font: inherit; font-size: 11px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 12px; resize: vertical; }
+.sfc-inbox { margin: 10px 0 0; font-size: 12px; text-align: center; color: var(--mute); }
 .sfc-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
 .sfc-how button { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 54px; justify-content: center; padding: 8px 10px; font: inherit; font-size: 12.5px; text-align: left; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 12px; cursor: pointer; transition: border-color .2s ease, color .2s ease, background .2s ease; }
 .sfc-swaps { display: grid; gap: 6px; margin: 12px 0 0; font-size: 12.5px; }
@@ -259,7 +268,7 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc[data-move] :is(#sfc-amt-row, #sfc-pct, #sfc-how, #sfc-pay, #sfc-go, #sfc-line, #sfc-v1, .sfc-boost) { display: none !important; }
 .sfc[data-move] .sfc-fm { justify-content: flex-end; min-height: 48px; }
 /* a gift link's panel takes the form's place (and, for the one who opens a link, the tabs' too) */
-.sfc[data-gift] :is(#sfc-form, #sfc-line, #sfc-giftlink, #sfc-v1, #sfc-wei, .sfc-boost) { display: none !important; }
+.sfc[data-gift] :is(#sfc-form, #sfc-line, #sfc-giftlink, #sfc-v1, #sfc-wei, #sfc-id, .sfc-boost) { display: none !important; }
 .sfc[data-gift="claim"] :is(.sfc-tabs, #sfc-earn, #sfc-caps, #sfc-depth) { display: none !important; }
 .sfc-earn { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); font-size: 12px; }
 .sfc-earn h3 { margin: 0 0 6px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
@@ -459,7 +468,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=47242d98">
+<link rel="modulepreload" href="/starfish/card.js?cb=557518f8">
 <link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -467,6 +476,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=55f73af6">
+<link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=e9b94ff4">
 <link rel="modulepreload" href="/starfish/glyphs.js?cb=0c36c433">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
@@ -522,6 +532,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     <div class="sfc-how" id="sfc-out-eth" role="group" aria-label="What to receive" hidden><button type="button" data-out="" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg><b>Receive wstETH</b><small>as it is</small></button><button type="button" data-out="eth" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-eth"/></svg><b>Receive ETH</b><small>swapped on the way out</small></button></div>
     <div class="sfc-swaps" id="sfc-swaps" hidden></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div><div class="sfc-box-note"><button type="button" id="sfc-box-self" hidden>Complete with my wallet instead</button></div></div>
+    <p class="sfc-inbox" id="sfc-inbox" hidden></p>
     <div id="sfc-move" hidden></div>
     <div id="sfc-tornado" hidden></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
@@ -530,6 +541,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <button type="button" class="sfc-v1" id="sfc-giftlink" hidden>Send a gift link to someone with no wallet</button>
   <p class="sfc-say" id="sfc-say" role="status"></p>
   <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
+  <div class="sfc-wei sfc-id" id="sfc-id" hidden></div>
   <div class="sfc-wei" id="sfc-wei" hidden><h3>Get paid at your .wei name</h3><div><input id="sfc-name" placeholder="you.wei" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Your .wei name"><button type="button" id="sfc-name-go">Add</button></div><small>One transaction. It publicly puts your tacit2 address on your name; payments to it stay private.</small></div>
   <div class="sfc-boost" id="sfc-boost"><b>Early depositor boost</b> up to 5× points. It steps down as Starfish fills.</div>
   <a class="sfc-v1" id="sfc-v1" href="/starfish/wallet/" hidden>Coming from Tacit V1?</a>
@@ -647,7 +659,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=ce1cb9b8"></script>
-<script type="module" src="/starfish/card.js?cb=47242d98"></script>
+<script type="module" src="/starfish/card.js?cb=557518f8"></script>
 <script type="module" src="/starfish/glyphs.js?cb=0c36c433"></script>
 </body>
 </html>
