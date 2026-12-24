@@ -137,6 +137,11 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc[data-gift="claim"] #sfc-capnote { display: none !important; }
 .sfc-caps i::after { content: ''; display: block; height: 100%; width: var(--p); min-width: 3px; border-radius: inherit; background: var(--kem); transition: width .6s ease; }
 .sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
+.sfc-combine { margin: 8px 2px 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
+.sfc-combine .sfc-mini, .sfc-say .sfc-mini { margin-left: 6px; padding: 2px 10px; min-height: 26px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; }
+.sfc-combine .sfc-mini:disabled { opacity: .5; cursor: default; }
+.sfc-combine .sfc-mini { display: block; margin: 10px 0 0; padding: 6px 16px; min-height: 32px; font-size: 13px; }
+.sfc-combine .sfc-mini:hover:not(:disabled) { border-color: var(--ink); }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
 .sfc-bal small { font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -447,18 +452,18 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js /route-nostr.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=66529315">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=4b41ee17">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=6d8c25d1">
-<link rel="modulepreload" href="/private-route.js?cb=bb913964">
+<link rel="modulepreload" href="/starfish/card.js?cb=3f349550">
+<link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=4ef98287">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=dec05be3">
 <link rel="modulepreload" href="/starfish/glyphs.js?cb=58f3ef33">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
@@ -490,6 +495,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <ul class="sfc-caps" id="sfc-caps" aria-label="Deposits against each cap" hidden></ul>
   <p class="sfc-capnote" id="sfc-capnote" hidden></p>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
+  <p class="sfc-combine" id="sfc-combine" hidden><span id="sfc-combine-n"></span> <button type="button" class="sfc-mini" data-combine="1">Combine notes</button></p>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
   <div id="sfc-gift" hidden></div>
@@ -517,6 +523,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     <div id="sfc-tornado" hidden></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
+  <button type="button" class="sfc-v1" id="sfc-direct" hidden>Skip leaders: post it to Ethereum yourself</button>
   <button type="button" class="sfc-v1" id="sfc-giftlink" hidden>Send a gift link to someone with no wallet</button>
   <p class="sfc-say" id="sfc-say" role="status"></p>
   <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
@@ -635,8 +642,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=66529315"></script>
-<script type="module" src="/starfish/card.js?cb=6d8c25d1"></script>
+<script type="module" src="/starfish/tracker.js?cb=4b41ee17"></script>
+<script type="module" src="/starfish/card.js?cb=3f349550"></script>
 <script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>
