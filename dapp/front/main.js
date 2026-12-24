@@ -11169,7 +11169,7 @@ function sfBody({ field, mid, coin }) {
   const input = html`<input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${sym} to shield" value="${HX.sfAmt}">`;
   return html`${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, coin('sf-coin', zap ? 'You pay' : 'You shield', [['Shield from your wallet', SF_COINS.map(([k2, s2, ic2]) => [k2, s2, ic2, 8, s2]), 'wallet']], k), false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
     ${mid()}
-    ${field('Into', html`<span class="where priv">Starfish beta</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
+    ${field('Into', html`<span class="where priv">Starfish</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
     <dl class="rcpt" id="sf-rc"></dl>
     <div class="act"><button class="go" type="button" id="sf-go">Shield ${sym} in Starfish</button><p class="q" id="sf-q">Opens Starfish with this filled in. You sign there, after its fee is shown.</p></div>
     <div class="hx-sf1" id="sf-v1"></div>`;
@@ -11180,14 +11180,15 @@ function sfPaint() {
   const [k, sym, , lands, a] = sfCoin(), ok = sfAmtOk(HX.sfAmt), out = $('#sf-out', el);
   if (out) { out.textContent = ok ? (a === k ? HX.sfAmt : `≈ ${HX.sfAmt}`) : '0'; out.classList.toggle('ph', !ok); }
   const st = SF.state, pool = st?.pools?.find((p) => Number(p.asset) === SF_ID[a]);
-  const room = pool && BigInt(pool.cap) > BigInt(pool.pool) ? BigInt(pool.cap) - BigInt(pool.pool) : pool ? 0n : null;
+  const capped = pool && BigInt(pool.cap) < (1n << 64n) - 1n;   // the core's u64 maximum is no cap: there is no room line to show
+  const room = capped ? (BigInt(pool.cap) > BigInt(pool.pool) ? BigInt(pool.cap) - BigInt(pool.pool) : 0n) : null;
   const want = ok ? parseUnits(HX.sfAmt, 8) : 0n, over = room != null && a === k && want > room;
   const rows = [['Arrives', a === k ? `private ${lands}` : `private DAI, zapped from ${sym}`],
-    room != null ? ['Room left in beta', `${fmt(room, 8, a === 'eth' || a === 'wsteth' ? 2 : 0)} of ${fmt(BigInt(pool.cap), 8, 0)} ${lands}`] : null].filter(Boolean);
+    room != null ? ['Room left', `${fmt(room, 8, a === 'eth' || a === 'wsteth' ? 2 : 0)} of ${fmt(BigInt(pool.cap), 8, 0)} ${lands}`] : null].filter(Boolean);
   const rc = $('#sf-rc', el);
   if (rc) mount(rc, html`${rows.map(([t, v]) => html`<div><dt>${t}</dt><dd>${v}</dd></div>`)}`);
   const q = $('#sf-q', el);
-  if (q) { q.classList.toggle('warn', over); q.textContent = over ? `Starfish beta has room for ${fmt(room, 8, 4)} more ${lands} for now. Try less.` : 'Opens Starfish with this filled in. You sign there, after its fee is shown.'; }
+  if (q) { q.classList.toggle('warn', over); q.textContent = over ? `Starfish has room for ${fmt(room, 8, 4)} more ${lands} for now. Try less.` : 'Opens Starfish with this filled in. You sign there, after its fee is shown.'; }
   const bal = $('#sf-bal', el), h = k === 'eth' ? hxHeldOf('ether') : k === 'tac' ? hxHeldOf('wtac') : null;
   if (bal) bal.textContent = h && h[0] > 0n ? `${fmt(h[0], h[1], 6)} ${sym} in your wallet` : '';
   const v1 = $('#sf-v1', el), held = sfV1Held();
@@ -15751,7 +15752,7 @@ function hxLeadPaint() {
   if (!el) return;
   const hk = hxHeadKey(), br = HX.tab === 'bridge', mk = HX.tab === 'swap' && chainOn() ? HXM.key : null;
   let t;
-  if (HX.tab === 'starfish') t = 'Starfish beta: the new private pool.';
+  if (HX.tab === 'starfish') t = 'Starfish: the new private pool.';
   else if (hk === 'shield' && mk === 'wtac>chain') t = 'Fast private TAC, from your wallet.';
   else if (hk === 'shield' && mk === 'tac>chain') t = 'Fast private TAC, from the pool.';
   else if (hk === 'withdraw' && mk === 'ctac>wallet') t = 'Off the Tacit chain to your wallet.';
@@ -15765,7 +15766,7 @@ function hxLeadPaint() {
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'wtac' ? 'TAC into the TAC/ETH pool. Earn TAC every day, in points.' : 'ETH into the TAC/ETH pool. Earn TAC every day, in points.';
   else t = HX.tab === 'borrow' ? 'Lock BTC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
-  const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Starfish beta is the new default →' : '';
+  const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Starfish is the new default →' : '';
   const way = back || (hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '');
   if (el.textContent === (way ? `${t} ${way}` : t)) return;
   el.textContent = way ? `${t} ` : t;
