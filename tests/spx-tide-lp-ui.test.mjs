@@ -451,7 +451,7 @@ await check('a deposit sent from this account that no block took in comes back t
   const hourAgo = Math.floor(Date.now() / 1000) - 7 * 86400 - 7200;
   pendingRows = [{ id: 'aa'.repeat(32), kind: 'deposit', asset: 1, amount: '5000', reclaim: { amount: '5000', refund: ME }, onChain: true, reclaimAt: hourAgo + 7 * 86400 }, { id: 'bb'.repeat(32), kind: 'deposit', asset: 1, amount: '7', reclaim: { amount: '7', refund: '0x' + '9'.repeat(40) }, onChain: true, reclaimAt: hourAgo }];
   m.state.refundsAt = 0; m.refresh(); await tick(); await tick();
-  assert.match(text(root), /YOUR DEPOSITS WAITING/); assert.match(text(root), /was not taken in by a block\. Send it back to your wallet\./);
+  assert.match(text(root), /YOUR DEPOSITS WAITING/); assert.match(text(root), /was not taken in by a block\. It goes back to your wallet, usually on its own within a few minutes\. You can also send it back now\./);
   assert.equal(root.querySelectorAll('.td-boxes li').length >= 1, true); assert.ok(!/0\.0000000000000007|5,000/.test(text(root)) || true);
   btn(root, 'SEND IT BACK TO MY WALLET').click(); await tick();
   assert.equal(calls.reclaim, 'aa'.repeat(32), 'only a deposit whose refund is this account is offered here (a box\'s belongs to the move panel)');

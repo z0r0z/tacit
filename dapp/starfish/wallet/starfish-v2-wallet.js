@@ -1153,13 +1153,17 @@ async function waitReceipt(recordOrId, options = {}) {
   }
 }
 // Whether a deposit is held by the contract now: `pending(depositKey(...))`, read by quorum (a wrong "not there" would drop the only record a reclaim
-// is built from). -> { held, madeAt, reclaimAt } (seconds), or null when the endpoints did not agree.
+// is built from). -> { held, madeAt, reclaimAt, pastTaking } (times in seconds), or null when the endpoints did not agree.
+// `pastTaking` (a page that sets `cfg.staleReclaim`): the deposit is held and no longer buys its shares (`stale`). No block lowers a rate, so no block can
+// ever take it, and the contract gives it back at once. `stale` is asked first: a yes for a deposit found held right after means it was already past then.
 const RECLAIM_AFTER_SECONDS = 7 * 24 * 3600;
 const depositReads = new Map();
 async function depositOnChain(r) {
   const c = configuredContracts(), id = `${strip(r.asset)}:${r.shares}:${r.amount}:${strip(r.body)}:${String(r.refund).toLowerCase()}`;
   const kept = depositReads.get(id);
   if (kept && Date.now() - kept.at < 60_000) return kept.value;
+  let stale = false;
+  if (cfg.staleReclaim) try { stale = readWord(await readWordQuorum(c.chain, `${SEL.stale}${strip(r.asset)}${word(r.shares)}${word(r.amount)}`)) !== 0n; } catch { /* not known: the leader's words and the seven days stand */ }
   const key = await readWordQuorum(c.chain, `0aea3f4f${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`);
   const words = [];
   if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(c.chain, `0x1808eeb8${key}`)) if (x != null && strip(x).length >= 192) words.push(strip(x).slice(0, 192).toLowerCase()); }
@@ -1167,7 +1171,7 @@ async function depositOnChain(r) {
   const need = typeof cfg.readEach === 'function' ? quorumNeeded() : 1;
   if (words.length < need || new Set(words).size > 1) return null;
   const w = words[0], held = !/^0+$/.test(w.slice(24, 64)), madeAt = Number(BigInt(`0x${w.slice(64, 128)}`));
-  const value = { held, madeAt, reclaimAt: held ? madeAt + RECLAIM_AFTER_SECONDS : 0 };
+  const value = { held, madeAt, reclaimAt: held ? madeAt + RECLAIM_AFTER_SECONDS : 0, pastTaking: held && stale };
   depositReads.set(id, { at: Date.now(), value });
   return value;
 }
@@ -1179,6 +1183,8 @@ async function chainFrozen() {
   return lastFrozen;
 }
 const DEPOSIT_NOT_MADE = /not made on Ethereum in time|may be reclaimed now/i;
+// the leader's refusal of a deposit the rate has outrun
+const OUTRUN = /amount is missing, of nothing, or less than its value/i;
 // How long a deposit may be missing from the contract before its row stops waiting (the node's own wait for one).
 const DEPOSIT_UNSENT_MS = 60 * 60_000;
 async function reconcilePending(wallet, options = {}) {
@@ -1202,6 +1208,13 @@ async function reconcilePending(wallet, options = {}) {
     if (record.kind === 'deposit' && record.reclaim) {
       // a deposit's spend means something only while the contract holds its deposit: read that, and drop a row whose deposit never reached Ethereum
       const held = await depositOnChain(record.reclaim).catch(() => null);
+      // held before and past taking then (or refused for that), and held no more: no block took it, so it was sent back to its refund address
+      if (cfg.staleReclaim && held && !held.held && (record.pastTaking || (record.onChain === true && receipt?.status === 'refused' && OUTRUN.test(String(receipt?.error || ''))))) {
+        pendingDrop(short, record.id);
+        try { dropRow(activityStore(), short, record.id); } catch {}
+        options.onStage?.('dropped', { ...record, message: 'The pool\u2019s price moved past this deposit before its block, so it was sent back to its refund address.' });
+        continue;
+      }
       if (held && !held.held && receipt?.status === 'refused' && DEPOSIT_NOT_MADE.test(String(receipt?.error || ''))) {
         pendingDrop(short, record.id);
         try { if (/not made on Ethereum in time/i.test(String(receipt?.error || ''))) markNotMade(activityStore(), short, record.id); else dropRow(activityStore(), short, record.id); } catch {}
@@ -1221,7 +1234,7 @@ async function reconcilePending(wallet, options = {}) {
         options.onStage?.('dropped', { ...record, message: 'Ethereum holds no deposit for an earlier one you started, so it is no longer waiting for a block. Check your private balance and your wallet\u2019s pending transactions before you deposit again.' });
         continue;
       }
-      if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && /may be reclaimed now/i.test(String(receipt?.error || '')) });
+      if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && (held.pastTaking || /may be reclaimed now/i.test(String(receipt?.error || ''))), ...(held.pastTaking ? { pastTaking: true } : {}) });
     }
     if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting' });
     else if (receipt && !needsRepost(receipt) && record.leader) pendingPut(short, { id: record.id, leader: null, tries: 0, retryAt: 0 });
@@ -1600,13 +1613,16 @@ function roomFor(fee, state, asset, chain = null) {
   const room = BigInt(cap) > BigInt(pool) ? BigInt(cap) - BigInt(pool) : 0n;
   return { cap: BigInt(cap), pool: BigInt(pool), room };
 }
-// What a deposit may leave in the pool beyond what its amount buys, in basis points (the room for the rate to rise before its block lands): at most 50, and a
-// deposit the rate outruns is refused by the contract before it takes anything, so it is made again. A host may set less (`depositRoomBps`).
+// What a deposit may leave in the pool beyond what its amount buys, in basis points (the room for the rate to rise before its block lands): 25. A
+// deposit already stale when made is refused by the contract before it takes anything, so it is made again; one the rate outruns after that is not
+// taken by a block and waits for its reclaim. A host sets the room with `depositRoomBps`, a number or (asset, { pool, shares }) -> bps, up to
+// `depositRoomMax` (50 unless set): in a small pool one spend landing first moves the rate past 25.
 const DEPOSIT_ROOM_BPS = 25n;
-function depositRoomBps() {
-  const v = cfg.depositRoomBps;
+function depositRoomBps(asset, chain) {
+  const v = typeof cfg.depositRoomBps === 'function' ? cfg.depositRoomBps(asset, chain) : cfg.depositRoomBps;
+  const most = Math.max(50, Math.min(10_000, Math.floor(Number(cfg.depositRoomMax)) || 0));
   // never less than the default: a deposit paid at the exact cost stops being takeable once the rate rises, and what is not used comes back
-  return v == null ? DEPOSIT_ROOM_BPS : BigInt(Math.max(Number(DEPOSIT_ROOM_BPS), Math.min(50, Math.floor(Number(v)) || 0)));
+  return v == null ? DEPOSIT_ROOM_BPS : BigInt(Math.max(Number(DEPOSIT_ROOM_BPS), Math.min(most, Math.floor(Number(v)) || 0)));
 }
 // The most a spend may pay as its fee, which the node names: the page refuses a quote above it. In value units (1e-8 of a token): 5% of the amount, and
 // at least a floor for each asset (ETH 0.005, wstETH 0.004, DAI 20; TAC has none: its price is the node's word too), or what the host names in
@@ -1719,14 +1735,14 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
     const want = value;
     value += terms.paidOut(fee);
     for (let k = 0; k < 8; k++) {
-      const s = terms.bought(value, depositRoomBps()), got = s > fee ? terms.paidOut(s - fee) : 0n;
+      const s = terms.bought(value, depositRoomBps(asset, chain)), got = s > fee ? terms.paidOut(s - fee) : 0n;
       if (got >= want) break;
       value += want - got + 1n;
     }
   }
   if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
   // a deposit must buy more than its fee (the wallet refuses one that does not): said before anything is asked of the user
-  const shares = terms.bought(value, depositRoomBps());
+  const shares = terms.bought(value, depositRoomBps(asset, chain));
   if (shares <= fee) throw said(`The amount is too small for the ${assetValue(asset, terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
   // paying with ETH: priced before anything is proven, so the most it can cost is in what the user confirms
@@ -1993,7 +2009,7 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   void state;
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
-  const shares = terms.bought(value, depositRoomBps());
+  const shares = terms.bought(value, depositRoomBps(asset, chain));
   if (shares <= fee) throw said(`The amount is too small for the ${assetValue(asset, terms.paidOut(fee))} ${tokenName(asset)} node fee. Nothing was sent.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
   let via = null, permit = null;
@@ -2872,7 +2888,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const [feeQuote, chain] = await Promise.all([readV2Fee(), chainPool(id, 'deposit')]);
   const terms = termsFor(id, chain.pool, chain.shares), f = feeEntry(feeQuote, id);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
-  const shares = terms.bought(value, depositRoomBps());
+  const shares = terms.bought(value, depositRoomBps(id, chain));
   if (shares <= fee) throw said(`The amount is too small for the ${assetValue(id, terms.paidOut(fee))} ${tokenName(id)} node fee.`);
   const feeUnits = checkFee(terms, id, fee, value, options);
   await confirmSpend(options, { kind: 'complete-box', asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });

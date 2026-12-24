@@ -1,7 +1,7 @@
 // The BOLD page (/bold/): BOLD held in the Tide Pool's BOLD slot (slot 3), which holds the token itself: no wrapper, no zap, no swap and no price in between.
 //   ENTER  the connected wallet pays the slot's deposit zap (LpDepositZap, deployed for slot 3 on 12-24, verified) exactly the deposit: by BOLD's own EIP-2612 permit (a
 //          signature, no approval transaction), or by Permit2 or one exact approval when the wallet must; the zap hands it to the chain's `deposit`. A leader takes it into
-//          a block; until one does it is the depositor's, and goes back after 7 days.
+//          a block; until one does it is the depositor's, and goes back after 7 days, or at once when the pool's rate has outrun it.
 //   SEND   a private spend to another Tide Pool address (tacit2:), inside the pool: nothing shows on Ethereum.
 //   RECEIVE  an Ethereum address of the reader's own keys (a TideBoxes box of slot 3) that anyone can send BOLD to; one press deposits what arrived, by the relay, paid from it.
 //   EXIT   a private spend to an Ethereum address: the block that takes it in pays that address in BOLD as it lands. No box, nothing to settle.
@@ -12,8 +12,8 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=29016ec1';
-import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=82379b08';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=4ab91689';
+import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=f73aedcc';
 
 export const SLOT = 3;
 export const BOLD = String(TIDE.slots?.[SLOT]?.token || '').toLowerCase();
@@ -464,7 +464,7 @@ export function mountBold(root, host) {
     // deposits no block has taken in: shown after an hour, with a way back once the chain allows it
     const nowSecs = Math.floor(Date.now() / 1000), waiting = S.refunds.filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
     refundBox.replaceChildren(...(waiting.length ? [el('div', { class: 'bd-refunds' }, el('p', { class: 'bd-lab' }, 'Deposits waiting for a block'), ...waiting.map((r) => el('div', { class: 'bd-refund' },
-      el('span', {}, `${boldText(r.units, 2)} BOLD ${r.now ? `was not taken in by a block. It can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'}.` : `is waiting for a block. If none takes it, it can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'} from ${new Date(r.at * 1000).toLocaleDateString()}.`}`),
+      el('span', {}, `${boldText(r.units, 2)} BOLD ${r.now ? `was not taken in by a block. It goes back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'}, usually on its own within a few minutes. You can also send it back now.` : `is waiting for a block. If none takes it, it can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'} from ${new Date(r.at * 1000).toLocaleDateString()}.`}`),
       r.now ? el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doReclaim(r) }, isInbox(r.refund) ? 'Send it back' : 'Send it back to my wallet') : null)))] : []));
     sayP.textContent = S.msg;
   }

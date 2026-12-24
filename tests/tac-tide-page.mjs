@@ -132,18 +132,20 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   ok(!/\bSPX\b|\bPEPE\b/.test(t), 'no SPX or PEPE on the panel');
   // the zap quotes, read-only: 0.01 ETH, then 1,000 TAC
   const worthRe = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) TAC \+ ([\d.]+) ETH in the pool/i;
-  // the figures are what lands: the leader's fee, said under them, is added back to compare with the pool's price
+  // the figures are what lands at least: the leader's fee, said under them, is added back to compare with the pool's price, and the headroom a deposit
+  // leaves for spends landing first (it comes back as change; most on an empty pool) is allowed for
+  const room = await p.evaluate(async () => (await import('/spx/tide.js')).depositRoom(4, { pool: 0n }) / 10000);
   const worth = (t) => { const m = worthRe.exec(t), f = /After the leader’s fee, ≈ ([\d,]+(?:\.\d+)?) TAC \+ ([\d.]+) ETH/i.exec(t); return m ? { tac: num(m[1]) + (f ? num(f[1]) : 0), eth: Number(m[2]) + (f ? Number(f[2]) : 0), text: m[0].slice(18) } : null; };
   await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
   t = await waitFor(p, worthRe, 30000);
   const q1 = worth(t), in1 = q1 && tacPerEth ? q1.eth + q1.tac / tacPerEth : 0;
-  ok(!!q1 && in1 > 0.0095 && in1 <= 0.0101, `the zap quotes 0.01 ETH at the Precision pool’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH`);
+  ok(!!q1 && in1 > 0.0095 * (1 - room) && in1 <= 0.0101, `the zap quotes 0.01 ETH at the Precision pool’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH`);
   ok(/Price limit 0\.1%/.test(t) && !/This pool is thin/.test(t), 'with its 0.1% price limit, and no thin-pool warning for 0.01 ETH');
   await p.check('#tide input[name="tl-pay"][value="token"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '1000');
   t = await waitFor(p, worthRe, 30000);
   const q2 = worth(t), in2 = q2 && tacPerEth ? q2.tac + q2.eth * tacPerEth : 0;
-  ok(!!q2 && in2 > 950 && in2 <= 1010 && q2.tac < 700, `and 1,000 TAC, part swapped to ETH: ${q2?.text}, worth ${in2.toFixed(1)} TAC`);
+  ok(!!q2 && in2 > 950 * (1 - room) && in2 <= 1010 && q2.tac < 700, `and 1,000 TAC, part swapped to ETH: ${q2?.text}, worth ${in2.toFixed(1)} TAC`);
   await p.fill('#tide input[aria-label="Amount to pay"]', String(Math.ceil(tacPerEth * 1.5)));
   t = await waitFor(p, /This pool is thin/i, 15000);
   ok(/Try less than 1 ETH's worth of TAC at a time\./.test(t), `about 1.5 ETH’s worth of TAC (${Math.ceil(tacPerEth * 1.5)} TAC) is warned of, as the thin pool it is`);
