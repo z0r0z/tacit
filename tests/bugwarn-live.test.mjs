@@ -32,7 +32,14 @@ const getJson = (path) => fetch(`${base}${path}`, { headers: { Authorization: `B
 let sSeq = 0; const sid = (agoMs = 0) => String((BigInt(Math.floor(Date.now() - agoMs) - 1420070400000) << 22n) + BigInt(++sSeq));
 let uSeq = 0; const user = () => `60000000000${String(++uSeq + 6000).padStart(7, '0')}`;
 const sb = (o = {}) => ({ guild: G, channel: CHAN, channelName: 'general', message: sid(), author: { id: MEMBER, username: 'newbie', roles: [] }, snippet: 'my swap is not working on the TAC page', matched: ['not working', 'swap', 'my'], joinedDays: 3, ...o });
-const stray = (o) => post('/mod/stray', sb(o));
+// Live mode checks the original message and its author before recording a strike.
+const messages = new Map();
+const stray = (o) => {
+  const report = sb(o);
+  const path = `/channels/${report.channel}/messages/${report.message}`;
+  if (!messages.has(path)) messages.set(path, { id: report.message, author: { id: report.author.id } });
+  return post('/mod/stray', report);
+};
 
 // Discord stand-in: members with roles, DMs that can be closed, channels that can be made, and a record of every call
 const calls = []; let seq = 0, answer = null;
@@ -41,6 +48,7 @@ let roleList = [{ id: G, permissions: '0' }, { id: ROLE, permissions: '8' }, { i
 const realFetch = globalThis.fetch;
 const defaultAnswer = (m, p, body) => {
   let x;
+  if (m === 'GET' && messages.has(p)) return { status: 200, json: messages.get(p) };
   if (m === 'GET' && p === '/users/@me') return { status: 200, json: { id: BOT } };
   if (m === 'POST' && p === '/users/@me/channels') return { status: 200, json: { id: `dm-${body.recipient_id}` } };
   if (m === 'POST' && (x = p.match(/^\/channels\/dm-(\d+)\/messages$/))) return dmClosed.has(x[1]) ? { status: 403, json: { code: 50007 } } : { status: 200, json: { id: `1${String(++seq).padStart(17, '0')}` } };
@@ -137,6 +145,28 @@ reset(); const s5b = await stray({ message: m5, author: { id: s5id, username: 'u
 ok('and when Discord answers again the same message is counted and answered', s5b.json.handled === 'warned' && (await ledger(s5id)).length === 1);
 await brakes(); reset(); const s6id = await fresh(); answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 500, json: {} } : null); const s6 = await stray({ author: { id: s6id, username: 'unknown', roles: [] } });
 ok('nor is a member look-up that fails taken for a pass', s6.status === 502 && (await ledger(s6id)).length === 0 && of('POST', '/users/@me/channels').length === 0);
+
+for (const [reason, response] of [
+  ['deleted', { status: 404, json: { code: 10008 } }],
+  ['by another author', { status: 200, json: { author: { id: MEMBER } } }],
+  ['temporarily unreadable', { status: 500, json: {} }],
+]) {
+  reset();
+  const author = { id: await fresh(), username: 'reader', roles: [] }, message = sid();
+  const path = `/channels/${CHAN}/messages/${message}`;
+  answer = (m, p) => m === 'GET' && p === path ? response : null;
+  const result = await stray({ message, author });
+  const retry = response.status === 500;
+  ok(`a message that is ${reason} causes no strike or Discord write`,
+    calls.some(c => c.path === path) && calls.every(c => c.method === 'GET') && (await ledger(author.id)).length === 0 &&
+    (retry ? result.status === 502 : result.status === 200 && result.json.handled === 'gone'), result.json);
+  if (retry) {
+    reset();
+    const again = await stray({ message, author });
+    ok('the same report can be retried after the message lookup recovers',
+      again.json.handled === 'warned' && (await ledger(author.id)).length === 1 && dmTexts(author.id).length === 1);
+  }
+}
 
 // ---- the same rules as before still hold in the live mode
 await brakes(); reset(); const old = await stray({ message: sid(2 * hrs), author: { id: MEMBER, username: 'old', roles: [] } });
