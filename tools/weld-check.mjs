@@ -910,7 +910,7 @@ await step('flowpanel', async () => {
     await r.ctx.route(/^https:\/\/(mempool\.space|blockstream\.info)\/api\/blocks\/tip\/height/, (route) => route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: '969200' }));
     try {
       // the front page no longer carries the picture; it is on the stats page (`#c-flow`), which mounts it as it loads
-      await r.page.goto(`${new URL(r.url).origin}/weld/stats/`);
+      await r.page.goto(`${new URL(r.url).origin}/stats/`);
       await r.page.waitForSelector('#c-flow', { state: 'attached' });
       await r.page.locator('#c-flow').scrollIntoViewIfNeeded();
       await until(r.page, () => /proven to block/.test(document.querySelector('#c-flow .fl-foot')?.textContent || ''), null, 30000);
@@ -7402,7 +7402,7 @@ await step('stats', async () => {
   // A card as "key | value | context".
   const card = async (k) => (await r.page.$$eval('.card', (cs) => cs.map((c) => ['.k', '.v', '.m'].map((x) => c.querySelector(x).textContent.replace(/\s+/g, ' ').trim()).join(' | ')))).find((t) => t.startsWith(k + ' |')) || '';
   try {
-    await r.page.goto(r.url + 'weld/stats/');
+    await r.page.goto(r.url + 'stats/');
     await until(r.page, () => /^As of /.test(document.querySelector('#asof')?.textContent || '') && !/updating/.test(document.querySelector('#asof')?.textContent || ''), null, 120000)
       .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | asof: ${await text(r.page, '#asof')} | errors: ${r.errors.slice(0, 2).join(' | ')}`); });
     ok(!/some figures/.test(await text(r.page, '#asof')), `stats: every part read (${await text(r.page, '#asof')})`);
@@ -7473,7 +7473,7 @@ await step('stats', async () => {
     await r.page.reload();
     await settled();
     ok(hits.length === n && logReads.length === nLogs && /^Transacted \| 2ETH/.test(await card('Transacted')), `stats: a second visit within the quarter hour shows the last reading and reads nothing (${hits.length - n} explorer, ${logReads.length - nLogs} log reads)`);
-    await r.page.goto(r.url + 'weld/stats/?fresh');
+    await r.page.goto(r.url + 'stats/?fresh');
     await settled();
     const fresh = hits.slice(n);
     ok(fresh.length === 2 && fresh.every((q) => Number(new URLSearchParams(q.split('?')[1]).get('startblock')) > 0) && /^Transacted \| 2ETH \| 4 deposits/.test(await card('Transacted')),
@@ -7484,7 +7484,7 @@ await step('stats', async () => {
     snapshot = JSON.stringify(kept);
     await r.page.evaluate(() => localStorage.clear());
     const before = [hits.length, logReads.length];
-    await r.page.goto(r.url + 'weld/stats/');
+    await r.page.goto(r.url + 'stats/');
     await settled();
     // The shared reading puts the Tacit pool at 9 ETH; the device pools' 0.5 sit beside it, as they do in every reading.
     ok(/^Transacted \| 9\.5ETH/.test(await card('Transacted')) && hits.length === before[0] && logReads.length === before[1],
