@@ -1188,6 +1188,15 @@ const OUTRUN = /amount is missing, of nothing, or less than its value/i;
 // How long a deposit may be missing from the contract before its row stops waiting (the node's own wait for one).
 const DEPOSIT_UNSENT_MS = 60 * 60_000;
 const DEPOSIT_SHELVED = 'Ethereum holds no deposit for an earlier one you started, so it is no longer waiting for a block. Check your private balance and your wallet\u2019s pending transactions before you deposit again.';
+// A page reloaded while the wallet was asking never drew this deposit's row. Once the contract holds the deposit, the row is made from the saved
+// spend, so the card shows it and can take it back.
+function drawHeld(short, record) {
+  const store = activityStore(), units = String(record.lands ?? record.amount);
+  if (!store || !record.payload || !/^\d+$/.test(units)) return;
+  const marks = marksOf(bytes(record.payload));
+  if (!marks?.body || readRows(store, short).some((r) => String(r.id) === String(record.id) || r.marks.body === marks.body)) return;
+  addRow(store, short, { id: record.id, kind: 'deposit', asset: Number(record.asset), units, at: Number(record.acceptedAt) || Date.now(), txHash: record.txHash || null, mined: true, marks });
+}
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
   const frozen = rows.length ? await chainFrozen() : false;
@@ -1239,6 +1248,7 @@ async function reconcilePending(wallet, options = {}) {
         continue;
       }
       if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && (held.pastTaking || /may be reclaimed now/i.test(String(receipt?.error || ''))), ...(held.pastTaking ? { pastTaking: true } : {}) });
+      if (held?.held) drawHeld(short, record);
     }
     if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting' });
     else if (receipt && !needsRepost(receipt) && record.leader) pendingPut(short, { id: record.id, leader: null, tries: 0, retryAt: 0 });
@@ -1985,7 +1995,7 @@ async function deposit(wallet, asset, amount, options = {}) {
   // hour, then it is refused, so one that is never followed by its transaction costs nothing.) The page is told 'accepted' only once the transaction is out.
   const short = wallet.shortAddress();
   const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
-  const posted = await announce(built.spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(amount), kind: 'deposit', reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
+  const posted = await announce(built.spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(amount), lands: String(built.terms.paidOut(built.shares - built.fee)), kind: 'deposit', reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
   options.onStage?.('wallet', { ...posted.pending });
   let txHash;
   try { txHash = await sendTx({ to, data, value, label: `Shield ${tokenName(built.asset)} into Starfish` }); }
@@ -2181,7 +2191,7 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   }
   const short = wallet.shortAddress();
   const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
-  const posted = await announce(spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(value), kind: 'deposit', reclaim: { asset: assetWord(asset), shares: String(spent_shares(spent)), amount: String(spent.depositAmount()), body: hex(body), refund: hex(refund) } } }, false);
+  const posted = await announce(spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(value), lands: String(terms.paidOut(shares - fee)), kind: 'deposit', reclaim: { asset: assetWord(asset), shares: String(spent_shares(spent)), amount: String(spent.depositAmount()), body: hex(body), refund: hex(refund) } } }, false);
   options.onStage?.('wallet', { ...posted.pending });
   let txHash;
   try { txHash = await sendTx({ to: zap, data, value: ethValue, label: lp ? 'Deposit your liquidity tokens into the Tide Pool' : `Join the Tide Pool with ${pay.kind === 'eth' ? 'ETH' : 'your token'}` }); }
@@ -3035,7 +3045,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   saveCounters(wallet, short);
   const data = completeCall(id, call, spent, refund, tip, tipTo, validUntil);
   const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
-  const posted = await announce(spent, { ...quiet, short, pending: { asset: id, amount: String(value), kind: 'deposit', reclaim: { asset: assetWord(id), shares: String(spent.depositShares()), amount: String(spent.depositAmount()), body: hex(spent.body()), refund: hex(refund) } } }, false);
+  const posted = await announce(spent, { ...quiet, short, pending: { asset: id, amount: String(value), lands: String(terms.paidOut(shares - fee)), kind: 'deposit', reclaim: { asset: assetWord(id), shares: String(spent.depositShares()), amount: String(spent.depositAmount()), body: hex(spent.body()), refund: hex(refund) } } }, false);
   let txHash;
   try { txHash = options.submit ? await options.submit(data) : await sendTx({ to: configuredContracts().boxes, data, value: 0n, label: `Complete a Starfish ${tokenName(id)} deposit box` }); }
   catch (e) {

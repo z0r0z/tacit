@@ -132,3 +132,20 @@ test('4: a wait with no transaction and no deposit on the contract is not said t
   assert.doesNotMatch(card, /in line|Landing in about/);
 });
 
+test('5: a deposit the contract holds, whose row was never drawn, gets its card row from the saved spend', async () => {
+  const activity = () => JSON.parse(store.get('tacit-v2-activity:beef') || '[]');
+  const saved = { ...depositRow('r1', '9a'), payload: '0x' + 'cd'.repeat(500), asset: 2, amount: '900', lands: '880' };
+  store = new Map(); held = false; receipt = { id: 'r1', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([saved]));
+  await T.reconcilePending(wallet);
+  assert.equal(activity().length, 0, 'not on Ethereum yet: no row');
+  store = new Map(); held = true;
+  store.set('tacit-v2-pending:beef', JSON.stringify([{ ...saved, reclaim: { ...saved.reclaim, body: '0x' + '9b'.repeat(32) } }]));
+  await T.reconcilePending(wallet);
+  await T.reconcilePending(wallet);
+  assert.deepEqual(activity().map((r) => [r.id, r.kind, r.asset, r.units, r.mined, r.txHash]), [['r1', 'deposit', 2, '880', true, null]], 'one row, with what lands private');
+  const own = [{ ...activity()[0], txHash: '0x' + '34'.repeat(32), units: '881' }];
+  store.set('tacit-v2-activity:beef', JSON.stringify(own));
+  await T.reconcilePending(wallet);
+  assert.deepEqual(activity(), own, 'a row the page drew itself is left as it is');
+});
