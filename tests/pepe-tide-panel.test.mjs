@@ -114,13 +114,13 @@ await check('the page\'s config names the PEPE slot as deployed on chain: the pa
 let signed = false;
 const host = { pub: () => (signed ? PUB : null), root: () => (signed ? new Uint8Array(32) : null), canResign: () => false, resign: async () => {}, address: () => (signed ? ME : null), provider: () => null, signIn: () => { signed = true; } };
 const root = document.getElementById('root');
-const HEAD = { tag: '// TIDE POOL :: PEPE/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for PEPE liquidity.' };   // as the page passes them (front/main.js)
+const HEAD = { tag: '// TIDE POOL :: PEPE/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for PEPE.' };   // as the page passes them (front/main.js)
 const m = UI.mountTideLp(root, host, { slot: 2, aprId: 'pepe-apr', head: HEAD, lead: 'Private PEPE/ETH liquidity that pays you on every spend and exit.' });
 
 await check('signed out: the PEPE heading and lead, sign-in buttons, PEPE as the token, and no SPX anywhere', async () => {
   await tick();
   const t = text(root);
-  assert.match(t, /\/\/ TIDE POOL :: PEPE\/ETH/); assert.match(t, /The quantum-resistant privacy pool for PEPE liquidity\./); assert.match(t, /Private PEPE\/ETH liquidity that pays you on every spend and exit\./);
+  assert.match(t, /\/\/ TIDE POOL :: PEPE\/ETH/); assert.match(t, /The quantum-resistant privacy pool for PEPE\./); assert.match(t, /Private PEPE\/ETH liquidity that pays you on every spend and exit\./);
   assert.ok(btn(root, 'SIGN IN TO ENTER')); assert.ok(btn(root, 'SIGN IN TO EXIT'));
   assert.ok(root.querySelector('input[name="tl-pay"][value="token"]').closest('label').textContent.includes('PEPE'), 'pay with PEPE');
   assert.ok(noSpx(t), 'no SPX on the PEPE panel');

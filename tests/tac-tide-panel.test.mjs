@@ -149,7 +149,7 @@ await check('the page\'s config names the TAC slot as deployed on chain: the Pre
 let signed = false;
 const host = { pub: () => (signed ? PUB : null), root: () => (signed ? new Uint8Array(32) : null), canResign: () => false, resign: async () => {}, address: () => (signed ? ME : null), provider: () => null, signIn: () => { signed = true; } };
 const root = document.getElementById('root');
-const HEAD_TEXT = { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC liquidity.' };
+const HEAD_TEXT = { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC.' };
 let yields = 0;
 document.addEventListener('tide-yield', () => { yields++; });
 const m = UI.mountTideLp(root, host, { slot: 4, aprId: 'tac-tide-apr', head: HEAD_TEXT, lead: 'Private TAC/ETH liquidity that pays you on every spend and exit.' });
@@ -157,7 +157,7 @@ const m = UI.mountTideLp(root, host, { slot: 4, aprId: 'tac-tide-apr', head: HEA
 await check('signed out: the TAC heading and lead, sign-in buttons, TAC as the token, the Precision pool named, and no SPX or PEPE anywhere', async () => {
   await tick(); await tick();
   const t = text(root);
-  assert.match(t, /\/\/ TIDE POOL :: TAC\/ETH/); assert.match(t, /The quantum-resistant privacy pool for TAC liquidity\./); assert.match(t, /Private TAC\/ETH liquidity that pays you on every spend and exit\./);
+  assert.match(t, /\/\/ TIDE POOL :: TAC\/ETH/); assert.match(t, /The quantum-resistant privacy pool for TAC\./); assert.match(t, /Private TAC\/ETH liquidity that pays you on every spend and exit\./);
   assert.ok(btn(root, 'SIGN IN TO ENTER')); assert.ok(btn(root, 'SIGN IN TO EXIT'));
   assert.ok(root.querySelector('input[name="tl-pay"][value="token"]').closest('label').textContent.includes('TAC'), 'pay with TAC');
   assert.ok(root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').textContent.includes('I already have TAC/ETH LP'));

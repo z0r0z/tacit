@@ -17255,7 +17255,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=5f
     const hold = document.getElementById('pepe-hold');
     if (hold) hold.replaceWith(sec); else ($('.hero') || $('#main') || document.body).append(sec);
     const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider };
-    const opts = { slot: 2, aprId: 'pepe-apr', head: { tag: '// TIDE POOL :: PEPE/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for PEPE liquidity.' }, lead: 'Private PEPE/ETH liquidity that pays you on every spend and exit.' };
+    const opts = { slot: 2, aprId: 'pepe-apr', head: { tag: '// TIDE POOL :: PEPE/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for PEPE.' }, lead: 'Private PEPE/ETH liquidity that pays you on every spend and exit.' };
     TIDE_P.look = () => ui.mountTideLp(panel, host, opts);
     TIDE_P.look();
   };
@@ -17276,7 +17276,7 @@ if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?c
     const hold = document.getElementById('tac-tide-hold');
     if (hold) hold.replaceWith(sec); else ($('.hero') || $('#main') || document.body).append(sec);
     const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider };
-    const opts = { slot: 4, aprId: 'tac-tide-apr', head: { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC liquidity.' }, lead: 'Private TAC/ETH liquidity that pays you on every spend and exit.' };
+    const opts = { slot: 4, aprId: 'tac-tide-apr', head: { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC.' }, lead: 'Private TAC/ETH liquidity that pays you on every spend and exit.' };
     TIDE_P.look = () => ui.mountTideLp(panel, host, opts);
     TIDE_P.look();
   };
