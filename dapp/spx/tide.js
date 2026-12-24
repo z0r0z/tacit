@@ -21,7 +21,7 @@ const MAINNET = {
   // the Tide Pool's final mainnet addresses (vanity, fixed before deploy). Whether they hold code yet is asked of Ethereum when the page opens (tideLive), so the
   // page turns itself on once the contracts are deployed, with no edit and no rebuild.
   chain: '0x0000000042f1e6b752c846853c337fa0d767004d',
-  boxes: '0x000000eb141189ceff8fd5269b91c22f9dde075c',
+  boxes: '0xb71780e9333b7777b4eba3b0f1ae5af29e58057c',
   zap: '0x000000cedfcb50ffff83c49061a90233f0f18128',
   wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5',
   // the slots' tokens, in slot order: tSPXLP, the PEPE/WETH pair itself, BOLD, tTACLP
@@ -484,6 +484,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
 
 /// Completes box MOVE_BASE + n (address `box`, holding `b`) into a deposit of what it makes, less ROOM_BPS and the relay's tip; its refund is the box
 /// itself. The relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, once told what that shows. -> units
+const PRICE_MARK = '1fa8f8cf';   // priceMark(bytes32)
 export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf(), onProof = () => {}, onAccepted = () => {}, slot = TIDE.asset }) {
   const made = await boxMakes(b, c, slot);
   if (!made) throw said('This box holds nothing to move.');
@@ -496,9 +497,10 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   if (q && tip * 10n > made) throw said('The relay asked for more than a tenth of this move as its tip. Nothing was signed; try again later.');
   if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
   say('Proving the deposit on this device…');
+  const priceMark = BigInt(await c.read(TIDE.boxes, '0x' + PRICE_MARK + BigInt(slot).toString(16).padStart(64, '0')));
   await wallet.completeBox(MOVE_BASE + n, slot, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
-    refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1,
+    refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1, priceMark,
     onStage: (stage, info = {}) => { lunaShow(stage, { kind: 'move' }); if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } else if (stage === 'accepted') { try { onAccepted(info); } catch { /* following it is not the move */ } } },
     ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
   });
