@@ -43,7 +43,7 @@ try {
     const { ctx, page, errors } = await open(w, h);
     await page.goto(BASE + '/'); await page.waitForSelector('#hx-body #hxd', { state: 'attached', timeout: 30000 });
     ok(!(await page.isVisible('#hx')) && await inside(page, '.hero-go [data-hx="shield"]'), `${name}: the first screen has its button and no card`);
-    ok(await inside(page, '.hero-pl [data-hx="pool:eth"]') && await inside(page, '.hero-pl [data-hx="pool:spx"]') && await inside(page, '.hero-pl [data-hx="pool:pepe"]') && await inside(page, '.hero-pl [data-hx="pool:bold"]'), `${name}: the pools' coins are under the buttons, on the first screen`);
+    ok(await inside(page, '.hero-pl [data-hx="pool:eth"]') && await inside(page, '.hero-pl [data-hx="pool:spx"]') && await inside(page, '.hero-pl [data-hx="pool:pepe"]') && await inside(page, '.hero-pl [data-hx="pool:bold"]') && await inside(page, '.hero-pl [data-hx="pool:taclp"]'), `${name}: the pools' coins are under the buttons, on the first screen`);
     await page.click('.hero-go [data-hx="shield"]');
     ok(await dep(page, 'eth') && await page.isVisible('#hx') && new URL(page.url()).pathname === '/', `${name}: Go private opens the card on Deposit, on the same page`);
     await page.waitForTimeout(1500);
@@ -64,7 +64,7 @@ try {
     if (process.env.SHOTS) { await page.waitForTimeout(1500); await page.screenshot({ path: `${process.env.SHOTS}/top-${name}.png` }); }
     // a coin under the buttons opens the card on that pool; what it would open is the pool's own page, with the amount
     await page.click('.hero-pl [data-hx="pool:spx"]');
-    ok(await dep(page, 'spx') && /SPX pool/.test(await page.textContent('#sf-go')), `${name}: a coin under the buttons opens the card on its pool (${await page.textContent('#sf-go')})`);
+    ok(await dep(page, 'spx') && /SPX\/ETH pool/.test(await page.textContent('#sf-go')), `${name}: a coin under the buttons opens the card on its pool (${await page.textContent('#sf-go')})`);
     await page.fill('#sf-amt', '0.5');
     const went = [];
     await page.route(/\/(spx|pepe|bold|starfish)\/(\?|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });

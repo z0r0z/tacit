@@ -11213,6 +11213,7 @@ const PL = [
   { k: 'dai', sym: 'DAI', ic: 'dai', at: 'sf', id: 3, dp: 0, virt: 1e8, pay: [['dai', 'DAI', 'dai'], ['usdc', 'USDC', 'usdc'], ['usdt', 'USDT', 'usdt']] },
   { k: 'wsteth', sym: 'wstETH', ic: 'wsteth', at: 'sf', id: 4, dp: 2, virt: 1e5, pay: [['wsteth', 'wstETH', 'wsteth']] },
   ...(PL_BOLD ? [{ k: 'bold', sym: 'BOLD', ic: 'bold', at: 'tide', id: 3, page: '/bold/', solo: true, pay: [['bold', 'BOLD', 'bold']] }] : []),
+  { k: 'taclp', sym: 'TAC', ic: 'tactide', at: 'tide', id: 4, page: '/tac/tide/', pay: [['eth', 'ETH', 'eth'], ['tac', 'TAC', 'tac']] },      // TAC/ETH liquidity of Tacit's own Precision pool
   { k: 'spx', sym: 'SPX', ic: 'spx', at: 'tide', id: 1, page: '/spx/', pay: [['eth', 'ETH', 'eth'], ['spx', 'SPX', 'spx']] },
   { k: 'pepe', sym: 'PEPE', ic: 'pepe', at: 'tide', id: 2, page: '/pepe/', pay: [['eth', 'ETH', 'eth'], ['pepe', 'PEPE', 'pepe']] },
 ];
@@ -11303,9 +11304,9 @@ function sfPaint() {
   ];
   const rc = $('#sf-rc', el), rcv = html`${rows.map(([t, v, tip]) => html`<div title="${tip}"><dt>${t}</dt><dd>${v}</dd></div>`)}`;
   if (rc && rc.__h !== rcv.s) { rc.__h = rcv.s; mount(rc, rcv); }
-  const go = $('#sf-go', el), goT = sf ? `Deposit ${psym} in Starfish` : solo ? `Deposit ${p.sym} in the Tide Pool` : `Deposit in the ${p.sym} pool`;
+  const go = $('#sf-go', el), goT = sf ? `Deposit ${psym} in Starfish` : solo ? `Deposit ${p.sym} in the Tide Pool` : `Deposit in the ${p.sym}/ETH pool`;
   if (go && go.textContent !== goT) go.textContent = goT;
-  const q = $('#sf-q', el), qT = sf ? 'Opens Starfish with this filled in. You sign there, after its fee is shown.' : solo ? `Opens the ${p.sym} page with this filled in. You sign there, after its fee is shown.` : `Opens the ${p.sym} pool with this filled in. You sign there, after its quote is shown.`;
+  const q = $('#sf-q', el), qT = sf ? 'Opens Starfish with this filled in. You sign there, after its fee is shown.' : solo ? `Opens the ${p.sym} page with this filled in. You sign there, after its fee is shown.` : `Opens the ${p.sym}/ETH pool with this filled in. You sign there, after its quote is shown.`;
   if (q && q.textContent !== qT) q.textContent = qT;
   const bal = $('#sf-bal', el), h = pk === 'eth' ? hxHeldOf('ether') : pk === 'tac' ? hxHeldOf('wtac') : null;
   if (bal) bal.textContent = h && h[0] > 0n ? `${fmt(h[0], h[1], 6)} ${psym} in your wallet` : '';
