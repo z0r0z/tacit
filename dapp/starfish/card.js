@@ -514,14 +514,15 @@ function paintBoost() {
   if (!el || !t) return;
   const per = Number(t.pointsPerEth), b = t.boost, x2 = (v) => `${Number(v).toFixed(2)}\u00d7`;
   const cap = Number(t.capEth) > 0 ? `, up to ${Number(t.capEth)} ETH of value a day` : '';
-  const lead = (m) => `<b>Early depositor boost${b?.round ? ` \u00b7 round ${b.round.number}` : ''}</b><span class="bx"><strong>${x2(m)}</strong><span>points now</span></span>`
+  const lead = (m, plain) => `<b>Early depositor boost${b?.round && !plain ? ` \u00b7 round ${b.round.number}` : ''}</b><span class="bx"><strong>${x2(m)}</strong><span>points now</span></span>`
     + `<small class="bl">Each 1 ETH of value earns about ${Math.round(per * m).toLocaleString('en-US')} points, in ETH, TAC, DAI or wstETH${cap}.</small>`;
   const fair = '<small>Earlier deposits are topped up to any higher later rate.</small>';
+  const kept = '<small>Earlier deposits earned more, and every deposit keeps the rate it earned at.</small>';
   // Cap rounds: each deposit cap raise opens a round; the boost slides down as the room in today's caps fills, then holds until the next raise.
   if (b?.round) {
     const r = b.round, m = Number(b.now), room = Number(r.roomEth), done = Math.min(room, Number(r.filledEth));
     // No room to fill (the caps are gone, or are so high no room is worth a bar): the rate and the plain promise, no bar.
-    if (!roundHasRoom(room)) { el.innerHTML = lead(m) + fair; paintCapNote(null); return; }
+    if (!roundHasRoom(room)) { el.innerHTML = lead(m, true) + kept; paintCapNote(null); return; }
     const fill = room > 0 ? (done / room) * 100 : 100, flat = Math.abs(r.start - r.end) < 1e-6;
     el.innerHTML = lead(m)
       + `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of this round's room filled"><i style="width:${fill.toFixed(1)}%"></i></span>`
@@ -1247,7 +1248,7 @@ function paint() {
   if (stop) { go.disabled = true; go.textContent = stop; }
   const bal = $('sfc-bal');
   bal.hidden = !S.root;
-  if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
+  if (S.root) bal.innerHTML = '<li class="sfc-tvl sfc-yours"><span>Your private balance</span></li>' + V2_ASSETS.map(balanceRow).join('');
   paintCombine();
   paintActs();
   $('sfc-line').textContent = line();
