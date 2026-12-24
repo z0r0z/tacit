@@ -2257,6 +2257,8 @@ function frontStatsBody(body) {
   const j = JSON.parse(body), tail = (xs) => (Array.isArray(xs) ? xs.slice(-FRONT_KEEP) : xs);
   const trim = (o) => { if (!o || typeof o !== 'object') return o; const out = {}; for (const [k, v] of Object.entries(o)) out[k] = tail(v); return out; };
   if (j.eth?.series) j.eth.series = { ins: tail(j.eth.series.ins) };
+  if (j.sf?.series) j.sf.series = { ins: tail(j.sf.series.ins) };
+  delete j.past;   // the Tacit pool's past balances: only the stats page's chart reads them
   if (Array.isArray(j.dev)) j.dev = j.dev.map((d) => (d && d.series ? { ...d, series: { ins: tail(d.series.ins) } } : d));
   if (j.link?.times) j.link.times = trim(j.link.times);
   if (j.tac?.times) j.tac.times = trim(j.tac.times);

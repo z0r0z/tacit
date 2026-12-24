@@ -3,7 +3,7 @@
 // answer, and a part that can't be read reported as such while the rest still is.
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, toJson, fromJson, mergeReadings, ZERO32 } from '../dapp/weld/stats/read.js';
+import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, toJson, fromJson, mergeReadings, ZERO32, settled } from '../dapp/weld/stats/read.js';
 
 const lc = (s) => String(s).toLowerCase();
 const w = (v) => (BigInt(v) < 0n ? (1n << 256n) + BigInt(v) : BigInt(v)).toString(16).padStart(64, '0');
@@ -35,6 +35,16 @@ function world() {
       balances[lc(A.pool)] += amount;
       if (direct) txs.push({ hash: t, from, to: lc(A.pool), blockNumber: String(block), timeStamp: String(T0 + (block - 26_000_000) * 12), isError: '0', methodId: '0x8be3ad21', value: String(amount) });
       else internal.push({ transactionHash: t, index: '0', from: '0x000000005da3e3b73726af3c774deeb9472d4992', to: lc(A.pool), value: String(amount), callType: 'call', isError: '0', timeStamp: String(T0 + (block - 26_000_000) * 12), blockNumber: String(block) });
+    },
+    starfish(block, amount, from, direct) {
+      const t = tx(1500 + txs.length + internal.length), at = { timeStamp: String(T0 + (block - 26_000_000) * 12), blockNumber: String(block) };
+      if (direct) txs.push({ hash: t, from, to: lc(A.starfish), isError: '0', methodId: '0xd0e30db0', value: String(amount), ...at });
+      else internal.push({ transactionHash: t, index: '0', from: '0x0000000000002b78a4b9cdfc4578cd47576b6d16', to: lc(A.starfish), value: String(amount), callType: 'call', isError: '0', ...at });
+      balances[`1:${lc(A.starfish)}`] = (balances[`1:${lc(A.starfish)}`] ?? 0n) + amount;
+    },
+    starfishExit(block, amount, to) {
+      internal.push({ transactionHash: tx(1600 + internal.length), index: '3', from: lc(A.starfish), to, value: String(amount), callType: 'call', isError: '0', timeStamp: String(T0 + (block - 26_000_000) * 12), blockNumber: String(block) });
+      balances[`1:${lc(A.starfish)}`] -= amount;
     },
     withdraw(block, amount, to) {
       const t = tx(800 + internal.length);
@@ -69,6 +79,7 @@ function world() {
     const sel = data.slice(0, 10), arg = '0x' + data.slice(10);
     const L = state.locks[arg] || {};
     const m = {
+      ...(state.sfTokens ? { [`${lc(A.tac)}:${SEL.balanceOf}`]: state.sfTokens.tac, [`${lc(A.dai)}:${SEL.balanceOf}`]: state.sfTokens.dai, [`${lc(A.wsteth)}:${SEL.balanceOf}`]: state.sfTokens.wsteth, [`${lc(A.wsteth)}:${SEL.stEthPerToken}`]: state.sfTokens.rate } : {}),   // what Starfish's contract holds of each token
       [`${lc(A.relay)}:${SEL.tipHeight}`]: state.tip, [`${lc(A.pool)}:${SEL.attestedTip}`]: '0x' + 'aa'.repeat(32), [`${lc(A.relay)}:${SEL.anchorTip}`]: '0x' + 'bb'.repeat(32),
       [`${lc(A.pool)}:${SEL.crossOuts}`]: state.crossOuts, [`${lc(A.pool)}:${SEL.consumed}`]: state.consumed, [`${lc(A.pool)}:${SEL.nextLeafIndex}`]: state.leafCount,
       [`${lc(A.tacbtc)}:${SEL.totalSupply}`]: 9n * 10n ** 13n, [`${lc(A.tacusd)}:${SEL.totalSupply}`]: 0, [`${lc(A.engine)}:${SEL.outstandingCusd}`]: state.outstanding,
@@ -110,14 +121,20 @@ function world() {
       calls.explorer.push(u.host + u.pathname + u.search);
       if (w_.explorerDown === true || (w_.explorerDown instanceof RegExp && w_.explorerDown.test(u.host))) return res(429, { message: 'Too Many Requests' });
       const q = u.searchParams, chain = /base\.|\/evm\/8453\//.test(u.host + u.pathname) ? 8453 : 1;
+      // what the Tacit pool held at a past block: Routescan's form (a decimal string) and Blockscout's (hex)
+      if (/^(balancehistory|eth_get_balance)$/.test(q.get('action'))) {
+        const v = (state.pastHeld || {})[Number(q.get('blockno') ?? q.get('block'))] ?? 0n;
+        return res(200, q.get('action') === 'balancehistory' ? { status: '1', message: 'OK', result: String(v) } : { jsonrpc: '2.0', id: 1, result: h(v) });
+      }
       let result = [];
       if (q.get('module') === 'logs') { const from = Number(q.get('fromBlock')); result = logs[chain].filter((l) => lc(l.address) === lc(q.get('address')) && Number(BigInt(l.blockNumber)) >= from).map((l) => ({ ...l, timeStamp: l.blockTimestamp })); }
-      else { const from = Number(q.get('startblock')), list = q.get('action') === 'txlist' ? txs : internal; result = list.filter((t) => Number(t.blockNumber) >= from); }
+      else { const from = Number(q.get('startblock')), list = q.get('action') === 'txlist' ? txs : internal, of = lc(q.get('address')); result = list.filter((t) => Number(t.blockNumber) >= from && (lc(t.to) === of || lc(t.from) === of)); }
       return res(200, { status: result.length ? '1' : '0', message: result.length ? 'OK' : 'No records found', result });
     }
     if (u.host === 'api.tacit.finance') {
       if (u.pathname === '/leaderboard') return res(200, [{ address: '0x1', points: 10 }, { address: '0x2', points: 20.5 }]);
       if (u.pathname === '/reflection/status') return res(200, { foldedCrossoutCount: 2 });
+      if (u.pathname === '/v2-beta/state' && state.starfishSpent != null) return res(200, { height: 9, nullifiers: state.starfishSpent });
       return res(404, {});
     }
     if (/mempool|blockstream/.test(u.host)) return { ok: true, status: 200, text: async () => String(state.tip + 5) };
@@ -193,8 +210,9 @@ test('stats reading: every figure, counted as the stats page shows it', async ()
   assert.equal(dev[1].bal, dev[1].dep - dev[1].wd, 'so in less out is what the pool holds');
   assert.equal(dev[8453].dep, 5n * 10n ** 17n, 'Base read in spite of its 2,000-block RPC cap');
   assert.equal(dev[4663].dep, 2n * 10n ** 17n);
-  assert.ok(x.calls.explorer.every((q) => /txlist|base\.blockscout/.test(q)), `the explorer is asked only for transaction lists, and for Base's first read (${x.calls.explorer.join(' | ')})`);
-  assert.equal(x.calls.explorer.length, 3);
+  assert.ok(x.calls.explorer.every((q) => /txlist|balancehistory|base\.blockscout/.test(q)), `the explorer is asked only for transaction lists, the Tacit pool's past balance, and for Base's first read (${x.calls.explorer.join(' | ')})`);
+  assert.equal(x.calls.explorer.length, 6, 'the Tacit pool\'s two lists, Starfish\'s two, the one past balance there is to read, and Base\'s first read');
+  assert.deepEqual([r.sf.held, r.sf.inWei, r.sf.outWei, r.sf.deposits, r.sf.moves, r.sf.assets], [0n, 0n, 0n, 0, null, null], 'Starfish, with nothing in it yet, no leader answering and its token balances unread');
   assert.ok(keep.logs['1'].to === x.heads[1] - 75 && keep.logs['1'].items.every((l) => l.b <= keep.logs['1'].to), 'only what is final is kept');
 });
 
@@ -212,7 +230,7 @@ test('stats reading: a later reading from what an earlier one kept agrees with o
   assert.deepEqual(figures(warm.reading), figures(cold.reading), 'the same figures either way');
   assert.equal(warm.reading.eth.deposits, 5, 'including a deposit in the blocks just behind the old head');
   assert.equal(warm.reading.btc.out, 300_000_000n);
-  assert.equal(warmExplorer.length, 2, `two explorer requests: the transaction lists (${warmExplorer.join(' | ')})`);
+  assert.equal(warmExplorer.length, 4, `four explorer requests: the Tacit pool's transaction lists and Starfish's (${warmExplorer.join(' | ')})`);
   assert.ok(warmExplorer.every((q) => Number(new URLSearchParams(q.split('?')[1]).get('startblock')) > 0), 'each from where the kept list ends');
 });
 
@@ -225,8 +243,9 @@ test('stats reading: the explorers are taken in turn, and one that is busy hands
   assert.equal(r.link.attests, 2);
   assert.equal(r.eth.outWei, 2n * 10n ** 17n);
   const eth = x.calls.explorer.filter((q) => !/base|8453/.test(q));
-  assert.equal(eth.filter((q) => /blockscout/.test(q)).length, 1, `a busy explorer is asked once, then set aside (${eth.join(' | ')})`);
-  assert.equal(eth.filter((q) => /routescan/.test(q)).length, 2, 'the other answers both lists');
+  const busy = eth.filter((q) => /blockscout/.test(q)).length;
+  assert.ok(busy >= 1 && busy <= 2, `a busy explorer is asked by the lists whose turn it was when the reading began, then set aside (${eth.join(' | ')})`);
+  assert.equal(eth.filter((q) => /routescan/.test(q)).length, 5, 'the other answers all four lists, and the past balance');
 });
 
 test('stats reading: with the explorers down, what the chains alone answer is still read', async () => {
@@ -288,6 +307,37 @@ test('stats reading: private ETH is the V1 pool and the device pools on every ch
   // Without the V1 reading only the device pools are summed; with an older reading that had no series, nothing breaks.
   assert.deepEqual(privateEth(null, r.dev).pools.map((p) => p.id), [1, 8453, 4663]);
   assert.equal(privateEth(r.eth, r.dev.map(({ series, ...d }) => d)).series.ins.length, 3);
+});
+
+test('stats reading: Starfish is read as the Tacit pool is, and private ETH counts it first', async () => {
+  const x = world();
+  populate(x, 1);
+  x.starfish(26_000_000 - 400, 2n * 10n ** 18n, '0x' + '3c'.repeat(20), true);
+  x.starfish(26_000_000 - 300, 5n * 10n ** 17n, '0x' + '4d'.repeat(20), false);
+  x.starfishExit(26_000_000 - 200, 3n * 10n ** 17n, '0x' + '4d'.repeat(20));
+  x.state.starfishSpent = 7;
+  x.state.sfTokens = { tac: 5n * 10n ** 18n, dai: 7n * 10n ** 18n, wsteth: 2n * 10n ** 18n, rate: 12n * 10n ** 17n };
+  const { reading: r } = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
+  assert.deepEqual(r.errors, {});
+  assert.equal(r.sf.inWei, 25n * 10n ** 17n, 'in: a deposit straight from an account and one through the zap');
+  assert.equal(r.sf.outWei, 3n * 10n ** 17n, 'out: the exit the chain paid');
+  assert.equal(r.sf.held, 22n * 10n ** 17n, 'held: the contract\'s own balance');
+  assert.deepEqual([r.sf.deposits, r.sf.withdrawals, r.sf.moves], [2, 1, 7], 'moves: the notes spent, from the leader\'s state');
+  assert.deepEqual(r.sf.assets, { tac: 5n * 10n ** 18n, dai: 7n * 10n ** 18n, wsteth: 2n * 10n ** 18n, wstRate: 12n * 10n ** 17n }, 'what else it holds: each token\'s balance of its contract');
+  assert.equal(r.sf.series.flows.reduce((n, [, v]) => n + v, 0n), r.sf.held, 'every move in time adds up to what it holds');
+  assert.equal(r.eth.inWei, 18n * 10n ** 17n, 'and the Tacit pool\'s own figures are as they were: neither list leaks into the other');
+  const t = privateEth(r.eth, r.dev, r.sf), old = privateEth(r.eth, r.dev);
+  assert.deepEqual(t.pools.map((p) => p.id), ['sf', 'v1', 1, 8453, 4663]);
+  assert.equal(t.held, old.held + r.sf.held); assert.equal(t.inWei, old.inWei + r.sf.inWei); assert.equal(t.outWei, old.outWei + r.sf.outWei);
+  assert.equal(t.deposits, old.deposits + 2);
+  assert.equal(t.series.flows.reduce((n, [, v]) => n + v, 0n), t.held, 'the whole still adds up to what is held');
+  // read alone, as the page does when the shared reading it was given has none
+  const alone = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({}, { only: ['sf'] });
+  assert.deepEqual(Object.keys(alone.reading).filter((k) => !['at', 'errors', 'block', 'partial'].includes(k)), ['sf']);
+  assert.equal(alone.reading.sf.held, r.sf.held);
+  // merged under a newer shared reading that has no Starfish part, it is carried and marked
+  const merged = mergeReadings({ at: 1000, errors: {}, sf: r.sf }, { at: 2000, errors: {}, eth: r.eth });
+  assert.equal(merged.sf.held, r.sf.held); assert.ok(merged.stale.includes('sf'));
 });
 
 test('stats reading: a deposit the explorer lists leave out is in what is held over time, once, from its Wrap log', async () => {
@@ -434,4 +484,19 @@ test('stats reading: TAC allocated and claimed for points are both seasons\' dis
   const both = (await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({})).reading;
   assert.equal(both.pts.allocated, 6555n * E18, 'allocated: season 1\'s and season 2\'s'); assert.equal(both.pts.claimed, 353n * E18, 'claimed: season 1\'s and season 2\'s');
   assert.deepEqual(both.errors, {});
+});
+
+test('private ETH line: a pool\'s flows are settled against the balances it really held', () => {
+  const E = 10n ** 18n, at = (fl, t) => fl.filter(([x]) => x && x <= t).reduce((n, [, v]) => n + BigInt(v), 0n);
+  // Day 1: 10 in, 2 out recorded, and the pool held 5 at its end, so 3 more left than the lists gave. Day 2: 4 in and nothing out recorded, and it held 6.
+  const flows = [[100, 10n * E], [150, -1n * E], [180, -1n * E], [250, 4n * E], [320, 1n * E]];
+  const out = settled(flows, [[200, 5n * E], [300, 6n * E]]);
+  assert.equal(at(out, 200), 5n * E, 'the line passes through the first balance');
+  assert.equal(at(out, 300), 6n * E, 'and through the second');
+  assert.deepEqual(out.filter(([t]) => t <= 200).map(([t, v]) => [t, v]), [[100, 10n * E], [150, -(5n * E) / 2n], [180, -(5n * E) / 2n]], 'what was missed is spread over that span\'s payments out');
+  assert.deepEqual(out.filter(([t]) => t > 200 && t <= 300), [[250, 4n * E], [300, -3n * E]], 'a span with no payment out recorded takes one movement at its mark');
+  assert.equal(at(out, 400), 7n * E, 'flows after the last balance stand as recorded');
+  assert.equal(settled(flows, []), flows, 'and with no balances read, all of them do');
+  const p = privateEth({ held: 7n * E, inWei: 15n * E, outWei: 2n * E, deposits: 3, lastAt: 320, series: { ins: [], flows } }, [], null, { v1: [[200, 5n * E], [300, 6n * E]] });
+  assert.equal(p.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), p.held, 'the settled flows end on what the pool holds');
 });

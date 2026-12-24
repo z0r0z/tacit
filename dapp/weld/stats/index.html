@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module (its sha256 pinned in script-src by build/build.mjs) and the reading it imports. It reads
      public data only: no wallet, no key; it keeps the last reading, and the chain data behind it, to read on from. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BdgQrw5G1E1YjsP9UofNa16NsqIhiqqfQU7tjEhGLk0='; connect-src https://api.tacit.finance https://mainnet.gateway.tenderly.co https://ethereum-rpc.publicnode.com https://eth.drpc.org https://mainnet.base.org https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://rpc.mainnet.chain.robinhood.com https://eth.blockscout.com https://base.blockscout.com https://api.routescan.io https://mempool.space https://blockstream.info https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-u+sGd06fe3GEHZX8LPi1Trl/UEaf4HxUz/M7L+Ur5oc='; connect-src https://api.tacit.finance https://mainnet.gateway.tenderly.co https://ethereum-rpc.publicnode.com https://eth.drpc.org https://mainnet.base.org https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://rpc.mainnet.chain.robinhood.com https://eth.blockscout.com https://base.blockscout.com https://api.routescan.io https://mempool.space https://blockstream.info https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
@@ -517,6 +517,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="tk-tacusd" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="none" stroke="#16a34a" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 7 L15.5 25" stroke-width="2.7"/><path d="M18.9 13 C 18.9 10.3 13.1 10.3 13.1 13.2 C 13.1 15.5 18.9 16.4 18.9 19.4 C 18.9 22.3 13.1 22.3 13.1 19.6" stroke-width="2.6"/></g></symbol>
     <symbol id="tk-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#F7931A"/><path fill="#FFF" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
     <symbol id="i-pts" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M16 8.5L18 14L23.5 16L18 18L16 23.5L14 18L8.5 16L14 14Z" fill="#f7931a"/></symbol>
+    <symbol id="tk-dai" viewBox="0 0 32 32"><g fill="none" fill-rule="evenodd"><circle fill="#F4B731" fill-rule="nonzero" cx="16" cy="16" r="16"/><path d="M9.277 8h6.552c3.985 0 7.006 2.116 8.13 5.194H26v1.861h-1.611c.031.294.047.594.047.898v.046c0 .342-.02.68-.06 1.01H26v1.86h-2.08C22.767 21.905 19.77 24 15.83 24H9.277v-5.131H7v-1.86h2.277v-1.954H7v-1.86h2.277V8zm1.831 10.869v3.462h4.72c2.914 0 5.078-1.387 6.085-3.462H11.108zm11.366-1.86H11.108v-1.954h11.37c.041.307.063.622.063.944v.045c0 .329-.023.65-.067.964zM15.83 9.665c2.926 0 5.097 1.424 6.098 3.528h-10.82V9.666h4.72z" fill="#FFF"/></g></symbol>
+    <symbol id="tk-wsteth" viewBox="0 0 32 32"><g fill="none"><circle fill="#00A3FF" cx="16" cy="16" r="16"/><path d="M9.4 14.9l-.2.3c-2 3.1-1.6 7.3 1 9.8 1.6 1.5 3.6 2.4 5.7 2.4 0 0 0 0-6.5-12.5z" fill="#FFF"/><path opacity=".6" d="M16 18.6l-6.6-3.7c6.6 12.5 6.6 12.5 6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".6" d="M22.6 14.9l.2.3c2 3.1 1.6 7.3-1 9.8-1.6 1.5-3.6 2.4-5.7 2.4 0 0 0 0 6.5-12.5z" fill="#FFF"/><path opacity=".2" d="M16 18.6l6.6-3.7c-6.6 12.5-6.6 12.5-6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".2" d="M16 10.2v6.5l5.7-3.2-5.7-3.2z" fill="#FFF"/><path opacity=".6" d="M16 10.2l-5.7 3.2 5.7 3.2v-6.5z" fill="#FFF"/><path d="M16 4.8l-5.7 8.7 5.7-3.2V4.8z" fill="#FFF"/><path opacity=".6" d="M16 10.2l5.7 3.2-5.7-8.7v5.4z" fill="#FFF"/></g></symbol>
+    <symbol id="i-starfish" viewBox="0 0 24 24" fill="currentColor"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/></symbol>
     <symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol>
     <symbol id="tk-tacd" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M16.5 7 L15.5 25" stroke="#f7931a" stroke-width="2.7" stroke-linecap="round"/><path d="M18.9 13 C 18.9 10.3 13.1 10.3 13.1 13.2 C 13.1 15.5 18.9 16.4 18.9 19.4 C 18.9 22.3 13.1 22.3 13.1 19.6" fill="none" stroke="#f7931a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="tk-tace" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/><path d="M14.8 17L19 17" stroke="#f7931a" stroke-width="2.2" stroke-linecap="round"/></symbol>
@@ -571,6 +574,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <h1 class="sr">Tacit stats</h1>
   <p class="asof num" id="asof">Reading the chains…</p>
 
+  <section class="grp" id="g-sf">
+    <h2><svg class="tk" aria-hidden="true"><use href="#i-starfish"/></svg><a href="/starfish/" title="Open Starfish">Starfish</a></h2>
+    <div class="cards" data-cards="sf"></div>
+  </section>
+
   <section class="grp" id="g-eth">
     <h2><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>Private ETH</h2>
     <div class="cards" data-cards="eth"></div>
@@ -620,12 +628,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <details class="how">
     <summary>How the figures are counted</summary>
     <dl>
-      <dt>Transacted</dt><dd>ETH deposited into the Tacit pool (its Wrap events) and into the device pools on <svg class="tk xs inl" role="img" aria-label="Ethereum"><title>Ethereum</title><use href="#c-ethereum"/></svg><svg class="tk xs inl" role="img" aria-label="Base"><title>Base</title><use href="#c-base"/></svg><svg class="tk xs inl" role="img" aria-label="Robinhood Chain"><title>Robinhood Chain</title><use href="#c-rh"/></svg> (their Transact events). Every deposit counts, so ETH that goes in and comes out again is counted each time it goes in; Private now is what the pools hold.</dd>
-      <dt>Private now</dt><dd>The ETH balance of the Tacit pool and of each device pool.</dd>
-      <dt>Withdrawn</dt><dd>What those pools paid out: withdrawals and relay fees.</dd>
+      <dt>Starfish</dt><dd>What the Starfish contract holds now: its ETH balance, and its balance of wstETH, DAI and TAC, each read from the token. The wstETH is also given as the ETH staked behind it.</dd>
+      <dt>Transacted</dt><dd>ETH deposited into Starfish (the ETH sent to its contract), into the Tacit pool (its Wrap events) and into the device pools on <svg class="tk xs inl" role="img" aria-label="Ethereum"><title>Ethereum</title><use href="#c-ethereum"/></svg><svg class="tk xs inl" role="img" aria-label="Base"><title>Base</title><use href="#c-base"/></svg><svg class="tk xs inl" role="img" aria-label="Robinhood Chain"><title>Robinhood Chain</title><use href="#c-rh"/></svg> (their Transact events). Every deposit counts, so ETH that goes in and comes out again is counted each time it goes in; Private now is what the pools hold.</dd>
+      <dt>Private now</dt><dd>The ETH balance of Starfish, of the Tacit pool and of each device pool.</dd>
+      <dt>Withdrawn</dt><dd>What those pools paid out: withdrawals, Starfish’s exits and what its leaders are paid, and relay fees.</dd>
       <dt>Wallets</dt><dd>Distinct senders of the Tacit pool’s wraps. Device pools also take deposits through routers and keepers, so their senders are not counted.</dd>
-      <dt>By pool</dt><dd>Each pool’s own deposits, payments out and balance. The totals are the figures above. Withdrawn includes relay fees.</dd>
-      <dt>ETH over time</dt><dd>Private now: each pool’s deposits and payments out, added up as they happened, ending on its balance. Beneath it, the ETH transacted on each UTC day, to its own scale.</dd>
+      <dt>By pool</dt><dd>Each pool’s own deposits, payments out and balance. The totals are the figures above. Withdrawn includes relay fees. Starfish’s moves are the notes spent in it.</dd>
+      <dt>ETH over time</dt><dd>Private now: each pool’s deposits and payments out, added up as they happened, ending on its balance. The Tacit pool’s line is held to the balance it had at the end of each day (each week, further back). Beneath it, the ETH transacted on each UTC day, to its own scale.</dd>
       <dt>BTC locked</dt><dd>Proven locks not yet spent or redeemed, each found by its bond (EscrowPosted).</dd>
       <dt>cBTC minted</dt><dd>Every mint on those locks, including locks since closed.</dd>
       <dt>Bonds</dt><dd>wstETH in escrow now.</dd>
@@ -682,7 +691,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module">
 // The page paints; the reading itself (what is read, from where, and how each figure is counted) is ./read.js, which the
 // API also runs for the shared snapshot. It reads public data only: no wallet, no key.
-import { makeStatsReader, mergeReadings, privateEth, toJson, fromJson, A, API, CHAINS } from '/weld/stats/read.js?cb=019b79b8';
+import { makeStatsReader, mergeReadings, privateEth, toJson, fromJson, A, API, CHAINS } from '/weld/stats/read.js?cb=8e3810d1';
 import { bodyType } from '/rpc-body.js';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 
@@ -728,6 +737,7 @@ function cardHtml(c) {
 }
 function paint(group, cards) { $(`[data-cards="${group}"]`).innerHTML = cards.map(cardHtml).join(''); }
 const PLACE = {
+  sf: [{ k: 'ETH', icon: 'tk-eth' }, { k: 'wstETH', icon: 'tk-wsteth' }, { k: 'DAI', icon: 'tk-dai' }, { k: 'TAC', icon: 'tk-tac' }],
   eth: [{ k: 'Transacted', icon: 'tk-eth' }, { k: 'Withdrawn', icon: 'tk-eth' }, { k: 'Private now', icon: 'tk-teth' }, { k: 'Wallets' }],
   btc: [{ k: 'BTC locked', icon: 'tk-btc' }, { k: 'cBTC minted', icon: 'tk-cbtc' }, { k: 'Bonds' }, { k: 'cUSD borrowed', icon: 'tk-cusd' }],
   tac: [{ k: 'TAC ERC-20', icon: 'tk-tac' }, { k: 'Private TAC', icon: 'tk-tac' }, { k: 'TAC transacted' }, { k: 'TAC made public' }, { k: 'Airdrop claimed' }, { k: 'Others transacted' }],
@@ -806,25 +816,25 @@ function activityChart(series, t0, now, Wd = 640) {
 }
 
 // ── the parts, painted ─────────────────────────────────────────────────────────────────────────────────────
-// The headline figures are the V1 pool and the device pools together, so they are painted once both are in. The V1 pool is
-// most of the ETH: without its reading there is no total to give and the cards stay "not read" (the table still shows the
-// device pools). A device pool that couldn't be read is named on the cards instead.
-const have = { eth: null, dev: null };
-const privately = (r) => (r?.eth ? privateEth(r.eth, r.dev) : null);
+// The headline figures are Starfish, the V1 pool and the device pools together. They are painted once the V1 pool and the device
+// pools are both in (without the V1 reading there is no total to give and the cards stay "not read"; the table still shows the
+// device pools), and again when Starfish's reading arrives. A device pool that couldn't be read is named on the cards instead.
+const have = { eth: null, dev: null, sf: null, past: null };
+const privately = (r) => (r?.eth ? privateEth(r.eth, r.dev, r.sf, r.past) : null);
 function showPrivate() {
-  const { eth, dev } = have;
+  const { eth, dev, sf, past } = have;
   if (!eth && !dev) return;
-  const t = privateEth(eth, dev);
+  const t = privateEth(eth, dev, sf, past);
   if (dev) showPools(t, !!eth);
   if (!eth || !dev) return;
   const left = (ids) => (ids.length ? ` · ${ids.map((id) => NAME[id] || id).join(', ')} not read` : '');
-  const v1 = t.pools[0], devHeld = t.pools.slice(1).reduce((s, p) => s + (p.held ?? 0n), 0n);
+  const v1 = t.pools.find((p) => p.id === 'v1'), devHeld = t.pools.filter((p) => typeof p.id === 'number').reduce((s, p) => s + (p.held ?? 0n), 0n);
   const nowS = Math.floor(Date.now() / 1000), today = depositTimes(t.series.ins).filter((s) => s >= nowS - 86400).length;
   // In the order the ETH goes: transacted, withdrawn, and what is private now.
   paint('eth', [
     { k: 'Transacted', icon: 'tk-eth', v: fmt(t.inWei, 18, 4), u: 'ETH', m: `${int(t.deposits)} deposit${t.deposits === 1 ? '' : 's'}${today ? ` · ${int(today)} in the past day` : t.lastAt ? ` · latest ${ago(t.lastAt)}` : ''}${left(t.unread.flow)}` },
     { k: 'Withdrawn', icon: 'tk-eth', v: fmt(t.outWei, 18, 4), u: 'ETH', m: `including relay fees${left(t.unread.flow)}` },
-    { k: 'Private now', icon: 'tk-teth', v: fmt(t.held, 18, 4), u: 'ETH', m: `${fmt(v1.held, 18, 4)} in ${addr(A.pool, 1, 'the Tacit pool')} · ${fmt(devHeld, 18, 4)} in device pools${left(t.unread.held)}` },
+    { k: 'Private now', icon: 'tk-teth', v: fmt(t.held, 18, 4), u: 'ETH', m: `${sf ? `${fmt(sf.held, 18, 4)} in <a href="/starfish/">Starfish</a> · ` : ''}${fmt(v1.held, 18, 4)} in ${addr(A.pool, 1, 'the Tacit pool')} · ${fmt(devHeld, 18, 4)} in device pools${left(t.unread.held)}` },
     { k: 'Wallets', v: int(eth.wallets), m: `that deposited ETH in the Tacit pool${eth.unread ? ` · ${int(eth.unread)} deposit${eth.unread === 1 ? '' : 's'} unread` : ''}` },
   ]);
   $('#f-eth').hidden = false;
@@ -832,14 +842,26 @@ function showPrivate() {
   if (svg) $('#c-eth').innerHTML = svg; else $('#f-eth').hidden = true;
 }
 
-// Each pool's own figures, the V1 pool first (once it is read) and the device pools after, and their total.
+// Each pool's own figures: Starfish first, then the V1 pool (each once it is read) and the device pools, and their total.
 function showPools(t, withTotal) {
   const cell = (v, n) => (v == null ? '—' : `${fmt(v, 18, 4)}${n != null ? `<span class="n"> (${int(n)})</span>` : ''}`);
   const pool = (p) => `<span class="pl">${deco(p.id)}<a href="${EXPLORER[p.id]}/address/${esc(A.evmPool)}" target="_blank" rel="noopener">${esc(NAME[p.id])}<span class="wide"> device pool</span> ↗</a></span>`;
   $('#c-dev').innerHTML = `<div class="tscroll"><table class="chains num"><thead><tr><th>Pool</th><th>Transacted</th><th class="wd">Withdrawn</th><th>Private now</th><th class="moves">Moves</th></tr></thead><tbody>
-    ${t.pools.map((p) => `<tr><td>${p.id === 'v1' ? `<span class="pl">${deco(1)}${addr(A.pool, 1, 'Tacit pool')}</span>` : pool(p)}</td><td>${cell(p.inWei, p.deposits)}</td><td class="wd">${cell(p.outWei, p.withdrawals)}</td><td>${p.held == null ? '—' : fmt(p.held, 18, 4)}</td><td class="moves">${p.moves == null ? '—' : int(p.moves)}</td></tr>`).join('')}
+    ${t.pools.map((p) => `<tr><td>${p.id === 'sf' ? `<span class="pl">${deco(1)}${addr(A.starfish, 1, 'Starfish')}</span>` : p.id === 'v1' ? `<span class="pl">${deco(1)}${addr(A.pool, 1, 'Tacit pool')}</span>` : pool(p)}</td><td>${cell(p.inWei, p.deposits)}</td><td class="wd">${cell(p.outWei, p.withdrawals)}</td><td>${p.held == null ? '—' : fmt(p.held, 18, 4)}</td><td class="moves">${p.moves == null ? '—' : int(p.moves)}</td></tr>`).join('')}
     ${withTotal ? `<tr><td>Total</td><td>${fmt(t.inWei, 18, 4)}</td><td class="wd">${fmt(t.outWei, 18, 4)}</td><td>${fmt(t.held, 18, 4)} ETH</td><td class="moves"></td></tr>` : ''}</tbody></table></div>`;
   $('#f-dev').hidden = false;
+}
+
+// What Starfish holds now, asset by asset: its ETH, and each token's balance of its contract.
+function showStarfish(r) {
+  const a = r.assets, moved = r.moves != null ? `${int(r.moves)} notes spent` : `${int(r.deposits)} deposit${r.deposits === 1 ? '' : 's'}`;
+  const inEth = a && a.wstRate ? (BigInt(a.wsteth) * BigInt(a.wstRate)) / 10n ** 18n : null, tok = (v, dp, u, m) => (a ? { v: fmt(v, 18, dp), u, m } : { v: '—', err: true, m: 'not read yet' });
+  paint('sf', [
+    { k: 'ETH', icon: 'tk-eth', v: fmt(r.held, 18, 4), u: 'ETH', m: `held now · ${moved}` },
+    { k: 'wstETH', icon: 'tk-wsteth', ...tok(a?.wsteth, 4, 'wstETH', inEth != null ? `${fmt(inEth, 18, 4)} ETH staked` : 'held now') },
+    { k: 'DAI', icon: 'tk-dai', ...tok(a?.dai, 0, 'DAI', 'held now') },
+    { k: 'TAC', icon: 'tk-tac', ...tok(a?.tac, 0, 'TAC', 'held now') },
+  ]);
 }
 
 function showBtc(r) {
@@ -931,7 +953,7 @@ function showLink(r, eth) {
 // ── run: the last reading at once, then the shared one, then (only if both are old) a reading from here ────────────
 function show(name, v, r) {
   if (!v) return;
-  if (name === 'eth' || name === 'dev') { have[name] = v; showPrivate(); }
+  if (name === 'eth' || name === 'dev' || name === 'sf' || name === 'past') { have[name] = v; showPrivate(); if (name === 'sf') showStarfish(v); }
   else if (name === 'btc') showBtc(v);
   else if (name === 'tac') showTac(v);
   else if (name === 'pts') showPoints(v);
@@ -942,6 +964,8 @@ const PARTS = ['eth', 'dev', 'btc', 'tac', 'pts', 'link'];
 const showAll = (r) => {
   if (r.eth) have.eth = r.eth;
   if (r.dev) have.dev = r.dev;
+  if (r.sf) { have.sf = r.sf; showStarfish(r.sf); }
+  if (r.past) have.past = r.past;
   if (r.eth || r.dev) showPrivate();
   for (const n of PARTS) if (n !== 'eth' && n !== 'dev') show(n, r[n], r);
 };
@@ -1005,6 +1029,20 @@ async function withTip(r) {
   showLink(r.link, privately(r));
 }
 
+// A shared reading taken before Starfish and the Tacit pool's past balances were part of it carries neither. The page then reads those parts itself
+// (Starfish's balance and its two transaction lists; one balance of the Tacit pool per day, a few requests to a node; each on from what the last such read
+// kept) and adds them to the figures; without them they stand as they are.
+async function missingHere(best, names) {
+  try {
+    const { reading, keep } = await makeStatsReader().read(await kept.get(), { only: names });
+    const got = names.filter((n) => reading[n]);
+    if (!got.length) return;
+    for (const n of got) best[n] = reading[n];
+    if (best.stale) { best.stale = best.stale.filter((n) => !got.includes(n)); if (!best.stale.length) best.staleAt = null; }
+    for (const n of got) show(n, reading[n], best);
+    note(best); last.set(best); kept.set(keep);
+  } catch { /* the figures stand without them */ }
+}
 async function run() {
   for (const g of Object.keys(PLACE)) paint(g, PLACE[g]);
   paint('vlt', VPLACE);
@@ -1023,6 +1061,8 @@ async function run() {
       for (const g of Object.keys(PLACE)) if (!best[g]) unread(g);
       if (!best.dev) $('#f-dev').hidden = true;
       note(best); const b = best; withTip(b).then(() => note(b));
+      const lacks = ['sf', 'past'].filter((n) => !snap?.[n]);
+      if (snap?.at && lacks.length) missingHere(b, lacks);
       return;
     }
     if (best) note(best, 'updating…');

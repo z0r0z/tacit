@@ -13,6 +13,9 @@ export const A = {
   points: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9',
   points2: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0',
   evmPool: '0x000000c2A20657CE25f2Ba99737933D031AFBEE9',
+  starfish: '0x000000000000001a8f86d612db457d7c0252a282',   // Starfish, the V2 pool (TacitBlocksV2): its ETH is in the chain contract itself
+  dai: '0x6B175474E89094C44Da98b954EedeAC495271d0F',
+  wsteth: '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0',
 };
 export const ID = { ceth: '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', tac: '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b' };
 export const ZERO32 = '0x' + '00'.repeat(32);
@@ -38,7 +41,7 @@ export const SEL = {
   tipHeight: '0x1fd4827a', blockHeight: '0x59a53331', nextLeafIndex: '0x0be4f422', crossOuts: '0xa6f8c9d6', consumed: '0x281d8cc9',
   attestedTip: '0x182f6171', totalSupply: '0x18160ddd', lockVBtc: '0x7cea1c1a', minted: '0xe2c2a40c', escrowTotal: '0xe06e89c9',
   attest: '0x0b36171c', anchorTip: '0x89fa7909', totalAllocated: '0x45f7f249', totalClaimed: '0xd54ad2a1',
-  lockSpent: '0x993ed045', lockRedeemed: '0xb5229671', outstandingCusd: '0xa42542c0',
+  lockSpent: '0x993ed045', lockRedeemed: '0xb5229671', outstandingCusd: '0xa42542c0', balanceOf: '0x70a08231', stEthPerToken: '0x035faf82',
 };
 export const CHAINS = {
   1: { rpc: ETH_LOG_NODES, bs: 'https://eth.blockscout.com', final: 75, slot: 12 },
@@ -48,6 +51,8 @@ export const CHAINS = {
 export const API = 'https://api.tacit.finance';
 const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 const TX_FINAL = 300;
+// What the Tacit pool held is read every PAST_STEP blocks (about a day) over the last PAST_DAILY of them and every seventh one before; at most PAST_MAX in one reading.
+const PAST_STEP = 7200, PAST_DAILY = 21, PAST_MAX = 40;
 const BOARD_MAX = 500;
 const TIMED_MAX = 300;
 
@@ -216,6 +221,21 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     }
     throw last || new Error('no explorer answered');
   }
+  // What an address held at a past block of Ethereum. The public nodes serve no state that old without a key; the explorers do: Routescan's `balancehistory`
+  // (a decimal string), then Blockscout's `eth_get_balance` (hex).
+  async function heldAt(address, block) {
+    const [bs, rs] = EXPLORERS[1];
+    let last = null;
+    for (const url of [`${rs}?module=account&action=balancehistory&address=${address}&blockno=${block}`, `${bs}?module=account&action=eth_get_balance&address=${address}&block=${block}`]) {
+      try {
+        const r = await slot(() => fetchImpl(url, { signal: AbortSignal.timeout(20e3) }).then(async (res) => ({ status: res.status, body: await res.text() })));
+        const v = String(JSON.parse(r.body)?.result);
+        if (r.status === 200 && /^(0x[0-9a-f]+|\d+)$/i.test(v)) return BigInt(v);
+        last = new Error(`explorer answered ${r.status}`);
+      } catch (e) { last = e; }
+    }
+    throw last;
+  }
   const bsLogs = (chain, address, from) => listed(chain, (b) => `module=logs&action=getLogs&address=${address}&fromBlock=${b}&toBlock=latest&page=1&offset=1000`,
     (l) => num(l.blockNumber), (l) => `${lc(l.transactionHash)}:${num(l.logIndex || 0)}`, from);
   const bsTxs = (chain, address, action, from) => listed(chain, (b) => `module=account&action=${action}&address=${address}&startblock=${b}&endblock=999999999&sort=asc&page=1&offset=1000`,
@@ -230,8 +250,8 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   }
   const api = getApi || ((path) => fetchImpl(API + path, { signal: AbortSignal.timeout(15e3) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`API ${r.status}`)))));
 
-  async function read(keep = {}, { onPart = () => {} } = {}) {
-    const k = { v: 2, logs: { ...(keep.v === 2 ? keep.logs : {}) }, txs: { ...(keep.v === 2 ? keep.txs : {}) }, senders: { ...(keep.v === 2 ? keep.senders : {}) } };
+  async function read(keep = {}, { onPart = () => {}, only = null } = {}) {
+    const k = { v: 2, logs: { ...(keep.v === 2 ? keep.logs : {}) }, txs: { ...(keep.v === 2 ? keep.txs : {}) }, senders: { ...(keep.v === 2 ? keep.senders : {}) }, past: [...((keep.v === 2 && keep.past) || [])] };
     const heads = {};
     const head = (chain) => (heads[chain] ||= rpc(chain, 'eth_blockNumber', []).then((h) => Number(BigInt(h))));
 
@@ -258,9 +278,9 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       if (to - final >= start - 1) k.logs[name] = { to: to - final, items: all.filter((l) => l.b <= to - final) };
       return all;
     }
-    async function txsOf(name, action) {
+    async function txsOf(name, action, address = A.pool) {
       const to = await head(1), kept = k.txs[name], start = kept ? kept.to + 1 : 0;
-      const fresh = (await bsTxs(1, A.pool, action, start)).map((t) => slimTx(t, action === 'txlistinternal'));
+      const fresh = (await bsTxs(1, address, action, start)).map((t) => slimTx(t, action === 'txlistinternal'));
       const all = [...(kept ? kept.items : []), ...fresh];
       if (to - TX_FINAL >= start - 1) k.txs[name] = { to: to - TX_FINAL, items: all.filter((t) => t.b <= to - TX_FINAL) };
       return all;
@@ -286,6 +306,8 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     const tacMints = once(() => logsOf('tacmint', 1, [A.tac], FROM.main, [TOPIC.transfer, ZERO32]));
     const poolTxs = once(() => txsOf('txlist', 'txlist'));
     const internal = once(() => txsOf('internal', 'txlistinternal'));
+    const sfTxs = once(() => txsOf('sf-txlist', 'txlist', A.starfish));
+    const sfInternal = once(() => txsOf('sf-internal', 'txlistinternal', A.starfish));
     const of = (address, topic) => (ls) => ls.filter((l) => l.a === lc(address) && (!topic || l.t[0] === topic));
 
     async function senders(hashes) {
@@ -317,6 +339,42 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
           flows: [...ins.map((t) => [t.ts, BigInt(t.v)]), ...unlisted.map((l) => [l.ts, W(l.d, 0)]), ...outs.map((t) => [t.ts, -BigInt(t.v)])],
         },
       };
+    }
+
+    // Starfish holds its ETH in its own contract, so what it holds and what went in and out read as the Tacit pool's do: its balance, and the ETH its
+    // transaction lists show moving in and out (a deposit comes straight from an account, or through the zap or a deposit box; an exit is paid by the chain as
+    // its block lands). `moves` is the count of notes spent, from the leader's state when it answers. `assets`: what else its contract holds, each token's own
+    // balance of it (TAC, DAI and wstETH, 18 decimals each), with what one wstETH is in stETH; null when those reads fail, and the ETH figures stand.
+    async function readStarfish() {
+      const mine = SEL.balanceOf + word32(A.starfish);
+      const [held, direct, int_, st, tokens] = await Promise.all([rpc(1, 'eth_getBalance', [A.starfish, 'latest']).then(BigInt), sfTxs(), sfInternal(), api('/v2-beta/state').catch(() => null),
+        calls(1, [[A.tac, mine], [A.dai, mine], [A.wsteth, mine], [A.wsteth, SEL.stEthPerToken]]).then((xs) => xs.map(BigInt)).catch(() => null)]);
+      const at = lc(A.starfish), moved = (t) => t.e === '0' && BigInt(t.v) > 0n && t.c === 'call';
+      const ins = [...direct, ...int_].filter((t) => moved(t) && t.t === at).sort((a, b) => a.ts - b.ts), outs = int_.filter((t) => moved(t) && t.f === at);
+      const sum = (xs) => xs.reduce((n, t) => n + BigInt(t.v), 0n), spent = Number(st?.nullifiers);
+      return {
+        held, inWei: sum(ins), outWei: sum(outs), deposits: ins.length, withdrawals: outs.length, moves: Number.isFinite(spent) ? spent : null,
+        assets: tokens ? { tac: tokens[0], dai: tokens[1], wsteth: tokens[2], wstRate: tokens[3] } : null,
+        lastAt: ins.length ? ins.at(-1).ts : null,
+        series: { ins: ins.map((t) => [t.ts, BigInt(t.v)]), flows: [...ins.map((t) => [t.ts, BigInt(t.v)]), ...outs.map((t) => [t.ts, -BigInt(t.v)])] },
+      };
+    }
+
+    // What the Tacit pool held at past blocks (see PAST_STEP), read from the chain's own state through an explorer (`heldAt`). The explorers' lists the flows
+    // come from can miss a payment out, and a balance cannot: the line of what was private is settled against these (see `settled`). The newest are read first;
+    // a block no explorer answered for is asked again next time, and what was read is kept, since a past balance does not change.
+    async function readPast() {
+      const to = (await head(1)) - TX_FINAL, have = new Set(k.past.map((m) => m.b)), want = [];
+      for (let b = Math.ceil(FROM.main / PAST_STEP) * PAST_STEP; b <= to; b += PAST_STEP) {
+        if (!have.has(b) && (b > to - PAST_DAILY * PAST_STEP || b % (7 * PAST_STEP) === 0)) want.push(b);
+      }
+      const fresh = [];
+      for (const b of want.reverse().slice(0, PAST_MAX)) {
+        try { fresh.push({ b, v: (await heldAt(A.pool, b)).toString() }); } catch { break; }
+      }
+      k.past = (await timed([...k.past, ...fresh].sort((x, y) => x.b - y.b), 1)).filter((m) => m.ts);
+      if (!k.past.length && want.length) throw new Error('no explorer gave a past balance');
+      return { v1: k.past.map((m) => [m.ts, BigInt(m.v)]) };
     }
 
     async function readDevices() {
@@ -418,9 +476,10 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       };
     }
 
-    const parts = { eth: readEth, dev: readDevices, btc: readBtc, tac: readTac, pts: readPoints, link: readLink };
+    const parts = { eth: readEth, dev: readDevices, sf: readStarfish, past: readPast, btc: readBtc, tac: readTac, pts: readPoints, link: readLink };
     const reading = { at: Date.now(), errors: {} };
-    await Promise.all(Object.entries(parts).map(([name, fn]) => fn().then(
+    // `only`: the parts to read (the page asks for Starfish and the past balances alone when the shared reading it was given has none)
+    await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(([name, fn]) => fn().then(
       (v) => { reading[name] = v; onPart(name, v); },
       (e) => { reading[name] = null; reading.errors[name] = (e && e.message) || String(e); onPart(name, null, e); },
     )));
@@ -432,28 +491,55 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   return { read, rpc, calls, getLogs };
 }
 
-export function privateEth(eth, dev) {
+// Starfish (`sf`, when it was read) comes first: it is the pool deposits go into now.
+export function privateEth(eth, dev, sf = null, past = null) {
   const pools = [
+    ...(sf ? [{ id: 'sf', held: sf.held, inWei: sf.inWei, outWei: sf.outWei, deposits: sf.deposits, withdrawals: sf.withdrawals, moves: sf.moves }] : []),
     ...(eth ? [{ id: 'v1', held: eth.held, inWei: eth.inWei, outWei: eth.outWei, deposits: eth.deposits, withdrawals: null, moves: null }] : []),
     ...(dev || []).map((d) => ({ id: d.chain, held: d.bal, inWei: d.dep, outWei: d.wd, deposits: d.nd, withdrawals: d.nw, moves: d.moves })),
   ];
   const sum = (key, ok) => pools.filter((p) => p[ok] != null).reduce((s, p) => s + BigInt(p[key]), 0n);
-  const times = [eth?.lastAt, ...(dev || []).map((d) => d.lastAt)].filter(Boolean);
-  const series = (key) => [...(eth?.series[key] || []), ...(dev || []).flatMap((d) => d.series?.[key] || [])];
+  const times = [sf?.lastAt, eth?.lastAt, ...(dev || []).map((d) => d.lastAt)].filter(Boolean);
+  const series = (key) => [...(sf?.series?.[key] || []), ...(eth?.series[key] || []), ...(dev || []).flatMap((d) => d.series?.[key] || [])];
   return {
     pools,
     held: sum('held', 'held'), inWei: sum('inWei', 'inWei'), outWei: sum('outWei', 'outWei'),
     deposits: pools.filter((p) => p.inWei != null).reduce((s, p) => s + p.deposits, 0),
     lastAt: times.length ? Math.max(...times) : null,
     unread: { held: pools.filter((p) => p.held == null).map((p) => p.id), flow: pools.filter((p) => p.inWei == null).map((p) => p.id) },
-    series: { ins: series('ins'), flows: series('flows') },
+    series: { ins: series('ins'), flows: [...(sf?.series?.flows || []), ...settled(eth?.series?.flows, past?.v1), ...(dev || []).flatMap((d) => d.series?.flows || [])] },
   };
+}
+
+// A pool's flows, settled against what it really held. `marks` are [time, balance] pairs read from the chain's own state. Between two marks the pool's balance
+// changed by a known amount, and the recorded flows of that span may add up to something else (a payment out an explorer's list never gave). The span's
+// payments out are then scaled until the span adds up, or, where that cannot be done (none recorded, or ETH in is what is missing), one more movement at the
+// mark makes up the difference. The line so passes through every mark, and what the lists missed shows in the span it happened in, not as one step at
+// "now". Flows after the last mark, and all of them when there are no marks, stand as recorded.
+export function settled(flows, marks) {
+  if (!flows?.length || !marks?.length) return flows || [];
+  const ev = flows.filter(([t]) => t).map(([t, v]) => [t, BigInt(v)]).sort((a, b) => a[0] - b[0]), out = flows.filter(([t]) => !t);
+  let i = 0, was = 0n;
+  for (const [t, v] of [...marks].sort((a, b) => a[0] - b[0])) {
+    const change = BigInt(v) - was, from = i;
+    let inn = 0n, paid = 0n, net = 0n;
+    for (; i < ev.length && ev[i][0] <= t; i++) { if (ev[i][1] > 0n) inn += ev[i][1]; else paid -= ev[i][1]; }
+    const owed = inn - change;                                   // what the pool paid out in this span, by its balances
+    for (let j = from; j < i; j++) {
+      const x = ev[j][1] < 0n && paid > 0n && owed >= 0n ? (ev[j][1] * owed) / paid : ev[j][1];
+      out.push([ev[j][0], x]); net += x;
+    }
+    if (net !== change) out.push([t, change - net]);
+    was = BigInt(v);
+  }
+  for (; i < ev.length; i++) out.push(ev[i]);
+  return out;
 }
 
 export function mergeReadings(older, newer) {
   if (!older) return newer;
   const out = { ...newer, errors: { ...newer.errors }, stale: [...(newer.stale || [])], staleAt: newer.stale?.length ? newer.staleAt ?? null : null };
-  for (const name of ['eth', 'dev', 'btc', 'tac', 'pts', 'link']) {
+  for (const name of ['eth', 'dev', 'sf', 'past', 'btc', 'tac', 'pts', 'link']) {
     if (newer[name] == null && older[name] != null) {
       out[name] = older[name];
       out.stale.push(name);
