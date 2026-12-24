@@ -554,6 +554,20 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   // how many of the leaders took the spend just posted (the one-file page posts to every leader that is on, and its router says so when they have all answered)
   globalThis.addEventListener?.('tacit:v2-post', (e) => { const d = e?.detail; if (d && Number(d.of) > 1) { ui.leaders = { taken: Number(d.taken) || 0, of: Number(d.of) }; if (ui.progress) render(); } });
   if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (!document.hidden && signedIn() && Date.now() - ui.readAt > 20_000) { ui.readAt = 0; refresh(); } schedulePoll(); });
+  // the card a waiting row is shown on
+  const progressOf = (next) => ({ ...next, ...(next.forced && next.forcedOutcome !== 'reverted' && next.status !== 'landed' ? { txHash: next.forcedTx } : {}), stage: next.status === 'landed' ? 'landed' : next.forced && next.forcedOutcome !== 'reverted' ? 'forced' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) });
+  // Only one card shows: every other spend still waiting is listed under it, so none is out of reach (a deposit to take back, a spend to post yourself).
+  const rowState = (x) => (x.forced && x.forcedOutcome !== 'reverted' ? 'posted to Ethereum' : x.status === 'refused' || x.status === 'unsent' ? 'not accepted' : x.kind === 'deposit' && x.onChain === true && (x.reclaimNow || (Number(x.reclaimAt) > 0 && Date.now() / 1000 >= Number(x.reclaimAt))) ? 'you can take it back' : x.kind === 'deposit' && x.onChain === false && !x.txHash ? 'waiting for Ethereum' : 'waiting for a block');
+  const waitingList = () => {
+    const rows = ui.pending.filter((x) => String(x.id) !== String(ui.progress?.id ?? ''));
+    if (!rows.length) return '';
+    return `<ul class="v2-waiting" aria-label="Also waiting">${rows.map((x) => { const noun = actionNoun(x.kind); return `<li><span>${esc(noun[0].toUpperCase() + noun.slice(1))} ${x.amount ? `${esc(formatValue(x.amount, 6))} ${esc(assetOf(x.asset).symbol)} ` : ''}· ${rowState(x)}</span><button type="button" class="v2-link" data-v2-open="${esc(x.id)}"${ui.busy ? ' disabled' : ''}>Open</button></li>`; }).join('')}</ul>`;
+  };
+  const show = (id) => {
+    const x = ui.pending.find((p) => String(p.id) === String(id));
+    if (x && !ui.busy) { ui.opened = String(x.id); ui.progress = progressOf(x); ui.status = ''; ui.keepStatus = 0; }
+    render();
+  };
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
@@ -580,7 +594,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)));
-        const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
+        const current = (ui.opened && !ui.busy && ui.pending.find((x) => String(x.id) === ui.opened)) || (ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id)));
         if (dropped) {
           ui.dropped.add(dropped.id);
           if (String(ui.progress?.id) === dropped.id) ui.progress = null;
@@ -593,7 +607,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
           ui.progress = { ...card, stage: 'landed', seen: true };
           ui.status = 'info:Landed. Final on Ethereum.';
         } else if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
-          ui.progress = { ...next, ...(next.forced && next.forcedOutcome !== 'reverted' && next.status !== 'landed' ? { txHash: next.forcedTx } : {}), stage: next.status === 'landed' ? 'landed' : next.forced && next.forcedOutcome !== 'reverted' ? 'forced' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+          ui.progress = progressOf(next);
           // a result the visitor has just been shown (a refusal, a reclaim) stays readable until their next action: only a landing replaces it
           if (!keeping() || ui.progress.stage === 'landed') {
             ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : ui.progress.stage === 'forced' ? 'Posted to Ethereum. A block must now take it.' : ui.progress.frozen ? 'The chain is frozen.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
@@ -809,7 +823,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span>${availLine}</label>${payChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-expanded="${!!ui.feeOpen}" aria-label="${ui.feeOpen ? 'Hide' : 'Show'} fee details">i</button></span><b>${esc(feeLine)}${change ? `<span class="v2-fee-on">, ${esc(change)}</span>` : ''}</b>${!V2_ALPHA && capLine ? `<small>${esc(capLine)}</small>` : ''}${feeMore ? `<p class="v2-fee-more">${esc(feeMore)}</p>` : ''}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy || blocked ? 'disabled' : ''}>${esc(goLabel)}</button>${directLink}${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
+    const waiting = signedIn() && hasRoot() ? waitingList() : '';
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span>${availLine}</label>${payChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-expanded="${!!ui.feeOpen}" aria-label="${ui.feeOpen ? 'Hide' : 'Show'} fee details">i</button></span><b>${esc(feeLine)}${change ? `<span class="v2-fee-on">, ${esc(change)}</span>` : ''}</b>${!V2_ALPHA && capLine ? `<small>${esc(capLine)}</small>` : ''}${feeMore ? `<p class="v2-fee-more">${esc(feeMore)}</p>` : ''}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy || blocked ? 'disabled' : ''}>${esc(goLabel)}</button>${directLink}${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}${waiting}</div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
@@ -938,7 +953,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (direct && !directAvailable({ mode: kind, alpha: V2_ALPHA, frozen: directFrozen() })) return setStatus(V2_ALPHA ? 'This chain takes no direct post from here.' : kind !== 'send' ? 'Only a send or a withdraw can be posted directly.' : FROZEN_DIRECT, true);
     const flow = ++flowSeq, live = () => flow === flowSeq;
     ui.leaders = null;
-    ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
+    ui.opened = null; ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     const onStage = (stage, info = {}) => {
       if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
@@ -1048,6 +1063,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     ui.keepStatus = 0;
     if (e.target.closest?.('[data-v2-resend]')) { const w = binding(), p = ui.progress; if (w?.resend && p?.id) w.resend(p.id).then((r) => { ui.status = `info:${r?.status === 'restarting' ? 'The leader is still restarting. It will be sent again by itself.' : 'Sent again. Waiting for the next block.'}`; ui.readAt = 0; render(); }, (err) => { ui.status = `error:${err?.message || err}`; render(); }); return; }
     if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
+    const opened = e.target.closest?.('[data-v2-open]');
+    if (opened) { show(opened.dataset.v2Open); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; ui.feeOpen = false; notify?.(''); render(); return; }
     if (e.target.closest?.('[data-v2-direct]')) { go(true); return; }
@@ -1116,5 +1133,5 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (ui.root && !ui.root.__v2Listeners) { ui.root.__v2Listeners = true; ui.root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.feeOpen) { ui.feeOpen = false; render(); } }); ui.root.addEventListener('click', onClick); ui.root.addEventListener('input', onInput); ui.root.addEventListener('change', onInput); }
     if (ui.accountRoot && !ui.accountRoot.__v2Listeners) { ui.accountRoot.__v2Listeners = true; ui.accountRoot.addEventListener('click', onClick); ui.accountRoot.addEventListener('input', onInput); ui.accountRoot.addEventListener('toggle', (e) => { if (e.target?.classList?.contains('v2-recover') && ui.recoverOpen !== e.target.open) { ui.recoverOpen = e.target.open; if (ui.recoverOpen) loadExodus(); else ui.exodusSt = null; } }, true); }
   };
-  return { enabled, render, sync: () => render(), refresh, move, get state() { return ui; }, enableForPreview: () => localStorageSet(V2_ENABLED_STORAGE, '1') };
+  return { enabled, render, sync: () => render(), refresh, move, show, get state() { return ui; }, enableForPreview: () => localStorageSet(V2_ENABLED_STORAGE, '1') };
 }

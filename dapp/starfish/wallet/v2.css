@@ -59,6 +59,9 @@
 .v2-landing-link a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .v2-force, .v2-reclaim { justify-self: start; }
 .v2-progress-card .v2-link { min-height: 32px; color: var(--ink); }
+.v2-waiting { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.v2-waiting li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 10px; border: 1px solid var(--hair); border-radius: 9px; color: var(--mute); font: 11px/1.45 var(--mono); }
+.v2-waiting .v2-link { flex: none; min-height: 32px; color: var(--ink); }
 .v2-force-copy { color: var(--mute); font-size: 10.5px; line-height: 1.45; }
 
 #v2-account { margin: 0; padding: 18px; border: 1px solid var(--hair); border-radius: 18px; background: var(--card); text-align: left; }
@@ -88,7 +91,7 @@
 @media (min-width: 600px) {
   .v2-shell { padding: 0 20px 20px; }
   .v2-form { grid-template-columns: 1fr 1fr; align-items: end; }
-  .v2-form > :is(.v2-fee, .v2-nudge, .v2-note, .v2-go, .v2-status, .v2-progress-card) { grid-column: 1 / -1; }
+  .v2-form > :is(.v2-fee, .v2-nudge, .v2-note, .v2-go, .v2-status, .v2-progress-card, .v2-waiting) { grid-column: 1 / -1; }
   .v2-field.v2-amount-field { grid-column: 1 / -1; }
 }
 
