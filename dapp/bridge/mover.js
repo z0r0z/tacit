@@ -2,7 +2,7 @@
 // and the two presses that need only the relay (the burn of a moved bridge, the mint of a recorded one). Nothing is loaded until the holder asks:
 // this module, the key sheet and tacit.js (four megabytes) all come in on that press. Starting a bridge is the front page's Bridge tab. Merging, bridging all, minting to another address,
 // paying the mint from a wallet and proving it oneself stay on the front page, which these rows link to.
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=98e2e1c2';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=22dfa8d5';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_BURN_SENT as BURN_SENT } from '/bridge-tick.js?cb=8f677598';
 import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=ee849312';
@@ -10,7 +10,7 @@ import { parseUnits } from '/trade/util.js?cb=9c8b4133';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=f82f6b76';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=fb3fc870';
 
 import { esploraGet } from '/esplora-route.js';
 const TACIT_URL = '/tacit.js?cb=d891daf7';
@@ -110,7 +110,7 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
     if (timer) { lockNow(); say(''); return false; }
     await Promise.race([key.ready(), new Promise((r) => setTimeout(r, 3000))]);
     if (!key.unlocked) {
-      try { await signInSheet(key, { pick, first: btcSeen() ? 'btc' : 'eth', why: 'Open your Tacit wallet to move your bridges on from this page. It stays open in this tab only, until you close it, lock it, or leave the site idle for 30 minutes.' }); }
+      try { await signInSheet(key, { pick, first: btcSeen() ? 'btc' : 'eth', why: 'Open your Tacit wallet to move your bridges on from this page. It stays open in your tacit.finance tabs, until you close them, lock it, or leave the site idle for 30 minutes.' }); }
       catch (e) { if (e?.unlockCancelled) return false; say(String(e?.message || e)); return false; }
     }
     if (!key.unlocked) return false;

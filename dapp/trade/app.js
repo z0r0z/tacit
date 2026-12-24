@@ -13,8 +13,8 @@ import { mountDepth } from '/trade/depth.js?cb=09d0b739';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
-import { tabKeyRead } from '/tab-key.js?cb=a92db6f2';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=19feee56';
+import { tabKeyRead } from '/tab-key.js?cb=1c295b88';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=3320f6be';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=24f0dba5';
 import { mountLimit } from '/trade/limit.js?cb=54dc6bb6';
@@ -837,7 +837,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=31772660').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=5e66d717').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -878,7 +878,7 @@ function syncMe() {
   const k = bitcoin?.session.unlocked ? bitcoin.session.key : null;
   if (!k) ME.pageKey = null;
   else if (k.mode === 'eth' && W.account && lc(k.address) === lc(W.account)) ME.pageKey = lc(k.pubHex);
-  if (k?.mode === 'eth' && W.account && lc(k.address) !== lc(W.account) && ME.pageKey === lc(k.pubHex)) { ME.pageKey = null; bitcoin.lock(); return; }
+  if (k?.mode === 'eth' && W.account && lc(k.address) !== lc(W.account) && ME.pageKey === lc(k.pubHex)) { ME.pageKey = null; bitcoin.lock({ here: true }); return; }
   paintTradeAvatar(k);
   const open = k ? lc(k.pubHex) : null, pub = open || ethKeyFor(W.account), how = open ? 'open' : pub ? 'record' : '';
   if (pub === ME.pub && how === ME.how) { renderBook(); return; }

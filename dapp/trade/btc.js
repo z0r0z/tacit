@@ -1,6 +1,6 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=775a3824';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=aa451feb';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=36c51eb5';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=976621ef';
 import { count } from '/metrics.js?cb=48a20c0d';
 import { notesAt } from '/trade/ext-notes.js?cb=4c76e786';
 
@@ -22,7 +22,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     const here = wallet(), btcFirst = prefer === 'btc' && session.btcSeen() && !session.known() && !here;
     return signInSheet(session, {
       pick: pickWalletSheet, first: btcFirst ? 'btc' : 'eth', here,
-      why: `Sign in to ${purpose}. One signature or a passkey; nothing to back up. It stays open in this tab until you close it or leave the site idle for 30 minutes.`,
+      why: `Sign in to ${purpose}. One signature or a passkey; nothing to back up. It stays open in your tacit.finance tabs until you close them, lock it, or leave the site idle for 30 minutes.`,
     });
   }
   function pickFor(k) {
@@ -299,6 +299,6 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       return { txid: String(txid || '').toLowerCase(), wallet: x.state?.provider === 'unisat' ? 'UniSat' : 'your Bitcoin wallet' };
     },
     get me() { return meState; },
-    lock() { session.lock(); meState = null; ctl?.refresh?.({ soft: true }); changed(); },
+    lock(o) { session.lock(o); meState = null; ctl?.refresh?.({ soft: true }); changed(); },
   };
 }

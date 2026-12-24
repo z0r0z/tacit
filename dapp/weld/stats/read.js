@@ -13,13 +13,16 @@ export const A = {
   points: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9',
   points2: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0',
   evmPool: '0x000000c2A20657CE25f2Ba99737933D031AFBEE9',
+  starfish: '0x000000000000001a8f86d612db457d7c0252a282',   // Starfish, the V2 pool (TacitBlocksV2): its ETH is in the chain contract itself
+  dai: '0x6B175474E89094C44Da98b954EedeAC495271d0F',
+  wsteth: '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0',
 };
 export const ID = { ceth: '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', tac: '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b' };
 export const ZERO32 = '0x' + '00'.repeat(32);
 const RELAYERS = new Set(['0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7', '0x7a0f0511e1dcf399c2f7bbe8414b6a0d1abc4331']);
 const OWN = new Set(['0x006cd14f36f65ecbb29b2519ccbe63a0dc8549f2', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8']);
 const TIMES_MAX = 400;
-const FROM = { main: 25998000, evm: { 8453: 51864014, 4663: 73991661 } };
+export const FROM = { main: 25998000, sf: 26645808, evm: { 8453: 51864014, 4663: 73991661 } };
 export const TOPIC = {
   wrap: '0xf5d1711d21af6f42622ab6237626933cefc42cc9f0663d81b7c4c7bc5ce99e44',
   leaves: '0x7783fb256f5b4e1d4d8b79583488756286326ae15d9997d4098ce5432ed2708b',
@@ -38,7 +41,7 @@ export const SEL = {
   tipHeight: '0x1fd4827a', blockHeight: '0x59a53331', nextLeafIndex: '0x0be4f422', crossOuts: '0xa6f8c9d6', consumed: '0x281d8cc9',
   attestedTip: '0x182f6171', totalSupply: '0x18160ddd', lockVBtc: '0x7cea1c1a', minted: '0xe2c2a40c', escrowTotal: '0xe06e89c9',
   attest: '0x0b36171c', anchorTip: '0x89fa7909', totalAllocated: '0x45f7f249', totalClaimed: '0xd54ad2a1',
-  lockSpent: '0x993ed045', lockRedeemed: '0xb5229671', outstandingCusd: '0xa42542c0',
+  lockSpent: '0x993ed045', lockRedeemed: '0xb5229671', outstandingCusd: '0xa42542c0', balanceOf: '0x70a08231', stEthPerToken: '0x035faf82',
 };
 export const CHAINS = {
   1: { rpc: ETH_LOG_NODES, bs: 'https://eth.blockscout.com', final: 75, slot: 12 },
@@ -48,6 +51,15 @@ export const CHAINS = {
 export const API = 'https://api.tacit.finance';
 const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 const TX_FINAL = 300;
+// What the Tacit pool held is read every PAST_STEP blocks (about a day) over the last PAST_DAILY of them and every seventh one before; at most PAST_MAX in one reading.
+const PAST_STEP = 7200, PAST_DAILY = 21, PAST_MAX = 40;
+// A list of record is read from a node's traces (see `traced`), TRACE_SPAN blocks a request (one that wide answers in about a second), for at most
+// `traceBudget` spans and `traceMs` milliseconds for an address in one reading: a long history is read over several readings. The one keyless node that
+// serves traces is many nodes behind one name. Some answer a span this wide at once; others refuse more than 100 blocks ("currently limited to 100 blocks")
+// and take so long over those that the request times out, so a narrower span is no way round them. A span that is refused or times out is asked again,
+// up to TRACE_TRIES points' worth (a refusal comes back at once and costs one, a timeout three), and then the node is left for the next reading.
+const TRACE_NODES = ['https://eth.drpc.org'];
+const TRACE_SPAN = 2000, TRACE_TRIES = 8;
 const BOARD_MAX = 500;
 const TIMED_MAX = 300;
 
@@ -86,7 +98,7 @@ const slimTx = (t, internal) => ({
   e: String(t.isError ?? '0'), m: lc(t.methodId || String(t.input || '').slice(0, 10)), c: internal ? t.callType || t.type || 'call' : 'call', ix: t.index ?? t.traceId ?? '',
 });
 
-export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200, getApi = null, logBudget = 12 } = {}) {
+export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200, getApi = null, logBudget = 12, traceBudget = 4, traceMs = 15e3 } = {}) {
   const COOL = 60e3;
   const eps = Object.fromEntries(Object.entries(CHAINS).map(([c, x]) => [c, x.rpc.map((url) => ({ url, cool: 0, span: Infinity }))]));
   const byHealth = (chain) => { const now = Date.now(), e = eps[chain]; return [...e.filter((x) => x.cool <= now), ...e.filter((x) => x.cool > now)]; };
@@ -216,10 +228,72 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     }
     throw last || new Error('no explorer answered');
   }
+  // What an address held at a past block of Ethereum. The public nodes serve no state that old without a key; the explorers do: Routescan's `balancehistory`
+  // (a decimal string), then Blockscout's `eth_get_balance` (hex).
+  async function heldAt(address, block) {
+    const [bs, rs] = EXPLORERS[1];
+    let last = null;
+    for (const url of [`${rs}?module=account&action=balancehistory&address=${address}&blockno=${block}`, `${bs}?module=account&action=eth_get_balance&address=${address}&block=${block}`]) {
+      try {
+        const r = await slot(() => fetchImpl(url, { signal: AbortSignal.timeout(20e3) }).then(async (res) => ({ status: res.status, body: await res.text() })));
+        const v = String(JSON.parse(r.body)?.result);
+        if (r.status === 200 && /^(0x[0-9a-f]+|\d+)$/i.test(v)) return BigInt(v);
+        last = new Error(`explorer answered ${r.status}`);
+      } catch (e) { last = e; }
+    }
+    throw last;
+  }
   const bsLogs = (chain, address, from) => listed(chain, (b) => `module=logs&action=getLogs&address=${address}&fromBlock=${b}&toBlock=latest&page=1&offset=1000`,
     (l) => num(l.blockNumber), (l) => `${lc(l.transactionHash)}:${num(l.logIndex || 0)}`, from);
-  const bsTxs = (chain, address, action, from) => listed(chain, (b) => `module=account&action=${action}&address=${address}&startblock=${b}&endblock=999999999&sort=asc&page=1&offset=1000`,
-    (t) => Number(t.blockNumber), (t) => { const s = slimTx(t, true); return `${s.h}:${s.ix}:${s.f}:${s.t}:${s.v}`; }, from);
+  const txQuery = (address, action) => (b) => `module=account&action=${action}&address=${address}&startblock=${b}&endblock=999999999&sort=asc&page=1&offset=1000`;
+  const txKey = (t) => { const s = slimTx(t, true); return `${s.h}:${s.ix}:${s.f}:${s.t}:${s.v}`; };
+  const bsTxs = (chain, address, action, from) => listed(chain, txQuery(address, action), (t) => Number(t.blockNumber), txKey, from);
+  // The list of record: the calls that moved ETH to or from an address over a span of blocks, and the transactions sent to it, read from a node's traces
+  // (`trace_filter`). The explorers' lists stand in for it, and both differ from the chain. Routescan leaves rows out (13 of the Tacit pool's in three days
+  // measured, 0.43 ETH) and counts a call made under a parent that reverted, so a router that asks the pool for a price by sending ETH in and reverting
+  // reads as ETH that came in. Blockscout's rows add up to the pool's change of balance to the wei, but it refuses a server's requests. The traces carry
+  // every call (over those three days the same rows as Blockscout's, to the wei) but mark only the call that itself reverted, not the calls under it: so
+  // every payment out is here, and a reverted price check still reads as ETH in, which the pool's past balances settle (see `settled`).
+  // A row is undated (`ts: null`). Requests go one at a time, spaced as the explorers' are. Throws when no trace node answers; one that fails is set aside
+  // as an explorer is, after the span has been asked again as TRACE_TRIES allows (counted per node, so two addresses read at once share the count).
+  const strikes = new Map();
+  let tchain = Promise.resolve();
+  const tslot = (fn) => { const p = tchain.then(fn); tchain = p.catch(() => {}).then(() => sleep(gapMs)); return p; };
+  async function traced(address, from, to) {
+    let last = null;
+    for (const node of TRACE_NODES) {
+      const left = () => { if ((aside.get(node) || 0) > Date.now()) throw Object.assign(new Error('trace node busy'), { left: true }); };
+      for (;;) {
+        try {
+          left();
+          const rows = [], seen = new Set();
+          for (const side of ['toAddress', 'fromAddress']) {
+            const j = await tslot(() => { left(); return post(node, { jsonrpc: '2.0', id: 1, method: 'trace_filter', params: [{ fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), [side]: [address] }] }, 30e3); });   // asked as its turn comes: not sent to a node left while it waited
+            if (!Array.isArray(j.result)) throw new Error('no traces');
+            for (const x of j.result) {
+              const a = x.action || {}, at = (x.traceAddress || []).join('_'), key = `${x.transactionHash}:${at}`;
+              if (x.type !== 'call' || seen.has(key)) continue;
+              seen.add(key);
+              const v = BigInt(a.value || '0x0');
+              if (at !== '' && (v === 0n || a.callType !== 'call')) continue;       // inside a transaction, only a call that carries ETH (not a delegatecall's frame)
+              rows.push({ h: lc(x.transactionHash), b: Number(x.blockNumber), ts: null, f: lc(a.from), t: lc(a.to), v: v.toString(), e: x.error ? '1' : '0', m: lc(String(a.input || '').slice(0, 10)), c: a.callType || 'call', ix: at });
+            }
+          }
+          strikes.set(node, 0);
+          return rows.sort((x, y) => x.b - y.b);
+        } catch (e) {
+          if (e.left) { last ||= e; break; }
+          last = e;
+          const slow = e.timeout || /time(d)? ?out/i.test(e.message || ''), refused = !slow && !!narrower(e, to - from + 1);
+          const spent = (strikes.get(node) || 0) + (slow ? 3 : refused ? 1 : TRACE_TRIES);
+          if (spent >= TRACE_TRIES) { strikes.set(node, 0); aside.set(node, Date.now() + 10 * 60e3); break; }
+          strikes.set(node, spent);
+          await sleep(gapMs * 5);
+        }
+      }
+    }
+    throw last;
+  }
 
   async function esplora(path) {
     let last = null;
@@ -230,9 +304,10 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   }
   const api = getApi || ((path) => fetchImpl(API + path, { signal: AbortSignal.timeout(15e3) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`API ${r.status}`)))));
 
-  async function read(keep = {}, { onPart = () => {} } = {}) {
-    const k = { v: 2, logs: { ...(keep.v === 2 ? keep.logs : {}) }, txs: { ...(keep.v === 2 ? keep.txs : {}) }, senders: { ...(keep.v === 2 ? keep.senders : {}) } };
-    const heads = {};
+  async function read(keep = {}, { onPart = () => {}, only = null } = {}) {
+    const k = { v: 2, logs: { ...(keep.v === 2 ? keep.logs : {}) }, txs: { ...(keep.v === 2 ? keep.txs : {}) }, senders: { ...(keep.v === 2 ? keep.senders : {}) }, past: [...((keep.v === 2 && keep.past) || [])] };
+    for (const n of Object.keys(k.txs)) if (n.endsWith(':r')) delete k.txs[n];   // records once kept from an explorer: the traces are the record now
+    const heads = {}, lists = {};   // lists: per transaction list, the block its record reaches, the head, and why the trace node stopped answering, if it did
     const head = (chain) => (heads[chain] ||= rpc(chain, 'eth_blockNumber', []).then((h) => Number(BigInt(h))));
 
     async function logsOf(name, chain, addresses, from, topics = null) {
@@ -258,12 +333,44 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       if (to - final >= start - 1) k.logs[name] = { to: to - final, items: all.filter((l) => l.b <= to - final) };
       return all;
     }
-    async function txsOf(name, action) {
-      const to = await head(1), kept = k.txs[name], start = kept ? kept.to + 1 : 0;
-      const fresh = (await bsTxs(1, A.pool, action, start)).map((t) => slimTx(t, action === 'txlistinternal'));
-      const all = [...(kept ? kept.items : []), ...fresh];
-      if (to - TX_FINAL >= start - 1) k.txs[name] = { to: to - TX_FINAL, items: all.filter((t) => t.b <= to - TX_FINAL) };
-      return all;
+    // An address's list of record (see `traced`), kept under `key` whole through its `to` and read on from there, `traceBudget` spans a reading, each row
+    // dated by its place between the times of its span's two ends (within a minute or so). Never throws: `whole` is the block the record now reaches, and
+    // `err` says why it stopped short of the head when a node would not answer.
+    async function recordOf(key, address, first) {
+      const to = await head(1), final = to - TX_FINAL, rec = k.txs[key] || { to: first - 1, items: [] }, spans = [], began = Date.now();
+      let whole = rec.to, err = null, fresh = [];
+      try {
+        for (let i = 0; whole < to && i < traceBudget && Date.now() - began < traceMs; i++) {
+          const a = whole + 1, b = Math.min(whole + TRACE_SPAN, to);
+          spans.push({ a, b, rows: await traced(address, a, b) });
+          whole = b;
+        }
+      } catch (e) { err = (e && e.message) || String(e); }
+      try {
+        const ends = [...new Set(spans.flatMap((x) => [x.a, x.b]))], at = new Map();
+        for (let i = 0; i < ends.length; i += 50) {
+          const part = ends.slice(i, i + 50), got = await batch(1, part.map((n) => ['eth_getBlockByNumber', ['0x' + n.toString(16), false]]));
+          part.forEach((n, j) => { const t = got[j]?.timestamp ? num(got[j].timestamp) : 0; if (t) at.set(n, t); });
+        }
+        fresh = await timed(spans.flatMap(({ a, b, rows }) => { const ta = at.get(a), tb = at.get(b); return rows.map((r) => ({ ...r, ts: ta && tb ? Math.round(ta + (tb - ta) * (b > a ? (r.b - a) / (b - a) : 0)) : null })); }), 1);
+        if (fresh.some((r) => !r.ts)) throw new Error('no block times');
+      } catch (e) { fresh = []; whole = rec.to; err = (e && e.message) || String(e); }
+      const rows = [...rec.items, ...fresh], keepTo = Math.min(whole, final);
+      if (keepTo > rec.to) k.txs[key] = { to: keepTo, items: rows.filter((t) => t.b <= keepTo) };
+      return { rows, whole, to, err };
+    }
+    // A transaction list is its part of the address's record (`rec`): the transactions sent to the address, or the calls inside a transaction. Where the
+    // record stops short of the head, the blocks past it stand in from whichever explorer answers, kept under `<name>` so they are not asked for again and
+    // dropped as the record passes them (a list kept before there was a record is such a stand-in whole).
+    async function txsOf(name, action, address, rec) {
+      const { rows, whole, to, err } = await rec(), final = to - TX_FINAL, top = action === 'txlist';
+      const mine = rows.filter((t) => (t.ix === '') === top);
+      lists[name] = { record: whole, head: to, ...(err ? { err } : {}) };
+      if (whole >= to) { delete k.txs[name]; return mine; }
+      const old = k.txs[name], start = Math.max(whole, old ? old.to : -1) + 1;
+      const rest = [...(old ? old.items : []), ...(await bsTxs(1, address, action, start)).map((t) => slimTx(t, !top))].filter((t) => t.b > whole);
+      if (final >= start - 1) k.txs[name] = { to: final, items: rest.filter((t) => t.b <= final) };
+      return [...mine, ...rest];
     }
     async function timed(items, chain) {
       const missing = [...new Set(items.filter((l) => !l.ts).map((l) => l.b))];
@@ -284,8 +391,11 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     const once = (fn) => { let p = null; return () => (p ||= fn()); };
     const main = once(() => logsOf('1', 1, [A.pool, A.engine, A.airdrop, A.evmPool], FROM.main));
     const tacMints = once(() => logsOf('tacmint', 1, [A.tac], FROM.main, [TOPIC.transfer, ZERO32]));
-    const poolTxs = once(() => txsOf('txlist', 'txlist'));
-    const internal = once(() => txsOf('internal', 'txlistinternal'));
+    const poolRec = once(() => recordOf('pool:t', A.pool, FROM.main)), sfRec = once(() => recordOf('sf:t', A.starfish, FROM.sf));
+    const poolTxs = once(() => txsOf('txlist', 'txlist', A.pool, poolRec));
+    const internal = once(() => txsOf('internal', 'txlistinternal', A.pool, poolRec));
+    const sfTxs = once(() => txsOf('sf-txlist', 'txlist', A.starfish, sfRec));
+    const sfInternal = once(() => txsOf('sf-internal', 'txlistinternal', A.starfish, sfRec));
     const of = (address, topic) => (ls) => ls.filter((l) => l.a === lc(address) && (!topic || l.t[0] === topic));
 
     async function senders(hashes) {
@@ -317,6 +427,42 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
           flows: [...ins.map((t) => [t.ts, BigInt(t.v)]), ...unlisted.map((l) => [l.ts, W(l.d, 0)]), ...outs.map((t) => [t.ts, -BigInt(t.v)])],
         },
       };
+    }
+
+    // Starfish holds its ETH in its own contract, so what it holds and what went in and out read as the Tacit pool's do: its balance, and the ETH its
+    // transaction lists show moving in and out (a deposit comes straight from an account, or through the zap or a deposit box; an exit is paid by the chain as
+    // its block lands). `moves` is the count of notes spent, from the leader's state when it answers. `assets`: what else its contract holds, each token's own
+    // balance of it (TAC, DAI and wstETH, 18 decimals each), with what one wstETH is in stETH; null when those reads fail, and the ETH figures stand.
+    async function readStarfish() {
+      const mine = SEL.balanceOf + word32(A.starfish);
+      const [held, direct, int_, st, tokens] = await Promise.all([rpc(1, 'eth_getBalance', [A.starfish, 'latest']).then(BigInt), sfTxs(), sfInternal(), api('/v2-beta/state').catch(() => null),
+        calls(1, [[A.tac, mine], [A.dai, mine], [A.wsteth, mine], [A.wsteth, SEL.stEthPerToken]]).then((xs) => xs.map(BigInt)).catch(() => null)]);
+      const at = lc(A.starfish), moved = (t) => t.e === '0' && BigInt(t.v) > 0n && t.c === 'call';
+      const ins = [...direct, ...int_].filter((t) => moved(t) && t.t === at).sort((a, b) => a.ts - b.ts), outs = int_.filter((t) => moved(t) && t.f === at);
+      const sum = (xs) => xs.reduce((n, t) => n + BigInt(t.v), 0n), spent = Number(st?.nullifiers);
+      return {
+        held, inWei: sum(ins), outWei: sum(outs), deposits: ins.length, withdrawals: outs.length, moves: Number.isFinite(spent) ? spent : null,
+        assets: tokens ? { tac: tokens[0], dai: tokens[1], wsteth: tokens[2], wstRate: tokens[3] } : null,
+        lastAt: ins.length ? ins.at(-1).ts : null,
+        series: { ins: ins.map((t) => [t.ts, BigInt(t.v)]), flows: [...ins.map((t) => [t.ts, BigInt(t.v)]), ...outs.map((t) => [t.ts, -BigInt(t.v)])] },
+      };
+    }
+
+    // What the Tacit pool held at past blocks (see PAST_STEP), read from the chain's own state through an explorer (`heldAt`). The explorers' lists the flows
+    // come from can miss a payment out, and a balance cannot: the line of what was private is settled against these (see `settled`). The newest are read first;
+    // a block no explorer answered for is asked again next time, and what was read is kept, since a past balance does not change.
+    async function readPast() {
+      const to = (await head(1)) - TX_FINAL, have = new Set(k.past.map((m) => m.b)), want = [];
+      for (let b = Math.ceil(FROM.main / PAST_STEP) * PAST_STEP; b <= to; b += PAST_STEP) {
+        if (!have.has(b) && (b > to - PAST_DAILY * PAST_STEP || b % (7 * PAST_STEP) === 0)) want.push(b);
+      }
+      const fresh = [];
+      for (const b of want.reverse().slice(0, PAST_MAX)) {
+        try { fresh.push({ b, v: (await heldAt(A.pool, b)).toString() }); } catch { break; }
+      }
+      k.past = (await timed([...k.past, ...fresh].sort((x, y) => x.b - y.b), 1)).filter((m) => m.ts);
+      if (!k.past.length && want.length) throw new Error('no explorer gave a past balance');
+      return { v1: k.past.map((m) => [m.ts, BigInt(m.v)]) };
     }
 
     async function readDevices() {
@@ -418,42 +564,71 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       };
     }
 
-    const parts = { eth: readEth, dev: readDevices, btc: readBtc, tac: readTac, pts: readPoints, link: readLink };
+    const parts = { eth: readEth, dev: readDevices, sf: readStarfish, past: readPast, btc: readBtc, tac: readTac, pts: readPoints, link: readLink };
     const reading = { at: Date.now(), errors: {} };
-    await Promise.all(Object.entries(parts).map(([name, fn]) => fn().then(
+    // `only`: the parts to read (the page asks for Starfish and the past balances alone when the shared reading it was given has none)
+    await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(([name, fn]) => fn().then(
       (v) => { reading[name] = v; onPart(name, v); },
       (e) => { reading[name] = null; reading.errors[name] = (e && e.message) || String(e); onPart(name, null, e); },
     )));
     reading.block = await head(1).catch(() => null);
     reading.partial = Object.keys(reading.errors).length > 0;
+    if (Object.keys(lists).length) reading.lists = lists;
     return { reading, keep: k };
   }
 
   return { read, rpc, calls, getLogs };
 }
 
-export function privateEth(eth, dev) {
+// Starfish (`sf`, when it was read) comes first: it is the pool deposits go into now.
+export function privateEth(eth, dev, sf = null, past = null) {
   const pools = [
+    ...(sf ? [{ id: 'sf', held: sf.held, inWei: sf.inWei, outWei: sf.outWei, deposits: sf.deposits, withdrawals: sf.withdrawals, moves: sf.moves }] : []),
     ...(eth ? [{ id: 'v1', held: eth.held, inWei: eth.inWei, outWei: eth.outWei, deposits: eth.deposits, withdrawals: null, moves: null }] : []),
     ...(dev || []).map((d) => ({ id: d.chain, held: d.bal, inWei: d.dep, outWei: d.wd, deposits: d.nd, withdrawals: d.nw, moves: d.moves })),
   ];
   const sum = (key, ok) => pools.filter((p) => p[ok] != null).reduce((s, p) => s + BigInt(p[key]), 0n);
-  const times = [eth?.lastAt, ...(dev || []).map((d) => d.lastAt)].filter(Boolean);
-  const series = (key) => [...(eth?.series[key] || []), ...(dev || []).flatMap((d) => d.series?.[key] || [])];
+  const times = [sf?.lastAt, eth?.lastAt, ...(dev || []).map((d) => d.lastAt)].filter(Boolean);
+  const series = (key) => [...(sf?.series?.[key] || []), ...(eth?.series[key] || []), ...(dev || []).flatMap((d) => d.series?.[key] || [])];
   return {
     pools,
     held: sum('held', 'held'), inWei: sum('inWei', 'inWei'), outWei: sum('outWei', 'outWei'),
     deposits: pools.filter((p) => p.inWei != null).reduce((s, p) => s + p.deposits, 0),
     lastAt: times.length ? Math.max(...times) : null,
     unread: { held: pools.filter((p) => p.held == null).map((p) => p.id), flow: pools.filter((p) => p.inWei == null).map((p) => p.id) },
-    series: { ins: series('ins'), flows: series('flows') },
+    series: { ins: series('ins'), flows: [...(sf?.series?.flows || []), ...settled(eth?.series?.flows, past?.v1), ...(dev || []).flatMap((d) => d.series?.flows || [])] },
   };
+}
+
+// A pool's flows, settled against what it really held. `marks` are [time, balance] pairs read from the chain's own state. Between two marks the pool's balance
+// changed by a known amount, and the recorded flows of that span may add up to something else (a payment out an explorer's list never gave). The span's
+// payments out are then scaled until the span adds up, or, where that cannot be done (none recorded, or ETH in is what is missing), one more movement at the
+// mark makes up the difference. The line so passes through every mark, and what the lists missed shows in the span it happened in, not as one step at
+// "now". Flows after the last mark, and all of them when there are no marks, stand as recorded.
+export function settled(flows, marks) {
+  if (!flows?.length || !marks?.length) return flows || [];
+  const ev = flows.filter(([t]) => t).map(([t, v]) => [t, BigInt(v)]).sort((a, b) => a[0] - b[0]), out = flows.filter(([t]) => !t);
+  let i = 0, was = 0n;
+  for (const [t, v] of [...marks].sort((a, b) => a[0] - b[0])) {
+    const change = BigInt(v) - was, from = i;
+    let inn = 0n, paid = 0n, net = 0n;
+    for (; i < ev.length && ev[i][0] <= t; i++) { if (ev[i][1] > 0n) inn += ev[i][1]; else paid -= ev[i][1]; }
+    const owed = inn - change;                                   // what the pool paid out in this span, by its balances
+    for (let j = from; j < i; j++) {
+      const x = ev[j][1] < 0n && paid > 0n && owed >= 0n ? (ev[j][1] * owed) / paid : ev[j][1];
+      out.push([ev[j][0], x]); net += x;
+    }
+    if (net !== change) out.push([t, change - net]);
+    was = BigInt(v);
+  }
+  for (; i < ev.length; i++) out.push(ev[i]);
+  return out;
 }
 
 export function mergeReadings(older, newer) {
   if (!older) return newer;
   const out = { ...newer, errors: { ...newer.errors }, stale: [...(newer.stale || [])], staleAt: newer.stale?.length ? newer.staleAt ?? null : null };
-  for (const name of ['eth', 'dev', 'btc', 'tac', 'pts', 'link']) {
+  for (const name of ['eth', 'dev', 'sf', 'past', 'btc', 'tac', 'pts', 'link']) {
     if (newer[name] == null && older[name] != null) {
       out[name] = older[name];
       out.stale.push(name);

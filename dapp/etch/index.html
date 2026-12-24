@@ -25,7 +25,7 @@
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <!-- preload-roots: /etch/app.js | | /trade/btc.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/etch/app.js?cb=9a021362">
+<link rel="modulepreload" href="/etch/app.js?cb=e5150d67">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -542,14 +542,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 /* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
    its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
-   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
-   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
-:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. One page has a ground of its own and is left out: FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
   --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
   --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  :root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
     --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
     --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
   }
@@ -733,18 +732,18 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </div>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/trade/btc.js?cb=31772660">
-<link rel="modulepreload" href="/trade/btc-session.js?cb=775a3824">
+<link rel="modulepreload" href="/trade/btc.js?cb=5e66d717">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=aa451feb">
 <link rel="modulepreload" href="/evm-account.js">
-<link rel="modulepreload" href="/tab-key.js?cb=a92db6f2">
+<link rel="modulepreload" href="/tab-key.js?cb=1c295b88">
 <link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
-<link rel="modulepreload" href="/trade/sign-in.js?cb=36c51eb5">
+<link rel="modulepreload" href="/trade/sign-in.js?cb=976621ef">
 <link rel="modulepreload" href="/sign-wait.js?cb=ab42ced1">
 <link rel="modulepreload" href="/metrics.js?cb=48a20c0d">
 <link rel="modulepreload" href="/trade/ext-notes.js?cb=4c76e786">
 </template>
 <!-- warm:end -->
 <div class="sr" id="live" role="status" aria-live="polite"></div>
-<script type="module" src="/etch/app.js?cb=9a021362"></script>
+<script type="module" src="/etch/app.js?cb=e5150d67"></script>
 </body>
 </html>
