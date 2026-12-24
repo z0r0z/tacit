@@ -3,8 +3,9 @@
 // thread (the first screen's coins are part of it, and the page is not held up), and after the page has loaded where it is not.
 import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=223362fc';
 
-const WORKER_URL = '/lander/worker.js?cb=6ee734e1', PLAYER = '/lander/player.js?cb=bdcb9985';
-const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
+const WORKER_URL = '/lander/worker.js?cb=f3284c97', PLAYER = '/lander/player.js?cb=393db703';
+const band = document.getElementById('how');
+let canvas = document.getElementById('ld-c'), fit = null;       // the canvas is given away to the worker: if that fails, a fresh one takes its place (start)
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -25,17 +26,24 @@ function start() {
   const go = (post, surface, moved) => { send = post; canvas.classList.remove('wait'); post({ type: 'add', open: opened(), canvas: surface, drift: !!moved, still: STILL.matches, near, at, ...size() }, moved); };
   const here = () => whenLoaded(() => import(PLAYER).then((m) => go((msg) => m.handle(msg), canvas)).catch(() => {}));
   if (typeof Worker !== 'function' || !canvas.transferControlToOffscreen) return here();
-  let worker = null, over = false;
-  const fail = () => { if (over) return; over = true; clearTimeout(timer); worker?.terminate(); here(); };
-  const timer = setTimeout(fail, 8000);
-  try { worker = new Worker(WORKER_URL, { type: 'module' }); } catch { return fail(); }
-  worker.onerror = fail;
-  worker.onmessage = (e) => {
-    if (e.data !== 'ready' || over) return;
-    over = true; clearTimeout(timer); worker.onerror = null;
-    const surface = canvas.transferControlToOffscreen();
-    go((msg, moved) => worker.postMessage(msg, moved || []), surface, [surface]);
+  // The worker is given the canvas at once, not when it says it is ready: the page is busy starting the app just then, and the coins would wait for it.
+  // What is sent before the worker has loaded waits there for it. If it never loads, the canvas went with it: a fresh one is drawn on the page.
+  let worker = null, over = false, given = false;
+  const fail = () => {
+    if (over) return;
+    over = true; clearTimeout(timer); worker?.terminate(); send = null;
+    if (given) { const fresh = canvas.cloneNode(false); fit?.unobserve(canvas); canvas.replaceWith(fresh); canvas = fresh; fit?.observe(canvas); }
+    here();
   };
+  const timer = setTimeout(fail, 8000);
+  try {
+    worker = new Worker(WORKER_URL, { type: 'module' });
+    worker.onerror = fail;
+    worker.onmessage = (e) => { if (e.data === 'ready' && !over) { over = true; clearTimeout(timer); worker.onerror = null; } };
+    const surface = canvas.transferControlToOffscreen();
+    given = true;
+    go((msg, moved) => worker.postMessage(msg, moved || []), surface, [surface]);
+  } catch { fail(); }
 }
 
 function whenLoaded(f) { if (document.readyState === 'complete') f(); else addEventListener('load', f, { once: true }); }
@@ -152,8 +160,12 @@ if (band && canvas && steps.length) {
   addEventListener('keydown', onArrow);
   addEventListener('resize', onScroll);
   // the words too: the picture is there before their fonts are, and they say where it may be
-  const fit = new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); });
+  fit = new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); });
   fit.observe(canvas); fit.observe(words);
   new IntersectionObserver((es) => { near = es.at(-1).isIntersecting; if (near) start(); send?.({ near }); onScroll(); }, { rootMargin: '400px 0px' }).observe(band);
   scrolled();
+  // A page opened on the story (its first screen is part of it) starts the picture now. The watcher above says so only once the page has had
+  // a turn to draw, and the app's own script runs before that.
+  const box = band.getBoundingClientRect();
+  if (box.height > 0 && box.top < innerHeight + 400 && box.bottom > -400) { near = true; start(); }
 }
