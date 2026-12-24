@@ -252,7 +252,7 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 /* the wallet's own tacit2 address on Receive (wallet/tacit2-id.js) */
 .sfc-id h3 { display: flex; justify-content: space-between; gap: 8px; }
 .sfc-id .t2-net { color: var(--kem); letter-spacing: .08em; }
-.sfc-id code { display: block; margin: 0 0 8px; font: inherit; font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+.sfc-id code { display: block; max-height: 7.2em; overflow-y: auto; margin: 0 0 8px; padding: 8px 10px; font: inherit; font-size: 11px; line-height: 1.55; color: var(--ink); word-break: break-all; user-select: all; border: 1px solid var(--hair-2); border-radius: 12px; }
 .sfc-id .t2-row { justify-content: space-between; align-items: center; font-size: 12px; color: var(--mute); }
 .sfc-id .t2-row b { font-weight: 500; color: var(--ink); }
 .sfc-id .t2-row button { min-height: 30px; }
@@ -485,7 +485,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=ae66d778">
+<link rel="modulepreload" href="/starfish/card.js?cb=0b455e6d">
 <link rel="modulepreload" href="/private-route.js?cb=10220310">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -493,7 +493,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=531b4c28">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=45732cb0">
-<link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=e9b94ff4">
+<link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=b75e7d3b">
 <link rel="modulepreload" href="/starfish/glyphs.js?cb=eec4f845">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
@@ -677,6 +677,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 </footer>
 <script type="module" src="/starfish/glyphs.js?cb=eec4f845" async></script>
 <script type="module" src="/starfish/tracker.js?cb=d6f1d707"></script>
-<script type="module" src="/starfish/card.js?cb=ae66d778"></script>
+<script type="module" src="/starfish/card.js?cb=0b455e6d"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@ import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.j
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=531b4c28';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=45732cb0';
-import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
+import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');

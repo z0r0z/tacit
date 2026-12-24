@@ -9,7 +9,7 @@ import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/st
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=fdbbff1e';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
-import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
+import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
