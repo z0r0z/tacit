@@ -2267,6 +2267,7 @@ function frontStatsBody(body) {
   if (j.eth?.series) j.eth.series = { ins: tail(j.eth.series.ins) };
   if (j.sf?.series) j.sf.series = { ins: tail(j.sf.series.ins) };
   delete j.past;   // the Tacit pool's past balances: only the stats page's chart reads them
+  delete j.lists;  // how far each transaction list's record reaches: for whoever checks the reading
   if (Array.isArray(j.dev)) j.dev = j.dev.map((d) => (d && d.series ? { ...d, series: { ins: tail(d.series.ins) } } : d));
   if (j.link?.times) j.link.times = trim(j.link.times);
   if (j.tac?.times) j.tac.times = trim(j.tac.times);

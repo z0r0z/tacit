@@ -53,6 +53,8 @@ const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.co
 const TX_FINAL = 300;
 // What the Tacit pool held is read every PAST_STEP blocks (about a day) over the last PAST_DAILY of them and every seventh one before; at most PAST_MAX in one reading.
 const PAST_STEP = 7200, PAST_DAILY = 21, PAST_MAX = 40;
+// Pages of one list asked of the explorer of record in one reading: a long list is read over several readings, not in one burst the explorer would refuse.
+const RECORD_PAGES = 8;
 const BOARD_MAX = 500;
 const TIMED_MAX = 300;
 
@@ -246,22 +248,23 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   // thing: Blockscout marks a call made under a parent that reverted as failed ("Parent reverted") and lists every call; Routescan marks only the call that
   // itself failed and leaves some rows out. A router that asks a pool for a price by sending ETH in and reverting so reads, on Routescan, as ETH that came
   // in. Measured over three days of the Tacit pool, Blockscout's rows add up to the pool's change of balance to the wei. So only these rows are kept.
-  // Never throws: `done` says the list was read to its end; otherwise it is whole through block `upto` (the explorer grew busy, and is set aside).
+  // Never throws: `done` says the list was read to its end; otherwise it is whole through block `upto`: RECORD_PAGES were read, or the explorer would not
+  // answer (`err` says how, and it is set aside).
   async function recordTxs(chain, address, action, from) {
     const base = EXPLORERS[chain][0], query = txQuery(address, action), rows = [], seen = new Set();
-    let upto = from - 1;
+    let upto = from - 1, err = null;
     const off = () => (aside.get(base) || 0) > Date.now();
     try {
-      for (let block = from, i = 0; i < 400; i++) {
+      for (let block = from, i = 0; i < RECORD_PAGES; i++) {
         const items = await getJson(`${base}?${query(block)}`, off);
         let added = 0;
         for (const x of items) { const k = txKey(x); if (!seen.has(k)) { seen.add(k); rows.push(x); added++; } }
-        if (items.length < 1000 || !added) return { rows, done: true, upto };
+        if (items.length < 1000 || !added) return { rows, done: true, upto, err };
         block = Number(items.at(-1).blockNumber);                // its rows may run on into the next page: whole through the block before
         upto = block - 1;
       }
-    } catch { aside.set(base, Date.now() + 10 * 60e3); }
-    return { rows: rows.filter((x) => Number(x.blockNumber) <= upto), done: false, upto };
+    } catch (e) { err = (e && e.message) || String(e); aside.set(base, Date.now() + 10 * 60e3); }
+    return { rows: rows.filter((x) => Number(x.blockNumber) <= upto), done: false, upto, err };
   }
 
   async function esplora(path) {
@@ -275,7 +278,7 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
 
   async function read(keep = {}, { onPart = () => {}, only = null } = {}) {
     const k = { v: 2, logs: { ...(keep.v === 2 ? keep.logs : {}) }, txs: { ...(keep.v === 2 ? keep.txs : {}) }, senders: { ...(keep.v === 2 ? keep.senders : {}) }, past: [...((keep.v === 2 && keep.past) || [])] };
-    const heads = {};
+    const heads = {}, lists = {};   // lists: per transaction list, the block its record reaches, the head, and why the explorer of record stopped answering, if it did
     const head = (chain) => (heads[chain] ||= rpc(chain, 'eth_blockNumber', []).then((h) => Number(BigInt(h))));
 
     async function logsOf(name, chain, addresses, from, topics = null) {
@@ -309,6 +312,7 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       const to = await head(1), final = to - TX_FINAL, slim = (t) => slimTx(t, action === 'txlistinternal');
       const rec = k.txs[`${name}:r`] || { to: -1, items: [] }, got = await recordTxs(1, address, action, rec.to + 1);
       const recRows = [...rec.items, ...got.rows.map(slim)], whole = got.done ? to : got.upto, keepTo = Math.min(whole, final);
+      lists[name] = { record: whole, head: to, ...(got.err ? { err: got.err } : {}) };
       if (keepTo > rec.to) k.txs[`${name}:r`] = { to: keepTo, items: recRows.filter((t) => t.b <= keepTo) };
       if (got.done) { delete k.txs[name]; return recRows; }
       const old = k.txs[name], start = Math.max(whole, old ? old.to : -1) + 1;
@@ -516,6 +520,7 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     )));
     reading.block = await head(1).catch(() => null);
     reading.partial = Object.keys(reading.errors).length > 0;
+    if (Object.keys(lists).length) reading.lists = lists;
     return { reading, keep: k };
   }
 

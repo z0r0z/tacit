@@ -132,6 +132,7 @@ function world() {
         // the two explorers differ as the real ones do: a call under a reverted parent (`reverted`) is failed on Blockscout and fine on Routescan, which also leaves some rows out (`bsOnly`)
         const from = Number(q.get('startblock')), list = q.get('action') === 'txlist' ? txs : internal, of = lc(q.get('address')), rs = /routescan/.test(u.host);
         result = list.filter((t) => Number(t.blockNumber) >= from && (lc(t.to) === of || lc(t.from) === of) && !(rs && t.bsOnly))
+          .sort((a, b) => Number(a.blockNumber) - Number(b.blockNumber)).slice(0, 1000)      // oldest first, a thousand rows a page, as asked
           .map(({ reverted, bsOnly, ...t }) => (reverted ? { ...t, isError: rs ? '0' : '1', ...(rs ? {} : { errCode: 'Parent reverted' }) } : t));
       }
       return res(200, { status: result.length ? '1' : '0', message: result.length ? 'OK' : 'No records found', result });
@@ -338,7 +339,8 @@ test('stats reading: Starfish is read as the Tacit pool is, and private ETH coun
   assert.equal(t.series.flows.reduce((n, [, v]) => n + v, 0n), t.held, 'the whole still adds up to what is held');
   // read alone, as the page does when the shared reading it was given has none
   const alone = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({}, { only: ['sf'] });
-  assert.deepEqual(Object.keys(alone.reading).filter((k) => !['at', 'errors', 'block', 'partial'].includes(k)), ['sf']);
+  assert.deepEqual(Object.keys(alone.reading).filter((k) => !['at', 'errors', 'block', 'partial', 'lists'].includes(k)), ['sf']);
+  assert.deepEqual(Object.keys(alone.reading.lists), ['sf-txlist', 'sf-internal'], 'and says how far its two lists are of record');
   assert.equal(alone.reading.sf.held, r.sf.held);
   // merged under a newer shared reading that has no Starfish part, it is carried and marked
   const merged = mergeReadings({ at: 1000, errors: {}, sf: r.sf }, { at: 2000, errors: {}, eth: r.eth });
@@ -518,12 +520,37 @@ test('stats reading: transaction lists are kept from Blockscout alone; Routescan
   assert.deepEqual(first.reading.errors, {}, 'with Blockscout busy the reading is still made');
   assert.equal(net(first.reading), 18n * E / 10n - 2n * E / 10n + 5n * E, 'from Routescan, which counts the reverted 5 ETH and misses the 0.07 ETH paid out');
   assert.ok(!first.keep.txs['internal:r'] && first.keep.txs.internal.items.length > 0, 'its rows are kept only as a stand-in, not as the record');
+  assert.ok(first.reading.lists.internal.record === -1 && /busy/.test(first.reading.lists.internal.err), 'and the reading says the record has not begun, and why');
   x.explorerDown = false;
   const second = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read(first.keep);
   assert.deepEqual(second.reading.errors, {});
   assert.equal(net(second.reading), 18n * E / 10n - 2n * E / 10n - 7n * E / 100n, 'once Blockscout answers, the reverted call is not ETH in and the payment out is counted');
   assert.equal(second.reading.eth.outWei, 2n * E / 10n + 7n * E / 100n, 'so Withdrawn is whole');
   assert.ok(second.keep.txs['internal:r'].items.length > 0 && !second.keep.txs.internal && !second.keep.txs.txlist, 'the record is kept, and the stand-in rows are dropped');
+  assert.ok(second.reading.lists.internal.record === second.reading.lists.internal.head && !second.reading.lists.internal.err, 'and the reading says the record reaches the head');
   const cold = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
   assert.equal(net(cold.reading), net(second.reading), 'the same as a reading from nothing');
+});
+
+test('stats reading: a long list is read from Blockscout a few pages a reading, and no row is lost or counted twice where a page ends', async () => {
+  const x = world(), E = 10n ** 18n, at = (n) => 26_000_000 - 1_900 + n, N = 8600, each = 10n ** 12n;
+  populate(x, 1);
+  // 8,600 small payments in, five to a block, so every page of a thousand ends inside a block
+  for (let i = 0; i < N; i++) {
+    const b = at(Math.floor(i / 5));
+    x.internal.push({ transactionHash: '0x' + (0xf00000 + i).toString(16).padStart(64, '0'), index: String(i % 5), from: '0x' + '9d'.repeat(20), to: lc(A.pool), value: String(each), callType: 'call', isError: '0', timeStamp: String(T0 + (b - 26_000_000) * 12), blockNumber: String(b) });
+  }
+  const net = (r) => r.eth.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), want = 18n * E / 10n - 2n * E / 10n + BigInt(N) * each;
+  const first = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
+  assert.deepEqual(first.reading.errors, {});
+  const l1 = first.reading.lists.internal;
+  assert.ok(l1.record > at(0) && l1.record < l1.head && !l1.err, `the first reading takes the record part of the way (${JSON.stringify(l1)})`);
+  assert.equal(net(first.reading), want, 'and the rest stands in, each row once');
+  const pages = x.calls.explorer.filter((q) => /eth\.blockscout/.test(q) && /txlistinternal/.test(q) && q.toLowerCase().includes(lc(A.pool))).length;
+  const second = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read(first.keep);
+  const l2 = second.reading.lists.internal;
+  assert.ok(l2.record === l2.head && !second.keep.txs.internal, `the next reading finishes it and drops the stand-in (${JSON.stringify(l2)})`);
+  assert.equal(net(second.reading), want, 'with the same total');
+  assert.equal(new Set(second.keep.txs['internal:r'].items.map((t) => `${t.h}:${t.ix}`)).size, second.keep.txs['internal:r'].items.length, 'and no row kept twice');
+  assert.ok(pages >= 8 && pages <= 18, `eight pages of the record in the first reading, then the stand-in's (${pages})`);
 });
