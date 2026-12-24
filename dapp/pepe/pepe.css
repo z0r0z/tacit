@@ -185,4 +185,4 @@ html[data-page="pepe"] .tt-more a { font: 500 15px/1.3 var(--sans); color: var(-
 html[data-page="pepe"] .tt-tag span { display: inline-flex; align-items: center; gap: 7px; }
 html[data-page="pepe"] .tt-ic { display: block; width: 15px; height: 15px; margin: -3px 0 -3px -3px; border-radius: 50%; }
 html[data-page="pepe"] .tt-out { display: flex; flex-wrap: wrap; gap: 8px 24px; }
-html[data-page="pepe"] .tt-fine { max-width: 62em; margin: 34px 0 0; font: 400 13px/1.5 var(--sans); color: var(--mute); }
+html[data-page="pepe"] .tt-fine { grid-column: 1 / -1; max-width: 62em; margin: 0; font: 400 13px/1.5 var(--sans); color: var(--mute); }
