@@ -65,6 +65,9 @@ html[data-page="spx"] .tide .td-sea h2 { padding: 18px 22px 20px; font: 400 clam
 html[data-page="spx"] .tide .td-sea h2 span { margin-bottom: 10px; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; color: var(--tt-band-mute); }
 html[data-page="spx"] .tide .td-sea h2 .td-nb { font-weight: 400; font-style: italic; color: var(--ac); }
 html[data-page="spx"] .tide .td-in { gap: 14px; padding: 20px 22px 22px; }
+/* the V1 card's button sits under its words, on the left: the help button floats over the right edge */
+html[data-page="spx"] .tide .td-bar { flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px 22px 18px; }
+html[data-page="spx"] .tide .td-bar > div { flex: none; }
 html[data-page="spx"] .tide .td-bar + .td-in:not(:has(> :not(:empty, [hidden]))) { display: none; }
 html[data-page="spx"] .tide p { color: var(--mute); }
 html[data-page="spx"] .tide b { font-weight: 600; }
