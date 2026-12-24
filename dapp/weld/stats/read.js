@@ -191,9 +191,10 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
     chain_ = p.catch(() => {}).then(() => sleep(gapMs));
     return p;
   }
-  async function getJson(url) {
+  // `off`: asked as the request's turn comes; when it says so the request is not sent (its explorer was set aside while this one waited).
+  async function getJson(url, off = null) {
     for (let i = 0; ; i++) {
-      const r = await slot(() => fetchImpl(url, { signal: AbortSignal.timeout(30e3) }).then(async (res) => ({ status: res.status, body: await res.text() })));
+      const r = await slot(() => { if (off && off()) throw new Error('explorer busy'); return fetchImpl(url, { signal: AbortSignal.timeout(30e3) }).then(async (res) => ({ status: res.status, body: await res.text() })); });
       let j = null;
       try { j = JSON.parse(r.body); } catch { }
       const busy = r.status === 429 || /too many requests|rate limit/i.test(`${j?.message || ''} ${typeof j?.result === 'string' ? j.result : ''}`);
@@ -238,8 +239,30 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   }
   const bsLogs = (chain, address, from) => listed(chain, (b) => `module=logs&action=getLogs&address=${address}&fromBlock=${b}&toBlock=latest&page=1&offset=1000`,
     (l) => num(l.blockNumber), (l) => `${lc(l.transactionHash)}:${num(l.logIndex || 0)}`, from);
-  const bsTxs = (chain, address, action, from) => listed(chain, (b) => `module=account&action=${action}&address=${address}&startblock=${b}&endblock=999999999&sort=asc&page=1&offset=1000`,
-    (t) => Number(t.blockNumber), (t) => { const s = slimTx(t, true); return `${s.h}:${s.ix}:${s.f}:${s.t}:${s.v}`; }, from);
+  const txQuery = (address, action) => (b) => `module=account&action=${action}&address=${address}&startblock=${b}&endblock=999999999&sort=asc&page=1&offset=1000`;
+  const txKey = (t) => { const s = slimTx(t, true); return `${s.h}:${s.ix}:${s.f}:${s.t}:${s.v}`; };
+  const bsTxs = (chain, address, action, from) => listed(chain, txQuery(address, action), (t) => Number(t.blockNumber), txKey, from);
+  // An address's transaction list from the explorer of record, the chain's first (Blockscout), on from a block. The two explorers do not list the same
+  // thing: Blockscout marks a call made under a parent that reverted as failed ("Parent reverted") and lists every call; Routescan marks only the call that
+  // itself failed and leaves some rows out. A router that asks a pool for a price by sending ETH in and reverting so reads, on Routescan, as ETH that came
+  // in. Measured over three days of the Tacit pool, Blockscout's rows add up to the pool's change of balance to the wei. So only these rows are kept.
+  // Never throws: `done` says the list was read to its end; otherwise it is whole through block `upto` (the explorer grew busy, and is set aside).
+  async function recordTxs(chain, address, action, from) {
+    const base = EXPLORERS[chain][0], query = txQuery(address, action), rows = [], seen = new Set();
+    let upto = from - 1;
+    const off = () => (aside.get(base) || 0) > Date.now();
+    try {
+      for (let block = from, i = 0; i < 400; i++) {
+        const items = await getJson(`${base}?${query(block)}`, off);
+        let added = 0;
+        for (const x of items) { const k = txKey(x); if (!seen.has(k)) { seen.add(k); rows.push(x); added++; } }
+        if (items.length < 1000 || !added) return { rows, done: true, upto };
+        block = Number(items.at(-1).blockNumber);                // its rows may run on into the next page: whole through the block before
+        upto = block - 1;
+      }
+    } catch { aside.set(base, Date.now() + 10 * 60e3); }
+    return { rows: rows.filter((x) => Number(x.blockNumber) <= upto), done: false, upto };
+  }
 
   async function esplora(path) {
     let last = null;
@@ -278,12 +301,20 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       if (to - final >= start - 1) k.logs[name] = { to: to - final, items: all.filter((l) => l.b <= to - final) };
       return all;
     }
+    // A transaction list is kept in two parts. `<name>:r` is the record: rows the explorer of record gave (see `recordTxs`), whole through its `to`, on
+    // from which each reading asks. When that explorer cannot be read to the head, the blocks past the record stand in from whichever explorer answers,
+    // kept under `<name>` so they are not asked for again, and dropped once the record has passed them (a list kept before there was a record is such a
+    // stand-in whole, so the record is read from the start once, over as many readings as the explorer takes).
     async function txsOf(name, action, address = A.pool) {
-      const to = await head(1), kept = k.txs[name], start = kept ? kept.to + 1 : 0;
-      const fresh = (await bsTxs(1, address, action, start)).map((t) => slimTx(t, action === 'txlistinternal'));
-      const all = [...(kept ? kept.items : []), ...fresh];
-      if (to - TX_FINAL >= start - 1) k.txs[name] = { to: to - TX_FINAL, items: all.filter((t) => t.b <= to - TX_FINAL) };
-      return all;
+      const to = await head(1), final = to - TX_FINAL, slim = (t) => slimTx(t, action === 'txlistinternal');
+      const rec = k.txs[`${name}:r`] || { to: -1, items: [] }, got = await recordTxs(1, address, action, rec.to + 1);
+      const recRows = [...rec.items, ...got.rows.map(slim)], whole = got.done ? to : got.upto, keepTo = Math.min(whole, final);
+      if (keepTo > rec.to) k.txs[`${name}:r`] = { to: keepTo, items: recRows.filter((t) => t.b <= keepTo) };
+      if (got.done) { delete k.txs[name]; return recRows; }
+      const old = k.txs[name], start = Math.max(whole, old ? old.to : -1) + 1;
+      const rest = [...(old ? old.items : []), ...(await bsTxs(1, address, action, start)).map(slim)].filter((t) => t.b > whole);
+      if (final >= start - 1) k.txs[name] = { to: final, items: rest.filter((t) => t.b <= final) };
+      return [...recRows, ...rest];
     }
     async function timed(items, chain) {
       const missing = [...new Set(items.filter((l) => !l.ts).map((l) => l.b))];

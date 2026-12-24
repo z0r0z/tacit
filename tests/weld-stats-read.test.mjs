@@ -128,7 +128,12 @@ function world() {
       }
       let result = [];
       if (q.get('module') === 'logs') { const from = Number(q.get('fromBlock')); result = logs[chain].filter((l) => lc(l.address) === lc(q.get('address')) && Number(BigInt(l.blockNumber)) >= from).map((l) => ({ ...l, timeStamp: l.blockTimestamp })); }
-      else { const from = Number(q.get('startblock')), list = q.get('action') === 'txlist' ? txs : internal, of = lc(q.get('address')); result = list.filter((t) => Number(t.blockNumber) >= from && (lc(t.to) === of || lc(t.from) === of)); }
+      else {
+        // the two explorers differ as the real ones do: a call under a reverted parent (`reverted`) is failed on Blockscout and fine on Routescan, which also leaves some rows out (`bsOnly`)
+        const from = Number(q.get('startblock')), list = q.get('action') === 'txlist' ? txs : internal, of = lc(q.get('address')), rs = /routescan/.test(u.host);
+        result = list.filter((t) => Number(t.blockNumber) >= from && (lc(t.to) === of || lc(t.from) === of) && !(rs && t.bsOnly))
+          .map(({ reverted, bsOnly, ...t }) => (reverted ? { ...t, isError: rs ? '0' : '1', ...(rs ? {} : { errCode: 'Parent reverted' }) } : t));
+      }
       return res(200, { status: result.length ? '1' : '0', message: result.length ? 'OK' : 'No records found', result });
     }
     if (u.host === 'api.tacit.finance') {
@@ -244,7 +249,7 @@ test('stats reading: the explorers are taken in turn, and one that is busy hands
   assert.equal(r.eth.outWei, 2n * 10n ** 17n);
   const eth = x.calls.explorer.filter((q) => !/base|8453/.test(q));
   const busy = eth.filter((q) => /blockscout/.test(q)).length;
-  assert.ok(busy >= 1 && busy <= 2, `a busy explorer is asked by the lists whose turn it was when the reading began, then set aside (${eth.join(' | ')})`);
+  assert.equal(busy, 1, `a busy explorer is asked once, then set aside: the lists waiting their turn do not ask it (${eth.join(' | ')})`);
   assert.equal(eth.filter((q) => /routescan/.test(q)).length, 5, 'the other answers all four lists, and the past balance');
 });
 
@@ -499,4 +504,26 @@ test('private ETH line: a pool\'s flows are settled against the balances it real
   assert.equal(settled(flows, []), flows, 'and with no balances read, all of them do');
   const p = privateEth({ held: 7n * E, inWei: 15n * E, outWei: 2n * E, deposits: 3, lastAt: 320, series: { ins: [], flows } }, [], null, { v1: [[200, 5n * E], [300, 6n * E]] });
   assert.equal(p.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), p.held, 'the settled flows end on what the pool holds');
+});
+
+test('stats reading: transaction lists are kept from Blockscout alone; Routescan stands in only until Blockscout has been read', async () => {
+  const x = world(), E = 10n ** 18n, at = (n) => 26_000_000 - 1_900 + n, stamp = (b) => String(T0 + (b - 26_000_000) * 12);
+  populate(x, 1);
+  // A router asks the pool for a price by sending 5 ETH in and reverting: no ETH moves. And a payment out of 0.07 ETH that Routescan does not list.
+  x.internal.push({ transactionHash: '0x' + 'e1'.repeat(32), index: '4', from: '0x' + '9d'.repeat(20), to: lc(A.pool), value: String(5n * E), callType: 'call', isError: '0', reverted: true, timeStamp: stamp(at(950)), blockNumber: String(at(950)) });
+  x.internal.push({ transactionHash: '0x' + 'e2'.repeat(32), index: '1', from: lc(A.pool), to: '0x' + '4d'.repeat(20), value: String(7n * E / 100n), callType: 'call', isError: '0', bsOnly: true, timeStamp: stamp(at(1000)), blockNumber: String(at(1000)) });
+  const net = (r) => r.eth.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n);
+  x.explorerDown = /eth\.blockscout/;
+  const first = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
+  assert.deepEqual(first.reading.errors, {}, 'with Blockscout busy the reading is still made');
+  assert.equal(net(first.reading), 18n * E / 10n - 2n * E / 10n + 5n * E, 'from Routescan, which counts the reverted 5 ETH and misses the 0.07 ETH paid out');
+  assert.ok(!first.keep.txs['internal:r'] && first.keep.txs.internal.items.length > 0, 'its rows are kept only as a stand-in, not as the record');
+  x.explorerDown = false;
+  const second = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read(first.keep);
+  assert.deepEqual(second.reading.errors, {});
+  assert.equal(net(second.reading), 18n * E / 10n - 2n * E / 10n - 7n * E / 100n, 'once Blockscout answers, the reverted call is not ETH in and the payment out is counted');
+  assert.equal(second.reading.eth.outWei, 2n * E / 10n + 7n * E / 100n, 'so Withdrawn is whole');
+  assert.ok(second.keep.txs['internal:r'].items.length > 0 && !second.keep.txs.internal && !second.keep.txs.txlist, 'the record is kept, and the stand-in rows are dropped');
+  const cold = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
+  assert.equal(net(cold.reading), net(second.reading), 'the same as a reading from nothing');
 });
