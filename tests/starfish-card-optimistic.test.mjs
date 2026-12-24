@@ -64,7 +64,7 @@ globalThis.fetch = async (url, init = {}) => {
 const wasmJs = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
 wasmJs.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
 const deps = await import('../dapp/vendor/tacit-deps.min.js');
-await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 
 const KEY = new Uint8Array(32).fill(0x42);
 const ACCOUNT = '0x' + deps.bytesToHex(deps.keccak_256(deps.secp.getPublicKey(KEY, false).slice(1)).slice(12));
@@ -304,6 +304,73 @@ test('each way of paying asks the wallet for the same deposit as before, and its
   click(document.querySelector('#sf-card [data-how="eth"]'));
 });
 
+test('a pasted figure keeps its size: thousands are not read as decimals, and what cannot be read is not guessed', async () => {
+  const el = () => $('sfc-amt');
+  const paste = (v) => { el().value = v; el().dispatchEvent(new window.InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' })); return el().value; };
+  const typed = (v) => { el().value = v; el().dispatchEvent(new window.InputEvent('input', { bubbles: true, inputType: 'insertText', data: v.slice(-1) })); return el().value; };
+  for (const [given, read] of [['1,000', '1000'], ['12,500.25', '12500.25'], ['1,000,000', '1000000'], ['1.000,5', '1000.5'], ['0,5', '0.5'], ['1,5', '1.5'], ['1 000', '1000'], ['0.5 ETH', '0.5']]) assert.equal(paste(given), read, given);
+  asked.length = 0;
+  for (const given of ['1.5e3', '1.000.000', '12,34.5']) {
+    assert.equal(paste(given), given, given);
+    press();
+    await eventually(() => assert.equal($('sfc-say').textContent, 'Enter the amount in digits, like 0.5.', given));
+  }
+  assert.equal(asked.length, 0, 'nothing was asked of the wallet');
+  assert.equal(typed('1,'), '1.', 'a typed comma is the decimal mark, as before');
+  assert.equal(typed('1.5,'), '1.5', 'and a second mark is dropped, as before');
+  type('');
+});
+
+test('another coin starts with a clean line: the last coin\'s message goes with it', async () => {
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  type(''); press();   // no amount: a message, and nothing asked of the wallet
+  await eventually(() => assert.match($('sfc-say').textContent, /\S/));
+  click(document.querySelector('#sf-card [data-asset="dai"]'));
+  assert.equal($('sfc-say').textContent, '');
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+});
+
+test('Max under "Earn as wstETH" leaves room for what the swap may pay over the typed ETH', async () => {
+  const max = () => { click(document.querySelector('#sf-card [data-pct="100"]')); return $('sfc-amt').value; };
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  await eventually(() => assert.equal(max(), '99.9995'));
+  click(document.querySelector('#sf-card [data-how="wsteth"]'));
+  // the wallet holds 100 ETH: the swap's ceiling is 1% over the price and the pool's rate room up to 0.5% more, all paid from that
+  assert.equal(max(), '98.03872549');
+  assert.ok(Number(max()) * 1.01 * 1.005 < 100 - 0.0005);
+  click(document.querySelector('#sf-card [data-how="eth"]'));
+  type('');
+});
+
+test('a wallet left on another network is switched to Ethereum before it signs a permit, not only before it sends', async () => {
+  const spent = { payload: () => new Uint8Array(400), body: () => new Uint8Array(32), depositShares: () => 1000n, depositAmount: () => 100000000n };
+  const proving = { shortAddress: () => 'beef', counters: () => [0n, 0n], deposit: () => spent };
+  const node = globalThis.__tacitV2.routeFetch, plainFetch = globalThis.fetch, real = window.ethereum.request, asked = [];
+  // (this file's chain answers zero for the pool; a deposit needs a rate, a cap and a token address)
+  const pool = (250_000_000_000n).toString(16).padStart(64, '0'), sums = { b5217bb4: pool + pool + '0'.repeat(64), '6cc6a48c': 'f'.repeat(64), '60a0d00d': '11'.repeat(32), e6fa71d8: '44'.repeat(32), e0bab4c4: '22'.repeat(32), d9fb643a: '33'.repeat(32) };
+  globalThis.fetch = globalThis.__tacitV2.routeFetch = async (url, init = {}) => {
+    const ok = (v) => ({ ok: true, status: 200, headers: new Map(), json: async () => v, text: async () => JSON.stringify(v) });
+    if (String(url).endsWith('/spend')) return ok({ id: 'n1', status: 'queued' });
+    let body = null; try { body = JSON.parse(init.body); } catch {}
+    const known = (c) => c?.method === 'eth_call' && sums[String(c.params[0].data).slice(2, 10)];
+    if (!body || ![].concat(body).some(known)) return node(url, init);
+    const out = [].concat(body).map((c) => ({ jsonrpc: '2.0', id: c.id, result: known(c) ? '0x' + known(c) : '0x' + '0'.repeat(64) }));
+    return ok(Array.isArray(body) ? out : out[0]);
+  };
+  let chain = '0x2105';   // (this file's wallet is fixed on Ethereum: this one is on Base until it is switched)
+  window.ethereum.request = async (a) => {
+    if (a.method === 'eth_chainId') return chain;
+    if (a.method === 'wallet_switchEthereumChain') { chain = a.params[0].chainId; return null; }
+    if (a.method === 'eth_signTypedData_v4') { asked.push(`signs for chain ${JSON.parse(a.params[1]).domain.chainId} while on chain ${Number(chain)}`); return '0x' + '11'.repeat(64) + '1b'; }
+    if (a.method === 'eth_sendTransaction') { asked.push(`sends on chain ${Number(chain)}`); throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); }
+    return real.call(window.ethereum, a);
+  };
+  try {
+    await assert.rejects(wm.__test.deposit(proving, 2, 500000000n, { confirm: () => true, onStage: () => {} }), /cancelled/);
+  } finally { window.ethereum.request = real; globalThis.__tacitV2.routeFetch = node; globalThis.fetch = plainFetch; }
+  assert.deepEqual(asked, ['signs for chain 1 while on chain 1', 'sends on chain 1']);
+});
+
 test('two deposits, the second pressed before the wallet has read the first back: both rows stay, each counted once', async () => {
   asked.length = 0; held.rows = []; held.totals = {}; held.balances = { 1: '79870000', 2: '0', 3: '0', 4: '0' };
   click(document.querySelector('#sf-card [data-asset="eth"]'));
@@ -357,3 +424,22 @@ test('a Deposit press asks for the chime\'s sound ahead of the coins: the silenc
     globalThis.matchMedia = before.matchMedia; globalThis.Audio = before.Audio; window.AudioContext = before.ctx; delete navigator.userAgentData;
   }
 });
+
+test('the account changes while the wallet is asking: the card is free at once, and the run left behind draws nothing', async () => {
+  asked.length = 0; held.rows = []; held.totals = {};
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  await sleep(100);
+  const d = await start('0.5');
+  d.stage('wallet', { id: 'n9' });
+  await eventually(() => assert.ok(rows().some((li) => li.dataset.key === 'n9')));
+  window.dispatchEvent(new window.CustomEvent('tacit:evm-accounts', { detail: { accounts: ['0x' + '99'.repeat(20)] } }));
+  await eventually(() => assert.equal($('sfc-go').textContent, 'Connect wallet'));
+  assert.equal($('sfc-go').disabled, false, 'not left busy on a prompt that may never answer');
+  assert.equal(rows().length, 0);
+  d.stage('sent', { id: 'n9', txHash: '0x' + '12'.repeat(32) });
+  d.done({ receipt: { status: 'landed' } });
+  await sleep(40);
+  assert.equal($('sfc-say').textContent, '');
+  assert.equal(rows().length, 0);
+});
+
