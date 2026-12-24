@@ -127,12 +127,14 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
   t = await waitFor(p, /YOU GET, AT LEAST ≈ [\d,]+ PEPE \+ [\d.]+ ETH in the pool/i, 30000);
   const worth = (t) => { const m = /YOU GET, AT LEAST ≈ ([\d,]+) PEPE \+ ([\d.]+) ETH in the pool/i.exec(t); return m ? { pepe: Number(m[1].replace(/,/g, '')), eth: Number(m[2]), text: m[0].slice(18) } : null; };
-  const q1 = worth(t), in1 = q1 && pepePerEth ? q1.eth + q1.pepe / pepePerEth : 0;
+  // the figures are what lands: the leader's fee, said under them, is added back to compare with the pair's price
+  const gross = (t, q) => { const f = /After the leader’s fee, ≈ ([\d,]+) PEPE \+ ([\d.]+) ETH/i.exec(t); return q && { pepe: q.pepe + (f ? Number(f[1].replace(/,/g, '')) : 0), eth: q.eth + (f ? Number(f[2]) : 0) }; };
+  const q1 = worth(t), g1 = gross(t, q1), in1 = g1 && pepePerEth ? g1.eth + g1.pepe / pepePerEth : 0;
   ok(!!q1 && in1 > 0.0095 && in1 <= 0.01, `the zap quotes 0.01 ETH at the PEPE/WETH pair’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH`);
   await p.check('#tide input[name="tl-pay"][value="token"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '1000000');
   t = await waitFor(p, /YOU GET, AT LEAST ≈ [\d,]+ PEPE \+ [\d.]+ ETH in the pool/i, 30000);
-  const q2 = worth(t), in2 = q2 && pepePerEth ? q2.pepe + q2.eth * pepePerEth : 0;
+  const q2 = worth(t), g2 = gross(t, q2), in2 = g2 && pepePerEth ? g2.pepe + g2.eth * pepePerEth : 0;
   ok(!!q2 && in2 > 950000 && in2 <= 1000000 && q2.pepe < 600000, `and 1,000,000 PEPE, half swapped to ETH: ${q2?.text}, worth ${Math.round(in2).toLocaleString('en-US')} PEPE`);
   ok(/SIGN IN TO ENTER/i.test(t), 'with no key the button is the sign-in, so nothing can be sent');
   if (SHOTS) await small(await p.screenshot(), 960, 'desktop-1280.png');

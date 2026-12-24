@@ -132,7 +132,8 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   ok(!/\bSPX\b|\bPEPE\b/.test(t), 'no SPX or PEPE on the panel');
   // the zap quotes, read-only: 0.01 ETH, then 1,000 TAC
   const worthRe = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) TAC \+ ([\d.]+) ETH in the pool/i;
-  const worth = (t) => { const m = worthRe.exec(t); return m ? { tac: num(m[1]), eth: Number(m[2]), text: m[0].slice(18) } : null; };
+  // the figures are what lands: the leader's fee, said under them, is added back to compare with the pool's price
+  const worth = (t) => { const m = worthRe.exec(t), f = /After the leader’s fee, ≈ ([\d,]+(?:\.\d+)?) TAC \+ ([\d.]+) ETH/i.exec(t); return m ? { tac: num(m[1]) + (f ? num(f[1]) : 0), eth: Number(m[2]) + (f ? Number(f[2]) : 0), text: m[0].slice(18) } : null; };
   await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
   t = await waitFor(p, worthRe, 30000);
   const q1 = worth(t), in1 = q1 && tacPerEth ? q1.eth + q1.tac / tacPerEth : 0;
