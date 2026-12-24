@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=e12e0ce9';
-import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=0c97ccc3';
+import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=92321cbd';
+import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=c9dfdc8d';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -49,9 +49,12 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   const h = () => m.host;
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.td-say'); if (p) p.textContent = S.msg; };
   const needSlot = () => { if (!main) throw said('The Tide Pool has no open slot here.'); return main; };
-  const tokenText = (base, slot) => amountText(base, slot.tokenDecimals, slot.tokenDecimals > 8 ? 0 : 2);
+  // a token's places: the slot's own (`tokenPlaces`, for a token worth enough that a fraction matters, as TAC is), else none past 8 decimals (PEPE) and 2 below (SPX)
+  const tokenText = (base, slot) => amountText(base, slot.tokenDecimals, slot.tokenPlaces ?? (slot.tokenDecimals > 8 ? 0 : 2));
   const lpName = () => `${main?.name || 'SPX/ETH'} liquidity tokens`;
-  const rawLp = !!main && String(main.wrapper || '').toLowerCase() === String(main.pair || '').toLowerCase();   // the slot holds the pair's LP itself: nothing to unwrap
+  const rawLp = !!main && String(main.wrapper || '').toLowerCase() === String(main.lp || '').toLowerCase();   // the slot holds the pool's LP itself: nothing to unwrap
+  // what the slot's LP is a share of, in the panel's sentences: a V2 pair, or (slot 4) Tacit's TAC/ETH Precision pool
+  const venue = main?.kindOfPair === 'precision' ? 'the Precision pool' : 'the pair';
   // value units as the pair's two tokens at its reserves now: what a holder reads (the LP figure is the fallback until the reserves are read)
   const valText = (units) => {
     const u = BigInt(units || 0);
@@ -293,15 +296,15 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       : S.pos == null ? [el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(async () => { await walletNow(); }) }, 'SHOW MY POSITION')]
       : S.pos.length ? S.pos.map((p) => el('div', { class: 'tl-pos' }, el('small', {}, `YOUR ${p.slot.name.toUpperCase()} POSITION`),
           el('strong', {}, p.worth ? `≈ ${tokenText(p.worth.token, p.slot)} ${p.slot.tokenSymbol} + ${sigText(p.worth.eth, 18, 3)} ETH` : `≈ ${sigText(p.lp, 18)} LP`),
-          el('em', {}, `${p.worth ? `≈ ${sigText(p.lp, 18)} LP. ` : ''}Your share of the pair's reserves now: it moves with the pool.`)))
+          el('em', {}, `${p.worth ? `≈ ${sigText(p.lp, 18)} LP. ` : ''}Your share of ${venue}'s reserves now: it moves with the pool.`)))
       : [el('p', { class: 'td-small' }, 'You hold nothing in the pool yet.')]));
     const pct = (x) => (x < 0.001 ? '<0.1%' : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
     const lastText = (d) => (d >= 1.5 ? `${Math.round(d)} days` : d >= 0.75 ? 'day' : `${Math.max(1, Math.round(d * 24))} hours`);
     statsBox.replaceChildren(
       el('div', { class: 'tl-stat tl-apr' }, el('small', {}, 'YIELD, A YEAR'), el('strong', {}, S.yld ? `≈ ${pct(S.yld.apr + (S.rule?.apr || 0))} APR` : 'Reading the yield…'),
-        S.yld ? el('em', {}, `${pct(S.yld.apr)} from the pair's swap fees over the last ${lastText(S.yld.days)}${S.rule ? `, plus ${pct(S.rule.apr)} from the pool's own rules over the last ${lastText(S.rule.days)}` : '. The pool\'s own rules add to it once blocks have landed'}.`) : null),
+        S.yld ? el('em', {}, `${pct(S.yld.apr)} from ${venue}'s swap fees over the last ${lastText(S.yld.days)}${S.rule ? `, plus ${pct(S.rule.apr)} from the pool's own rules over the last ${lastText(S.rule.days)}` : '. The pool\'s own rules add to it once blocks have landed'}.`) : null),
       el('div', { class: 'tl-stat tl-total' }, el('small', {}, 'IN THE POOL'), el('strong', {}, !main || !S.total ? '…' : S.total.units > 0n ? `≈ ${tokenText(S.total.worth.token, main)} ${main.tokenSymbol} + ${sigText(S.total.worth.eth, 18, 3)} ETH` : 'Nothing yet'),
-        el('em', {}, 'Everyone\'s share together, at the pair\'s reserves now.')));
+        el('em', {}, `Everyone's share together, at ${venue}'s reserves now.`)));
     const mv = moveState();
     migBtn.hidden = !(mv && (mv.sources > 0 || mv.left > 0 || mv.started));
     const canLeave = !!main?.exitBoxes, canZap = !!main?.zap;   // a flow whose contract is not set for the slot is not offered
@@ -317,7 +320,9 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     amtIn.placeholder = lpMode && S.hold ? sigText(S.hold.take, 18) : '0.0';
     amtIn.setAttribute('aria-label', lpMode ? 'Liquidity tokens to deposit' : 'Amount to pay');
     const amt = main && !lpMode ? parseUnits(S.amount, S.pay === 'eth' ? 18 : main.tokenDecimals) : null, q = S.quote;
-    const warns = main && amt && S.pay === 'eth' ? joinWarnings(main, amt) : [];
+    // a deposit paid in the token is weighed in ETH at the pool's reserves now (S.uw, the worth of a sample), so the thin pool's warning covers either side
+    const ethWorth = (a) => (S.pay === 'eth' ? a : S.uw && S.uw.token > 0n ? a * S.uw.eth / S.uw.token : 0n);
+    const warns = main && amt ? joinWarnings(main, ethWorth(amt), S.pay) : [];
     const units = lpMode ? lpUnits() : 0n, take = lpMode && S.lpLive ? units * S.lpLive.per : 0n;
     const typedLp = lpMode && S.amount.trim() ? parseUnits(S.amount, 18) : null;
     holdP.textContent = lpMode ? (!signed ? 'Sign in to see the liquidity tokens you hold.' : S.hold ? `You hold ${sigText(S.hold.balance, 18)} LP: ${S.hold.units} whole unit${S.hold.units === 1n ? '' : 's'}.` : '') : '';

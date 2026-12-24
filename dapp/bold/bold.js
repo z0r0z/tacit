@@ -11,8 +11,8 @@
 // Why the approval is given inside the wallet's confirmation: the shared wallet pays an asset-3 deposit from an allowance the chain already holds when there is one (its
 // first choice), and the Tide Pool takes deposits only that way. So the allowance is made exact and waited for before the wallet proves, and the wallet then sends the deposit
 // to the chain itself. A Permit2 or zap allowance the account has elsewhere is never used.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=e12e0ce9';
-import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=0c97ccc3';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=92321cbd';
+import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=c9dfdc8d';
 
 export const SLOT = 3;
 export const BOLD = String(TIDE.slots?.[SLOT]?.token || '').toLowerCase();

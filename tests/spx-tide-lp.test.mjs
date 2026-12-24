@@ -554,7 +554,7 @@ await check('yield is read from Ethereum: the pair\'s value per LP token over a 
   const day = await L.swapFeeApr({ c: mk({ depth: 7200 }), slot: slots[1], sel }); assert.equal(day.days, 1);
   const two = await L.swapFeeApr({ c: mk({ depth: 600 }), slot: slots[1], sel }); assert.ok(Math.abs(two.days - 2 / 24) < 1e-9);
   assert.equal(await L.swapFeeApr({ c: mk({ depth: 10 }), slot: slots[1], sel }), null, 'no history at all: nothing is shown');
-  assert.equal(await L.swapFeeApr({ c: mk(), slot: slots[4], sel }), null, 'a Precision pool is not a V2 pair: no rate is made up for it');
+  assert.equal(await L.swapFeeApr({ c: mk(), slot: slots[4], sel }), null, 'a Precision pool this node cannot read (its band and reserves, not a pair\'s getReserves) gets no rate made up for it (tests/tac-tide-apr.test.mjs reads one)');
   // the pool\'s own rule yield: only once the pool had shares at the start of the window
   // the pool had no shares a week ago, so the week is no window; a day back it had them: the rate is the growth of value per share over that day
   const rate = (n) => (10n ** 9n * (1_000_000n + BigInt(n - (HEAD - 50400))) / 1_000_000n) * 10n ** 18n / 10n ** 9n;

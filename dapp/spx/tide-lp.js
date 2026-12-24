@@ -32,6 +32,8 @@ export const SIGS = Object.freeze({
   height: 'height()', state: 'state()', noteRoot: 'noteRoot()', quoteInV2: 'quoteIn(address,uint256)', quoteInPrecision: 'quoteIn(bool,uint256)', quoteOut: 'quoteOut(uint256,uint8)',
   lpPerUnit: 'LP_PER_UNIT()', boxOf: 'boxOf((uint8,address,uint256,uint64,bytes32,uint256,address))', settle: 'settle((uint8,address,uint256,uint64,bytes32,uint256,address))',
   boxCodeHash: 'BOX_CODE_HASH()', balanceOf: 'balanceOf(address)', getReserves: 'getReserves()', totalSupply: 'totalSupply()', reserve0: 'reserve0()', reserve1: 'reserve1()',
+  // a Precision pool's price band (immutables): its virtual reserves are the LP supply over sqrtPHigh (ETH) and times sqrtPLow (the token), both 1e18-scaled
+  sqrtPLow: 'sqrtPLow()', sqrtPHigh: 'sqrtPHigh()',
   zapInEth: 'zapInEth((bytes32,uint256,uint256,bytes32,address))', zapInToken: 'zapInToken((bytes32,uint256,uint256,bytes32,address),uint256)',
   zapInTokenPermit2: 'zapInTokenPermit2((bytes32,uint256,uint256,bytes32,address),uint256,uint256,uint256,bytes)', errNotSettler: 'NotSettler()',
   // the LpDepositZap's immutables (contracts/starfish/src/LpDepositZap.sol): what a page checks before it offers to deposit LP tokens
@@ -75,9 +77,10 @@ export function underQuote(quote, bps) {
   if (b <= 0n || b > 100n) throw said('The page keeps its price limit between 0.01% and 1%. Nothing was sent.');
   return BigInt(quote) * (10_000n - b) / 10_000n;
 }
-export function joinWarnings(slot, ethWei) {
+/// `ethWei`: what the deposit is worth in ETH (for one paid in the token, its worth at the pool's reserves now: `pay` 'token').
+export function joinWarnings(slot, ethWei, pay = 'eth') {
   const w = [];
-  if (slot.kindOfPair === 'precision' && BigInt(ethWei || 0) > THIN_WARN_WEI) w.push('This pool is thin: a large deposit moves its price, and someone can profit from that before your transaction lands. Try less than 1 ETH at a time.');
+  if (slot.kindOfPair === 'precision' && BigInt(ethWei || 0) > THIN_WARN_WEI) w.push(`This pool is thin: a large deposit moves its price, and someone can profit from that before your transaction lands. Try less than ${pay === 'token' ? `1 ETH's worth of ${slot.tokenSymbol}` : '1 ETH'} at a time.`);
   return w;
 }
 
@@ -364,8 +367,35 @@ async function overWindows(c, windows, readAt) {
   }
   return null;
 }
-/// The swap-fee yield of a V2 slot's pair, as a yearly rate: the growth of the pair's value per LP token over the longest window Ethereum answers. → { apr, days } | null
+/// What one LP share of a Precision pool (a constant-product curve over a fixed price band, zFi's PrecisionPool) is worth in the pool's own terms, x 1e18. The curve prices on the real
+/// reserves plus virtual ones that follow the LP supply S: x = r0 + S·1e18/sqrtPHigh (ETH), y = r1 + S·sqrtPLow/1e18 (the token), so sqrt(x·y) is its liquidity and sqrt(x·y)/S the
+/// liquidity per share. A swap keeps its whole input in the reserves (no hook and no creator share on this pool) but prices only the input less the fee, so x·y grows by the fee
+/// alone; a proportional add or removal scales r0, r1 and S together and leaves it where it was (its rounding, which favours the pool, aside). So it grows by the swap fees, as
+/// `lpValue` does for a V2 pair.
+export function precisionValue(r0, r1, ts, sqrtLow, sqrtHigh) {
+  const s = BigInt(ts), lo = BigInt(sqrtLow), hi = BigInt(sqrtHigh);
+  if (s <= 0n || lo <= 0n || hi <= 0n) return 0n;
+  const x = BigInt(r0) + s * 10n ** 18n / hi, y = BigInt(r1) + s * lo / 10n ** 18n;
+  return isqrt(x * y) * 10n ** 18n / s;
+}
+/// The swap-fee yield of a slot's pool, as a yearly rate: the growth of the pool's value per LP share over the longest window Ethereum answers (a V2 pair's `lpValue`, a Precision
+/// pool's `precisionValue`). → { apr, days } | null (never throws: a pool whose history or band cannot be read shows no rate rather than a made-up one)
 export async function swapFeeApr({ c, slot, sel, windows = WINDOWS }) {
+  if (slot?.kindOfPair === 'precision') {
+    try {
+      // the band is fixed at deploy (immutables), so it is read once, now; the reserves and the supply are read at each end of the window
+      const [lo, hi] = await Promise.all([c.read(slot.pool, `0x${sel.sqrtPLow}`), c.read(slot.pool, `0x${sel.sqrtPHigh}`)]).then((w) => w.map((x) => asWord(x)));
+      if (lo <= 0n || hi <= lo) return null;
+      const at = async (tag) => {
+        const [r0, r1, s] = await Promise.all(['reserve0', 'reserve1', 'totalSupply'].map((k) => c.rpc('eth_call', [{ to: slot.pool, data: `0x${sel[k]}` }, tag])));
+        const v = precisionValue(asWord(r0), asWord(r1), asWord(s), lo, hi);
+        return v > 0n ? v : null;
+      };
+      const got = await overWindows(c, windows, at);
+      const apr = got ? aprOf(got.then, got.now, got.seconds) : null;
+      return apr == null ? null : { apr, days: got.days };
+    } catch { return null; }
+  }
   if (slot?.kindOfPair !== 'v2') return null;
   const at = async (tag) => {
     const [r, s] = await Promise.all([c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.getReserves}` }, tag]), c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.totalSupply}` }, tag])]);
