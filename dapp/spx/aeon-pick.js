@@ -1,7 +1,9 @@
-// /spx/: the hero shows one Project Aeon piece pulled at random. The pool is the token ids in #aeon-stage's data-aeon-pool (/spx/aeon-<id>.webp), or,
-// once the stage names a same-origin gallery manifest in data-aeon-manifest (a list of ids, or of { id, src }), that gallery. Nothing is asked of
-// another site. The same piece, blurred, is the page's ground (--aeon-bg in spx.css); a widget that animates the piece listens for 'aeon:pick'.
+// /spx/: the hero shows the Project Aeon pieces one after another. The pool is the same-origin gallery named by #aeon-stage's data-aeon-manifest (a list
+// of ids, or of { id, src }), or else the ids in its data-aeon-pool (/spx/aeon-<id>.webp). It opens on the piece in the page, then fades to the next, in a
+// shuffled order, every few seconds. A pointer over it or focus on it holds it, and so do a hidden tab and a reader who asks for less motion. The stage is a
+// link: it opens the piece shown on OpenSea. Nothing is asked of another site.
 const stage = document.getElementById('aeon-stage');
+const AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c', EVERY = 4500, FADE = 700;
 const SAME = (u) => typeof u === 'string' && u.startsWith('/') && !u.startsWith('//');
 async function pool() {
   const own = (stage.dataset.aeonPool || '').split(/\s+/).filter((x) => /^\d+$/.test(x)).map((id) => ({ id, src: `/spx/aeon-${id}.webp` }));
@@ -16,12 +18,36 @@ async function pool() {
     return list.length ? list : own;
   } catch { return own; }
 }
+const shuffle = (l) => { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; };
 if (stage) pool().then((l) => {
-  if (!l.length) return;
-  const p = l[Math.floor(Math.random() * l.length)], img = stage.querySelector('img'), name = document.getElementById('aeon-name');
-  if (img && img.getAttribute('src') !== p.src) { img.src = p.src; img.alt = `Project Aeon #${p.id}, a pixel-mosaic portrait`; }
-  if (name) name.textContent = `AEON #${p.id}`;
-  stage.dataset.aeonId = p.id;
-  document.documentElement.style.setProperty('--aeon-bg', `url("${p.src}")`);
-  stage.dispatchEvent(new CustomEvent('aeon:pick', { bubbles: true, detail: { id: p.id, src: p.src } }));
+  const first = stage.querySelector('img'), name = document.getElementById('aeon-name'), id0 = (stage.href.match(/\/(\d+)$/) || [])[1];
+  if (!first) return;
+  const list = [...(id0 ? [{ id: id0, src: first.getAttribute('src') }] : []), ...shuffle(l.filter((p) => p.id !== id0))];
+  if (list.length < 2) return;
+  const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let shown = first, at = 0, held = false, busy = false;
+  const label = (p) => {
+    stage.href = `https://opensea.io/assets/ethereum/${AEON}/${p.id}`;
+    stage.setAttribute('aria-label', `Project Aeon #${p.id} on OpenSea`);
+    if (name) name.textContent = `AEON #${p.id}`;
+  };
+  // the next piece is loaded and decoded first, then laid over the one shown and faded in, so nothing blank is ever shown; one that does not load is passed over
+  const put = (p) => {
+    busy = true;
+    const im = new Image();
+    im.width = 480; im.height = 655; im.alt = `Project Aeon #${p.id}, a pixel-mosaic portrait`; im.className = 'aeon-next';
+    im.src = p.src;
+    im.decode().then(() => {
+      stage.append(im);
+      void im.offsetWidth;
+      im.classList.add('aeon-on'); label(p);
+      const old = shown; shown = im;
+      setTimeout(() => { old.remove(); busy = false; }, FADE);
+    }, () => { busy = false; });
+  };
+  const turn = () => { if (held || busy || document.hidden || still?.matches) return; at = (at + 1) % list.length; put(list[at]); };
+  const hold = (h) => () => { held = h; };
+  stage.addEventListener('pointerenter', hold(true)); stage.addEventListener('pointerleave', hold(false));
+  stage.addEventListener('focus', hold(true)); stage.addEventListener('blur', hold(false));
+  setInterval(turn, EVERY);
 }).catch(() => {});
