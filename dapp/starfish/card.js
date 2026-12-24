@@ -1366,6 +1366,15 @@ function plain(e) {
   if (/^(failed to fetch|load failed|networkerror)/i.test(m)) return 'The network did not answer. Check your connection and your activity here, then try again.';
   return m;
 }
+// A figure that arrived whole, with its thousands taken out ("1,000", "1,000.5", "1.000,5"); null when it cannot be read without guessing (1.5e3, two
+// marks that group nothing). A lone comma stays a decimal mark.
+function pastedAmount(v) {
+  const s = v.trim();
+  if (/\d\s*e\s*[+-]?\d/i.test(s)) return null;
+  if (/^\D*[1-9]\d{0,2}(,\d{3})+(\.\d*)?[^\d,.]*$/.test(s)) return s.replace(/,/g, '');
+  if (/^\D*[1-9]\d{0,2}(\.\d{3})+,\d*[^\d,.]*$/.test(s)) return s.replace(/\./g, '').replace(',', '.');
+  return /\d[.,]\d*[.,]\d/.test(s) ? null : v;
+}
 function amountError() {
   const s = $('sfc-amt').value.trim();
   if (!s || typed() != null) return 'Enter an amount.';
@@ -1564,12 +1573,15 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   });
   let t = null;
   $('sfc-amt').addEventListener('input', (e) => {
-    // Digits and one decimal point: a comma becomes the point, anything else is dropped as it is typed.
+    // Digits and one decimal point: a comma becomes the point, anything else is dropped as it is typed. A figure that arrives whole (a paste) is read
+    // first (`pastedAmount`): "1,000" is a thousand, not one.
     const el = e.target, v = el.value, at = el.selectionStart ?? v.length;
     let dot = false;
     const clean = (s) => [...s.replace(/,/g, '.')].filter((c) => (c === '.' ? !dot && (dot = true) : /\d/.test(c))).join('');
-    const next = clean(v);
-    if (next !== v) { dot = false; const head = clean(v.slice(0, at)); el.value = next; el.setSelectionRange(head.length, head.length); }
+    const whole = !e.inputType || /^insert(FromPaste|FromDrop|ReplacementText|FromYank)/.test(e.inputType) || (e.data?.length ?? 0) > 1;
+    const read = whole ? pastedAmount(v) : v;
+    const next = read == null ? v : clean(read);   // (unreadable: left as it is, and said to be)
+    if (next !== v) { dot = false; const head = clean(v.slice(0, at)); el.value = next; const to = read === v ? head.length : next.length; el.setSelectionRange(to, to); }
     paint();
     clearTimeout(t);
     if (zapping() && !S.rate) t = setTimeout(() => rate().then(paint, () => {}), 300);

@@ -304,6 +304,23 @@ test('each way of paying asks the wallet for the same deposit as before, and its
   click(document.querySelector('#sf-card [data-how="eth"]'));
 });
 
+test('a pasted figure keeps its size: thousands are not read as decimals, and what cannot be read is not guessed', async () => {
+  const el = () => $('sfc-amt');
+  const paste = (v) => { el().value = v; el().dispatchEvent(new window.InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' })); return el().value; };
+  const typed = (v) => { el().value = v; el().dispatchEvent(new window.InputEvent('input', { bubbles: true, inputType: 'insertText', data: v.slice(-1) })); return el().value; };
+  for (const [given, read] of [['1,000', '1000'], ['12,500.25', '12500.25'], ['1,000,000', '1000000'], ['1.000,5', '1000.5'], ['0,5', '0.5'], ['1,5', '1.5'], ['1 000', '1000'], ['0.5 ETH', '0.5']]) assert.equal(paste(given), read, given);
+  asked.length = 0;
+  for (const given of ['1.5e3', '1.000.000', '12,34.5']) {
+    assert.equal(paste(given), given, given);
+    press();
+    await eventually(() => assert.equal($('sfc-say').textContent, 'Enter the amount in digits, like 0.5.', given));
+  }
+  assert.equal(asked.length, 0, 'nothing was asked of the wallet');
+  assert.equal(typed('1,'), '1.', 'a typed comma is the decimal mark, as before');
+  assert.equal(typed('1.5,'), '1.5', 'and a second mark is dropped, as before');
+  type('');
+});
+
 test('Max under "Earn as wstETH" leaves room for what the swap may pay over the typed ETH', async () => {
   const max = () => { click(document.querySelector('#sf-card [data-pct="100"]')); return $('sfc-amt').value; };
   click(document.querySelector('#sf-card [data-asset="eth"]'));
