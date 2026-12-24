@@ -1088,6 +1088,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       }
       diag.bridge.unexplainedLeaves = [...todo.values()].reduce((sN, a) => sN + a.length, 0);
       if (!bridge) { diag.bridge.searchSkipped = true; todo.clear(); }
+      // A first answer (`recent`) does not wait for a long search either. With `covered` the notes are known at once, but a search that was cut short (the page closed in its first minutes)
+      // was finished here before anything was shown: 1,069 transactions, most of a minute. It is left to the full read the caller makes next, as on a first visit; a short one is done here.
+      else if (recent > 0 && todo.size > 64) { diag.quick = true; diag.bridge.searchSkipped = true; cbtc = false; todo.clear(); }
       if (todo.size) {
         diag.bridge.attempted = true;
         try {
@@ -1123,7 +1126,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     }
 
     diag.cbtc = { attempted: false, found: 0, anchors: 0, lockOutputs: 0, locksRecorded: 0 };
-    if (btcHist && unexplained().length) {
+    if (cbtc && btcHist && unexplained().length) {
       diag.cbtc.attempted = true;
       try {
         const h = await btcHist;

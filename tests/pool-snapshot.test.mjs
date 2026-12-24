@@ -821,8 +821,8 @@ test('a balance tries the memos of each piece while the rest of the history is o
   mem.clear();
   const w = fakeWorkers();
   try {
-    let early = 0;
-    const hold = async (url) => { if (!url.includes(last)) return; for (let i = 0; i < 200 && w.asked.length < 200; i++) await new Promise((r) => setTimeout(r, 20)); early ||= w.asked.length; };
+    let early = null;
+    const hold = async (url) => { if (!url.includes(last)) return; for (let i = 0; i < 200 && w.asked.length < 200; i++) await new Promise((r) => setTimeout(r, 20)); early ??= w.asked.length; };   // (the first gateway asked for it: a second one is asked after a pause)
     const r = await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3, hold }).ux.balance(ME, READ);
     assert.ok(early >= 200, `the last piece was still on its way when ${early} memos had been tried`);
     assert.deepEqual(held(r), wantHeld, 'the same notes');
@@ -856,4 +856,27 @@ test('two keys read at once: each gets its own notes, and nothing of one is take
     assert.deepEqual(held(a), wantHeld);
     assert.equal(b.notes.length, LEAVES - OWN.size);
   } finally { w.end(); }
+});
+
+test('a key this browser knows, whose bridge search was cut short: the first answer comes before the search, and the full read after it is whole', async () => {
+  const { ns } = await crowd(), at = Number(cfg.deployBlock) + 10, chain = [];
+  chain.push(memoLeaves(at, 0, ns.slice(0, 160)));
+  // settles that spent something and left a leaf with no memo: what the bridge search has to look through
+  const bare = (n) => { for (let i = 0; i < n; i++) { const b = at + 10 + chain.length, l = memoLeaves(b, 160 + (chain.length - 1) / 2, [{ leaf: h32(70000 + chain.length), memo: '0x' }]); chain.push(l, { ...spent(b, 1, [h32(90000 + chain.length)]), transactionHash: l.transactionHash }); } };
+  const open = () => { const to = Number(BigInt(chain[chain.length - 1].blockNumber)); return page({ chain, head: to + 200, snap: null, snapTo: 0, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux; };
+  const mine = ['7:11', '150:12'].sort(), first = { btcHistory: () => new Promise((ok) => setTimeout(ok, waits, { anchors: [], lockOutputs: [] })), spent: true, recent: 150 };
+  let waits = 0;
+  mem.clear(); bare(3);
+  await open().balance(ME, READ);                                      // an earlier visit: the notes are known, the bridge search not begun
+  const few = await open().balance(ME, first);
+  assert.equal(few.reading, false, 'a search of a few transactions is done at once');
+  mem.clear(); bare(70);
+  await open().balance(ME, READ);
+  waits = 60e3;
+  const ux = open(), quick = await Promise.race([ux.balance(ME, first), new Promise((ok) => setTimeout(ok, 30e3, { diag: { bridge: {} }, notes: [], reading: 'it waited for the key\'s Bitcoin history' }).unref())]);
+  assert.equal(quick.reading, true, 'with 73 to look through, the answer says the rest is still to come');
+  assert.equal(quick.diag.bridge.searchSkipped, true);
+  assert.deepEqual(held(quick), mine, 'and has every note known so far, not only the newest');
+  const whole = await ux.balance(ME, { cbtc: false, spent: true });
+  assert.equal(whole.reading, false); assert.equal(whole.diag.bridge.attempted, true); assert.deepEqual(held(whole), mine);
 });
