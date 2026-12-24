@@ -586,8 +586,7 @@ export function mountApp(ctx) {
     renderLline();
   });
   // ---- what the pool holds of each asset (the same reads as the main Starfish page's tracker: inChain(asset) and caps()) and what that is worth, asked of the
-  // endpoints at the block the badge pinned and used only when they agree. Each coin tile shows the amount, its dollar value, and only once deposits pass 80%
-  // of the cap a thin bar with the room left (the caps are read live, so the tile follows any change the multisig makes).
+  // endpoints at the block the badge pinned and used only when they agree. Each coin tile shows the amount and its dollar value, no cap and no bar.
   // Prices, all on chain: ETH from Chainlink ETH/USD, wstETH as ETH times stEthPerToken(), DAI at $1, TAC from the Precision pool's spot as the main site reads it.
   const TVL = { at: 0, rows: null, busy: false, usd: null };
   const U64_MAX = (1n << 64n) - 1n;
@@ -633,14 +632,9 @@ export function mountApp(ctx) {
     for (const b of $('card').querySelectorAll('[data-v2-asset]')) {
       const i = ['eth', 'tac', 'dai', 'wsteth'].indexOf(b.dataset.v2Asset); if (i < 0) continue;
       const { held, cap, usd } = TVL.rows[i], sym = V2_ASSETS[i]?.symbol || '', capped = cap !== U64_MAX && cap > 0n;
-      const near = capped && held * 5n >= cap * 4n, room = capped && cap > held ? cap - held : 0n;
       b.classList.add('has-tvl');
       setText(child(b, 'small', 'tvl'), shortNum(units(held)));
       const u = child(b, 'small', 'tvl-usd'); setText(u, usd == null ? '' : shortNum(usd, true)); u.hidden = usd == null;
-      const bar = child(b, 'span', 'tvl-bar'), fill = bar.firstElementChild || bar.appendChild(document.createElement('i'));
-      bar.hidden = !near; bar.setAttribute('aria-hidden', 'true');
-      if (near) { const w = `${Math.min(100, Number((held * 1000n) / cap) / 10)}%`; if (fill.style.width !== w) fill.style.width = w; }
-      const r = child(b, 'small', 'tvl-room'); setText(r, near ? (room ? `Room left: ${shortNum(units(room))}` : 'Full') : ''); r.hidden = !near;
       const title = `In the pool: ${fmtUnits(held, 4)} ${sym}${usd == null ? '' : ` (about ${shortNum(usd, true)})`}${capped ? `, cap ${fmtUnits(cap, 4)} ${sym}` : ''}, read from Ethereum at block ${TVL.pinned.toLocaleString('en-US')}.`;
       if (b.title !== title) b.title = title;
     }

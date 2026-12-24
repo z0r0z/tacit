@@ -29,6 +29,7 @@ const mocks = {
   '/starfish/glyphs.js': '',
   '/starfish/wallet/remember.js': `
     export function forget() {}
+    export function stillConnected() { return false; }
     export function keep() {}
     export async function recall(load) { await load(); return { address: '0x' + 'ab'.repeat(20), root: {} }; }`,
   '/evm-wallet.js': `

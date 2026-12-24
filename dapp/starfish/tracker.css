@@ -156,6 +156,9 @@
 @keyframes sft-wait { 50% { opacity: .35; } }
 @keyframes sft-in { from { opacity: 0; transform: translateX(-12px); } }
 @keyframes sft-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+/* The placeholder moves only while the tracker is near the screen (tracker.js marks it then): its 75 sliding gradients were redrawn 60 times a second on the page's
+   own thread for as long as the page was open, for a reader who never scrolled this far. */
+.sft-loading:not(.sft-near) :is(.sft-skeleton, .sft-loading-block, .sft-loading-mark) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .sft *, .sft *::before, .sft *::after { animation: none !important; transition: none !important; } }
 
 @media (max-width: 1099px) {

@@ -510,6 +510,29 @@ test('an input seen during post review cannot be unlocked by the old confirmatio
   assert.deepEqual(W.pendingRead(short), []);
 });
 
+test('wallet: a known revert survives stale activity reads without suppressing a replacement', async () => {
+  globalThis.localStorage = memStorage();
+  const w = stubWallet(), short = w.shortAddress(), txHash = '0x' + h32(77);
+  W.configure({ txStatus: async () => null });
+  height = 0;
+  W.pendingPut(short, { id: dep.id, payload: '0x' + h32(77), kind: 'deposit', depositTx: txHash, revertedTx: txHash });
+  A.addRow(localStorage, short, { ...dep, txHash });
+  const before = A.readRows(localStorage, short);
+  const v = await W.view(w);
+  assert.equal(v.rows[0].state, 'failed');
+  assert.deepEqual(v.totals, {});
+  assert.equal(W.pendingRead(short)[0].revertedTx, txHash);
+  assert.equal(A.commitRows(localStorage, short, before, before)[0].state, 'failed');
+  A.addRow(localStorage, short, { ...dep, txHash: '0x' + h32(78) });
+  assert.equal(A.commitRows(localStorage, short, before, v.rows)[0].state, 'open');
+  assert.equal((await W.view(w)).totals[1].arriving, 5000n);
+  const latest = A.readRows(localStorage, short);
+  const landed = await settle(latest, seen({ deposits: [dep.marks.body] }));
+  A.commitRows(localStorage, short, latest, landed);
+  assert.equal(A.commitRows(localStorage, short, latest, latest)[0].state, 'landed');
+  W.configure({ txStatus: async () => 'mined' });
+});
+
 test('wallet: a reverted direct post no longer leaves the balance, even with a stale activity record', async () => {
   globalThis.localStorage = memStorage();
   const w = stubWallet(), short = w.shortAddress();

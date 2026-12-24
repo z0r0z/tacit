@@ -2,7 +2,7 @@
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and as smoothly as it
 // moves, at half the frames once it has been left alone for a while, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
 import { createStage } from "/starfish/glyph/engine.js?cb=ab298180";
-import { lander } from "/lander/scene.js?cb=2adfe218";
+import { lander } from "/lander/scene.js?cb=eb2c8548";
 import { STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/clock.js?cb=223362fc";
 
 const ACCENT = "155,208,176", MOST = 2400;           // MOST: the most device pixels across that are drawn

@@ -11,7 +11,7 @@ import {
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT, POST_UNCERTAIN, forceOutstanding, canReviewPost,
 } from '/starfish/wallet/starfish-v2.js?cb=02c5fa14';
-import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=def36020';
+import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=1a0b01ee';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
@@ -3244,6 +3244,14 @@ async function view(wallet) {
     receipt: async (id) => { const r = await readReceipt(statusId(id)); return !r ? null : r.status === 'refused' && !needsRepost(r) ? 'refused' : 'other'; },
   });
   const kept = new Map(pendingRead(short).map((p) => [String(p.id), p]));
+  // Persist a known revert even if the independent receipt read is unavailable.
+  for (const row of settled) {
+    const p = kept.get(String(row.id));
+    if (row.kind === 'deposit' && row.state !== 'landed' && row.txHash &&
+        p?.depositTx === row.txHash && p.revertedTx === row.txHash && !exactLanding(p.receipt, row.id)) {
+      row.state = 'failed';
+    }
+  }
   const rows = (store ? commitRows(store, short, before, settled) : []).filter(r => {
     // Keep reviewed posts and any stale reverted rows out of pending
     // totals. A verified landing always wins over a local decision.
@@ -3958,6 +3966,13 @@ function boxIndexOf(index) {
 /// Completes box `index` of `asset` into a deposit of `amount` (value units). The spend goes to the node first and the signed `complete` call to Ethereum after it, as `deposit` does.
 /// `options`: refund (default the connected account), tip (base units of the asset's token, default 0), tipTo (default whoever sends the call), submit (sends the signed call in place
 /// of the connected wallet and answers its transaction hash; an error it marks `ambiguous` may still have been sent, so the spend's record is kept).
+/// A price mark as a completion carries it: a 16-bit mantissa, then an 8-bit shift. Zero for none.
+function packMark(mark) {
+  const m = BigInt(mark || 0);
+  let shift = 0n;
+  while (m >> shift > 0xffffn) shift++;
+  return ((m >> shift) << 8n) | shift;
+}
 async function completeBox(wallet, index, asset, amount, options = {}) {
   assertOpenForDeposits();
   const i = boxIndexOf(index), id = Number(asset), value = BigInt(amount);
@@ -3972,7 +3987,8 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const { units: feeUnits } = checkFee(terms, id, fee, value, options);
   await confirmSpend(options, { kind: 'complete-box', uncertain: uncertainDeposit(wallet, id), asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
   const epoch = await boxEpoch(wallet, i, id, options.read);
-  const validUntil = BigInt(now() + 1800);
+  // boxes that trade to complete take the pool price the owner saw, packed above the time (`options.priceMark`: the contract's `priceMark`)
+  const validUntil = BigInt(now() + 1800) | (packMark(options.priceMark) << 40n);
   let call = null;
   const { spent } = await proveFitting(() => {
     call = wallet.completeBox(i, terms, shares, value, fee, refund, tip, tipTo, validUntil, epoch);
@@ -4214,6 +4230,11 @@ function adapter(root) {
     exodusPayoutTo: () => { try { return owner(); } catch { return null; } },
     // a box by its index alone, with nothing kept: the Tacit V1 move finds its boxes this way (move.js)
     boxAt: async (index, asset) => hex((await use()).boxAt(boxIndexOf(index), Number(asset))),
+    // what the points service takes as this box's own word for `to`: a reclaim signature good until second 1, which the boxes contract no longer takes
+    boxProof: async (index, asset, to) => {
+      const w = await use(), call = w.reclaimBox(boxIndexOf(index), Number(asset), ZERO20, bytes(to, 20), 1n, 0n);
+      return { asset: Number(asset), boxSignature: hex(call.signature()) };
+    },
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),
     reclaimBox: async (index, asset, to, options = {}) => reclaimBox(await use(), index, asset, to, options),
     freeze: async (options = {}) => { await use(); return freezeChain(options); },

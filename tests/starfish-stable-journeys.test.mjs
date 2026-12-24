@@ -55,7 +55,7 @@ const cardCode = [
   part('const amtText =', 'const fmt ='), part('const zapOf =', 'async function stableOut('),
   part('const ETH_FROM_DAI =', 'const outKey ='), part('let swapsAt =', 'function paintSwaps()'),
   part('const publishIntent =', 'let swapTimer ='), part('function confirmSpend(', 'async function ethToWsteth'),
-  part('let displayedDeposit =', 'function sessionProvider(').replace('displayedDeposit = deposit;', 'displayedDeposit = deposit; messages.push(text);'), 'let flow = 0;', part('function amountError()', 'if (!V2_ALPHA &&'),
+  part('let displayedDeposit =', 'function sessionProvider(').replace('displayedDeposit = deposit;', 'displayedDeposit = deposit; messages.push(text);'), part('const attempt =', 'async function balances()'), 'let flow = 0;', part('function amountError()', 'if (!V2_ALPHA &&'),
   '({go, confirmSpend, runSwap, swapsFetch, busy: () => swapsBusy})',
 ].join('\n');
 
@@ -132,14 +132,15 @@ function journey(key) {
         throw Error('exit reply lost');
       },
     });
-    const S = { root: {}, asset: v2.V2_ASSETS.find(a => a.id === sourceId), tab, stableIn: !chain.target, swaps: [],
+    const S = { root: {}, flights: [], asset: v2.V2_ASSETS.find(a => a.id === sourceId), tab, stableIn: !chain.target, swaps: [],
       payStable: tab === 'withdraw' ? null : document.querySelector('[data-stable][data-asset="' + key + '"]').dataset.asset,
       outStable: sourceId === 4 ? $('sfc-out-eth').querySelector('[data-out="eth"]').dataset.out :
         $('sfc-out').querySelector('[data-out="' + key + '"]').dataset.out };
     $('sfc-amt').value = '25';
     $('sfc-to').value = owner;
     const view = runInNewContext(cardCode, {
-      ...v2, S, $, document, wallet: () => w, reads: {}, walletPrompts: {checkedPrompt: noop}, paint: noop, balances: noop, cheer: noop,
+      ...v2, S, $, document, wallet: () => w, reads: { reverted: new Set() },
+      landing: () => S.asset, landsPrivate: () => null, warmCheer: noop, paintActs: noop, settleFlights: noop, walletPrompts: {checkedPrompt: noop}, paint: noop, balances: noop, cheer: noop,
       zapping: () => false, swapping: () => false, plain: e => e.message, messages, RECOVERY: "/starfish/wallet/#deposit-recovery",
       fmt: v2.formatValue, setTimeout, confirm: text => { prompts.push(text); return chain.accept && !text.startsWith('Publish'); },
     });

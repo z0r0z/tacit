@@ -440,7 +440,7 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
   };
   const panel = runInNewContext(section + '\n' + stage + '\n({paintSwaps, onStage, refresh() { swapsAt = 0; swapsFetch(); }})', {
     S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
-    t: 'withdraw', mine: 1, flow: 1, flowDone: false, stale: () => false, swapRoot: S.root, so: {}, stableOutPick: () => ({}),
+    t: 'withdraw', fl: null, mine: 1, flow: 1, flowDone: false, stale: () => false, swapRoot: S.root, so: {}, stableOutPick: () => ({}),
     say() {}, balances() {}, free() { panel.paintSwaps(); },
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));

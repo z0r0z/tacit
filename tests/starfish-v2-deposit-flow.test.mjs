@@ -709,14 +709,15 @@ for (const failure of [new Error('Request was rejected'), new TypeError('Failed 
   // Balance freshness and the deposit notice are distinct elements on the card.
   const elements = new Map([['sfc-say', el]]);
   function byId(id) {
-    if (!elements.has(id)) elements.set(id, { value: '', toggleAttribute() {} });
+    if (!elements.has(id)) elements.set(id, { value: '', children: [], toggleAttribute() {} });
     return elements.get(id);
   }
   const card = runInNewContext(part('const RECOVERY =', '// The wallet and its host') +
     part('const restartText =', 'async function combineNotes(') +
     part('const stablePay =', 'const stablePaid =') + part('let flow =', 'const waiting =') + part('async function go(', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
     walletPrompts: await import('../dapp/wallet-prompts.js'),
-    S: { root: {}, tab: 'deposit', asset: { id: 1 } }, $: byId, document: { createElement: () => ({}) },
+    landing: () => ({ id: 1 }), landsPrivate: () => null, warmCheer: noop, settleFlights: noop, paintActs: noop,
+    S: { root: {}, flights: [], tab: 'deposit', asset: { id: 1 } }, $: byId, document: { createElement: () => ({}) },
     wallet: () => w, typed: () => 1n, zapping: noop, swapping: noop, paint: noop, cheer: noop,
     setTimeout: f => f(), confirmSpend: noop,
     plain: e => { if (e !== depositError) throw e; return e.message; },

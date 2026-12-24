@@ -10,7 +10,7 @@ import { apiFetch, walletRpcFetch } from '/private-route.js?cb=37412e3f';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=02c5fa14';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
-import { earnControl } from '/starfish/wallet/points-link.js?cb=90968b6d';
+import { earnControl } from '/starfish/wallet/points-link.js?cb=65fe3a01';
 
 export const MOVE_BASE = 0x4d560000;
 export const TAC = 2, UNIT = 10n ** 10n;
@@ -404,7 +404,7 @@ export function mountMove(root, env) {
           rememberQuiet(a);
           link.href = pool ? `/#tab=csend&to=${a}&asset=cTAC&amt=${amountText(units)}` : `/tac/#to=${a}&amt=${amountText(units)}`;
           code.textContent = a;
-          earn.replaceChildren(earnControl(m.env, el, { box: a, say }));
+          earn.replaceChildren(earnControl(m.env, el, { box: a, index: MOVE_BASE + waiting.n, asset: TAC, say }));
         }, () => {});
       }
       if (S.done && !S.deposits.length && !holding.length && !waiting) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));

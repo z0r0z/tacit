@@ -77,9 +77,15 @@ export async function settleRows(rows, seen, { txStatus, receipt, now = Date.now
 export function commitRows(storage, short, before, settled) {
   const next = [];
   for (const cur of readRows(storage, short)) {
-    if (!before.some((r) => same(r, cur))) { next.push(cur); continue; }
+    const original = before.find(r => same(r, cur));
+    if (!original) { next.push(cur); continue; }
     const s = settled.find((r) => same(r, cur));
-    if (s) next.push({ ...s, id: cur.id });
+    // A replacement may reuse the deposit body. An older scan cannot
+    // replace its transaction or reopen a known failure.
+    if (cur.kind === 'deposit' && (cur.txHash !== original.txHash ||
+        (cur.state === 'landed' && s && s.state !== 'landed') ||
+        (cur.state === 'failed' && s && s.state !== 'landed'))) next.push(cur);
+    else if (s) next.push({ ...s, id: cur.id });
   }
   writeRows(storage, short, next);
   return next;

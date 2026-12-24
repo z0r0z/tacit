@@ -68,7 +68,7 @@ const TIP = 2n * 10n ** 16n;   // slot-token base units: 2e12 LP base, far over 
 const relayed = [];
 const job = {};
 globalThis.__tacitTide = {
-  deployment: { ...D, born: Number(born) },
+  deployment: { ...D, born: Number(born), relayAddress: RELAY },
   chain: { rpc, read: call },
   relayFetch: async (url, init = {}) => {
     const path = new URL(url).pathname;
