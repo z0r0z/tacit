@@ -1,5 +1,6 @@
 // Real wallet WASM and panel, synthetic roots and simulated RPC replies only.
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { register } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from './_jsdom.mjs';
@@ -138,4 +139,25 @@ try {
 const page = source('page.js').toString();
 assert.match(page, /mountEarlierBoxes\([^;]+walletRpcFetch\(1, \{ sensitive: \(\) => true \}\)/);
 assert.match(page, /setBoxWallet\(S.key.+openedForRoot/);
+// Exercise the page listener separately from the panel. A provider lock must
+// clear lookup results without discarding the sealed session in another tab.
+const listener = page.match(/window\.addEventListener\('tacit:evm-accounts',[\s\S]*?^}\);/m);
+assert.ok(listener);
+for (const [accounts, connected, expected] of [
+  [['0xABC'], true, []],
+  [[], true, ['clear', 'reload']],
+  [[], false, ['clear', 'forget', 'reload']],
+  [['0xdef'], true, ['clear', 'forget', 'reload']],
+]) {
+  const events = [];
+  runInNewContext(listener[0], {
+    window: { addEventListener: (_, fn) => fn({ detail: { accounts } }) },
+    S: { key: {}, address: '0xabc' },
+    setBoxWallet: value => { assert.equal(value, null); events.push('clear'); },
+    stillConnected: () => connected,
+    forget: () => events.push('forget'),
+    location: { reload: () => events.push('reload') },
+  });
+  assert.deepEqual(events, expected);
+}
 console.log('PASS earlier TAC boxes on alpha and beta, read-only restore, privacy, partial results and cancellation');

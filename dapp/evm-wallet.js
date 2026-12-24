@@ -197,9 +197,47 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     let accounts;
     try { accounts = await provider.request({ method: 'eth_accounts' }); } catch { return null; }
     const address = String(accounts?.[0] || '').toLowerCase().replace(/^0x/, '');
-    if (!/^[0-9a-f]{40}$/.test(address) || active) return null;
+    if (!/^[0-9a-f]{40}$/.test(address)) { whenOpen(provider); return null; }
+    if (active) return null;
     use({ provider, chosen: provider });
     return { provider, address };
+  }
+  // The account the wallet in use answers as now, or the remembered wallet's (restore): never a prompt, and null when no wallet answers with one.
+  async function holding() {
+    const provider = active;
+    if (!provider) return restore();
+    let accounts;
+    try { accounts = await provider.request({ method: 'eth_accounts' }); } catch { return null; }
+    const address = String(accounts?.[0] || '').toLowerCase().replace(/^0x/, '');
+    return /^[0-9a-f]{40}$/.test(address) ? { provider, address } : null;
+  }
+  // A remembered wallet that was not ready when the page loaded (an extension still starting, a wallet still locked) is asked again, silently, when it
+  // announces itself, when it opens, and when the page is looked at. `fn` restores it as the page does at load.
+  const late = new Set(), waitingOn = new WeakSet();
+  let lateBusy = false, lateAt = 0;
+  async function goLate(gap = 0) {
+    if (active || lateBusy || !late.size || Date.now() - lateAt < gap) return;
+    try { if (!localStorage.getItem(REMEMBERED)) return; } catch { return; }
+    lateBusy = true; lateAt = Date.now();
+    try { for (const fn of late) { try { await fn(); } catch { } } } finally { lateBusy = false; }
+  }
+  function whenOpen(provider) {
+    if (waitingOn.has(provider)) return;
+    waitingOn.add(provider);
+    try { provider.on?.('accountsChanged', (a) => { if (a?.length) goLate(); }); } catch { }
+  }
+  function onLate(fn) {
+    if (typeof window === 'undefined') return;
+    if (!late.size) {
+      window.addEventListener('eip6963:announceProvider', (e) => {
+        let id = null;
+        try { id = localStorage.getItem(REMEMBERED); } catch { }
+        if (id && idOf(e.detail?.info) === id) setTimeout(() => goLate(1000), 50);
+      });
+      window.addEventListener('focus', () => goLate(1000));
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) goLate(1000); });
+    }
+    late.add(fn);
   }
   function use({ provider, chosen }) {
     if (chosen) selected = chosen;
@@ -403,5 +441,5 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   }
 
   const provider = () => currentProvider() || null;
-  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
+  return { provider, available, hasBrowserWallet, listProviders, soleWallet, canPair, selectProvider, deselectProvider, providerLabel, connect, changeAccount, restore, holding, onLate, onElsewhere, forget, disconnect, deriveIdentity, deriveV2Root, warm, signErc2612, fundTx, chainId, derivationMsg };
 }

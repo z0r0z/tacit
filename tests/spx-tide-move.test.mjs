@@ -36,6 +36,7 @@ function chainWith(box) {
     read: async (to, data) => {
       reads.push([to, data.slice(0, 10)]);
       if (data.startsWith('0x70a08231')) return '0x' + word(to === SPX ? box.spx : to === PAIR ? box.lp : to === WRAP ? box.wrapped : 0n);
+      if (data.startsWith('0x1fa8f8cf')) return '0x' + word(57_523_065_775n);   // the boxes' price mark
       if (data.startsWith('0xf69efc19')) { const e = BigInt('0x' + data.slice(10, 74)), s = BigInt('0x' + data.slice(74, 138)); return '0x' + word(box.mint(e, s)); }
       throw new Error(`unexpected read ${data.slice(0, 10)}`);
     },
@@ -278,6 +279,7 @@ function chainOfBoxes(boxes) {
     rpc: async (method, params) => (method === 'eth_getCode' ? (at(params[0]).created ? '0x60' : '0x') : method === 'eth_getBalance' ? '0x' + at(params[0]).eth.toString(16) : '0x'),
     read: async (to, data) => {
       if (data.startsWith('0x70a08231')) { const b = at('0x' + data.slice(34, 74)); return '0x' + word(to === SPX ? b.spx : to === PAIR ? b.lp : to === WRAP ? b.wrapped : 0n); }
+      if (data.startsWith('0x1fa8f8cf')) return '0x' + word(57_523_065_775n);   // the boxes' price mark
       if (data.startsWith('0xf69efc19')) return '0x' + word(BigInt('0x' + data.slice(10, 74)) + BigInt('0x' + data.slice(74, 138)));   // the zap: one LP per wei and per SPX unit
       if (data.startsWith('0x0902f1ac')) return '0x' + word(4_000n * 10n ** 18n) + word(8n * 10n ** 17n);                                  // WETH is token0
       if (data.startsWith('0x18160ddd')) return '0x' + word(10n ** 18n);

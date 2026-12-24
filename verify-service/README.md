@@ -24,7 +24,7 @@ that check for the API.
 
 ```
 POST /verify
-Authorization: Bearer $VERIFY_SERVICE_TOKEN   (if VERIFY_SERVICE_TOKEN is set)
+Authorization: Bearer $VERIFY_SERVICE_TOKEN
 Content-Type: application/json
 
 { "r1cs_cid": "bafy…", "ptau_cid": "bafy…", "new_cid": "bafy…", "async": true }
@@ -53,7 +53,8 @@ API's environment.
 | Var | Default | Notes |
 |---|---|---|
 | `PORT` | `8080` | HTTP listen port |
-| `VERIFY_SERVICE_TOKEN` | (none) | If set, requires `Authorization: Bearer <token>` |
+| `VERIFY_SERVICE_TOKEN` | (none) | Required: `/verify` takes `Authorization: Bearer <token>` |
+| `VERIFY_SERVICE_OPEN` | (none) | `1` runs `/verify` with no token (local use) |
 | `MAX_BYTES` | 500 MB | Per-blob cap before refusing to download |
 | `FETCH_TIMEOUT_MS` | 180000 | Per-gateway HTTP timeout |
 | `IPFS_GATEWAYS` | filebase, orbitor, pinata | Comma-separated, tried in order |
