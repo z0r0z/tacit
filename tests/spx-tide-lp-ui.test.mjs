@@ -83,7 +83,8 @@ globalThis.__tacitTide = { deployment: {}, chain, nodeFetch, walletFactory: { fo
 globalThis.confirm = (t) => { calls.asked.push(t); return true; };
 calls.asked = [];
 const lunaSeen = [];
-globalThis.lunaWait = { show: (st) => lunaSeen.push(st) };
+const lunaKinds = new Set();
+globalThis.lunaWait = { show: (st, o) => { lunaSeen.push(st); if (o?.kind) lunaKinds.add(o.kind); } };
 globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () => Promise.reject(new Error('unused')), jsonRpc: () => async () => { throw new Error('no'); }, poolLive: L.poolLive, selectorsWith: L.selectorsWith,
   stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText, ensureMainnet: L.ensureMainnet };
 const tideSrc = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '').replaceAll("import('/vendor/tacit-deps.min.js')", 'Promise.resolve(globalThis.__ui.deps)');
@@ -118,6 +119,17 @@ await check('signed out: the pitch and a sign-in button, no balance and no numbe
   assert.ok(root.classList.contains('tide-lp'));
   assert.ok(!root.querySelector('input[name="tl-pay"][value="lp"]') || root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').hidden, 'no liquidity-token option while the deployment names no deposit zap');
   assert.match(t, /SPX/); assert.ok(!/PEPE|BOLD|TAC/.test(t.replace(/TACIT/gi, '')), 'only SPX/ETH is advertised');
+});
+await check('signed in with the keys not open yet: EXIT and SEND open them (one signature) instead of sitting greyed out', async () => {
+  signed = true; hasRoot = false; m.refresh(); await tick();
+  for (const tabName of ['EXIT', 'SEND']) {
+    [...root.querySelectorAll('[role=tab]')].find((b) => b.textContent.trim() === tabName).click(); await tick();
+    const open = [...root.querySelectorAll('button.td-go')].find((b) => !b.closest('[hidden]') && b.textContent.trim() === 'OPEN MY POSITION');
+    assert.ok(open, `${tabName}: the button says what it does`); assert.equal(open.disabled, false, `${tabName}: and it can be pressed`);
+    assert.match(text(root), /Open your position first: one signature shows what you hold/);
+  }
+  [...root.querySelectorAll('[role=tab]')].find((b) => b.textContent.trim() === 'ENTER').click(); await tick();
+  signed = false; m.refresh(); await tick();
 });
 await check('signed in: the private position, as LP and as what it is worth at the pair\'s reserves', async () => {
   signed = true; hasRoot = true; m.refresh(); await tick();
@@ -341,7 +353,7 @@ await check('SEND: a private send goes to a Tide Pool address only; an Ethereum 
   const addr = 'tacit2:' + 'cd'.repeat(32); calls.asked.length = 0;
   type(to, addr); await tick(); btn(root, 'SEND PRIVATELY').click(); await tick();
   assert.equal(calls.send.length, before + 1); assert.equal(calls.send.at(-1)[2], addr); assert.equal(calls.send.at(-1)[1], 1000n, 'the whole of what can be sent, at 100%');
-  assert.match(calls.asked.at(-1), /^Send inside the Tide Pool\./); assert.match(calls.asked.at(-1), new RegExp('To: ' + addr)); assert.match(calls.asked.at(-1), /You send: ≈ .* LP\. Fee:/);
+  assert.match(calls.asked.at(-1), /^Send inside the Tide Pool\./); assert.match(calls.asked.at(-1), new RegExp('To: ' + addr)); assert.match(calls.asked.at(-1), /You send: ≈ .* (LP|ETH)\. Fee:/);
   assert.match(text(root), /Sent inside the pool\. It reaches that address once a block takes it in\./);
   // my own address, for others to send to
   btn(root, 'SHOW MY POOL ADDRESS').click(); await tick();
@@ -362,6 +374,11 @@ await check('a deposit sent from this account that no block took in comes back t
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
   assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber'].includes(r[0])));
+});
+await check('each flow tells the animation what it is, so its words never call an exit or a send a deposit', () => {
+  assert.ok(lunaKinds.has('join'), `kinds handed: ${[...lunaKinds].join(',')}`);
+  assert.ok(lunaKinds.has('send') || lunaKinds.has('exit'), `kinds handed: ${[...lunaKinds].join(',')}`);
+  assert.ok([...lunaKinds].every((k) => ['join', 'exit', 'send', 'move'].includes(k)));
 });
 console.log(`${n} passed`);
 process.exit(0);

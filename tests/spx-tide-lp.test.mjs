@@ -194,7 +194,8 @@ function lpChain({ held = 12_345_678n, per = 1_000_000n, quotePer = per, code = 
 const slotLp = L.slotsOf({ ...dep, slots: { ...dep.slots, 1: { ...dep.slots[1], lpZap: LPZAP } } })[1];   // as the page builds it: the zap joins the dead ends
 await check('the LP-token option is on only when the slot names a zap that has code and is this slot\'s: every immutable is checked, and a bad answer is "off", never a throw', async () => {
   const none = lpChain();
-  assert.equal(await L.lpZapLive(none, dep, slot, sel), null, 'no address in the deployment: off');
+  const slotNoZap = L.slotsOf({ ...dep, slots: { ...dep.slots, 1: { ...dep.slots[1], lpZap: null } } })[1];
+  assert.equal(await L.lpZapLive(none, dep, slotNoZap, sel), null, 'no address in the deployment: off');
   assert.equal(none.calls.length, 0, '... and nothing was asked');
   assert.deepEqual(await L.lpZapLive(lpChain(), dep, slotLp, sel), { per: 1_000_000n });
   assert.equal(await L.lpZapLive(lpChain({ code: '0x' }), dep, slotLp, sel), null, 'no code at the address');
@@ -225,7 +226,7 @@ await check('depositing LP tokens: the wallet is handed exactly units x LP_PER_U
   await assert.rejects(go({ units: 13n }), /You hold less than that/);
   await assert.rejects(go({ units: 0n }), /less than one unit/);
   await assert.rejects(go({ units: -3n }), /less than one unit/);
-  await assert.rejects(go({ slot }), /takes no liquidity tokens here/);
+  await assert.rejects(go({ slot: L.slotsOf({ ...dep, slots: { ...dep.slots, 1: { ...dep.slots[1], lpZap: null } } })[1] }), /takes no liquidity tokens here/);
   await assert.rejects(go({ c: lpChain({ code: '0x' }) }), /not taking liquidity tokens just now/);
   await assert.rejects(go({ c: lpChain({ over: { lpZapWrapper: padA(slots[4].wrapper) } }) }), /not taking liquidity tokens just now/);
   await assert.rejects(go({ address: '' }), /Connect an Ethereum wallet/);
@@ -371,6 +372,15 @@ await check('an exit is recorded before it is sent, kept once sent, and forgotte
   const refuse = { send: async () => { throw Object.assign(new Error('Cancelled. Nothing was sent.'), { said: true }); } };
   await assert.rejects(L.leave({ wallet: refuse, slot, plan: { ...plan, box: '0x' + '9'.repeat(40) }, pub: 'pub', storage: store }), /Cancelled/);
   assert.deepEqual(L.readExits('pub', store).map((x) => x.box), [plan.box], 'a refused exit leaves no record');
+  // the wallet refuses before any proof (an earlier spend still landing, in its own words, which do not say "Nothing was sent"): no record either
+  const locked = { send: async () => { throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.'); } };
+  await assert.rejects(L.leave({ wallet: locked, slot, plan: { ...plan, box: '0x' + '8'.repeat(40) }, pub: 'pub', storage: store }), /still landing/);
+  assert.deepEqual(L.readExits('pub', store).map((x) => x.box), [plan.box], 'a wallet locked before any proof leaves no record');
+  // once a proof is made the wallet keeps its bytes (a leader may still take it, or it may be forced): the box stays findable whatever is thrown after
+  const afterProof = { send: async (id, units, to, o) => { o.onStage?.('proof', { attempt: 1 }); throw Object.assign(new Error('The leader did not take the spend.'), { said: true }); } };
+  const box7 = '0x' + '7'.repeat(40);
+  await assert.rejects(L.leave({ wallet: afterProof, slot, plan: { ...plan, box: box7 }, pub: 'pub', storage: store }), /did not take/);
+  assert.deepEqual(L.readExits('pub', store).map((x) => x.box), [plan.box, box7], 'a proved exit keeps its record');
 });
 await check('a stale or damaged exit record never reaches the panel: only a record whose terms still read is kept', () => {
   const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
@@ -379,6 +389,31 @@ await check('a stale or damaged exit record never reaches the panel: only a reco
   const got = L.readExits('pubD', store);
   assert.equal(got.length, 1, 'one record is whole'); assert.deepEqual(L.exitTerms(got[0]).minOut, 5n);
   for (const rec of got) assert.doesNotThrow(() => { L.exitTerms(rec); BigInt(rec.paid); });
+});
+await check('a settle Ethereum refuses says why from what waits for the box: nothing yet, a never-confirmed exit, or a price past its limit', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'token', recipient: ME, settler: ME, now, keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });
+  const rec = { ...L.exitRecord(slot, plan), state: 'sent' };
+  // Ethereum refuses the settle; the box holds `held`, the chain owes it `owed`, and the zap quotes `quote` for what is there
+  const box = ({ held = 0n, owed = 0n, quote = 0n } = {}) => {
+    const asked = [];
+    return { asked, rpc: async () => { throw new Error('execution reverted'); }, read: async (to, data) => {
+      asked.push([to, data.slice(2, 10)]);
+      const k = data.slice(2, 10);
+      if (k === sel.balanceOf) { assert.equal(to, slot.wrapper); assert.equal(data.slice(34), lc(rec.box).slice(2)); return '0x' + word(held); }
+      if (k === sel.owed) { assert.equal(to, dep.chain); return '0x' + word(owed); }
+      if (k === sel.quoteOut) { assert.equal(to, slot.zap); assert.equal(BigInt('0x' + data.slice(10, 74)), held + owed); return '0x' + word(quote); }
+      throw new Error('unexpected read ' + k);
+    } };
+  };
+  assert.match((await L.canSettle({ c: box(), dep, slot, rec, from: ME, now, sel })).why, /not reached its box yet/);
+  assert.match((await L.canSettle({ c: box(), dep, slot, rec: { ...rec, state: 'making' }, from: ME, now, sel })).why, /never confirmed as sent.*FORGET/);
+  assert.match((await L.canSettle({ c: box(), dep, slot, rec, from: ME, now: now + 9000, sel })).why, /box is empty.*FORGET/);
+  const priced = await L.canSettle({ c: box({ held: 9n * L.UNIT, quote: plan.minOut - 1n }), dep, slot, rec, from: ME, now, sel });
+  assert.equal(priced.priced, true); assert.match(priced.why, /price has moved past this exit's limit.*pays as LP/);
+  const owedOnly = box({ owed: 9n * L.UNIT, quote: plan.minOut - 1n });
+  assert.equal((await L.canSettle({ c: owedOnly, dep, slot, rec, from: ME, now, sel })).priced, true, 'what the chain owes the box counts');
+  assert.match((await L.canSettle({ c: box({ held: 9n * L.UNIT, quote: plan.minOut }), dep, slot, rec, from: ME, now, sel })).why, /would not run this settle just now/);
 });
 await check('settling asks Ethereum first, from the reader\'s account, and only the settler or recipient is let send a swapping payout early', async () => {
   const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'eth', recipient: ME, settler: ME, now: Math.floor(Date.now() / 1000), keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });
