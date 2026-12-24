@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=9ab30531';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=85ef56d5';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -61,6 +61,16 @@ export const TIDE_ASSETS = Object.freeze([
   { id: 3, key: 'bold', symbol: 'BOLD', name: 'BOLD', decimals: 18 },
   { id: 4, key: 'taclp', symbol: 'TAC/ETH LP', name: 'TAC/ETH Precision liquidity', decimals: 17 },
 ]);
+// The wallet caps what it pays a node's fee at, and its own floors are written for the Starfish beta's asset numbers (this pool's slot 2 would get none, and a small
+// spend would be refused). The panel prices each slot here as it reads it, and the cap is then 5% of the spend or FEE_CAP_WEI worth of the slot, whichever is more.
+export const FEE_CAP_WEI = 10n ** 16n;
+export const unitWorth = {};   // slot id -> { sample, wei }: what `sample` value units are worth, in wei
+export function feeCap(asset, amount) {
+  const w = unitWorth[Number(asset)];
+  if (!w || !(w.wei > 0n)) return undefined;   // not priced yet: the wallet's own rule
+  const share = BigInt(amount) * 500n / 10_000n, floor = FEE_CAP_WEI * w.sample / w.wei;
+  return share > floor ? share : floor;
+}
 export const MOVE_BASE = 0x54500000;
 export const UNIT = 10n ** 10n;
 // what a completion asks for is this much under what the box makes, so a price that moves between the quote and the block still covers it;
@@ -271,7 +281,7 @@ export async function readInbox(w, c = chainOf(), id = TIDE.asset) {
   if (addresses.size !== known.size) slots.set(id, addresses);
   refundInboxes.set(w, slots);
   const full = used.filter((b) => b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n);
-  const tip = full.length && TIDE.relay ? (await relayQuote(id).catch(() => null))?.tip ?? null : null;
+  const tip = TIDE.relay ? (await relayQuote(id).catch(() => null))?.tip ?? null : null;   // read with nothing arrived too: it sets the least a payment should be
   const arrived = await Promise.all(full.map(async (b) => { const made = await boxMakes(b, c, id); return { ...b, made, small: unitsFor(made, tip ?? 0n) <= 0n || (tip != null && tip * 10n > made) }; }));
   return { next, arrived, tip };
 }
@@ -384,6 +394,7 @@ export function loadWallet(host) {
       chainId: TIDE.chainId,
       storeTag: 'tide',
       assets: TIDE_ASSETS,
+      maxTip: feeCap,
       contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true,
         // the LP zaps by slot, the token each takes in, and where a payout or change is lost (the wallet refuses them as a refund or exit address)
         zaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
@@ -750,7 +761,7 @@ export function mountWait(box, { kinds = null, slot = null, sel = null, c = null
     box.replaceChildren(...items.map((x) => {
       const stage = x.stage || (x.tx ? 'sent' : 'waiting');
       return el('div', { class: 'td-wait-row', 'data-stage': stage, 'data-kind': x.kind },
-        el('b', {}, `${KIND_LABEL[x.kind]} · ${clock(x.at)}`), el('span', {}, waitText(stage, { kind: x.kind, error: x.error, stale: !!x.stale, missing: !!x.missing })),
+        el('b', {}, `${KIND_LABEL[x.kind]} · ${clock(x.at)}`), el('span', {}, waitText(stage, { kind: x.kind, error: x.error, stale: !!x.stale, missing: !!x.missing, ...(x.back ? { back: x.back } : {}) })),
         txUrl(x.tx) ? el('a', { href: txUrl(x.tx), target: '_blank', rel: 'noopener noreferrer' }, 'View the transaction') : null);
     }));
   }

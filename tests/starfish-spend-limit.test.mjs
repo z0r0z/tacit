@@ -320,6 +320,26 @@ function tacFixture(total = 1000000000n) {
   return f;
 }
 
+test('Tide applies its slot fee floor to the requested amount and falls back when unpriced', async () => {
+  const { feeCap, unitWorth, FEE_CAP_WEI } = await import('../dapp/spx/tide.js');
+  const { wallet } = tacFixture();
+  W.configure({ maxTip: feeCap });
+  const stop = { confirm: () => false };
+  try {
+    assert.equal(feeCap(2, 900000000n), undefined);
+    await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /more than this page pays/);
+    // This fixture's fee costs 99,900,000 value units, above 5% of the amount.
+    unitWorth[2] = { sample: 99900000n, wei: FEE_CAP_WEI };
+    assert.equal(feeCap(2, 3000000000n), 150000000n);
+    await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /Cancelled/);
+    unitWorth[2].sample--;
+    await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /more than this page pays/);
+  } finally {
+    delete unitWorth[2];
+    W.configure({ maxTip: undefined });
+  }
+});
+
 for (const to of [priv, eth]) {
   test((to === eth ? 'Exit' : 'Send') + ' never suggests a two-note maximum below the fee threshold', async () => {
     const { wallet, calls } = tacFixture();
