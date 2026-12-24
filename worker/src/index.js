@@ -737,6 +737,7 @@ function jsonResponse(obj, status, headers) {
 // tacit-points ever moves; proxying it here means an integrator only ever needs api.tacit.finance, and
 // inherits the same repointability/fallback story every other endpoint already has.
 const POINTS_API_BASE = 'https://tacit-points.onrender.com';
+const STATS_PUBLIC_API = 'https://api.tacit.finance';
 // A second points service, for the next season: another instance of the same indexer with its own database and distributor. Its reads are
 // served under /s2/ (the prefix is dropped before the request goes on). Its host is this default, or env.POINTS_S2_API_BASE when that is set.
 const POINTS_S2_API_BASE = 'https://tacit-points-s2.onrender.com';
@@ -2234,6 +2235,13 @@ function refreshStats(env) {
       const r = await reflectionStatusBody(env, 'mainnet');
       if (r.error) throw new Error(r.error);
       return r.body;
+    }
+    // The Starfish leader's state (the count of notes spent), asked at this API's own public address: the server answers /v2-beta/ ahead of this
+    // worker, through its node proxy. Without an answer the reading stands, with that one count unread.
+    if (u.pathname === '/v2-beta/state') {
+      const r = await fetch(`${STATS_PUBLIC_API}/v2-beta/state`, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`starfish ${r.status}`);
+      return r.json();
     }
     throw new Error(`no ${u.pathname}`);
   };
