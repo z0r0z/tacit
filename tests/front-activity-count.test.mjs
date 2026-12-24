@@ -33,7 +33,7 @@ function page() {
 }
 
 test('all home variants name the two sources and never paint the old Starfish-inclusive total', async () => {
-  for (const file of ['index.html', 'spx/index.html', 'tac/index.html']) {
+  for (const file of ['index.html', 'spx/index.html', 'tac/index.html', 'pepe/index.html', 'bold/index.html']) {
     assert.match(read(file), /data-num="tx".*?<\/b>pool settlements \+ Tacit chain transactions<\/span>/);
   }
   const p = page();
