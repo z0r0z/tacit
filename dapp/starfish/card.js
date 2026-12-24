@@ -222,6 +222,7 @@ const ENDED = {
   refused: 'The node refused this. Nothing has left your balance.',
   failed: 'Ethereum refused the transaction. Nothing was deposited.',
   superseded: 'This did not go through: its funds moved in another spend.',
+  gone: 'Ethereum holds no deposit for this, so nothing is waiting for it. Check your wallet and your private balance before you deposit again.',
 };
 // A deposit that is on Ethereum but not yet in a block is safe whatever the leader does: these say where it stands, calmly (no red), and what happens next.
 const utcDate = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' UTC';
