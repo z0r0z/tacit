@@ -35,8 +35,10 @@
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
+<!-- preload-roots: /lander/lander.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
+<link rel="modulepreload" href="/lander/lander.js?cb=481bf6ea">
+<link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/main.js?cb=a1fca5dc">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
@@ -3262,8 +3264,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="spx-ca"><span>$SPX ON ETHEREUM</span><a href="https://etherscan.io/token/0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c" target="_blank" rel="noopener"><code>0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c</code></a></p>
       </div>
       <div class="spx-hold" id="tide-hold" aria-hidden="true"></div>
-      <script type="module" src="/spx/aeon-pick.js?cb=00c95e39"></script>
-      <script src="/spx/luna-wait.js?cb=3d072cc5" defer></script>
+      <script type="module" src="/spx/aeon-pick.js?cb=31e2a20e"></script>
+      <script src="/spx/luna-wait.js?cb=7183db5a" defer></script>
     </div>
     <div class="hero-go">
       <button type="button" class="btn" data-hx="shield">Go private</button><button type="button" class="btn ghost" id="hero-how">How it works</button>
@@ -3559,8 +3561,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
+<script type="module" src="/lander/lander.js?cb=481bf6ea"></script>
 <script type="module" src="/front/main.js?cb=a1fca5dc"></script>
-<script type="module" src="/lander/lander.js?cb=5aeed4e1"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
 <script type="module" src="/front/coins.js?cb=960f1f21"></script>
