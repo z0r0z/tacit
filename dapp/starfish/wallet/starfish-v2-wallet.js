@@ -1918,10 +1918,23 @@ function lpDepositData(asset, spent, refund, pay) {
 /// (version "1", this chain, the token). → { name } or null. A token that fails either is paid another way, never by a permit that would fail on Ethereum.
 async function tokenPermits(token) {
   try {
-    const [typehash, meta] = await Promise.all([read(token, `0x${zapSel('PERMIT_TYPEHASH()')}`), tokenMeta(token, null)]);
-    if (strip(typehash).slice(-64).toLowerCase() !== PERMIT_TYPEHASH || !meta.name || !meta.domain) return null;
+    const [typehash, meta] = await Promise.all([read(token, `0x${zapSel('PERMIT_TYPEHASH()')}`).catch(() => null), tokenMeta(token, null)]);
+    if (!meta.name || !meta.domain) return null;
+    if (typehash == null) {
+      // a token that keeps its typehash private (OpenZeppelin's ERC20Permit from v5 on, BOLD among them) says what it signs over with EIP-5267's eip712Domain(): taken only
+      // when that names exactly the four fields, its own name, version "1", this chain and itself, with no salt or extensions. A token that names its typehash must name the standard one.
+      if (!eip712DomainIs(await read(token, `0x${zapSel('eip712Domain()')}`), { name: meta.name, chainId: cfg.chainId || 1, token })) return null;
+    } else if (strip(typehash).slice(-64).toLowerCase() !== PERMIT_TYPEHASH) return null;
     return domainSeparatorOf({ name: meta.name, chainId: cfg.chainId || 1, token }) === strip(meta.domain).toLowerCase() ? { name: meta.name } : null;
   } catch { return null; }
+}
+/// Whether an eip712Domain() answer (fields, name, version, chainId, verifyingContract, salt, extensions) is exactly { name, version "1", chainId, token } and nothing else.
+function eip712DomainIs(data, { name, chainId, token }) {
+  const s = strip(data), w = (i) => BigInt(`0x${s.slice(i * 64, i * 64 + 64) || '0'}`);
+  const str = (i) => { const off = Number(w(i)) * 2, len = Number(BigInt(`0x${s.slice(off, off + 64) || '0'}`)); return new TextDecoder().decode(bytes(`0x${s.slice(off + 64, off + 64 + len * 2)}`)); };
+  const extensions = Number(BigInt(`0x${s.slice(Number(w(6)) * 2, Number(w(6)) * 2 + 64) || '0'}`));
+  return s.length >= 64 * 7 && s.slice(0, 2) === '0f' && /^0+$/.test(s.slice(2, 64)) && str(1) === name && str(2) === '1' && w(3) === BigInt(chainId)
+    && w(4) === BigInt(token) && w(5) === 0n && extensions === 0;
 }
 /// How the zap is paid in LP, from what Ethereum says now, in this order: 'held' (its allowance already covers it: nothing to sign), 'permit' (the token's own signature: no approval
 /// transaction), 'permit2' (Permit2 already has the allowance: a signature only), else 'allowance' (one exact approval of the zap).
@@ -3096,7 +3109,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { trimExit, exitSaltOf, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, tokenPermits, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, tokenPermits, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

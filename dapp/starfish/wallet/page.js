@@ -6,9 +6,10 @@ import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=87594ca4';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=eb36aab0';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
+import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
@@ -93,10 +94,15 @@ const ui = createV2Ui({
   canResign: () => !!S.address,
 });
 let moveMod = null;
+// This page has no Receive view: the wallet's own tacit2 address (tacit2-id.js) shows under the balances once the wallet is open, worked out in this tab from
+// the wallet configured above (chain 1, the beta's landing contract), with nothing sent or stored. Not on the alpha, which takes no new payments.
+const HERE = V2_ALPHA ? null : { name: 'Starfish beta', chainId: 1, chain: V2_CONTRACTS.chain };
+const TACIT2_NOTE = 'For people already on Starfish or Tacit. They pay it privately, with no public Ethereum address in the payment. From any wallet or exchange:';
 function paint() {
   $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
   $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
+  paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
     (moveMod ||= import('/starfish/wallet/move.js?cb=89684372')).then((m) => m.mountMove($('move-flow'), {
