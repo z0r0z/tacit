@@ -200,3 +200,29 @@ test('review a declined shelf notice only for the unchanged saved deposit', asyn
   assert.deepEqual(rows(), [{ ...saved, shelfNotified: true }]);
   assert.throws(() => T.reviewDeposit(wallet, row.id, expected));
 });
+
+test('reviewing a late revert retires only that deposit’s shelving warning', async () => {
+  store = new Map(); held = false; receipt = { id: 'late-revert', status: 'queued' };
+  const key = 'tacit-v2-pending:beef', hash = '0x' + '45'.repeat(32);
+  const row = oldRow(receipt.id, 'e4', { asset: 1, amount: '42', txHash: hash, depositTx: hash });
+  store.set(key, JSON.stringify([row]));
+  T.configure({ txStatus: async () => 'pending', depositReceipt: async () => null });
+  try {
+    await T.reconcilePending(wallet, { onStage: () => false });
+    assert.equal(rows()[0].shelved, true);
+    assert.equal(T.uncertainDeposit(wallet, 1).amount, '42');
+    T.configure({ depositReceipt: async () => ({
+      transactionHash: hash, status: '0x0', blockHash: '0x' + '12'.repeat(32),
+    }) });
+    await T.reconcilePending(wallet);
+    const [failed] = rows();
+    assert.equal(failed.revertedTx, hash);
+    assert.equal(T.uncertainDeposit(wallet, 1).amount, '42');
+    T.reviewDeposit(wallet, row.id);
+    assert.deepEqual(rows(), [{ ...failed, reviewed: true }]);
+    assert.equal(T.uncertainDeposit(wallet, 1), undefined);
+    const other = oldRow('other', 'e5', { asset: 1, amount: '17', shelved: true, reviewed: true });
+    store.set(key, JSON.stringify([other, ...rows()]));
+    assert.equal(T.uncertainDeposit(wallet, 1).amount, '17');
+  } finally { T.configure({ txStatus: undefined, depositReceipt: undefined }); }
+});
