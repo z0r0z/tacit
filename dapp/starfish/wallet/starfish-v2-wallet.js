@@ -1216,6 +1216,7 @@ async function reconcilePending(wallet, options = {}) {
     const record = { ...row, short };
     // only the wallet's own scan of checked blocks lets a row go: a leader saying "landed" (or dropping the receipt) cannot delete the copy a forced send needs
     if (seen(record)) { pendingDrop(short, record.id); options.onStage?.('landed', { ...record, seen: true }); continue; }
+    if (record.forcedTx && !record.forcedOutcome) record.forcedOutcome = await forcedOutcomeNow(short, record);
     if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
     const receipt = await readReceipt(record.id);
     if (receipt?.status === 'landed') {
@@ -2446,6 +2447,15 @@ async function forceFee(chain) {
   }
   return (await readFee(chain, SEL.forceFee)) ?? 0n;
 }
+/// What became of a row's posted transaction: kept once known, asked for while it is not. -> 'mined', 'reverted' or null.
+async function forcedOutcomeNow(short, record) {
+  if (!record.forcedTx || record.forcedOutcome) return record.forcedOutcome || null;
+  const seen = await txOutcome(record.forcedTx, 0);   // one look ("reverted" read twice), not a wait
+  if (!seen) return null;
+  pendingPut(short, { id: record.id, forcedOutcome: seen });
+  if (seen === 'reverted' && record.activity) dropRow(activityStore(), short, record.id);
+  return seen;
+}
 async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, direct = false } = {}) {
   const p = bytes(payload);
   checkForcedFits(p);
@@ -2474,7 +2484,9 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
   // a second press while the first forced entry is out (or once it is mined) would pay a second escrow for the same spend
   const short = wallet.shortAddress(), mine = hex(p).toLowerCase();
   const rowOf = () => pendingRead(short).find((x) => String(x.payload || '').toLowerCase() === mine);
-  const before = rowOf();
+  let before = rowOf();
+  // a posted transaction whose outcome was never seen is looked up again: one Ethereum refused does not stand in the way of another
+  if (before && await forcedOutcomeNow(short, before) === 'reverted') before = rowOf();
   if (before?.forcedTx && before.forcedOutcome !== 'reverted') throw said(`This spend was already forced on Ethereum (transaction ${String(before.forcedTx).slice(0, 12)}…). It is waiting for a block to take it. No transaction was sent.`);
   const c = configuredContracts();
   const fee = await forceFee(c.chain);
@@ -2483,9 +2495,11 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
   const txHash = sentHash(await sendTx({ to: c.chain, data: forcedData(p), value: fee, label: fee ? `Post forced Starfish spend (fee ${formatUnits(fee, 18, 6)} ETH)` : 'Post forced Starfish spend' }));
   if (before) pendingPut(short, { id: before.id, forced: true, forcedTx: txHash, forcedAt: Date.now(), forcedOutcome: null });
   // a direct post (card): the spend shows in the activity list as a sent one does, so the row is the same as for a forced spend
-  if (before?.activity && short && activityStore()) addRow(activityStore(), short, { ...before.activity, id: before.id, at: Date.now(), marks: marksOf(p) });
+  if (before?.activity && short && activityStore()) addRow(activityStore(), short, { ...before.activity, id: before.id, at: Date.now(), txHash, marks: marksOf(p) });
   const outcome = await txOutcome(txHash);
   if (before) pendingPut(short, { id: before.id, forcedOutcome: outcome });
+  // (the row this post drew goes with it: a refused one posted nothing)
+  if (outcome === 'reverted' && before?.activity) dropRow(activityStore(), short, before.id);
   if (outcome === 'reverted') throw said('Ethereum refused it, so the spend was not posted. Only the gas was spent. You can try again.', { txHash });
   return { ...checked, txHash, outcome, ...(fee ? { forceFee: String(fee) } : {}) };
 }

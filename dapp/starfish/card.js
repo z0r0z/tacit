@@ -220,7 +220,7 @@ function tickBars() {
 setInterval(() => { if (!document.hidden) tickBars(); }, 1000);
 const ENDED = {
   refused: 'The node refused this. Nothing has left your balance.',
-  failed: 'Ethereum refused the transaction. Nothing was deposited.',
+  failed: (r) => (r.kind === 'deposit' ? 'Ethereum refused the transaction. Nothing was deposited.' : 'Ethereum refused the transaction, so this was not posted.'),
   superseded: 'This did not go through: its funds moved in another spend.',
   gone: 'Ethereum holds no deposit for this, so nothing is waiting for it. Check your wallet and your private balance before you deposit again.',
 };
@@ -273,7 +273,8 @@ function actParts(r) {
   const change = r.kind === 'deposit' && r.state === 'landed'
     ? `<p>A small ${a.symbol} payment can be change from this deposit. Starfish returns any amount above the final cost to the refund address, or records a credit there.</p>` : '';
   const tx = /^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? `<p><a href="https://etherscan.io/tx/${r.txHash}" target="_blank" rel="noopener noreferrer">View transaction</a></p>` : '';
-  return { head: `<span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}`, steps, prog, more: (ENDED[r.state] ? `<p data-bad>${ENDED[r.state]}</p>` : calmLine(r)) + change + tx };
+  const ended = typeof ENDED[r.state] === 'function' ? ENDED[r.state](r) : ENDED[r.state];
+  return { head: `<span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}`, steps, prog, more: (ended ? `<p data-bad>${ended}</p>` : calmLine(r)) + change + tx };
 }
 const BAR = '<b><i></i></b><p><span></span><em></em></p>';
 // Writes a row into its element, each part only when it changed: a list rewritten whole swallowed clicks on its buttons and started every bar again.
