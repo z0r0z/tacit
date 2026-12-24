@@ -1869,6 +1869,11 @@ function sendFailed(e, short, id, asset, kind = '') {
   pendingDrop(short, id);
   throw said(sendFailureText(e, asset, kind), { dropped: true, droppedId: id, cause: e });
 }
+// What was built (its refund address, its signature) is for the account connected at the press: another one must not pay for it.
+function sameAccount(who) {
+  let now = null; try { now = owner(); } catch { /* disconnected */ }
+  if (now !== who) throw said('The connected account changed, so nothing was sent. Press Deposit again.');
+}
 // The refund address is the account that pays the deposit, never a fresh box: `force` takes a deposit's spend only from its refund address
 // (TacitBlocksV2.force), and a box can send nothing, so a deposit refunded to one could never be forced into a block. The account is already public
 // in the deposit's own transaction, so this shows nothing more.
@@ -2030,7 +2035,7 @@ async function deposit(wallet, asset, amount, options = {}) {
   const posted = await announce(built.spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(amount), lands: String(built.terms.paidOut(built.shares - built.fee)), kind: 'deposit', reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
   options.onStage?.('wallet', { ...posted.pending });
   let txHash;
-  try { txHash = await sendTx({ to, data, value, label: `Shield ${tokenName(built.asset)} into Starfish` }); }
+  try { sameAccount(who); txHash = await sendTx({ to, data, value, label: `Shield ${tokenName(built.asset)} into Starfish` }); }
   // a refused prompt, a failed check or a revert: nothing went out, the spend's record goes at once so it is never posted again, and the page gets
   // plain words, never the wallet's raw text
   catch (e) { sendFailed(e, short, posted.pending.id, built.kind === 'eth-swap' ? 1 : built.asset); }
@@ -2223,7 +2228,7 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   const posted = await announce(spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(value), lands: String(terms.paidOut(shares - fee)), kind: 'deposit', reclaim: { asset: assetWord(asset), shares: String(spent_shares(spent)), amount: String(spent.depositAmount()), body: hex(body), refund: hex(refund) } } }, false);
   options.onStage?.('wallet', { ...posted.pending });
   let txHash;
-  try { txHash = await sendTx({ to: zap, data, value: ethValue, label: lp ? 'Deposit your liquidity tokens into the Tide Pool' : `Join the Tide Pool with ${pay.kind === 'eth' ? 'ETH' : 'your token'}` }); }
+  try { sameAccount(who); txHash = await sendTx({ to: zap, data, value: ethValue, label: lp ? 'Deposit your liquidity tokens into the Tide Pool' : `Join the Tide Pool with ${pay.kind === 'eth' ? 'ETH' : 'your token'}` }); }
   catch (e) { sendFailed(e, short, posted.pending.id, 1, lp ? 'lp' : ''); }
   options.onStage?.('sent', { ...posted.pending, txHash: sentHash(txHash) });
   pendingPut(short, { id: posted.pending.id, txHash: sentHash(txHash) });

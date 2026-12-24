@@ -398,3 +398,22 @@ test('a Deposit press asks for the chime\'s sound ahead of the coins: the silenc
     globalThis.matchMedia = before.matchMedia; globalThis.Audio = before.Audio; window.AudioContext = before.ctx; delete navigator.userAgentData;
   }
 });
+
+test('the account changes while the wallet is asking: the card is free at once, and the run left behind draws nothing', async () => {
+  asked.length = 0; held.rows = []; held.totals = {};
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  await sleep(100);
+  const d = await start('0.5');
+  d.stage('wallet', { id: 'n9' });
+  await eventually(() => assert.ok(rows().some((li) => li.dataset.key === 'n9')));
+  window.dispatchEvent(new window.CustomEvent('tacit:evm-accounts', { detail: { accounts: ['0x' + '99'.repeat(20)] } }));
+  await eventually(() => assert.equal($('sfc-go').textContent, 'Connect wallet'));
+  assert.equal($('sfc-go').disabled, false, 'not left busy on a prompt that may never answer');
+  assert.equal(rows().length, 0);
+  d.stage('sent', { id: 'n9', txHash: '0x' + '12'.repeat(32) });
+  d.done({ receipt: { status: 'landed' } });
+  await sleep(40);
+  assert.equal($('sfc-say').textContent, '');
+  assert.equal(rows().length, 0);
+});
+

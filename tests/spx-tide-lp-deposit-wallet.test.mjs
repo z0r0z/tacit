@@ -273,6 +273,14 @@ test('a wallet that times out or drops the connection may still send: the saved 
   }
 });
 
+test('another account connected between the signature and the send does not pay for the first one\'s deposit', async () => {
+  let account = ME;
+  reset(); T.configure({ owner: () => account, signTypedData: async (typed) => { const sig = await signDigest(digestOf(typed)); account = '0x' + '77'.repeat(20); return sig; } });
+  await assert.rejects(run(2000n), (e) => e.dropped === true && e.message === 'The connected account changed, so nothing was sent. Press Deposit again.');
+  assert.equal(sentTx.length, 0);
+  assert.equal(JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length, 0);
+});
+
 test('a permit and a Permit2 transfer are signed for exactly units x the zap\'s LP_PER_UNIT, as LpDepositZap checks it: never the maximum, never one more, for every slot\'s unit', async () => {
   // LpDepositZap takes `amount * LP_PER_UNIT`; a permit for another value is swallowed there (try/catch) and the pull then reverts, so the value is the cost to the base unit
   const MAX = (1n << 256n) - 1n;

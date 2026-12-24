@@ -1377,6 +1377,14 @@ function amountError() {
 }
 // the quiet "Skip leaders" link: under Send and Withdraw to an address only, never under Deposit, Receive, a swap out or the alpha, and gone once the chain reads as frozen
 function directOn() { return !S.move && directAvailable({ mode: (S.tab === 'send' || S.tab === 'withdraw') && !stableOutPick() ? 'send' : S.tab, alpha: V2_ALPHA, frozen: S.frozen === true }); }
+// The account behind the card left or changed: what was under way belongs to it. That run goes on unheard (`flow`), and the card is free again, so a
+// prompt the wallet never answers cannot keep it locked.
+function letGo() {
+  flow++; holding = false;
+  S.busy = false; S.lock = false; S.opening = false; S.taking = null;
+  S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {};
+  clearReadNote(); say(''); paint();
+}
 async function go(direct = false) {
   if (S.busy || (S.opening && !S.root)) return;
   S.busy = true; say(''); paint();
@@ -1481,6 +1489,7 @@ async function go(direct = false) {
     const so = stableOutPick();
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, publishIntent }) : await w.send(id, amount, to, options);
     if (r?.direct) {
+      if (mine !== flow) return;
       // proven and saved on this device, no leader asked: the same `force` call as "Send it yourself", after a confirm that states the cost
       await w.force(r.payload, { direct: true, confirmPost: (info) => confirm(directConfirmText(info)) });
       if (mine !== flow) return;
@@ -1514,7 +1523,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
     if (pay) { S.payEth = pay.dataset.pay === 'eth'; S.payPicked = S.asset.id; paint(); }
     const gone = e.target.closest('[data-dismiss]');
-    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {}; clearReadNote(); say(''); paint(); }
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); letGo(); }
     const pct = e.target.closest('[data-pct]');
     if (pct) usePct(Number(pct.dataset.pct));
     const comb = e.target.closest('[data-combine]');
@@ -1577,7 +1586,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     // the wallet locked itself: closed here, and what is kept stays sealed until it unlocks. Another account, or a disconnect, lets it go.
     if (a && !S.address) { resume().catch(() => {}); return; }
     if (a || !stillConnected()) forget();
-    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {}; clearReadNote(); say(''); paint();
+    letGo();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
