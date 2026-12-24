@@ -1,302 +1,179 @@
-/* /spx/, the SPX6900 page: the Tide Pool beside a Project Aeon piece, on the front page's frame (spx/hero.html and spx/below.html are its parts).
-   The look is the community's own: a light terminal, black borders with hard shadows, lime, magenta and cyan, Orbitron and Space Mono.
+/* /spx/, the SPX6900 Tide Pool page: /pepe/'s and /tac/tide/'s look (pepe/pepe.css, tac/tide/tide.css: a change to it there belongs here too) with Project Aeon in the coin's
+   place. Its own parts are at the end: the piece that turns to the next, its caption, the card for what you hold, the waiting scene. spx/hero.html and spx/below.html are its
+   parts; the front page's module draws the Tide Pool's SPX/ETH slot into #tide-hold. The V1 tile, the explainer and the sections under it are hidden.
    Every rule starts at html[data-page="spx"], which npm run build puts on the page and nowhere else. */
 @font-face { font-family: 'Orbitron'; src: url('/fonts/orbitron-latin.woff2') format('woff2'); font-weight: 400 900; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Space Mono'; src: url('/fonts/space-mono-400-latin.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Space Mono'; src: url('/fonts/space-mono-700-latin.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
-
 html[data-page="spx"] {
-  /* the Aeon skin, taken from the pieces: glitch cyan, cheek-mark pink, sticker-frame green, speaker orange, night navy (see the AEON LAYER at the end) */
-  --lime: #8ff1ff; --magenta: #e0007a; --magenta-ink: #b8006a; --cyan: #7dffb0; --black: #0a0a0a; --shadow: 4px 4px 0 var(--black);
-  --navy: #0b1233; --glass: rgba(255, 255, 255, .9); --spk: #ff8a1f;
-  --aeon-pink: #ff4fa3; --aeon-green: #22e07a; --tip: #15161a; --tip-ink: #f1ede4; --tip-mute: #b9b2a3; --tip-gold: #c9b37e;
-  --ui: Tahoma, 'Segoe UI', Verdana, 'Space Mono', sans-serif;
-  --paper: #f5f5f5; --card: #fff; --field: #fff; --soft: #f0f0f0;
-  --ink: #0a0a0a; --mute: #3d3d3d; --faint: #6b6b6b; --hair: rgba(10,10,10,.16); --hair-2: rgba(10,10,10,.4);
-  --orange: #ff1a66; --ok: #0a7234; --warn: #8a4300; --err: #c4143f;
-  --off: #e4e4e4; --off-ink: #545454; --veil: rgba(10,10,10,.42);
-  --scrim: rgba(10,10,10,.5); --lift: 6px 6px 0 var(--black); --float: 6px 6px 0 var(--black);
-  --skel: rgba(10,10,10,.08); --skel-hi: rgba(10,10,10,.02); --bar: #8a8a8a;
-  --mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --serif: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --disp: 'Orbitron', 'Space Mono', ui-monospace, sans-serif;
-  color-scheme: light;
+  /* the page's accent as a fill (--ac), as text on the light ground (--tt-ink: the fill is too light to read there), and as a wash behind what is yours */
+  --ac: #ff4fa3; --tt-ink: #b8006a; --tt-tint: color-mix(in srgb, var(--ac) 13%, var(--card)); --tt-edge: color-mix(in srgb, var(--ac) 46%, transparent);
+  --tt-band: #121316; --tt-band-ink: #f1f1ef; --tt-band-mute: #9a9ba1;
 }
-html[data-page="spx"] body { background: transparent; }
-html[data-page="spx"] body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: url('/spx/bg.webp') center / cover no-repeat; }
-html[data-page="spx"] :is(#how, #tac, .pg, .sx.pi) { display: none; }
-html[data-page="spx"] .hero .lv-y { display: none; }
-html[data-page="spx"] ::selection { background: var(--lime); color: var(--black); }
-/* Space Mono's descenders are deeper than the header chips' one-em line box, which their label (overflow: hidden) cuts: a taller line, the chip's height unchanged */
-html[data-page="spx"] header.top .chip { line-height: 1.5; }
-html[data-page="spx"] :focus-visible { outline: 3px solid var(--magenta); outline-offset: 2px; }
+@media (prefers-color-scheme: dark) { html[data-page="spx"] { --tt-ink: #ff86c0; --tt-tint: color-mix(in srgb, var(--ac) 14%, var(--card)); --tt-band: #0d0e10; } }
+/* the front page's own parts that this page does not carry: the V1 tile and its notes, the live rows of the other pools, the explainer and the sections under it */
+html[data-page="spx"] :is(#how, #tac, .pg, .sx.pi, #dash) { display: none; }
+html[data-page="spx"] .hero :is(.hx, #hx-fback, .starts, .says, .tape, .pxs, .proof-row, .lv-y) { display: none; }
+html[data-page="spx"] ::selection { background: color-mix(in srgb, var(--ac) 36%, transparent); }
+html[data-page="spx"] :focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 
-
-/* the hero: the piece on the left, the Tide Pool beside it; on a phone the pool comes first */
+/* the hero: the masthead over a rule of glyphs; under it the piece beside the yield and the three lines; the Tide Pool on the right */
 html[data-page="spx"] .hero {
-  display: grid; position: relative; gap: 28px 44px; padding: 8px 0; align-items: start;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 460px); grid-template-areas: 'side tile';
+  display: grid; position: relative; gap: 0 40px; padding: 40px 0 12px; align-items: start;
+  grid-template-columns: minmax(0, 264px) minmax(0, 1fr) minmax(0, 452px);
+  grid-template-areas: 'mast mast tile' 'art side tile' '. . tile';
 }
-html[data-page="spx"] .spx-top { display: contents; }
-html[data-page="spx"] .hero h1 { margin: 0; }
-/* the V1 tile and the front page's figures are not on this page, the pool is its one action: hidden from the first paint, so nothing is drawn and then moved.
-   The pool's panel takes #tide-hold's place, which keeps its room until then. */
-html[data-page="spx"] .hero :is(.hx, .proof-row, .pxs) { display: none; }
-html[data-page="spx"] .hero :is(#tide, #tide-hold) { grid-area: tile; min-width: 0; margin: 0; }
-html[data-page="spx"] #tide-hold { min-height: 640px; }
-html[data-page="spx"] .spx-side { grid-area: side; display: grid; gap: 12px; justify-items: center; min-width: 0; }
+html[data-page="spx"] .tt-top { display: contents; }
+html[data-page="spx"] .tt-mast { grid-area: mast; min-width: 0; }
+/* a rule of glyphs under the masthead, as the site's pictures are drawn in them */
+html[data-page="spx"] .tt-mast::after { content: "*'%,:;=,@+,:##:/:#,;/,%,/,'!#';!-;+=;:,+$#*&&=!/-/:!@$*&!:;@#-*'$#,:**=$&::|$:,!&!%=.&=-;$,+!'/%%$:-&%|'#|#=%/':-'//.$-|!.'#=*'@,&%%%%;$%,+:+&-;*,;.';=.:+%'|==$;;$&$$!:';*|$-@.+@='.@!:|@=-=/@*/+/%/+@$=..|$|+=&==:/;/$+*+$.$=:;%+$-#*:%&%:--'." / ""; display: block; margin: 30px 0 26px; overflow: hidden; white-space: nowrap; font: 400 10px/1 var(--mono); letter-spacing: .34em; color: color-mix(in srgb, var(--ink) 34%, transparent); -webkit-mask: linear-gradient(90deg, #000 55%, transparent); mask: linear-gradient(90deg, #000 55%, transparent); }
+html[data-page="spx"] .tt-tag { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; padding: 0; font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="spx"] .tt-tag span { padding: 6px 11px; border: 1px solid var(--hair-2); border-radius: 999px; }
+html[data-page="spx"] .tt-tag span:first-child { color: var(--tt-band-ink); background: var(--tt-band); border-color: var(--tt-band); }
+html[data-page="spx"] .hero h1 { margin: 0; font: 400 clamp(44px, 4.8vw, 70px)/.98 var(--serif); letter-spacing: -.032em; text-align: left; text-wrap: balance; color: var(--ink); }
+html[data-page="spx"] .hero h1 .tt-w2 { display: block; font-style: italic; color: var(--tt-ink); }
+html[data-page="spx"] .hero .tt-mast > .sub { max-width: 33em; margin: 20px 0 0; text-align: left; font: 400 17px/1.5 var(--sans); letter-spacing: 0; color: color-mix(in srgb, var(--ink) 70%, var(--mute)); text-wrap: pretty; }
+/* the yield: the first line beside the piece. The panel writes the figure (the b) once it has read it */
+html[data-page="spx"] .tt-apr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; margin: 0; padding: 12px 0 13px; border-top: 1px solid var(--hair-2); }
+html[data-page="spx"] .tt-apr::before { content: "Yield"; flex: 0 0 4.6em; margin-right: 5px; font: 500 11.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--tt-ink); }
+html[data-page="spx"] .tt-apr b { font: 500 30px/1 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--ink); }
+html[data-page="spx"] .tt-apr span { font: 500 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
+html[data-page="spx"] .tt-apr small { flex-basis: 100%; padding-left: calc(4.6em + 14px); font: 400 13px/1.45 var(--sans); color: var(--mute); }
 
-/* the piece, in pink brackets: a link to it on OpenSea; the next one fades in over it */
-html[data-page="spx"] .spx-lumina { position: relative; width: 100%; max-width: 520px; margin: 0; border: 2px solid var(--black); box-shadow: 6px 6px 0 var(--black); background: var(--navy); }
+html[data-page="spx"] .tt-pts { display: grid; margin: 0; padding: 0; list-style: none; }
+html[data-page="spx"] .tt-pts li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 13px 0; border-top: 1px solid var(--hair-2); }
+html[data-page="spx"] .tt-pts li:last-child { border-bottom: 1px solid var(--hair-2); }
+html[data-page="spx"] .tt-pts b { font: 500 11.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--tt-ink); }
+html[data-page="spx"] .tt-pts span { font: 400 16px/1.45 var(--sans); color: var(--ink); }
+
+/* where the Tide Pool goes, until it is drawn: a card that says so, as tall as the panel will be */
+html[data-page="spx"] .tt-hold { grid-area: tile; display: grid; align-content: start; gap: 8px; min-height: 560px; padding: 26px 24px; background: var(--card); border: 1px solid var(--hair); border-radius: 22px; box-shadow: var(--float); font: 400 14px/1.5 var(--sans); color: var(--mute); }
+html[data-page="spx"] .tt-hold b { font: 400 26px/1.15 var(--serif); letter-spacing: -.015em; color: var(--ink); }
+html[data-page="spx"] .tt-hold i { display: block; height: 6px; margin-top: 10px; border-radius: 3px; background: linear-gradient(90deg, var(--field), var(--ac) 50%, var(--field)) 0 0 / 200% 100%; }
+@media (prefers-reduced-motion: no-preference) { html[data-page="spx"] .tt-hold i { animation: tt-slide 1.6s linear infinite; } }
+@keyframes tt-slide { to { background-position: -200% 0; } }
+
+/* the Tide Pool panel (spx/tide.js and spx/tide-lp-ui.js draw it; their own styles carry the parts, these the frame and this page's skin: hairlines and round corners
+   where theirs are black rules and hard shadows (by #tide, over the page's own rule in spx/tide.js), the panel's accent in Aeon pink) */
+html[data-page="spx"] .tt-top > #tide { grid-area: tile; display: flex; flex-direction: column; gap: 14px; min-width: 0; margin: 0; }
+html[data-page="spx"] #tide .tide {
+  --black: var(--ink); --magenta: var(--ac); --lime: var(--tt-tint); --cyan: var(--ac); --soft: var(--field); --disp: var(--sans);
+  position: relative; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; box-shadow: var(--float); overflow: hidden; font: 400 14px/1.55 var(--sans); color: var(--ink);
+}
+html[data-page="spx"] .tide[hidden] { display: none; }
+html[data-page="spx"] .tide .td-sea { min-height: 0; background: var(--tt-band); border-bottom: 0; }
+html[data-page="spx"] .tide .td-sea .td-wave { display: none; }
+html[data-page="spx"] .tide .td-sea h2 { padding: 18px 22px 20px; font: 400 clamp(21px, 2vw, 25px)/1.16 var(--serif); letter-spacing: -.015em; color: var(--tt-band-ink); }
+html[data-page="spx"] .tide .td-sea h2 span { margin-bottom: 10px; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; color: var(--tt-band-mute); }
+html[data-page="spx"] .tide .td-sea h2 .td-nb { font-weight: 400; font-style: italic; color: var(--ac); }
+html[data-page="spx"] .tide .td-in { gap: 14px; padding: 20px 22px 22px; }
+html[data-page="spx"] .tide .td-bar + .td-in:not(:has(> :not(:empty, [hidden]))) { display: none; }
+html[data-page="spx"] .tide p { color: var(--mute); }
+html[data-page="spx"] .tide b { font-weight: 600; }
+html[data-page="spx"] .tide .tl-lead { display: none; }
+html[data-page="spx"] .tide .td-chip { font: 500 11px/1.4 var(--mono); letter-spacing: .1em; color: var(--mute); }
+html[data-page="spx"] .tide .tl-stats { display: grid; gap: 10px; }
+html[data-page="spx"] .tide .tl-stat { display: grid; gap: 3px; margin: 0; }
+html[data-page="spx"] .tide .tl-stat > * { display: block; }
+html[data-page="spx"] .tide .tl-stat small { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
+html[data-page="spx"] .tide .tl-stat em { font-style: normal; font-size: 12.5px; line-height: 1.45; color: var(--mute); }
+html[data-page="spx"] .tide .tl-apr { padding: 13px 15px; background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 16px; }
+html[data-page="spx"] .tide .tl-apr strong { font: 500 clamp(26px, 2.8vw, 32px)/1.1 var(--mono); letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: var(--ink); }
+html[data-page="spx"] .tide .tl-total { padding: 0 2px; }
+html[data-page="spx"] .tide .tl-total strong { font: 500 15px/1.35 var(--mono); letter-spacing: -.02em; overflow-wrap: anywhere; }
+/* the tabs: one segmented control, the chosen one raised */
+html[data-page="spx"] .tide .tl-tabs { gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+html[data-page="spx"] .tide .tl-tabs button { min-height: 40px; font: 600 12px/1.1 var(--sans); letter-spacing: .12em; color: var(--mute); background: transparent; border: 0; border-radius: 10px; box-shadow: none; }
+html[data-page="spx"] .tide .tl-tabs button[aria-pressed="true"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px rgba(23, 24, 27, .1), 0 0 0 1px var(--hair); }
+@media (hover: hover) { html[data-page="spx"] .tide .tl-tabs button:not([aria-pressed="true"]):hover { color: var(--ink); } }
+html[data-page="spx"] .tide fieldset legend, html[data-page="spx"] .tide .td-small { letter-spacing: .1em; }
+html[data-page="spx"] .tide fieldset legend { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; }
+html[data-page="spx"] .tide input[type="text"] { min-height: 50px; padding: 11px 14px; font: 500 17px/1.2 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; }
+html[data-page="spx"] .tide input[type="text"]:focus { outline: 2px solid var(--ac); outline-offset: 1px; border-color: transparent; }
+html[data-page="spx"] .tide .td-small { font-size: 12px; line-height: 1.5; letter-spacing: 0; color: var(--mute); }
+/* what goes in and what comes out; what is yours is in that wash */
+html[data-page="spx"] .tide .td-side { padding: 12px 14px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; }
+html[data-page="spx"] .tide .td-side.to { background: var(--tt-tint); border-color: var(--tt-edge); }
+html[data-page="spx"] .tide .td-side.to small { color: var(--ink); }
+html[data-page="spx"] .tide .td-side small { font: 500 10px/1.2 var(--mono); letter-spacing: .14em; }
+html[data-page="spx"] .tide .td-side strong { font: 500 17px/1.25 var(--mono); letter-spacing: -.02em; }
+html[data-page="spx"] .tide .td-arrow { font: 400 20px/1 var(--sans); color: var(--tt-ink); }
+html[data-page="spx"] .tide .tl-pos { padding: 13px 15px; background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 16px; }
+html[data-page="spx"] .tide .tl-pos small { font: 500 10.5px/1.2 var(--mono); }
+html[data-page="spx"] .tide .tl-pos strong { font: 500 18px/1.25 var(--mono); letter-spacing: -.02em; }
+html[data-page="spx"] .tide .tl-pos em { font-style: normal; font-size: 12.5px; color: var(--mute); }
+html[data-page="spx"] .tide .tl-addr { font: 400 12px/1.45 var(--mono); background: var(--field); border: 1px solid var(--hair-2); border-radius: 10px; }
+/* the buttons: ink, Aeon pink under the pointer; the small ones quiet until then */
+html[data-page="spx"] .tide .td-go { min-height: 52px; font: 600 13.5px/1.2 var(--sans); letter-spacing: .12em; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; box-shadow: none; transition: background .15s, color .15s, border-color .15s, transform .1s; }
+@media (hover: hover) { html[data-page="spx"] .tide .td-go:hover:not(:disabled) { color: #17181b; background: var(--ac); border-color: var(--ac); transform: none; box-shadow: none; } }
+html[data-page="spx"] .tide .td-go:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+html[data-page="spx"] .tide .td-btn { padding: 9px 13px; font: 600 11.5px/1 var(--sans); letter-spacing: .1em; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 10px; box-shadow: none; }
+html[data-page="spx"] .tide .td-btn.alt { color: var(--ink); background: var(--card); border-color: var(--hair-2); box-shadow: none; }
+@media (hover: hover) { html[data-page="spx"] .tide .td-btn:hover:not(:disabled) { border-color: var(--ac); } html[data-page="spx"] .tide .td-btn.alt:hover:not(:disabled) { background: var(--tt-tint); } }
+html[data-page="spx"] .tide .td-btn:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+/* what the panel says, warns and waits on */
+html[data-page="spx"] .tide .td-say { color: var(--ink); background: var(--field); border-left: 3px solid var(--ac); border-radius: 0 10px 10px 0; }
+html[data-page="spx"] .tide .tl-warn { color: var(--ink); background: color-mix(in srgb, #e0a800 15%, var(--card)); border-left: 3px solid #d09a00; border-radius: 0 10px 10px 0; }
+html[data-page="spx"] .tide .td-done { background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 14px; font-weight: 600; }
+html[data-page="spx"] .tide .td-wait { background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; }
+html[data-page="spx"] .tide .td-wait-row { border-left-width: 3px; }
+html[data-page="spx"] .tide .td-boxes { background: var(--field); border: 1px dashed var(--hair-2); border-radius: 14px; }
+html[data-page="spx"] .tide .td-boxes li { border: 1px solid var(--hair-2); border-radius: 10px; }
+html[data-page="spx"] .tide ol.td-steps li::before { border: 1px solid var(--hair-2); border-radius: 50%; }
+html[data-page="spx"] .tide ol.td-steps li[data-s="now"]::before { color: #17181b; background: var(--ac); border-color: var(--ac); }
+html[data-page="spx"] .tide ol.td-steps li[data-s="done"]::before { color: var(--card); background: var(--ink); border-color: var(--ink); }
+html[data-page="spx"] .tl-luna:empty { display: none; }
+html[data-page="spx"] .tl-luna { margin: 4px 0; }
+
+/* SPX's address, under the three lines */
+html[data-page="spx"] .tt-ca { display: grid; gap: 3px; margin: 16px 0 0; }
+html[data-page="spx"] .tt-ca span { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="spx"] .tt-ca a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 3px; }
+html[data-page="spx"] .tt-ca code { font: 400 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+@media (hover: hover) { html[data-page="spx"] .tt-ca a:hover { text-decoration-color: currentColor; } }
+
+/* a narrower screen keeps the two columns: the piece goes over the three lines */
+@media (max-width: 1079px) {
+  html[data-page="spx"] .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 420px); grid-template-areas: 'mast tile' 'art tile' 'side tile' '. tile'; gap: 0 32px; }
+}
+/* a phone: the masthead, then the Tide Pool so its button is on the first screens, then the piece and the three lines */
+@media (max-width: 759px) {
+  html[data-page="spx"] .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'mast' 'tile' 'art' 'side'; gap: 0; padding-top: 20px; }
+  html[data-page="spx"] .hero h1 { font-size: clamp(42px, 11.5vw, 60px); }
+  html[data-page="spx"] .tt-tag { margin-bottom: 16px; }
+  html[data-page="spx"] .tt-mast::after { margin: 22px 0 20px; }
+  html[data-page="spx"] .tt-hold { min-height: 440px; }
+  html[data-page="spx"] .tide { border-radius: 18px; }
+  html[data-page="spx"] .tide .td-in { padding: 18px 16px 20px; }
+  html[data-page="spx"] .tide .td-sea h2 { padding: 18px 16px 20px; }
+}
+@media (max-width: 420px) {
+  html[data-page="spx"] .tt-pts li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  html[data-page="spx"] .tt-apr small { padding-left: 0; }
+}
+/* the asset's own mark in the tag and the fine print */
+html[data-page="spx"] .tt-tag span { display: inline-flex; align-items: center; gap: 7px; }
+html[data-page="spx"] .tt-ic { display: block; width: 15px; height: 15px; margin: -3px 0 -3px -3px; border-radius: 50%; }
+html[data-page="spx"] .tt-fine { max-width: 62em; margin: 48px 0 0; font: 400 13px/1.5 var(--sans); color: var(--mute); }
+
+/* PROJECT AEON. The piece, crisp, in the pink corner brackets the collection puts round its stickers: a link to it on OpenSea; the next one fades in over it (spx/aeon-pick.js) */
+html[data-page="spx"] { --navy: #0b1233; --glitch: #8ff1ff; --tip-ink: #f1ede4; --tip-mute: #b9b2a3; --tip-gold: #c9b37e; }
+html[data-page="spx"] .spx-art { grid-area: art; position: relative; align-self: start; width: 100%; max-width: 264px; margin: 8px 0 12px; background: var(--navy); }
+html[data-page="spx"] .spx-art::after { content: ''; position: absolute; inset: -8px; z-index: 1; pointer-events: none; --k: 3px; --l: 24px; --c: var(--ac); background: linear-gradient(var(--c), var(--c)) 0 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 0 / var(--k) var(--l), linear-gradient(var(--c), var(--c)) 100% 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 0 / var(--k) var(--l), linear-gradient(var(--c), var(--c)) 0 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 100% / var(--k) var(--l), linear-gradient(var(--c), var(--c)) 100% 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 100% / var(--k) var(--l); background-repeat: no-repeat; }
 html[data-page="spx"] .spx-art-stage { position: relative; display: block; aspect-ratio: 480 / 655; overflow: hidden; background: var(--navy); }
 html[data-page="spx"] .spx-art-stage > img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
 html[data-page="spx"] .spx-art-stage > img.aeon-next { opacity: 0; transition: opacity .7s ease; }
 html[data-page="spx"] .spx-art-stage > img.aeon-on { opacity: 1; }
 html[data-page="spx"] .spx-art-stage:focus-visible { outline-offset: -3px; }
-html[data-page="spx"] .spx-lumina figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 9px 12px; background: var(--navy); color: var(--lime); font: 700 11px/1.2 var(--mono); letter-spacing: .14em; }
-html[data-page="spx"] .spx-lumina figcaption small { color: #fff; font-weight: 400; letter-spacing: .04em; font-size: 11px; }
-/* SPX's address, quiet, under the piece */
-html[data-page="spx"] .spx-ca { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 2px 10px; max-width: 520px; margin: 6px 0 0; font: 400 11px/1.5 var(--mono); color: var(--faint); }
-html[data-page="spx"] .spx-ca span { font-size: 10px; font-weight: 700; letter-spacing: .14em; }
-html[data-page="spx"] .spx-ca a { color: inherit; text-decoration: none; }
-html[data-page="spx"] .spx-ca code { font: inherit; overflow-wrap: anywhere; }
-@media (hover: hover) { html[data-page="spx"] .spx-ca a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } }
-html[data-page="spx"] .spx-fine { margin: 40px 0 16px; font: 400 11px/1.6 var(--mono); color: var(--faint); text-align: center; }
-
-@media (max-width: 899px) {
-  html[data-page="spx"] .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 24px 28px; }
-}
-@media (max-width: 719px) {
-  html[data-page="spx"] .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'tile' 'side'; gap: 28px; }
-  html[data-page="spx"] .spx-lumina { max-width: 360px; }
-}
-
-/* ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   COMMUNITY PAGE KIT: the pieces every community token page on Tacit shares, in one block, so another page can copy it.
-     the frame (the tile, its tabs, main button, fields, switches) · the controls (coin chip, swap arrow, small chips, tap sizes) · what is under way (the
-     strip over the tile, the header's Activity chip, the Activity sheet) · the sheets (the wallet, Activity and Bitcoin sheets, the coin picker, the help
-     launcher, a bottom sheet on a phone) · the Bitcoin market · the tile that stays in view beside the copy on a wide screen.
-   TO MAKE A PAGE FOR ANOTHER TOKEN: copy this block to that page's stylesheet and replace data-page="spx" with its name in every selector (a find and
-   replace: the page's build puts that name on <html>, and the page's stylesheet test wants every selector to start with it). What a new page sets is
-   its own token rule, the first rule of its stylesheet: the accent colours --lime (what fills a button, a chip, a bar), --magenta (the focus ring, the tab
-   bar, the pip), --magenta-ink (the accent as text on the light ground: keep it 4.5:1 or darker against --paper), --cyan (a link tile's hover), the greys
-   and --black (every border and hard shadow); and its wordmark and art in its hero part. Nothing in this block names a colour or a font of its own: the
-   tokens are the whole skin. Rules: square corners; a 2px --black edge and a hard shadow on what can be pressed; a flat label with no shadow for what
-   cannot; the accent fills what is chosen or running; a finger gets 44px (40px on a switch) wherever the pointer is coarse.
-   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
-
-/* the frame */
-html[data-page="spx"] .hx-h button[data-off] { opacity: .35; cursor: not-allowed; }
-html[data-page="spx"] .hx-h button[data-off]:hover { color: var(--mute); }
-html[data-page="spx"] .rows button:disabled { opacity: .42; cursor: not-allowed; filter: grayscale(1); }
-html[data-page="spx"] .hx { border: 2px solid var(--black); border-radius: 0; box-shadow: 8px 8px 0 var(--black); }
-html[data-page="spx"] .hx-h { border-bottom: 2px solid var(--black); }
-html[data-page="spx"] .hx-h::after { height: 4px; border-radius: 0; background: var(--magenta); bottom: -2px; }
-html[data-page="spx"] .hx-h button { min-height: 46px; padding: 0; align-content: center; font: 900 11px/1 var(--disp); font-style: normal; letter-spacing: .1em; text-transform: uppercase; }
-html[data-page="spx"] .hx-h button .w { font: inherit; }
-html[data-page="spx"] :is(.hx, .swc) :is(.go, #hx-go) { color: var(--black); background: var(--lime); border: 2px solid var(--black); border-radius: 0; box-shadow: var(--shadow); font: 900 13px/1.2 var(--disp); letter-spacing: .08em; text-transform: uppercase; transition: transform .12s, box-shadow .12s; }
-@media (hover: hover) { html[data-page="spx"] :is(.hx, .swc) :is(.go, #hx-go):not(:disabled):hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--black); } }
-html[data-page="spx"] :is(.hx, .swc) :is(.go, #hx-go):disabled { background: var(--off); color: var(--off-ink); box-shadow: none; }
-html[data-page="spx"] :is(.hx, .swc) :is(.f, .rows, .rcpt, input, select) { border-radius: 0; }
-html[data-page="spx"] :is(.hx, .swc) .f { border: 2px solid var(--black); background: var(--card); }
-html[data-page="spx"] .swc .f:focus-within { border-color: var(--black); outline: 3px solid var(--magenta); outline-offset: 2px; }
-html[data-page="spx"] .hx-mode, html[data-page="spx"] .hx-mode button { border-radius: 0; }
-html[data-page="spx"] .hx-mode button { font-weight: 700; }
-html[data-page="spx"] .hx-mode button[aria-checked="true"], html[data-page="spx"] .hx-more button[aria-selected="true"] { background: var(--lime); color: var(--black); box-shadow: none; }
-/* a value that needs two lines reads as a block that starts at one edge, not as ragged lines hugging the right */
-html[data-page="spx"] .swc .rcpt dd { margin-left: auto; text-align: left; }
-/* a note that is not ready yet (a bridge back takes hours) keeps its reason readable: only its amount is dimmed */
-html[data-page="spx"] .brn.off { opacity: 1; }
-html[data-page="spx"] .brn.off b { color: var(--faint); }
-html[data-page="spx"] .brn.off small { color: var(--mute); }
-
-/* the controls: a coin you can change is a button (square, black, a hard shadow), one that is fixed is only a label */
-html[data-page="spx"] .swc .coin { border: 2px solid var(--black); border-radius: 0; background: var(--card); box-shadow: 2px 2px 0 var(--black); font-weight: 700; transition: transform .12s, box-shadow .12s, background .12s; }
-@media (hover: hover) { html[data-page="spx"] .swc .coin:not(.one):hover { background: var(--lime); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--black); } }
-html[data-page="spx"] .swc .coin:not(.one):active { transform: translate(2px, 2px); box-shadow: none; }
-html[data-page="spx"] .swc .coin.one { background: transparent; border-color: var(--hair-2); box-shadow: none; }
-html[data-page="spx"] .swc .coin:focus-visible { outline: 3px solid var(--magenta); outline-offset: 2px; }
-html[data-page="spx"] .swc .flip { border: 2px solid var(--black); border-radius: 0; background: var(--lime); color: var(--black); }
-html[data-page="spx"] .swc .flip:disabled { background: var(--soft); opacity: 1; color: var(--faint); border-color: var(--hair-2); }
-html[data-page="spx"] .swc .mid .arr { border: 2px solid var(--black); border-radius: 0; color: var(--black); }
-html[data-page="spx"] .swc .ff #max .mx { border: 2px solid var(--black); border-radius: 0; background: var(--card); font-weight: 700; line-height: 16px; }
-html[data-page="spx"] .swc .slip button { border: 2px solid transparent; border-radius: 0; color: var(--ink); font-weight: 700; }
-html[data-page="spx"] .swc .slip button[aria-pressed="true"] { background: var(--lime); border-color: var(--black); }
-html[data-page="spx"] .swc .quick button { border: 2px solid var(--black); border-radius: 0; color: var(--ink); font-weight: 700; background: var(--card); }
-@media (hover: hover) { html[data-page="spx"] .swc .quick button:hover { background: var(--lime); color: var(--black); border-color: var(--black); } }
-/* a finger: the switches, the swap arrow and the small chips are sized for it, and the place label over a field ("Wallet ▾", "DeFi pool ▾") is a 44px target that
-   takes no more room than its line (it reaches 11px above and below it, 8px to each side) */
-@media (pointer: coarse), (max-width: 640px) {
-  html[data-page="spx"] .hx-mode button { min-height: 40px; }
-  html[data-page="spx"] .swc .flip { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
-  html[data-page="spx"] .swc .quick button { min-height: 36px; }
-  html[data-page="spx"] .swc .fh :is(button.where, .where.go-pick) { position: relative; z-index: 1; min-height: 44px; margin: -11px -8px; padding: 0 8px; }
-}
-
-/* the line that says what is held where, and the link that goes with it ("... is waiting for its confirmation", "Move it first"): on a phone the words get the width and the link its own line */
-@media (max-width: 640px) {
-  html[data-page="spx"] .hx-pl { flex-wrap: wrap; align-items: flex-start; gap: 2px 8px; }
-  html[data-page="spx"] .hx-pl > span { flex: 1 1 0; min-width: 0; font-size: 13px; line-height: 1.5; }
-  html[data-page="spx"] .hx-pl .link { flex: 1 0 100%; margin: 0 0 0 26px; padding: 6px 0 8px; text-align: left; font-size: 13px; font-weight: 700; }
-}
-
-/* what is under way: the strip over the tile (it opens Activity), the header's chips, and the Activity sheet. A running item has the accent bar, a failed one the red, a
-   finished one is quiet with its mark */
-html[data-page="spx"] .hx-live { width: 100%; min-height: 44px; margin: 0; padding: 10px 14px; color: #fff; background: var(--black); border: 0; border-bottom: 2px solid var(--black); border-radius: 0; font: 700 12px/1.3 var(--mono); }
-html[data-page="spx"] .hx-live .s, html[data-page="spx"] .hx-live .go { color: var(--lime); }
-html[data-page="spx"] .hx-live .dot.live { width: 8px; height: 8px; border-radius: 0; background: var(--lime); }
-@media (hover: hover) { html[data-page="spx"] .hx-live:hover .t { text-decoration: underline; text-underline-offset: 3px; } }
-html[data-page="spx"] .hx-live:focus-visible { outline: 3px solid var(--magenta); outline-offset: -3px; }
-html[data-page="spx"] header.top .chip { border: 2px solid var(--black); border-radius: 0; background: var(--card); box-shadow: 2px 2px 0 var(--black); font-weight: 700; }
-@media (hover: hover) { html[data-page="spx"] header.top .chip:hover { background: var(--lime); border-color: var(--black); } }
-html[data-page="spx"] header.top .chip:active { transform: translate(2px, 2px); box-shadow: none; }
-html[data-page="spx"] header.top .chip:focus-visible { outline: 3px solid var(--magenta); outline-offset: 2px; }
-html[data-page="spx"] header.top .chip.act { color: var(--ink); }
-html[data-page="spx"] header.top .chip.act.busy { background: var(--lime); }
-html[data-page="spx"] header.top .chip.act #act-n { border-radius: 0; background: var(--black); color: var(--lime); }
-@media (max-width: 640px) { html[data-page="spx"] header.top { padding: 12px 0; } }
-html[data-page="spx"] .acts { border-top: 2px solid var(--black); }
-html[data-page="spx"] .actr { gap: 8px; padding: 14px 0 14px 14px; border-bottom: 2px solid var(--black); border-left: 6px solid var(--lime); }
-html[data-page="spx"] .actr.fin { gap: 4px; padding: 11px 0 11px 14px; border-bottom: 1px solid var(--hair-2); border-left-color: transparent; }
-html[data-page="spx"] .actr.fin:has(.actr-m.ok) { border-left-color: var(--ok); }
-html[data-page="spx"] .actr.fin:has(.actr-m.err) { border-left-color: var(--err); }
-html[data-page="spx"] .actr-h b { font-weight: 700; }
-html[data-page="spx"] .actr.fin .actr-h b { font-weight: 400; }
-html[data-page="spx"] .actr-h .dot.live { width: 8px; height: 8px; border-radius: 0; background: var(--magenta); }
-html[data-page="spx"] .actr-m { font-weight: 900; }
-html[data-page="spx"] .actr-m.ok { color: var(--ok); }
-html[data-page="spx"] .actr-m.err { color: var(--err); }
-html[data-page="spx"] .actr-f.err { font-weight: 700; }
-html[data-page="spx"] .acts-h { font: 900 11px/1 var(--disp); letter-spacing: .1em; color: var(--ink); }
-html[data-page="spx"] .acts-h .num { border-radius: 0; background: var(--black); color: var(--lime); }
-html[data-page="spx"] .stp { font-weight: 700; }
-html[data-page="spx"] .stp i { width: 9px; height: 9px; border: 2px solid var(--black); border-radius: 0; }
-html[data-page="spx"] .stp li + li::before { height: 2px; background: var(--black); }
-html[data-page="spx"] .stp .done i { background: var(--black); }
-html[data-page="spx"] .stp .now i { background: var(--lime); border-color: var(--black); }
-html[data-page="spx"] .stp .bad i { background: var(--err); border-color: var(--err); }
-html[data-page="spx"] .actr-bar { height: 10px; border: 2px solid var(--black); border-radius: 0; background: var(--card); }
-html[data-page="spx"] .actr-bar i { border-radius: 0; background: var(--lime); box-shadow: inset -2px 0 0 var(--black); }
-html[data-page="spx"] #sheet-act input[type="checkbox"] { accent-color: var(--black); }
-
-/* the sheets that rise over the page (the wallet, Activity, Bitcoin), the coin picker inside the tile, the help launcher: square and bordered like the tile, a bottom
-   sheet on a phone (a 3px rule on top, no shadow, as wide as the screen) */
-html[data-page="spx"] dialog.sheet { border: 2px solid var(--black); border-radius: 0; box-shadow: var(--lift); }
-html[data-page="spx"] :is(.sheet-head, .bsheet-head) h2 { font: 900 20px/1.15 var(--disp); letter-spacing: .05em; text-transform: uppercase; overflow-wrap: anywhere; }
-html[data-page="spx"] :is(.sheet-head .x, .bsheet .x, .swc .pk-x) { border: 2px solid var(--black); border-radius: 0; background: var(--card); color: var(--ink); box-shadow: 2px 2px 0 var(--black); }
-@media (hover: hover) { html[data-page="spx"] :is(.sheet-head .x, .bsheet .x, .swc .pk-x):hover { background: var(--lime); color: var(--black); } }
-html[data-page="spx"] :is(.sheet-head .x, .bsheet .x):active { transform: translate(2px, 2px); box-shadow: none; }
-html[data-page="spx"] .swc .pk { border-radius: 0; background: var(--veil); -webkit-backdrop-filter: none; backdrop-filter: none; }
-html[data-page="spx"] .swc .pk-s { border-radius: 0; border-top: 2px solid var(--black); box-shadow: none; }
-html[data-page="spx"] .swc .pk-s:has(.pk-kind) { height: min(94%, 400px); }
-html[data-page="spx"] .swc .pk-h b { font: 900 15px/1.1 var(--disp); font-style: normal; letter-spacing: .08em; text-transform: uppercase; }
-html[data-page="spx"] .swc .pk-x { width: 40px; height: 40px; font-size: 22px; line-height: 1; }
-html[data-page="spx"] .swc .pk-kind { border-radius: 0; background: var(--soft); }
-html[data-page="spx"] .swc .pk-kind button { border-radius: 0; font-weight: 700; }
-html[data-page="spx"] .swc .pk-kind button[aria-checked="true"] { background: var(--lime); color: var(--black); box-shadow: none; }
-html[data-page="spx"] .swc .pk-r { border-radius: 0; border: 2px solid transparent; }
-html[data-page="spx"] .swc .pk-r[aria-current="true"] { background: var(--card); border-color: var(--black); box-shadow: none; }
-@media (hover: hover) { html[data-page="spx"] .swc .pk-r:hover { background: var(--lime); } }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .btn { color: var(--black); background: var(--lime); border: 2px solid var(--black); border-radius: 0; box-shadow: var(--shadow); font: 900 13px/1.2 var(--disp); letter-spacing: .06em; text-transform: uppercase; transition: transform .12s, box-shadow .12s, background .12s; }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .btn.ghost { background: var(--card); }
-@media (hover: hover) { html[data-page="spx"] :is(dialog.sheet, .bsheet) .btn:not(:disabled):hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--black); } }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .btn:not(:disabled):active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--black); }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .btn:disabled { background: var(--off); color: var(--off-ink); border-color: var(--hair-2); box-shadow: none; }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .opt { border: 2px solid var(--black); border-radius: 0; background: var(--card); box-shadow: var(--shadow); }
-@media (hover: hover) { html[data-page="spx"] :is(dialog.sheet, .bsheet) .opt:not(:disabled):hover { background: var(--lime); border-color: var(--black); } }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="file"]) { border: 2px solid var(--black); border-radius: 0; background: var(--card); }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .seg { border-radius: 0; background: var(--soft); }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .seg button { border-radius: 0; font-weight: 700; }
-html[data-page="spx"] :is(dialog.sheet, .bsheet) .seg button:is([aria-selected="true"], [aria-checked="true"]) { background: var(--lime); color: var(--black); box-shadow: none; }
-html[data-page="spx"] .bsheet-in { border: 2px solid var(--black); border-radius: 0; box-shadow: var(--lift); }
-html[data-page="spx"] .bsheet-head { border-radius: 0; }
-html[data-page="spx"] .bsheet-head .who { display: flex; flex-wrap: nowrap; white-space: nowrap; align-items: center; gap: 0 8px; margin: 0; padding: 5px 9px; background: var(--card); border: 2px solid var(--black); border-radius: 0; font: 11.5px/1.35 var(--mono); }
-html[data-page="spx"] .hw-b { border: 2px solid var(--black); border-radius: 0; box-shadow: 3px 3px 0 var(--black); }
-@media (hover: hover) { html[data-page="spx"] .hw-b:hover { transform: translate(-1px, -1px); color: var(--black); background: var(--lime); box-shadow: 4px 4px 0 var(--black); } }
-html[data-page="spx"] .hw-p { border: 2px solid var(--black); border-radius: 0; box-shadow: var(--lift); }
-@media (max-width: 640px) {
-  html[data-page="spx"] :is(dialog.sheet, .bsheet-in, .hw-p) { border-width: 3px 0 0; box-shadow: none; }
-  /* the help launcher steps in after the first scroll, so it is never over the tile's first screen */
-  @supports (animation-timeline: scroll()) {
-    html[data-page="spx"] .hw { animation: spx-fab linear both; animation-timeline: scroll(root block); animation-range: 0 140px; }
-    @keyframes spx-fab { from { translate: 0 calc(100% + 24px); } to { translate: 0 0; } }
-  }
-}
-
-/* the Bitcoin market (trade/bound.js draws plain lists and inputs): a bid is a framed row, its words on one line and its state a tag on the next, its fields and buttons full width */
-html[data-page="spx"] .bound-mkt section + section { margin-top: 22px; padding-top: 20px; border-top: 2px solid var(--black); }
-html[data-page="spx"] .bound-mkt h3 { margin: 0 0 12px; font: 900 13px/1.2 var(--disp); letter-spacing: .08em; text-transform: uppercase; }
-html[data-page="spx"] .bound-mkt .rows { display: grid; gap: 10px; margin: 0 0 14px; padding: 0; list-style: none; }
-html[data-page="spx"] .bound-mkt .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 12px; background: var(--card); border: 2px solid var(--black); }
-html[data-page="spx"] .bound-mkt .row .num { font: 700 14px/1.3 var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-html[data-page="spx"] .bound-mkt .row .num.mute { justify-self: end; text-align: right; color: var(--mute); font-weight: 400; }
-html[data-page="spx"] .bound-mkt .row > .mute:not(.num) { grid-column: 1 / -1; justify-self: start; padding: 2px 8px; color: var(--ink); background: var(--soft); border: 2px solid var(--black); font: 700 11.5px/1.4 var(--mono); }
-html[data-page="spx"] .bound-mkt .row :is(.part, .btn, .rows, .ok, .err) { grid-column: 1 / -1; }
-html[data-page="spx"] .bound-mkt .row .btn { margin-top: 2px; }
-html[data-page="spx"] .bound-mkt .row .ok { color: var(--ok); font-weight: 700; }
-html[data-page="spx"] .bound-mkt .rows .rows { margin: 4px 0 0; }
-html[data-page="spx"] .bound-mkt :is(.form, .bb-form) { display: grid; gap: 10px; margin-bottom: 16px; }
-html[data-page="spx"] .bound-mkt :is(.form, .bb-form) .btn { margin-top: 4px; }
-html[data-page="spx"] .bound-mkt .bb-f { display: grid; gap: 4px; font: 700 12px/1.3 var(--mono); }
-html[data-page="spx"] .bound-mkt .bb-f em { font-style: normal; font-weight: 400; color: var(--mute); }
-html[data-page="spx"] .bound-mkt .bb-opt { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; }
-html[data-page="spx"] .bound-mkt .bb-opt b { display: block; }
-html[data-page="spx"] .bsheet :is(input, select, textarea):not([type="checkbox"], [type="radio"]) { font: 16px/1.3 var(--mono); min-height: 48px; padding: 8px 12px; }
-html[data-page="spx"] .bsheet label.note { display: flex; align-items: flex-start; gap: 10px; }
-@media (max-width: 640px) { html[data-page="spx"] .bsheet-head .who { flex-direction: column; align-items: flex-start; gap: 0; padding: 4px 8px; font-size: 11px; } }
-html[data-page="spx"] .bsheet input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--black); }
-html[data-page="spx"] .bsheet .note.err, html[data-page="spx"] .bound-mkt .err { color: var(--err); font-weight: 700; }
-
-/* ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   AEON LAYER: the page wears the Project Aeon pieces. The hero is a real piece, crisp (image-rendering: pixelated), in the pink corner brackets the pieces
-   put round their stickers; the first piece, blurred, is the page's ground under a cyan mosaic and scanlines. The Tide Pool's panel is quiet glass in green
-   brackets, and what you hold is a dark game-item card. Text stays AA; motion only without prefers-reduced-motion.
-   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
-html[data-page="spx"] { --faint: #555; --black: #0b1233; --shadow: 4px 4px 0 var(--black); --lift: 6px 6px 0 var(--black); --float: 6px 6px 0 var(--black); }
-html[data-page="spx"] body::before {
-  background: linear-gradient(rgba(236, 250, 255, .72), rgba(244, 252, 255, .8)), var(--aeon-bg, url('/spx/aeon-380.webp')) center 20% / cover no-repeat, #dff4fb;
-  filter: blur(26px) saturate(1.35); inset: -60px; image-rendering: pixelated;
-}
-html[data-page="spx"] body::after {
-  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background:
-    repeating-linear-gradient(0deg, rgba(11, 18, 51, .05) 0 1px, transparent 1px 3px),
-    repeating-linear-gradient(90deg, rgba(0, 160, 230, .07) 0 6px, transparent 6px 18px, rgba(0, 90, 200, .05) 18px 22px, transparent 22px 40px),
-    repeating-linear-gradient(0deg, rgba(0, 180, 235, .06) 0 5px, transparent 5px 16px, rgba(0, 60, 160, .04) 16px 21px, transparent 21px 37px);
-}
-html[data-page="spx"] .tide { position: relative; background: var(--glass); border: 2px solid var(--black); box-shadow: var(--shadow); }
-html[data-page="spx"] :is(.tide, .spx-lumina)::after { content: ''; position: absolute; inset: -7px; z-index: 1; pointer-events: none; --k: 3px; --l: 18px; --c: var(--aeon-green);
-  background:
-    linear-gradient(var(--c), var(--c)) 0 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 0 / var(--k) var(--l),
-    linear-gradient(var(--c), var(--c)) 100% 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 0 / var(--k) var(--l),
-    linear-gradient(var(--c), var(--c)) 0 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 100% / var(--k) var(--l),
-    linear-gradient(var(--c), var(--c)) 100% 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 100% / var(--k) var(--l);
-  background-repeat: no-repeat; }
-html[data-page="spx"] .spx-lumina::after { inset: -9px; --l: 30px; --k: 4px; --c: var(--aeon-pink); }
-html[data-page="spx"] .tide:empty::after { content: none; }
-html[data-page="spx"] .tide .tl-lead { color: var(--navy); }
-/* the game-item card: what you hold */
-html[data-page="spx"] .tide .tl-pos {
-  position: relative; gap: 8px; padding: 14px 16px; color: var(--tip-ink); background: linear-gradient(180deg, rgba(30, 31, 36, .96), rgba(14, 15, 19, .96)); border: 1px solid var(--tip-gold);
-  box-shadow: inset 0 0 0 3px #101114, inset 0 0 0 4px rgba(201, 179, 126, .45), 4px 4px 0 rgba(11, 18, 51, .3);
-}
-html[data-page="spx"] .tide .tl-pos::before {
-  content: ''; position: absolute; inset: -4px; pointer-events: none;
-  background:
-    linear-gradient(45deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 0 0 / 11px 11px,
-    linear-gradient(-45deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 100% 0 / 11px 11px,
-    linear-gradient(135deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 0 100% / 11px 11px,
-    linear-gradient(-135deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 100% 100% / 11px 11px;
-  background-repeat: no-repeat;
-}
-html[data-page="spx"] .tide .tl-pos :is(small, .tl-hold) { color: var(--tip-mute); }
-html[data-page="spx"] .tide .tl-pos strong { color: var(--tip-ink); }
-html[data-page="spx"] .tide .tl-warn { color: #3a2a00; }
-html[data-page="spx"] .tide .tl-migrate { justify-self: start; padding: 6px 10px; font: 700 12px/1.3 var(--mono); color: var(--navy); background: #fff; border: 1px dashed var(--navy); }
-html[data-page="spx"] .tl-luna:empty { display: none; }
-html[data-page="spx"] .tl-luna { margin: 4px 0; }
-html[data-page="spx"] #tide .tide { margin-top: 0; }
-html[data-page="spx"] .tide .tl-stat { display: grid; gap: 2px; margin: 0 0 10px; }
-html[data-page="spx"] .tide .tl-stat > * { display: block; }
-html[data-page="spx"] .tide .tl-apr strong { font: 900 clamp(24px, 3.4vw, 32px)/1.1 var(--disp); letter-spacing: .02em; }
+html[data-page="spx"] .spx-art figcaption { display: grid; gap: 5px; padding: 11px 12px 12px; color: var(--glitch); font: 700 12px/1.1 'Orbitron', var(--mono); letter-spacing: .12em; }
+html[data-page="spx"] .spx-art figcaption small { font: 400 11px/1.35 var(--mono); letter-spacing: 0; color: rgba(255, 255, 255, .82); }
+html[data-page="spx"] .spx-side { grid-area: side; align-self: center; min-width: 0; }
+html[data-page="spx"] .spx-side .tt-ca { margin-top: 18px; }
+/* what you hold: the collection's dark game-item card, in both schemes */
+html[data-page="spx"] .tide .tl-pos { position: relative; gap: 8px; padding: 15px 17px; color: var(--tip-ink); background: linear-gradient(180deg, #1e1f24, #0e0f13); border: 1px solid var(--tip-gold); border-radius: 4px; box-shadow: inset 0 0 0 3px #101114, inset 0 0 0 4px rgba(201, 179, 126, .45); }
+html[data-page="spx"] .tide .tl-pos :is(small, em, .tl-hold, .tl-arr) { color: var(--tip-mute); }
+html[data-page="spx"] .tide .tl-pos strong { font: 700 17px/1.3 'Orbitron', var(--mono); letter-spacing: 0; color: var(--tip-ink); }
+/* the waiting scene (spx/luna-wait.js) keeps the pieces' own colours, not the panel's */
+html[data-page="spx"] .tide .tl-luna { --lime: var(--glitch); --magenta: #ff4fa3; --magenta-ink: #b8006a; --cyan: #7dffb0; --disp: 'Orbitron', var(--mono); }
+html[data-page="spx"] .tide .tl-luna .lw-status { color: #0a0a0a; }
+@media (max-width: 1079px) { html[data-page="spx"] .spx-art { max-width: 230px; margin: 8px 0 30px 8px; } }
+@media (max-width: 759px) { html[data-page="spx"] .spx-art { max-width: min(76%, 280px); margin: 40px auto 34px; } }
 @media (prefers-reduced-motion: reduce) { html[data-page="spx"] .spx-art-stage > img.aeon-next { transition: none; } }

@@ -38,7 +38,7 @@
 <!-- preload:begin -->
 <link rel="modulepreload" href="/lander/lander.js?cb=8cfae66e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/main.js?cb=f92201b5">
+<link rel="modulepreload" href="/front/main.js?cb=85b8fcac">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -198,8 +198,7 @@
     --float: 0 0 0 1px rgba(228,228,225,.04), 0 40px 90px -50px #000;
   }
 }
-/* the SPX page (made from this one, with a look of its own) keeps its own face where Graphite names the grotesk */
-html[data-page="spx"] { --sans: var(--mono); }
+/* `:root:root` and `html:root` below only give a rule its weight */
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -304,11 +303,11 @@ main:focus { outline: none; }
 .dash-h .dash-worth b { font: 400 22px/1 var(--serif); color: var(--ink); }
 .chip.tot b { font-weight: 500; }
 @media (max-width: 640px) {
-  :root:not([data-page="spx"]) header.top .chip.tot {
+  :root:root header.top .chip.tot {
     min-height: var(--tap, 44px); padding-inline: 8px; background: transparent; border: 0;
   }
   @media (hover: hover) {
-    :root:not([data-page="spx"]) header.top .chip.tot:hover { text-decoration: underline; text-underline-offset: 3px; }
+    :root:root header.top .chip.tot:hover { text-decoration: underline; text-underline-offset: 3px; }
   }
 }
 .dash .callout { margin: 0 0 10px; }
@@ -473,21 +472,21 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 560px; } }
 @media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 585px; } }
 @media (max-width: 334px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 604px; } }
-:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
-@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
+.hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
+@media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 338px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
 .hx-sk .t { height: 24px; margin: 0 -8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .hx-sk .f { height: 130px; }
-:where(:root:not([data-page="spx"])) .hx-sk .f { height: 122px; }
+.hx-sk .f { height: 122px; }
 .hx-sk .p { height: 81px; }
-:where(:root:not([data-page="spx"])) .hx-sk .p { height: 70px; }
-@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx-sk .p { height: 67px; } }
+.hx-sk .p { height: 70px; }
+@media (max-width: 640px) { .hx-sk .p { height: 67px; } }
 .hx-sk .g { height: 54px; margin-top: 8px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 /* What /front-guard.js says under the skeleton when the script has not drawn the card (a file of it never arrived, or is slow): one line and the reload. */
 .hx-say { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 16px 16px; font: 500 13px var(--mono); color: var(--mute); }
@@ -535,24 +534,24 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hx-pl .hx-earn { color: var(--mute); margin-left: -4px; }
 .hx-pl .link { margin-left: auto; padding: 0; font-size: 12px; }
 /* a bridged token's market on Bitcoin (trade/bound.js): bids, the bid form, the rows of offers */
-html:not([data-page="spx"]) .bound-mkt section + section { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hair); }
-html:not([data-page="spx"]) .bound-mkt h3 { margin: 0 0 12px; font: 500 15px/1.2 var(--mono); color: var(--ink); }
-html:not([data-page="spx"]) .bound-mkt .note { margin: 12px 0 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
-html:not([data-page="spx"]) .bound-mkt .rows { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
-html:not([data-page="spx"]) .bound-mkt .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
-html:not([data-page="spx"]) .bound-mkt .row .btn { width: auto; min-height: 38px; margin: 0 0 0 auto; padding: 6px 16px; }
-html:not([data-page="spx"]) .bound-mkt .bb-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-html:not([data-page="spx"]) .bound-mkt .bb-f { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--mute); }
-html:not([data-page="spx"]) .bound-mkt .bb-f em { font-style: normal; opacity: .75; }
-html:not([data-page="spx"]) .bound-mkt .bb-wide, html:not([data-page="spx"]) .bound-mkt .bb-go { grid-column: 1 / -1; }
-html:not([data-page="spx"]) .bound-mkt .bb-f input { box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; color: var(--ink); font: 500 16px var(--mono); outline: none; transition: border-color .15s; }
-html:not([data-page="spx"]) .bound-mkt .bb-f input:focus { border-color: var(--mute); }
-html:not([data-page="spx"]) .bound-mkt .bb-f input::placeholder { color: var(--mute); opacity: .55; }
-html:not([data-page="spx"]) .bound-mkt .bb-go { min-height: 50px; margin-top: 2px; }
-html:not([data-page="spx"]) .bound-mkt .bb-opt { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; font-size: 12.5px; line-height: 1.55; color: var(--mute); cursor: pointer; }
-html:not([data-page="spx"]) .bound-mkt .bb-opt input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
-html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom: 2px; font-weight: 500; color: var(--ink); }
-@media (max-width: 520px) { html:not([data-page="spx"]) .bound-mkt .bb-form { grid-template-columns: 1fr; } }
+html:root .bound-mkt section + section { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hair); }
+html:root .bound-mkt h3 { margin: 0 0 12px; font: 500 15px/1.2 var(--mono); color: var(--ink); }
+html:root .bound-mkt .note { margin: 12px 0 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
+html:root .bound-mkt .rows { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+html:root .bound-mkt .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+html:root .bound-mkt .row .btn { width: auto; min-height: 38px; margin: 0 0 0 auto; padding: 6px 16px; }
+html:root .bound-mkt .bb-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+html:root .bound-mkt .bb-f { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--mute); }
+html:root .bound-mkt .bb-f em { font-style: normal; opacity: .75; }
+html:root .bound-mkt .bb-wide, html:root .bound-mkt .bb-go { grid-column: 1 / -1; }
+html:root .bound-mkt .bb-f input { box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; color: var(--ink); font: 500 16px var(--mono); outline: none; transition: border-color .15s; }
+html:root .bound-mkt .bb-f input:focus { border-color: var(--mute); }
+html:root .bound-mkt .bb-f input::placeholder { color: var(--mute); opacity: .55; }
+html:root .bound-mkt .bb-go { min-height: 50px; margin-top: 2px; }
+html:root .bound-mkt .bb-opt { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; font-size: 12.5px; line-height: 1.55; color: var(--mute); cursor: pointer; }
+html:root .bound-mkt .bb-opt input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
+html:root .bound-mkt .bb-opt b { display: block; margin-bottom: 2px; font-weight: 500; color: var(--ink); }
+@media (max-width: 520px) { html:root .bound-mkt .bb-form { grid-template-columns: 1fr; } }
 .hx-pl.hx-tp { align-items: flex-start; }
 .hx-pl.hx-tp .link { white-space: nowrap; flex: none; }
 .hx-pl .link + .link { margin-left: 10px; }
@@ -1558,12 +1557,12 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .acm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
 @media (hover: hover) { .acm-p button:hover { background: var(--hair); } }
 @media (prefers-reduced-motion: reduce) { .acm-p { animation: none; } }
-:where(:root:not([data-page="spx"])) .acm-p button { font: 400 14px/1 var(--sans, var(--mono)); }
-:where(:root:not([data-page="spx"])) .acm-k span { font-family: var(--sans, var(--mono)); }
+.acm-p button { font: 400 14px/1 var(--sans, var(--mono)); }
+.acm-k span { font-family: var(--sans, var(--mono)); }
 /* Graphite on the Portfolio page: words in the grotesk, figures in the mono */
-html:not([data-page="spx"]) :is(.ppg-head p, .ppg-lbl, .ppg-tag, .ppg-need, .ppg-go, .ppg-row, .ppg-card .note) { font-family: var(--sans, inherit); }
-html:not([data-page="spx"]) .ppg :is(.num, .ppg-r) { font-family: var(--mono); }
-html:not([data-page="spx"]) .ppg-card { border-radius: 16px; }
+html:root :is(.ppg-head p, .ppg-lbl, .ppg-tag, .ppg-need, .ppg-go, .ppg-row, .ppg-card .note) { font-family: var(--sans, inherit); }
+html:root .ppg :is(.num, .ppg-r) { font-family: var(--mono); }
+html:root .ppg-card { border-radius: 16px; }
 .tpg-hero h1 { font: 400 clamp(44px, 7vw, 64px)/.96 var(--serif); letter-spacing: -.02em; margin: 0 0 14px; }
 .tpg-hero h1:focus { outline: none; }
 .tpg-hero p { margin: 0; max-width: 58ch; color: var(--mute); text-wrap: pretty; }
@@ -2354,7 +2353,7 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
    Built around privacy. One light thing on a screen: the button. What is chosen is a raised grey plate, not a
    highlight. Words are in the grotesk, figures in the mono, the headline in the serif with its second word in quiet italics.
    The rules here restyle the ones above (the tab strip's sliding line is put away, not removed: the strip is a plate now). */
-html:not([data-page="spx"]) {
+html:root {
   & .hero h1 { font: 400 clamp(44px, 12vw, 68px)/1.02 var(--serif); letter-spacing: -.025em; }
   & .hero h1 .hero-w2 { font-style: italic; color: var(--mute); }
   & .hero-t > .sub { font: 400 16px/1.5 var(--sans); letter-spacing: 0; color: var(--mute); }
@@ -2416,8 +2415,8 @@ html:not([data-page="spx"]) {
   & #ws-in .opt:has(use[href="#tk-btc"]), & #ws-in .opt:has(use[href="#i-key"]) { --tone: #F7931A; }
 }
 /* ── the page under the card, laid out as /crowd/ is: its serif, each section headed on the left over a rule with its way on at the right,
-   and what a section holds set on cards of one make. The SPX page keeps its own look: the heads' links are not shown there. */
-html:not([data-page="spx"]) {
+   and what a section holds set on cards of one make. */
+html:root {
   --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
   &.mobile-home { --serif: 'Newsreader', 'Newsreader Fallback', 'Newsreader Fallback T', Georgia, serif; }
   & .hero h1 { font-size: clamp(50px, 13vw, 84px); line-height: .98; }
@@ -2517,13 +2516,13 @@ html:not([data-page="spx"]) {
   .mobile-home :is(#hold-tot, #pxs),
   .mobile-home #dash:not(:has(#dash-due > *)),
   .mobile-home #dash :is(#dash-worth, #dash-go) { display: none; }
-  :root:not([data-page="spx"]) header.top #wallet:has(> #wallet-avatar[src]) {
+  :root:root header.top #wallet:has(> #wallet-avatar[src]) {
     width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%;
   }
-  :root:not([data-page="spx"]) #wallet-avatar[src] { display: block; }
-  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar { display: none; }
-  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar-placeholder[src] { display: block; }
-  :root:not([data-page="spx"]) #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
+  :root:root #wallet-avatar[src] { display: block; }
+  :root:root[data-wallet-masked] #wallet-avatar { display: none; }
+  :root:root[data-wallet-masked] #wallet-avatar-placeholder[src] { display: block; }
+  :root:root #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
 }
 .mh { width: 100%; max-width: 480px; margin: 0 auto; color: var(--ink); font: 500 14px/1.4 var(--sans); }
 .mh :is(button, a):focus-visible, #mobile-transaction :is([data-sheet-close], [data-mh-back], [data-mh-launch]):focus-visible {
@@ -3004,14 +3003,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 /* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
    its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
-   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
-   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
-:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. One page has a ground of its own and is left out: FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
   --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
   --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  :root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
     --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
     --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
   }
@@ -3578,7 +3576,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=8cfae66e"></script>
-<script type="module" src="/front/main.js?cb=f92201b5"></script>
+<script type="module" src="/front/main.js?cb=85b8fcac"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
 <script type="module" src="/front/coins.js?cb=75022b6a"></script>

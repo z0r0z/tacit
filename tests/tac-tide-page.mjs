@@ -214,7 +214,7 @@ for (const [path, mark, re, what] of [['/tac/', 'tac', null, 'TAC’s own page']
   const { ctx, p, bad } = await open(path, 1280, 'other');
   if (re) await waitFor(p, re); else await p.waitForTimeout(5000);
   const t = await panel(p);
-  ok(await p.evaluate((mark) => document.documentElement.dataset.page === mark && !document.querySelector(mark === 'pepe' ? '#tac-tide-apr, canvas[data-coin="tac"].tt-c' : '.tt-top, #tt-below, #ttw-css') && new URL(location.href).pathname !== '/tac/tide/', mark) && (!re || !/TAC\/ETH/.test(t)), `${path} is still ${what}, with none of this page’s parts${re ? ' and its own slot in its panel' : ''}`);
+  ok(await p.evaluate((mark) => document.documentElement.dataset.page === mark && !document.querySelector(mark === 'pepe' || mark === 'spx' ? '#tac-tide-apr, #ttw-css, canvas[data-coin="tac"].tt-c' : '.tt-top, #tt-below, #ttw-css') && new URL(location.href).pathname !== '/tac/tide/', mark) && (!re || !/TAC\/ETH/.test(t)), `${path} is still ${what}, with none of this page’s parts${re ? ' and its own slot in its panel' : ''}`);
   ok(bad.length === 0, `no script error and no CSP violation on ${path}${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }
