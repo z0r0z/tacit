@@ -170,18 +170,40 @@ test('a returned revert clears only its own arrival even if a scan fails or retu
   asked.length = 0;
 });
 
-test('a late revert corrects only the reopened wallet, without changing its form or starting stale reads', async () => {
-  const other = { ...stub };
-  for (const [target, visible] of [[stub, false], [stub, true], [other, true]]) {
-    const id = 'reopen', txHash = '0x' + 'ac'.repeat(32);
+test('a returned revert leaves an accepted form empty and preserves a newly typed amount', async () => {
+  for (const accepted of [true, false]) {
+    const id = accepted ? 'already-accepted' : 'edited', txHash = '0x' + 'ad'.repeat(32);
     const a = await start('0.3');
     a.stage('sent', { id, txHash });
+    if (accepted) a.stage('accepted', { id, txHash });
+    else type('0.17');
+    a.done({ txHash, receipt: { id, status: 'reverted' } });
+    await eventually(() => assert.equal(figure(1), '0.5'));
+    assert.equal($('sfc-amt').value, accepted ? '' : '0.17');
+  }
+  asked.length = 0;
+});
+
+test('a late revert corrects only the reopened wallet, without changing its form or starting stale reads', async () => {
+  const other = { ...stub };
+  for (const { target, visible = true, midPrompt, replacement } of [
+    { target: stub, visible: false }, { target: stub }, { target: other },
+    { target: stub, midPrompt: true }, { target: other, midPrompt: true },
+    { target: stub, midPrompt: true, replacement: true },
+  ]) {
+    globalThis.__tacitV2Wallet.forRoot = () => stub;
+    const id = 'reopen', txHash = '0x' + 'ac'.repeat(32);
+    const a = await start('0.3');
+    a.stage('wallet', { id });
+    if (!midPrompt) a.stage('sent', { id, txHash });
     window.dispatchEvent(new window.CustomEvent('tacit:evm-accounts', { detail: { accounts: ['0x' + 'ee'.repeat(20)] } }));
     await eventually(() => assert.equal(rows().length, 0));
+    if (midPrompt) a.stage('sent', { id, txHash });
     a.stage('accepted', { id });
     globalThis.__tacitV2Wallet.forRoot = () => target;
     if (visible) {
-      held.rows = [{ kind: 'deposit', id, txHash, state: 'sent', asset: 1, units: '29870000', at: Date.now() }];
+      const hash = replacement ? '0x' + 'bc'.repeat(32) : txHash;
+      held.rows = [{ kind: 'deposit', id, txHash: hash, state: 'sent', asset: 1, units: '29870000', at: Date.now() }];
       held.totals = { 1: { arriving: 29870000n, leaving: 0n } };
     }
     press();
@@ -196,7 +218,7 @@ test('a late revert corrects only the reopened wallet, without changing its form
     type('');
     a.done({ txHash, receipt: { id, status: 'reverted' } });
     await sleep(80);
-    assert.equal(figure(1), target === stub ? '0.5' : '0.7987');
+    assert.equal(figure(1), target === stub && !replacement ? '0.5' : '0.7987');
     assert.equal($('sfc-amt').value, '');
     target.view = view;
     held.rows = []; held.totals = {};

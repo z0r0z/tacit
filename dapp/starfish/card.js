@@ -1753,8 +1753,11 @@ async function go(direct = false) {
         (session === reads || (sender && sender === S.address && w === wallet()))) {
       if (!stale() && !flowDone && fl.sent && !$('sfc-amt').value) $('sfc-amt').value = fl.typed;
       S.flights = S.flights.filter(f => f !== fl);
-      if (fl.id != null && fl.txHash && r.txHash === fl.txHash && String(r.receipt.id) === String(fl.id)) {
-        reads.reverted.add(attempt(fl.id, fl.txHash));
+      // Switching accounts during the wallet prompt skips the old session's
+      // sent stage. The returned hash still identifies that exact attempt.
+      const hash = fl.txHash ?? (session !== reads ? r.txHash : null);
+      if (fl.id != null && hash && r.txHash === hash && String(r.receipt.id) === String(fl.id)) {
+        reads.reverted.add(attempt(fl.id, hash));
         S.view = withoutReverts(S.view);
       }
       paint();
