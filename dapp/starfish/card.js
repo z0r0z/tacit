@@ -4,7 +4,7 @@ import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
-import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
+import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=531b4c28';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
 
@@ -34,7 +34,7 @@ const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=eb36aab0'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=c0fab6e3'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=eb36aab0'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -82,7 +82,7 @@ function load() {
   }).catch((e) => { lib = null; throw e; }));
 }
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=976621ef').then((m) => m.pickWalletSheet(list));
 const wallet = () => (S.root ? globalThis.__tacitV2Wallet.forRoot(S.root) : null);
 
 // The wallet's wasm is 2 MB: fetched while the wallet asks for its signature (or while a kept wallet reopens), not after.
@@ -110,14 +110,17 @@ async function connect() {
 }
 
 // A wallet opened here before comes back open, with nothing asked.
+let lateOn = false;
 async function resume() {
   let timer = null;
   const got = await recall(async () => {
+    if (lateOn) return (await load()).evm;            // asked again for a wallet that was not ready: nothing on the card changes unless it opens
     S.opening = true; paint();
     timer = setTimeout(() => { S.opening = false; paint(); }, 8000);
     warmWasm();
     return (await load()).evm;
   }).finally(() => { clearTimeout(timer); if (S.opening) { S.opening = false; paint(); } });
+  if (!got && lib && !lateOn) { lateOn = true; (await load()).evm.onLate(resume); }
   if (!got || S.root || S.busy) return;
   const { evm } = await load();
   S.address = got.address;
@@ -1553,7 +1556,9 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   window.addEventListener('tacit:evm-accounts', (e) => {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
-    if (S.address || e.detail?.accounts) forget();
+    // the wallet locked itself: closed here, and what is kept stays sealed until it unlocks. Another account, or a disconnect, lets it go.
+    if (a && !S.address) { resume().catch(() => {}); return; }
+    if (a || !stillConnected()) forget();
     S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.flight = null; S.flights = []; S.boxes = {}; clearReadNote(); say(''); paint();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
