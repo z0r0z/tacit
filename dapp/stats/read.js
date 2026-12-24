@@ -433,7 +433,7 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
 
     // Starfish holds its ETH in its own contract, so what it holds and what went in and out read as the Tacit pool's do: its balance, and the ETH its
     // transaction lists show moving in and out (a deposit comes straight from an account, or through the zap or a deposit box; an exit is paid by the chain as
-    // its block lands). `moves` is the count of notes spent, from the leader's state when it answers. `assets`: what else its contract holds, each token's own
+    // its block lands). `moves` is the count of deposit keys and spent note inputs, from the leader's state when it answers. `assets`: what else its contract holds, each token's own
     // balance of it (TAC, DAI and wstETH, 18 decimals each), with what one wstETH is in stETH; null when those reads fail, and the ETH figures stand.
     async function readStarfish() {
       const mine = SEL.balanceOf + word32(A.starfish);

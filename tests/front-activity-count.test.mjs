@@ -8,22 +8,27 @@ const read = path => readFileSync(new URL('../dapp/' + path, import.meta.url), '
 const main = read('front/main.js');
 const part = (a, b) => main.slice(main.indexOf(a), main.indexOf(b, main.indexOf(a)));
 const code = part('const NUMS_KEY =', 'const refreshNums =') +
-  part('const plSum =', 'function sfPaint') + part('function plHero()', 'const HFARM =');
+  part('const plSum =', 'function sfPaint') + part('function plHero()', 'const HFARM =') +
+  part('async function tideYieldLoad()', 'function tideYieldKick()')
+    .replace(/const \[t, l\] = await Promise.all.*?;/, 'const [t, l] = tideModules;');
 
 function page(store = new Map()) {
   const hero = { __all: true }, count = { dataset: { num: 'tx' } }, detail = {};
-  const TIDEY = {}, SF = {}, requests = [];
-  let input, now = 0;
-  const api = runInNewContext(code + '\n({ loadNums, plHero, paintNums, poolActivity, NUMS_KEY })', {
-    store, TIDEY, SF, API: 'https://api.test', chainOn: () => true, TACIT_CHAIN_PAGE: { leader: 'https://chain.test/' },
-    Date: { now: () => now }, within: () => null,
+  const TIDEY = { slots: [] }, requests = [];
+  let input, now = Date.UTC(2026, 11, 24, 12);
+  const api = runInNewContext(code + '\n({ loadNums, plHero, paintNums, poolActivity, NUMS_KEY, lateActivity, tideYieldLoad, tideYieldShow })', {
+    store, TIDEY, API: 'https://api.test', chainOn: () => true, TACIT_CHAIN_PAGE: { leader: 'https://chain.test/' },
+    Date: class extends Date { static now() { return now; } }, within: () => null, fmt: String,
+    document: { querySelectorAll: () => [] }, fmsPaint() {}, sfPaint: () => api.plHero(),
+    tideModules: [{ tideLive: async () => true, chainOf: () => ({}), selectors: async () => ({}),
+      nodeGet: async () => ({ json: { nullifiers: 9 } }) }, { slotsOf: () => ({}) }],
     $: q => q === '#hero-pl-n' ? hero : null,
     $$: q => q === '[data-activity]' ? [detail] : [count],
     plStats: () => ({ all: 0, activity: api.poolActivity() }),
     readStats: async () => {
       if (input.offline) throw Error('offline');
-      return { at: now, link: input.link == null ? null : { settles: input.link },
-        dev: [{ chain: 10, moves: 999 }, { chain: 1, moves: input.evm }] };
+      return { at: now, eth: input.eth, btc: input.btc, link: input.link == null ? null : { settles: input.link },
+        dev: [{ chain: 10, moves: 999 }, { chain: 1, bal: input.bal, moves: input.evm }] };
     },
     fetch: async url => {
       requests.push(url);
@@ -33,16 +38,15 @@ function page(store = new Map()) {
     },
   });
   api.paintNums(store.get(api.NUMS_KEY));
-  return { count, detail, hero, requests, async update(values) {
+  return { count, detail, hero, requests, failedYield: api.tideYieldLoad, async update(values) {
     now += 30000;
     input = values;
-    TIDEY.v = { spends: values.tide };
+    TIDEY.v = { spends: values.tide, at: now };
     await api.loadNums();
     return count.textContent;
   }, late(beta, tide) {
-    SF.state = { nullifiers: beta };
-    TIDEY.v = { spends: tide };
-    api.plHero();
+    api.lateActivity('beta', beta, now);
+    api.tideYieldShow({ spends: tide, at: now, apr: {} });
   } };
 }
 
@@ -90,4 +94,43 @@ test('legacy totals, foreign fields, malformed counts and unsafe sums are never 
   store.get('tacit-front-nums-v4').v.txp.unrelated = 5000;
   assert.equal(page(store).count.textContent, '21');
   assert.equal(await p.update({ link: Number.MAX_SAFE_INTEGER }), '—');
+});
+
+test('invalid balances do not suppress counts or replace valid balances', async () => {
+  const store = new Map(), p = page(store);
+  assert.equal(await p.update({ ...six, eth: { held: 'junk' }, bal: 1.5, btc: { borrowed: 'bad' } }), '21');
+  await p.update({ eth: { held: '123' }, bal: 456n });
+  await p.update({ eth: { held: false }, bal: '789' });
+  const held = store.get('tacit-front-nums-v4').v.held;
+  assert.equal(held.v1, '123');
+  assert.equal(held.evm, '789');
+});
+
+test('offline reload and partial refresh preserve the oldest source time', async () => {
+  const store = new Map(), first = page(store);
+  await first.update(six);
+  const reload = page(store);
+  await reload.update({ offline: true });
+  await reload.update({ chain: 10 });
+  assert.match(reload.detail.textContent, /Oldest reading 2026-12-24 12:00 UTC/);
+  await reload.update({ ...six, chain: 10 });
+  assert.match(reload.detail.textContent, /Oldest reading 2026-12-24 12:01 UTC/);
+});
+
+test('a refresh merges higher counts saved by another tab', async () => {
+  const store = new Map(), a = page(store), b = page(store);
+  await a.update(six);
+  await b.update({ ...six, alpha: 50 });
+  assert.equal(await a.update({ ...six, chain: 10 }), '73');
+  assert.equal(page(store).count.textContent, '73');
+});
+
+test('late replies survive reload, including Tide with no yield figures', async () => {
+  const store = new Map(), p = page(store);
+  await p.update(six);
+  p.late(6, 7);
+  assert.equal(page(store).count.textContent, '24');
+  assert.equal(await p.failedYield(), null);
+  assert.equal(p.count.textContent, '26');
+  assert.equal(page(store).count.textContent, '26');
 });

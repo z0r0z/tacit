@@ -1,5 +1,5 @@
 // preload-later:begin
-for (const u of ["/stats/read.js?cb=465ac0f8","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/stats/read.js?cb=0ad20fb3","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
 const WARM_MODULES = ["/confidential-pool-ux.js?cb=753f1b29","/confidential-deployments.js","/confidential-deployments.generated.js","/json-rpc.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
@@ -3993,7 +3993,7 @@ const STATS = { p: null, at: 0 };
 function readStats() {
   if (STATS.p && Date.now() - STATS.at < 300e3) return STATS.p;
   STATS.at = Date.now();
-  return (STATS.p = Promise.all([import('/stats/read.js?cb=465ac0f8'), fetch(`${API}/stats?network=mainnet&view=front`, { signal: within(20e3) })])
+  return (STATS.p = Promise.all([import('/stats/read.js?cb=0ad20fb3'), fetch(`${API}/stats?network=mainnet&view=front`, { signal: within(20e3) })])
     .then(([{ fromJson }, r]) => (r.ok ? r.text().then(fromJson) : Promise.reject(new Error(`stats ${r.status}`))))
     .catch((e) => { STATS.p = null; throw e; }));
 }
@@ -8701,7 +8701,7 @@ async function tideYieldLoad() {
   }), t.nodeGet('/state').then((st) => { spends = activityCount(st?.json?.nullifiers); }, () => {})]);
   if (!Object.keys(apr).length) {
     // The leader can answer even when the yield reads fail.
-    rememberActivity({ tide: spends });
+    lateActivity('tide', spends, Date.now());
     plHero();
     return null;
   }
@@ -8712,6 +8712,7 @@ async function tideYieldLoad() {
 function tideYieldShow(v) {
   if (!v?.apr) return;
   TIDEY.v = v;
+  lateActivity('tide', v.spends, v.at);
   for (const b of document.querySelectorAll('[data-tide-apr]')) {
     const a = Number(v.apr[b.dataset.tideApr]);
     b.textContent = Number.isFinite(a) && a > 0 ? `≈ ${tidePct(a * 100)}% a year` : '';
@@ -11080,40 +11081,56 @@ const NUMS_KEY = 'tacit-front-nums-v4', NUMS_MS = 15 * 60e3;
 let numsAt = 0;
 const activitySources = { link: 'V1 settlements', evm: 'Ethereum pool events', chain: 'Tacit chain spends',
   alpha: 'Starfish alpha', beta: 'Starfish beta', tide: 'Tide' };
-const activity = {};
+const activity = {}, activityAt = {};
 function activityCount(value) {
   if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value);
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 // These cumulative counters have different units. A deposit adds a key and
 // a single spend may consume several notes. Preserve each high-water mark.
-function rememberActivity(values) {
+function rememberActivity(values, times = {}) {
+  let changed = false;
   for (const key of Object.keys(activitySources)) {
     const n = activityCount(values?.[key]);
-    if (n != null && n > (activity[key] ?? -1)) activity[key] = n;
+    if (n == null || n < activity[key]) continue;
+    const stamp = activityCount(times?.[key]);
+    const at = stamp && stamp <= Date.now() ? stamp : 0;
+    if (n === activity[key] && at <= activityAt[key]) continue;
+    activity[key] = n;
+    activityAt[key] = at;
+    changed = true;
   }
+  return changed;
+}
+// Merge other tabs' updates before persisting a leader reply between stats polls.
+function lateActivity(key, value, at) {
+  const p = store.get(NUMS_KEY);
+  rememberActivity(p?.v?.txp, p?.v?.txAt);
+  if (!rememberActivity({ [key]: value }, { [key]: at })) return;
+  store.set(NUMS_KEY, { ...p, v: { ...p?.v, txp: { ...activity }, txAt: { ...activityAt } } });
 }
 function poolActivity() {
-  // Both leaders can answer after the stats snapshot, including on a cold load.
-  rememberActivity({ tide: TIDEY.v?.spends });
-  try { rememberActivity({ beta: SF.state?.nullifiers }); } catch { } // SF may still be initializing
   const keys = Object.keys(activity);
   const total = keys.reduce((sum, key) => sum + activity[key], 0);
   if (!keys.length || !Number.isSafeInteger(total)) return null;
   const partial = keys.length < Object.keys(activitySources).length;
   const detail = Object.entries(activitySources).map(([key, label]) =>
     label + ' ' + (activity[key]?.toLocaleString('en-US') ?? '—')).join(' · ');
-  return { count: total.toLocaleString('en-US'), partial, detail };
+  const oldest = Math.min(...keys.map(key => activityAt[key]));
+  const age = oldest && oldest <= Date.now()
+    ? 'Oldest reading ' + new Date(oldest).toISOString().slice(0, 16).replace('T', ' ') + ' UTC.'
+    : 'Cached reading time unknown.';
+  return { count: total.toLocaleString('en-US'), partial, detail, age };
 }
 function paintActivity(a) {
   for (const el of $$('[data-num="tx"]')) el.textContent = a?.count ?? '—';
   for (const el of $$('[data-activity]')) el.textContent = a
-    ? (a.partial ? 'Partial · ' : '') + 'Latest available counts may include older readings. ' + a.detail +
+    ? (a.partial ? 'Partial · ' : '') + a.age + ' ' + a.detail +
       '. Starfish and Tide count deposit keys and spent note inputs. One payment can use several notes.'
     : 'Activity unavailable';
 }
 function paintNums(p) {
-  rememberActivity(p?.v?.txp);
+  rememberActivity(p?.v?.txp, p?.v?.txAt);
   paintActivity(poolActivity());
   for (const b of $$('[data-num]')) {
     if (b.dataset.num === 'tx') continue;
@@ -11130,25 +11147,37 @@ const leaderState = (base) => {
   p.catch(() => { if (LEADER.get(base)?.p === p) LEADER.delete(base); });
   return p;
 };
+// An invalid balance must not discard other independently valid readings.
+function unsignedUnits(value) {
+  if (typeof value === 'bigint') return value >= 0n ? value : null;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
+}
 async function loadNums() {
   numsAt = Date.now();
+  const chainBase = chainOn() ? TACIT_CHAIN_PAGE.leader.replace(/\/$/, '') : null;
   const [snapshot, chain, beta, alpha] = await Promise.all([
     readStats().catch(() => null),
-    chainOn() ? leaderState(TACIT_CHAIN_PAGE.leader.replace(/\/$/, '')).catch(() => null) : null,
+    chainBase ? leaderState(chainBase).catch(() => null) : null,
     leaderState(API + '/v2-beta').catch(() => null), leaderState(API + '/v2').catch(() => null),
   ]);
   const r = snapshot?.at ? snapshot : {};
   const previous = store.get(NUMS_KEY);
   const v = { ...previous?.v };
-  if (r.eth) v.tnow = fmt(BigInt(r.eth.held), 18, 1);
-  // what the V1 pools hold (wei), for the first screen's total: the V1 pool's ETH, and the EVM pool's on Ethereum
   const evm = Array.isArray(r.dev) && r.dev.find((x) => Number(x?.chain) === 1);
-  if (r.eth || evm?.bal != null) v.held = { v1: r.eth ? String(BigInt(r.eth.held)) : v.held?.v1 || '0', evm: evm?.bal != null ? String(BigInt(evm.bal)) : v.held?.evm || '0' };
-  rememberActivity(v.txp);
+  const v1 = unsignedUnits(r.eth?.held), ethereum = unsignedUnits(evm?.bal), borrowed = unsignedUnits(r.btc?.borrowed);
+  if (v1 != null) v.tnow = fmt(v1, 18, 1);
+  if (v1 != null || ethereum != null) v.held = {
+    v1: v1?.toString() ?? v.held?.v1 ?? '0', evm: ethereum?.toString() ?? v.held?.evm ?? '0',
+  };
+  if (borrowed != null) v.cusd = fmt(borrowed, 8, 0);
+  rememberActivity(v.txp, v.txAt);
   rememberActivity({ link: r.link?.settles, evm: evm?.moves, chain: chain?.spends,
-    beta: beta?.nullifiers, alpha: alpha?.nullifiers, tide: TIDEY.v?.spends });
+    beta: beta?.nullifiers, alpha: alpha?.nullifiers, tide: TIDEY.v?.spends },
+    { link: r.at, evm: r.at, chain: LEADER.get(chainBase)?.at, beta: LEADER.get(API + '/v2-beta')?.at,
+      alpha: LEADER.get(API + '/v2')?.at, tide: TIDEY.v?.at });
   v.txp = { ...activity };
-  if (r.btc) v.cusd = fmt(r.btc.borrowed, 8, 0);
+  v.txAt = { ...activityAt };
   if (r.pts) v.pts = Number(r.pts.participants).toLocaleString('en-US') + (r.pts.full ? '+' : '');
   const p = { at: r.at ?? previous?.at, v };
   store.set(NUMS_KEY, p);
@@ -11399,7 +11428,14 @@ const SF = { state: null, at: 0 };
 function sfRead() {
   if (Date.now() - SF.at < 20e3) return;
   SF.at = Date.now();
-  leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); fmsPaint(); } }, () => { SF.at = 0; });
+  const base = API + '/v2-beta';
+  leaderState(base).then((st) => {
+    if (st?.pools) {
+      SF.state = st;
+      lateActivity('beta', st.nullifiers, LEADER.get(base)?.at);
+      sfPaint(); fmsPaint();
+    }
+  }, () => { SF.at = 0; });
 }
 function sfWire(el) {
   const p = $('#hx-panel', el);

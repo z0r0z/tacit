@@ -48,7 +48,7 @@ html[data-page="pepe"] .tt-pts li { display: grid; grid-template-columns: 4.6em 
 html[data-page="pepe"] .tt-pts li:last-child { border-bottom: 1px solid var(--hair-2); }
 html[data-page="pepe"] .tt-pts b { font: 500 11.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--tt-ink); }
 html[data-page="pepe"] .tt-pts span { font: 400 16px/1.45 var(--sans); color: var(--ink); }
-/* the front page's count of private transactions, one line under the rest, smaller than the yield */
+/* the front page's pool and chain activity count, one line under the rest, smaller than the yield */
 html[data-page="pepe"] .hero .proof-row { grid-area: proof; justify-items: start; gap: 6px; margin: 30px 0 0; text-align: left; }
 html[data-page="pepe"] .hero .proof-row .proof-f { display: none; }
 html[data-page="pepe"] .hero .proof { justify-content: flex-start; }
