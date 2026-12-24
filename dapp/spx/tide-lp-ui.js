@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
-// SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them.
-import { TIDE, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=5e747078';
+// SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
+import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=2ae77c52';
 import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=fd7e5053';
 
 const EXTRA = `
@@ -33,12 +33,15 @@ const shortAddr = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
 const said = (message) => Object.assign(new Error(message), { said: true });
 
 /// Draws the panel into `root`. `host` is the page's (pub, root, canResign, resign, address, provider). Called again it repaints.
-export function mountTideLp(root, host, { dep = TIDE } = {}) {
+/// A page for another slot names it: `slot` (its id), `aprId` (the element its headline yield is written to), `head` ({ tag, before, nb, after }: the heading) and `lead` (the line under it).
+export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-apr', head = null, lead = null } = {}) {
   if (root.__tlp) { root.__tlp.host = host; root.__tlp.refresh(); return root.__tlp; }
   ensureStyle();
   if (!document.getElementById('tide-lp-css')) document.head.append(el('style', { id: 'tide-lp-css' }, EXTRA));
   root.classList.add('tide', 'tide-lp');
-  const slots = slotsOf(dep), main = slotShown(slots);
+  const slots = slotsOf(dep), main = slot != null ? slots[slot] || null : slotShown(slots);
+  // the slot's token in value units: its decimals (22 for SPX/ETH's tSPXLP, 18 for a pair's own LP), so an amount reads as LP
+  const vDec = TIDE_ASSETS.find((a) => a.id === main?.id)?.decimals ?? 22, lpText = (units) => sigText(BigInt(units) * UNIT, vDec);
   const S = { tab: 'join', pay: 'eth', amount: '', pct: 100, kind: 'eth', to: '', quote: null, qErr: '', plan: null, pErr: '', pos: null, exits: [], busy: false, msg: '', max: 0n, sel: null, d: null, chip: '', lpLive: null, hold: null, sendTo: '', addr: '', refunds: [], refundsAt: 0, yld: null, rule: null, yAt: 0, total: null };
   const m = { host, refresh: () => look(), state: S };
   root.__tlp = m;
@@ -47,6 +50,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   const needSlot = () => { if (!main) throw said('The Tide Pool has no open slot here.'); return main; };
   const tokenText = (base, slot) => amountText(base, slot.tokenDecimals, slot.tokenDecimals > 8 ? 0 : 2);
   const lpName = () => `${main?.name || 'SPX/ETH'} liquidity tokens`;
+  const rawLp = !!main && String(main.wrapper || '').toLowerCase() === String(main.pair || '').toLowerCase();   // the slot holds the pair's LP itself: nothing to unwrap
 
   async function walletNow() {
     let r = h().root();
@@ -82,7 +86,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
         // for the page's own headline (the hero's yield and total): the same numbers, once per read, as a bubbling `tide-yield` event and as globalThis.__tideYield
         try {
           const detail = { apr: S.yld ? S.yld.apr + (S.rule?.apr || 0) : null, swapApr: S.yld?.apr ?? null, ruleApr: S.rule?.apr ?? null, days: S.yld?.days ?? null, token: S.total?.worth.token ?? null, eth: S.total?.worth.eth ?? null, units: S.total?.units ?? null };
-          globalThis.__tideYield = detail; { const hero = document.getElementById('spx-apr'); if (hero && detail.apr != null) hero.textContent = detail.apr < 0.001 ? '<0.1' : (detail.apr * 100).toFixed(detail.apr < 0.1 ? 1 : 0); } document.dispatchEvent(new (document.defaultView?.CustomEvent || globalThis.CustomEvent)('tide-yield', { detail }));
+          globalThis.__tideYield = detail; { const hero = aprId && document.getElementById(aprId); if (hero && detail.apr != null) hero.textContent = detail.apr < 0.001 ? '<0.1' : (detail.apr * 100).toFixed(detail.apr < 0.1 ? 1 : 0); } document.dispatchEvent(new (document.defaultView?.CustomEvent || globalThis.CustomEvent)('tide-yield', { detail }));
         } catch { /* a headline that is not listening */ }
       }
       if (main?.lpZap) {
@@ -90,13 +94,13 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
         if (!S.lpLive && S.pay === 'lp') S.pay = 'eth';
         S.hold = S.lpLive && h().address() ? await lpHolding(chainOf(), main, h().address(), S.lpLive.per, S.sel).catch(() => null) : null;
       }
-      if (h().pub()) S.exits = readExits(h().pub());
+      if (h().pub()) S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
       if (h().pub() && h().root()) {
         const w = (await loadWallet(h())).forRoot(h().root());
         const b = await w.balances();
         S.pos = await positions({ c: chainOf(), dep, slots, balances: b, sel: S.sel });
         S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
-        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
+        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w, undefined, main?.id ?? TIDE.asset).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
       } else { S.pos = null; S.refunds = []; }
       S.readFail = false;
     } catch { S.readFail = true; }   // the pool (Ethereum or its node) did not answer: said under the state line, and gone once it does
@@ -157,7 +161,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
     else if (st === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm…' : askText(String(info.spender || '').toLowerCase() === PERMIT2 ? 'approve-permit2' : 'allowance', amt(info.amount), what));
     else if (st === 'sign') say(askText(info.via || 'permit2', amt(info.amount), what));
     else if (st === 'wallet') say('Confirm the deposit in your wallet.');
-    else if (st === 'sent') { followSpend(h().pub(), 'join', info, { units: S.lastUnits }); say(''); }
+    else if (st === 'sent') { followSpend(h().pub(), 'join', info, { units: S.lastUnits, slot: main.id }); say(''); }
   };
   const doJoin = () => act(async () => {
     const slot = needSlot();
@@ -190,7 +194,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
     S.payLine = '';
     const rec = await leave({ wallet: w, slot, plan, pub: h().pub(), timeoutMs: 1,
       confirm: (x) => confirmSpend({ ...x, recipient: plan.box, note: `You get, at least: ${planAmount(plan)}. Price limit ${Number(plan.bps) / 100}%. It is paid to ${shortAddr(plan.terms.recipient)}.` }),
-      onStage: (st, info = {}) => { lunaShow(st); if (st === 'sending') say('Proving your exit on this device…'); else if (st === 'accepted') { followSpend(h().pub(), 'exit', info, { box: plan.box, units: String(plan.units) }); say(''); } } });
+      onStage: (st, info = {}) => { lunaShow(st); if (st === 'sending') say('Proving your exit on this device…'); else if (st === 'accepted') { followSpend(h().pub(), 'exit', info, { box: plan.box, units: String(plan.units), slot: slot.id }); say(''); } } });
     S.plan = null;
     say(`Exit sent to its payout box (${shortAddr(rec.box)}). Press SETTLE below once it has landed.`);
   });
@@ -199,8 +203,8 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
     if (units <= 0n) throw said('You have nothing to send yet.');
     const w = await walletNow();
     await sendPrivate({ wallet: w, slot, units, to, timeoutMs: 1,
-      confirm: (x) => confirmSpend({ ...x, send: true, note: `You send: ≈ ${sigText(units * UNIT, 22)} LP. Fee: ≈ ${sigText(BigInt(x.fee || 0) * UNIT, 22)} LP, taken from your private balance.` }),
-      onStage: (st, info = {}) => { lunaShow(st); if (st === 'sending') say('Proving your send on this device…'); else if (st === 'accepted') { followSpend(h().pub(), 'send', info, { units: String(units) }); say(''); } } });
+      confirm: (x) => confirmSpend({ ...x, send: true, note: `You send: ≈ ${lpText(units)} LP. Fee: ≈ ${lpText(x.fee || 0)} LP, taken from your private balance.` }),
+      onStage: (st, info = {}) => { lunaShow(st); if (st === 'sending') say('Proving your send on this device…'); else if (st === 'accepted') { followSpend(h().pub(), 'send', info, { units: String(units), slot: slot.id }); say(''); } } });
     S.sendTo = ''; toSend.value = '';
     say('Sent inside the pool. It reaches that address once a block takes it in.');
   });
@@ -208,7 +212,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   const doReclaim = (r) => act(async () => {
     if (!h().address()) throw said('Connect an Ethereum wallet to send it back.');
     if (h().provider()) await ensureMainnet(h().provider());
-    if (!globalThis.confirm('Your connected wallet sends the deposit back to your account and pays the gas.\n\nThat transaction is public: it shows your account with this deposit. It comes back as Tide Pool LP tokens, which unwrap to SPX/ETH LP on their own contract.\n\nContinue?')) throw said('Nothing was sent.');
+    if (!globalThis.confirm(`Your connected wallet sends the deposit back to your account and pays the gas.\n\nThat transaction is public: it shows your account with this deposit. ${rawLp ? `It comes back as ${main.name} LP tokens.` : `It comes back as Tide Pool LP tokens, which unwrap to ${main?.name || 'SPX/ETH'} LP on their own contract.`}\n\nContinue?`)) throw said('Nothing was sent.');
     const out = await (await walletNow()).reclaim(r.id);
     S.refundsAt = 0;
     say(out?.outcome === 'mined' ? 'Back in your wallet.' : 'Sent. It is in your wallet once Ethereum confirms it.');
@@ -229,11 +233,12 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   // ---- the page -----------------------------------------------------------------------------------------------------------------------------
   const sea = el('div', { class: 'td-sea' });
   sea.innerHTML = '<svg class="td-wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 C100 6 200 38 300 22 S500 6 600 22 S800 38 900 22 S1100 6 1200 22 V46 H0 Z" fill="#fff" stroke="#0a0a0a" stroke-width="2"/></svg>'.repeat(2);
-  sea.prepend(el('h2', {}, el('span', {}, '// FILE.007 :: TIDE POOL'), 'THE ', el('b', { class: 'td-nb' }, 'QUANTUM-RESISTANT'), ' PRIVACY POOL FOR LPs.'));
+  const hd = { tag: '// FILE.007 :: TIDE POOL', before: 'THE ', nb: 'QUANTUM-RESISTANT', after: ' PRIVACY POOL FOR LPs.', ...(head || {}) };
+  sea.prepend(el('h2', {}, el('span', {}, hd.tag), hd.before, el('b', { class: 'td-nb' }, hd.nb), hd.after));
   const body = el('div', { class: 'td-in' });
   root.replaceChildren(sea, body);
   const posBox = el('div'), tabs = el('div', { class: 'tl-tabs', role: 'tablist' }), joinPane = el('div', { class: 'tl-pane' }), leavePane = el('div', { class: 'tl-pane' }), exitsBox = el('div'), sayP = el('p', { class: 'td-say', role: 'status' });
-  const statsBox = el('div', { class: 'tl-stats' }), migBtn = el('button', { type: 'button', class: 'tl-mig td-btn alt' }, 'Coming from the V1 pool or farm? Move in one click'), chipP = el('p', { class: 'td-chip' }), readP = el('p', { class: 'tl-warn', role: 'status' }), lunaBox = el('div', { class: 'tl-luna', 'data-luna-wait': '' }), waitBox = el('div'), waits = mountWait(waitBox, { kinds: ['join', 'exit', 'send'] });
+  const statsBox = el('div', { class: 'tl-stats' }), migBtn = el('button', { type: 'button', class: 'tl-mig td-btn alt' }, 'Coming from the V1 pool or farm? Move in one click'), chipP = el('p', { class: 'td-chip' }), readP = el('p', { class: 'tl-warn', role: 'status' }), lunaBox = el('div', { class: 'tl-luna', 'data-luna-wait': '' }), waitBox = el('div'), waits = mountWait(waitBox, { kinds: ['join', 'exit', 'send'], slot: main?.id ?? null });
   const amtIn = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Amount to pay', placeholder: '0.0' });
   amtIn.addEventListener('input', () => { S.amount = amtIn.value; requote(); });
   const amtLabel = el('small', { class: 'td-small' }, 'AMOUNT');
@@ -254,7 +259,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   const lpRadio = radio('pay', 'lp', `I already have ${main?.name || 'SPX/ETH'} LP`, () => S.pay, pickPay);
   const ethRadio = radio('pay', 'eth', 'ETH', () => S.pay, pickPay), tokRadio = radio('pay', 'token', payName, () => S.pay, pickPay);
   const payFs = el('fieldset', {}, el('legend', {}, 'PAY WITH'), ethRadio, tokRadio, lpRadio);
-  const kindFs = el('fieldset', {}, el('legend', {}, 'GET PAID IN'), radio('kind', 'eth', 'ETH', () => S.kind, (v) => { S.kind = v; replan(); }), radio('kind', 'token', payName, () => S.kind, (v) => { S.kind = v; replan(); }), radio('kind', 'lp', 'as SPX/ETH LP', () => S.kind, (v) => { S.kind = v; replan(); }));
+  const kindFs = el('fieldset', {}, el('legend', {}, 'GET PAID IN'), radio('kind', 'eth', 'ETH', () => S.kind, (v) => { S.kind = v; replan(); }), radio('kind', 'token', payName, () => S.kind, (v) => { S.kind = v; replan(); }), radio('kind', 'lp', `as ${main?.name || 'SPX/ETH'} LP`, () => S.kind, (v) => { S.kind = v; replan(); }));
   const pctRow = el('div', { class: 'tl-pct' }, ...[25, 50, 100].map((p) => { const b = el('button', { type: 'button', class: 'td-btn alt' }, `${p}%`); b.addEventListener('click', () => { S.pct = p; replan(); paint(); }); return b; }));
   const holdP = el('p', { class: 'tl-hold' });
   const pctRow2 = el('div', { class: 'tl-pct' }, ...[25, 50, 100].map((p) => { const b = el('button', { type: 'button', class: 'td-btn alt' }, `${p}%`); b.addEventListener('click', () => { S.pct = p; paint(); }); return b; }));
@@ -265,7 +270,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
   joinPane.append(payFs, el('label', {}, amtLabel, amtIn), holdP, quoteBox, joinBtn);
   leavePane.append(kindFs, el('div', {}, el('small', { class: 'td-small' }, 'HOW MUCH'), pctRow), el('label', {}, el('small', { class: 'td-small' }, 'PAY OUT TO'), toIn), planBox, leaveBtn,
     el('p', { class: 'td-small' }, 'Two steps: a private exit, then one transaction to collect it.'));
-  body.append(el('p', { class: 'tl-lead' }, 'Private liquidity that pays you on every spend and exit.'), migBtn, chipP, readP, statsBox, posBox, lunaBox, waitBox, tabs, joinPane, leavePane, sendPane, exitsBox, refundBox, sayP,
+  body.append(el('p', { class: 'tl-lead' }, lead || 'Private liquidity that pays you on every spend and exit.'), migBtn, chipP, readP, statsBox, posBox, lunaBox, waitBox, tabs, joinPane, leavePane, sendPane, exitsBox, refundBox, sayP,
     el('p', { class: 'td-small' }, 'Deposits and exits show on Ethereum between ordinary accounts. What happens in between is hidden on chain.'));
 
   function paint() {
@@ -322,7 +327,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
     // send
     const sUnits = S.max > 0n ? shareOf(S.max, S.pct) : 0n;
     sendBox.replaceChildren(...[
-      signed && S.max > 0n ? el('div', { class: 'td-side to' }, el('small', {}, 'YOU SEND'), el('strong', {}, `≈ ${sigText(sUnits * UNIT, 22)} LP`), el('em', {}, 'The leader takes a small fee from your private balance.')) : null,
+      signed && S.max > 0n ? el('div', { class: 'td-side to' }, el('small', {}, 'YOU SEND'), el('strong', {}, `≈ ${lpText(sUnits)} LP`), el('em', {}, 'The leader takes a small fee from your private balance.')) : null,
       signed && S.pos && S.max <= 0n ? el('p', { class: 'td-small' }, 'You have nothing to send yet.') : null,
     ].filter(Boolean));
     sendBtn.disabled = S.busy || (signed && (sUnits <= 0n || !S.sendTo.trim()));
@@ -333,7 +338,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
     const nowSecs = Math.floor(Date.now() / 1000);
     const waiting = S.refunds.filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
     refundBox.replaceChildren(...(waiting.length ? [el('div', { class: 'td-boxes' }, el('small', {}, 'YOUR DEPOSITS WAITING'), el('ul', {}, ...waiting.map((r) => el('li', {},
-      el('div', {}, el('b', {}, `≈ ${sigText(r.units * UNIT, 22)} LP`), r.now ? ' was not taken in by a block. Send it back to your wallet.' : ` is waiting for a block. If none takes it, it can go back to your wallet from ${new Date(r.at * 1000).toLocaleDateString()}.`),
+      el('div', {}, el('b', {}, `≈ ${lpText(r.units)} LP`), r.now ? ' was not taken in by a block. Send it back to your wallet.' : ` is waiting for a block. If none takes it, it can go back to your wallet from ${new Date(r.at * 1000).toLocaleDateString()}.`),
       r.now ? el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => doReclaim(r) }, 'SEND IT BACK TO MY WALLET')) : null))))] : []));
     // leave
     const p = S.plan;
@@ -348,7 +353,7 @@ export function mountTideLp(root, host, { dep = TIDE } = {}) {
     // exits in flight
     const rows = S.exits.map((rec) => {
       const t = exitTerms(rec), late = BigInt(Math.floor(Date.now() / 1000)) > t.deadline;
-      return el('li', {}, el('div', {}, el('b', {}, `${sigText(BigInt(rec.paid) * UNIT, 22)} exit`), ` to ${shortAddr(t.recipient)} as ${['LP', 'ETH', 'token'][t.kind]}${late && t.kind !== KIND.lp ? ': past its deadline, it now pays as LP' : ''}`, el('em', {}, `box ${shortAddr(rec.box)}`)),
+      return el('li', {}, el('div', {}, el('b', {}, `${lpText(rec.paid)} exit`), ` to ${shortAddr(t.recipient)} as ${['LP', 'ETH', 'token'][t.kind]}${late && t.kind !== KIND.lp ? ': past its deadline, it now pays as LP' : ''}`, el('em', {}, `box ${shortAddr(rec.box)}`)),
         el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => doSettle(rec) }, 'SETTLE'), el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => dropExit(rec) }, 'FORGET')));
     });
     exitsBox.replaceChildren(...(rows.length ? [el('div', { class: 'td-boxes' }, el('small', {}, 'YOUR EXITS'), el('ul', {}, ...rows),
