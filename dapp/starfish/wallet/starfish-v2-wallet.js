@@ -2067,6 +2067,8 @@ function depositFailureByPhase(e, asset, phase) {
   if (e?.code === 4200) return 'Your wallet does not support this request. Nothing was sent.';
   // Only the host knows whether it reached eth_sendTransaction. Never infer that from prose.
   if (phase !== 'prepare') return null;
+  // Keep the host's connection and network guidance only before submission.
+  if (e?.said) return sendFailureText(e, asset);
   const m = String(e?.shortMessage || e?.message || e || '');
   if (/user (rejected|denied|cancel|declined)|rejected by (the )?user|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. No funds moved.';
   if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';

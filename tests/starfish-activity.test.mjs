@@ -391,6 +391,20 @@ test('wallet: Tide reads and updates its own pending history even with a matchin
       return reports;
     };
     assert.deepEqual(Object.keys(await w.balances()), ['2', '4']);
+    asked.length = 0;
+    const valued = [];
+    const view = await W.view({ ...stubWallet(), balance(id) { valued.push(id); return 0n; } });
+    assert.deepEqual(asked.sort(), [2, 4]);
+    assert.deepEqual(valued, [2, 4]);
+    assert.deepEqual(Object.keys(view.balances), ['2', '4']);
+    // Only configured slots participate in recovery of the shared box counter.
+    const boxKey = (id) => `tide|tacit-v2-box:${short}:${id}`;
+    store.setItem(boxKey(1), '{unrelated');
+    const address = await w.newBox(2);
+    assert.equal(JSON.parse(store.getItem(boxKey(2))).address, address);
+    assert.equal(store.getItem(boxKey(1)), '{unrelated');
+    store.setItem(boxKey(4), '{unreadable');
+    await assert.rejects(w.newBox(2), /could not save the migration address/);
     assert.deepEqual(await check(), [true]);
     assert.equal(W.pendingPut(short, { id: 'same', status: 'queued' }), true);
     const updated = [{ id: 'same', payload: 'bb', status: 'queued' }, { id: 'other', payload: 'cc' }];

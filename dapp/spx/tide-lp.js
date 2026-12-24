@@ -224,8 +224,13 @@ const wholeExit = (x) => {
     return [0, 1, 2].includes(t.kind) && isAddr(t.recipient) && isAddr(t.settler) && /^0x[0-9a-f]{64}$/i.test(String(t.salt)) && t.minOut >= 0n && t.deadline >= 0n && t.tip >= 0n && BigInt(x.paid) >= 0n && BigInt(x.units) >= 0n;
   } catch { return false; }
 };
+function exitRows(pub, storage = globalThis.localStorage) {
+  const rows = JSON.parse(storage.getItem(jobKey(pub)) ?? '[]');
+  if (!Array.isArray(rows)) throw Error('Invalid exit records');
+  return rows;
+}
 export function readExits(pub, storage = globalThis.localStorage) {
-  try { const j = JSON.parse(storage.getItem(jobKey(pub)) || '[]'); return Array.isArray(j) ? j.filter(wholeExit) : []; } catch { return []; }
+  try { return exitRows(pub, storage).filter(wholeExit); } catch { return []; }
 }
 export function writeExits(pub, list, storage = globalThis.localStorage) {
   try { if (list.length) storage.setItem(jobKey(pub), JSON.stringify(list)); else storage.removeItem(jobKey(pub)); } catch { /* the page shows what it knows */ }
@@ -237,16 +242,34 @@ export const exitTerms = (rec) => termsIn(rec.terms);
 
 /// Leaves: the private exit of `units` of the slot to the box of `plan`. The record is kept before the spend is sent, so a closed tab still finds the box.
 export async function leave({ wallet, slot, plan, pub, onStage, confirm, storage, timeoutMs }) {
-  const list = readExits(pub, storage), rec = exitRecord(slot, plan);
+  const rec = exitRecord(slot, plan);
+  const unavailable = () => said('Could not save the payout box. Check browser storage. Nothing was sent.');
+  let list;
+  try { list = exitRows(pub, storage); } catch { throw unavailable(); }
+  if (list.some(x => x?.box === rec.box)) throw said('This payout box is already recorded. Check the exit before trying again.');
+  const original = JSON.stringify(rec);
+  const mine = x => x?.box === rec.box && JSON.stringify(x) === original;
+  const requireSaved = () => { if (!readExits(pub, storage).some(mine)) throw unavailable(); };
   writeExits(pub, [...list, rec], storage);
+  requireSaved();
+  // Only update this attempt. A failed read must never become a write of an empty list.
+  const update = (sent) => {
+    let rows;
+    try { rows = exitRows(pub, storage); } catch { return; }
+    if (!rows.some(mine)) return;
+    writeExits(pub, sent ? rows.map(x => mine(x) ? { ...x, state: 'sent' } : x) : rows.filter(x => !mine(x)), storage);
+  };
+  // After the wallet starts posting, even an error can follow acceptance. A
+  // different tab may already have reconciled and retired the spend proof.
+  let posting = false;
+  const beforePost = () => { requireSaved(); posting = true; };
   try {
-    await wallet.send(slot.id, plan.units, plan.box, { onStage, confirm, ...(timeoutMs != null ? { timeoutMs } : {}) });
+    await wallet.send(slot.id, plan.units, plan.box, { onStage, confirm, beforePost, ...(timeoutMs != null ? { timeoutMs } : {}) });
   } catch (e) {
-    // nothing left the wallet before the spend was accepted: the record goes, and the box stays empty
-    if (e?.said || e?.code === 4001 || /Nothing was sent|Cancelled/.test(String(e?.message || e))) writeExits(pub, readExits(pub, storage).filter((x) => x.box !== rec.box), storage);
+    if (!posting && (e?.said || e?.code === 4001 || /Nothing was sent|Cancelled/.test(String(e?.message || e)))) update(false);
     throw e;
   }
-  writeExits(pub, readExits(pub, storage).map((x) => (x.box === rec.box ? { ...x, state: 'sent' } : x)), storage);
+  update(true);
   return rec;
 }
 
