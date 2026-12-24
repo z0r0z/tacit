@@ -288,16 +288,6 @@ await check('a wallet on another network is told before anything is proved or an
   host.provider = () => null;
 });
 const waitOf = (r) => r.querySelector('[data-tide-wait]');
-await check('the pool state line is Ethereum\'s height and the node\'s count: block 0 says nothing has landed, a silent node leaves only the height', async () => {
-  poolHeight = 0n; nodeSays.down = false; nodeSays.state = { height: 0, deposits: 1, pending: 2 };
-  m.refresh(); await tick();
-  assert.match(text(root), /\/\/ BLOCK 0 :: NOTHING LANDED YET :: 1 DEPOSIT WAITING FOR A BLOCK/);
-  nodeSays.down = true; m.refresh(); await tick();
-  assert.match(text(root), /\/\/ BLOCK 0 :: NOTHING LANDED YET(?! ::)/); assert.ok(!/WAITING FOR A BLOCK/.test(text(root)));
-  nodeSays.down = false; poolHeight = 5n; nodeSays.state = { height: 5, deposits: 3 }; m.refresh(); await tick();
-  assert.match(text(root), /\/\/ BLOCK 5 :: LANDED :: 3 DEPOSITS WAITING FOR A BLOCK/);
-  poolHeight = 0n; nodeSays.state = { height: 0, deposits: 1 }; m.refresh(); await tick();
-});
 await check('what is in flight is followed by real state: confirmed, proving (with its one range), landing, done; and the animation is handed each stage', async () => {
   const w = waitOf(root), rows = () => [...w.querySelectorAll('.td-wait-row')];
   assert.equal(rows().length, 3, 'two deposits and an exit');

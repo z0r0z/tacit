@@ -17138,15 +17138,9 @@ async function startTide(m) {
   sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool'); st.className = 'status'; st.id = 'tide-st'; st.setAttribute('role', 'status');
   const lpPanel = document.createElement('div');
   sec.append(panel, lpPanel, st);
-  // the Tide Pool is the page's main action: it takes the tile's place beside the piece, and the V1 tile (Shield, Send, Withdraw, Bridge) moves in behind "Other ways in"
-  const at = $('.hero'), v1Tile = $('.hx'), other = document.getElementById('spx-other');
-  if (at && v1Tile && other && at.contains(v1Tile)) {
-    other.prepend(v1Tile); at.append(sec);
-    // a link into the tile (#card=send:…, #card=earn:…) opens the line the tile sits behind
-    const openTile = () => { if (/^#card=/.test(location.hash)) other.open = true; };
-    openTile(); addEventListener('hashchange', openTile);
-  }
-  else if (at) at.after(sec); else ($('#main') || document.body).append(sec);
+  // the Tide Pool is the page's one action: it takes the place the hero keeps for it beside the piece (#tide-hold). The V1 tile is not on this page: its styles hide it.
+  const hold = document.getElementById('tide-hold'), at = $('.hero');
+  if (hold) hold.replaceWith(sec); else if (at) at.append(sec); else ($('#main') || document.body).append(sec);
   const spxK = `xp${SPX_A}`, lcs = (x) => String(x || '').toLowerCase();
   const notesOf = (k) => freeNotes(P.scan?.[k]?.notes).map((n) => ({ key: kNote(n), units: BigInt(n.value), note: n }));
   const spxPools = () => (FARM.program?.pools || []).filter((p) => String(p.pair).split('/').includes('SPX') && p.reserves && p.lpAsset);
@@ -17195,11 +17189,8 @@ async function startTide(m) {
   let shownFor;
   // Join and Leave (any holder, not only V1): drawn once the pool is on chain
   let lpMount = null;
-  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=fa95410c')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: $SPX', before: 'THE ', nb: 'QUANTUM-RESISTANT', after: ' PRIVACY POOL FOR $SPX.' }, lead: 'Enter with SPX or ETH. It earns while it sits. Exit to either.' }); };
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=44fb5e66')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: $SPX', before: 'THE ', nb: 'QUANTUM-RESISTANT', after: ' PRIVACY POOL FOR $SPX.' }, lead: 'Pay in ETH or SPX: it becomes SPX/ETH liquidity, made private. It earns twice, from the pair\'s swap fees and from the pool\'s own fees on every spend and exit.' }); };
   TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
-  // the small "Move from V1" button by the headline: opens the move panel (or says there is nothing to move)
-  const mvBtn = document.getElementById('spx-move');
-  if (mvBtn) { mvBtn.hidden = false; mvBtn.onclick = () => { if (!m.openMove()) say(st, 'Nothing to move from V1 on this sign-in.'); }; }
   TIDE_P.look();
   setInterval(() => { if (!document.hidden) { m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); } }, 60e3);
 }
@@ -17211,7 +17202,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=71
   const start = async () => {
     if (started) return;
     started = true;
-    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=fa95410c')]);
+    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=44fb5e66')]);
     const sec = document.createElement('section'), panel = document.createElement('div');
     sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool, PEPE'); sec.append(panel);
     const hold = document.getElementById('pepe-hold');
@@ -17232,7 +17223,7 @@ if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?c
   const start = async () => {
     if (started) return;
     started = true;
-    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=fa95410c')]);
+    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=44fb5e66')]);
     const sec = document.createElement('section'), panel = document.createElement('div');
     sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool, TAC'); sec.append(panel);
     const hold = document.getElementById('tac-tide-hold');
