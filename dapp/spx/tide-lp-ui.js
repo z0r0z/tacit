@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=0585c13e';
+import { TIDE, refreshDeposits, reviewControls, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, openMove, moveState, lunaStop } from '/spx/tide.js?cb=30d13d25';
 import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=9a5fd2c5';
 
 const EXTRA = `
@@ -80,6 +80,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     if (S.busy) return;
     S.busy = true; say(''); paint();
     try { await fn(); } catch (e) { say(say2(e)); if (!waits.items().some((x) => !x.endedAt)) lunaStop(); }
+    S.refundsAt = 0;
     S.busy = false; S.payLine = ''; await look();
   };
 
@@ -112,13 +113,12 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
         const b = await w.balances();
         S.pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
         S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
-        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w, undefined, main?.id ?? TIDE.asset).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
-      } else { S.pos = null; S.refunds = []; }
+        await refreshDeposits(S, h, w, main?.id ?? TIDE.asset);
+      } else { S.pos = null; S.refunds = []; S.reviews = []; S.refundWallet = null; }
       S.readFail = false;
     } catch { S.readFail = true; }   // the pool (Ethereum or its node) did not answer: said under the state line, and gone once it does
     paint();
   }
-  const ownRefund = (r) => !!h().address() && r.refund === String(h().address()).toLowerCase();
   let qTimer = null, qSeq = 0;
   function requote() {
     S.quote = null; S.qErr = '';
@@ -349,8 +349,9 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     addrBtn.hidden = !!S.addr || !signed; addrBtn.disabled = S.busy;
     // deposits sent from this account that no block has taken in yet: once one is an hour old it is shown, and once it may go back it can
     const nowSecs = Math.floor(Date.now() / 1000);
-    const waiting = S.refunds.filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
-    refundBox.replaceChildren(...(waiting.length ? [el('div', { class: 'td-boxes' }, el('small', {}, 'YOUR DEPOSITS WAITING'), el('ul', {}, ...waiting.map((r) => el('li', {},
+    const waiting = (S.refundCurrent?.() ? S.refunds : []).filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
+    refundBox.replaceChildren(...reviewControls(S, act, valText, 'td-btn'),
+      ...(waiting.length ? [el('div', { class: 'td-boxes' }, el('small', {}, 'YOUR DEPOSITS WAITING'), el('ul', {}, ...waiting.map((r) => el('li', {},
       el('div', {}, el('b', {}, valText(r.units)), r.now ? ' was not taken in by a block. Send it back to your wallet.' : ` is waiting for a block. If none takes it, it can go back to your wallet from ${new Date(r.at * 1000).toLocaleDateString()}.`),
       r.now ? el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => doReclaim(r) }, 'SEND IT BACK TO MY WALLET')) : null))))] : []));
     // leave

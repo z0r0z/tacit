@@ -110,6 +110,38 @@ const reset = () => { ev.length = 0; sentTx.length = 0; signed.length = 0; appro
 const order = () => ev.join(' > ');
 const enter = (units, o = {}) => B.enter({ w, host, c, units, ask, pollMs: 1, ...o });
 
+test('BOLD deposit review is scoped to the current account and preserves recovery', async t => {
+  reset();
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const { refreshDeposits, reviewControls } = await import('../dapp/spx/tide.js');
+  const { window } = new JSDOM('<main></main>');
+  globalThis.document = window.document;
+  t.after(() => { delete globalThis.document; delete globalThis.confirm; window.close(); reset(); });
+  T.configure({ sendTx: async tx => { tx.onWalletPhase('submit'); throw Error('disconnected'); } });
+  await assert.rejects(enter(1000000000n), /may have been sent/);
+  const [row] = T.pendingRead('beef');
+  assert.ok(row.uncertain);
+  let account = ME, review;
+  const state = {}, panel = () => ({ address: () => account, pub: () => 'public', root: () => true });
+  const wallet = { pending: async () => T.pendingRead('beef'),
+    reviewDeposit: async (id, expected) => T.reviewDeposit(wasmWallet, id, expected) };
+  await refreshDeposits(state, panel, wallet, B.SLOT);
+  const controls = () => reviewControls(state, fn => { review = fn(); }, n => n + ' BOLD', 'bd-link');
+  const button = controls()[0].querySelector('button');
+  globalThis.confirm = () => true;
+  account = '0x' + '01'.repeat(20);
+  assert.equal(controls().length, 0);
+  button.click(); await review;
+  assert.deepEqual(T.pendingRead('beef'), [row]);
+  account = ME;
+  button.click(); await review;
+  assert.deepEqual(T.pendingRead('beef'), [{ ...row, reviewed: true }]);
+  assert.equal(controls().length, 0);
+  let message;
+  await assert.rejects(enter(1000000000n, { ask: text => { message = text; return false; } }), /Cancelled/);
+  assert.doesNotMatch(message, /separate deposit/);
+});
+
 test('ENTER with no allowance: asked, then one approval of exactly the deposit to the Tide Pool, then proved, posted to the leader, and deposited straight to the chain', async () => {
   reset();
   const stages = [];

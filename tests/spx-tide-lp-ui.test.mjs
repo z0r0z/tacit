@@ -377,6 +377,31 @@ await check('a deposit sent from this account that no block took in comes back t
   assert.match(text(root), /Back in your wallet\./);
   pendingRows = []; m.state.refundsAt = 0;
 });
+await check('reviewing an unknown Tide deposit requires confirmation and never starts a payment', async () => {
+  const row = { id: 'cd'.repeat(32), kind: 'deposit', asset: 1, uncertain: true, acceptedAt: Date.now(),
+    reclaim: { body: 'ab', amount: '5000', refund: ME } };
+  pendingRows = [row, { ...row, asset: 3 }, { ...row, onChain: true }];
+  const before = calls.deposit.length, original = globalThis.confirm;
+  let reviewed = 0;
+  wallet.reviewDeposit = async (id, expected) => {
+    assert.equal(id, row.id);
+    assert.ok(expected.current());
+    reviewed++;
+    row.reviewed = true;
+  };
+  try {
+    m.state.refundsAt = 0; m.refresh(); await tick(); await tick();
+    assert.equal(text(root).split('Review deposit').length, 2);
+    globalThis.confirm = () => false;
+    btn(root, 'Review deposit').click(); await tick(); await tick();
+    assert.equal(reviewed, 0);
+    globalThis.confirm = original;
+    btn(root, 'Review deposit').click(); await tick(); await tick();
+    assert.equal(reviewed, 1);
+    assert.doesNotMatch(text(root), /Review deposit/);
+    assert.equal(calls.deposit.length, before);
+  } finally { globalThis.confirm = original; pendingRows = []; delete wallet.reviewDeposit; }
+});
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
   assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber'].includes(r[0])));

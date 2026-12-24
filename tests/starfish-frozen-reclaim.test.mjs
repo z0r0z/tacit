@@ -116,6 +116,32 @@ test('the real wallet adapter checks the session again after the reclaim read', 
   assert.equal(sent, before + 1);
 });
 
+test('an uncertain deposit can be recovered without clearing the proof or authorizing a retry', async t => {
+  const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+  glue.initSync({ module: readFileSync(new URL('starfish/wallet/tacit_wallet_v2_bg.wasm', DAPP)) });
+  const adapter = wm.v2WalletFactory().forRoot(new Uint8Array(32).fill(9));
+  const short = await adapter.shortAddress(), key = 'tacit-v2-pending:' + short;
+  const row = { ...depositRow('unknown'), asset: 1, uncertain: true };
+  store.set(key, JSON.stringify([row]));
+  t.after(() => store.delete(key));
+  const before = sent;
+  const options = { refundAsset: 1, refundAddress: reclaim.refund };
+  const [other] = await adapter.pending({ ...options, refundAsset: 3 });
+  assert.ok(!other.reclaimNow);
+  const [held] = await adapter.pending(options);
+  assert.equal(held.onChain, true);
+  assert.equal(held.reclaimNow, true);
+  const expected = { asset: 1, account: reclaim.refund, body: reclaim.body, acceptedAt: row.acceptedAt, current: () => true };
+  for (const change of [{ current: () => false }, { asset: 3 }, { body: 'different' }, { acceptedAt: 0 }]) {
+    await assert.rejects(adapter.reviewDeposit(row.id, { ...expected, ...change }), /Refresh/);
+  }
+  assert.deepEqual(JSON.parse(store.get(key)), [row]);
+  await adapter.reviewDeposit(row.id, expected);
+  assert.deepEqual(JSON.parse(store.get(key)), [{ ...row, reviewed: true }]);
+  assert.equal((await adapter.pending(options))[0].reclaimNow, true);
+  assert.equal(sent, before);
+});
+
 test('only an identical refusal already displayed on a refused card is hidden', () => {
   const u = createUi({ shortAddress: () => 'beef' });
   const root = document.createElement('main');

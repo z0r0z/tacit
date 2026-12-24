@@ -334,7 +334,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=502ec3c4')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=28eaf08f')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -497,9 +497,52 @@ export async function boxesHeld(w, c = chainOf(), skip = []) {
 const RECLAIM_AFTER = 7 * 24 * 3600;   // the chain's wait before a deposit no block took in may be sent back (the wallet's RECLAIM_AFTER_SECONDS)
 export async function refundsOf(w, nowSecs = Math.floor(Date.now() / 1000), asset = TIDE.asset) {
   const rows = await w.pending().catch(() => []);
+  return depositRows(rows, asset, nowSecs);
+}
+export function depositRows(rows, asset, nowSecs = Math.floor(Date.now() / 1000)) {
   return (rows || []).filter((r) => r?.kind === 'deposit' && Number(r.asset) === Number(asset) && r.reclaim && r.onChain !== false).map((r) => {
     const at = Number(r.reclaimAt || 0);
     return { id: String(r.id), units: BigInt(r.reclaim.amount || r.amount || 0), refund: lc(r.reclaim.refund), at, madeAt: at ? at - RECLAIM_AFTER : 0, now: !!r.reclaimNow || (r.onChain === true && at > 0 && nowSecs >= at) };
+  });
+}
+// Bind each review to the wallet and deposit shown, even across asynchronous
+// provider reads. A negative read alone never dismisses a warning.
+export async function refreshDeposits(state, host, wallet, asset) {
+  const account = lc(host().address() || ''), pub = host().pub();
+  const current = () => state.refundCurrent === current && state.refundWallet === wallet && host().pub() === pub &&
+    lc(host().address() || '') === account && !!host().root();
+  if (!state.refundCurrent?.() || state.refundWallet !== wallet) {
+    state.refunds = []; state.reviews = []; state.refundsAt = 0;
+  }
+  if (!account || Date.now() - state.refundsAt <= 60e3) return;
+  state.refundWallet = wallet;
+  state.refundCurrent = current;
+  state.refundsAt = Date.now();
+  const rows = await wallet.pending({ refundAsset: asset, refundAddress: account });
+  if (!current()) return;
+  state.refunds = depositRows(rows, asset).filter(r => r.refund === account);
+  state.reviews = rows.filter(r => r.kind === 'deposit' && r.asset === asset && r.uncertain &&
+    !r.reviewed && !r.onChain && lc(r.reclaim?.refund) === account).map(r => ({
+      id: r.id, units: BigInt(r.reclaim.amount), asset, account, acceptedAt: r.acceptedAt,
+      body: r.reclaim.body, current, wallet,
+    }));
+}
+export function reviewControls(state, act, format, buttonClass) {
+  if (!state.refundCurrent?.()) return [];
+  return (state.reviews || []).map(r => {
+    const when = Number.isFinite(r.acceptedAt) ? new Date(r.acceptedAt).toLocaleString() : '';
+    const label = [format(r.units), when, String(r.id).slice(0, 10)].filter(Boolean).join(' · ');
+    return el('div', {}, el('p', {}, 'Deposit unconfirmed. Check your Ethereum wallet. ' + label),
+      el('button', { type: 'button', class: buttonClass, disabled: state.busy, onclick: () => act(async () => {
+        if (!r.current() || !state.reviews.includes(r)) return;
+        if (!globalThis.confirm('Have you verified in your Ethereum wallet that this deposit was never sent, failed, or was refunded? ' +
+            label + '\n\nThis stops repeat warnings for this deposit. Recovery details stay saved.')) return;
+        await r.wallet.reviewDeposit(r.id, r);
+        if (r.current()) {
+          state.reviews = state.reviews.filter(x => x !== r);
+          state.refundsAt = 0;
+        }
+      }) }, 'Review deposit'));
   });
 }
 /// Takes everything box MOVE_BASE + n holds out to `to`: the slot's token, the LP, SPX, then ETH, one signed reclaim each, sent from the reader's

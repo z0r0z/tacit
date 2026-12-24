@@ -11,7 +11,7 @@
 // Why the approval is given inside the wallet's confirmation: the shared wallet pays an asset-3 deposit from an allowance the chain already holds when there is one (its
 // first choice), and the Tide Pool takes deposits only that way. So the allowance is made exact and waited for before the wallet proves, and the wallet then sends the deposit
 // to the chain itself. A Permit2 or zap allowance the account has elsewhere is never used.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=0585c13e';
+import { TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=30d13d25';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=9a5fd2c5';
 
 export const SLOT = 3;
@@ -19,7 +19,6 @@ export const BOLD = String(TIDE.slots?.[SLOT]?.token || '').toLowerCase();
 export const CHAIN = String(TIDE.chain || '').toLowerCase();
 const SEL = Object.freeze({ balanceOf: '70a08231', allowance: 'dd62ed3e', approve: '095ea7b3' });
 const APPROVAL_WAIT_MS = 10 * 60e3;
-const RECLAIM_AFTER = 7 * 24 * 3600;   // the chain's wait before a deposit no block took in may go back (TidePool RECLAIM_AFTER)
 
 const lc = (x) => String(x || '').toLowerCase();
 const isAddr = (x) => /^0x[0-9a-fA-F]{40}$/.test(String(x || ''));
@@ -72,10 +71,7 @@ export async function poolOf(c, sel) {
 }
 /// The deposits this sign-in sent that no block has taken in yet, from the wallet's own records (BOLD only): how much, the account it goes back to, and when.
 export function refundRows(rows, nowSecs = Math.floor(Date.now() / 1000)) {
-  return (rows || []).filter((r) => r?.kind === 'deposit' && Number(r.asset) === SLOT && r.reclaim && r.onChain !== false).map((r) => {
-    const at = Number(r.reclaimAt || 0);
-    return { id: String(r.id), units: BigInt(r.reclaim.amount || r.amount || 0), refund: lc(r.reclaim.refund), at, madeAt: at ? at - RECLAIM_AFTER : 0, now: !!r.reclaimNow || (r.onChain === true && at > 0 && nowSecs >= at) };
-  });
+  return depositRows(rows, SLOT, nowSecs);
 }
 
 // ---- the approval (exactly the deposit, to the Tide Pool contract, never more) -------------------------------------------------------------
@@ -204,6 +200,7 @@ export function mountBold(root, host) {
     if (S.busy) return;
     S.busy = true; say(''); paint();
     try { await fn(); } catch (e) { say(plainError(e)); }
+    S.refundsAt = 0;
     S.busy = false; look();
   };
 
@@ -221,8 +218,8 @@ export function mountBold(root, host) {
         const w = await wallet();
         const [b, s] = await Promise.all([w.balances(), w.sendable(SLOT).catch(() => ({ send: 0n }))]);
         S.mine = BigInt(b?.[SLOT] || 0); S.max = BigInt(s?.send || 0n);
-        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await w.pending().then((rows) => refundRows(rows).filter((r) => !!h().address() && r.refund === lc(h().address()))).catch(() => S.refunds); }
-      } else { S.mine = null; S.max = 0n; S.refunds = []; }
+        await refreshDeposits(S, h, w, SLOT);
+      } else { S.mine = null; S.max = 0n; S.refunds = []; S.reviews = []; S.refundWallet = null; }
       S.readFail = false;
     } catch { S.readFail = true; }
     paint();
@@ -380,8 +377,9 @@ export function mountBold(root, host) {
         el('p', {}, stageText(x)));
     }));
     // deposits no block has taken in: shown after an hour, with a way back once the chain allows it
-    const nowSecs = Math.floor(Date.now() / 1000), waiting = S.refunds.filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
-    refundBox.replaceChildren(...(waiting.length ? [el('div', { class: 'bd-refunds' }, el('p', { class: 'bd-lab' }, 'Deposits waiting for a block'), ...waiting.map((r) => el('div', { class: 'bd-refund' },
+    const nowSecs = Math.floor(Date.now() / 1000), waiting = (S.refundCurrent?.() ? S.refunds : []).filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
+    refundBox.replaceChildren(...reviewControls(S, act, units => boldText(units, 8) + ' BOLD', 'bd-link'),
+      ...(waiting.length ? [el('div', { class: 'bd-refunds' }, el('p', { class: 'bd-lab' }, 'Deposits waiting for a block'), ...waiting.map((r) => el('div', { class: 'bd-refund' },
       el('span', {}, `${boldText(r.units, 2)} BOLD ${r.now ? 'was not taken in by a block. It can go back to your wallet.' : `is waiting for a block. If none takes it, it can go back to your wallet from ${new Date(r.at * 1000).toLocaleDateString()}.`}`),
       r.now ? el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doReclaim(r) }, 'Send it back to my wallet') : null)))] : []));
     sayP.textContent = S.msg;

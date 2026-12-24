@@ -344,9 +344,9 @@ test('a refusal by LpDepositZap is told as what it means, never as a pool rate t
   // the other zaps keep what they said (the Starfish beta page shares this wallet)
   assert.match(T.sendFailureText(new Error('execution reverted'), 1, ''), /pool rate or the cap may have just changed/);
   assert.match(T.sendFailureText(Object.assign(new Error('execution reverted'), { data: '0x' + SEL.TransferFromFailed }), 1, ''), /pool rate or the cap may have just changed/);
-  // end to end: the wallet's estimate reverts with TransferFromFailed after the signature, so the leader's spend is dropped and the reader gets the plain sentence
-  reset(); T.configure({ sendTx: async tx => { tx.onWalletPhase('prepare'); throw { code: -32603, message: 'Internal JSON-RPC error.', data: { code: 3, message: 'execution reverted', data: '0x' + SEL.TransferFromFailed } }; } });
-  await assert.rejects(run(2000n), (e) => e.said === true && e.dropped === true && want.TransferFromFailed.test(e.message) && !/pool rate|0x[0-9a-f]{8}|\{/.test(e.message));
+  // Tide calls the provider after submit. A nested revert does not prove the wallet never sent the transaction.
+  reset(); T.configure({ sendTx: async tx => { tx.onWalletPhase('prepare'); tx.onWalletPhase('submit'); throw { code: -32603, message: 'Internal JSON-RPC error.', data: { code: 3, message: 'execution reverted', data: '0x' + SEL.TransferFromFailed } }; } });
+  await assert.rejects(run(2000n), (e) => e.said === true && !!e.uncertain && !e.dropped && /may have been sent/.test(e.message) && !/pool rate|0x[0-9a-f]{8}|\{/.test(e.message));
 });
 
 test('a deposit too small for the fee names the fee in the slot\'s own decimals: a wrapped LP unit is 1e-12 LP, not 1e-8', async () => {

@@ -2674,11 +2674,27 @@ async function hasUncertainDeposit(wallet) {
 
 // Acknowledging an outcome quiets the warning only. Keep the exact-match
 // requirement, no-repost rule and reclaim bytes even after manual review.
-function reviewDeposit(wallet, id) {
+// Tide's panels have a separate store. Check only the connected account's
+// deposits in this slot. This read never changes, retires or reposts a proof.
+async function checkRefunds(rows, asset, account) {
+  if (!account || asset == null) return rows;
+  return Promise.all(rows.map(async row => {
+    if (!row.uncertain || row.kind !== 'deposit' || row.asset !== asset ||
+        row.reclaim?.refund?.toLowerCase() !== account.toLowerCase()) return row;
+    const state = await depositOnChain(row.reclaim, true).catch(() => null);
+    return { ...row, onChain: state?.held, reclaimAt: state?.reclaimAt || 0,
+      reclaimNow: !!state?.held && (lastFrozen || state.reclaimAt <= now()) };
+  }));
+}
+function reviewDeposit(wallet, id, expected) {
   const short = wallet.shortAddress();
   const rows = pendingRows(short);
   const row = rows.find(x => x.id === id && (x.uncertain || x.revertedTx));
-  if (!row) throw new Error('Refresh to check this deposit again.');
+  if (!row || (expected && (!expected.current() || !row.uncertain || row.reviewed ||
+      row.asset !== expected.asset || row.acceptedAt !== expected.acceptedAt ||
+      row.reclaim?.body !== expected.body || row.reclaim?.refund?.toLowerCase() !== expected.account))) {
+    throw said('Refresh to check this deposit again.');
+  }
   row.reviewed = true;
   if (!pendingWrite(short, rows)) throw new Error('Could not save this review. Check browser storage.');
 }
@@ -4096,7 +4112,11 @@ function adapter(root) {
     // the Tide Pool's zap-in: ETH or the pair's token buys LP and deposits it, in one transaction (zapDeposit above)
     zapDeposit: async (asset, units, o = {}) => { const w = await use(); const r = await zapDeposit(w, Number(asset), BigInt(units), o); saveCounters(w, w.shortAddress()); return r; },
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
-    pending: async ({ onStage } = {}) => { const w = await use(); return reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress())); },
+    pending: async ({ onStage, refundAsset, refundAddress } = {}) => {
+      const w = await use();
+      const rows = await reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress()));
+      return checkRefunds(rows, refundAsset, refundAddress);
+    },
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
     // goes, and the spend, if it lands after all, is read from the blocks as any other
     clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
@@ -4111,7 +4131,7 @@ function adapter(root) {
     refundIntent: async (intent, token, onSent) => refundIntent(intent, token, onSent),
     intents: async () => intentsRead((await use()).shortAddress()),
     hasUncertainDeposit: async () => hasUncertainDeposit(await use()),
-    reviewDeposit: async (id) => reviewDeposit(await use(), id),
+    reviewDeposit: async (id, expected) => reviewDeposit(await use(), id, expected),
     exitToStable: async (amount, key, to, options = {}) => exitToStable(await use(), BigInt(amount), key, to, options),
     intentStatus: async (row, current) => current ? refreshIntent((await use()).shortAddress(), row, current) : intentStatus(row, (await use()).shortAddress()),
     settleIntent: async (row, act, reviewed, current) => settleIntent((await use()).shortAddress(), row, act, reviewed, current),
