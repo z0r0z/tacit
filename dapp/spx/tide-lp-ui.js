@@ -374,6 +374,21 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       el('p', { class: 'td-small' }, 'SETTLE pays an exit out once its block has landed.'))] : []));
     sayP.textContent = S.msg;
   }
+  // an amount handed over by the front page's Deposit card (`?enter=<amount>&with=eth|token`): the Enter form opens with it typed and quoted. Nothing is
+  // signed or sent by it; it is read once, then taken off the address so a reload starts empty.
+  try {
+    const loc = globalThis.location, q = new URLSearchParams(loc?.search || ''), a = q.get('enter') || '';
+    if (q.has('enter')) {
+      if (main?.zap && /^\d{1,12}(\.\d{1,18})?$/.test(a) && Number(a) > 0) {
+        S.pay = q.get('with') === 'token' && main.token ? 'token' : 'eth';
+        for (const l of [ethRadio, tokRadio, lpRadio]) { const i = l.querySelector('input'); i.checked = i.value === S.pay; }
+        S.amount = a; amtIn.value = a; requote();
+      }
+      q.delete('enter'); q.delete('with');
+      const rest = q.toString();
+      globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
+    }
+  } catch { /* an address that cannot be read: the form opens empty */ }
   paint(); look();
   setInterval(() => { if (!document.hidden && !S.busy) look(); }, READ_EVERY).unref?.();
   return m;

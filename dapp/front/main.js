@@ -8676,21 +8676,28 @@ function chainChip() {
 setTimeout(chainYieldKick, 0);
 // The Tide Pool's pages (/spx/, /pepe/): each slot's yield a year, the figure each page's panel shows (the pair's swap fees over the last 7 days, plus what the
 // pool's own rules add once blocks have landed). Read once the page is idle, through the private route, kept three hours, and shown as the first chips under
-// "What it pays right now" and on each page's tile under "What you can hold". What the pool paid, not a promise.
-const TIDEY = { key: 'tacit-tide-yield-v1', ttl: 3 * 3600e3, p: null, v: null, slots: [[1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };
+// "What it pays right now", on each page's tile under "What you can hold" and on the Deposit card's pools. What the pool paid, not a promise. With it, for the Deposit
+// card: what each slot holds (as ETH, half of a pair's liquidity; a slot with no pair in its own units) and the pool's spends so far.
+const TIDEY = { key: 'tacit-tide-yield-v2', ttl: 3 * 3600e3, p: null, v: null, slots: [[1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };
 const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString('en-US'));
 async function tideYieldLoad() {
   const [t, l] = await Promise.all([import('/spx/tide.js?cb=e12e0ce9'), import('/spx/tide-lp.js?cb=0c97ccc3')]);
   if (!(await t.tideLive().catch(() => false))) return null;
-  const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), apr = {};
-  await Promise.all(TIDEY.slots.map(async ([id]) => {
+  const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), apr = {}, eth = {}, units = {};
+  let ids = TIDEY.slots.map(([id]) => id), spends = 0;
+  try { ids = [...new Set([...ids, ...PL.filter((p) => p.at === 'tide').map((p) => p.id)])]; } catch { }      // the Deposit card's pools, declared further down the module
+  await Promise.all([...ids.map(async (id) => {
     const slot = slots[id];
     if (!slot) return;
-    const [y, r] = await Promise.all([l.swapFeeApr({ c, slot, sel }).catch(() => null), l.ruleApr({ c, dep: t.TIDE, slot, sel }).catch(() => null)]);
+    const [y, r, tot, raw] = await Promise.all([l.swapFeeApr({ c, slot, sel }).catch(() => null), l.ruleApr({ c, dep: t.TIDE, slot, sel }).catch(() => null),
+      slot.lp ? l.poolTotal({ c, dep: t.TIDE, slot, sel }).catch(() => null) : null,
+      slot.lp ? null : c.read(t.TIDE.chain, `0x${sel.pools}${BigInt(id).toString(16).padStart(64, '0')}`).catch(() => null)]);
     if (y || r) apr[id] = (y?.apr || 0) + (r?.apr || 0);
-  }));
+    if (tot) eth[id] = String(tot.worth.eth);
+    if (raw) units[id] = String(BigInt('0x' + (String(raw).replace(/^0x/, '').slice(0, 64) || '0')));
+  }), t.nodeGet('/state').then((st) => { const n = Number(st?.json?.nullifiers); if (Number.isSafeInteger(n) && n > 0) spends = n; }, () => {})]);
   if (!Object.keys(apr).length) return null;
-  const v = { apr, at: Date.now() };
+  const v = { apr, eth, units, spends, at: Date.now() };
   try { localStorage.setItem(TIDEY.key, JSON.stringify(v)); } catch { }
   return v;
 }
@@ -8702,9 +8709,10 @@ function tideYieldShow(v) {
     b.textContent = Number.isFinite(a) && a > 0 ? `≈ ${tidePct(a * 100)}% a year` : '';
   }
   fmsPaint();
+  try { sfPaint(); } catch { }
 }
 function tideYieldKick() {
-  if (TIDEY.p || !document.querySelector('#fms, [data-tide-apr]')) return;
+  if (TIDEY.p || TIDEY.v || !document.querySelector('#fms, [data-tide-apr], #hero-pl-n, #hx')) return;
   try { const hit = JSON.parse(localStorage.getItem(TIDEY.key) || 'null'); if (hit?.apr && Date.now() - hit.at < TIDEY.ttl) { tideYieldShow(hit); return; } } catch { }
   if (navigator.connection?.saveData) return;
   const go = () => { TIDEY.p = tideYieldLoad().then(tideYieldShow, () => {}); };
@@ -11251,7 +11259,7 @@ function sfBody({ field, coin }) {
     <div class="hx-sf1" id="sf-v1"></div>`;
 }
 // What each pool holds and has paid, from what has been read so far. Starfish: its node's state (the pool, in 8 places) and what a share of it has gained since the pool
-// opened (sfGain: its fees stay in it). The Tide Pool: Ethereum (plTideLoad). Dollars at the page's own prices. A figure not read yet is left out, never guessed.
+// opened (sfGain: its fees stay in it). The Tide Pool: Ethereum (tideYieldLoad). Dollars at the page's own prices. A figure not read yet is left out, never guessed.
 function plStats() {
   const px = pxUsd(TPX.v), usdOf = { eth: px.eth, tac: px.tac, dai: 1, wsteth: px.eth && TPX.v?.wst ? px.eth * TPX.v.wst : null }, by = {};
   let usd = 0;
@@ -11260,12 +11268,12 @@ function plStats() {
       const pool = SF.state?.pools?.find((x) => Number(x.asset) === p.id), held = pool ? Number(BigInt(pool.pool)) / 1e8 : null, g = sfGain(p.id, p.virt);
       by[p.k] = { held, usd: held != null && usdOf[p.k] ? held * usdOf[p.k] : null, gain: g > 0 ? g : null };
     } else {
-      const t = PLT.v?.[p.id], eth = t?.eth != null ? Number(BigInt(t.eth)) / 1e18 : null, units = t?.units != null ? Number(BigInt(t.units)) / 1e8 : null;
-      by[p.k] = { apr: t?.apr > 0 ? t.apr * 100 : null, usd: eth != null && px.eth ? eth * 2 * px.eth : p.k === 'bold' && units != null ? units : null };      // half of a pair's liquidity is ETH; a BOLD is a dollar
+      const t = TIDEY.v, apr = Number(t?.apr?.[p.id]), eth = t?.eth?.[p.id] != null ? Number(BigInt(t.eth[p.id])) / 1e18 : null, units = t?.units?.[p.id] != null ? Number(BigInt(t.units[p.id])) / 1e8 : null;
+      by[p.k] = { apr: apr > 0 ? apr * 100 : null, usd: eth != null && px.eth ? eth * 2 * px.eth : p.k === 'bold' && units != null ? units : null };      // half of a pair's liquidity is ETH; a BOLD is a dollar
     }
     if (by[p.k].usd) usd += by[p.k].usd;
   }
-  const spends = [SF.state?.nullifiers, PLT.v?.spends].reduce((a, n) => a + (Number.isSafeInteger(Number(n)) && Number(n) > 0 ? Number(n) : 0), 0);
+  const spends = [SF.state?.nullifiers, TIDEY.v?.spends].reduce((a, n) => a + (Number.isSafeInteger(Number(n)) && Number(n) > 0 ? Number(n) : 0), 0);
   return { by, usd, spends };
 }
 const plGain = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
@@ -11311,7 +11319,7 @@ function sfPaint() {
 function plHero() {
   const n = $('#hero-pl-n');
   if (!n) return;
-  try {      // HX, SF, PLT and the icons are declared further down the module: a read that answers before they are waits for the next
+  try {      // HX, SF and the icons are declared further down the module: a read that answers before they are waits for the next
     if (!n.__all) { n.__all = true; for (const p of PL) { const row = $(`#hero-pl [data-plr="${p.at}"]`); if (row && !$(`[data-hx="pool:${p.k}"]`, row)) row.insertAdjacentHTML('beforeend', html`<button type="button" data-hx="pool:${p.k}">${hxIco(p.ic)}${p.sym}</button>`.s); } }
     const t = plSum(plStats()).join(' · ');
     if (t && n.textContent !== t) n.textContent = t;
@@ -11322,35 +11330,6 @@ function sfRead() {
   if (Date.now() - SF.at < 20e3) return;
   SF.at = Date.now();
   leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); fmsPaint(); } }, () => { SF.at = 0; });
-}
-// The Tide Pool's figures for each slot shown: its yield a year (the pair's swap fees over the last 7 days, plus what the pool's own rules add once blocks have landed: the
-// figure each pool's own page shows), what the slot holds (as ETH: half of a pair's liquidity; BOLD in its own units) and the pool's spends so far. Read once the page is idle,
-// through the private route (/spx/tide.js chainOf), kept three hours. What the pool paid, not a promise.
-const PLT = { key: 'tacit-pl-tide-v1', ttl: 3 * 3600e3, p: null, v: null };
-async function plTideLoad() {
-  const [t, l] = await Promise.all([import('/spx/tide.js?cb=e12e0ce9'), import('/spx/tide-lp.js?cb=0c97ccc3')]);
-  if (!(await t.tideLive().catch(() => false))) return null;
-  const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), v = { at: Date.now() };
-  const word = (x, i) => BigInt('0x' + (String(x || '').replace(/^0x/, '').slice(64 * i, 64 * i + 64) || '0'));
-  await Promise.all([...PL.filter((p) => p.at === 'tide').map(async (p) => {
-    const slot = slots[p.id];
-    if (!slot) return;
-    const [y, r, tot, raw] = await Promise.all([l.swapFeeApr({ c, slot, sel }).catch(() => null), l.ruleApr({ c, dep: t.TIDE, slot, sel }).catch(() => null),
-      slot.lp ? l.poolTotal({ c, dep: t.TIDE, slot, sel }).catch(() => null) : null,
-      slot.lp ? null : c.read(t.TIDE.chain, `0x${sel.pools}${BigInt(p.id).toString(16).padStart(64, '0')}`).catch(() => null)]);
-    const apr = (y?.apr || 0) + (r?.apr || 0);
-    v[p.id] = { apr, eth: tot ? String(tot.worth.eth) : null, units: raw ? String(word(raw, 0)) : null };
-  }), t.nodeGet('/state').then((s) => { const n = Number(s?.json?.nullifiers); if (Number.isSafeInteger(n) && n > 0) v.spends = n; }, () => {})]);
-  if (!PL.some((p) => p.at === 'tide' && v[p.id])) return null;
-  try { localStorage.setItem(PLT.key, JSON.stringify(v)); } catch { }
-  return v;
-}
-function plTideKick() {
-  if (PLT.p || PLT.v || SPXP || DEPOSITS_PAUSED || !$('#hx, #hero-pl-n')) return;
-  try { const hit = JSON.parse(localStorage.getItem(PLT.key) || 'null'); if (hit?.at && Date.now() - hit.at < PLT.ttl) { PLT.v = hit; sfPaint(); return; } } catch { }
-  if (navigator.connection?.saveData) return;
-  const go = () => { PLT.p = plTideLoad().then((v) => { if (v) { PLT.v = v; sfPaint(); } }, () => {}); };
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500);
 }
 function sfWire(el) {
   const p = $('#hx-panel', el);
@@ -11377,7 +11356,7 @@ function sfWire(el) {
     if (e.target.closest('[data-sfw]')) { e.preventDefault(); hxPickTab('withdraw'); }
     else if (e.target.closest('[data-sfv1]')) { e.preventDefault(); hxV1Go(); }
   };
-  sfPaint(); sfRead(); sfpRead(); plTideKick();
+  sfPaint(); sfRead(); sfpRead(); tideYieldKick();
 }
 const HX = { tab: DEPOSITS_PAUSED || hxSpxPage() ? 'swap' : 'starfish', flow: DEPOSITS_PAUSED ? null : 'shield', v1: hxSpxPage() || hxV1Kept(), sfa: 'eth', sfp: '', sfAmt: '', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
   sf: 'ether', sd: 'defi', chain: 1, bm: 'cusd', bsrc: 'btc', bwr: '200', swq: 'to=USDC&private=to', ern: 'ether', br: 'btc' };
@@ -16966,7 +16945,7 @@ const hxActionIntent = (e) => {
 // a button of the first screen pressed before this file was here (front-route.js opened the card and kept what was asked)
 if (window.__hxAsk) setTimeout(() => { if (window.__hxAsk) hxPreset(window.__hxAsk, ''); });
 // the first screen's pools line: its figures, read once the page is drawn (Starfish's state is the read the counters above already make)
-if ($('#hero-pl-n')) setTimeout(() => { try { sfRead(); plTideKick(); } catch { } });
+if ($('#hero-pl-n')) setTimeout(() => { try { sfRead(); } catch { } });
 document.addEventListener('pointerover', hxActionIntent, { passive: true });
 document.addEventListener('pointerdown', hxActionIntent, { passive: true });
 document.addEventListener('focusin', hxActionIntent);
