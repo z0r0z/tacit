@@ -13,17 +13,15 @@ const WARMABLE = (() => { try { const d = navigator.userAgentData; return !!d &&
 const muted = () => { try { return localStorage.getItem('tacit-chime') === 'off'; } catch { return false; } };
 
 // -> 'ready' (the context is made), 'quiet' (the browser plays no sound before a press: no context, and the next call asks again) or 'plain' (no silence to play here: a page
-// whose policy lets no media load, a file that is not there, a clip that never ends; the chime then makes the context itself, as before)
+// whose policy lets no media load, a file that is not there; the chime then makes the context itself, as before).
+// There is no time limit on the clip: on a slow line or a busy machine it can take seconds, and a context made while the device is still opening blocks longer than one made cold.
 function warmUp() {
-  let limit;
   return warming ||= new Promise((done) => {
     const el = new Audio('/silence.wav');
     el.addEventListener('ended', () => done('ready'), { once: true });
     el.addEventListener('error', () => done('plain'), { once: true });
     el.play().catch((e) => done(e?.name === 'NotAllowedError' ? 'quiet' : 'plain'));
-    limit = setTimeout(() => done('plain'), 2500);
   }).then((how) => {
-    clearTimeout(limit);
     if (how === 'ready') { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); } catch { } }
     if (how === 'quiet') warming = null;
     return how;
@@ -41,7 +39,9 @@ export function chime() {
   if (audio || !WARMABLE) return ring();
   if (owed) return;   // chimes asked for while the sound opens ring once, together
   owed = true;
-  warmUp().then((how) => { owed = false; if (how !== 'quiet') ring(); });
+  // a chime whose sound opens more than 3 s after it was asked for is left out: it would ring long after its coins. The page is never made to wait for it.
+  const asked = Date.now();
+  warmUp().then((how) => { owed = false; if (how !== 'quiet' && Date.now() - asked < 3000) ring(); });
 }
 
 function ring() {
