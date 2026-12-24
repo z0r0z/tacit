@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=90177e82">
+<link rel="modulepreload" href="/front/main.js?cb=3ca95354">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1221,6 +1221,10 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   & .as-l li { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   & .as-c { display: block; width: 150px; max-width: 100%; aspect-ratio: 1; margin-left: -8px; }
   & .as-l h3 { margin: 14px 0 0; font: 400 28px/1.1 var(--serif); letter-spacing: -.02em; }
+  & .as-th { margin: 72px 0 0; font: 500 13px/1.4 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); } & .as-th em { font-style: normal; text-transform: none; letter-spacing: 0; margin-left: 8px; }
+  & .as-l2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 56px; margin-top: 20px; }
+  & .as-l2 li { display: grid; grid-template-columns: 150px minmax(0, 1fr); column-gap: 24px; align-items: center; } & .as-l2 .as-c { grid-row: 1 / 4; margin: 0; } & .as-l2 h3 { margin: 0; }
+  & .as-apr { color: var(--ink); font-weight: 600; white-space: nowrap; }
   & .as-l h3 a { color: inherit; text-decoration: none; }
   & .as-l p { flex: 1; margin: 8px 0 12px; font: 400 14px/1.5 var(--sans); color: var(--mute); text-wrap: pretty; }
   & .as-l li > :is(a, button) { min-height: 36px; padding: 0; font: 500 14px/36px var(--sans); color: var(--ink); text-decoration: none; background: none; border: 0; cursor: pointer; }
@@ -1234,6 +1238,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
     & .as-l li { display: grid; grid-template-columns: 92px minmax(0, 1fr); column-gap: 18px; padding: 16px 0; border-top: 1px solid var(--hair-2); }
     & .as-c { grid-row: 1 / 4; width: 92px; margin: 0; align-self: center; } & .as-l h3 { margin: 0; font-size: 25px; } & .as-l p { margin: 4px 0 2px; }
     & .as-l li > :is(a, button) { justify-self: start; min-height: 44px; }
+    & .as-th { margin-top: 40px; } & .as-th em { display: block; margin: 4px 0 0; } & .as-l2 li { grid-template-columns: 92px minmax(0, 1fr); }
   }
 }
 @media (prefers-color-scheme: light) { .as-c { filter: invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72); } }
@@ -2970,6 +2975,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-spx" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="none" stroke="#56e3d0" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21.5L13.5 16.5L16.8 19.3L22.5 12" stroke-width="2.6"/><path d="M18.6 12H22.5V15.9" stroke-width="2.4"/></g></symbol>
+    <symbol id="tk-pepe" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 14.2a3.3 3.3 0 1 0 6.6 0a3.3 3.3 0 1 0 -6.6 0M16.2 14.2a3.3 3.3 0 1 0 6.6 0a3.3 3.3 0 1 0 -6.6 0" stroke="#5db443" stroke-width="2.2"/><path d="M13.2 14.6h.01M20.2 14.6h.01" stroke="#f4efe6" stroke-width="2.4"/><path d="M10.8 20.4Q16 23.6 21.2 20.4" stroke="#e0453a" stroke-width="2.4"/></g></symbol>
     <symbol id="tk-txbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M7 10.4 C 11.5 10.4, 12.5 16, 16 16 C 19.5 16, 20.5 21.6, 25 21.6" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 16.0 C 11.5 16.0, 12.5 16, 16 16 C 19.5 16, 20.5 16.0, 25 16.0" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 21.6 C 11.5 21.6, 12.5 16, 16 16 C 19.5 16, 20.5 10.4, 25 10.4" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="tk-teth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#627eea" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#627eea" stroke-width="2.4" stroke-linecap="round"/><path d="M14.8 17L19 17" stroke="#627eea" stroke-width="2.2" stroke-linecap="round"/></symbol>
     <symbol id="tk-cbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5" stroke-dasharray="2.4 1.4"/><g fill="none" stroke="#f7931a" stroke-linecap="round" stroke-linejoin="round"><path d="M16.4 8 L12.9 23 C 18.6 24 21 21.5 21 18.7 C 21 16 17.6 15.2 14.7 15.6" stroke-width="2.8"/><path d="M11.9 13.2 L18.4 11.5" stroke-width="2.4"/></g></symbol>
@@ -3295,6 +3302,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
       <li data-tile="txbtc"><canvas class="as-c" data-coin="txbtc" aria-hidden="true"></canvas><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
     </ul>
+    <h3 class="as-th">In the Tide Pool <em>the quantum-resistant privacy pool for liquidity</em></h3>
+    <ul class="as-l as-l2">
+      <li><canvas class="as-c" data-coin="spx" aria-hidden="true"></canvas><h3><a href="/spx/" title="The SPX privacy pool">SPX</a></h3><p>SPX/ETH liquidity in the Tide Pool: private, and paid on every spend and exit. <b class="as-apr" data-tide-apr="1"></b></p><a href="/spx/">Enter the SPX pool <span aria-hidden="true">→</span></a></li>
+      <li><canvas class="as-c" data-coin="pepe" aria-hidden="true"></canvas><h3><a href="/pepe/" title="The PEPE privacy pool">PEPE</a></h3><p>PEPE/ETH liquidity in the Tide Pool: private, and paid on every spend and exit. <b class="as-apr" data-tide-apr="2"></b></p><a href="/pepe/">Enter the PEPE pool <span aria-hidden="true">→</span></a></li>
+    </ul>
   </section>
 
   <div class="sx pi ld-end">
@@ -3512,7 +3524,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=90177e82"></script>
+<script type="module" src="/front/main.js?cb=3ca95354"></script>
 <script type="module" src="/lander/lander.js?cb=8375b342"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
