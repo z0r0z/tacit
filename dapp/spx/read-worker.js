@@ -22,7 +22,7 @@ const noRoute = () => Promise.reject(new Error('The private route is not answeri
 // the chain's name -> { factory, worth }: `worth(asset, units)` adds what a slot's units are worth, where they are not an asset by themselves
 const SETUP = {
   async starfish() {
-    const [d, wm] = await Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=8a00cb6e')]);
+    const [d, wm] = await Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=5f5d51e5')]);
     const routed = walletRpcFetch(1), logsRoute = walletRpcFetch(1), rpc = jsonRpc(URLS, routed), each = URLS.map((u) => jsonRpc([u], routed));
     const ask = (to, data, block = 'latest') => [{ to, data }, block];
     wm.configureV2Wallet({
@@ -32,18 +32,19 @@ const SETUP = {
       readAt: (to, data, block) => rpc('eth_call', ask(to, data, block)),
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
       // the landing contract's block records, which the wallet checks the node's blocks against: as starfish/card.js getLogs reads them
+      logSpans: true,   // (getLogs reads the range it is given)
       getLogs: async (filter) => {
         const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
         const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-        const node = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
-        for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+        const node = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), last = /^0x/.test(filter.toBlock || '') ? BigInt(filter.toBlock) : null, head = last ?? BigInt(await node('eth_blockNumber', [])), asks = [];
+        for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
         return (await Promise.all(asks)).flat();
       },
     });
     return { factory: wm.default, worth: async () => ({}) };
   },
   async tide() {
-    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=4ab91689'), import('/spx/tide-lp.js?cb=f73aedcc')]);
+    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=4ab639d6'), import('/spx/tide-lp.js?cb=f73aedcc')]);
     const factory = await t.loadWallet({ address: () => null, provider: () => null }), slots = lp.slotsOf(t.TIDE), sel = await t.selectors(), c = t.chainOf();
     return { factory, worth: async (asset, units) => {
       const slot = slots[asset];
