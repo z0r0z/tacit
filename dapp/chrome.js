@@ -12,8 +12,8 @@
   const m = document.querySelector('.sm');
   if (!m) return;
   const OUT = 'tacit-crossout-bridge-v1:mainnet:', IN = 'tacit-burndep-bridge-v1:mainnet:';
-  // the dot goes on the Bridge section's entry in the header (the menu's More where a page has no such entry); a menu that still lists /bridge/ also says the count there
-  const link = m.querySelector('.sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn > a[href="/#/chains"]') || m.querySelector('summary');
+  // the dot goes on the Bridge section's entry under the header's DeFi (the menu's More where a page has no such entry); a menu that still lists /bridge/ also says the count there
+  const link = m.querySelector('.sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn-d a[href="/#/chains"]') || m.querySelector('summary');
   if (!summary) return;
   const mark = () => { const d = document.createElement('i'); d.className = 'bd'; d.setAttribute('aria-hidden', 'true'); d.hidden = true; return d; };
   const dot = mark(), tag = document.createElement('span');
@@ -21,7 +21,7 @@
   tag.hidden = true;
   summary.append(dot);
   if (link) link.append(tag);
-  const label = summary.getAttribute('aria-label') || summary.getAttribute('title') || 'More pages';
+  const label = summary.getAttribute('aria-label') || summary.textContent.trim() || 'More pages';
   const MINER_WAIT = 12 * 3600e3, PLANS = 'tacit-lite-bridge-plan-v1', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
   const tac = (r) => { const a = r.source || {}; return String(a.assetId || '').replace(/^0x/i, '').toLowerCase() === TAC || a.ticker === 'TAC'; };
   const waits = (out, r, plan, now) => {
@@ -199,8 +199,7 @@
 // Reuse the stamped header's labels and glyphs, and the section tabs' routes.
 export function Sidebar({ brand, source, sections, hrefs }) {
   const el = (tag, props) => Object.assign(source.ownerDocument.createElement(tag), props);
-  const icon = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
-  const panel = icon('M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16');
+  const panel = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16"/></svg>';
   const sidebar = el('aside', { id: 'tacit-sidebar' });
   sidebar.innerHTML = `<div class="ts-head"><button type="button" aria-controls="tacit-sidebar">${panel}</button></div>
     <nav aria-label="Sections"></nav>`;
@@ -217,43 +216,47 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   }
   const nav = sidebar.querySelector('nav');
   const links = new Map();
-  function group(label, rows) {
+  function add(into, key, title, bare) {
+    const [area, view] = key.split('/');
+    const route = sections[area]?.[2].find(([id]) => id === view);
+    const href = route ? route[2] : hrefs[key] || key;
+    const original = source.querySelector(`a[href="${href}"]`);
+    const name = title || route?.[1] || original.title || original.textContent.trim();
+    const link = el('a', { href });
+    if (!bare) link.append(original.querySelector('svg').cloneNode(true));
+    link.append(el('span', { textContent: name }));
+    into.append(link);
+    links.set(key, { link, original, name });
+    return name;
+  }
+  // a row, or a section with what it holds under it: [key, [[key, name?], …]]
+  function group(rows) {
     const section = el('div', { className: 'ts-group' });
-    if (label) section.append(el('div', { className: 'ts-label', textContent: label }));
-    for (const [key, path, title] of rows) {
-      const [area, view] = key.split('/');
-      const route = sections[area]?.[2].find(([id]) => id === view);
-      const href = route ? route[2] : hrefs[key] || key;
-      const original = source.querySelector(`a[href="${href}"]`);
-      const name = title || route?.[1] || original.title || original.textContent.trim();
-      const link = el('a', { href });
-      if (path) link.innerHTML = icon(path);
-      else link.append(original.querySelector('svg').cloneNode(true));
-      link.append(el('span', { textContent: name }));
-      section.append(link);
-      links.set(key, { link, original, name });
+    for (const [key, subs] of rows) {
+      const name = add(section, key);
+      if (!subs) continue;
+      const under = el('div', { className: 'ts-sub' }), list = el('div', {});
+      under.setAttribute('role', 'group'); under.setAttribute('aria-label', name);
+      for (const [k, title] of subs) add(list, k, title, true);
+      under.append(list); section.append(under);
     }
     nav.append(section);
   }
-  group('', [
-    ['/', 'M3 10l9-7 9 7v10H15v-7H9v7H3Z', 'Home'], ['portfolio'], ['tac'],
+  // the header's own, and what DeFi and Pay hold (Starfish, its last, has the tile at the foot)
+  group([
+    ['/'], ['portfolio'], ['tac'],
+    ['defi', [['defi/swap'], ['defi/farm'], ['chains', 'Bridge'], ['borrow', 'Borrow']]],
+    ['payments', [['payments/send'], ['payments/request'], ['payments/links', 'Send via link']]],
+    ['rewards'],
   ]);
-  group('DeFi', [
-    ['tac/shield', 'M12 3l8 3v5q0 6-8 10-8-4-8-10V6Z'],
-    ['defi/swap', 'M3 8h17l-4-4M21 16H4l4 4'],
-    ['defi/farm', 'M12 21v-7C5 14 3 10 3 6q9 0 9 8c0-8 4-11 10-11q0 10-10 11'],
-    ['chains'], ['borrow'],
-  ]);
-  group('Pay', [
-    ['payments/send', 'M5 19 19 5M6 5h13v13'],
-    ['payments/request', 'M19 5 5 19M5 6v13h13'],
-    ['payments/links', 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2', 'Send via link'],
-    ['/pay/'],
-  ]);
-  group('', [['/shop/', 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4', 'NFT shop'], ['menu', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'More'], ['/starfish/']]);
+  const last = el('div', { className: 'ts-group' }), more = el('a', { href: hrefs.menu });
+  more.append(source.querySelector('.sm > summary svg').cloneNode(true), el('span', { textContent: 'More' }));
+  last.append(more); links.set('menu', { link: more, original: null, name: 'More' });
+  add(last, '/starfish/');
+  nav.append(last);
   const promo = links.get('/starfish/').link.cloneNode(true);
   promo.className = 'ts-starfish';
-  promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span>';
+  promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span><svg class="ts-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8.5 7H17v8.5"/></svg>';
   sidebar.append(promo);
   return { sidebar, toggle, nav, links, promo };
 }
@@ -286,22 +289,21 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
       ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
-      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC and tETH from Bitcoin can also go fast."],
+      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT, either way, with no provider fee."],
       ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Back with Tacit V2."],
-      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Your TAC on Bitcoin, note by note: bring it over, merge or split it, or follow notes still moving."],
+      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Bring over, merge or split your TAC on Bitcoin, and follow notes still moving."],
       ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"],
-      ["providers", "Providers", "/providers/", "Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one."]]],
+      ["providers", "Providers", "/providers/", "Who swaps across the chains for a fee, how much each can take, and how to run one."]]],
     "borrow": ["Borrow", "Borrow without selling your BTC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
       ["tac", "Against TAC", "/vault/", "Paused: repay, add TAC or withdraw only."]]],
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
-  // the More page's line for each page of the menu
-  const ABOUT = { '/#/chains': 'Move money between Bitcoin and Ethereum', '/vault/': 'Borrow against BTC; TAC vaults paused', '/rewards/': 'Airdrop, points and the leaderboard',
-    '/assets/': 'The assets and how each is backed', '/tac/': 'How the Tacit chain works', '/starfish/': 'Private DeFi on Ethereum that earns', '/trade/tac/?src=menu': 'Price, buy and sell, shield, bridge',
-    '/pay/': 'Pay BTC, TAC and ETH privately from one key', '/bridge/': 'Every way between Bitcoin and Ethereum', '/btc/': 'Swap Bitcoin and ETH directly', '/trade/tac/orders/': 'Fixed, falling and private offers for TAC',
-    '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros, for TAC', '/face/': 'The biggest TAC buyer wins the address', '/taxis/': 'Bitcoin locks that open on a proof, and a community guide', '/prove/': 'Run a prover and send waiting settles', '/tasks/': 'Small jobs paid in TAC',
-    '/praxis/': 'Help build the key for smart contracts on Bitcoin', '/govern/': 'Signal on proposals with your TAC', '/crowd/': 'Everyone building and backing Tacit', '/pq/#qday': 'Post-quantum backup for your account' };
+  // the More page's line for each page of the menu: short, for a tile
+  const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/vault/': 'Against BTC; TAC is paused', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
+    '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works', '/pay/': 'BTC, TAC and ETH from one key',
+    '/trade/tac/orders/': 'Fixed, falling or private offers', '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros', '/face/': 'Top TAC buyer wins the address', '/taxis/': 'Bitcoin locks a proof opens',
+    '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/pq/#qday': 'Post-quantum account backup' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
@@ -389,7 +391,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     document.dispatchEvent(new CustomEvent('tacit:sec', { detail: key }));
     folds(key);
     // the section's entry, in the header and in the bar; a page that is not a view of one keeps what the build marked
-    if (a || document.querySelector('.sn > a[data-sec-on], .bn a[data-sec-on]')) for (const l of document.querySelectorAll('.sn > a, .bn a')) {
+    if (a || document.querySelector('.sn > a[data-sec-on], .bn a[data-sec-on]')) for (const l of document.querySelectorAll('.sn > a, .sn-d a, .bn a')) {
       // (a section the phone's bar has no room for is reached through More there, so More is its entry in the bar)
       const mine = a ? HREF[a[0] === 'menu' ? 'menu' : a[0]] : '', href = l.getAttribute('href');
       const on = !!a && (href === mine || (href === HREF.menu && !!l.closest('.bn') && !document.querySelector(`.bn a[href="${mine}"]`)));
@@ -399,7 +401,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     // the bar's More when the section it is in now has a place in the bar)
     if (a && a[0] !== 'menu') {
       const mine = HREF[a[0]], secs = new Set(Object.values(HREF)), inBar = !!document.querySelector(`.bn a[href="${mine}"]`);
-      for (const l of document.querySelectorAll('.sn > a[aria-current], .bn a[aria-current], .sm-p a.pr[aria-current]')) {
+      for (const l of document.querySelectorAll('.sn > a[aria-current], .sn-d a[aria-current], .bn a[aria-current], .sm-p a.pr[aria-current]')) {
         const href = l.getAttribute('href');
         if (href !== mine && (href === HREF.menu ? inBar : secs.has(href))) l.removeAttribute('aria-current');
       }
@@ -410,17 +412,16 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     let slid = false;
     if (a[0] === 'menu') {
       const glyph = (href) => document.querySelector(`.sm-p a[href="${href}"] svg`)?.outerHTML || '<svg viewBox="0 0 24 24" aria-hidden="true"></svg>';
-      const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}<i aria-hidden="true">→</i></a></li>`;
+      const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}</a></li>`;
       // the menu's own groups, each under its name as the sidebar's are: the sections a phone's bar has no room for first (.pr, which the build makes from the
       // same list as the bar), then the menu's named groups. The name of a page, not a count appended to it.
       const nameOf = (l) => [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
-      const label = (t) => `<li class="sh-g">${esc(t)}</li>`;
-      const items = []; let first = true;
+      const groups = [];
       for (const el of document.querySelector('.sm-p')?.children || []) {
-        if (el.matches('p.smg')) { items.push(label(el.textContent.trim())); first = false; }
-        else if (el.matches('a')) { if (first && el.matches('.pr') && !items.length) items.push(label('Sections')); items.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
+        if (el.matches('p.smg')) groups.push({ name: el.textContent.trim(), rows: [] });
+        else if (el.matches('a')) { if (!groups.length) groups.push({ name: 'Sections', phone: true, rows: [] }); groups.at(-1).rows.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
       }
-      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${items.join('')}</ul>`;
+      head.innerHTML = `<h1 tabindex="-1">More</h1>${groups.map((g) => `<section class="sh-g${g.phone ? ' sh-ph' : ''}"><h2>${esc(g.name)}</h2><ul>${g.rows.join('')}</ul></section>`).join('')}`;
       head.dataset.of = 'menu';
     } else {
       // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
@@ -479,44 +480,81 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   const skip = document.querySelector('a[href="#main"]');
   if (skip) skip.after(sidebar); else document.body.prepend(sidebar);
 
-  // Render only the two wave fronts from the Starfish curve scene.
-  let drawArt, timer, visible, loading;
+  // The tile's starfish is the one of the Starfish page. It swims about the tile, never the same way twice, and comes to the pointer.
+  let clock = Math.random() * 500, eager = false, then = 0, aim = null;
+  const swim = { x: 480, y: 220, vx: 0, vy: 0, turn: Math.random() * 6 }, low = matchMedia('(max-height:820px)');
+  for (const [on, kinds] of [[true, ['pointerenter', 'focus']], [false, ['pointerleave', 'blur']]]) for (const k of kinds) promo.addEventListener(k, () => { eager = on; if (!on) aim = null; paint(); }, { signal });
+  promo.addEventListener('pointermove', (e) => { if (e.pointerType === 'touch') return; const r = promo.getBoundingClientRect(); aim = [257 + (e.clientX - r.left) * 446 / r.width, 70 + (e.clientY - r.top) * 446 / r.width]; }, { signal });
+  let drawArt, timer, visible, loading, drawn = 0, cost = 0;
   async function createArt() {
-    const { createStage } = await import('/starfish/glyph/engine.js?cb=e3684813');
+    const [{ createStage }, { createStarfish, starView }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/starfish/glyph/starfish.js?cb=29820fb3')]);
     if (signal.aborted) return;
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
     promo.prepend(canvas);
-    const stage = createStage(canvas, { crop: [75, 0, 810, 540], clear: true, grid: 1.5 });
-    stage.fit(300, 2);
+    const stage = createStage(canvas, { crop: [257, 70, 446, 400], clear: true, grid: 1.5 });      // the tile, 196 x 176
+    stage.fit(196, devicePixelRatio);
+    const star = createStarfish(stage, '155,208,176');
     const scene = {
-      T: 2.4,
-      draw(frame) {
-        frame.fieldLevel = 2;
-        frame.shimmer = 0;
-        frame.hits.push([420, 270, 0, 520, 1.3], [420, 270, .14, 340, .7]);
+      T: 1e9,
+      draw(frame, t) {
+        frame.fieldLevel = 0;
+        const speed = Math.min(1, Math.hypot(swim.vx, swim.vy) / 90), size = low.matches ? .33 : .52;
+        star.set({ tone: [.85, .85, .85, .85, .85], wave: t / 3.2, swell: 1 + .04 * Math.sin(t * 1.3), curl: 1.5 + speed });
+        const view = starView(swim.x, swim.y, size, { spin: swim.turn, tip: -.4 - .2 * Math.sin(t * .5), sway: Math.max(-.5, Math.min(.5, swim.vx / 160)) });
+        frame.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, gain: 1.25, bound: 238, fade: 1 });
       },
     };
-    drawArt = () => stage.render(scene, reduceMotion.matches ? .45 : (performance.now() / 1900) % scene.T);
+    drawArt = () => {
+      const now = performance.now() / 1000, dt = Math.min(.1, now - then); then = now;
+      clock += dt;
+      // where it is headed: a slow wander of three waves that never line up, or the pointer
+      const c = clock, wide = low.matches ? [556, 84, 136, 22] : [480, 125, 200, 52];
+      const wander = (a, b, d) => (Math.sin(c * a) + Math.sin(c * b + 1.7) * .8 + Math.sin(c * d + 4.1) * .5) / 1.7;
+      const tx = eager && aim ? aim[0] : wide[0] + wander(.41, .67, 1.09) * wide[1], ty = eager && aim ? Math.min(aim[1], low.matches ? 190 : 300) : wide[2] + wander(.53, .37, .97) * wide[3];
+      const pull = eager && aim ? 9 : 3;
+      swim.vx += ((tx - swim.x) * pull - swim.vx * 4) * dt; swim.vy += ((ty - swim.y) * pull - swim.vy * 4) * dt;
+      swim.x += swim.vx * dt; swim.y += swim.vy * dt; swim.turn += (.12 + swim.vx * .006) * dt;
+      stage.render(scene, reduceMotion.matches ? 2 : clock);
+    };
+    canvas.classList.add('on');
     paint();
   }
-  function paint() {
-    clearTimeout(timer);
+  // in step with the screen: every frame where one is cheap, every other where it is not
+  function paint(ms = 0) {
+    cancelAnimationFrame(timer);
     if (signal.aborted || !visible || document.hidden || root.dataset.sidebar === 'icon') return;
     if (!drawArt) {
       loading ??= createArt().catch(() => {}); // The card still links without canvas.
       return;
     }
-    drawArt();
-    if (!reduceMotion.matches) timer = setTimeout(paint, 66);
+    if (!ms || cost < 4 || ms - drawn > 30) { const from = performance.now(); drawArt(); drawn = ms; cost += (performance.now() - from - cost) * .1; }
+    if (!reduceMotion.matches) timer = requestAnimationFrame(paint);
   }
   const visibility = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     paint();
   });
   visibility.observe(promo);
-  document.addEventListener('visibilitychange', paint, { signal });
-  reduceMotion.addEventListener('change', paint, { signal });
+  document.addEventListener('visibilitychange', () => paint(), { signal });
+  reduceMotion.addEventListener('change', () => paint(), { signal });
+
+  // The mark beside the page you are on: a short tick that moves to it. On the narrow rail a page DeFi or Pay holds is marked at its section.
+  const tick = document.createElement('i');
+  tick.className = 'ts-tick'; tick.setAttribute('aria-hidden', 'true');
+  nav.prepend(tick);
+  function place(move) {
+    let at = nav.querySelector('a[aria-current]');
+    const sub = at?.closest('.ts-sub'), inside = sub && root.dataset.sidebar !== 'icon';
+    if (sub && !inside) at = sub.previousElementSibling;
+    tick.hidden = !at?.offsetHeight;
+    if (tick.hidden) return;
+    const row = at.getBoundingClientRect(), box = nav.getBoundingClientRect();
+    tick.classList.toggle('slides', !!move);
+    tick.style.transform = `translate(${inside ? 31 : 13}px, ${Math.round(row.top + row.height / 2 - box.top + nav.scrollTop - 7)}px)`;
+  }
+  const rows = new ResizeObserver(() => place(false));
+  for (const el of [nav, ...nav.querySelectorAll('.ts-sub')]) rows.observe(el);
 
   let collapsed = false;
   try { collapsed = localStorage.getItem(sidebar.id) === 'icon'; } catch {}
@@ -578,6 +616,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
     toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
     toggle.setAttribute('aria-expanded', String(!collapsed));
     paint();
+    place(false);
   }
   let contentSlide;
   function change(event) {
@@ -613,7 +652,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   render();
   function syncSidebar() {
     const section = root.dataset.sec;
-    const current = source.querySelector(':scope > a[aria-current], .sm-p a:not(.pr)[aria-current]');
+    const current = source.querySelector(':scope > a[aria-current], .sn-d a[aria-current], .sm-p a:not(.pr)[aria-current]');
     const path = location.pathname === '/' ? '/' + location.hash : location.pathname;
     const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
       || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'));
@@ -623,6 +662,12 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
       link.setAttribute('aria-label', original?.getAttribute('aria-label') || name);
       link.classList.toggle('ts-dot', !!original?.querySelector('.bd:not([hidden])'));
     }
+    for (const sub of nav.querySelectorAll('.ts-sub')) {
+      const over = sub.previousElementSibling;
+      over.classList.toggle('ts-in', !!sub.querySelector('[aria-current]'));
+      over.classList.toggle('ts-dot-in', !!sub.querySelector('.ts-dot'));
+    }
+    place(true);
   }
   const badges = new MutationObserver(syncSidebar);
   badges.observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
@@ -633,9 +678,10 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   return () => {
     controller.abort();
     badges.disconnect();
+    rows.disconnect();
     visibility.disconnect();
     contentSlide?.cancel();
-    clearTimeout(timer);
+    cancelAnimationFrame(timer);
     hideTip();
     tip.remove();
     sidebar.remove();

@@ -799,7 +799,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     // a small secondary link, only where a spend is made: a send or a withdraw, with the account open, on a chain that takes forced entries
     const directLink = signed && hasRoot() && binding() && directAvailable({ mode: ui.mode, alpha: V2_ALPHA, frozen: directFrozen() }) ? `<button type="button" class="v2-link v2-direct" data-v2-direct ${ui.busy || blocked ? 'disabled' : ''}>${esc(DIRECT_LABEL)}</button>` : '';
     // the progress card says these itself
-    const echoed = ui.progress && /^info:Accepted, landing in|^error:The node refused this submission/.test(ui.status);
+    const echoed = ui.progress && /^info:Accepted, landing in/.test(ui.status) || (ui.progress?.stage === 'refused' && ui.status === 'error:' + REFUSAL);
     const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress, { state: ui.state, fee: ui.fee, leaders: ui.leaders }) : '';
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
