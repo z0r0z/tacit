@@ -177,6 +177,17 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 @media (prefers-reduced-motion: reduce) { .sfc-prog i { transition: none; } }
 .sfc-acts p { margin: 5px 0 0; font-size: 11.5px; color: var(--mute); }
 .sfc-acts p a { color: var(--ink); text-underline-offset: 3px; }
+.sfc-acts div.sfc-more { display: block; }
+.sfc-acts div.sfc-more:empty { display: none; }
+.sfc-acts > li { animation: sfc-in .32s cubic-bezier(.2, .7, .2, 1) backwards; }
+@keyframes sfc-in { from { opacity: 0; transform: translateY(6px); } }
+.sfc-acts > li[data-state="flight"] { border-style: solid; border-color: color-mix(in srgb, var(--kem) 32%, transparent); }
+.sfc-prog[data-busy] i { width: 38%; transition: none; animation: sfc-busy 1.2s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes sfc-busy { from { transform: translateX(-100%); } to { transform: translateX(264%); } }
+.sfc-bal small[data-arriving]::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; vertical-align: 1px; border-radius: 50%; background: var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
+.sfc-bal b[data-moved] { animation: sfc-moved 1.1s ease-out; }
+@keyframes sfc-moved { from { color: var(--kem); } }
+@media (prefers-reduced-motion: reduce) { .sfc-acts > li, .sfc-bal b[data-moved], .sfc-bal small[data-arriving]::before { animation: none; } .sfc-prog[data-busy] i { animation: none; width: 100%; opacity: .45; } }
 .sfc-bal svg { width: 18px; height: 18px; flex: none; }
 .sfc-bal b { font-weight: 500; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 .sfc-bal i { font-style: normal; color: var(--mute); }
@@ -472,7 +483,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=adabbd6d">
+<link rel="modulepreload" href="/starfish/card.js?cb=4aad4ef0">
 <link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -664,6 +675,6 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 </footer>
 <script type="module" src="/starfish/glyphs.js?cb=eec4f845" async></script>
 <script type="module" src="/starfish/tracker.js?cb=0acc6058"></script>
-<script type="module" src="/starfish/card.js?cb=adabbd6d"></script>
+<script type="module" src="/starfish/card.js?cb=4aad4ef0"></script>
 </body>
 </html>
