@@ -1837,6 +1837,21 @@ function sendFailureText(e, asset, kind = '') {
   if (/failed to fetch|network|load failed|timed? ?out|timeout|rate.?limit|too many requests|\b[45]\d\d\b|rpc|archive|storage|estimate ?gas|gas required|econn|offline/i.test(m)) return 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.';
   return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
 }
+// After one of these the wallet may still send the deposit, or already has: the request timed out, the connection to the wallet dropped, or the node
+// had the transaction already. Anything else a wallet throws means it did not send.
+const MAY_HAVE_SENT = /timed? ?out|timeout|request expired|disconnect|connection (closed|lost|reset|interrupted|terminated)|socket|no response|failed to fetch|load failed|network ?(error|request failed)|failed to publish|publish payload|already known|not (yet )?(been )?mined|econn|offline/i;
+function mayHaveSent(e) {
+  if (e?.ambiguous) return true;
+  if (e?.said || e?.lowFunds || [4001, 5000, 'ACTION_REJECTED'].includes(e?.code)) return false;
+  const m = String(e?.shortMessage || e?.message || e || '');
+  return MAY_HAVE_SENT.test(m) && !/user (rejected|denied|cancel)|rejected the request|denied transaction|insufficient funds|revert|allowance|gas required|estimate ?gas/i.test(m);
+}
+// What a deposit's failed send leaves behind. Its saved spend goes only when nothing left the wallet: the copy is what takes a sent deposit back.
+function sendFailed(e, short, id, asset, kind = '') {
+  if (mayHaveSent(e)) throw said('Your wallet did not answer, so this page cannot tell whether the deposit was sent. Check your wallet\u2019s activity before you deposit again. If it was sent, it shows here once Ethereum has it.', { cause: e });
+  pendingDrop(short, id);
+  throw said(sendFailureText(e, asset, kind), { dropped: true, droppedId: id, cause: e });
+}
 // The refund address is the account that pays the deposit, never a fresh box: `force` takes a deposit's spend only from its refund address
 // (TacitBlocksV2.force), and a box can send nothing, so a deposit refunded to one could never be forced into a block. The account is already public
 // in the deposit's own transaction, so this shows nothing more.
@@ -1999,12 +2014,9 @@ async function deposit(wallet, asset, amount, options = {}) {
   options.onStage?.('wallet', { ...posted.pending });
   let txHash;
   try { txHash = await sendTx({ to, data, value, label: `Shield ${tokenName(built.asset)} into Starfish` }); }
-  catch (e) {
-    // Whatever stopped it (a refused prompt, a gas estimate that failed, a revert, the network), nothing went to Ethereum: the spend's record goes at once,
-    // so it is never posted again, and the page gets plain words, never the wallet's raw text.
-    pendingDrop(short, posted.pending.id);
-    throw said(sendFailureText(e, built.kind === 'eth-swap' ? 1 : built.asset), { dropped: true, droppedId: posted.pending.id, cause: e });
-  }
+  // a refused prompt, a failed check or a revert: nothing went out, the spend's record goes at once so it is never posted again, and the page gets
+  // plain words, never the wallet's raw text
+  catch (e) { sendFailed(e, short, posted.pending.id, built.kind === 'eth-swap' ? 1 : built.asset); }
   // the wallet has sent it: the page stops asking for a confirmation and says it is out, while Ethereum runs it
   options.onStage?.('sent', { ...posted.pending, txHash: sentHash(txHash) });
   pendingPut(short, { id: posted.pending.id, txHash: sentHash(txHash) });
@@ -2195,7 +2207,7 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   options.onStage?.('wallet', { ...posted.pending });
   let txHash;
   try { txHash = await sendTx({ to: zap, data, value: ethValue, label: lp ? 'Deposit your liquidity tokens into the Tide Pool' : `Join the Tide Pool with ${pay.kind === 'eth' ? 'ETH' : 'your token'}` }); }
-  catch (e) { pendingDrop(short, posted.pending.id); throw said(sendFailureText(e, 1, lp ? 'lp' : ''), { dropped: true, droppedId: posted.pending.id, cause: e }); }
+  catch (e) { sendFailed(e, short, posted.pending.id, 1, lp ? 'lp' : ''); }
   options.onStage?.('sent', { ...posted.pending, txHash: sentHash(txHash) });
   pendingPut(short, { id: posted.pending.id, txHash: sentHash(txHash) });
   addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: Number(asset), units: String(terms.paidOut(shares - fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(spent.payload()) });
@@ -3049,9 +3061,10 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   let txHash;
   try { txHash = options.submit ? await options.submit(data) : await sendTx({ to: configuredContracts().boxes, data, value: 0n, label: `Complete a Starfish ${tokenName(id)} deposit box` }); }
   catch (e) {
-    if (options.submit && e?.ambiguous) throw e;
+    if (!options.submit) sendFailed(e, short, posted.pending.id, id);
+    if (e?.ambiguous) throw e;
     pendingDrop(short, posted.pending.id);
-    throw said(options.submit ? e.message : sendFailureText(e, id), { dropped: true, droppedId: posted.pending.id, cause: e });
+    throw said(e.message, { dropped: true, droppedId: posted.pending.id, cause: e });
   }
   addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: id, units: String(terms.paidOut(shares - fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(spent.payload()) });
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
