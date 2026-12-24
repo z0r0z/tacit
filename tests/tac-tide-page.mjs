@@ -36,8 +36,8 @@ ok(!!cspOf(page) && cspOf(page) === cspOf(front), 'its CSP is the front page’s
 const scriptOf = (t) => /<script type="module">([\s\S]*?)<\/script>/.exec(t)?.[1];
 ok(scriptOf(page) === scriptOf(front), 'and its code is the front page’s, byte for byte');
 const srcs = (t) => [...t.matchAll(/<script\b[^>]*\bsrc="([^"?]+)/g)].map((m) => m[1]);
-ok(JSON.stringify(srcs(raw).filter((s) => !s.startsWith('/tac/tide/'))) === JSON.stringify(srcs(read('index.html'))) && JSON.stringify(srcs(raw).filter((s) => s.startsWith('/tac/tide/'))) === '["/tac/tide/tac-wait.js"]', 'its scripts are the front page’s and its one own, the waiting animation');
-ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h">TAC liquidity, <span class="tt-w2">private and paid<\/span><\/h1>/.test(page), 'its hero h1 is its own, in the place of the front page’s title');
+ok(JSON.stringify(srcs(raw).filter((s) => !s.startsWith('/tac/tide/') && s !== '/spx/tide-open.js')) === JSON.stringify(srcs(read('index.html'))) && srcs(raw).filter((s) => s === '/spx/tide-open.js').length === 1 && JSON.stringify(srcs(raw).filter((s) => s.startsWith('/tac/tide/'))) === '["/tac/tide/tac-wait.js"]', 'its scripts are the front page’s, the Tide pages’ early question (/spx/tide-open.js), and its one own, the waiting animation');
+ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h">TAC, <span class="tt-w2">private and paid<\/span><\/h1>/.test(page), 'its hero h1 is its own, in the place of the front page’s title');
 const parts = read('tac/tide/hero.html') + read('tac/tide/below.html');
 const addrs = new Set((parts.match(/0x[0-9a-fA-F]{40}/g) || []).map((a) => a.toLowerCase()));
 ok([...addrs].sort().join() === [POOL, TAC].sort().join(), 'the page’s own parts name two addresses, TAC and the TAC/ETH Precision pool, and no other');
@@ -59,7 +59,7 @@ ok(!/ on[a-z]+=|javascript:/.test(parts), 'its parts carry no inline handler and
 const block = read('front/main.js').match(/if \(document\.documentElement\.dataset\.page === 'tac-tide'\)[\s\S]*?\n\}\)\.catch/)?.[0];
 const words = parts + read('tac/tide/tac-wait.js') + (block || 'MISSING');
 ok(!!block && !/proven private|formally verified|machine-checked|trustless|zero-knowledge/i.test(words), 'none of the words the copy rules forbid, in its parts, its animation or its code');
-ok(/quantum-resistant/i.test(parts) && /every spend and (every )?exit/i.test(parts), 'the pitch is there: quantum-resistant, and paid on every spend and exit');
+ok(/quantum-resistant/i.test(parts) && /every private spend and exit/i.test(parts), 'the pitch is there: quantum-resistant, and paid on every spend and exit');
 ok(!/migrat|Move from V1|V1 pool/i.test(parts + (block || '')) && /slot: 4, aprId: 'tac-tide-apr'/.test(block || ''), 'no migration and no V1 tile of its own; the panel is slot 4’s, writing the hero’s figure');
 
 // ── the page ──
@@ -111,12 +111,18 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   const { ctx, p, bad } = await open('/tac/tide/');
   let t = await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   ok(await p.evaluate(() => { const s = document.querySelector('#tide'); return !!s && !!s.closest('.hero') && !document.getElementById('tac-tide-hold') && getComputedStyle(s).gridArea.startsWith('tile'); }), 'the Tide Pool panel takes the placeholder’s place in the hero, in the grid’s tile column');
-  ok(/The quantum-resistant privacy pool for TAC liquidity\./i.test(t) && !/Private TAC\/ETH liquidity that pays you/i.test(t), 'it is the TAC panel: its heading, and no lead repeating the masthead');
-  t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 45000);
+  ok(/The quantum-resistant privacy pool for TAC\./i.test(t) && !/Private TAC\/ETH liquidity that pays you/i.test(t), 'it is the TAC panel: its heading, and no lead repeating the masthead');
+  t = await waitFor(p, /\d+(?:\.\d+)?% APR[\s\S]*IN THE POOL\s*(?:≈|Nothing yet)/i, 45000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('tac-tide-apr')?.textContent.trim());
-  ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t) && /Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: block line and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
+  ok(!!apr && /IN THE POOL\s*(?:≈|Nothing yet)/i.test(t) && /Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: what it holds, and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
-  ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ TAC \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 4 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  t = await waitFor(p, /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ TAC(?=, its ETH side counted too))/i, 30000);
+  const total = /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ TAC(?=, its ETH side counted too))/i.exec(t)?.[1];
+  ok(!!total, `and the pool’s total for slot 4, as TAC with its ETH side counted (${total ?? /IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  // the hero is written after the panel may already show the total (the token rate is one more read), so wait for it
+  let held = '—';
+  for (let i = 0; i < 75 && held === '—'; i++) { held = await p.evaluate(() => document.getElementById('tac-tide-held')?.textContent.trim()); if (held === '—') await p.waitForTimeout(400); }
+  ok(!!total && (/^nothing/i.test(total) ? held === '0' : total.endsWith(` ${held?.slice(1)} TAC`)), `and the hero’s pooled figure says the same (${held})`);
   // the Precision pool's price, read here through the page's own route: its reserves and band, so the price the curve gives (TAC an ETH, at the virtual reserves)
   const SEL = selectorsWith(keccak_256), views = ['reserve0', 'reserve1', 'totalSupply', 'sqrtPLow', 'sqrtPHigh'].map((k) => '0x' + SEL[k]);
   const px = await p.evaluate(async ([pool, views]) => {
@@ -130,19 +136,24 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   }
   ok(tacPerEth > 100 && tacPerEth < 100000, `the TAC/ETH Precision pool answers through the page’s route (${Math.round(tacPerEth).toLocaleString('en-US')} TAC per ETH${px ? '' : ': no answer'})`);
   ok(!/\bSPX\b|\bPEPE\b/.test(t), 'no SPX or PEPE on the panel');
-  // the zap quotes, read-only: 0.01 ETH, then 1,000 TAC
-  const worthRe = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) TAC \+ ([\d.]+) ETH in the pool/i;
-  const worth = (t) => { const m = worthRe.exec(t); return m ? { tac: num(m[1]), eth: Number(m[2]), text: m[0].slice(18) } : null; };
+  // the zap quotes, read-only: 0.01 ETH, then 1,000 TAC. The panel says what is got as TAC alone: the ETH side of a share counted as if swapped back
+  const figure = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) TAC in the pool/i;
+  // the figure is what lands at least: the leader's fee, said under it, is added back to compare with the Precision pool's price, and the headroom a deposit
+  // leaves for spends landing first (it comes back as change; most on an empty pool) is allowed for
+  const room = await p.evaluate(async () => (await import('/spx/tide.js')).depositRoom(4, { pool: 0n }) / 10000);
+  const worth = (t) => { const m = figure.exec(t), f = /After the leader’s fee, (?:≈|under) ([\d,]+(?:\.\d+)?) TAC/i.exec(t), n = (s) => Number(s.replace(/,/g, '')); return m ? { all: n(m[1]) + (f ? n(f[1]) : 0), text: m[0].slice(18) } : null; };
+  await p.check('#tide input[name="tl-pay"][value="eth"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
-  t = await waitFor(p, worthRe, 30000);
-  const q1 = worth(t), in1 = q1 && tacPerEth ? q1.eth + q1.tac / tacPerEth : 0;
-  ok(!!q1 && in1 > 0.0095 && in1 <= 0.0101, `the zap quotes 0.01 ETH at the Precision pool’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH`);
+  t = await waitFor(p, figure, 30000);
+  const q1 = worth(t), in1 = q1 && tacPerEth ? q1.all / tacPerEth : 0;
+  ok(!!q1 && in1 > 0.0095 * (1 - room) && in1 <= 0.0101, `the zap quotes 0.01 ETH at the Precision pool’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH with the fee`);
   ok(/Price limit 0\.1%/.test(t) && !/This pool is thin/.test(t), 'with its 0.1% price limit, and no thin-pool warning for 0.01 ETH');
+  await p.fill('#tide input[aria-label="Amount to pay"]', '');   // the last quote goes, so the next figure read is the new one
   await p.check('#tide input[name="tl-pay"][value="token"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '1000');
-  t = await waitFor(p, worthRe, 30000);
-  const q2 = worth(t), in2 = q2 && tacPerEth ? q2.tac + q2.eth * tacPerEth : 0;
-  ok(!!q2 && in2 > 950 && in2 <= 1010 && q2.tac < 700, `and 1,000 TAC, part swapped to ETH: ${q2?.text}, worth ${in2.toFixed(1)} TAC`);
+  t = await waitFor(p, figure, 30000);
+  const q2 = worth(t);
+  ok(!!q2 && q2.all > 950 * (1 - room) && q2.all <= 1010, `and 1,000 TAC comes to about that in TAC: ${q2?.text}, ${q2?.all.toFixed(1)} with the fee`);
   await p.fill('#tide input[aria-label="Amount to pay"]', String(Math.ceil(tacPerEth * 1.5)));
   t = await waitFor(p, /This pool is thin/i, 15000);
   ok(/Try less than 1 ETH's worth of TAC at a time\./.test(t), `about 1.5 ETH’s worth of TAC (${Math.ceil(tacPerEth * 1.5)} TAC) is warned of, as the thin pool it is`);
@@ -169,7 +180,7 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   await p.evaluate(() => window.lunaWait.show('proving', { since: Date.now() - 150e3 }));
   await p.waitForTimeout(1200);
   const w1 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .ttw'); return r && { shown: !r.hidden && !!r.offsetParent, status: r.querySelector('.ttw-status').textContent, cur: [...r.querySelectorAll('.ttw-steps li')].findIndex((li) => li.getAttribute('aria-current') === 'step'), el: r.querySelector('.ttw-el').textContent, scene: r.querySelector('.ttw-stage').dataset.scene, coin: r.querySelector('.ttw-coin').style.left, mark: !!r.querySelector('.ttw-coin use[href="#tk-tac"]') }; });
-  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 40 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.coin === '50%' && w1.mark, `while a block proves the TAC coin sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
+  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 20 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.coin === '50%' && w1.mark, `while a block proves the TAC coin sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
   if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .ttw'); await el.evaluate((e) => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); await small(await el.screenshot(), 460, 'waiting-proving.png'); }
   await p.evaluate(() => window.lunaWait.show('done'));
   await p.waitForTimeout(900);
@@ -210,11 +221,11 @@ for (const w of [820, 390]) {
   await ctx.close();
 }
 // /pepe/ wears this page's look (its own sheet, the same parts by name), so what tells it apart is its mark and its slot
-for (const [path, mark, re, what] of [['/tac/', 'tac', null, 'TAC’s own page'], ['/spx/', 'spx', /IN THE POOL/i, 'the SPX page'], ['/pepe/', 'pepe', /privacy pool for PEPE liquidity\.[\s\S]*IN THE POOL/i, 'the PEPE page']]) {
+for (const [path, mark, re, what] of [['/tac/', 'tac', null, 'TAC’s own page'], ['/spx/', 'spx', /IN THE POOL/i, 'the SPX page'], ['/pepe/', 'pepe', /privacy pool for PEPE\.[\s\S]*IN THE POOL/i, 'the PEPE page']]) {
   const { ctx, p, bad } = await open(path, 1280, 'other');
   if (re) await waitFor(p, re); else await p.waitForTimeout(5000);
   const t = await panel(p);
-  ok(await p.evaluate((mark) => document.documentElement.dataset.page === mark && !document.querySelector(mark === 'pepe' ? '#tac-tide-apr, canvas[data-coin="tac"].tt-c' : '.tt-top, #tt-below, #ttw-css') && new URL(location.href).pathname !== '/tac/tide/', mark) && (!re || !/TAC\/ETH/.test(t)), `${path} is still ${what}, with none of this page’s parts${re ? ' and its own slot in its panel' : ''}`);
+  ok(await p.evaluate((mark) => document.documentElement.dataset.page === mark && !document.querySelector(mark === 'pepe' || mark === 'spx' ? '#tac-tide-apr, #ttw-css, canvas[data-coin="tac"].tt-c' : '.tt-top, #tt-below, #ttw-css') && new URL(location.href).pathname !== '/tac/tide/', mark) && (!re || !/TAC\/ETH/.test(t)), `${path} is still ${what}, with none of this page’s parts${re ? ' and its own slot in its panel' : ''}`);
   ok(bad.length === 0, `no script error and no CSP violation on ${path}${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }

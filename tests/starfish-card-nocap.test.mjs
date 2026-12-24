@@ -29,7 +29,7 @@ globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
 
 const U64 = '18446744073709551615';
 const feeOf = (id) => ({ asset: id, pool: '250000000000', shares: '250000000000', depositFee: '10010011', least: '1000', tip: '10000000', fee: '10000000', cap: '1000000000000000', depositRoom: '1' });
-let caps = [], round = null;   // the case in force: each asset's cap, and the points service's round
+let caps = [], round = null, noState = false;   // the case in force: each asset's cap, the points service's round, and a node that answers /state with no pools
 const terms = () => ({ pointsPerEth: 1000, capEth: 5, unlockDays: 30, bonusScale: 3, bonusHalfEth: 100,
   boost: { now: 2, counted: 50, startedAt: 4, curve: { c0: 0, e0: 3, halfEth: 100, floor: 1.1 }, rounds: { day: 1, ladder: [3, 2, 1.5] }, ...(round ? { round } : {}) } });
 const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
@@ -37,7 +37,7 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   const json = (v) => ({ ok: true, status: 200, headers: new Map(), json: async () => v, text: async () => JSON.stringify(v) });
   if (u.endsWith('/fee')) return json({ assets: [1, 2, 3, 4].map(feeOf), height: 1, feeTo: '0x' + '11'.repeat(20) });
-  if (u.endsWith('/state')) return json({ height: 1, pools: [1, 2, 3, 4].map((a, i) => ({ asset: a, cap: caps[i], pool: '10800000000', shares: '10800000000' })) });
+  if (u.endsWith('/state')) return json(noState ? {} : { height: 1, pools: [1, 2, 3, 4].map((a, i) => ({ asset: a, cap: caps[i], pool: '10800000000', shares: '10800000000' })) });
   if (u.includes('tacit-points.onrender.com')) return json({ enabled: true, accounts: [], totals: { eth: 50 }, terms: terms() });
   if (init.body) {
     const b = JSON.parse(init.body), calls = Array.isArray(b) ? b : [b];
@@ -95,6 +95,27 @@ test('a mix of capped and uncapped assets: all four totals show', async () => {
   await load([FINITE[0], U64, FINITE[2], FINITE[3]]);
   await eventually(() => assert.equal(rows().length, 4));
   assert.ok(rows().every(absurd));
+});
+
+test('the list keeps its room from the first paint while the pools and the total are read, and gives it up when a read brings nothing', async () => {
+  // in the page as it is served, before any script: the list is there with its room, so the tabs and the form under it do not move when the figures arrive
+  assert.match(html, /<ul class="sfc-caps" id="sfc-caps" aria-label="Held in each pool" data-wait><\/ul>/);
+  assert.match(html, /\.sfc \.sfc-caps\[data-wait\] \{[^}]*min-height: 109px/);
+  assert.match(html, /\.sfc-caps\[data-wait\]::before \{[^}]*height: 30px; margin-bottom: 1px;/);      // the bar stands where the total's row will be
+  // the pools are read and the stub's prices are zero: there will be no total, so no room is kept for one
+  await load(FINITE);
+  await eventually(() => { assert.equal(rows().length, 4); assert.equal($('sfc-caps').hasAttribute('data-wait'), false); });
+  assert.equal($('sfc-caps').hidden, false);
+  // a node that answers with no pools: the empty list is not left standing
+  noState = true;
+  try {
+    document.body.innerHTML = new JSDOM(html).window.document.body.innerHTML;
+    assert.equal($('sfc-caps').hidden, false);
+    assert.equal($('sfc-caps').hasAttribute('data-wait'), true);
+    await import(`../dapp/starfish/card.js?case=${n++}`);
+    await eventually(() => assert.equal($('sfc-caps').hidden, true));
+    assert.equal($('sfc-caps').hasAttribute('data-wait'), false);
+  } finally { noState = false; }
 });
 
 test('the total in dollars: priced from ETH, wstETH, TAC and DAI together, and hidden until every price is read', async () => {

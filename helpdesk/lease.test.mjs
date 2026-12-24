@@ -340,5 +340,8 @@ check('and dropped when it is long, has spaces, markup or control characters, or
   check('client key: with no salt the key is the plain hash, as before', r1.points === 1 && [...plain._clients.keys()][0] === createHash('sha256').update(ip).digest('hex').slice(0, 16)); plain.close();
   const salted = mk({ ipSalt: 's'.repeat(32) }); const r2 = await run(salted); const k = [...salted._clients.keys()][0];
   check('client key: with a salt the key is the HMAC, and the job still runs', r2.points === 1 && k === createHmac('sha256', 's'.repeat(32)).update(ip).digest('hex').slice(0, 16) && k !== createHash('sha256').update(ip).digest('hex').slice(0, 16)); salted.close(); }
+{ const vet = makeVet('the docs mention tacit.finance and run.sh');
+  check('vet: more domain endings are read as domains', ['visit tacit.to', 'get tacit.sh', 'open tacit-app.zip', 'see example.sh/start'].every((t) => vet(t) === 'domain not in the docs'));
+  check('vet: a name the docs use, and plain words, still pass', vet('start it with run.sh, i.e. the script, e.g. today.') === null); }
 
 console.log(fails ? `${fails} lease test(s) failed` : 'lease: all tests passed'); process.exit(fails ? 1 : 0);

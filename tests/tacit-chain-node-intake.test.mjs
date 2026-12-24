@@ -28,7 +28,7 @@ const system = () => makeHalo2System({ wasm: readFileSync(D + pin.wasm), params:
 const asset = assetField(Uint8Array.from([...new Array(12).fill(0), ...bytes(TAC)]));
 const assetHex = '0x' + asset.toString(16).padStart(64, '0');
 const FILE = join(mkdtempSync(join(tmpdir(), 'tacit-mempool-')), 'mempool.json');
-const start = () => spawn(BIN, ['serve', '1', `${BLOCKS}@127.0.0.1:${PORT}`], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, TACIT_NODE_ASSET: assetHex, TACIT_NODE_MEMPOOL: FILE } });
+const start = () => spawn(BIN, ['serve', '1', `${BLOCKS}@127.0.0.1:${PORT}`], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, TACIT_NODE_LOOPBACK_ADMIN: '1', TACIT_NODE_ASSET: assetHex, TACIT_NODE_MEMPOOL: FILE } });
 const api = async (method, path, body) => { const r = await fetch(LEADER + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { ok: r.ok, ...(await r.json()) }; };
 const up = async () => { for (let i = 0; i < 60; i++) { try { await fetch(LEADER + '/state'); return; } catch { await new Promise((r) => setTimeout(r, 300)); } } throw new Error('the node did not start'); };
 const down = (p) => new Promise((r) => { p.once('exit', r); p.kill(); });

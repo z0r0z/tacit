@@ -9,9 +9,9 @@
 // note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
 //
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=6211c69f';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=f47d1c89';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -21,7 +21,7 @@ const MAINNET = {
   // the Tide Pool's final mainnet addresses (vanity, fixed before deploy). Whether they hold code yet is asked of Ethereum when the page opens (tideLive), so the
   // page turns itself on once the contracts are deployed, with no edit and no rebuild.
   chain: '0x0000000042f1e6b752c846853c337fa0d767004d',
-  boxes: '0x000000eb141189ceff8fd5269b91c22f9dde075c',
+  boxes: '0xb71780e9333b7777b4eba3b0f1ae5af29e58057c',
   zap: '0x000000cedfcb50ffff83c49061a90233f0f18128',
   wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5',
   // the slots' tokens, in slot order: tSPXLP, the PEPE/WETH pair itself, BOLD, tTACLP
@@ -51,7 +51,7 @@ const MAINNET = {
     3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d',
       lpZap: '0xf6d8865e00949fee287d2d2c5940cbd2363ed1eb' },   // slot 3's LpDepositZap (12-24, verified): BOLD by its own permit; the slot's token is BOLD itself
     4: { key: 'taclp', name: 'TAC/ETH', advertised: false, tokenSymbol: 'TAC', tokenDecimals: 18, tokenPlaces: 2, token: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', pool: '0x0155358241411db868ba714ae7c83a27087e3d6e',
-      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5' },
+      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpPerUnit: 10n ** 11n, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5' },
   },
 };
 export const TIDE = Object.freeze({ ...MAINNET, ...(globalThis.__tacitTide?.deployment || {}) });
@@ -61,6 +61,29 @@ export const TIDE_ASSETS = Object.freeze([
   { id: 3, key: 'bold', symbol: 'BOLD', name: 'BOLD', decimals: 18 },
   { id: 4, key: 'taclp', symbol: 'TAC/ETH LP', name: 'TAC/ETH Precision liquidity', decimals: 17 },
 ]);
+// The wallet caps what it pays a node's fee at, and its own floors are written for the Starfish beta's asset numbers (this pool's slot 2 would get none, and a small
+// spend would be refused). The panel prices each slot here as it reads it, and the cap is then 5% of the spend or FEE_CAP_WEI worth of the slot, whichever is more.
+export const FEE_CAP_WEI = 10n ** 16n;
+// A deposit has to cover its shares at the rate when its block lands, and every spend that lands first leaves its asset's least fee in the pool. In a
+// small pool one of those moves the rate by more than the wallet's usual 0.25%, and a deposit the rate has outrun is never taken in: it has to be sent
+// back (the relay does that) and made again, which costs its tip a second time. So a
+// Tide deposit leaves room for DEPOSIT_SPENDS of them (the block program's MIN_FEE over the pool and its VIRTUAL units, by asset). What is not used is
+// paid back to the deposit's refund address as the block lands.
+const LEAST_FEE = [1_000n, 1_000_000n, 2_000_000n, 1_000n], VIRTUAL = [100_000n, 100_000_000n, 100_000_000n, 100_000n], DEPOSIT_SPENDS = 5n;
+export function depositRoom(asset, chain) {
+  const i = Number(asset) - 1;
+  if (!(i >= 0 && i < 4)) return 25;
+  const all = BigInt(chain?.pool || 0) + VIRTUAL[i];
+  return Math.max(25, Math.min(1000, Number((DEPOSIT_SPENDS * LEAST_FEE[i] * 10_000n + all - 1n) / all)));   // the wallet's own floor, and depositRoomMax
+}
+
+export const unitWorth = {};   // slot id -> { sample, wei }: what `sample` value units are worth, in wei
+export function feeCap(asset, amount) {
+  const w = unitWorth[Number(asset)];
+  if (!w || !(w.wei > 0n)) return undefined;   // not priced yet: the wallet's own rule
+  const share = BigInt(amount) * 500n / 10_000n, floor = FEE_CAP_WEI * w.sample / w.wei;
+  return share > floor ? share : floor;
+}
 export const MOVE_BASE = 0x54500000;
 export const UNIT = 10n ** 10n;
 // what a completion asks for is this much under what the box makes, so a price that moves between the quote and the block still covers it;
@@ -72,7 +95,7 @@ const addressesSet = () => !!TIDE.chain && !!TIDE.boxes && !!TIDE.zap && Array.i
 // and until it has said yes the page shows nothing new.
 const INJECTED = !!globalThis.__tacitTide?.deployment;
 const injected = () => INJECTED;
-let LIVE = null, liveAsked = 0;
+let LIVE = null, liveAsked = 0, asking = null;
 export const deployed = () => addressesSet() && (injected() || LIVE === true);
 /// Whether the Tide Pool is on mainnet and answering: it has code, and `height()` and `state()` read. Asked through the private route (the chain reader below); a yes is kept for the
 /// page's life, a no is asked again after a minute. A page leaves this running on a timer, so it opens by itself once the contracts are deployed.
@@ -81,10 +104,14 @@ export async function tideLive({ c = chainOf(), sel = null, force = false } = {}
   if (injected()) return true;
   if (LIVE === true) return true;
   if (!force && LIVE === false && Date.now() - liveAsked < 60e3) return false;
-  liveAsked = Date.now();
-  const s = sel || selectorsWith((await import('/vendor/tacit-deps.min.js')).keccak_256);
-  LIVE = await poolLive(c, TIDE, s);
-  return LIVE;
+  // asked by the page's early script (spx/tide-open.js) and by the page itself: one question on its way is everyone's
+  asking ||= (async () => {
+    liveAsked = Date.now();
+    const s = sel || selectorsWith((await import('/vendor/tacit-deps.min.js')).keccak_256);
+    LIVE = await poolLive(c, TIDE, s);
+    return LIVE;
+  })().finally(() => { asking = null; });
+  return asking;
 }
 /// Shown on the SPX page: once the Tide Pool is on chain (`tideLive`); before then only to a browser with localStorage['tacit-tide'] = '1' (the plan, no button).
 export function tideOpen(storage = globalThis.localStorage) {
@@ -190,19 +217,28 @@ export function chainOf() {
   return node;
 }
 const asWord = (x, i = 0) => { const s = String(x || '').replace(/^0x/, ''); if (s.length < 64 * (i + 1)) throw said('Ethereum could not be read just now. Try again in a moment.'); return BigInt('0x' + s.slice(64 * i, 64 * i + 64)); };
-/// What box `address` holds of what a completion uses: ETH, SPX, the pair's LP and the slot's token (base units), and whether it was ever used.
-export async function boxHolds(address, c = chainOf()) {
-  const bal = (t) => c.read(t, `0x${SEL.balanceOf}${word(address)}`).then(asWord);
+/// What a box of slot `id` can be made of: the pool's other token, its LP, the slot's own token (`wrapper`), the zap that makes LP (none for BOLD, whose slot holds the token
+/// itself), and the LP base units in one value unit. TideBoxes was deployed with these zaps (its `zapOf`).
+export function boxParts(id = TIDE.asset) {
+  if (Number(id) === TIDE.asset) return { id: TIDE.asset, token: TIDE.spx, lp: TIDE.pair, wrapper: TIDE.wrapper, zap: TIDE.zap, per: UNIT / TIDE.scale, sym: 'SPX', dec: 8, lpName: 'SPX/ETH LP' };
+  const s = TIDE.slots?.[id];
+  if (!s) throw said('The Tide Pool has no such slot.');
+  const zap = s.zap || null, lp = s.pool || s.pair || null;
+  return { id: Number(id), token: zap ? s.token : null, lp: lp && lc(lp) !== lc(s.wrapper) ? lp : null, wrapper: s.wrapper, zap, per: s.lpPerUnit || UNIT, sym: s.tokenSymbol, dec: s.tokenDecimals, lpName: zap ? `${s.name} LP` : s.tokenSymbol };
+}
+/// What box `address` of slot `id` holds of what a completion uses: ETH, the pool's other token (`spx`, named for the first slot), its LP and the slot's token (base units), and whether it was ever used.
+export async function boxHolds(address, c = chainOf(), id = TIDE.asset) {
+  const p = boxParts(id), bal = (t) => (t ? c.read(t, `0x${SEL.balanceOf}${word(address)}`).then(asWord) : 0n);
   const [code, eth, spx, lp, wrapped] = await Promise.all([
-    c.rpc('eth_getCode', [address, 'latest']), c.rpc('eth_getBalance', [address, 'latest']).then(BigInt),
-    bal(TIDE.spx), bal(TIDE.pair), TIDE.wrapper ? bal(TIDE.wrapper) : 0n,
+    c.rpc('eth_getCode', [address, 'latest']), c.rpc('eth_getBalance', [address, 'latest']).then(BigInt), bal(p.token), bal(p.lp), bal(p.wrapper),
   ]);
   return { address: lc(address), eth, spx, lp, wrapped, created: code !== '0x', used: code !== '0x' || eth > 0n || spx > 0n || lp > 0n || wrapped > 0n };
 }
-/// The slot's token box `b` makes, by LpZap's own quote of the LP its ETH and SPX mint (base units).
-export async function boxMakes(b, c = chainOf()) {
-  const minted = b.eth > 0n || b.spx > 0n ? asWord(await c.read(TIDE.zap, `0x${SEL.quoteMint}${word(b.eth)}${word(b.spx)}`)) : 0n;
-  return b.wrapped + (b.lp + minted) * TIDE.scale;
+/// The slot's token box `b` makes, by its zap's own quote of the LP its ETH and token mint (base units). A slot with no zap makes nothing of anything but its own token.
+export async function boxMakes(b, c = chainOf(), id = TIDE.asset) {
+  const p = boxParts(id);
+  const minted = p.zap && (b.eth > 0n || b.spx > 0n) ? asWord(await c.read(p.zap, `0x${SEL.quoteMint}${word(b.eth)}${word(b.spx)}`)) : 0n;
+  return b.wrapped + (b.lp + minted) * UNIT / p.per;
 }
 /// What `lp` base units of the pair are worth: { spx (base units), eth (wei) }. A public read of the pair: it names no one.
 export async function lpWorth(lp, c = chainOf()) {
@@ -227,17 +263,37 @@ export async function estimate(spx, eth, c = chainOf()) {
   }
   return { lp, ...await lpWorth(lp, c) };
 }
-/// Every box of this move these keys have used, oldest first, and the first never used.
-export async function scanBoxes(w, c = chainOf(), { misses = 3, max = 256 } = {}) {
+/// Every box of this move these keys have used, oldest first, and the first never used. `from`: where the numbers start (the receiving addresses have a range of their own).
+export async function scanBoxes(w, c = chainOf(), { misses = 3, max = 256, from = 0, id = TIDE.asset } = {}) {
   const used = [];
   let next = null;
-  for (let n = 0, miss = 0; miss < misses && n < max; n += 3) {
-    const got = await Promise.all([n, n + 1, n + 2].map(async (k) => ({ n: k, ...await boxHolds(lc(await w.boxAt(MOVE_BASE + k, TIDE.asset)), c) })));
+  for (let n = from, miss = 0; miss < misses && n < from + max; n += 3) {
+    const got = await Promise.all([n, n + 1, n + 2].map(async (k) => ({ n: k, ...await boxHolds(lc(await w.boxAt(MOVE_BASE + k, id)), c, id) })));
     for (const b of got) { if (b.used) { used.push(b); miss = 0; } else { if (next == null) next = b; miss++; } }
   }
   if (next == null) throw said('No unused deposit box was found. Try again in a moment.');
   return { used, next };
 }
+
+// ---- receiving: addresses anyone can pay, by a plain transfer: ETH, the pool's other token or its LP, in any mix (BOLD's slot takes BOLD) ---------------
+//
+// Each is a box like the move's (TideBoxes: only the reader's keys sign for what is in it), numbered from inboxFrom(slot) up, so the move never lists one as its own, no two
+// slots share an owner key (one key on chain in two slots would tie them), and the keys
+// alone find them all again. What arrives is swept into the pool by completeInto, in one transaction: the LP it makes and the deposit happen together or not at all.
+export const INBOX = 0x10000;
+export const inboxFrom = (id) => INBOX * Number(id);
+const inboxKnown = new Set();
+/// -> { next: the first address never used, arrived: [{ ...box, made, small }] those holding something, tip }. `small`: under ten times the relay's tip, which completeInto will not sign for.
+export async function readInbox(w, c = chainOf(), id = TIDE.asset) {
+  const { used, next } = await scanBoxes(w, c, { from: inboxFrom(id), id });
+  for (const b of [...used, next]) inboxKnown.add(b.address);
+  const full = used.filter((b) => b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n);
+  const tip = TIDE.relay ? (await relayQuote(id).catch(() => null))?.tip ?? null : null;   // read with nothing arrived too: it sets the least a payment should be
+  const arrived = await Promise.all(full.map(async (b) => { const made = await boxMakes(b, c, id); return { ...b, made, small: unitsFor(made, tip ?? 0n) <= 0n || (tip != null && tip * 10n > made) }; }));
+  return { next, arrived, tip };
+}
+/// Whether `address` is one of the receiving addresses read so far.
+export const isInbox = (address) => inboxKnown.has(lc(address));
 
 // ---- the relay (when there is one): it sends the completion and takes its tip in the slot's token ------------------------------------------
 let routed = null;
@@ -301,9 +357,10 @@ const LUNA_END = new Set(['refused', 'reverted', 'error']);
 export function lunaShow(stage, { since = null, kind = null } = {}) { try { if (LUNA_STAGES.has(stage)) globalThis.lunaWait?.show?.(stage, { ...(since ? { since: Number(since) } : {}), ...(kind ? { kind } : {}) }); else if (LUNA_END.has(stage)) globalThis.lunaWait?.stop?.(); } catch { /* the animation is not the flow */ } }
 /// Ends the animation (a refused wallet, an error): nothing in flight is left showing as if it were.
 export function lunaStop() { try { globalThis.lunaWait?.stop?.(); } catch { /* the animation is not the flow */ } }
-async function relayQuote() {
+// a quote in slot `id`'s own token, which the tip is paid in: '/quote' for the first, '/quote-<id>' for the others
+async function relayQuote(id = TIDE.asset) {
   let r, j;
-  try { r = await relayFetch('/quote'); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
+  try { r = await relayFetch(Number(id) === TIDE.asset ? '/quote' : `/quote-${Number(id)}`); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
   if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.tip))) throw said('The relay is not taking moves right now. Try again in a little while.');
   if (TIDE.relayAddress && lc(j.relay) !== lc(TIDE.relayAddress)) throw said('The relay answered with an address that is not the one this deployment names. Nothing was signed.');
   return { relay: lc(j.relay), tip: BigInt(j.tip) };
@@ -335,7 +392,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=eb36aab0')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=fdbbff1e')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -344,6 +401,10 @@ export function loadWallet(host) {
       chainId: TIDE.chainId,
       storeTag: 'tide',
       assets: TIDE_ASSETS,
+      maxTip: feeCap,
+      depositRoomBps: depositRoom,
+      depositRoomMax: 1000,
+      staleReclaim: true,   // a pending deposit the rate has outrun may go back at once (TidePool.reclaim), and the relay sends it
       contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true,
         // the LP zaps by slot, the token each takes in, and where a payout or change is lost (the wallet refuses them as a refund or exit address)
         zaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
@@ -357,10 +418,11 @@ export function loadWallet(host) {
       readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', [{ to, data }, 'latest'])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
       readAt: (to, data, block = 'latest') => c.rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => c.rpc('eth_getBlockByNumber', [block, false]),
+      logSpans: true,   // (getLogs reads the range it is given)
       getLogs: async (filter) => {
-        const born = BigInt(TIDE.born || 0), head = BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
+        const born = BigInt(TIDE.born || 0), last = /^0x/.test(filter.toBlock || '') ? BigInt(filter.toBlock) : null, head = last ?? BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
         const from = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-        for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+        for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
         return (await Promise.all(asks)).flat();
       },
       txStatus: async (hash) => {
@@ -454,10 +516,11 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
 
 /// Completes box MOVE_BASE + n (address `box`, holding `b`) into a deposit of what it makes, less ROOM_BPS and the relay's tip; its refund is the box
 /// itself. The relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, once told what that shows. -> units
-export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf(), onProof = () => {}, onAccepted = () => {} }) {
-  const made = await boxMakes(b, c);
+const PRICE_MARK = '1fa8f8cf';   // priceMark(bytes32)
+export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf(), onProof = () => {}, onAccepted = () => {}, slot = TIDE.asset }) {
+  const made = await boxMakes(b, c, slot);
   if (!made) throw said('This box holds nothing to move.');
-  const q = TIDE.relay ? await relayQuote().catch(() => null) : null;
+  const q = TIDE.relay ? await relayQuote(slot).catch(() => null) : null;
   const tip = q?.tip ?? 0n, units = unitsFor(made, tip);
   if (units <= 0n) throw said('What is in this box comes to less than the completion costs. Add a little more, or take it out.');
   if (!q && (!host.address() || /^0x0{40}$/i.test(host.address()))) throw said('Connect an Ethereum wallet first: with no relay answering, your own wallet sends this step.');
@@ -466,9 +529,10 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   if (q && tip * 10n > made) throw said('The relay asked for more than a tenth of this move as its tip. Nothing was signed; try again later.');
   if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
   say('Proving the deposit on this device…');
-  await wallet.completeBox(MOVE_BASE + n, TIDE.asset, units, {
+  const priceMark = BigInt(await c.read(TIDE.boxes, '0x' + PRICE_MARK + BigInt(slot).toString(16).padStart(64, '0')));
+  await wallet.completeBox(MOVE_BASE + n, slot, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
-    refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1,
+    refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1, priceMark,
     onStage: (stage, info = {}) => { lunaShow(stage, { kind: 'move' }); if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } else if (stage === 'accepted') { try { onAccepted(info); } catch { /* following it is not the move */ } } },
     ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
   });
@@ -504,13 +568,14 @@ export async function refundsOf(w, nowSecs = Math.floor(Date.now() / 1000), asse
 /// Takes everything box MOVE_BASE + n holds out to `to`: the slot's token, the LP, SPX, then ETH, one signed reclaim each, sent from the reader's
 /// wallet. Each is public and shows `to` with the box. Every reclaim moves the box's epoch, which the next one signs for, so each is waited for
 /// before the next is signed. -> the transaction hashes
-export async function takeOutBox({ wallet, b, to, say = () => {}, c = chainOf(), pollMs = 4000, waitMs = 10 * 60e3 }) {
+export async function takeOutBox({ wallet, b, to, say = () => {}, c = chainOf(), pollMs = 4000, waitMs = 10 * 60e3, slot = TIDE.asset }) {
   if (!/^0x[0-9a-f]{40}$/i.test(String(to || ''))) throw said('Connect an Ethereum wallet to take it out.');
   const out = [];
-  for (const [amount, token, name] of [[b.wrapped, TIDE.wrapper, 'Tide Pool LP token'], [b.lp, TIDE.pair, 'SPX/ETH LP'], [b.spx, TIDE.spx, 'SPX'], [b.eth, null, 'ETH']]) {
+  const p = boxParts(slot);
+  for (const [amount, token, name] of [[b.wrapped, p.wrapper, p.lp ? 'Tide Pool LP token' : p.lpName], [b.lp, p.lp, p.lpName], [b.spx, p.token, p.sym], [b.eth, null, 'ETH']]) {
     if (!(amount > 0n)) continue;
     say(`Taking out the ${name}: confirm it in your wallet…`);
-    const hash = (await wallet.reclaimBox(MOVE_BASE + b.n, TIDE.asset, to, token ? { token } : {})).txHash;
+    const hash = (await wallet.reclaimBox(MOVE_BASE + b.n, slot, to, token ? { token } : {})).txHash;
     out.push(hash);
     say(`Waiting for Ethereum to confirm the ${name}…`);
     for (const until = Date.now() + waitMs; ; await pause(pollMs)) {
@@ -633,11 +698,11 @@ export { el };
 const KIND_LABEL = { join: 'Deposit', move: 'Move', exit: 'Exit', send: 'Send' };
 const clock = (ms) => { try { return new Date(Number(ms)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 /// The stage of what is in flight (a deposit, a move, an exit), drawn into `box` as a status region (role="status", aria-live="polite") and kept up to date from real state: the node's
-/// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads gently: every 15 s while the page is in view, slower after
-/// a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
+/// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads every 4 s while a deposit is mined or a block lands and every 8 s while
+/// a block is proved (then only Ethereum's height, the node every third time or when it moves) while the page is in view, slower after a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
 /// stage is handed to `globalThis.lunaWait?.show?.(stage)` (the animation, made apart). `kinds`: which spends this view follows ('join', 'move', 'exit', 'send'; null: all).
 /// `slot`: only the spends of that slot (a spend kept before slots were named is slot 1's); null: every slot.
-export function mountWait(box, { kinds = null, slot = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
+export function mountWait(box, { kinds = null, slot = null, sel = null, c = null, now = () => Date.now(), every = 8e3, fast = null, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
   if (box.__wait) return box.__wait;
   box.classList.add('td-wait');
   box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); box.setAttribute('data-tide-wait', '');
@@ -655,11 +720,15 @@ export function mountWait(box, { kinds = null, slot = null, sel = null, c = null
     box.replaceChildren(...items.map((x) => {
       const stage = x.stage || (x.tx ? 'sent' : 'waiting');
       return el('div', { class: 'td-wait-row', 'data-stage': stage, 'data-kind': x.kind },
-        el('b', {}, `${KIND_LABEL[x.kind]} · ${clock(x.at)}`), el('span', {}, waitText(stage, { kind: x.kind, error: x.error, stale: !!x.stale, missing: !!x.missing })),
+        el('b', {}, `${KIND_LABEL[x.kind]} · ${clock(x.at)}`), el('span', {}, waitText(stage, { kind: x.kind, error: x.error, stale: !!x.stale, missing: !!x.missing, ...(x.back ? { back: x.back } : {}) })),
         txUrl(x.tx) ? el('a', { href: txUrl(x.tx), target: '_blank', rel: 'noopener noreferrer' }, 'View the transaction') : null);
     }));
   }
   const schedule = (ms) => { clearTimeout(timer); if (dead || ms == null) return; timer = setTimeout(tick, ms); timer.unref?.(); };
+  // the pace follows the stage: a deposit being mined or a block landing is read every `fast` ms (each ends within a block or two of Ethereum; half of `every`
+  // when not given), a block being proved every `every` ms
+  const pace = () => (items.some((x) => !x.endedAt && (!x.stage || x.stage === 'sent' || x.stage === 'landing')) ? (fast ?? every / 2) : every);
+  let lastH = null, n = 0, force = false;   // `force`: the next read asks the node whatever the height (a refresh, a new sign-in)
   async function tick() {
     if (dead || running) return;
     if (globalThis.document?.hidden) return schedule(every);
@@ -667,27 +736,39 @@ export function mountWait(box, { kinds = null, slot = null, sel = null, c = null
     try {
       load();
       let down = false;
-      for (const it of items.filter((x) => !x.endedAt)) {
+      // while a block is being proved only Ethereum's height is read each time (one public read): the node is asked when that moves, and every third time
+      const live = items.filter((x) => !x.endedAt);
+      const hNow = live.some((x) => x.stage === 'proving' || x.stage === 'waiting') ? await Promise.resolve().then(async () => Number(asWord(await (c || chainOf()).read(TIDE.chain, `0x${(sel || await selectors()).height}`)))).catch(() => null) : null;
+      const quiet = !force && hNow != null && hNow === lastH && n % 3 !== 0;
+      force = false;
+      if (hNow != null) lastH = hNow;
+      n += 1;
+      for (const it of live) {
+        if (quiet && (it.stage === 'proving' || it.stage === 'waiting')) continue;
         const read = await readWaitState(it, { sel, ...(c ? { c } : {}) }).catch(() => ({ down: true }));
         if (read.down) down = true;
         const next = stepWait(it, read, now());
         if (next.stage !== it.stage || !!next.stale !== !!it.stale || !!next.missing !== !!it.missing || (next.endedAt ?? null) !== (it.endedAt ?? null)) {
           patchWait(pub, it.id, { stage: next.stage, stale: next.stale, missing: next.missing, endedAt: next.endedAt ?? null, height: next.height, error: next.error }, storage);
-          if (next.stage !== it.stage) lunaShow(next.stage, { since: it.at, kind: it.kind });
+          if (next.stage !== it.stage) {
+            lunaShow(next.stage, { since: it.at, kind: it.kind });
+            // the page's panels redraw on it (a deposit that lands is in the balance at once)
+            try { globalThis.document?.dispatchEvent(new (globalThis.document.defaultView?.CustomEvent || globalThis.CustomEvent)('tide-wait', { detail: { id: it.id, kind: it.kind, slot: it.slot ?? 1, stage: next.stage } })); } catch { /* nothing listens */ }
+          }
         }
       }
       fails = down ? Math.min(fails + 1, 4) : 0;
       load(); paint();
     } finally { running = false; }
-    schedule(items.some((x) => !x.endedAt) ? Math.min(maxEvery, every * 2 ** fails) : items.length ? 60e3 : null);
+    schedule(items.some((x) => !x.endedAt) ? Math.min(maxEvery, pace() * 2 ** fails) : items.length ? 60e3 : null);
   }
   const onVisible = () => { if (!globalThis.document?.hidden && items.some((x) => !x.endedAt)) tick(); };
   globalThis.document?.addEventListener('visibilitychange', onVisible);
   const m = {
     /// follows what this sign-in (`next`, its public key) has in flight; null: nothing
-    setPub(next) { if (next === pub) return; pub = next || null; load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
+    setPub(next) { if (next === pub) return; pub = next || null; force = true; load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
     /// reads the kept list again and the state of what is open (a spend was just added)
-    refresh() { load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
+    refresh() { force = true; load(); paint(); if (items.some((x) => !x.endedAt)) tick(); },
     stop() { dead = true; clearTimeout(timer); globalThis.document?.removeEventListener('visibilitychange', onVisible); },
     items: () => items,
   };
@@ -749,7 +830,7 @@ export function mountTide(root, host) {
         try {
           const w = (await loadWallet(h)).forRoot(h.root());
           S.boxes = await boxesHeld(w, chainOf(), [S.job?.box].filter(Boolean));
-          S.refunds = await Promise.all((await refundsOf(w)).filter((r) => !(h.address?.() && r.refund === String(h.address()).toLowerCase())).map(async (r) => ({ ...r, worth: await lpWorth(r.units * UNIT / TIDE.scale).catch(() => null) })));
+          S.refunds = await Promise.all((await refundsOf(w)).filter((r) => !isInbox(r.refund) && !(h.address?.() && r.refund === String(h.address()).toLowerCase())).map(async (r) => ({ ...r, worth: await lpWorth(r.units * UNIT / TIDE.scale).catch(() => null) })));
           S.tip = S.boxes.length && TIDE.relay ? (await relayQuote().catch(() => null))?.tip ?? null : null;
         } catch { S.boxesAt = 0; }
       }
@@ -846,7 +927,7 @@ export function mountTide(root, host) {
     for (const r of S.refunds) {
       if (!r.now && !(r.madeAt && nowSecs - r.madeAt > 3600)) continue;
       rows.push(el('li', {},
-        el('div', {}, el('b', {}, worthText(r.worth, r.units * UNIT)), r.now ? ' was not taken in by a block. Send it back to its box, then move it in again.'
+        el('div', {}, el('b', {}, worthText(r.worth, r.units * UNIT)), r.now ? ' was not taken in by a block. It goes back to its box, usually on its own within a few minutes. Then move it in again.'
           : ` is waiting for a block. If none takes it, it can go back to its box from ${new Date(r.at * 1000).toLocaleDateString()}.`, el('em', {}, `box ${shortAddr(r.refund)}`)),
         r.now ? el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => sendBack(r) }, 'SEND IT BACK TO ITS BOX')) : null));
     }

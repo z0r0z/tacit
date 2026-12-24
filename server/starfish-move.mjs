@@ -98,6 +98,9 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
   return makeBoxRelay({ env, rpc, now, pollMs, log, price, send, assetPrice });
 }
 
+/// The time in a signed `validUntil`: its low 40 bits (a price mark may sit above).
+const until = (x) => BigInt(x.validUntil) & ((1n << 40n) - 1n);
+
 /// A relay that completes deposit boxes of one boxes contract (TacitV2Boxes, or TideBoxes, whose `complete` is the same call). Starfish beta's is
 /// makeStarfishMove; server/tide-move.mjs makes the Tide Pool's with its own path, contract, key, assets and gas. `weiPerOf(asset, ctx)` (optional)
 /// prices a whole token of an asset (1e18 base units) in wei, for an asset this relay's own table does not price; `routes` are the requests it serves.
@@ -220,7 +223,8 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           if (!r) continue;
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
           else if (r.status === '0x1') job.state = 'mined';
-          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); reverts++; }
+          // a send-back someone else made first is no fault of the relay's, and has its own daily cap: it does not count towards the reverts that stop it
+          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim') reverts++; }
           return;
         }
         // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
@@ -234,7 +238,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           } catch (e) { if (e.revert) job.dead = true; else throw e; }
         }
         // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
-        const spent = job.dead || now() / 1000 > Number(job.validUntil) + 30;
+        const spent = job.dead || now() / 1000 > Number(until(job)) + 30;
         if (spent && job.hashes.length < 6 && now() - (job.cancelAt ?? (job.dead ? 0 : job.sentAt)) > 60e3) {
           job.cancelAt = now();
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
@@ -256,7 +260,7 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
     const secs = BigInt(Math.floor(now() / 1000));
-    if (c.validUntil < secs + 180n || c.validUntil > secs + 3600n) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
+    if (until(c) < secs + 180n || until(c) > secs + 3600n) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
     today();
     if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
     if (clients.full(client) || fails.full(client) || checks.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
@@ -375,8 +379,10 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   };
   handler.relay = relay;
   handler.boxes = boxes;
-  // what server/tide-move.mjs's tip sweep uses: the key itself never leaves this closure, only signatures of a 32-byte digest it is handed
+  // what server/tide-move.mjs's own sends use (the tip sweep, the send-back of a stranded deposit): the key itself never leaves this closure,
+  // only signatures of a 32-byte digest it is handed. `rpc` is the relay's read endpoints, for the logs a plain `call` cannot ask for.
   handler.own = {
+    rpc: call,
     send: sendOwn,
     open: () => [...jobs.values()].filter((j) => OPEN.has(j.state)).length,
     job: (id) => jobs.get(id),

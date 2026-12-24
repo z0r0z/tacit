@@ -18,7 +18,7 @@ import { join } from 'node:path';
 export const CHROME_PAGES = {
   'index.html': '', 'assets/index.html': 'assets', 'rewards/index.html': 'rewards', 'trade/index.html': 'tac', 'trade/tac/orders/index.html': 'tac', 'teth/index.html': 'assets', 'cbtc/index.html': 'assets',
   'vault/index.html': 'borrow', 'pay/index.html': 'pay', 'pay/eth/index.html': 'pay', 'tasks/index.html': 'tasks',
-  'build/index.html': '', 'etch/index.html': 'etch', 'weld/stats/index.html': '', 'relay/index.html': '',
+  'build/index.html': '', 'etch/index.html': 'etch', 'stats/index.html': '', 'relay/index.html': '',
   'splitter/index.html': '', 'pq/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
   'farm/index.html': 'defi', 'btc/index.html': 'chains', 'providers/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
@@ -124,11 +124,10 @@ const OUT = [
   ['build', 'Build', '/build/', 'Build'],
   ['lock', 'Security', 'https://github.com/src-company/tacit/blob/main/SECURITY.md', 'Security'],
   ['github', 'Source', 'https://github.com/src-company/tacit', 'Source'],
-  ['contract', 'Pool contract', 'https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC', 'Contract'],
-  ['stats', 'Stats', '/weld/stats/', 'Stats'],
-  ['nodes', 'Nodes', '/nodes/'],
+  ['contract', 'Pool contract', 'https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282', 'Contract'],
+  ['stats', 'Stats', '/stats/', 'Stats'],
   ['llama', 'DefiLlama', 'https://defillama.com/protocol/tacit'],
-  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-pay'],
+  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-starfish'],
   ['x', '@tacitfi on X', 'https://x.com/tacitfi'],
   ['discord', 'Tacit Discord community', 'https://discord.gg/VxYx9XSBrM'],
 ];

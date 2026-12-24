@@ -25,7 +25,7 @@ const dep = Off.TIDE, slots = L.slotsOf(dep);
 // the final mainnet addresses, as z fixed them (lower-cased here; the page compares lower-cased)
 const FINAL = {
   chain: '0x0000000042f1E6B752c846853c337fA0d767004D', seats: '0x000000A97b7798ab0a1eE1146b455Ff287B6D08D', tSPXLP: '0x0000004E95B6BD00d318551D91a879d0c0cd06E5', tTACLP: '0x0000000Ca78696Ca0B994dB9DeF34da83b3a5DF0',
-  zapSpx: '0x000000CedFCB50Ffff83C49061A90233F0f18128', zapPepe: '0x00000021Bd2c6a18C53D3EEeADEd21ceCF08CbC1', zapTac: '0x00000015260CF6BCA2aF92b72EA04275A2A1502D', boxes: '0x000000Eb141189ceff8FD5269b91c22F9dde075C',
+  zapSpx: '0x000000CedFCB50Ffff83C49061A90233F0f18128', zapPepe: '0x00000021Bd2c6a18C53D3EEeADEd21ceCF08CbC1', zapTac: '0x00000015260CF6BCA2aF92b72EA04275A2A1502D', boxes: '0xb71780e9333b7777B4eBA3b0f1Ae5AF29e58057c',
   exitSpx: '0x00000021B7AaB53Dd3f32950aADC6079BF681A53', exitPepe: '0x00000061dF62AA831Bc4371bb4ff63fe21F72f1c', exitTac: '0x00000087De4Cc3f44d9A8140965636BE8B040123',
   spxPair: '0x52c77b0CB827aFbAD022E6d6CAF2C44452eDbc39', spx: '0xE0f63A424a4439cBE457D80E4f4b51aD25b2c56C', pepePair: '0xA43fe16908251ee70EF74718545e4FE6C5cCEc9f', bold: '0x6440f144b7e50D6a8439336510312d2F54beB01D',
   tacPool: '0x0155358241411dB868BA714aE7c83A27087e3D6E', tac: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279',
@@ -267,14 +267,14 @@ await check('the stage model: each real state is one stage, in order, and the wa
   // a deposit: its own transaction first
   assert.equal(at(dep1, { receipt: null, chainHeight: 0, tx: null }).stage, 'sent');
   assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: null }).stage, 'sent', 'the node has the spend, Ethereum has not yet mined the deposit');
-  assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'waiting');
+  assert.equal(at(dep1, { receipt: { status: 'queued', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'proving', 'the node lists it and Ethereum has the deposit: its block is being proved');
   assert.equal(at(dep1, { receipt: { status: 'building', expectedHeight: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'proving');
   assert.equal(at(dep1, { receipt: { status: 'building', expectedHeight: 1 }, chainHeight: 1, tx: 'mined' }).stage, 'landing', 'Ethereum is at the expected height but the node still says building');
   assert.equal(at(dep1, { receipt: { status: 'landed', height: 1 }, chainHeight: 0, tx: 'mined' }).stage, 'landing', 'the node says landed before this reader\'s Ethereum read does');
   assert.deepEqual(at(dep1, { receipt: { status: 'landed', height: 1 }, chainHeight: 1, tx: 'mined' }), { stage: 'done', height: 1 });
   assert.equal(at(dep1, { receipt: { status: 'landed', height: 4 }, chainHeight: 9, tx: 'mined' }).stage, 'done');
   // an exit has no transaction of its own: the spend goes to the node
-  assert.equal(at(exit, { receipt: { status: 'queued', expectedHeight: 3 }, chainHeight: 2 }).stage, 'waiting');
+  assert.equal(at(exit, { receipt: { status: 'queued', expectedHeight: 3 }, chainHeight: 2 }).stage, 'proving');
   assert.equal(at(exit, { receipt: null, chainHeight: 2 }).stage, 'waiting');
   assert.equal(at(exit, { receipt: { status: 'building', expectedHeight: 3 }, chainHeight: 2 }).stage, 'proving');
   assert.equal(at(exit, { receipt: { status: 'landed', height: 3 }, chainHeight: 3 }).stage, 'done');
@@ -303,8 +303,8 @@ await check('a stage item is stepped without being changed, kept 10 minutes afte
     for (const kind of ['join', 'move', 'exit']) {
       const t = L.waitText(st, { kind, error: 'queue is full' });
       assert.ok(/^[A-Z].*[.]$/.test(t) && !/0x|http|{|}|undefined/.test(t), `${st}/${kind}: ${t}`);
-      assert.ok(/5 to 40 minutes/.test(t) === (st === 'proving'), `${st}: a range is said for proving only`);
-      assert.ok(!/minute|hour|second/i.test(t.replace('5 to 40 minutes', '')), `${st}: no other time is promised`);
+      assert.ok(/5 to 20 minutes/.test(t) === (st === 'proving'), `${st}: a range is said for proving only`);
+      assert.ok(!/minute|hour|second/i.test(t.replace('5 to 20 minutes', '')), `${st}: no other time is promised`);
     }
   }
   assert.match(L.waitText('done', { kind: 'exit' }), /Settle it below/); assert.match(L.waitText('done', { kind: 'join' }), /in the pool/);
@@ -312,7 +312,7 @@ await check('a stage item is stepped without being changed, kept 10 minutes afte
   assert.ok(!/0x/.test(L.waitText('refused', { error: 'bad 0xdeadbeefcafebabe thing' })) && !/\{|http/.test(L.waitText('refused', { error: '{"a":1}' })), 'a raw reason is never shown');
   assert.match(L.waitText('proving', { stale: true }), /did not answer just now, so this is where it was last seen/);
   assert.equal(L.waitText('waiting', { kind: 'exit', missing: true }), 'The leader does not list it just now. Your private balance is unchanged until a block takes it in.');
-  assert.equal(L.waitText('waiting', { kind: 'join', missing: true }), 'The leader does not list it just now. If no block takes your deposit in, it can be sent back to your wallet after 7 days.');
+  assert.equal(L.waitText('waiting', { kind: 'join', missing: true }), 'The leader does not list it just now. If no block takes your deposit in, it goes back to your wallet: at once if the pool’s price has moved past it, otherwise from 7 days on.');
   assert.deepEqual(L.stepWait({ id: 'r', kind: 'exit' }, { receipt: { status: 'missing' }, chainHeight: 0 }, 1), { id: 'r', kind: 'exit', stage: 'waiting', stale: false, height: null, error: '', missing: true });
   assert.ok(!/did not answer/.test(L.waitText('done', { stale: true })), 'a finished stage is not marked stale');
 });

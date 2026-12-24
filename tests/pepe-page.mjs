@@ -34,7 +34,7 @@ ok(!!cspOf(page) && cspOf(page) === cspOf(front), 'its CSP is the front page’s
 const scriptOf = (t) => /<script type="module">([\s\S]*?)<\/script>/.exec(t)?.[1];
 ok(!!scriptOf(page) && scriptOf(page) === scriptOf(front), 'and its code (/front/main.js) is the front page’s, byte for byte');
 const srcs = (t) => [...t.matchAll(/<script\b[^>]*\bsrc="([^"?]+)/g)].map((m) => m[1]);
-ok(JSON.stringify(srcs(raw).filter((s) => !s.startsWith('/pepe/'))) === JSON.stringify(srcs(read('index.html'))) && JSON.stringify(srcs(raw).filter((s) => s.startsWith('/pepe/'))) === '["/pepe/frog-wait.js"]', 'its scripts are the front page’s and its one own, the waiting animation');
+ok(JSON.stringify(srcs(raw).filter((s) => !s.startsWith('/pepe/') && s !== '/spx/tide-open.js')) === JSON.stringify(srcs(read('index.html'))) && srcs(raw).filter((s) => s === '/spx/tide-open.js').length === 1 && JSON.stringify(srcs(raw).filter((s) => s.startsWith('/pepe/'))) === '["/pepe/frog-wait.js"]', 'its scripts are the front page’s, the Tide pages’ early question (/spx/tide-open.js), and its one own, the waiting animation');
 ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h">PEPE, <span class="tt-w2">private and paid<\/span><\/h1>/.test(page), 'its hero h1 is its own, in the place of the front page’s title');
 const parts = read('pepe/hero.html') + read('pepe/below.html');
 const addrs = new Set((parts.match(/0x[0-9a-fA-F]{40}/g) || []).map((a) => a.toLowerCase()));
@@ -112,28 +112,40 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   const { ctx, p, bad } = await open('/pepe/');
   let t = await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   ok(await p.evaluate(() => { const s = document.querySelector('#tide'); return !!s && !!s.closest('.hero') && !document.getElementById('pepe-hold') && getComputedStyle(s).gridArea.startsWith('tile'); }), 'the Tide Pool panel takes the placeholder’s place in the hero, in the grid’s tile column');
-  ok(/The quantum-resistant privacy pool for PEPE liquidity\./.test(t) && !/Private PEPE\/ETH liquidity that pays you/i.test(t), 'it is the PEPE panel: its heading, in the page’s own case, and no lead repeating the masthead');
-  t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 30000);
+  ok(/The quantum-resistant privacy pool for PEPE\./.test(t) && !/Private PEPE\/ETH liquidity that pays you/i.test(t), 'it is the PEPE panel: its heading, in the page’s own case, and no lead repeating the masthead');
+  t = await waitFor(p, /\d+(?:\.\d+)?% APR[\s\S]*IN THE POOL\s*(?:≈|Nothing yet)/i, 30000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('pepe-apr')?.textContent.trim());
-  ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t), `it reads the pool live: block line and ${apr}% APR from the pair’s last 7 days of swap fees`);
+  ok(!!apr && /IN THE POOL\s*(?:≈|Nothing yet)/i.test(t), `it reads the pool live: what it holds, and ${apr}% APR from the pair’s last 7 days of swap fees`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
-  ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ PEPE \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 2 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  t = await waitFor(p, /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ PEPE(?=, its ETH side counted too))/i, 30000);
+  const total = /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ PEPE(?=, its ETH side counted too))/i.exec(t)?.[1];
+  ok(!!total, `and the pool’s total for slot 2, as PEPE with its ETH side counted (${total ?? /IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  // the hero is written after the panel may already show the total (the token rate is one more read), so wait for it
+  let held = '—';
+  for (let i = 0; i < 75 && held === '—'; i++) { held = await p.evaluate(() => document.getElementById('pepe-held')?.textContent.trim()); if (held === '—') await p.waitForTimeout(400); }
+  ok(!!total && (/^nothing/i.test(total) ? held === '0' : total.endsWith(` ${held?.slice(1)} PEPE`)), `and the hero’s pooled figure says the same (${held})`);
   // the pair's price, read here through the page's own route (the reads are sealed on the wire, so they are checked by what they return): the quotes below must be at it
   const px = await p.evaluate(async (pair) => { const m = await import('/spx/tide.js'); const r = await m.chainOf().read(pair, '0x0902f1ac'); return [BigInt('0x' + r.slice(2, 66)).toString(), BigInt('0x' + r.slice(66, 130)).toString()]; }, PAIR).catch(() => null);
   const pepePerEth = px ? Number(BigInt(px[0]) * 1000000n / BigInt(px[1])) / 1e6 : 0;
   ok(pepePerEth > 1e6, `the PEPE/WETH pair answers through the page’s route (${Math.round(pepePerEth).toLocaleString('en-US')} PEPE per ETH)`);
   ok(!t.includes('SPX'), 'no SPX on the panel');
-  // the zap quotes, read-only: 0.01 ETH, then 1,000,000 PEPE
+  // the zap quotes, read-only: 0.01 ETH, then 1,000,000 PEPE. The panel says what is got as PEPE alone: the ETH side of a share counted as if swapped back
+  const figure = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) PEPE in the pool/i;
+  // the figure is what lands at least: the leader's fee, said under it, is added back to compare with the PEPE/WETH pair's price, and the headroom a deposit
+  // leaves for spends landing first (it comes back as change; most on an empty pool) is allowed for
+  const room = await p.evaluate(async () => (await import('/spx/tide.js')).depositRoom(2, { pool: 0n }) / 10000);
+  const worth = (t) => { const m = figure.exec(t), f = /After the leader’s fee, (?:≈|under) ([\d,]+(?:\.\d+)?) PEPE/i.exec(t), n = (s) => Number(s.replace(/,/g, '')); return m ? { all: n(m[1]) + (f ? n(f[1]) : 0), text: m[0].slice(18) } : null; };
+  await p.check('#tide input[name="tl-pay"][value="eth"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
-  t = await waitFor(p, /YOU GET, AT LEAST ≈ [\d,]+ PEPE \+ [\d.]+ ETH in the pool/i, 30000);
-  const worth = (t) => { const m = /YOU GET, AT LEAST ≈ ([\d,]+) PEPE \+ ([\d.]+) ETH in the pool/i.exec(t); return m ? { pepe: Number(m[1].replace(/,/g, '')), eth: Number(m[2]), text: m[0].slice(18) } : null; };
-  const q1 = worth(t), in1 = q1 && pepePerEth ? q1.eth + q1.pepe / pepePerEth : 0;
-  ok(!!q1 && in1 > 0.0095 && in1 <= 0.01, `the zap quotes 0.01 ETH at the PEPE/WETH pair’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH`);
+  t = await waitFor(p, figure, 30000);
+  const q1 = worth(t), in1 = q1 && pepePerEth ? q1.all / pepePerEth : 0;
+  ok(!!q1 && in1 > 0.0095 * (1 - room) && in1 <= 0.01, `the zap quotes 0.01 ETH at the PEPE/WETH pair’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH with the fee`);
+  await p.fill('#tide input[aria-label="Amount to pay"]', '');   // the last quote goes, so the next figure read is the new one
   await p.check('#tide input[name="tl-pay"][value="token"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '1000000');
-  t = await waitFor(p, /YOU GET, AT LEAST ≈ [\d,]+ PEPE \+ [\d.]+ ETH in the pool/i, 30000);
-  const q2 = worth(t), in2 = q2 && pepePerEth ? q2.pepe + q2.eth * pepePerEth : 0;
-  ok(!!q2 && in2 > 950000 && in2 <= 1000000 && q2.pepe < 600000, `and 1,000,000 PEPE, half swapped to ETH: ${q2?.text}, worth ${Math.round(in2).toLocaleString('en-US')} PEPE`);
+  t = await waitFor(p, figure, 30000);
+  const q2 = worth(t);
+  ok(!!q2 && q2.all > 950000 * (1 - room) && q2.all <= 1000000, `and 1,000,000 PEPE comes to about that in PEPE: ${q2?.text}, ${Math.round(q2?.all ?? 0).toLocaleString('en-US')} with the fee`);
   ok(/SIGN IN TO ENTER/i.test(t), 'with no key the button is the sign-in, so nothing can be sent');
   if (SHOTS) await small(await p.screenshot(), 960, 'desktop-1280.png');
   await p.click('#tide .tl-tabs button:nth-child(2)');
@@ -155,7 +167,7 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   await p.evaluate(() => window.lunaWait.show('proving', { since: Date.now() - 150e3 }));
   await p.waitForTimeout(1200);
   const w1 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .ttw'); return r && { shown: !r.hidden && !!r.offsetParent, status: r.querySelector('.ttw-status').textContent, cur: [...r.querySelectorAll('.ttw-steps li')].findIndex((li) => li.getAttribute('aria-current') === 'step'), el: r.querySelector('.ttw-el').textContent, scene: r.querySelector('.ttw-stage').dataset.scene, coin: r.querySelector('.ttw-coin').style.left, mark: !!r.querySelector('.ttw-coin use[href="#tk-pepe"]') }; });
-  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 40 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.coin === '50%' && w1.mark, `while a block proves the PEPE coin sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
+  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 20 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.coin === '50%' && w1.mark, `while a block proves the PEPE coin sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
   if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .ttw'); await el.evaluate((e) => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); await small(await el.screenshot(), 440, 'waiting-proving.png'); }
   await p.evaluate(() => window.lunaWait.show('done'));
   await p.waitForTimeout(900);
@@ -199,7 +211,7 @@ for (const w of [820, 390]) {
   const { ctx, p, bad } = await open('/spx/', 1280, 'other');
   const t = await waitFor(p, /IN THE POOL/i);
   ok(/SPX/.test(t) && !/PEPE/.test(t), '/spx/ keeps its own panel: SPX/ETH, no PEPE');
-  ok(await p.evaluate(() => !document.querySelector('#pepe-apr, canvas[data-coin="pepe"][data-logo]') && document.documentElement.dataset.page === 'spx'), 'and has none of this page’s parts');
+  ok(await p.evaluate(() => !document.querySelector('#pepe-apr, .tt-art canvas[data-coin="pepe"]') && document.documentElement.dataset.page === 'spx'), 'and has none of this page’s parts');
   ok(bad.length === 0, `no script error and no CSP violation on /spx/${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }

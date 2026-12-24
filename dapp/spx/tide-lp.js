@@ -132,13 +132,14 @@ export function askText(via, amt, what) {
 const pct = (bps) => `${Number(bps) / 100}%`;
 /// Joins slot `slot` paying `amount` of ETH (`pay: 'eth'`) or of the pair's token (`'token'`, by Permit2 or an exact approval): the wallet proves the deposit, and the zap
 /// swaps, adds liquidity and deposits it, as one transaction. Refuses a dead-end refund, a missing zap, an unset bound.
-export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String }, timeoutMs }) {
+export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String }, room = 0, timeoutMs }) {
   if (!slot?.zap) throw said('This slot is not open for deposits. Nothing was sent.');
   if (pay !== 'eth' && pay !== 'token') throw said('Pick ETH or the token to pay with. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
   const q = await quoteJoin({ c, dep, slot, pay, amount, sel });
-  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.lp(q.change)} LP) comes back to your wallet.`;
+  const back = q.change + q.receive * BigInt(room) / 10_000n;
+  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.change ? fmt.change(back, q) : `${fmt.lp(back)} LP`}) comes back to your wallet.`;
   const what = slot.tokenSymbol, amt = fmt.token(amount);
   const more = pay === 'token' ? askText(via === 'permit2' ? 'approve-permit2' : 'allowance', amt, what) : '';
   const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : what}, plus network gas`, confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
@@ -232,6 +233,22 @@ export function refOf(paid, landedAt) {
 /// The zap's quote of an exit of `amount` (the slot token's base units) as `kind`, read at block `ref`.
 export async function quoteAt(c, slot, amount, kind, ref, sel) {
   return asWord(await c.rpc('eth_call', [{ to: slot.zap, data: `0x${sel.quoteOut}${word(amount)}${word(kind)}` }, tagOf(ref)]));
+}
+/// The units whose exit to the slot's token pays about `want` (its base units) now, out of at most `max`: rounded up, so the figure is met at the price read. The quote bends down as the
+/// amount grows (the swap's own price move), so a straight line from nothing always lands at or over `want`, and each pass closes in on it. -> { units (null: `max` pays less), gets, most }
+export async function unitsForToken({ c, slot, want, max, sel }) {
+  const { ref } = await refBlock(c), w = BigInt(want), quote = (u) => quoteAt(c, slot, u * UNIT, KIND.token, ref, sel);
+  const most = max > 0n ? await quote(BigInt(max)) : 0n;
+  if (w <= 0n || most < w) return { units: null, gets: 0n, most };
+  let units = BigInt(max), gets = most;
+  for (let i = 0; i < 5; i++) {
+    const u = (units * w + gets - 1n) / gets;
+    if (u >= units || u <= 0n) break;
+    const g = await quote(u);
+    if (g < w) break;
+    units = u; gets = g;
+  }
+  return { units, gets, most };
 }
 async function boxCodeHashOf(c, slot, sel) { return '0x' + asWord(await c.read(slot.exitBoxes, `0x${sel.boxCodeHash}`)).toString(16).padStart(64, '0'); }
 
@@ -483,6 +500,19 @@ export async function lpWorth(c, dep, slot, lp, sel) {
   const wethFirst = BigInt(dep.weth) < BigInt(slot.token);
   return { eth: l * asWord(r, wethFirst ? 0 : 1) / ts, token: l * asWord(r, wethFirst ? 1 : 0) / ts };
 }
+/// A reader for one look at the pool: over `c`, each read (a method with its arguments, or a `read` of a contract) is asked once and its answer shared by everything in that look. One that fails is forgotten, so whoever asks next asks again. Make a new one for each look: an answer is never carried to the next.
+export function onceReader(c) {
+  const got = new Map();
+  const ask = (key, go) => {
+    if (!got.has(key)) { const p = Promise.resolve().then(go); got.set(key, p); p.catch(() => got.delete(key)); }
+    return got.get(key);
+  };
+  const keyOf = (method, params) => JSON.stringify([method, params]);
+  return {
+    rpc: (method, params = []) => ask(keyOf(method, params), () => c.rpc(method, params)),
+    read: (to, data) => ask(keyOf('read', [to, data]), () => c.read(to, data)),
+  };
+}
 // ---- yield and totals: read from Ethereum, nothing assumed ---------------------------------------------------------------------------------------
 const isqrt = (n) => { if (n < 2n) return n; let x = n, y = (x + 1n) >> 1n; while (y < x) { x = y; y = (x + n / x) >> 1n; } return x; };
 /// What one LP token of a Uniswap V2 pair is worth in the pair's own terms, x 1e18: sqrt(reserve0 * reserve1) / totalSupply. With nobody adding or removing liquidity it grows only by the swap fees.
@@ -587,7 +617,7 @@ export async function positions({ c, dep, slots, balances, sel }) {
 
 // ---- where a deposit or an exit is: the stage model --------------------------------------------------------------------------------------------
 // From real state only: the node's receipt of the spend (queued, building, landed, refused), Ethereum's `height()`, and the deposit's own transaction. It promises no time: the one
-// range said ("usually 5 to 40 minutes") is of proving. A page hands each stage change to `globalThis.lunaWait?.show(stage)` (the animation, made apart), and keeps the stage text
+// range said ("usually 5 to 20 minutes", the leaders' built-to-landed times of 12-23/24) is of proving. A page hands each stage change to `globalThis.lunaWait?.show(stage)` (the animation, made apart), and keeps the stage text
 // in an element with role="status" aria-live="polite".
 export const STAGES = Object.freeze(['sent', 'waiting', 'proving', 'landing', 'done']);
 const ENDED = new Set(['done', 'refused', 'reverted']);
@@ -603,6 +633,9 @@ export function waitStage(item, read = {}, last = null) {
   if (r?.status === 'building') return { stage: Number.isFinite(h) && Number(r.expectedHeight) > 0 && h >= Number(r.expectedHeight) ? 'landing' : 'proving' };
   // a deposit's spend is with the node before its transaction is out: until Ethereum has mined that, the deposit is still being sent
   if (item.tx && read.tx !== 'mined') return { stage: 'sent' };
+  // the node lists it (and its deposit is mined): the leader builds its next block as soon as its prover is free, and the node names no build
+  // apart from a landing, so from here it is the block being proved
+  if (r?.status === 'queued') return { stage: 'proving' };
   return { stage: 'waiting', ...(r?.status === 'missing' ? { missing: true } : {}) };
 }
 /// The item as it stands after `read`: its stage, whether the reading is stale, and when it ended (kept for WAIT_SHOW_MS). Never mutates.
@@ -623,7 +656,7 @@ export function writeWaits(pub, list, storage = globalThis.localStorage) {
   try { if (list.length) storage.setItem(waitKey(pub), JSON.stringify(list)); else storage.removeItem(waitKey(pub)); } catch { /* the page shows what it knows */ }
 }
 /// Starts following a spend: `id` is the node's receipt id (hex), `tx` the deposit's Ethereum transaction (a join or a move; none for an exit). Once only per id.
-export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null }, storage = globalThis.localStorage) {
+export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null, fee = null, before = null, back = null }, storage = globalThis.localStorage) {
   const key = String(id || '').replace(/^0x/, '');
   if (!pub || !RECEIPT_ID.test(key) || !['join', 'move', 'exit', 'send'].includes(kind)) return readWaits(pub, storage);
   const list = readWaits(pub, storage);
@@ -632,7 +665,8 @@ export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), u
     writeWaits(pub, same, storage);
     return same;
   }
-  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null }];
+  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null,
+    ...(fee != null ? { fee: String(fee) } : {}), ...(before != null ? { before: String(before) } : {}), ...(back ? { back: String(back) } : {}) }];
   writeWaits(pub, next, storage);
   return next;
 }
@@ -649,16 +683,17 @@ export function stateText({ height = null, deposits = null } = {}) {
 }
 const reasonText = (e) => { const m = String(e || '').replace(/\s+/g, ' ').trim(); return m && m.length <= 160 && !/[{}<>\[\]]|0x[0-9a-f]{8,}|https?:/i.test(m) ? m.replace(/[.!?]*$/, '') : ''; };
 /// The words for a stage, in plain terms. `kind`: what is in flight. Nothing is promised but what the stage is.
-export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false } = {}) {
+export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false, back = 'your wallet' } = {}) {
   const own = kind === 'exit' || kind === 'send';   // spends that leave the private balance: nothing sits in a deposit box to send back
+  const moved = /amount is missing/.test(String(error));   // the rate outran a deposit: no block can take it, and it goes back at once (the relay sends it)
   const base = {
     sent: 'Sent. Waiting for Ethereum to confirm it.',
-    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : 'If no block takes your deposit in, it can be sent back to your wallet after 7 days.'}` : 'Confirmed. Waiting for the leader to pick it up.',
-    proving: 'The leader is proving the block that takes it in. This usually takes 5 to 40 minutes.',
+    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : `If no block takes your deposit in, it goes back to ${back}: at once if the pool\u2019s price has moved past it, otherwise from 7 days on.`}` : 'Confirmed. Waiting for the leader to pick it up.',
+    proving: 'The leader has it and is proving the block that takes it in. This usually takes 5 to 20 minutes.',
     landing: 'Proved. The block is landing on Ethereum.',
     done: kind === 'exit' ? 'Landed on Ethereum. Settle it below to be paid.' : kind === 'send' ? 'Landed on Ethereum. It has reached that address inside the pool.' : 'Landed on Ethereum. It is in the pool and shows in your balance.',
     reverted: 'Ethereum refused the transaction, so nothing moved. Only the network fee was spent.',
-    refused: `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}. ${own ? 'Your balance is unchanged.' : 'Your deposit is still yours: it can be sent back to your wallet after 7 days.'}`,
+    refused: `${moved ? 'The pool\u2019s price moved before its block, so the leader did not take it' : `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}`}. ${own ? 'Your balance is unchanged.' : moved ? `Nothing is lost: it is sent back to ${back}, usually within a few minutes.` : `Your deposit is still yours: it can be sent back to ${back} after 7 days.`}`,
   }[stage] || 'Waiting.';
   return stale && !ENDED.has(stage) ? `${base} The node did not answer just now, so this is where it was last seen.` : base;
 }
@@ -668,10 +703,10 @@ export function waitText(stage, { kind = 'join', error = '', stale = false, miss
 export async function poolLive(c, dep, sel) {
   try {
     if (!isAddr(dep.chain)) return false;
-    const code = await c.rpc('eth_getCode', [dep.chain, 'latest']);
+    // asked together, so they share the private route's envelope: one round trip, not three
+    const [code, height, state] = await Promise.all([c.rpc('eth_getCode', [dep.chain, 'latest']), c.read(dep.chain, `0x${sel.height}`), c.read(dep.chain, `0x${sel.state}`)]);
     if (!code || code === '0x' || String(code).length < 4) return false;
-    asWord(await c.read(dep.chain, `0x${sel.height}`));
-    asWord(await c.read(dep.chain, `0x${sel.state}`));
+    asWord(height); asWord(state);
     return true;
   } catch { return false; }
 }
