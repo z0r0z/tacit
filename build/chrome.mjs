@@ -126,7 +126,6 @@ const OUT = [
   ['github', 'Source', 'https://github.com/src-company/tacit', 'Source'],
   ['contract', 'Pool contract', 'https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282', 'Contract'],
   ['stats', 'Stats', '/stats/', 'Stats'],
-  ['nodes', 'Nodes', '/nodes/'],
   ['llama', 'DefiLlama', 'https://defillama.com/protocol/tacit'],
   ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-starfish'],
   ['x', '@tacitfi on X', 'https://x.com/tacitfi'],
