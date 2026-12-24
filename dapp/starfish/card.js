@@ -69,15 +69,10 @@ function load() {
         if (got.includes('mined')) return 'mined';
         return got.filter((x) => x === 'reverted').length >= 2 ? 'reverted' : null;
       },
-      sendTx: async ({ to, data, value = 0n }) => {
-        const p = provider();
-        if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
-        if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-        return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
-      },
+      sendTx: async ({ to, data, value = 0n }) => (await onEthereum(provider())).request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] }),
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
-      signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-      signTypedData: (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
+      signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: await onEthereum(provider()) }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+      signTypedData: async (typed, who) => (await onEthereum(provider())).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
     });
     return { evm, read, rpc, factory: wm.default, outQuote: wm.stableOutQuote, outCheck: wm.stableOutCheck, usdsRoom: wm.usdsRoom, stableRoom: wm.stableRoom };
   }).catch((e) => { lib = null; throw e; }));
@@ -1067,7 +1062,7 @@ function paintMoving() {
       connect: () => go(),
       read: (to, data) => load().then((l) => l.read(to, data)),
       rpc: (method, params) => load().then((l) => l.rpc(method, params)),
-      sendTx: ({ to, data }) => S.provider.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data }] }),
+      sendTx: async ({ to, data }) => (await onEthereum(S.provider)).request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data }] }),
     });
   }, () => { moveLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
 }
@@ -1353,6 +1348,13 @@ async function ethToWsteth(units) {
     n -= 1n;
   }
   throw new Error('That amount is too small to stake.');
+}
+
+// Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
+async function onEthereum(p) {
+  if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
+  if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  return p;
 }
 
 // What a failure says on the card. Messages that are already plain pass through.

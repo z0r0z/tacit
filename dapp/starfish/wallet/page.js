@@ -30,11 +30,15 @@ const S = { key: null, address: null, provider: null };
 const pick = (list) => import('/trade/sign-in.js?cb=976621ef').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
-async function sendTx({ to, data, value = 0n }) {
+// Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
+async function onEthereum() {
   const p = provider();
   if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
   if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-  return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+  return p;
+}
+async function sendTx({ to, data, value = 0n }) {
+  return (await onEthereum()).request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
 }
 async function waitTx(hash) {
   for (let i = 0; i < 150; i++) {
@@ -69,8 +73,8 @@ configureV2Wallet({
   },
   sendTx,
   waitTx,
-  signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-  signTypedData: (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
+  signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: await onEthereum() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+  signTypedData: async (typed, who) => (await onEthereum()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
 });
 
 async function open({ signal, onStep } = {}) {

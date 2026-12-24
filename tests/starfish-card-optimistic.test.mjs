@@ -64,7 +64,7 @@ globalThis.fetch = async (url, init = {}) => {
 const wasmJs = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
 wasmJs.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
 const deps = await import('../dapp/vendor/tacit-deps.min.js');
-await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 
 const KEY = new Uint8Array(32).fill(0x42);
 const ACCOUNT = '0x' + deps.bytesToHex(deps.keccak_256(deps.secp.getPublicKey(KEY, false).slice(1)).slice(12));
@@ -314,6 +314,35 @@ test('Max under "Earn as wstETH" leaves room for what the swap may pay over the 
   assert.ok(Number(max()) * 1.01 * 1.005 < 100 - 0.0005);
   click(document.querySelector('#sf-card [data-how="eth"]'));
   type('');
+});
+
+test('a wallet left on another network is switched to Ethereum before it signs a permit, not only before it sends', async () => {
+  const spent = { payload: () => new Uint8Array(400), body: () => new Uint8Array(32), depositShares: () => 1000n, depositAmount: () => 100000000n };
+  const proving = { shortAddress: () => 'beef', counters: () => [0n, 0n], deposit: () => spent };
+  const node = globalThis.__tacitV2.routeFetch, plainFetch = globalThis.fetch, real = window.ethereum.request, asked = [];
+  // (this file's chain answers zero for the pool; a deposit needs a rate, a cap and a token address)
+  const pool = (250_000_000_000n).toString(16).padStart(64, '0'), sums = { b5217bb4: pool + pool + '0'.repeat(64), '6cc6a48c': 'f'.repeat(64), '60a0d00d': '11'.repeat(32), e6fa71d8: '44'.repeat(32), e0bab4c4: '22'.repeat(32), d9fb643a: '33'.repeat(32) };
+  globalThis.fetch = globalThis.__tacitV2.routeFetch = async (url, init = {}) => {
+    const ok = (v) => ({ ok: true, status: 200, headers: new Map(), json: async () => v, text: async () => JSON.stringify(v) });
+    if (String(url).endsWith('/spend')) return ok({ id: 'n1', status: 'queued' });
+    let body = null; try { body = JSON.parse(init.body); } catch {}
+    const known = (c) => c?.method === 'eth_call' && sums[String(c.params[0].data).slice(2, 10)];
+    if (!body || ![].concat(body).some(known)) return node(url, init);
+    const out = [].concat(body).map((c) => ({ jsonrpc: '2.0', id: c.id, result: known(c) ? '0x' + known(c) : '0x' + '0'.repeat(64) }));
+    return ok(Array.isArray(body) ? out : out[0]);
+  };
+  let chain = '0x2105';   // (this file's wallet is fixed on Ethereum: this one is on Base until it is switched)
+  window.ethereum.request = async (a) => {
+    if (a.method === 'eth_chainId') return chain;
+    if (a.method === 'wallet_switchEthereumChain') { chain = a.params[0].chainId; return null; }
+    if (a.method === 'eth_signTypedData_v4') { asked.push(`signs for chain ${JSON.parse(a.params[1]).domain.chainId} while on chain ${Number(chain)}`); return '0x' + '11'.repeat(64) + '1b'; }
+    if (a.method === 'eth_sendTransaction') { asked.push(`sends on chain ${Number(chain)}`); throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); }
+    return real.call(window.ethereum, a);
+  };
+  try {
+    await assert.rejects(wm.__test.deposit(proving, 2, 500000000n, { confirm: () => true, onStage: () => {} }), /cancelled/);
+  } finally { window.ethereum.request = real; globalThis.__tacitV2.routeFetch = node; globalThis.fetch = plainFetch; }
+  assert.deepEqual(asked, ['signs for chain 1 while on chain 1', 'sends on chain 1']);
 });
 
 test('two deposits, the second pressed before the wallet has read the first back: both rows stay, each counted once', async () => {
