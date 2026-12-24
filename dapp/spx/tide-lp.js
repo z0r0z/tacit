@@ -233,6 +233,22 @@ export function refOf(paid, landedAt) {
 export async function quoteAt(c, slot, amount, kind, ref, sel) {
   return asWord(await c.rpc('eth_call', [{ to: slot.zap, data: `0x${sel.quoteOut}${word(amount)}${word(kind)}` }, tagOf(ref)]));
 }
+/// The units whose exit to the slot's token pays about `want` (its base units) now, out of at most `max`: rounded up, so the figure is met at the price read. The quote bends down as the
+/// amount grows (the swap's own price move), so a straight line from nothing always lands at or over `want`, and each pass closes in on it. -> { units (null: `max` pays less), gets, most }
+export async function unitsForToken({ c, slot, want, max, sel }) {
+  const { ref } = await refBlock(c), w = BigInt(want), quote = (u) => quoteAt(c, slot, u * UNIT, KIND.token, ref, sel);
+  const most = max > 0n ? await quote(BigInt(max)) : 0n;
+  if (w <= 0n || most < w) return { units: null, gets: 0n, most };
+  let units = BigInt(max), gets = most;
+  for (let i = 0; i < 5; i++) {
+    const u = (units * w + gets - 1n) / gets;
+    if (u >= units || u <= 0n) break;
+    const g = await quote(u);
+    if (g < w) break;
+    units = u; gets = g;
+  }
+  return { units, gets, most };
+}
 async function boxCodeHashOf(c, slot, sel) { return '0x' + asWord(await c.read(slot.exitBoxes, `0x${sel.boxCodeHash}`)).toString(16).padStart(64, '0'); }
 
 /// What a leave will do, from reads only: the reference block, the payout the wallet keeps it in (`trim(units, REF_MOD, residue)`, the wallet's `exitTrim` for the slot), the

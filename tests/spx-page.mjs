@@ -53,9 +53,10 @@ const scriptOf = (t) => /<script type="module">([\s\S]*?)<\/script>/.exec(t)?.[1
 ok(!!scriptOf(page) && scriptOf(page) === scriptOf(front), 'and its code (/front/main.js) is the front page’s, byte for byte');
 ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h">SPX6900, <span class="tt-w2">private and paid<\/span><\/h1>/.test(page) && !page.includes('Private DeFi<span class="sr">'), 'its one h1 names the page, in the place of the front page’s');
 ok(!/data-hx="(?:shield|send|bridge|earn):/.test(read('spx/hero.html')) && !/spx-other|spx-ops|spx-tick|spx-flip|spx-roster|spx-law|spx-links/.test(read('spx/hero.html') + read('spx/below.html')), 'none of the old parts: no V1 moves, ticker, wordmark card, roster, commandments or links');
-const parts = read('spx/hero.html') + read('spx/below.html'), AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c';
+const parts = read('spx/hero.html') + read('spx/below.html'), AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c', PAIR = '0x52c77b0cb827afbad022e6d6caf2c44452edbc39';
+ok(parts.includes(`https://app.uniswap.org/explore/pools/ethereum/${PAIR}`) && parts.includes(`<code>${PAIR}</code>`), 'the SPX/ETH pool is shown whole too, and links to Uniswap');
 const addrs = new Set((parts.match(/0x[0-9a-fA-F]{40}/g) || []).map((a) => a.toLowerCase()));
-ok([...addrs].sort().join() === [AEON, SPX].sort().join(), 'the page’s own parts name two addresses, $SPX and the Project Aeon collection, and no other');
+ok([...addrs].sort().join() === [AEON, SPX, PAIR].sort().join(), 'the page’s own parts name three addresses, $SPX, its Uniswap pool and the Project Aeon collection, and no other');
 const uni = read('swap/uni-tokens.js');
 ok(new RegExp(`\\{"a":"${SPX}","s":"SPX"`).test(uni), 'the address is the token the swap card lists as SPX');
 ok(page.includes(`<code>${SPX}</code>`) && page.includes(`https://etherscan.io/token/${SPX}`), 'the contract address is shown whole, and links to the token on Etherscan');
@@ -115,11 +116,11 @@ const name = (p) => p.evaluate(() => document.getElementById('aeon-name')?.textC
   await p.hover('#aeon-stage'); await p.waitForTimeout(300); const h0 = await name(p); await p.waitForTimeout(9500); const h1 = await name(p);
   ok(h0 === h1 && await p.evaluate(() => document.querySelectorAll('#aeon-stage img').length === 1), `and holds while the pointer is on it (${h0})`);
   ok(await p.evaluate((a) => { const c = document.querySelector('.spx-side .tt-ca'); return !!c && c.textContent.includes(a) && c.querySelector('a')?.href === `https://etherscan.io/token/${a}`; }, SPX), 'SPX’s address sits beside the piece, linked to Etherscan');
-  // the shared Tide look, with the piece still crisp and in its brackets
+  // the shared Tide look, with the piece still crisp
   const look = () => p.evaluate(() => { const g = (s, k, e) => getComputedStyle(document.querySelector(s), e)[k]; return { ground: g('html', 'backgroundColor'), h1: g('#hero-h', 'fontFamily'), px: g('.spx-art-stage > img', 'imageRendering'), br: g('.spx-art', 'backgroundImage', '::after'), r: g('#tide .tide', 'borderRadius') }; });
   const lt = await look(); await p.emulateMedia({ colorScheme: 'dark' }); const dk = await look();
   ok(lt.ground === 'rgb(230, 230, 228)' && dk.ground === 'rgb(19, 20, 23)' && /^"?Instrument Serif/.test(lt.h1) && lt.r === '18px', `it wears the Tide pages’ look, light and dark (${lt.ground}, ${dk.ground})`);
-  ok(lt.px === 'pixelated' && /255, 79, 163/.test(lt.br), 'and the piece stays crisp, in Aeon pink brackets');
+  ok(lt.px === 'pixelated' && !/gradient/.test(lt.br), 'and the piece stays crisp, with nothing drawn round it');
   ok(bad.length === 0, `no script error and no CSP violation${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }
