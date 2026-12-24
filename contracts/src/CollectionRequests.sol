@@ -126,6 +126,16 @@ contract CollectionRequests is Ownable {
 
     /// @notice Asks for `collection` to be sold in the shop, paying `fee` TAC (approve this contract for it first, or use `requestWithPermit`).
     function request(address collection, bytes calldata memo) public {
+        _request(collection, memo);
+    }
+
+    /// @notice The same, only while the fee is at most `maxFee`.
+    function request(address collection, bytes calldata memo, uint256 maxFee) external {
+        if (fee > maxFee) revert BadFee();
+        _request(collection, memo);
+    }
+
+    function _request(address collection, bytes calldata memo) internal {
         if (memo.length > MAX_MEMO) revert MemoTooLong();
         _check(collection);
         uint256 f = fee;
@@ -138,7 +148,7 @@ contract CollectionRequests is Ownable {
     ///         if the approval it would have made is already there.
     function requestWithPermit(address collection, bytes calldata memo, uint256 permitDeadline, uint8 v, bytes32 r, bytes32 s) external {
         try IRequestPermit(TAC).permit(msg.sender, address(this), fee, permitDeadline, v, r, s) {} catch {}
-        request(collection, memo);
+        _request(collection, memo);
     }
 
     /// @dev What may be asked for: a contract that says it is an ERC-721, that the shop does not sell already (nor sells everything), with no request open for it.

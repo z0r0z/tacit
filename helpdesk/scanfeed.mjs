@@ -103,12 +103,14 @@ export function makeScanFeed({ repo, ref = 'origin/main', inbox, results = null,
     }
     return null;
   }
-  async function next() {
+  async function next(who = {}) {
     if (!units) load(); else refresh(); if (!units.length) return null;
     const st = state();
     if (!lenses) return windowJob(st);
     const k = st.k || 0, step = PLAN[k % PLAN.length]; st.k = k + 1;
-    if (step === 'exam' && examOn) { const j = examJob(); if (j) { keep(st); return j; } }
+    // a machine still building its record is given planted bugs more often, so it gets there sooner
+    const early = !!who.node && !!examBook?.payable && !examBook.payable('scan', who.node) && rand() < 0.25;
+    if ((step === 'exam' || early) && examOn) { const j = examJob(); if (j) { keep(st); return j; } }
     if (step !== 'window') { const j = siteJob(st); if (j) return j; }
     return windowJob(st);
   }
@@ -156,7 +158,7 @@ export function makeScanFeed({ repo, ref = 'origin/main', inbox, results = null,
       const patched = applyPatch(src, f); let status = 'no-apply';
       if (patched !== null) { const d = mkdtempSync(path.join(tmpdir(), 'scan-')); const p = path.join(d, 'x.mjs'); writeFileSync(p, patched); status = spawnSync('node', ['--check', p]).status === 0 ? 'syntax-ok' : 'syntax-error'; rmSync(d, { recursive: true, force: true }); }
       appendFileSync(inbox, JSON.stringify({ t: Date.now(), id: findingId(file, f.old, f.new), miner, file, commit: c.slice(0, 10), window: `${start}-${end}`, line: f.line, why: String(f.why || '').slice(0, 300), old: f.old, new: f.new, status, review: 'new',
-        ...(lens ? { lens } : {}), ...(who.node ? { node: who.node, tier: who.tier, model: who.model } : {}), ...(fresh ? { fresh: true } : {}) }) + '\n');
+        ...(lens ? { lens } : {}), ...(who.node ? { node: who.node, client: who.client, tier: who.tier, model: who.model } : {}), ...(fresh ? { fresh: true } : {}) }) + '\n');
     }
   }
   // A reply that was not the JSON asked for: kept (role, lens, whether it was an exam, the machine, and the start of what came back) beside the exam results,

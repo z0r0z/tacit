@@ -112,10 +112,10 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   const { ctx, p, bad } = await open('/pepe/');
   let t = await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   ok(await p.evaluate(() => { const s = document.querySelector('#tide'); return !!s && !!s.closest('.hero') && !document.getElementById('pepe-hold') && getComputedStyle(s).gridArea.startsWith('tile'); }), 'the Tide Pool panel takes the placeholder’s place in the hero, in the grid’s tile column');
-  ok(/The quantum-resistant privacy pool for PEPE liquidity\./.test(t) && !/Private PEPE\/ETH liquidity that pays you/i.test(t), 'it is the PEPE panel: its heading, in the page’s own case, and no lead repeating the masthead');
-  t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 30000);
+  ok(/The quantum-resistant privacy pool for PEPE\./.test(t) && !/Private PEPE\/ETH liquidity that pays you/i.test(t), 'it is the PEPE panel: its heading, in the page’s own case, and no lead repeating the masthead');
+  t = await waitFor(p, /\d+(?:\.\d+)?% APR[\s\S]*IN THE POOL\s*(?:≈|Nothing yet)/i, 30000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('pepe-apr')?.textContent.trim());
-  ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t), `it reads the pool live: block line and ${apr}% APR from the pair’s last 7 days of swap fees`);
+  ok(!!apr && /IN THE POOL\s*(?:≈|Nothing yet)/i.test(t), `it reads the pool live: what it holds, and ${apr}% APR from the pair’s last 7 days of swap fees`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
   ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ PEPE \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 2 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
   // the pair's price, read here through the page's own route (the reads are sealed on the wire, so they are checked by what they return): the quotes below must be at it
@@ -199,7 +199,7 @@ for (const w of [820, 390]) {
   const { ctx, p, bad } = await open('/spx/', 1280, 'other');
   const t = await waitFor(p, /IN THE POOL/i);
   ok(/SPX/.test(t) && !/PEPE/.test(t), '/spx/ keeps its own panel: SPX/ETH, no PEPE');
-  ok(await p.evaluate(() => !document.querySelector('#pepe-apr, canvas[data-coin="pepe"][data-logo]') && document.documentElement.dataset.page === 'spx'), 'and has none of this page’s parts');
+  ok(await p.evaluate(() => !document.querySelector('#pepe-apr, .tt-art canvas[data-coin="pepe"]') && document.documentElement.dataset.page === 'spx'), 'and has none of this page’s parts');
   ok(bad.length === 0, `no script error and no CSP violation on /spx/${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }

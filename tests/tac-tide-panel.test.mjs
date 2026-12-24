@@ -149,7 +149,7 @@ await check('the page\'s config names the TAC slot as deployed on chain: the Pre
 let signed = false;
 const host = { pub: () => (signed ? PUB : null), root: () => (signed ? new Uint8Array(32) : null), canResign: () => false, resign: async () => {}, address: () => (signed ? ME : null), provider: () => null, signIn: () => { signed = true; } };
 const root = document.getElementById('root');
-const HEAD_TEXT = { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC liquidity.' };
+const HEAD_TEXT = { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC.' };
 let yields = 0;
 document.addEventListener('tide-yield', () => { yields++; });
 const m = UI.mountTideLp(root, host, { slot: 4, aprId: 'tac-tide-apr', head: HEAD_TEXT, lead: 'Private TAC/ETH liquidity that pays you on every spend and exit.' });
@@ -157,7 +157,7 @@ const m = UI.mountTideLp(root, host, { slot: 4, aprId: 'tac-tide-apr', head: HEA
 await check('signed out: the TAC heading and lead, sign-in buttons, TAC as the token, the Precision pool named, and no SPX or PEPE anywhere', async () => {
   await tick(); await tick();
   const t = text(root);
-  assert.match(t, /\/\/ TIDE POOL :: TAC\/ETH/); assert.match(t, /The quantum-resistant privacy pool for TAC liquidity\./); assert.match(t, /Private TAC\/ETH liquidity that pays you on every spend and exit\./);
+  assert.match(t, /\/\/ TIDE POOL :: TAC\/ETH/); assert.match(t, /The quantum-resistant privacy pool for TAC\./); assert.match(t, /Private TAC\/ETH liquidity that pays you on every spend and exit\./);
   assert.ok(btn(root, 'SIGN IN TO ENTER')); assert.ok(btn(root, 'SIGN IN TO EXIT'));
   assert.ok(root.querySelector('input[name="tl-pay"][value="token"]').closest('label').textContent.includes('TAC'), 'pay with TAC');
   assert.ok(root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').textContent.includes('I already have TAC/ETH LP'));
@@ -171,7 +171,7 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
   assert.ok(want > 0.05 && want < 0.5, `the fixture's rate (${want})`);
   const t = text(root);
   const pct = (want * 100).toFixed(want < 0.1 ? 1 : 0);
-  assert.match(t, new RegExp(`YIELD, A YEAR\\s*≈ ${pct}% APR`)); assert.match(t, /The Precision pool's swap fees over the last 7 days\./);
+  assert.match(t, new RegExp(`YIELD\\s*≈ ${pct}% APR`)); assert.match(t, /The Precision pool's swap fees over the last 7 days\./);
   assert.equal(document.getElementById('tac-tide-apr').textContent, pct);
   assert.equal(document.getElementById('spx-apr').textContent, '—'); assert.equal(document.getElementById('pepe-apr').textContent, '—');
   assert.ok(yields > 0 && Math.abs(globalThis.__tideYield.swapApr - want) < 1e-12);
@@ -180,7 +180,7 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
 await check('signed in: the slot-4 position only, its LP at 18 decimals and worth in TAC (2 places) and ETH at the Precision pool\'s reserves', async () => {
   signed = true; m.refresh(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR TAC\/ETH POSITION/); assert.match(t, /≈ 3 LP underneath\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
+  assert.match(t, /YOUR PRIVATE TAC/); assert.match(t, /≈ 3 LP underneath\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
   assert.match(t, /≈ 115\.\d\d TAC \+ 0\.09\d+ ETH/, '3 / 1,420.09 of 54,697 TAC and 46.27 ETH, TAC to 2 places, ETH to 3 figures');
   assert.match(t, /LP underneath\. Moves with the price/); assert.ok(noOther(t));
 });

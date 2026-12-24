@@ -14,12 +14,15 @@ async function post(path, body) {
   return j;
 }
 
-/// Signs that `box` belongs to `address` (the connected wallet) and tells the points service. Nothing is sent on Ethereum.
-export async function linkBox({ provider, address, box }) {
+/// Signs that `box` belongs to `address` (the connected wallet) and tells the points service. Nothing is sent on Ethereum. The box's own
+/// key signs too (`wallet.boxProof`, for the box of `asset` at `index`), since only its holder can link it.
+export async function linkBox({ provider, address, box, wallet, index, asset }) {
   if (!provider || !address) throw new Error('Connect an Ethereum wallet to earn points.');
+  if (!wallet) throw new Error('Open your Starfish wallet to earn points.');
+  const proof = await wallet.boxProof(index, asset, address);
   let signature;
   try { signature = await provider.request({ method: 'personal_sign', params: ['0x' + [...new TextEncoder().encode(bindMessage(box, address))].map((b) => b.toString(16).padStart(2, '0')).join(''), address] }); } catch (e) { throw new Error(e?.code === 4001 ? 'Cancelled. Nothing was linked.' : (e?.message || 'The wallet could not sign.')); }
-  await post('/starfish/box-bind', { box, address, signature });
+  await post('/starfish/box-bind', { box, address, signature, ...proof });
   try { localStorage.setItem(keyOf(box), lc(address)); } catch { /* the service has it */ }
 }
 
@@ -27,8 +30,8 @@ export async function linkBox({ provider, address, box }) {
 export const claimTx = (tx) => post('/starfish/box-claim', { tx });
 
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-/// The "earn points" choice for a box: a checkbox that links it to the connected wallet. `env`: { address(), provider() }. `box` may be filled later.
-export function earnControl(env, el, { box = null, checked = false, onChange = () => {}, say = () => {} } = {}) {
+/// The "earn points" choice for a box: a checkbox that links it to the connected wallet. `env`: { wallet(), address(), provider() }. `box` (with its `index` and `asset`) may be filled later.
+export function earnControl(env, el, { box = null, index = null, asset = null, checked = false, onChange = () => {}, say = () => {} } = {}) {
   const wrap = el('label', { class: 'sfm-earn' });
   const input = el('input', { type: 'checkbox' });
   const label = el('span', {});
@@ -46,7 +49,7 @@ export function earnControl(env, el, { box = null, checked = false, onChange = (
     onChange(input.checked);
     if (!input.checked || !box) return;
     input.disabled = true;
-    try { await linkBox({ provider: env.provider?.(), address: env.address?.(), box }); label.textContent = `Linked to ${short(env.address())}. This move earns points.`; }
+    try { await linkBox({ provider: env.provider?.(), address: env.address?.(), box, wallet: env.wallet?.(), index, asset }); label.textContent = `Linked to ${short(env.address())}. This move earns points.`; }
     catch (e) { input.checked = false; onChange(false); say(e.message); draw(); }
     input.disabled = false;
   });
