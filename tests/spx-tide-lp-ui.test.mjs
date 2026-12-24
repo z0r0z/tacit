@@ -413,6 +413,61 @@ await check('a deposit sent from this account that no block took in comes back t
   assert.match(text(root), /Back in your wallet\./);
   pendingRows = []; m.state.refundsAt = 0;
 });
+await check('a settle that is sent keeps its exit until Ethereum has paid it: a refused or lost one can be settled again, and only a confirmed one leaves the list', async () => {
+  const pub = 'pubkey0123456789abcdef', store = globalThis.localStorage, box = '0x' + '8'.repeat(40), HASH = '0x' + 'e1'.repeat(32), LATER = 11 * 60e3;
+  // an exit whose terms are only in this browser: dropped from here, it cannot be found again
+  const old = { v: 1, slot: 1, box, terms: { kind: 1, recipient: ME, minOut: '5', deadline: '99999999999', salt: '0x' + '1'.repeat(64), tip: '0', settler: ME }, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' };
+  const goodRead = chain.read, goodRpc = chain.rpc, goodProvider = host.provider, sent = [];
+  let receipt = null, held = 4n, seq = 0;                                       // held: what the box holds; null: it cannot be read
+  chain.rpc = async (m, p) => {
+    if (m === 'eth_getTransactionReceipt' && sent.some((x) => x.hash === p[0])) { reads.push([m]); if (receipt instanceof Error) throw receipt; return receipt; }
+    if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.settle)) { reads.push([m]); return '0x'; }
+    return goodRpc(m, p);
+  };
+  chain.read = async (to, data) => {
+    const s = data.slice(2, 10);
+    if (s === sel.owed || (s === sel.balanceOf && to === T.TIDE.slots[1].wrapper)) { reads.push(['read', to, s]); if (held == null) throw new Error('http 503'); return '0x' + word(s === sel.owed ? 0n : held); }
+    return goodRead(to, data);
+  };
+  host.provider = () => ({ request: async ({ method, params }) => { if (method === 'eth_chainId') return '0x1'; if (method === 'eth_sendTransaction') { const hash = HASH.slice(0, -2) + String(++seq).padStart(2, '0'); sent.push({ hash, tx: params[0] }); return hash; } throw new Error('unexpected ' + method); } });
+  const kept = () => L.readExits(pub, store).map((x) => x.box), look = async () => { m.refresh(); await tick(); };
+  const age = (ms) => L.writeExits(pub, L.readExits(pub, store).map((x) => ({ ...x, settle: { ...x.settle, at: x.settle.at - ms } })), store);
+  const settleBtn = () => btn(root, 'SETTLE');
+  L.writeExits(pub, [old], store); await look();
+
+  settleBtn().click(); await tick();
+  assert.equal(sent.length, 1); assert.equal(sent[0].tx.data.slice(2, 10), sel.settle);
+  assert.deepEqual(kept(), [box], 'sent is not paid: the exit is still kept');
+  assert.match(text(root), /Settle sent\. Waiting for Ethereum to confirm it\./); assert.equal(settleBtn().disabled, true, 'and is not offered a second time while it waits');
+
+  receipt = new Error('http 503'); await look();
+  assert.deepEqual(kept(), [box], 'a receipt that cannot be read says nothing'); assert.ok(!/could not be reached just now/.test(text(root)), 'and does not fail the rest of the panel');
+
+  receipt = { status: '0x0' }; await look();
+  assert.deepEqual(kept(), [box], 'Ethereum refused the settle: the box still holds the payout');
+  assert.match(text(root), /The last settle did not go through\. This exit is kept: SETTLE tries it again\./);
+  assert.ok(!/Settle sent|payout arrives/.test(text(root)), 'nothing on the panel still says it is on its way');
+  assert.equal(settleBtn().disabled, false, 'and it can be settled again');
+
+  receipt = null; settleBtn().click(); await tick();
+  assert.equal(sent.length, 2); await look(); assert.deepEqual(kept(), [box]);
+  held = null; age(LATER); await look();
+  assert.deepEqual(kept(), [box], 'no receipt and a box that cannot be read: kept');
+  held = 4n; await look();
+  assert.deepEqual(kept(), [box], 'no receipt and a box that still holds the payout: the transaction was dropped');
+  assert.match(text(root), /The settle has not confirmed yet\. If your wallet no longer shows it, SETTLE sends it again\./);
+  assert.equal(settleBtn().disabled, false, 'so it can be settled again');
+
+  settleBtn().click(); await tick(); held = 0n; await look();
+  assert.deepEqual(kept(), [box], 'an empty box right after sending may be a node that is behind');
+  age(LATER); await look();
+  assert.deepEqual(kept(), [], 'long after, an empty box was paid (a wallet that sped the settle up gives it another hash)');
+
+  held = 4n; L.writeExits(pub, [old, { ...old, box: '0x' + '6'.repeat(40) }], store); await look();
+  settleBtn().click(); await tick(); receipt = { status: '0x1' }; await look();
+  assert.deepEqual(kept(), ['0x' + '6'.repeat(40)], 'confirmed: that exit is done, and the other one stays');
+  L.writeExits(pub, [], store); chain.read = goodRead; chain.rpc = goodRpc; host.provider = goodProvider; await look();
+});
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
   assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));

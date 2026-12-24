@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=be3d0409';
-import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=bd05597d';
+import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=a66f4823';
+import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, settling, settleSent, checkSettles, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=f6247f49';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -119,7 +119,10 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
         if (!S.lpLive && S.pay === 'lp') S.pay = 'eth';
         S.hold = S.lpLive && h().address() ? await lpHolding(chainOf(), main, h().address(), S.lpLive.per, S.sel).catch(() => null) : null;
       }
-      if (h().pub()) S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
+      if (h().pub()) {
+        await checkSettles({ c: chainOf(), dep, slots, pub: h().pub(), sel: S.sel });
+        S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
+      }
       if (h().pub() && h().root()) {
         const w = (await loadWallet(h())).forRoot(h().root());
         const posStart = Date.now();
@@ -285,15 +288,16 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     say(out?.outcome === 'mined' ? 'Back in your wallet.' : 'Sent. It is in your wallet once Ethereum confirms it.');
   });
   const doSettle = (rec) => act(async () => {
-    const slot = slots[rec.slot]; S.sel ||= await selectors();
+    const slot = slots[rec.slot], pub = h().pub(); S.sel ||= await selectors();
     if (!slot?.exitBoxes) throw said('This exit belongs to a slot this page does not open. Nothing was sent.');
     if (!h().address()) throw said('Connect an Ethereum wallet to settle this.');
     const can = await canSettle({ c: chainOf(), dep, slot, rec, from: h().address(), sel: S.sel });
     if (!can.ok) throw said(can.why);
-    await settle({ c: chainOf(), slot, rec, host: h(), sel: S.sel });
-    writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box));
-    say('Settle sent. Your payout arrives once Ethereum confirms it.');
+    settleSent(pub, rec.box, await settle({ c: chainOf(), slot, rec, host: h(), sel: S.sel }));   // the exit stays listed until its payout is seen to be out (checkSettles)
+    say('');
   });
+  const settleText = (rec) => (settling(rec) ? 'Settle sent. Waiting for Ethereum to confirm it.' : rec.settle.failed ? 'The last settle did not go through. This exit is kept: SETTLE tries it again.'
+    : 'The settle has not confirmed yet. If your wallet no longer shows it, SETTLE sends it again.');
   const dropExit = (rec) => { if (!globalThis.confirm('Forget this exit here? Only do this once it has been paid. The box and its funds are not touched.')) return; writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box)); look(); };
   // what an exit keeps back in the change note so its payout carries the block it was planned at (tide-lp.js planLeave), in the slot's own terms
   const heldText = (p) => (p?.held?.units > 0n ? `${valText(p.held.units)} stays in your pool balance (${p.held.units} units), so your key alone can find this exit again on any device.` : '');
@@ -440,8 +444,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const rows = S.exits.map((rec) => {
       const t = exitTerms(rec), late = BigInt(Math.floor(Date.now() / 1000)) > t.deadline;
       const slot = slots[rec.slot] || main, pays = t.kind === KIND.eth ? `at least ${sigText(t.minOut, 18, 4)} ETH` : t.kind === KIND.token ? `at least ${tokenText(t.minOut, slot)} ${slot.tokenSymbol}` : `${valText(rec.paid)} as LP`;
-      return el('li', {}, el('div', {}, el('b', {}, `Exit: ${late && t.kind !== KIND.lp ? `${valText(rec.paid)} as LP` : pays}`), ` to ${shortAddr(t.recipient)}${late && t.kind !== KIND.lp ? ' (past its deadline, it now pays as LP)' : ''}`, fromKey(rec) ? null : el('span', { class: 'tl-tag', title: 'Made before exits could be found from the key: its terms are only in this browser. Settle it here.' }, 'kept only in this browser'), el('em', {}, `box ${shortAddr(rec.box)}`)),
-        el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => doSettle(rec) }, 'SETTLE'), el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => dropExit(rec) }, 'FORGET')));
+      return el('li', {}, el('div', {}, el('b', {}, `Exit: ${late && t.kind !== KIND.lp ? `${valText(rec.paid)} as LP` : pays}`), ` to ${shortAddr(t.recipient)}${late && t.kind !== KIND.lp ? ' (past its deadline, it now pays as LP)' : ''}`, fromKey(rec) ? null : el('span', { class: 'tl-tag', title: 'Made before exits could be found from the key: its terms are only in this browser. Settle it here.' }, 'kept only in this browser'), el('em', {}, `box ${shortAddr(rec.box)}`), rec.settle ? el('p', { class: 'td-small' }, settleText(rec)) : null),
+        el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy || settling(rec), onclick: () => doSettle(rec) }, 'SETTLE'), el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => dropExit(rec) }, 'FORGET')));
     });
     const old = S.exits.filter((x) => !fromKey(x)).length;
     findIn.value !== S.findTo && (findIn.value = S.findTo);
