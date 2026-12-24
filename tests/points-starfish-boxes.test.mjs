@@ -56,8 +56,8 @@ assert.equal((await link(box, k1, mallory, await proof(k1, alice.address))).stat
 assert.equal((await sf.bind({ box, address: alice.address, signature: await alice.signMessage({ message: bindMessage(box, alice.address) }) })).status, 400, 'the box signature is needed');
 assert.equal((await link(box, k1, alice)).status, 200);
 assert.equal((await link(box, k1, alice)).status, 200, 'the same bind again is fine');
-const forged = await mallory.signMessage({ message: bindMessage(other, alice.address) });
-assert.equal((await link(other, k2, alice, { signature: forged })).status, 400, 'a signature from another address is refused');
+const wrong = await mallory.signMessage({ message: bindMessage(other, alice.address) });
+assert.equal((await link(other, k2, alice, { signature: wrong })).status, 400, 'a signature from another address is refused');
 assert.equal((await link(box, k1, mallory)).status, 200, 'the box\'s keys may name another address before it is funded');
 assert.equal((await link(box, k1, alice)).status, 200);
 deposit(5, box);
