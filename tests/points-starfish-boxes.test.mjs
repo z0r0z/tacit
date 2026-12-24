@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from '../worker-relay/node_modules/better-sqlite3/lib/index.js';
 import { privateKeyToAccount } from '../worker-relay/node_modules/viem/_esm/accounts/index.js';
-import { createStarfish, loadExcluded, bindMessage } from '../worker-relay/src/lib/points-starfish-service.js';
+import { createStarfish, loadExcluded, bindMessage, boxProofData } from '../worker-relay/src/lib/points-starfish-service.js';
 import { parseParams } from '../worker-relay/src/lib/points-starfish.js';
 
 const p = parseParams('{}');
@@ -18,13 +18,17 @@ const A = alice.address.toLowerCase(), M = mallory.address.toLowerCase();
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 const hex32 = (n) => '0x' + n.toString(16).padStart(64, '0');
-const funded = new Set(), tokenHeld = new Map(), txs = new Map(), codes = new Map();
+const funded = new Set(), tokenHeld = new Map(), txs = new Map(), codes = new Map(), boxes = new Map();
+// a box of ETH with a key of its own, and what a bind sends for it
+let keys = 0;
+const boxKey = (box) => { const k = privateKeyToAccount(hex32(0x5000 + ++keys)); boxes.set(`1:${k.address.toLowerCase()}`, box); return k; };
+const proof = async (key, to, asset = 1) => ({ asset, boxSignature: await key.signTypedData(boxProofData(p.boxes, asset, to)) });
 const client = {
   getCode: async ({ address }) => codes.get(address.toLowerCase()) ?? '0x',
   getBalance: async ({ address }) => (funded.has(address.toLowerCase()) ? 1n : 0n),
   getTransaction: async ({ hash }) => { const t = txs.get(hash); if (!t) throw new Error('none'); return t.tx; },
   getTransactionReceipt: async ({ hash }) => { const t = txs.get(hash); if (!t) throw new Error('none'); return t.receipt; },
-  readContract: async ({ functionName, args, address }) => (functionName === 'balanceOf' ? (tokenHeld.get(`${address.toLowerCase()}:${args[0].toLowerCase()}`) ?? 0n) : 10n ** 18n),
+  readContract: async ({ functionName, args, address }) => (functionName === 'boxOf' ? boxes.get(`${BigInt(args[0])}:${args[1].toLowerCase()}`) ?? addr(0x99) : functionName === 'balanceOf' ? (tokenHeld.get(`${address.toLowerCase()}:${args[0].toLowerCase()}`) ?? 0n) : 10n ** 18n),
   getBlock: async () => ({ timestamp: 1n }),
   getBlockNumber: async () => 100n,
 };
@@ -43,32 +47,34 @@ const tokTx = (from, to, token, value, block, signer = from) => {
   return hash;
 };
 
-// ---- bind: before funding, signed by that address only
+// ---- bind: before funding, signed by the box's key and by that address
 const box = addr(0xb1), other = addr(0xb2);
-let sig = await alice.signMessage({ message: bindMessage(box, alice.address) });
-assert.equal((await sf.bind({ box, address: alice.address, signature: sig })).status, 200);
-assert.equal((await sf.bind({ box, address: alice.address, signature: sig })).status, 200, 'the same bind again is fine');
-const forged = await mallory.signMessage({ message: bindMessage(box, alice.address) });
-assert.equal((await sf.bind({ box: other, address: alice.address, signature: forged })).status, 400, 'a signature from another address is refused');
-sig = await mallory.signMessage({ message: bindMessage(box, mallory.address) });
-assert.equal((await sf.bind({ box, address: mallory.address, signature: sig })).status, 409, 'a bound box is not bound again');
+const k1 = boxKey(box), k2 = boxKey(other);
+const link = async (b, key, who, extra = {}) => sf.bind({ box: b, address: who.address, signature: await who.signMessage({ message: bindMessage(b, who.address) }), ...(await proof(key, who.address)), ...extra });
+assert.equal((await link(box, k2, mallory)).status, 403, 'another box\'s key is not this box\'s');
+assert.equal((await link(box, k1, mallory, await proof(k1, alice.address))).status, 403, 'a box signature names one address');
+assert.equal((await sf.bind({ box, address: alice.address, signature: await alice.signMessage({ message: bindMessage(box, alice.address) }) })).status, 400, 'the box signature is needed');
+assert.equal((await link(box, k1, alice)).status, 200);
+assert.equal((await link(box, k1, alice)).status, 200, 'the same bind again is fine');
+const forged = await mallory.signMessage({ message: bindMessage(other, alice.address) });
+assert.equal((await link(other, k2, alice, { signature: forged })).status, 400, 'a signature from another address is refused');
+assert.equal((await link(box, k1, mallory)).status, 200, 'the box\'s keys may name another address before it is funded');
+assert.equal((await link(box, k1, alice)).status, 200);
 deposit(5, box);
 await sf.resolveBoxes();
 assert.deepEqual(payerOf(box), { payer: A, why: 'box-bind' });
+assert.equal((await link(box, k1, mallory)).status, 409, 'not once it has deposited');
 
-// a box holding ETH cannot be bound, nor one holding any of the chain's tokens (its address is public once it is funded)
+// a box holding ETH cannot be bound, nor one holding any of the chain's tokens
 funded.add(other);
-sig = await mallory.signMessage({ message: bindMessage(other, mallory.address) });
-assert.equal((await sf.bind({ box: other, address: mallory.address, signature: sig })).status, 409, 'ETH held');
+assert.equal((await link(other, k2, mallory)).status, 409, 'ETH held');
 for (const [i, token] of Object.values(p.tokens).entries()) {
   const tb = addr(0xb30 + i);
   tokenHeld.set(`${token}:${tb}`, 500n * ETH);
-  sig = await mallory.signMessage({ message: bindMessage(tb, mallory.address) });
-  assert.equal((await sf.bind({ box: tb, address: mallory.address, signature: sig })).status, 409, `a box holding token ${i + 2} cannot be bound`);
+  assert.equal((await link(tb, boxKey(tb), mallory)).status, 409, `a box holding token ${i + 2} cannot be bound`);
 }
 const fresh = addr(0xb40);
-sig = await alice.signMessage({ message: bindMessage(fresh, alice.address) });
-assert.equal((await sf.bind({ box: fresh, address: alice.address, signature: sig })).status, 200, 'an empty box can be bound');
+assert.equal((await link(fresh, boxKey(fresh), alice)).status, 200, 'an empty box can be bound');
 
 // ---- claim: Alice funds a box with 1 ETH at block 10, the box deposits it at block 20.
 const vBox = addr(0xc1);

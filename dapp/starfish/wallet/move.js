@@ -404,7 +404,7 @@ export function mountMove(root, env) {
           rememberQuiet(a);
           link.href = pool ? `/#tab=csend&to=${a}&asset=cTAC&amt=${amountText(units)}` : `/tac/#to=${a}&amt=${amountText(units)}`;
           code.textContent = a;
-          earn.replaceChildren(earnControl(m.env, el, { box: a, say }));
+          earn.replaceChildren(earnControl(m.env, el, { box: a, index: MOVE_BASE + waiting.n, asset: TAC, say }));
         }, () => {});
       }
       if (S.done && !S.deposits.length && !holding.length && !waiting) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
