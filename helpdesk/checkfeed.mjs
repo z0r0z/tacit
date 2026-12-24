@@ -37,7 +37,7 @@ export const weightOf = (row, skill) => (row.tier === 'big' ? 1.5 : 1) * (skill.
 
 // The state of one finding from its votes (the latest of each machine): CONFIRMED, REFUTED, UNCLEAR (a full panel and no decision) or PENDING.
 export function decide(voteRows, skill, { panel = 3, quorum = 2 } = {}) {
-  const latest = new Map(); for (const r of voteRows) latest.set(r.node || r.miner, r);
+  const latest = new Map(); for (const r of voteRows) latest.set(r.client || r.node || r.miner, r);   // one vote per client
   let yes = 0, no = 0; const counts = { real: 0, false: 0, unsure: 0 };
   for (const r of latest.values()) { const w = weightOf(r, skill); if (r.vote === 'real') { yes += w; counts.real++; } else if (r.vote === 'false') { no += w; counts.false++; } else counts.unsure++; }
   const n = latest.size;
@@ -60,9 +60,10 @@ export function makeCheckFeed({ source, sample, inbox, checks, exam, pool = null
     return fc.list;
   };
   // Whether this machine proposed the finding. A finding filed before machines were recorded names only the address, so the address stands in for the machine.
-  const proposedBy = (r, who) => (r.node ? !!who.node && r.node === who.node : !!r.miner && !!who.miner && String(r.miner).toLowerCase() === String(who.miner).toLowerCase());
+  const sameClient = (a, b) => !!a.client && a.client === b.client;
+  const proposedBy = (r, who) => sameClient(r, who) || (r.node ? !!who.node && r.node === who.node : !!r.miner && !!who.miner && String(r.miner).toLowerCase() === String(who.miner).toLowerCase());
   // the votes on a finding, the proposer's own never among them (from what was last read: the callers read the inbox and the votes once, then look at many findings)
-  const votesOf = (id) => { const f = fc.owner.get(id); return votes.peek(id).filter((v) => !(f && proposedBy(f, { node: v.node, miner: v.miner }))); };
+  const votesOf = (id) => { const f = fc.owner.get(id); return votes.peek(id).filter((v) => !(f && proposedBy(f, v))); };
   const fresh = () => { const list = findings(); votes.sync(); return list; };
   // a finding's votes are weighed by each machine's record on the finding's own lens (swarmbook.mjs weights)
   const lensView = (W, lens) => ({ get: (node) => W.get(node, lens) });
@@ -78,7 +79,7 @@ export function makeCheckFeed({ source, sample, inbox, checks, exam, pool = null
       // a machine whose vote on this lens would count for nothing is not asked: the finding waits for one that judges this kind of mistake well
       const mine = W.get(who.node, r.lens); if (mine === 0) continue;
       const vs = votesOf(r.id);
-      if (vs.some((v) => v.node === who.node)) continue;
+      if (vs.some((v) => v.node === who.node || sameClient(v, who))) continue;
       if (decide(vs, lensView(W, r.lens), { panel, quorum }).state !== 'pending') continue;
       open.push({ r, vs, w: mine ?? 1, seen: who.model ? vs.some((v) => v.model === who.model) : false });
     }
@@ -115,13 +116,15 @@ export function makeCheckFeed({ source, sample, inbox, checks, exam, pool = null
   }
   // -> a job for the machine described by `who` ({ node, tier, model }), or null. One ask in examEvery is an exam.
   async function next(who = {}) {
-    const wantExam = examEvery > 0 && rand() < 1 / examEvery;
+    // twice as often for a machine still building its record
+    const every = !who.node || book.payable('check', who.node) ? examEvery : Math.ceil(examEvery / 2);
+    const wantExam = every > 0 && rand() < 1 / every;
     if (wantExam) return examJob() || realJob(who);
     return realJob(who);
   }
   async function onResult(job, text, miner, who = {}) {
     const v = voteOf(text, job.meta.shown, job.meta.side); if (!v) return;
-    const base = { t: now(), miner, node: who.node, tier: who.tier, model: who.model };
+    const base = { t: now(), miner, node: who.node, client: who.client, tier: who.tier, model: who.model };
     if (job.meta.exam) {
       const ex = job.meta.exam, outcome = v.vote === 'unsure' ? 'unsure' : (v.vote === 'real') === ex.truth ? 'right' : 'wrong';
       book.add({ ...base, role: 'skeptic', lens: ex.lens, kind: ex.kind, truth: ex.truth, outcome, choice: v.choice, side: job.meta.side, grounded: v.ok }); return;

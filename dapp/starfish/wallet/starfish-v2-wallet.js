@@ -3103,6 +3103,11 @@ function adapter(root) {
     exodusPayoutTo: () => { try { return owner(); } catch { return null; } },
     // a box by its index alone, with nothing kept: the Tacit V1 move finds its boxes this way (move.js)
     boxAt: async (index, asset) => hex((await use()).boxAt(boxIndexOf(index), Number(asset))),
+    // what the points service takes as this box's own word for `to`: a reclaim signature good until second 1, which the boxes contract no longer takes
+    boxProof: async (index, asset, to) => {
+      const w = await use(), call = w.reclaimBox(boxIndexOf(index), Number(asset), ZERO20, bytes(to, 20), 1n, 0n);
+      return { asset: Number(asset), boxSignature: hex(call.signature()) };
+    },
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),
     reclaimBox: async (index, asset, to, options = {}) => reclaimBox(await use(), index, asset, to, options),
     freeze: async (options = {}) => { await use(); return freezeChain(options); },
