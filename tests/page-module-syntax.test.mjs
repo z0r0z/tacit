@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const PAGES = ['pay/eth/index.html', 'pay/index.html', 'index.html', 'tac/index.html', 'spx/index.html'];
+const PAGES = ['pay/eth/index.html', 'pay/index.html', 'index.html', 'tac/index.html', 'spx/index.html', 'pepe/index.html', 'tac/tide/index.html'];
 const dir = mkdtempSync(join(tmpdir(), 'page-syntax-'));
 let bad = 0;
 try {

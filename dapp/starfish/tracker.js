@@ -49,10 +49,8 @@ function assetTable(d, wait) {
   assets.forEach((a, i) => {
     const row = el('div', 'sft-arow'); row.setAttribute('role', 'row'); row.dataset.asset = a.name;
     const name = el('b', 'sft-aname', a.name); name.setAttribute('role', 'rowheader');
-    const pct = wait ? 0 : capPct(a.inChain, a.cap), cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
     const pool = el('span', 'sft-apool'); pool.setAttribute('role', 'cell');
-    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', cap === 'no cap' ? `${a.name} has no cap` : `${a.name} ${pct.toFixed(1)} percent of its cap`);
-    pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)), el('span', 'cap', 'of ' + cap), bar);
+    pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)));
     row.append(name, pool);
     const f = flows[i], e = earn[i];
     [['deposited', f.dep], ['exited', f.out], ['leader tips', f.fee], ['waiting', f.wait]].forEach(([k, v]) => { const c = el('span', 'num' + (v === '0' || v === '--' ? ' zero' : ''), v); c.dataset.k = k; c.setAttribute('role', 'cell'); row.append(c); });
@@ -394,6 +392,19 @@ async function fromKept(state) {
   return { ...state, now, rows, totals: totals(rows), syncing: true, live: liveness({ now, lastLanded: state.lastLanded, window: state.window || 3600, height: state.height }) };
 }
 
+// A first visit has nothing kept, and the reads wait until the tracker is near the screen: until then the page's "live" mark and its live strip (glyphs.js), which take
+// their figures from this element, said "soon" and "--" of a chain that is running. So the two figures they show first, the chain's height and when it last landed, are
+// read at once: one small eth_call through the same route, not the history. The first whole read replaces them.
+async function headline() {
+  const r = await reader();
+  const res = await readAll(r, [SIG.height, SIG.lastLanded].map((sig) => ({ to: TRACKER.chain, data: callData(sig) })), 'latest');
+  if (drawn || !res[0].ok || !res[1].ok) return;
+  const height = asNumber(BigInt(res[0].data)), landed = asNumber(BigInt(res[1].data));
+  if (!height) return;
+  Object.assign(root.dataset, { height, landed: landed || '' });
+  root.dispatchEvent(new Event('sf-view'));
+}
+
 let timer = null, last = null, armed = false;
 const CATCH_UP_MS = 2000;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(go, document.hidden ? Math.max(ms * 5, 60000) : ms); }
@@ -417,8 +428,16 @@ if (root) {
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
     // the reads start when the tracker is near the screen (a visitor who never scrolls to it costs the private route nothing, and the wallet card above gets its
-    // forwarders first); a browser without IntersectionObserver reads at once
-    const near = new Promise((ok) => { if (typeof IntersectionObserver !== 'function') return ok(); const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '600px 0px' }); io.observe(root); });
-    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).then(() => near).finally(() => { armed = true; go(); });      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
+    // forwarders first), or when the page's live strip, which shows the tracker's own figures, is on it; a browser without IntersectionObserver reads at once
+    const strip = document.getElementById('sf-live');
+    const near = new Promise((ok) => {
+      if (typeof IntersectionObserver !== 'function') return ok();
+      const seen = (e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); onStrip.disconnect(); ok(); } };
+      const io = new IntersectionObserver(seen, { rootMargin: '600px 0px' }), onStrip = new IntersectionObserver(seen);
+      io.observe(root); if (strip) onStrip.observe(strip);
+    }).then(() => root.classList.add('sft-near'));      // (the placeholder's shimmer runs from here on: tracker.css)
+    // kept as the last picture, so a first read that fails redraws it with a note, not an empty page; with nothing kept, the headline figures are read (a moment later: a
+    // tracker that is already near reads everything, and needs no headline)
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } else if (!d) setTimeout(() => { if (!armed && !drawn) headline().catch(() => {}); }, 80); }, () => {}).then(() => near).finally(() => { armed = true; go(); });
   }
 }
