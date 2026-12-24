@@ -1077,11 +1077,19 @@ const askedWait = (e, fallback) => (Number(e?.retryAfter) > 0 ? Math.min(Math.ma
 /// How long a new spend is resent to a leader that is starting before the page gives up (a leader replaying its queue took about 2.5 minutes).
 const POST_WINDOW_MS = 5 * 60_000;
 const STALLED_MS = 15 * 60_000;
+// What a send the leader took leaves cleared on its row.
+const TAKEN = { leader: null, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0 };
+// A spend the leader refuses when it is sent again stays saved (a later leader may take it, or it can be posted), is tried ever less often (a minute,
+// doubling to an hour), and is not shown as in line meanwhile (`standing`).
+function keepRefused(short, record, e) {
+  const refusals = Number(record.refusals || 0) + 1, at = Date.now();
+  pendingPut(short, pendingInfo({ ...record, leader: null, refusals, refusedAt: at, retryAt: at + Math.min(60_000 * 2 ** (refusals - 1), 3_600_000) }, { status: 'refused', id: record.id, error: String(e.nodeReason || e.message || '').slice(0, 240) }));
+}
 /// Sends a kept spend again. -> the leader's answer, or null after a failure that passes (the row records it, with when to try next); a refusal throws.
 async function resendRow(short, record) {
   try {
     const reposted = await postV2Spend(record.payload, record.announce);
-    pendingPut(short, { id: record.id, tries: 0, retryAt: 0, leader: null });
+    pendingPut(short, { id: record.id, ...TAKEN });
     return reposted;
   } catch (e) {
     if (!transientError(e)) throw e;
@@ -1122,7 +1130,7 @@ async function waitReceipt(recordOrId, options = {}) {
         let reposted;
         try { reposted = await postV2Spend(record.payload, record.announce); waitTries = 0; }
         catch (e) { if (!transientError(e)) throw e; waitTries++; if (short) pendingPut(short, { id, tries: waitTries, retryAt: Date.now() + resendDelay(waitTries), leader: 'restarting' }); tell('restarting', { ...record, receipt: r }); continue; }
-        if (short) pendingPut(short, { id, tries: 0, retryAt: 0, leader: null });
+        if (short) pendingPut(short, { id, ...TAKEN });
         if (reposted?.status === 'landed') {
           if (short) pendingPut(short, pendingInfo({ ...record, id }, reposted));   // kept until a scan sees it: see reconcilePending
           tell('landed', { ...record, receipt: reposted });
@@ -1133,7 +1141,10 @@ async function waitReceipt(recordOrId, options = {}) {
         record.id = id = nextId;
         pendingPut(short, pendingInfo(record, reposted));
         tell('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
-      } catch { /* the next poll retries without turning an accepted spend into an error */ }
+      } catch (e) {
+        // refused: said once and left to reconcilePending's slower resends. Anything else: the next poll retries without turning an accepted spend into an error.
+        if (e?.status === 400) { if (short) keepRefused(short, { ...record, id }, e); return { status: 'refused', id, error: String(e.nodeReason || e.message || '').slice(0, 240) }; }
+      }
     } else if (r?.status === 'landed') {
       // a leader's word that it landed: the row (the spend's only copy for a forced send) stays, marked landed, until the wallet's own scan of
       // blocks checked against Ethereum sees its inputs spent (reconcilePending drops it then)
@@ -1251,7 +1262,7 @@ async function reconcilePending(wallet, options = {}) {
       if (held?.held) drawHeld(short, record);
     }
     if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting' });
-    else if (receipt && !needsRepost(receipt) && record.leader) pendingPut(short, { id: record.id, leader: null, tries: 0, retryAt: 0 });
+    else if (receipt && !needsRepost(receipt) && receipt.status !== 'refused' && (record.leader || record.refusedAt)) pendingPut(short, { id: record.id, ...TAKEN });
     if (needsRepost(receipt) && record.payload && (options.now || Date.now()) >= Number(record.retryAt || 0)) {
       options.onStage?.('retrying', record);
       pendingPut(short, { id: record.id, leader: 'resending' });
@@ -1259,15 +1270,18 @@ async function reconcilePending(wallet, options = {}) {
         const reposted = await resendRow(short, record);
         if (!reposted) { options.onStage?.('restarting', record); const cur = pendingRead(short).find((x) => String(x.id) === String(record.id)); if (cur) out.push(pendingInfo(cur)); continue; }
         if (reposted?.status === 'landed') {
-          pendingPut(short, pendingInfo({ ...record, leader: null, tries: 0, retryAt: 0 }, reposted));
+          pendingPut(short, pendingInfo({ ...record, ...TAKEN }, reposted));
           options.onStage?.('landed', { ...record, receipt: reposted });
           continue;
         }
         const nextId = statusId(reposted?.id) || record.id;
         if (nextId !== record.id) { pendingDrop(short, record.id); renameRow(activityStore(), short, record.id, nextId); }
-        pendingPut(short, pendingInfo({ ...record, id: nextId, leader: null, tries: 0, retryAt: 0 }, reposted));
+        pendingPut(short, pendingInfo({ ...record, id: nextId, ...TAKEN }, reposted));
         options.onStage?.('accepted', { ...record, receipt: reposted });
-      } catch (e) { if (e?.status === 400) pendingPut(short, pendingInfo({ ...record, leader: null }, { status: 'refused', id: record.id, error: String(e.nodeReason || '').slice(0, 240) })); /* else: keep the bytes, a later pass tries again */ }
+      } catch (e) {
+        if (e?.status === 400) keepRefused(short, record, e);
+        else pendingPut(short, { id: record.id, leader: null, retryAt: Date.now() + 120_000 });   // keep the bytes, a later pass tries again
+      }
     }
     const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
     if (current) out.push(pendingInfo(current));
@@ -1280,11 +1294,13 @@ async function resendNow(wallet, id) {
   const short = wallet.shortAddress(), row = pendingRead(short).find((x) => String(x.id) === String(id));
   if (!row?.payload) throw new Error('This browser does not hold that spend any more.');
   pendingPut(short, { id: row.id, retryAt: 0 });
-  const reposted = await resendRow(short, row);
+  let reposted;
+  try { reposted = await resendRow(short, row); }
+  catch (e) { if (e?.status === 400) keepRefused(short, row, e); throw e; }
   if (!reposted) return { status: 'restarting' };
   const nextId = statusId(reposted?.id) || row.id;
   if (nextId !== row.id) { pendingDrop(short, row.id); renameRow(activityStore(), short, row.id, nextId); }
-  pendingPut(short, pendingInfo({ ...row, id: nextId, leader: null }, reposted));
+  pendingPut(short, pendingInfo({ ...row, id: nextId, ...TAKEN }, reposted));
   return reposted;
 }
 // The contract refuses a forced entry above MAX_FORCED_LEN (and the node refuses to queue one), so a proven spend over it could never be forced
@@ -2515,6 +2531,8 @@ function standing(r, p, now = Date.now()) {
   // `gone`: nothing is waiting for this deposit (reconcilePending shelved its record), or the record a take-back is made from is no longer kept
   if (!p) return deposit && !r.mined && r.state === 'reclaimable' ? { ...r, state: 'gone' } : r;
   if (p.shelved) return { ...r, state: 'gone' };
+  // refused when it was sent again: not in line. (A deposit says so once the contract holds it; before that it may only be waiting for Ethereum.)
+  if (p.refusedAt && ['open', 'sent', 'waiting'].includes(r.state) && (!deposit || p.onChain === true)) r = { ...r, state: deposit ? 'reclaimable' : 'refused' };
   if (r.state === 'reclaimable' || r.state === 'refused') {
     if (!deposit) return r;
     if (p.onChain === false) return { ...r, state: 'notmade' };

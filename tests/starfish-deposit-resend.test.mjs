@@ -94,3 +94,31 @@ test('Take it back: only from reclaimAt, and never for a deposit that never mine
   assert.equal(T.standing(refused, { onChain: false }).state, 'notmade');
   assert.equal(T.standing(refused, {}).state, 'held', 'not yet read: no offer');
 });
+
+test('a spend refused when it is sent again: said as refused, tried ever less often, and back in line once a leader takes it', async () => {
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([{ id: 'f1', kind: 'send', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 60_000, status: 'queued' }]));
+  let up = false;
+  leader = { receipt: () => reply(404, {}), spend: () => (up ? reply(200, { id: 'f1', status: 'queued' }) : reply(400, { error: 'its anchor is too old' })) };
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  assert.equal(rows()[0].status, 'refused');
+  assert.ok(rows()[0].retryAt > Date.now() + 50_000, 'a minute before it is tried again');
+  assert.equal(T.standing({ kind: 'send', state: 'waiting' }, rows()[0]).state, 'refused', 'not shown as in line');
+  await T.reconcilePending(wallet);
+  await T.reconcilePending(wallet, { now: Date.now() + 30_000 });
+  assert.equal(posts, 1, 'not before its time');
+  await T.reconcilePending(wallet, { now: Date.now() + 61_000 });
+  assert.equal(posts, 2);
+  assert.equal(rows()[0].refusals, 2);
+  assert.ok(rows()[0].retryAt > Date.now() + 110_000, 'then two minutes');
+  up = true;
+  await T.reconcilePending(wallet, { now: Date.now() + 125_000 });
+  assert.equal(posts, 3);
+  assert.deepEqual([rows()[0].status, rows()[0].refusals, rows()[0].refusedAt], ['queued', 0, 0]);
+  assert.equal(T.standing({ kind: 'send', state: 'waiting' }, rows()[0]).state, 'waiting');
+  const deposit = { kind: 'deposit', state: 'waiting', mined: true, at: Date.now() };
+  assert.equal(T.standing(deposit, { refusedAt: 1, onChain: true, reclaimAt: Date.now() / 1000 + 3600 }).state, 'held', 'a deposit the contract holds says it is safe and waiting');
+  assert.notEqual(T.standing(deposit, { refusedAt: 1, onChain: false }).state, 'notmade', 'one not on Ethereum yet is not called failed');
+});
+
