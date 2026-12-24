@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=a0e36835';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=82b2ddfe';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -402,7 +402,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=d371fd78')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=83a90f77')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -428,10 +428,11 @@ export function loadWallet(host) {
       readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', [{ to, data }, 'latest'])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
       readAt: (to, data, block = 'latest') => c.rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => c.rpc('eth_getBlockByNumber', [block, false]),
+      logSpans: true,   // (getLogs reads the range it is given)
       getLogs: async (filter) => {
-        const born = BigInt(TIDE.born || 0), head = BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
+        const born = BigInt(TIDE.born || 0), last = /^0x/.test(filter.toBlock || '') ? BigInt(filter.toBlock) : null, head = last ?? BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
         const from = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-        for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+        for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
         return (await Promise.all(asks)).flat();
       },
       txStatus: async (hash) => {

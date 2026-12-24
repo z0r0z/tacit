@@ -116,7 +116,13 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('tac-tide-apr')?.textContent.trim());
   ok(!!apr && /IN THE POOL\s*(?:≈|Nothing yet)/i.test(t) && /Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: what it holds, and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
-  ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ TAC \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 4 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  t = await waitFor(p, /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ TAC(?=, its ETH side counted too))/i, 30000);
+  const total = /IN THE POOL (Nothing yet|(?:≈|under) [\d,.]+ TAC(?=, its ETH side counted too))/i.exec(t)?.[1];
+  ok(!!total, `and the pool’s total for slot 4, as TAC with its ETH side counted (${total ?? /IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
+  // the hero is written after the panel may already show the total (the token rate is one more read), so wait for it
+  let held = '—';
+  for (let i = 0; i < 75 && held === '—'; i++) { held = await p.evaluate(() => document.getElementById('tac-tide-held')?.textContent.trim()); if (held === '—') await p.waitForTimeout(400); }
+  ok(!!total && (/^nothing/i.test(total) ? held === '0' : total.endsWith(` ${held?.slice(1)} TAC`)), `and the hero’s pooled figure says the same (${held})`);
   // the Precision pool's price, read here through the page's own route: its reserves and band, so the price the curve gives (TAC an ETH, at the virtual reserves)
   const SEL = selectorsWith(keccak_256), views = ['reserve0', 'reserve1', 'totalSupply', 'sqrtPLow', 'sqrtPHigh'].map((k) => '0x' + SEL[k]);
   const px = await p.evaluate(async ([pool, views]) => {
@@ -130,22 +136,24 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   }
   ok(tacPerEth > 100 && tacPerEth < 100000, `the TAC/ETH Precision pool answers through the page’s route (${Math.round(tacPerEth).toLocaleString('en-US')} TAC per ETH${px ? '' : ': no answer'})`);
   ok(!/\bSPX\b|\bPEPE\b/.test(t), 'no SPX or PEPE on the panel');
-  // the zap quotes, read-only: 0.01 ETH, then 1,000 TAC
-  const worthRe = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) TAC \+ ([\d.]+) ETH in the pool/i;
-  // the figures are what lands at least: the leader's fee, said under them, is added back to compare with the pool's price, and the headroom a deposit
+  // the zap quotes, read-only: 0.01 ETH, then 1,000 TAC. The panel says what is got as TAC alone: the ETH side of a share counted as if swapped back
+  const figure = /YOU GET, AT LEAST ≈ ([\d,]+(?:\.\d+)?) TAC in the pool/i;
+  // the figure is what lands at least: the leader's fee, said under it, is added back to compare with the Precision pool's price, and the headroom a deposit
   // leaves for spends landing first (it comes back as change; most on an empty pool) is allowed for
   const room = await p.evaluate(async () => (await import('/spx/tide.js')).depositRoom(4, { pool: 0n }) / 10000);
-  const worth = (t) => { const m = worthRe.exec(t), f = /After the leader’s fee, ≈ ([\d,]+(?:\.\d+)?) TAC \+ ([\d.]+) ETH/i.exec(t); return m ? { tac: num(m[1]) + (f ? num(f[1]) : 0), eth: Number(m[2]) + (f ? Number(f[2]) : 0), text: m[0].slice(18) } : null; };
+  const worth = (t) => { const m = figure.exec(t), f = /After the leader’s fee, (?:≈|under) ([\d,]+(?:\.\d+)?) TAC/i.exec(t), n = (s) => Number(s.replace(/,/g, '')); return m ? { all: n(m[1]) + (f ? n(f[1]) : 0), text: m[0].slice(18) } : null; };
+  await p.check('#tide input[name="tl-pay"][value="eth"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '0.01');
-  t = await waitFor(p, worthRe, 30000);
-  const q1 = worth(t), in1 = q1 && tacPerEth ? q1.eth + q1.tac / tacPerEth : 0;
-  ok(!!q1 && in1 > 0.0095 * (1 - room) && in1 <= 0.0101, `the zap quotes 0.01 ETH at the Precision pool’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH`);
+  t = await waitFor(p, figure, 30000);
+  const q1 = worth(t), in1 = q1 && tacPerEth ? q1.all / tacPerEth : 0;
+  ok(!!q1 && in1 > 0.0095 * (1 - room) && in1 <= 0.0101, `the zap quotes 0.01 ETH at the Precision pool’s price: ${q1?.text}, worth ${in1.toFixed(5)} ETH with the fee`);
   ok(/Price limit 0\.1%/.test(t) && !/This pool is thin/.test(t), 'with its 0.1% price limit, and no thin-pool warning for 0.01 ETH');
+  await p.fill('#tide input[aria-label="Amount to pay"]', '');   // the last quote goes, so the next figure read is the new one
   await p.check('#tide input[name="tl-pay"][value="token"]');
   await p.fill('#tide input[aria-label="Amount to pay"]', '1000');
-  t = await waitFor(p, worthRe, 30000);
-  const q2 = worth(t), in2 = q2 && tacPerEth ? q2.tac + q2.eth * tacPerEth : 0;
-  ok(!!q2 && in2 > 950 * (1 - room) && in2 <= 1010 && q2.tac < 700, `and 1,000 TAC, part swapped to ETH: ${q2?.text}, worth ${in2.toFixed(1)} TAC`);
+  t = await waitFor(p, figure, 30000);
+  const q2 = worth(t);
+  ok(!!q2 && q2.all > 950 * (1 - room) && q2.all <= 1010, `and 1,000 TAC comes to about that in TAC: ${q2?.text}, ${q2?.all.toFixed(1)} with the fee`);
   await p.fill('#tide input[aria-label="Amount to pay"]', String(Math.ceil(tacPerEth * 1.5)));
   t = await waitFor(p, /This pool is thin/i, 15000);
   ok(/Try less than 1 ETH's worth of TAC at a time\./.test(t), `about 1.5 ETH’s worth of TAC (${Math.ceil(tacPerEth * 1.5)} TAC) is warned of, as the thin pool it is`);

@@ -78,7 +78,7 @@ export function commitRows(storage, short, before, settled) {
   const next = [];
   for (const cur of readRows(storage, short)) {
     const original = before.find(r => same(r, cur));
-    if (!original) { next.push(cur); continue; }
+    if (!original || original.state !== cur.state) { next.push(cur); continue; }
     const s = settled.find((r) => same(r, cur));
     // A replacement may reuse the deposit body. An older scan cannot
     // replace its transaction or reopen a known failure.

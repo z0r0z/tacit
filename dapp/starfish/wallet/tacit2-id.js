@@ -3,6 +3,7 @@
 // its deployment (contracts/starfish/wallet/src/keys.rs: a version-2 address's checksum covers the chain's `chain_binding`), so the same root has another
 // address on another deployment (the Starfish beta, the Tide Pool). The page names the deployment its wallet is configured for, and the address is shown
 // under that name only once its own checksum is found to bind that deployment and its short form is found to be its fingerprint; otherwise nothing is shown.
+// The whole address is what is shown: a short form can be paid only once a node holds the whole one, which nothing on these pages sends it.
 
 const PREFIX = 'tacit2:';
 const ADDRESS_LEN = 1254;          // version (1) ‖ owner key (32) ‖ scan key (33) ‖ ML-KEM-768 key (1,184) ‖ checksum (4)
@@ -76,7 +77,9 @@ export function paintTacit2(host, w, deployment, { note = '', link = null } = {}
     const doc = host.ownerDocument, el = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
     const head = el('h3', 't2-head', 'Your Tacit2 address');
     head.append(' ', el('span', 't2-net', id.name));
-    const short = el('code', 't2-short', id.short);
+    const whole = el('code', 't2-full', id.address);
+    whole.tabIndex = 0;
+    whole.setAttribute('aria-label', 'Your whole Tacit2 address');
     const check = el('span', 't2-check');
     check.append('Check ', el('b', null, id.check));
     check.title = `The last 8 characters of the whole address. The same every time this wallet opens on ${id.name}; another deployment gives another address.`;
@@ -100,7 +103,7 @@ export function paintTacit2(host, w, deployment, { note = '', link = null } = {}
       if (typeof write !== 'function') return by();
       Promise.resolve().then(() => write.call(globalThis.navigator.clipboard, id.address)).then(done, by);
     });
-    host.append(head, short, row, line);
+    host.append(head, whole, row, line);
     host.hidden = false;
   });
 }

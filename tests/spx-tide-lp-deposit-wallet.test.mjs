@@ -277,6 +277,28 @@ test('what the page\'s own wallet hooks say, in their own plain words, reaches t
   await assert.rejects(run(2000n), (e) => /may have been sent/.test(e.message) && !!e.uncertain && !/[{}]|JSON/.test(e.message));
 });
 
+test('a wallet that times out or drops the connection may still send: the saved spend is kept and the reader is told to check, never that nothing was sent', async () => {
+  const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
+  for (const err of [new Error('Request expired. Please try again.'), new Error('WalletConnect: connection closed'), new TypeError('Failed to fetch'), Object.assign(new Error('rpc timeout'), { code: -32603 })]) {
+    reset(); T.configure({ sendTx: async () => { throw err; } });
+    await assert.rejects(run(2000n), (e) => e.said === true && !e.dropped && !!e.uncertain && /may have been sent/.test(e.message) && !/nothing was sent/i.test(e.message), err.message);
+    assert.equal(kept(), 1, err.message);
+  }
+  for (const err of [Object.assign(new Error('User rejected the request.'), { code: 4001 }), new Error('execution reverted: deadline expired'), new Error('insufficient funds for gas * price + value')]) {
+    reset(); T.configure({ sendTx: async tx => { tx.onWalletPhase('prepare'); throw err; } });
+    await assert.rejects(run(2000n), (e) => e.dropped === true, err.message);
+    assert.equal(kept(), 0, err.message);
+  }
+});
+
+test('another account connected between the signature and the send does not pay for the first one\'s deposit', async () => {
+  let account = ME;
+  reset(); T.configure({ owner: () => account, signTypedData: async (typed) => { const sig = await signDigest(digestOf(typed)); account = '0x' + '77'.repeat(20); return sig; } });
+  await assert.rejects(run(2000n), (e) => e.dropped === true && e.message === 'The connected account changed, so nothing was sent. Press Deposit again.');
+  assert.equal(sentTx.length, 0);
+  assert.equal(JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length, 0);
+});
+
 test('a permit and a Permit2 transfer are signed for exactly units x the zap\'s LP_PER_UNIT, as LpDepositZap checks it: never the maximum, never one more, for every slot\'s unit', async () => {
   // LpDepositZap takes `amount * LP_PER_UNIT`; a permit for another value is swallowed there (try/catch) and the pull then reverts, so the value is the cost to the base unit
   const MAX = (1n << 256n) - 1n;

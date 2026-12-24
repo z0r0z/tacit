@@ -100,6 +100,27 @@ test('a forced entry is waited for, recorded, and a second press does not pay ag
   assert.equal(sent, before + 1, 'no second transaction');
 });
 
+test('a posted transaction whose outcome was never seen is looked up again: a refused one takes its card row with it and can be posted again', async () => {
+  store = new Map();
+  const payload = '0x' + '00'.repeat(64) + '00' + 'cd'.repeat(600);
+  const saved = { id: 'local:y', kind: 'send', payload, acceptedAt: 0, status: 'unsent', forced: true, forcedTx: '0x' + '99'.repeat(32), forcedOutcome: null, activity: { kind: 'send', asset: 1, units: '5' } };
+  const card = () => JSON.parse(store.get('tacit-v2-activity:cafe') || '[]');
+  store.set('tacit-v2-pending:cafe', JSON.stringify([saved]));
+  store.set('tacit-v2-activity:cafe', JSON.stringify([{ id: 'local:y', kind: 'send', asset: 1, units: '5', txHash: saved.forcedTx, state: 'open', marks: { body: null, out: [], nf: [] } }]));
+  const wallet = { shortAddress: () => 'cafe' };
+  receipts = [];
+  await assert.rejects(T.force(wallet, payload), /already forced/, 'still unknown: no second escrow');
+  receipts = ['reverted', 'reverted'];
+  await T.reconcilePending(wallet);
+  assert.equal(rows()[0].forcedOutcome, 'reverted');
+  assert.deepEqual(card(), [], 'the row the post drew is gone');
+  receipts = ['mined'];
+  const before = sent;
+  assert.equal((await T.force(wallet, payload)).outcome, 'mined');
+  assert.equal(sent, before + 1, 'posted again');
+  assert.equal(card()[0].txHash, rows()[0].forcedTx, 'the new row follows its transaction');
+});
+
 test('one endpoint is enough only where the page says so ("Trust only my own node"); nothing else lowers the two-endpoint rule', async () => {
   const w = (n) => '0x' + word(n), to = '0x' + '11'.repeat(20);
   try {

@@ -594,7 +594,7 @@ for (const failure of [new Error('Request was rejected'), new TypeError('Failed 
   runInNewContext('let reads = {}; ' + slice('function requirePromptGuard(', '// The wallet and its host'), ctx);
   const host = runInNewContext('({' + slice('sendTx: async (', '// the wallet takes') + '})', ctx);
   const page = readFileSync(new URL('../dapp/starfish/wallet/page.js', import.meta.url), 'utf8');
-  const at = page.indexOf('async function sendTx(');
+  const at = page.indexOf('async function onEthereum(');
   const pageSend = runInNewContext(page.slice(at, page.indexOf('async function waitTx(', at)) + '; sendTx', ctx);
   // The downloadable app must mark the boundary before asking the provider,
   // including a funding wallet opened from a recovery-phrase account.

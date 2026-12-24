@@ -369,7 +369,7 @@ try {
     await disconnect();
     await page.evaluate(() => release());
     assert.match(await page.evaluate(() => window.result), /wallet changed/i);
-    assert.deepEqual(await methods(), [change]);
+    assert.deepEqual(await methods(), [change, chain]);
 
     await page.evaluate(() => localStorage.setItem('tacit-starfish-move', '1'));
     await page.goto('https://test.invalid/starfish/index.html?move=tac');

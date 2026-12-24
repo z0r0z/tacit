@@ -500,15 +500,22 @@ function progressPanel(label, progress, ctx = null) {
       : (timing.pastEstimate ? 'Blocks usually land within about half an hour and take spends in order. Yours is in the queue and safe: you do not need to resend. ' : '') + 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
     const waited = Math.floor(Math.max(0, Date.now() - msOf(progress.sentAt || progress.acceptedAt || Date.now())) / 60000);
     // the leader has put it in a block and is making that block: the last stretch, said as such (what it still waits for is Ethereum taking the block)
-    if (ctx && progress.receipt?.status === 'building') {
+    const building = ctx && progress.receipt?.status === 'building';
+    if (building) {
       const at = blockFor(progress.receipt, ctx.state);
       title = at ? `The leader is building block ${at}` : 'The leader is building the block';
       detail = `${facts.join(' ')} It is final once Ethereum has taken the block.`.trim();
-    } else if (progress.kind === 'deposit' && progress.onChain === true && waited >= 15 && (progress.leader || ['missing', 'unreachable'].includes(progress.receipt?.status))) {
+    }
+    // no transaction is known for it and the contract holds no deposit: it may never have been sent, so it is not said to be in line
+    if (progress.kind === 'deposit' && !progress.txHash && progress.onChain === false && !building) {
+      title = 'Waiting for your deposit on Ethereum';
+      detail = 'Ethereum does not show this deposit yet. If your wallet never sent it, this clears by itself after an hour and nothing is taken.';
+    }
+    if (!building && progress.kind === 'deposit' && progress.onChain === true && waited >= 15 && (progress.leader || ['missing', 'unreachable'].includes(progress.receipt?.status))) {
       title = 'Waiting for a block';
       detail = 'Your deposit is safe on Ethereum. Keep this page open and it will be sent to the leader again.';
       if (reclaim) detail += ' ' + reclaim;
-    } else if (facts.length) detail += ` ${facts.join(' ')}`;
+    } else if (!building && facts.length) detail += ` ${facts.join(' ')}`;
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {
