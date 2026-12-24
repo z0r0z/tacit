@@ -23,6 +23,17 @@ const STAGE = {
   landing:  { scene: 'land',  say: 'Your block is landing on Ethereum.' },
   done:     { scene: 'done',  say: 'Done. Your note is in the pool.' },
 };
+// what is in flight says its own words: an exit and a send are spends inside the pool (no Ethereum transaction of the reader's, no deposit),
+// so only their own lines replace the deposit's; a move ends as a deposit and keeps the deposit's words
+const WORDS = {
+  exit: { sending: 'Preparing your exit on this device…', proof: 'Exit proved here. Handing it to the leader…', sent: 'The leader has your exit.', accepted: 'The leader has your exit.',
+    waiting: 'Waiting for the leader to take your exit into a block.', done: 'Done. Your exit is in its payout box: press SETTLE to be paid.' },
+  send: { sending: 'Preparing your send on this device…', proof: 'Send proved here. Handing it to the leader…', sent: 'The leader has your send.', accepted: 'The leader has your send.',
+    waiting: 'Waiting for the leader to take your send into a block.', done: 'Done. It has reached that address inside the pool.' },
+};
+const TAGS = { exit: ['EXIT.SENT>>OK', 'EXIT.IN.BOX>>OK'], send: ['SEND.SENT>>OK', 'NOTE.SENT>>OK'], move: ['MOVE.SENT>>OK', 'NOTE.IN.POOL>>OK'] };
+const NOTES = { exit: 'Your exit is in its payout box.', send: 'It is at that address inside the pool.' };
+const sayOf = (inst, key) => (WORDS[inst.kind] && WORDS[inst.kind][key]) || STAGE[key].say;
 const ALIAS = { queue: 'waiting', queued: 'waiting', pending: 'waiting', leader: 'waiting', wait: 'waiting', prove: 'proving', land: 'landing', submitting: 'landing', landed: 'done', complete: 'done' };
 const SCENE = { send: { panels: ['send'] }, wait: { panels: ['wait'] }, prove: { panels: ['cook', 'stat', 'stk'], loop: true }, land: { panels: ['land'] }, done: { panels: ['done'] } };
 const ORDER = ['send', 'wait', 'cook', 'stat', 'stk', 'land', 'done'];
@@ -152,7 +163,6 @@ const CSS = `
 .lw[data-rm] .aw-bgw{transform:none}
 .lw[data-paused] *{animation-play-state:paused!important}
 `;
-const HERO_CSS = '.lw-hero{position:absolute;inset:0;z-index:0;display:block;max-width:none;margin:0;pointer-events:none}.lw-hero .lw-screen{position:absolute;inset:0;margin:0;border:0;aspect-ratio:auto;background:transparent}';
 const MQ_CSS = '@media (prefers-reduced-motion: reduce){.lw *,.lw *::before,.lw *::after{animation:none!important;transition:none!important}.lw .aw-sweep,.lw .aw-sl,.lw .aw-spark,.lw .aw-leak,.lw .aw-flick,.lw .aw-lines{display:none!important}.lw .aw-bgw{transform:none}}';
 
 /* ---------- gallery ---------------------------------------------------------------------------------------------------------- */
@@ -190,7 +200,7 @@ function pick(inst, id) {   // chooses the piece: sets the image, the title, the
   const im = new Image(); im.onload = im.onerror = () => { if (inst.piece === id) inst.root.dataset.ready = '1'; }; im.src = url;
   return true;
 }
-function css() { if (!document.getElementById('lw-css')) { const st = document.createElement('style'); st.id = 'lw-css'; st.textContent = CSS + MQ_CSS + HERO_CSS; document.head.append(st); } }
+function css() { if (!document.getElementById('lw-css')) { const st = document.createElement('style'); st.id = 'lw-css'; st.textContent = CSS + MQ_CSS; document.head.append(st); } }
 function build(host, opts = {}) {
   css();
   const base = typeof opts.art === 'string' ? (opts.art.endsWith('/') ? opts.art : opts.art + '/') : BASE;
@@ -250,8 +260,9 @@ function go(inst, id, cut) {
   const sc = SCENE[inst.scene], first = !inst.panel;
   inst.panel = id; inst.idx = Math.max(0, (sc ? sc.panels : []).indexOf(id));
   const meta = PANEL[id], n = (inst.seen[id] = (inst.seen[id] ?? -1) + 1);
-  inst.tag.textContent = meta.tag;
-  inst.line.textContent = id === 'send' ? STAGE[inst.stage].say : meta.lines[n % meta.lines.length];
+  const tags = TAGS[inst.kind];
+  inst.tag.textContent = tags && id === 'send' ? tags[0] : tags && id === 'done' ? tags[1] : meta.tag;
+  inst.line.textContent = id === 'send' ? sayOf(inst, inst.stage) : id === 'done' && NOTES[inst.kind] ? NOTES[inst.kind] : meta.lines[n % meta.lines.length];
   inst.file.textContent = meta.file;
   inst.num.textContent = `${meta.n}/${ORDER.length}`;
   inst.screen.dataset.scene = inst.scene;
@@ -270,12 +281,12 @@ function render(inst) {
   const stepIdx = inst.steps.findIndex(([, ...scenes]) => scenes.includes(sc)), total = inst.steps.length;
   inst.root.querySelectorAll('.lw-steps li').forEach((li, i) => { li.dataset.s = i < stepIdx ? 'done' : i === stepIdx ? 'now' : 'todo'; li.querySelector('.lw-sr').textContent = i < stepIdx ? ', done' : i === stepIdx ? ', current step' : ', not yet'; if (i === stepIdx) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
   const waiting = sc === 'wait' || sc === 'prove' || sc === 'land';
-  const say = basic && waiting ? 'Waiting for your block to be proved and land on Ethereum.' : st.say;
+  const say = basic && waiting ? 'Waiting for your block to be proved and land on Ethereum.' : sayOf(inst, inst.stage);
   const eta = (basic ? waiting : (sc === 'wait' || sc === 'prove')) ? ETA : '';
   const paintStatus = () => { inst.status.innerHTML = `<b>STEP ${stepIdx + 1} OF ${total}</b><span class="lw-say"></span><span class="lw-eta"></span>`; inst.status.querySelector('.lw-say').textContent = say; inst.status.querySelector('.lw-eta').textContent = eta; };
   clearTimeout(inst.sayTm);
   if (inst.justShown) { inst.justShown = false; inst.sayTm = setTimeout(paintStatus, 120); } else paintStatus();
-  inst.note.textContent = sc === 'done' ? 'Your note is in the pool.' : 'It lands with the next block, proven and settled on Ethereum.';
+  inst.note.textContent = sc === 'done' ? (NOTES[inst.kind] || 'Your note is in the pool.') : 'It lands with the next block, proven and settled on Ethereum.';
   const panel = inst.forcePanel || (inst.rm ? RM_PANEL[sc] : SCENE[sc].panels[0]);
   go(inst, panel, inst.panel !== panel);
 }
@@ -292,39 +303,8 @@ function tickClock(inst) {
   inst.end = 0; inst.clock = setInterval(paint, 1000);
 }
 
-/* ---------- the hero: the same piece, moving, over its still (no window, no steps, no words) ---------------------------------------- */
-let HERO = null;
-function hero(host, { id, src } = {}) {
-  if (!host || !/^\d+$/.test(String(id)) || typeof src !== 'string' || !src.startsWith('/') || src.startsWith('//')) return null;
-  css();
-  if (HERO) { HERO.destroy(); HERO = null; }
-  const N = 12, strips = Array.from({ length: N }, (_, i) => `<div class="aw-ly aw-st" aria-hidden="true" style="clip-path:inset(${(i * 100 / N).toFixed(2)}% 0 ${(100 - (i + 1) * 100 / N).toFixed(2)}% 0)"></div>`).join('');
-  const root = el(`<div class="lw lw-hero" aria-hidden="true"><div class="lw-screen" data-scene="idle">
-    <div class="aw-world"><div class="aw-bgw"><div class="aw-ly base aw-art"></div>${strips}</div>
-    <div class="aw-ly aw-subj"><div class="aw-ly aw-head"></div></div><div class="aw-ly aw-sl s1"></div><div class="aw-ly aw-sl s2"></div><div class="aw-ly aw-sl s3"></div></div>
-    <div class="aw-lines"></div><div class="aw-sweep"></div><div class="aw-leak"></div><div class="aw-flick"></div></div></div>`);
-  root.style.setProperty('--art', `url("${src}")`);
-  const r = rng(Number(id) * 7919 + 13), L = [-.9, -.45, 0, .45, .9];
-  root.querySelectorAll('.aw-st').forEach((x) => { x.style.setProperty('--a', L[Math.floor(r() * 5)] + 'cqw'); x.style.setProperty('--b', L[Math.floor(r() * 5)] + 'cqw'); x.style.setProperty('--c', L[Math.floor(r() * 5)] + 'cqw'); });
-  const rm = () => { if (mq && mq.matches) root.dataset.rm = '1'; else delete root.dataset.rm; };
-  rm();
-  const pause = (p) => { if (p) root.dataset.paused = '1'; else delete root.dataset.paused; };
-  let off = false;
-  const onVis = () => pause(document.hidden || off);
-  document.addEventListener('visibilitychange', onVis);
-  if (mq && mq.addEventListener) mq.addEventListener('change', rm);
-  let io = null;
-  if ('IntersectionObserver' in window) { io = new IntersectionObserver((es) => { off = !es[es.length - 1].isIntersecting; onVis(); }); io.observe(root); }
-  host.append(root);
-  const im = new Image(); im.onload = () => { if (HERO && HERO.root === root) root.dataset.ready = '1'; }; im.src = src;   // until it has loaded the still shows alone
-  HERO = { host, root, id: String(id), destroy() { document.removeEventListener('visibilitychange', onVis); if (mq && mq.removeEventListener) mq.removeEventListener('change', rm); if (io) io.disconnect(); root.remove(); } };
-  return root;
-}
-
 const api = {
   version: VERSION,
-  /** Animates the still piece (`{ id, src }`, a same-origin path) inside `host`, a box the size of the art. A second call replaces the first. */
-  hero,
   stages: Object.keys(STAGE),
   panels: ORDER.slice(),
   get pieces() { return GAL && GAL.tokens ? GAL.tokens.length : 0; },
@@ -355,13 +335,15 @@ const api = {
     if (!S) api.mount();
     if (!S) return false;
     const inst = S, st = STAGE[key], prevScene = inst.stage ? STAGE[inst.stage].scene : null;
-    const same = inst.stage === key && !opts.panel && !inst.forcePanel;
+    const same = inst.stage === key && !opts.panel && !inst.forcePanel && (!opts.kind || opts.kind === inst.kind);
     if (same) return true;
     if (!inst.t0 || prevScene === 'done' || !prevScene) {   // a new wait starts: a new random piece (unless the page fixed one)
       inst.t0 = opts.since > 0 && opts.since < Date.now() ? Number(opts.since) : Date.now(); inst.end = 0; inst.seen = {};   // `since`: when the wait really began (a reload)
       if (inst.started && !inst.fixed) { const id = randToken(inst, inst.piece); if (id) pick(inst, id); }
       inst.started = true;
+      inst.kind = opts.kind || 'join';   // a new wait is what the caller says it is (a deposit when it does not say)
     }
+    if (opts.kind) inst.kind = opts.kind;
     if (inst.root.hidden) {
       inst.justShown = true; inst.offscreen = false; inst.paused = !!document.hidden; if (inst.paused) inst.root.dataset.paused = '1'; else delete inst.root.dataset.paused;
       if (inst.io) { inst.io.unobserve(inst.root); inst.io.observe(inst.root); }
@@ -387,12 +369,4 @@ const api = {
 };
 window.lunaWait = api;
 window.waitScene = api;
-// the hero of /spx/: the piece aeon-pick.js chose is animated in place (it fires `aeon:pick` on #aeon-stage; one that fired before this loaded is read from the stage)
-const stage = document.getElementById('aeon-stage');
-if (stage) {
-  const on = (id, src) => hero(stage, { id, src });
-  stage.addEventListener('aeon:pick', (e) => on(e.detail?.id, e.detail?.src));
-  const img = stage.querySelector('img');
-  if (stage.dataset.aeonId && img) on(stage.dataset.aeonId, new URL(img.currentSrc || img.src, location.href).pathname);
-}
 })();

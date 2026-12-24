@@ -236,6 +236,15 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-wei input { flex: 1; min-width: 0; padding: 9px 12px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 12px; }
 .sfc-wei button { padding: 0 16px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--kem); border-radius: 12px; cursor: pointer; }
 .sfc-wei small { display: block; margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--mute); }
+/* the wallet's own tacit2 address on Receive (wallet/tacit2-id.js) */
+.sfc-id h3 { display: flex; justify-content: space-between; gap: 8px; }
+.sfc-id .t2-net { color: var(--kem); letter-spacing: .08em; }
+.sfc-id code { display: block; margin: 0 0 8px; font: inherit; font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+.sfc-id .t2-row { justify-content: space-between; align-items: center; font-size: 12px; color: var(--mute); }
+.sfc-id .t2-row b { font-weight: 500; color: var(--ink); }
+.sfc-id .t2-row button { min-height: 30px; }
+.sfc-id textarea { display: block; box-sizing: border-box; width: 100%; margin: 8px 0 0; padding: 8px 10px; font: inherit; font-size: 11px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 12px; resize: vertical; }
+.sfc-inbox { margin: 10px 0 0; font-size: 12px; text-align: center; color: var(--mute); }
 .sfc-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
 .sfc-how button { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 54px; justify-content: center; padding: 8px 10px; font: inherit; font-size: 12.5px; text-align: left; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 12px; cursor: pointer; transition: border-color .2s ease, color .2s ease, background .2s ease; }
 .sfc-swaps { display: grid; gap: 6px; margin: 12px 0 0; font-size: 12.5px; }
@@ -259,7 +268,7 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc[data-move] :is(#sfc-amt-row, #sfc-pct, #sfc-how, #sfc-pay, #sfc-go, #sfc-line, #sfc-v1, .sfc-boost) { display: none !important; }
 .sfc[data-move] .sfc-fm { justify-content: flex-end; min-height: 48px; }
 /* a gift link's panel takes the form's place (and, for the one who opens a link, the tabs' too) */
-.sfc[data-gift] :is(#sfc-form, #sfc-line, #sfc-giftlink, #sfc-v1, #sfc-wei, .sfc-boost) { display: none !important; }
+.sfc[data-gift] :is(#sfc-form, #sfc-line, #sfc-giftlink, #sfc-v1, #sfc-wei, #sfc-id, .sfc-boost) { display: none !important; }
 .sfc[data-gift="claim"] :is(.sfc-tabs, #sfc-earn, #sfc-caps, #sfc-depth) { display: none !important; }
 .sfc-earn { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); font-size: 12px; }
 .sfc-earn h3 { margin: 0 0 6px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
@@ -299,7 +308,7 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-boost small.fine { margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--kem) 16%, transparent); font-size: 11px; line-height: 1.55; }
 .sfc-boost b { display: block; font: 500 11px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--kem); }
 .sfc:has(.sfc-tabs [data-tab="deposit"][aria-selected="true"]) .sfc-boost { display: block; }
-.sfc-line { margin: 10px 0 0; min-height: 20px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
+.sfc-line { margin: 10px 0 0; min-height: 38px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
 .sfc-say { display: flex; align-items: baseline; gap: 10px; margin: 12px 0 0; padding: 10px 12px; font-size: 12.5px; background: color-mix(in srgb, var(--ink) 4%, transparent); border-left: 2px solid var(--kem); overflow-wrap: anywhere; }
 .sfc-say:empty { display: none; }
 .sfc-say[data-bad] { border-left-color: var(--orange); }
@@ -439,6 +448,10 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 .sfc [data-tab][aria-selected="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, var(--card)); }
 @media (prefers-color-scheme: light) { .sfc [data-tab][aria-selected="true"] { background: var(--card); } }
 .sfc .sfc-caps { margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+/* its room is kept from the first paint, while the pools and then their prices are read (card.js, paintCaps): the form under it does not move as they arrive.
+   109px is the list with its total and its two rows; the bar stands where the total will be, to the pixel. */
+.sfc .sfc-caps[data-wait] { box-sizing: border-box; min-height: 109px; }
+.sfc-caps[data-wait]::before { content: ''; grid-column: 1 / -1; box-sizing: border-box; height: 30px; margin-bottom: 1px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); background: linear-gradient(color-mix(in srgb, var(--ink) 8%, transparent) 0 0) 0 4px / 44% 13px no-repeat; }
 .sfc .sfc-caps + .sfc-bal { margin-top: 8px; }
 @media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) > .hero { padding-top: 10px; } }
 /* style pass: the three notes in the card (caps, boost, points) share one radius, padding and gap; the hero's plate on a light page lines up with the copy's left edge */
@@ -449,17 +462,17 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/starfish/tracker.css?cb=0a38f378">
+<link rel="stylesheet" href="/starfish/tracker.css?cb=91ab2e9f">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js /route-nostr.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=69be6447">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=ba07dd6e">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=fb6d1cf2">
+<link rel="modulepreload" href="/starfish/card.js?cb=586aa85d">
 <link rel="modulepreload" href="/private-route.js?cb=63fdc8c2">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
@@ -467,7 +480,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=55f73af6">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=0c36c433">
+<link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=e9b94ff4">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=b2d664ca">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
@@ -495,7 +509,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <section class="sfc" id="sf-card" aria-labelledby="sfc-h">
   <div class="sfc-head"><h2 id="sfc-h">Private money</h2><span class="sfc-who" id="sfc-who"></span></div>
   <p class="sfc-depth" id="sfc-depth" hidden><i aria-hidden="true"></i>Anonymity set <b id="sfc-depth-n"></b> deposits</p>
-  <ul class="sfc-caps" id="sfc-caps" aria-label="Held in each pool" hidden></ul>
+  <ul class="sfc-caps" id="sfc-caps" aria-label="Held in each pool" data-wait></ul>
   <p class="sfc-capnote" id="sfc-capnote" hidden></p>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <p class="sfc-combine" id="sfc-combine" hidden><span id="sfc-combine-n"></span> <button type="button" class="sfc-mini" data-combine="1">Combine notes</button></p>
@@ -522,6 +536,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     <div class="sfc-how" id="sfc-out-eth" role="group" aria-label="What to receive" hidden><button type="button" data-out="" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg><b>Receive wstETH</b><small>as it is</small></button><button type="button" data-out="eth" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-eth"/></svg><b>Receive ETH</b><small>swapped on the way out</small></button></div>
     <div class="sfc-swaps" id="sfc-swaps" hidden></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div><div class="sfc-box-note"><button type="button" id="sfc-box-self" hidden>Complete with my wallet instead</button></div></div>
+    <p class="sfc-inbox" id="sfc-inbox" hidden></p>
     <div id="sfc-move" hidden></div>
     <div id="sfc-tornado" hidden></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
@@ -530,6 +545,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <button type="button" class="sfc-v1" id="sfc-giftlink" hidden>Send a gift link to someone with no wallet</button>
   <p class="sfc-say" id="sfc-say" role="status"></p>
   <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
+  <div class="sfc-wei sfc-id" id="sfc-id" hidden></div>
   <div class="sfc-wei" id="sfc-wei" hidden><h3>Get paid at your .wei name</h3><div><input id="sfc-name" placeholder="you.wei" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Your .wei name"><button type="button" id="sfc-name-go">Add</button></div><small>One transaction. It publicly puts your tacit2 address on your name; payments to it stay private.</small></div>
   <div class="sfc-boost" id="sfc-boost"><b>Early depositor boost</b> up to 5× points. It steps down as Starfish fills.</div>
   <a class="sfc-v1" id="sfc-v1" href="/starfish/wallet/" hidden>Coming from Tacit V1?</a>
@@ -646,8 +662,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=69be6447"></script>
-<script type="module" src="/starfish/card.js?cb=fb6d1cf2"></script>
-<script type="module" src="/starfish/glyphs.js?cb=0c36c433"></script>
+<script type="module" src="/starfish/glyphs.js?cb=b2d664ca" async></script>
+<script type="module" src="/starfish/tracker.js?cb=ba07dd6e"></script>
+<script type="module" src="/starfish/card.js?cb=586aa85d"></script>
 </body>
 </html>

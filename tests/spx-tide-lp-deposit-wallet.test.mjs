@@ -331,6 +331,15 @@ test('a refusal by LpDepositZap is told as what it means, never as a pool rate t
   await assert.rejects(run(2000n), (e) => e.said === true && e.dropped === true && want.TransferFromFailed.test(e.message) && !/pool rate|0x[0-9a-f]{8}|\{/.test(e.message));
 });
 
+test('a deposit too small for the fee names the fee in the slot\'s own decimals: a wrapped LP unit is 1e-12 LP, not 1e-8', async () => {
+  reset();
+  await assert.rejects(run(500n), (e) => /too small for the 0\.00001\d* ETH node fee\. Nothing was sent\./.test(e.message), 'an 18-decimal asset reads as before');
+  reset(); T.configure({ assets: [{ id: 1, key: 'spxlp', symbol: 'SPX/ETH LP', decimals: 22 }] });
+  await assert.rejects(run(500n), (e) => /too small for the 0\.000000001\d* SPX\/ETH LP node fee\. Nothing was sent\./.test(e.message), 'the wrapped slot names its fee in LP');
+  assert.equal(sentTx.length + signed.length, 0, 'nothing sent or signed');
+  T.configure({ assets: undefined });
+});
+
 test('the Tide config names the LP zaps and tokens by slot, and a deposit with no LpDepositZap in the deployment is refused', () => {
   const src = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8');
   assert.match(src, /lpZaps: Object\.fromEntries/); assert.match(src, /lpTokens: Object\.fromEntries/);
