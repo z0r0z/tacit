@@ -1105,19 +1105,16 @@ async function combineNotes(id) {
     say(plain(e), { bad: true });
   } finally { free(); }
 }
-// How much each pool holds against its cap, from the same public state read as the yield rows.
-// The core's own "no cap" value is the u64 maximum; a pool with it shows no row. Compared as BigInt: Number cannot hold 2^64-1 exactly.
-const NO_CAP = (1n << 64n) - 1n;
-const hasCap = (cap) => /^\d+$/.test(String(cap)) && BigInt(cap) > 0n && BigInt(cap) < NO_CAP;
+// What each pool holds: the total in the core, one row per asset. Caps are gone, so there is no limit to show.
 function paintCaps() {
   const el = $('sfc-caps');
   const n = (x) => (x >= 1e4 ? `${+(x / 1e3).toFixed(1)}k` : x >= 100 ? String(Math.round(x)) : String(+x.toPrecision(x < 1 ? 2 : 3)));
-  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8, cap: Number(p.cap) / 1e8, capRaw: p.cap })).filter((r) => r.a && hasCap(r.capRaw) && Number.isFinite(r.have));
+  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8 })).filter((r) => r.a && Number.isFinite(r.have));
   el.hidden = !rows.length;
-  const html = rows.map((r) => `<li class="a-${r.a.key}"><svg aria-hidden="true"><use href="#tk-${r.a.key}"/></svg><span><b>${n(r.have)}</b> / ${n(r.cap)} ${r.a.symbol}<i style="--p:${Math.min(100, (r.have / r.cap) * 100).toFixed(1)}%"></i></span></li>`).join('');
+  const html = rows.map((r) => `<li class="a-${r.a.key}"><svg aria-hidden="true"><use href="#tk-${r.a.key}"/></svg><span><b>${n(r.have)}</b> ${r.a.symbol}</span></li>`).join('');
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
   const note = $('sfc-capnote');
-  if (note) note.hidden = !note.dataset.on || el.hidden;
+  if (note) note.hidden = true;
 }
 
 // The token dropdown. Its options carry data-asset, so a choice goes through the card's click handler like any other.
@@ -1399,4 +1396,4 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   card.hidden = true;
 }
 
-export { actsHtml, hasCap, roundHasRoom };
+export { actsHtml, roundHasRoom };
