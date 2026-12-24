@@ -21,6 +21,8 @@ for (const file of pages) {
   const html = await readFile(file, 'utf8');
   for (const match of html.matchAll(/<link\b[^>]*\brel="preload"[^>]*\bas="font"[^>]*>/gi)) {
     if (!secondary.test(match[0])) continue;
+    // the Starfish page's headline is set in it (`h1.mark b`), so there it is the first paint
+    if (file.endsWith('/starfish/index.html') && /400i/.test(match[0]) && /h1\.mark b \{[^}]*font-style: italic/.test(html)) continue;
     low++;
     assert.match(match[0], /\bfetchpriority="low"/i, `${file}: secondary font competes with the first paint`);
   }
