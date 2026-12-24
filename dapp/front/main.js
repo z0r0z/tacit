@@ -1972,7 +1972,7 @@ document.addEventListener('click', (e) => {
 });
 const S = { address: null, wallet: null, provider: null, key: null, acct: null, pay: null };
 const PV2 = { remount: null }; // the pool v2 card, mounted again when the sign-in changes
-const TIDE_P = { look: null }; // the Tide Pool panel on /spx/ (and /pepe/), drawn again when the sign-in changes
+const TIDE_P = { look: null }; // the Tide Pool panel on /spx/ (and /pepe/, and /bold/'s), drawn again when the sign-in changes
 const SWC = { el: null, card: null, p: null, ask: null, url: false, keyw: new Set() };
 const PQK = { pub: null, p: null, v: null };
 const pqReady = () => {
@@ -3237,7 +3237,7 @@ function paintPfPage() {
 const SEC_TITLE = { payments: 'payments', defi: 'defi', tac: '$TAC', chains: 'chains', menu: 'more' };
 function viewTitle() {
   const sec = (document.documentElement.dataset.sec || '').split('/')[0];
-  document.title = `tacit ${SEC_TITLE[sec] || (PFP.on ? 'portfolio' : TACP.on ? 'TAC' : document.documentElement.dataset.page === 'spx' ? 'SPX' : document.documentElement.dataset.page === 'pepe' ? 'PEPE' : 'defi')}`;
+  document.title = `tacit ${SEC_TITLE[sec] || (PFP.on ? 'portfolio' : TACP.on ? 'TAC' : document.documentElement.dataset.page === 'spx' ? 'SPX' : document.documentElement.dataset.page === 'pepe' ? 'PEPE' : document.documentElement.dataset.page === 'bold' ? 'BOLD' : 'defi')}`;
 }
 function secView() {
   const sec = document.documentElement.dataset.sec || '';
@@ -17127,6 +17127,16 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=2a
   };
   if (await m.tideLive().catch(() => false)) return start();
   const t = setInterval(async () => { if (!document.hidden && await m.tideLive().catch(() => false)) { clearInterval(t); start().catch(() => {}); } }, 90e3);
+}).catch(() => {});
+// The BOLD page (/bold/, bold/bold.js): BOLD in the Tide Pool's BOLD slot, entered and taken out directly. This page hands it the sign-in: its Tide Pool keys (the v2 root,
+// as pool v2 takes it) and the connected Ethereum wallet. Drawn again when the sign-in changes.
+if (document.documentElement.dataset.page === 'bold') import('/bold/bold.js?cb=3cc007b9').then(async (m) => {
+  const [r, cr] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js')]);
+  const root = document.getElementById('bold-tide');
+  if (!root) return;
+  const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider };
+  TIDE_P.look = () => m.mountBold(root, host);
+  TIDE_P.look();
 }).catch(() => {});
 if (document.documentElement.dataset.page === 'spx') {
   const SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c';
