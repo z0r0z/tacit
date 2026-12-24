@@ -11,7 +11,7 @@
 // Why the approval is given inside the wallet's confirmation: the shared wallet pays an asset-3 deposit from an allowance the chain already holds when there is one (its
 // first choice), and the Tide Pool takes deposits only that way. So the allowance is made exact and waited for before the wallet proves, and the wallet then sends the deposit
 // to the chain itself. A Permit2 or zap allowance the account has elsewhere is never used.
-import { TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=30d13d25';
+import { TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=f57ce95a';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=9a5fd2c5';
 
 export const SLOT = 3;
@@ -218,7 +218,7 @@ export function mountBold(root, host) {
         const w = await wallet();
         const [b, s] = await Promise.all([w.balances(), w.sendable(SLOT).catch(() => ({ send: 0n }))]);
         S.mine = BigInt(b?.[SLOT] || 0); S.max = BigInt(s?.send || 0n);
-        await refreshDeposits(S, h, w, SLOT);
+        await refreshDeposits(S, h, w, SLOT, paint);
       } else { S.mine = null; S.max = 0n; S.refunds = []; S.reviews = []; S.refundWallet = null; }
       S.readFail = false;
     } catch { S.readFail = true; }

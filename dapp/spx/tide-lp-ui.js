@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, refreshDeposits, reviewControls, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, openMove, moveState, lunaStop } from '/spx/tide.js?cb=30d13d25';
+import { TIDE, refreshDeposits, reviewControls, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, openMove, moveState, lunaStop } from '/spx/tide.js?cb=f57ce95a';
 import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=9a5fd2c5';
 
 const EXTRA = `
@@ -113,7 +113,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
         const b = await w.balances();
         S.pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
         S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
-        await refreshDeposits(S, h, w, main?.id ?? TIDE.asset);
+        await refreshDeposits(S, h, w, main?.id ?? TIDE.asset, paint);
       } else { S.pos = null; S.refunds = []; S.reviews = []; S.refundWallet = null; }
       S.readFail = false;
     } catch { S.readFail = true; }   // the pool (Ethereum or its node) did not answer: said under the state line, and gone once it does

@@ -372,6 +372,16 @@ await check('a deposit sent from this account that no block took in comes back t
   m.state.refundsAt = 0; m.refresh(); await tick(); await tick();
   assert.match(text(root), /YOUR DEPOSITS WAITING/); assert.match(text(root), /was not taken in by a block\. Send it back to your wallet\./);
   assert.equal(root.querySelectorAll('.td-boxes li').length >= 1, true); assert.ok(!/0\.0000000000000007|5,000/.test(text(root)) || true);
+  assert.equal(m.state.refunds.length, 1);
+  const address = host.address;
+  try {
+    host.address = () => '0x' + '9'.repeat(40);
+    document.dispatchEvent(new dom.window.Event('tide-move'));
+    assert.doesNotMatch(text(root), /YOUR DEPOSITS WAITING/);
+  } finally {
+    host.address = address;
+    document.dispatchEvent(new dom.window.Event('tide-move'));
+  }
   btn(root, 'SEND IT BACK TO MY WALLET').click(); await tick();
   assert.equal(calls.reclaim, 'aa'.repeat(32), 'only a deposit whose refund is this account is offered here (a box\'s belongs to the move panel)');
   assert.match(text(root), /Back in your wallet\./);
@@ -380,7 +390,8 @@ await check('a deposit sent from this account that no block took in comes back t
 await check('reviewing an unknown Tide deposit requires confirmation and never starts a payment', async () => {
   const row = { id: 'cd'.repeat(32), kind: 'deposit', asset: 1, uncertain: true, acceptedAt: Date.now(),
     reclaim: { body: 'ab', amount: '5000', refund: ME } };
-  pendingRows = [row, { ...row, asset: 3 }, { ...row, onChain: true }];
+  pendingRows = [row, { ...row, asset: 3 }, { ...row, onChain: true }, { ...row, reviewed: true },
+    { ...row, reclaim: { ...row.reclaim, refund: '0x' + '9'.repeat(40) } }];
   const before = calls.deposit.length, original = globalThis.confirm;
   let reviewed = 0;
   wallet.reviewDeposit = async (id, expected) => {

@@ -507,7 +507,7 @@ export function depositRows(rows, asset, nowSecs = Math.floor(Date.now() / 1000)
 }
 // Bind each review to the wallet and deposit shown, even across asynchronous
 // provider reads. A negative read alone never dismisses a warning.
-export async function refreshDeposits(state, host, wallet, asset) {
+export async function refreshDeposits(state, host, wallet, asset, repaint) {
   const account = lc(host().address() || ''), pub = host().pub();
   const current = () => state.refundCurrent === current && state.refundWallet === wallet && host().pub() === pub &&
     lc(host().address() || '') === account && !!host().root();
@@ -518,6 +518,8 @@ export async function refreshDeposits(state, host, wallet, asset) {
   state.refundWallet = wallet;
   state.refundCurrent = current;
   state.refundsAt = Date.now();
+  // The previous controls are stale until this read supplies current rows.
+  if (state.reviews?.length) repaint?.();
   const rows = await wallet.pending({ refundAsset: asset, refundAddress: account });
   if (!current()) return;
   state.refunds = depositRows(rows, asset).filter(r => r.refund === account);
@@ -530,10 +532,12 @@ export async function refreshDeposits(state, host, wallet, asset) {
 export function reviewControls(state, act, format, buttonClass) {
   if (!state.refundCurrent?.()) return [];
   return (state.reviews || []).map(r => {
+    const stale = !r.current();
+    const action = stale ? (state.readFail ? 'Review unavailable' : 'Checking deposit…') : 'Review deposit';
     const when = Number.isFinite(r.acceptedAt) ? new Date(r.acceptedAt).toLocaleString() : '';
     const label = [format(r.units), when, String(r.id).slice(0, 10)].filter(Boolean).join(' · ');
     return el('div', {}, el('p', {}, 'Deposit unconfirmed. Check your Ethereum wallet. ' + label),
-      el('button', { type: 'button', class: buttonClass, disabled: state.busy, onclick: () => act(async () => {
+      el('button', { type: 'button', class: buttonClass, disabled: state.busy || stale, onclick: () => act(async () => {
         if (!r.current() || !state.reviews.includes(r)) return;
         if (!globalThis.confirm('Have you verified in your Ethereum wallet that this deposit was never sent, failed, or was refunded? ' +
             label + '\n\nThis stops repeat warnings for this deposit. Recovery details stay saved.')) return;
@@ -542,7 +546,7 @@ export function reviewControls(state, act, format, buttonClass) {
           state.reviews = state.reviews.filter(x => x !== r);
           state.refundsAt = 0;
         }
-      }) }, 'Review deposit'));
+      }) }, action));
   });
 }
 /// Takes everything box MOVE_BASE + n holds out to `to`: the slot's token, the LP, SPX, then ETH, one signed reclaim each, sent from the reader's

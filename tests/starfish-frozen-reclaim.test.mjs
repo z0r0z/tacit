@@ -128,16 +128,25 @@ test('an uncertain deposit can be recovered without clearing the proof or author
   const options = { refundAsset: 1, refundAddress: reclaim.refund };
   const [other] = await adapter.pending({ ...options, refundAsset: 3 });
   assert.ok(!other.reclaimNow);
+  const different = '0x' + 'cc'.repeat(20);
+  const [foreign] = await adapter.pending({ ...options, refundAddress: different });
+  assert.equal(foreign.onChain, undefined);
   const [held] = await adapter.pending(options);
   assert.equal(held.onChain, true);
   assert.equal(held.reclaimNow, true);
   const expected = { asset: 1, account: reclaim.refund, body: reclaim.body, acceptedAt: row.acceptedAt, current: () => true };
-  for (const change of [{ current: () => false }, { asset: 3 }, { body: 'different' }, { acceptedAt: 0 }]) {
+  for (const change of [{ current: () => false }, { account: different }, { asset: 3 }, { body: 'different' }, { acceptedAt: 0 }]) {
     await assert.rejects(adapter.reviewDeposit(row.id, { ...expected, ...change }), /Refresh/);
   }
   assert.deepEqual(JSON.parse(store.get(key)), [row]);
   await adapter.reviewDeposit(row.id, expected);
   assert.deepEqual(JSON.parse(store.get(key)), [{ ...row, reviewed: true }]);
+  await assert.rejects(adapter.reviewDeposit(row.id, expected), /Refresh/);
+  const oldTime = madeAt;
+  t.after(() => { madeAt = oldTime; frozen = false; });
+  madeAt = Math.floor(Date.now() / 1000) - 60;
+  assert.equal((await adapter.pending(options))[0].reclaimNow, false);
+  frozen = true;
   assert.equal((await adapter.pending(options))[0].reclaimNow, true);
   assert.equal(sent, before);
 });

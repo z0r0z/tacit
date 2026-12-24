@@ -265,3 +265,66 @@ test('amounts, deposits waiting for a block, and the page\'s own record of what 
   assert.match(B.stageText({ kind: 'exit', stage: 'done', box: ME }), /^Landed on Ethereum\. The BOLD is paid to 0x5a5a…5a5a\.$/);
   assert.equal(B.approveData(25n * 10n ** 18n), '0x095ea7b3' + CHAIN.slice(2).padStart(64, '0') + word(25n * 10n ** 18n));
 });
+
+test('mounted BOLD disables review during a refresh and discards a reply after an account switch', { timeout: 5000 }, async t => {
+  reset();
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const { window } = new JSDOM('<main></main>');
+  globalThis.document = window.document;
+  t.mock.method(globalThis, 'setInterval', () => 0);
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.__tacitTide;
+    delete globalThis.confirm;
+    window.close();
+    reset();
+  });
+  const row = { id: 'original', kind: 'deposit', asset: B.SLOT, uncertain: true,
+    reclaim: { amount: '100000000', refund: ME, body: 'ab' } };
+  let account = ME, confirms = 0;
+  globalThis.confirm = () => { confirms++; return false; };
+  const wallet = { balances: async () => ({}), sendable: async () => ({ send: 0n }), pending: async () => [row] };
+  globalThis.__tacitTide = { chain: { read }, walletFactory: { forRoot: () => wallet },
+    nodeFetch: async () => ({ ok: false }) };
+  const root = document.querySelector('main');
+  const panel = B.mountBold(root, { pub: () => 'pub', address: () => account, root: () => true });
+  const button = label => [...root.querySelectorAll('button')].find(b => b.textContent === label);
+  await new Promise(resolve => {
+    const observer = new window.MutationObserver(() => {
+      if (panel.state.reviews?.length || panel.state.readFail) { observer.disconnect(); resolve(); }
+    });
+    observer.observe(root, { childList: true, subtree: true });
+  });
+  assert.equal(button('Review deposit')?.disabled, false, root.textContent);
+  const refresh = async () => {
+    let release, started;
+    const ready = new Promise(resolve => { started = resolve; });
+    wallet.pending = () => new Promise(resolve => { release = resolve; started(); });
+    panel.state.refundsAt = 0;
+    const done = panel.look();
+    await ready;
+    const checking = button('Checking deposit…');
+    assert.equal(checking?.disabled, true);
+    checking.click();
+    assert.equal(confirms, 0);
+    return async rows => { release(rows); await done; };
+  };
+  const finish = await refresh();
+  await finish([row]);
+  assert.equal(button('Review deposit')?.disabled, false);
+  wallet.pending = async () => { throw Error('offline'); };
+  panel.state.refundsAt = 0;
+  await panel.look();
+  assert.equal(button('Review unavailable')?.disabled, true);
+  wallet.pending = async () => [row];
+  panel.state.refundsAt = 0;
+  await panel.look();
+  assert.equal(button('Review deposit')?.disabled, false);
+  const finishOld = await refresh();
+  account = '0x' + 'cc'.repeat(20);
+  await finishOld([{ ...row, id: 'late' }]);
+  assert.equal(button('Review deposit'), undefined);
+  assert.ok(!panel.state.reviews.some(r => r.id === 'late'));
+  assert.ok(!panel.state.refunds.some(r => r.id === 'late'));
+  assert.equal(confirms, 0);
+});
