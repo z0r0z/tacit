@@ -497,6 +497,21 @@ await check('a lock or another wallet clears what was on the panel: the last one
   assert.doesNotMatch(text(root), /YOUR POOL ADDRESS/); assert.doesNotMatch(text(root), /YOUR EXITS/); assert.equal(to.value, '');
   who = 'pubkey0123456789abcdef'; m.refresh(); await tick();
 });
+await check('a balance that arrives after another wallet took over is never drawn: the look that asked for it belongs to the last one', async () => {
+  const was = wallet.balances, gate = {}, seen = [];
+  wallet.balances = () => { const mine = who; return new Promise((ok) => { (gate[mine] ||= []).push(() => ok({ 1: mine === 'pubkey0123456789abcdef' ? '777000000000' : '300000000000', 2: '0', 3: '0', 4: '0' })); }); };
+  const eye = new dom.window.MutationObserver(() => seen.push(text(root))); eye.observe(root, { childList: true, subtree: true, characterData: true });
+  const let_ = async (k) => { for (const go of gate[k]?.splice(0) || []) go(); await tick(); };
+  try {
+    m.refresh(); await tick();
+    who = 'another0123456789abcdef'; m.refresh(); await tick();
+    assert.ok(gate.pubkey0123456789abcdef?.length && gate.another0123456789abcdef?.length, 'both looks are waiting for a balance');
+    await let_('pubkey0123456789abcdef'); m.refresh(); await tick();
+    assert.ok(![text(root), ...seen].some((t) => /0\.777/.test(t)), 'the last wallet’s position is not on the panel, not even for a moment');
+    await let_('another0123456789abcdef');
+    assert.match(text(root), /≈ 0\.3 LP|≈ 0\.3000 LP/, 'the wallet that is here sees its own');
+  } finally { eye.disconnect(); wallet.balances = was; who = 'pubkey0123456789abcdef'; await let_('another0123456789abcdef'); await let_('pubkey0123456789abcdef'); m.refresh(); await tick(); }
+});
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
   assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));
