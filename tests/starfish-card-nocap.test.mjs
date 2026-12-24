@@ -97,6 +97,19 @@ test('a mix of capped and uncapped assets: all four totals show', async () => {
   assert.ok(rows().every(absurd));
 });
 
+test('the total in dollars: priced from ETH, wstETH, TAC and DAI together, and hidden until every price is read', async () => {
+  await load(FINITE);
+  const px = { tacEth: 0.0004, wstEth: 1.2, daiPerEth: 1500 };
+  const pools = [{ key: 'eth', have: 100 }, { key: 'wsteth', have: 10 }, { key: 'tac', have: 500000 }, { key: 'dai', have: 150000 }].map((r) => ({ a: { key: r.key }, have: r.have }));
+  // 100 + 10 x 1.2 + 500,000 x 0.0004 + 150,000 / 1,500 = 100 + 12 + 200 + 100 = 412 ETH, at 1,500 DAI each
+  assert.equal(Math.round(lib.tvlUsd(pools, px)), 412 * 1500);
+  assert.equal(lib.tvlUsd(pools, null), null);
+  assert.equal(lib.tvlUsd([], px), null);
+  assert.equal(lib.usdText(412 * 1500), '$618k');
+  assert.equal(lib.usdText(2_340_000), '$2.34M');
+  assert.equal(lib.usdText(5400), '$5,400');
+});
+
 const round1 = { number: 3, opened: 1, start: 3, end: 2, roomEth: 150, filledEth: 40 };
 test('a round with room: the bar and the filled line, as before', async () => {
   await load(FINITE, round1);
