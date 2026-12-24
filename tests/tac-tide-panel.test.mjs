@@ -257,7 +257,7 @@ await check('EXIT to ETH, TAC or LP: the quote is slot 4\'s zap\'s quoteOut, the
   assert.ok(qo.length >= 2, 'the payout was quoted by slot 4\'s zap');
   assert.ok(reads.some((r) => r[0] === 'read' && r[1] === S4.exitBoxes && r[2] === sel.boxOf), 'the box was asked of slot 4\'s exit boxes');
   const recs = L.readExits(PUB, globalThis.localStorage); assert.equal(recs.at(-1).slot, 4); assert.equal(recs.at(-1).box, to); assert.equal(recs.at(-1).terms?.kind ?? L.exitTerms(recs.at(-1)).kind, L.KIND.token);
-  assert.match(text(root), /Exit: at least 10\.98 TAC/); assert.ok(btn(root, 'SETTLE'), 'the exit waits to be settled');
+  assert.match(text(root), /Exit: at least 10\.98 TAC/); assert.ok(btn(root, 'SETTLE ONCE IT LANDS')?.disabled, 'the exit is listed, and cannot be settled before its block lands');
 });
 await check('the in-flight list shows slot 4\'s spends only: a slot-1 or slot-2 deposit filed by the SPX or PEPE page is not shown here', async () => {
   const w = root.querySelector('[data-tide-wait]'), before = w.querySelectorAll('.td-wait-row').length;
