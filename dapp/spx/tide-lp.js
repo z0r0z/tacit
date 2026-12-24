@@ -499,6 +499,19 @@ export async function lpWorth(c, dep, slot, lp, sel) {
   const wethFirst = BigInt(dep.weth) < BigInt(slot.token);
   return { eth: l * asWord(r, wethFirst ? 0 : 1) / ts, token: l * asWord(r, wethFirst ? 1 : 0) / ts };
 }
+/// A reader for one look at the pool: over `c`, each read (a method with its arguments, or a `read` of a contract) is asked once and its answer shared by everything in that look. One that fails is forgotten, so whoever asks next asks again. Make a new one for each look: an answer is never carried to the next.
+export function onceReader(c) {
+  const got = new Map();
+  const ask = (key, go) => {
+    if (!got.has(key)) { const p = Promise.resolve().then(go); got.set(key, p); p.catch(() => got.delete(key)); }
+    return got.get(key);
+  };
+  const keyOf = (method, params) => JSON.stringify([method, params]);
+  return {
+    rpc: (method, params = []) => ask(keyOf(method, params), () => c.rpc(method, params)),
+    read: (to, data) => ask(keyOf('read', [to, data]), () => c.read(to, data)),
+  };
+}
 // ---- yield and totals: read from Ethereum, nothing assumed ---------------------------------------------------------------------------------------
 const isqrt = (n) => { if (n < 2n) return n; let x = n, y = (x + 1n) >> 1n; while (y < x) { x = y; y = (x + n / x) >> 1n; } return x; };
 /// What one LP token of a Uniswap V2 pair is worth in the pair's own terms, x 1e18: sqrt(reserve0 * reserve1) / totalSupply. With nobody adding or removing liquidity it grows only by the swap fees.
@@ -687,10 +700,10 @@ export function waitText(stage, { kind = 'join', error = '', stale = false, miss
 export async function poolLive(c, dep, sel) {
   try {
     if (!isAddr(dep.chain)) return false;
-    const code = await c.rpc('eth_getCode', [dep.chain, 'latest']);
+    // asked together, so they share the private route's envelope: one round trip, not three
+    const [code, height, state] = await Promise.all([c.rpc('eth_getCode', [dep.chain, 'latest']), c.read(dep.chain, `0x${sel.height}`), c.read(dep.chain, `0x${sel.state}`)]);
     if (!code || code === '0x' || String(code).length < 4) return false;
-    asWord(await c.read(dep.chain, `0x${sel.height}`));
-    asWord(await c.read(dep.chain, `0x${sel.state}`));
+    asWord(height); asWord(state);
     return true;
   } catch { return false; }
 }

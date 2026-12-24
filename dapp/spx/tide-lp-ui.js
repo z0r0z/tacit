@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=bc12348b';
-import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=f77b4f5f';
+import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=9236652c';
+import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=88916f4d';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -106,45 +106,76 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   };
 
   // ---- reads --------------------------------------------------------------------------------------------------------------------------------
+  // the yield is a week of the pair's own history, read again every ten minutes. A page opened again within those ten minutes starts from the figure this browser read last (a public number,
+  // kept under the pool's address and slot), as a page left open does
+  const YIELD_EVERY = 600e3, yieldKey = main ? `tacit-tide-apr:${String(dep.chain || '').toLowerCase()}:${main.id}` : '';
+  const rate = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  function keptYield() {
+    try {
+      const k = JSON.parse(globalThis.localStorage.getItem(yieldKey) || 'null'), age = Date.now() - Number(k?.at);
+      if (!(age >= 0 && age < YIELD_EVERY) || !rate(k.apr) || !rate(k.days) || !(k.rule == null || rate(k.rule))) return;
+      S.yld = { apr: k.apr, days: k.days }; S.rule = k.rule == null ? null : { apr: k.rule }; S.yAt = Number(k.at);
+    } catch { /* no storage here, or not ours: it is read */ }
+  }
+  const keepYield = () => { try { if (S.yld) globalThis.localStorage.setItem(yieldKey, JSON.stringify({ apr: S.yld.apr, days: S.yld.days, rule: S.rule?.apr ?? null, at: S.yAt })); } catch { /* no storage here */ } };
+  // the hero's own yield figure, written as soon as it is known
+  const heroYield = () => { const hero = aprId && document.getElementById(aprId), apr = S.yld ? S.yld.apr + (S.rule?.apr || 0) : null; if (hero && apr != null) hero.textContent = apr < 0.001 ? '<0.1' : (apr * 100).toFixed(apr < 0.1 ? 1 : 0); };
+  // for the page's own headline (the yield and total): the same numbers, once per look, when all of them are in, as a bubbling `tide-yield` event and as globalThis.__tideYield
+  function headline() {
+    try {
+      const detail = { apr: S.yld ? S.yld.apr + (S.rule?.apr || 0) : null, swapApr: S.yld?.apr ?? null, ruleApr: S.rule?.apr ?? null, days: S.yld?.days ?? null, token: S.total?.worth.token ?? null, eth: S.total?.worth.eth ?? null, units: S.total?.units ?? null };
+      globalThis.__tideYield = detail; document.dispatchEvent(new (document.defaultView?.CustomEvent || globalThis.CustomEvent)('tide-yield', { detail }));
+    } catch { /* a headline that is not listening */ }
+  }
+  // One look at the pool: its parts are read side by side through one reader (nothing is asked twice), and each is drawn as it lands, so what the pool holds and what the reader holds never
+  // wait on a week of history.
   async function look() {
     if (S.busy) return paint();
     try {
       S.sel ||= await selectors();
       S.d ||= await import('/vendor/tacit-deps.min.js');
-      if (main) {
-        // the yield is a week of the pair's own history (read from Ethereum, every ten minutes); what the pool holds is read each time
-        if (Date.now() - S.yAt > 600e3) { S.yAt = Date.now(); [S.yld, S.rule] = await Promise.all([swapFeeApr({ c: chainOf(), slot: main, sel: S.sel }).catch(() => null), ruleApr({ c: chainOf(), dep, slot: main, sel: S.sel }).catch(() => null)]); }
-        S.total = await poolTotal({ c: chainOf(), dep, slot: main, sel: S.sel }).catch(() => null);
-        S.uw = await lpPerUnitOf(chainOf(), main, S.sel).then((per) => lpWorth(chainOf(), dep, main, per * SAMPLE, S.sel)).catch(() => S.uw);
-        // for the page's own headline (the hero's yield and total): the same numbers, once per read, as a bubbling `tide-yield` event and as globalThis.__tideYield
-        try {
-          const detail = { apr: S.yld ? S.yld.apr + (S.rule?.apr || 0) : null, swapApr: S.yld?.apr ?? null, ruleApr: S.rule?.apr ?? null, days: S.yld?.days ?? null, token: S.total?.worth.token ?? null, eth: S.total?.worth.eth ?? null, units: S.total?.units ?? null };
-          globalThis.__tideYield = detail; { const hero = aprId && document.getElementById(aprId); if (hero && detail.apr != null) hero.textContent = detail.apr < 0.001 ? '<0.1' : (detail.apr * 100).toFixed(detail.apr < 0.1 ? 1 : 0); } document.dispatchEvent(new (document.defaultView?.CustomEvent || globalThis.CustomEvent)('tide-yield', { detail }));
-        } catch { /* a headline that is not listening */ }
-      }
-      if (main?.lpZap) {
-        S.lpLive = await lpZapLive(chainOf(), dep, main, S.sel);
-        if (!S.lpLive && S.pay === 'lp') S.pay = 'eth';
-        S.hold = S.lpLive && h().address() ? await lpHolding(chainOf(), main, h().address(), S.lpLive.per, S.sel).catch(() => null) : null;
-      }
-      if (h().pub()) S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
-      if (h().pub() && h().root()) {
-        const w = (await loadWallet(h())).forRoot(h().root());
-        const posStart = Date.now();
-        const b = await w.balances();
-        S.pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
-        S.posAt = posStart;
-        S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
-        // the whole position as the slot's token alone: what the zap would pay for it, its ETH side swapped too
-        const held = main ? S.pos.find((p) => p.slot.id === main.id)?.units || 0n : 0n;
-        S.tokPos = held > 0n ? await refBlock(chainOf()).then(({ ref }) => quoteAt(chainOf(), main, held * UNIT, KIND.token, ref, S.sel)).catch(() => null) : null;
-        // what has been paid to the reader's receiving addresses: each look while RECEIVE is open, every five minutes otherwise
-        if (canReceive && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) { S.inboxAt = Date.now(); await readInbox(w, chainOf(), main.id).then((x) => { S.inbox = x; S.inErr = ''; }).catch(() => { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }); }
-        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w, undefined, main?.id ?? TIDE.asset).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
-      } else { S.pos = null; S.refunds = []; S.inbox = null; S.inboxAt = 0; S.tokPos = null; }
-      S.readFail = false;
+      const c = onceReader(chainOf());
+      const parts = await Promise.allSettled([...(main ? [Promise.all([lookTotal(c), lookYield(c)]).then(headline)] : []), ...(main?.lpZap ? [lookLp(c)] : []), lookMine()]);
+      S.readFail = parts.some((x) => x.status === 'rejected');
     } catch { S.readFail = true; }   // the pool (Ethereum or its node) did not answer: said under the state line, and gone once it does
     paint();
+  }
+  async function lookTotal(c) {
+    // the unit's price and the pair's reserves, which both figures need: asked with the pool's own balance, not after it
+    lpPerUnitOf(c, main, S.sel).catch(() => {}); lpWorth(c, dep, main, 1n, S.sel).catch(() => {});
+    [S.total, S.uw] = await Promise.all([poolTotal({ c, dep, slot: main, sel: S.sel }).catch(() => null),
+      lpPerUnitOf(c, main, S.sel).then((per) => lpWorth(c, dep, main, per * SAMPLE, S.sel)).catch(() => S.uw)]);
+    paint();
+  }
+  async function lookYield(c) {
+    if (Date.now() - S.yAt <= YIELD_EVERY) return;
+    S.yAt = Date.now();
+    [S.yld, S.rule] = await Promise.all([swapFeeApr({ c, slot: main, sel: S.sel }).catch(() => null), ruleApr({ c, dep, slot: main, sel: S.sel }).catch(() => null)]);
+    keepYield(); heroYield(); paint();
+  }
+  async function lookLp(c) {
+    S.lpLive = await lpZapLive(c, dep, main, S.sel);
+    if (!S.lpLive && S.pay === 'lp') S.pay = 'eth';
+    S.hold = S.lpLive && h().address() ? await lpHolding(c, main, h().address(), S.lpLive.per, S.sel).catch(() => null) : null;
+    paint();
+  }
+  // what the reader holds: its own reads, always asked afresh
+  async function lookMine() {
+    if (h().pub()) S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
+    if (h().pub() && h().root()) {
+      const w = (await loadWallet(h())).forRoot(h().root());
+      const posStart = Date.now();
+      const b = await w.balances();
+      S.pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
+      S.posAt = posStart;
+      S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
+      // the whole position as the slot's token alone: what the zap would pay for it, its ETH side swapped too
+      const held = main ? S.pos.find((p) => p.slot.id === main.id)?.units || 0n : 0n;
+      S.tokPos = held > 0n ? await refBlock(chainOf()).then(({ ref }) => quoteAt(chainOf(), main, held * UNIT, KIND.token, ref, S.sel)).catch(() => null) : null;
+      // what has been paid to the reader's receiving addresses: each look while RECEIVE is open, every five minutes otherwise
+      if (canReceive && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) { S.inboxAt = Date.now(); await readInbox(w, chainOf(), main.id).then((x) => { S.inbox = x; S.inErr = ''; }).catch(() => { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }); }
+      if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w, undefined, main?.id ?? TIDE.asset).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
+    } else { S.pos = null; S.refunds = []; S.inbox = null; S.inboxAt = 0; S.tokPos = null; }
   }
   const arriving = () => {
     let u = 0n;
@@ -440,7 +471,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const lastText = (d) => (d >= 1.5 ? `${Math.round(d)} days` : d >= 0.75 ? 'day' : `${Math.max(1, Math.round(d * 24))} hours`);
     statsBox.replaceChildren(
       el('div', { class: 'tl-stat tl-apr' }, el('small', {}, 'YIELD'), el('strong', {}, S.yld ? `≈ ${pct(S.yld.apr + (S.rule?.apr || 0))} APR` : 'Reading the yield…'),
-        S.yld ? el('em', {}, `${venue[0].toUpperCase()}${venue.slice(1)}'s swap fees over the last ${lastText(S.yld.days)}${S.rule ? `, plus ${pct(S.rule.apr)} from the pool's rules` : ''}.`) : ''),
+        // (the same sentence while it is read, so nothing under it moves when the figure lands)
+        el('em', {}, S.yld ? `${venue[0].toUpperCase()}${venue.slice(1)}'s swap fees over the last ${lastText(S.yld.days)}${S.rule ? `, plus ${pct(S.rule.apr)} from the pool's rules` : ''}.` : `${venue[0].toUpperCase()}${venue.slice(1)}'s swap fees over the last 7 days, plus what the pool's rules add.`)),
       el('p', { class: 'td-small tl-total' }, el('small', {}, 'IN THE POOL'), ' ', el('b', {}, !main || !S.total ? '…' : S.total.units > 0n ? `≈ ${tokenText(S.total.worth.token, main)} ${main.tokenSymbol} + ${sigText(S.total.worth.eth, 18, 3)} ETH` : 'Nothing yet')));
     const mv = moveState();
     migBtn.hidden = !(mv && (mv.sources > 0 || mv.left > 0 || mv.started));
@@ -576,6 +608,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
     }
   } catch { /* an address that cannot be read: the form opens empty */ }
+  if (main) keptYield();
+  heroYield();
   paint(); look();
   setInterval(() => { if (!document.hidden && !S.busy) look(); }, READ_EVERY).unref?.();
   return m;

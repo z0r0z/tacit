@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=f77b4f5f';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=88916f4d';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -72,7 +72,7 @@ const addressesSet = () => !!TIDE.chain && !!TIDE.boxes && !!TIDE.zap && Array.i
 // and until it has said yes the page shows nothing new.
 const INJECTED = !!globalThis.__tacitTide?.deployment;
 const injected = () => INJECTED;
-let LIVE = null, liveAsked = 0;
+let LIVE = null, liveAsked = 0, asking = null;
 export const deployed = () => addressesSet() && (injected() || LIVE === true);
 /// Whether the Tide Pool is on mainnet and answering: it has code, and `height()` and `state()` read. Asked through the private route (the chain reader below); a yes is kept for the
 /// page's life, a no is asked again after a minute. A page leaves this running on a timer, so it opens by itself once the contracts are deployed.
@@ -81,10 +81,14 @@ export async function tideLive({ c = chainOf(), sel = null, force = false } = {}
   if (injected()) return true;
   if (LIVE === true) return true;
   if (!force && LIVE === false && Date.now() - liveAsked < 60e3) return false;
-  liveAsked = Date.now();
-  const s = sel || selectorsWith((await import('/vendor/tacit-deps.min.js')).keccak_256);
-  LIVE = await poolLive(c, TIDE, s);
-  return LIVE;
+  // asked by the page's early script (spx/tide-open.js) and by the page itself: one question on its way is everyone's
+  asking ||= (async () => {
+    liveAsked = Date.now();
+    const s = sel || selectorsWith((await import('/vendor/tacit-deps.min.js')).keccak_256);
+    LIVE = await poolLive(c, TIDE, s);
+    return LIVE;
+  })().finally(() => { asking = null; });
+  return asking;
 }
 /// Shown on the SPX page: once the Tide Pool is on chain (`tideLive`); before then only to a browser with localStorage['tacit-tide'] = '1' (the plan, no button).
 export function tideOpen(storage = globalThis.localStorage) {

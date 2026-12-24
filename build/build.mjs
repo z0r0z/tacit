@@ -178,7 +178,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/tide-lp-ui.js', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/main.js',
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/tide-open.js', 'spx/tide-lp-ui.js', 'spx/hero.html', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/main.js',
   'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'lander/coin-solid.js', 'front/coins.js', 'lander/clock.js', 'lander/scene.js', 'lander/player.js', 'lander/worker.js', 'lander/lander.js', 'index.html', 'stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
@@ -367,6 +367,32 @@ function tacPage(write) {
 // work as they do there), with the page's own parts (spx/hero.html in the place of the title, spx/below.html above the explainer) and its own styles and fonts (spx/spx.css) added. spx/index.html is
 // made from index.html here, differing only in the head's name for it, those additions and a mark on <html> that lets the styles lay it out as this page.
 // It is made after the tokens and pin of index.html are final, and `--verify-only` fails when it is not what this makes.
+// Its head is its own in one more way: the V1 tile is never built there (hxShut in front/main.js), so the swap card's modules and sheet are not preloaded, and what the first screen is
+// made of is: the page's sheet and the piece beside the panel (named near the end of a long document otherwise), and the Tide Pool's modules, which the page's module would only name once it runs.
+const SPX_TIDE = ['/spx/tide-open.js', '/spx/tide-lp-ui.js', '/pool-v2/root.js', '/sealed-request.js'];
+const SPX_ART = /<img src="(\/spx\/aeon-\d+\.webp)"/;
+function spxPreloads(text, hero) {
+  const card = (text.match(TAC_PAGE_UNPRELOAD) || []).length, sheet = /<link rel="preload" href="\/swap\/card\.css\?cb=[0-9a-f]{8}" as="style">\n/;
+  if (card !== 10 || !sheet.test(text)) throw new Error(`index.html preloads ${card} of the swap card's 10 modules, or not its sheet: update spxPreloads in build/build.mjs`);
+  const art = SPX_ART.exec(hero)?.[1];
+  if (!art || text.split('<!-- preload:end -->').length !== 2) throw new Error('spx/hero.html should open on a piece, and index.html have one <!-- preload:end -->: update spxPreloads in build/build.mjs');
+  // every module those reach by static imports, under the URL its importer writes (a module already preloaded under that URL is left where it is)
+  const main = readFileSync(MAIN_JS, 'utf8'), route = readFileSync(join(DAPP_DIR, 'private-route.js'), 'utf8'), seen = new Set();
+  const walk = (url) => {
+    if (seen.has(url)) return;
+    seen.add(url);
+    const path = url.split('?')[0];
+    for (const m of readFileSync(join(DAPP_DIR, path), 'utf8').matchAll(STATIC_IMPORT)) if (/^[./]/.test(m[2])) { const u = new URL(m[2], `https://x${path}`); walk(u.pathname + u.search); }
+  };
+  for (const path of SPX_TIDE) {
+    const url = new RegExp(`['"](${path.replace(/[.]/g, '\\.')}(?:\\?cb=[0-9a-f]{8})?)['"]`).exec(`${hero}\n${main}\n${route}`)?.[1];
+    if (!url) throw new Error(`${path} is not named by the SPX page: update SPX_TIDE in build/build.mjs`);
+    walk(url);
+  }
+  const add = [...seen].filter((u) => !text.includes(`rel="modulepreload" href="${u}"`)).map((u) => `<link rel="modulepreload" href="${u}">`);
+  return text.replace(TAC_PAGE_UNPRELOAD, '').replace('<!-- preload:end -->', () => `${add.join('\n')}\n<!-- preload:end -->`)
+    .replace(sheet, () => `<link rel="preload" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}" as="style">\n<link rel="preload" href="${art}" as="image" media="(min-width: 760px)" fetchpriority="high">\n`);
+}
 const SPX_PAGE_DESC = 'SPX6900, privately: enter the Tide Pool with ETH or $SPX, earn while it sits there, and exit to either.';
 const SPX_PAGE_SWAPS = [
   ['<html lang="en">', '<html lang="en" data-page="spx">'],
@@ -394,6 +420,7 @@ function spxPageOf(text) {
   const held = dash.exec(text)[0];
   text = text.replace(held, '').replace(below, () => held + below);
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
+  text = spxPreloads(text, part('hero.html'));
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);
   const desc = /(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g;
