@@ -128,7 +128,7 @@ const OUT = [
   ['stats', 'Stats', '/stats/', 'Stats'],
   ['nodes', 'Nodes', '/nodes/'],
   ['llama', 'DefiLlama', 'https://defillama.com/protocol/tacit'],
-  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-pay'],
+  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-starfish'],
   ['x', '@tacitfi on X', 'https://x.com/tacitfi'],
   ['discord', 'Tacit Discord community', 'https://discord.gg/VxYx9XSBrM'],
 ];
