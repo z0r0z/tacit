@@ -55,14 +55,14 @@ for (const network of ['alpha', 'beta']) {
   assert.equal(current, targets[0]);
   const counters = Array.from(wallet.counters());
   writes.length = 0;
-  let partial = true, stall, mismatch = false;
+  let partial = true, stall, mismatch = false, live = word(33), token = word(22);
   const calls = [];
   const rpc = async (method, [arg, block]) => {
     calls.push(method);
     assert.equal(block, 'latest');
     if (method === 'eth_getCode') return arg === targets[4] ? '0x6000' : partial && arg === targets[7] ? null : '0x';
     assert.equal(method, 'eth_call');
-    if (arg.to === contracts.boxes) return arg.data === '0x2a92ee8b' ? word(33) : word(mismatch ? 99 : 22);
+    if (arg.to === contracts.boxes) return arg.data === '0x2a92ee8b' ? live : mismatch ? word(99) : token;
     if (stall) await stall;
     const box = '0x' + arg.data.slice(-40);
     if (arg.data.startsWith('0xdf18e047')) {
@@ -99,12 +99,51 @@ for (const network of ['alpha', 'beta']) {
   assert.match(rows()[7], /deployed: unknown/);
   assert.equal(button('retry').hidden, false);
   partial = false;
+  await button('next').onclick();
+  assert.equal(button('retry').hidden, false);
+  assert.match(button('retry').textContent, /5–9/);
+  const later = rows().slice(10);
+  assert.equal(later.length, 5);
   await button('retry').onclick();
-  assert.equal(rows().length, 10);
+  assert.equal(rows().length, 15);
+  assert.deepEqual(rows().slice(10), later);
+  assert.match(button('next').textContent, /15–19/);
+  assert.equal(button('retry').hidden, true);
   assert.doesNotMatch(rows().join(''), /unknown/);
   assert.ok(rows()[2].includes(prior));
   button('clear').click();
   assert.equal(rows().length, 0);
+  live = token = word(0);
+  const beforeZero = calls.length;
+  await button('next').onclick();
+  assert.equal(calls.length - beforeZero, 12, 'no owed calls without V1');
+  assert.equal(rows().length, 5);
+  assert.ok(rows().every(row => row.includes('V1 not configured')));
+  assert.equal(button('retry').hidden, true);
+  assert.doesNotMatch(panel.querySelector('[role=status]').textContent, /unknown|failed/);
+  button('clear').click();
+
+  // Inconsistent and malformed pairs remain unknown. Rotate through both
+  // incomplete pages even when the first retry still has unknown results.
+  token = word(22);
+  await button('next').onclick();
+  assert.match(rows()[0], /V1 owes: unknown/);
+  live = '0x';
+  await button('next').onclick();
+  assert.match(rows()[5], /V1 owes: unknown/);
+  assert.match(button('retry').textContent, /0–4/);
+  await button('retry').onclick();
+  assert.match(button('retry').textContent, /5–9/);
+  live = word(33);
+  await button('retry').onclick();
+  assert.match(rows()[0], /unknown/);
+  assert.doesNotMatch(rows()[5], /unknown/);
+  assert.match(button('retry').textContent, /0–4/);
+  button('clear').click();
+  assert.equal(button('retry').hidden, true);
+  await button('next').onclick();
+  assert.equal(button('retry').hidden, true);
+  button('clear').click();
   mismatch = true;
   const unresolved = await earlierBoxes(binding, rpc, 0, () => true);
   assert.ok(unresolved.every(r => r.owed === null && r.held === 0n));
@@ -139,6 +178,21 @@ try {
 const page = source('page.js').toString();
 assert.match(page, /mountEarlierBoxes\([^;]+walletRpcFetch\(1, \{ sensitive: \(\) => true \}\)/);
 assert.match(page, /setBoxWallet\(S.key.+openedForRoot/);
+// Exercise the real Disconnect handler, including cancelling the prompt.
+const disconnect = page.match(/\$\('connect'\)\.addEventListener\('click',[\s\S]*?^}\);/m);
+assert.ok(disconnect);
+for (const confirmed of [false, true]) {
+  const events = [];
+  runInNewContext(disconnect[0], {
+    $: () => ({ addEventListener: (_, fn) => fn() }),
+    S: { key: { v2Root: root } },
+    confirm: () => confirmed,
+    setBoxWallet: value => { assert.equal(value, null); events.push('clear'); },
+    forget: () => events.push('forget'),
+    location: { reload: () => events.push('reload') },
+  });
+  assert.deepEqual(events, confirmed ? ['clear', 'forget', 'reload'] : []);
+}
 // Exercise the page listener separately from the panel. A provider lock must
 // clear lookup results without discarding the sealed session in another tab.
 const listener = page.match(/window\.addEventListener\('tacit:evm-accounts',[\s\S]*?^}\);/m);
