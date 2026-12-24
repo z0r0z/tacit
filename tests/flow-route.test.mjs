@@ -2,7 +2,7 @@
 // from storage. Offline: node --test tests/flow-route.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toJson } from '../dapp/weld/stats/read.js';
+import { toJson } from '../dapp/stats/read.js';
 
 globalThis.fetch = async () => { throw new Error('offline'); };   // the minted count reads Ethereum: unreachable here, so absent
 const now = Math.floor(Date.now() / 1000), ago = (s) => now - s;

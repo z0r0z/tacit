@@ -1,6 +1,6 @@
 
-import { ETH_LOG_NODES } from '../../eth-nodes.js';
-import { bodyType } from '../../rpc-body.js';
+import { ETH_LOG_NODES } from '../eth-nodes.js';
+import { bodyType } from '../rpc-body.js';
 
 export const A = {
   pool: '0x000000000Ed1eabD231Be41d93b719056F7febFC',
