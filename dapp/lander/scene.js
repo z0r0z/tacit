@@ -6,7 +6,7 @@
 //   3. it swims off; the camera dives down Bitcoin's chain after a proof, and Ethereum checks it (the V2 bridge)
 //   4. Ethereum stands back. A Bitcoin block comes up, shut on a bitcoin; a proof goes over from Ethereum, fits it, and the block breaks open (Taxis)
 //   5. a block closes round the bitcoin again, face by face, and stays behind on Bitcoin; what comes out of it wears a green band (txBTC)
-//   6. a rush of coins of every kind. Ours seals, and the seal spreads out from it until all of them are the same blank note (the Bitcoin pool)
+//   6. a rush of coins of every kind. Ours seals, and the seal spreads out from it until all of them are the same blank note (the txBTC pool, contracts/poolv2)
 // Everything is a pure function of the clock (and of `live`, the slow drift while nobody scrolls), so it plays backwards too.
 import { clamp01, ease, easeIn, easeOut, span, lin, mix, rnd, TAU, rotX, rotY, mul, project } from "/starfish/glyph/engine.js?cb=ab298180";
 import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=29820fb3";

@@ -3,7 +3,7 @@
 // thread (the first screen's coins are part of it, and the page is not held up), and after the page has loaded where it is not.
 import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=223362fc';
 
-const WORKER_URL = '/lander/worker.js?cb=f3284c97', PLAYER = '/lander/player.js?cb=393db703';
+const WORKER_URL = '/lander/worker.js?cb=7d2646fe', PLAYER = '/lander/player.js?cb=ac9d61bb';
 const band = document.getElementById('how');
 let canvas = document.getElementById('ld-c'), fit = null;       // the canvas is given away to the worker: if that fails, a fresh one takes its place (start)
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];

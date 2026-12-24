@@ -737,6 +737,7 @@ function jsonResponse(obj, status, headers) {
 // tacit-points ever moves; proxying it here means an integrator only ever needs api.tacit.finance, and
 // inherits the same repointability/fallback story every other endpoint already has.
 const POINTS_API_BASE = 'https://tacit-points.onrender.com';
+const STATS_PUBLIC_API = 'https://api.tacit.finance';
 // A second points service, for the next season: another instance of the same indexer with its own database and distributor. Its reads are
 // served under /s2/ (the prefix is dropped before the request goes on). Its host is this default, or env.POINTS_S2_API_BASE when that is set.
 const POINTS_S2_API_BASE = 'https://tacit-points-s2.onrender.com';
@@ -2202,8 +2203,9 @@ const STATS_TTL_MS = 15 * 60 * 1000;
 const _stats = { body: null, at: 0, reading: null, keep: {}, inflight: null, loading: null };
 // The reading and what it kept outlast a restart (REGISTRY_KV): a deploy doesn't send every chain's history to be read again,
 // and a history too long for one reading (Base's, from nodes that answer 500 or 1,000 blocks at a time) is read a piece per
-// reading, once. This reading may ask the nodes more often than a visitor's browser does, for that reason.
-const STATS_KEEP_KEY = 'stats:keep:v1', STATS_LAST_KEY = 'stats:last:v1', STATS_LOG_BUDGET = 150;
+// reading, once. This reading may ask the nodes more often than a visitor's browser does, for that reason. The same goes for the
+// transaction lists, read from a node's traces: up to STATS_TRACE_BUDGET spans of blocks and STATS_TRACE_MS for an address a reading.
+const STATS_KEEP_KEY = 'stats:keep:v1', STATS_LAST_KEY = 'stats:last:v1', STATS_LOG_BUDGET = 150, STATS_TRACE_BUDGET = 600, STATS_TRACE_MS = 240e3;
 function loadStats(env) {
   return (_stats.loading ||= (async () => {
     if (!env.REGISTRY_KV) return;
@@ -2235,9 +2237,16 @@ function refreshStats(env) {
       if (r.error) throw new Error(r.error);
       return r.body;
     }
+    // The Starfish leader's state (the count of notes spent), asked at this API's own public address: the server answers /v2-beta/ ahead of this
+    // worker, through its node proxy. Without an answer the reading stands, with that one count unread.
+    if (u.pathname === '/v2-beta/state') {
+      const r = await fetch(`${STATS_PUBLIC_API}/v2-beta/state`, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`starfish ${r.status}`);
+      return r.json();
+    }
     throw new Error(`no ${u.pathname}`);
   };
-  _stats.inflight = loadStats(env).then(() => makeStatsReader({ getApi, logBudget: STATS_LOG_BUDGET }).read(_stats.keep))
+  _stats.inflight = loadStats(env).then(() => makeStatsReader({ getApi, logBudget: STATS_LOG_BUDGET, traceBudget: STATS_TRACE_BUDGET, traceMs: STATS_TRACE_MS }).read(_stats.keep))
     .then(async ({ reading, keep }) => {
       _stats.keep = keep;
       _stats.reading = mergeReadings(_stats.reading, reading);
@@ -2257,6 +2266,9 @@ function frontStatsBody(body) {
   const j = JSON.parse(body), tail = (xs) => (Array.isArray(xs) ? xs.slice(-FRONT_KEEP) : xs);
   const trim = (o) => { if (!o || typeof o !== 'object') return o; const out = {}; for (const [k, v] of Object.entries(o)) out[k] = tail(v); return out; };
   if (j.eth?.series) j.eth.series = { ins: tail(j.eth.series.ins) };
+  if (j.sf?.series) j.sf.series = { ins: tail(j.sf.series.ins) };
+  delete j.past;   // the Tacit pool's past balances: only the stats page's chart reads them
+  delete j.lists;  // how far each transaction list's record reaches: for whoever checks the reading
   if (Array.isArray(j.dev)) j.dev = j.dev.map((d) => (d && d.series ? { ...d, series: { ins: tail(d.series.ins) } } : d));
   if (j.link?.times) j.link.times = trim(j.link.times);
   if (j.tac?.times) j.tac.times = trim(j.tac.times);

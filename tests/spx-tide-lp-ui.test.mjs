@@ -174,9 +174,9 @@ await check('typing an amount shows the zap\'s own quote less the 0.3% limit, an
   assert.match(calls.asked.at(-1), /^Enter the Tide Pool\.\n\nYou pay: 1 ETH, plus network gas\.\n\nPrice limit 0\.3%/, 'the confirmation names the exact amount and the limit');
   const w = root.querySelector('[data-tide-wait]');
   assert.equal(w.getAttribute('role'), 'status'); assert.equal(w.getAttribute('aria-live'), 'polite');
-  assert.match(text(w), /Deposit · .*Confirmed\. Waiting for the leader to pick it up\./, 'the deposit is followed from the moment it is sent');
+  assert.match(text(w), /Deposit · .*The leader has it and is proving the block that takes it in\./, 'the deposit is followed from the moment it is sent');
   assert.ok(w.querySelector('a[href^="https://etherscan.io/tx/0x"]'), 'with a link to its transaction');
-  assert.ok(!/usually 5 to 20 minutes/.test(text(root)), 'no old promise of a time');
+  assert.ok(!/5 to 40 minutes/.test(text(root)), 'no old range');
 });
 await check('paying in SPX takes the token\'s own decimals, and the approval is explained', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
@@ -210,7 +210,7 @@ await check('LEAVE: the plan names the least and the payee, the box is the one w
   assert.match(calls.asked.at(-1), /^Exit the Tide Pool\. Your private balance goes to the payout box below\.\n\nYou get, at least: .* ETH\. Price limit 0\.3%\./, 'the exit is confirmed with the least it pays');
   assert.match(calls.asked.at(-1), /stays in your pool balance \(9 units\)/, 'and with what it holds back');
   const [rec] = L.readExits('pubkey0123456789abcdef', globalThis.localStorage); assert.equal(rec.k, 0); assert.equal(rec.ref, String(REF));
-  assert.match(text(root.querySelector('[data-tide-wait]')), /Exit · .*Confirmed\. Waiting for the leader/, 'the exit is followed too');
+  assert.match(text(root.querySelector('[data-tide-wait]')), /Exit · .*The leader has it and is proving/, 'the exit is followed too');
 });
 await check('an exit made before key-recovery is tagged as kept only in this browser; FIND MY EXITS finds the new one again from the key and Ethereum alone', async () => {
   const pub = 'pubkey0123456789abcdef', store = globalThis.localStorage, [mine] = L.readExits(pub, store);
@@ -292,16 +292,16 @@ await check('what is in flight is followed by real state: confirmed, proving (wi
   const w = waitOf(root), rows = () => [...w.querySelectorAll('.td-wait-row')];
   assert.equal(rows().length, 3, 'two deposits and an exit');
   nodeSays.receipt = { status: 'queued', expectedHeight: 1 }; w.__wait.refresh(); await tick();
-  assert.ok(rows().every((r) => /Confirmed\. Waiting for the leader to pick it up\./.test(r.textContent)) && w.dataset.stage === 'waiting');
+  assert.ok(rows().every((r) => /The leader has it and is proving the block/.test(r.textContent)) && w.dataset.stage === 'proving', 'the node lists them: their block is being proved');
   nodeSays.receipt = { status: 'building', expectedHeight: 1 }; w.__wait.refresh(); await tick();
-  assert.ok(rows().every((r) => /proving the block that takes it in\. This usually takes 5 to 40 minutes\./.test(r.textContent)) && w.dataset.stage === 'proving');
-  assert.ok(!/minutes/.test(text(root).replace('5 to 40 minutes', '').replace(/5 to 40 minutes/g, '')), 'no other time is promised anywhere');
+  assert.ok(rows().every((r) => /proving the block that takes it in\. This usually takes 5 to 20 minutes\./.test(r.textContent)) && w.dataset.stage === 'proving');
+  assert.ok(!/minutes/.test(text(root).replace(/5 to 20 minutes/g, '')), 'no other time is promised anywhere');
   nodeSays.receipt = { status: 'landed', height: 1 }; poolHeight = 0n; w.__wait.refresh(); await tick();
   assert.ok(rows().every((r) => /Proved\. The block is landing on Ethereum\./.test(r.textContent)), 'the node says landed before Ethereum shows the height');
   poolHeight = 1n; w.__wait.refresh(); await tick();
   const t = rows().map((r) => r.textContent);
   assert.equal(t.filter((x) => /It is in the pool and shows in your balance\./.test(x)).length, 2); assert.equal(t.filter((x) => /Settle it below to be paid\./.test(x)).length, 1);
-  assert.ok(lunaSeen.includes('waiting') && lunaSeen.includes('proving') && lunaSeen.includes('landing') && lunaSeen.includes('done'), `the animation was handed ${lunaSeen.join(',')}`);
+  assert.ok(lunaSeen.includes('proving') && lunaSeen.includes('landing') && lunaSeen.includes('done'), `the animation was handed ${lunaSeen.join(',')}`);
   assert.ok(lunaSeen.every((x) => ['fee', 'sending', 'approve', 'sign', 'proof', 'wallet', 'sent', 'accepted', 'waiting', 'proving', 'landing', 'done'].includes(x)), 'only stages the animation knows');
   poolHeight = 0n;
 });
@@ -377,7 +377,9 @@ await check('the yield is the pair\'s own growth, read from Ethereum, with the w
   assert.doesNotMatch(t, /from the pool's rules/, 'no pool-rule rate is shown while there is none to read');
   // 2e9 units of 1e6 LP base each, at the fake pair's reserves (2000 ETH and 1e15 SPX base per 0.3 LP)
   assert.match(t, /IN THE POOL.*≈ [\d,]+ SPX \+ [\d,.]+ ETH/);
-  assert.match(t, /YOUR SPX\/ETH POSITION.*≈ [\d,]+ SPX \+ [\d,.]+ ETH.*≈ 0\.3 LP underneath\. Moves with the price/);
+  assert.match(t, /YOUR SPX\/ETH POSITION.*≈ [\d,]+ SPX \+ [\d,.]+ ETH.*≈ 0\.3 LP underneath( now)?\. Moves with the price/);
+  // a deposit still in flight (from the checks above) is in the position already, said as arriving with the next block
+  assert.match(t, /YOUR SPX\/ETH POSITION.*arriving with the next block\./);
   yieldOn = false;
 });
 await check('SEND: a private send goes to a Tide Pool address only; an Ethereum account is turned to EXIT; it is confirmed, proved and posted with the amount and the fee said', async () => {

@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=2c1c383a"></script>
+<script src="/front-route.js?cb=8db0841c"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,9 +37,9 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /lander/lander.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/lander/lander.js?cb=481bf6ea">
+<link rel="modulepreload" href="/lander/lander.js?cb=8cfae66e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/main.js?cb=58c22648">
+<link rel="modulepreload" href="/front/main.js?cb=368152a2">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -57,10 +57,10 @@
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
 <link rel="modulepreload" href="/rescan-gate.js?cb=69bb32ff">
 <link rel="modulepreload" href="/pub-address.js?cb=cb1da32d">
-<link rel="modulepreload" href="/tab-key.js?cb=a92db6f2">
+<link rel="modulepreload" href="/tab-key.js?cb=1c295b88">
 <link rel="modulepreload" href="/tacit-address.js">
 <link rel="modulepreload" href="/bip352.js">
-<link rel="modulepreload" href="/evm-wallet.js?cb=cd64dca0">
+<link rel="modulepreload" href="/evm-wallet.js?cb=c0fab6e3">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/evm-account.js">
@@ -83,7 +83,7 @@
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
 <link rel="modulepreload" href="/chain-received.js">
 <link rel="modulepreload" href="/auto-claim.js?cb=de78a4ba">
-<link rel="modulepreload" href="/reward-pop.js?cb=88973dac">
+<link rel="modulepreload" href="/reward-pop.js?cb=a1933083">
 <link rel="modulepreload" href="/gas-relay.js?cb=0dc734de">
 <link rel="modulepreload" href="/net-pick.js?cb=9229f173">
 <link rel="modulepreload" href="/farm-ops.js?cb=c5192cc4">
@@ -105,8 +105,8 @@
 <link rel="modulepreload" href="/private-route.js">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
-<link rel="modulepreload" href="/swap/card.js?cb=2788225a">
-<link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
+<link rel="modulepreload" href="/swap/card.js?cb=9d150d8d">
+<link rel="modulepreload" href="/trade/wallet.js?cb=91ef0c11">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
 <link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
@@ -199,8 +199,7 @@
     --float: 0 0 0 1px rgba(228,228,225,.04), 0 40px 90px -50px #000;
   }
 }
-/* the SPX page (made from this one, with a look of its own) keeps its own face where Graphite names the grotesk */
-html[data-page="spx"] { --sans: var(--mono); }
+/* `:root:root` and `html:root` below only give a rule its weight */
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -305,11 +304,11 @@ main:focus { outline: none; }
 .dash-h .dash-worth b { font: 400 22px/1 var(--serif); color: var(--ink); }
 .chip.tot b { font-weight: 500; }
 @media (max-width: 640px) {
-  :root:not([data-page="spx"]) header.top .chip.tot {
+  :root:root header.top .chip.tot {
     min-height: var(--tap, 44px); padding-inline: 8px; background: transparent; border: 0;
   }
   @media (hover: hover) {
-    :root:not([data-page="spx"]) header.top .chip.tot:hover { text-decoration: underline; text-underline-offset: 3px; }
+    :root:root header.top .chip.tot:hover { text-decoration: underline; text-underline-offset: 3px; }
   }
 }
 .dash .callout { margin: 0 0 10px; }
@@ -474,21 +473,21 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 560px; } }
 @media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 585px; } }
 @media (max-width: 334px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 604px; } }
-:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
-@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
+.hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
+@media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 338px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
 .hx-sk .t { height: 24px; margin: 0 -8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .hx-sk .f { height: 130px; }
-:where(:root:not([data-page="spx"])) .hx-sk .f { height: 122px; }
+.hx-sk .f { height: 122px; }
 .hx-sk .p { height: 81px; }
-:where(:root:not([data-page="spx"])) .hx-sk .p { height: 70px; }
-@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx-sk .p { height: 67px; } }
+.hx-sk .p { height: 70px; }
+@media (max-width: 640px) { .hx-sk .p { height: 67px; } }
 .hx-sk .g { height: 54px; margin-top: 8px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 /* What /front-guard.js says under the skeleton when the script has not drawn the card (a file of it never arrived, or is slow): one line and the reload. */
 .hx-say { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 16px 16px; font: 500 13px var(--mono); color: var(--mute); }
@@ -536,24 +535,24 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hx-pl .hx-earn { color: var(--mute); margin-left: -4px; }
 .hx-pl .link { margin-left: auto; padding: 0; font-size: 12px; }
 /* a bridged token's market on Bitcoin (trade/bound.js): bids, the bid form, the rows of offers */
-html:not([data-page="spx"]) .bound-mkt section + section { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hair); }
-html:not([data-page="spx"]) .bound-mkt h3 { margin: 0 0 12px; font: 500 15px/1.2 var(--mono); color: var(--ink); }
-html:not([data-page="spx"]) .bound-mkt .note { margin: 12px 0 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
-html:not([data-page="spx"]) .bound-mkt .rows { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
-html:not([data-page="spx"]) .bound-mkt .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
-html:not([data-page="spx"]) .bound-mkt .row .btn { width: auto; min-height: 38px; margin: 0 0 0 auto; padding: 6px 16px; }
-html:not([data-page="spx"]) .bound-mkt .bb-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-html:not([data-page="spx"]) .bound-mkt .bb-f { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--mute); }
-html:not([data-page="spx"]) .bound-mkt .bb-f em { font-style: normal; opacity: .75; }
-html:not([data-page="spx"]) .bound-mkt .bb-wide, html:not([data-page="spx"]) .bound-mkt .bb-go { grid-column: 1 / -1; }
-html:not([data-page="spx"]) .bound-mkt .bb-f input { box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; color: var(--ink); font: 500 16px var(--mono); outline: none; transition: border-color .15s; }
-html:not([data-page="spx"]) .bound-mkt .bb-f input:focus { border-color: var(--mute); }
-html:not([data-page="spx"]) .bound-mkt .bb-f input::placeholder { color: var(--mute); opacity: .55; }
-html:not([data-page="spx"]) .bound-mkt .bb-go { min-height: 50px; margin-top: 2px; }
-html:not([data-page="spx"]) .bound-mkt .bb-opt { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; font-size: 12.5px; line-height: 1.55; color: var(--mute); cursor: pointer; }
-html:not([data-page="spx"]) .bound-mkt .bb-opt input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
-html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom: 2px; font-weight: 500; color: var(--ink); }
-@media (max-width: 520px) { html:not([data-page="spx"]) .bound-mkt .bb-form { grid-template-columns: 1fr; } }
+html:root .bound-mkt section + section { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hair); }
+html:root .bound-mkt h3 { margin: 0 0 12px; font: 500 15px/1.2 var(--mono); color: var(--ink); }
+html:root .bound-mkt .note { margin: 12px 0 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
+html:root .bound-mkt .rows { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+html:root .bound-mkt .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+html:root .bound-mkt .row .btn { width: auto; min-height: 38px; margin: 0 0 0 auto; padding: 6px 16px; }
+html:root .bound-mkt .bb-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+html:root .bound-mkt .bb-f { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--mute); }
+html:root .bound-mkt .bb-f em { font-style: normal; opacity: .75; }
+html:root .bound-mkt .bb-wide, html:root .bound-mkt .bb-go { grid-column: 1 / -1; }
+html:root .bound-mkt .bb-f input { box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; color: var(--ink); font: 500 16px var(--mono); outline: none; transition: border-color .15s; }
+html:root .bound-mkt .bb-f input:focus { border-color: var(--mute); }
+html:root .bound-mkt .bb-f input::placeholder { color: var(--mute); opacity: .55; }
+html:root .bound-mkt .bb-go { min-height: 50px; margin-top: 2px; }
+html:root .bound-mkt .bb-opt { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 14px; font-size: 12.5px; line-height: 1.55; color: var(--mute); cursor: pointer; }
+html:root .bound-mkt .bb-opt input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
+html:root .bound-mkt .bb-opt b { display: block; margin-bottom: 2px; font-weight: 500; color: var(--ink); }
+@media (max-width: 520px) { html:root .bound-mkt .bb-form { grid-template-columns: 1fr; } }
 .hx-pl.hx-tp { align-items: flex-start; }
 .hx-pl.hx-tp .link { white-space: nowrap; flex: none; }
 .hx-pl .link + .link { margin-left: 10px; }
@@ -700,9 +699,25 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .hx-recent .link::after { content: ''; position: absolute; inset: -8px -6px; }
 .hero .hx-q.warn, .hx-q.warn { color: var(--warn); }
 
-/* ── live: what happened lately, as a tape under the hero. It stops under the pointer and stands still under reduced motion
-   (the tape can then be scrolled by hand). ── */
+/* ── live: what happened lately, as a tape under the "right now" figures. It drifts slowly, stops under the pointer and stands still
+   under reduced motion (the tape can then be scrolled by hand). ── */
+.tape { display: flex; align-items: center; gap: 14px; margin-top: 20px; padding: 8px 0; font-size: 12px; color: var(--mute); }
+.tape[hidden], html[data-page] .tape { display: none; }      /* the front page's own: the pages made from it leave it out */
+.tape-l { flex: none; display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--ink); }
+.tape-l .dot { animation: tape-pulse 3.2s ease-in-out infinite; }
+.tape-v { flex: 1; min-width: 0; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 120px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 120px), transparent); }
+.tape-run { display: flex; width: max-content; margin: 0; padding: 0; list-style: none; will-change: transform; animation: tape var(--tape-s, 120s) linear infinite; }
+.tape-v:hover .tape-run, .tape-v:focus-within .tape-run { animation-play-state: paused; }
+.tape-run li { display: inline-flex; align-items: center; gap: 8px; padding-right: 32px; white-space: nowrap; }
+.tape-run .tk { flex: none; width: 16px; height: 16px; }
+.tape-run .pair .tk + .tk { margin-left: -6px; box-shadow: 0 0 0 1.5px var(--paper); }
+.tape-run b { font-weight: 500; color: color-mix(in srgb, var(--ink) 80%, var(--mute)); }
+.tape-run time::before { content: '· '; }
 @keyframes tape { to { transform: translateX(-50%); } }
+@keyframes tape-pulse { 50% { opacity: .45; } }
+@media (max-width: 640px) { .tape-v { -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 48px), transparent); } }
+@media (prefers-reduced-motion: reduce) { .tape-run { animation: none; } .tape-v { overflow-x: auto; } }
 #pts-lb { scroll-margin-top: 18px; }
 
 /* ── the sections under the hero: one idea each, a centred title, then its picture ── */
@@ -1237,6 +1252,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   @media (hover: hover) { & .lv .fms a:hover :is(small, b) { text-decoration: underline; text-underline-offset: 4px; } }
   @media (pointer: coarse) { & .lv .fms a { min-height: 44px; } }
   & .lv .pxs { grid-column: 1; align-self: end; justify-content: flex-start; margin: 0; } & .lv-y { grid-area: 1 / 2 / 3 / 3; }
+  & .lv .tape { grid-column: 1 / -1; margin-top: 0; }
   & .fms-w { display: block; font-size: 13px; color: color-mix(in srgb, var(--mute) 80%, transparent); }
   & .as { padding-top: 120px; }
   & .as-l { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px; margin: 36px 0 0; padding: 0; list-style: none; }
@@ -1312,6 +1328,12 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
   & .hero-pl button { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0; font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; }
   & .hero-pl button .tk { width: 18px; height: 18px; }
   @media (hover: hover) { & .hero-pl button:hover { text-decoration: underline; text-underline-offset: 4px; } }
+  & .hero-pl button.solo::before { content: ""; width: 1px; height: 14px; margin-right: 9px; background: var(--mute); opacity: .5; }      /* BOLD is no pair: a rule sets it apart */
+  & .hero-pl p[hidden] { display: none; }
+  & .hero-pl a { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; color: var(--ink); text-decoration: none; }
+  & .hero-pl a .pair { display: inline-flex; } & .hero-pl a .tk { width: 18px; height: 18px; } & .hero-pl a .tk + .tk { margin-left: -6px; box-shadow: 0 0 0 1.5px var(--paper); border-radius: 50%; }
+  & .hero-pl a .num { font: 400 12px/16px var(--mono); color: var(--mute); } & .hero-pl a .hero-farm-f { margin-left: -1px; }
+  @media (hover: hover) { & .hero-pl a:hover { text-decoration: underline; text-underline-offset: 4px; } }
   & .hero-pl-n { min-height: 16px; margin-top: 8px; font: 400 12px/16px var(--mono); color: var(--mute); }
   &.hx-turn .hero > #hx { animation: hx-turn .62s var(--ease) .38s backwards; }
   & .ld { height: calc(560vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
@@ -1319,7 +1341,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
     & .hero { grid-template: "words" auto "go" auto / minmax(0, 1fr); align-content: end; min-height: calc(100svh - 84px); padding-bottom: 74px; }
     & .hero h1 { font-size: clamp(46px, 13.4vw, 68px); } & .hero-t > .sub { margin-top: 12px; font-size: 16px; }
     & .hero-go { margin-top: 20px; } & .hero-go .btn { flex: 1; }
-    & .hero-pl { margin-top: 10px; gap: 0; } & .hero-pl p > b, & .hero-pl .hero-pl-n { display: none; } & .hero-pl p { gap: 0 14px; } & .hero-pl button { min-height: 34px; }
+    & .hero-pl { margin-top: 10px; gap: 0; } & .hero-pl p > b, & .hero-pl .hero-pl-n, & .hero-pl .hero-farm-f { display: none; } & .hero-pl p { gap: 0 14px; } & .hero-pl button { min-height: 34px; }
     &.hx-on .hero { grid-template: "go" auto "card" auto / minmax(0, 1fr); align-content: start; }
     &.hx-on .hero-t { display: none; } &.hx-on .hero-go { margin: 0 0 6px; } & .hero > #hx { justify-self: center; margin-top: 0; }
     & .ld { height: calc(520vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
@@ -1374,7 +1396,7 @@ html[data-menu="top"] .ld-c { --ld-from: 30%; --ld-to: 39%; }
 .cw-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 0 0 14px; }
 .cw-h h2 { margin: 0; }
 .cw-h > a { font-size: 13px; color: var(--ink); text-underline-offset: 3px; }
-.cw-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.cw-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .cw-l li { display: flex; min-width: 0; }
 .cw-l a { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 18px; color: inherit; text-decoration: none; border: 1px solid var(--hair); border-radius: 16px; transition: border-color .15s, transform .3s var(--spring); }
 .cw-art { display: flex; height: 36px; margin-bottom: 6px; }
@@ -1386,7 +1408,8 @@ html[data-menu="top"] .ld-c { --ld-from: 30%; --ld-to: 39%; }
 .cw-w { font-size: 13px; line-height: 1.4; color: var(--mute); }
 @media (hover: hover) { .cw-l a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 .cw-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (max-width: 900px) { .cw-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1080px) { .cw-l { grid-template-columns: repeat(6, minmax(0, 1fr)); } .cw-l li { grid-column: span 2; } .cw-l li:nth-child(n+4) { grid-column: span 3; } }
+@media (max-width: 640px) { .cw-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cw-l li, .cw-l li:nth-child(n+4) { grid-column: auto; } .cw-l li:last-child { grid-column: 1 / -1; } }
 @media (max-width: 640px) { .cw { padding-top: 48px; } .cw-l { gap: 10px; } .cw-l a { padding: 14px; } .cw-l b { font-size: 28px; } }
 .ld-v2 h2 { margin: 0; font: 400 clamp(32px, 4.4vw, 52px)/1.08 var(--serif); letter-spacing: -.025em; text-wrap: balance; }
 .ld-v2 p { margin: 14px auto 0; max-width: 34em; font: 400 16px/1.5 var(--sans); color: var(--mute); text-wrap: pretty; }
@@ -1535,12 +1558,12 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .acm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
 @media (hover: hover) { .acm-p button:hover { background: var(--hair); } }
 @media (prefers-reduced-motion: reduce) { .acm-p { animation: none; } }
-:where(:root:not([data-page="spx"])) .acm-p button { font: 400 14px/1 var(--sans, var(--mono)); }
-:where(:root:not([data-page="spx"])) .acm-k span { font-family: var(--sans, var(--mono)); }
+.acm-p button { font: 400 14px/1 var(--sans, var(--mono)); }
+.acm-k span { font-family: var(--sans, var(--mono)); }
 /* Graphite on the Portfolio page: words in the grotesk, figures in the mono */
-html:not([data-page="spx"]) :is(.ppg-head p, .ppg-lbl, .ppg-tag, .ppg-need, .ppg-go, .ppg-row, .ppg-card .note) { font-family: var(--sans, inherit); }
-html:not([data-page="spx"]) .ppg :is(.num, .ppg-r) { font-family: var(--mono); }
-html:not([data-page="spx"]) .ppg-card { border-radius: 16px; }
+html:root :is(.ppg-head p, .ppg-lbl, .ppg-tag, .ppg-need, .ppg-go, .ppg-row, .ppg-card .note) { font-family: var(--sans, inherit); }
+html:root .ppg :is(.num, .ppg-r) { font-family: var(--mono); }
+html:root .ppg-card { border-radius: 16px; }
 .tpg-hero h1 { font: 400 clamp(44px, 7vw, 64px)/.96 var(--serif); letter-spacing: -.02em; margin: 0 0 14px; }
 .tpg-hero h1:focus { outline: none; }
 .tpg-hero p { margin: 0; max-width: 58ch; color: var(--mute); text-wrap: pretty; }
@@ -2331,7 +2354,7 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
    Built around privacy. One light thing on a screen: the button. What is chosen is a raised grey plate, not a
    highlight. Words are in the grotesk, figures in the mono, the headline in the serif with its second word in quiet italics.
    The rules here restyle the ones above (the tab strip's sliding line is put away, not removed: the strip is a plate now). */
-html:not([data-page="spx"]) {
+html:root {
   & .hero h1 { font: 400 clamp(44px, 12vw, 68px)/1.02 var(--serif); letter-spacing: -.025em; }
   & .hero h1 .hero-w2 { font-style: italic; color: var(--mute); }
   & .hero-t > .sub { font: 400 16px/1.5 var(--sans); letter-spacing: 0; color: var(--mute); }
@@ -2393,8 +2416,8 @@ html:not([data-page="spx"]) {
   & #ws-in .opt:has(use[href="#tk-btc"]), & #ws-in .opt:has(use[href="#i-key"]) { --tone: #F7931A; }
 }
 /* ── the page under the card, laid out as /crowd/ is: its serif, each section headed on the left over a rule with its way on at the right,
-   and what a section holds set on cards of one make. The SPX page keeps its own look: the heads' links are not shown there. */
-html:not([data-page="spx"]) {
+   and what a section holds set on cards of one make. */
+html:root {
   --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
   &.mobile-home { --serif: 'Newsreader', 'Newsreader Fallback', 'Newsreader Fallback T', Georgia, serif; }
   & .hero h1 { font-size: clamp(50px, 13vw, 84px); line-height: .98; }
@@ -2494,13 +2517,13 @@ html:not([data-page="spx"]) {
   .mobile-home :is(#hold-tot, #pxs),
   .mobile-home #dash:not(:has(#dash-due > *)),
   .mobile-home #dash :is(#dash-worth, #dash-go) { display: none; }
-  :root:not([data-page="spx"]) header.top #wallet:has(> #wallet-avatar[src]) {
+  :root:root header.top #wallet:has(> #wallet-avatar[src]) {
     width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%;
   }
-  :root:not([data-page="spx"]) #wallet-avatar[src] { display: block; }
-  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar { display: none; }
-  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar-placeholder[src] { display: block; }
-  :root:not([data-page="spx"]) #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
+  :root:root #wallet-avatar[src] { display: block; }
+  :root:root[data-wallet-masked] #wallet-avatar { display: none; }
+  :root:root[data-wallet-masked] #wallet-avatar-placeholder[src] { display: block; }
+  :root:root #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
 }
 .mh { width: 100%; max-width: 480px; margin: 0 auto; color: var(--ink); font: 500 14px/1.4 var(--sans); }
 .mh :is(button, a):focus-visible, #mobile-transaction :is([data-sheet-close], [data-mh-back], [data-mh-launch]):focus-visible {
@@ -2981,14 +3004,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 /* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
    its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
-   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
-   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
-:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. One page has a ground of its own and is left out: FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
   --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
   --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  :root:not(:has(.sm-p a[href="/face/"][aria-current="page"])) {
     --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
     --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
   }
@@ -3264,7 +3286,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><b>Exit</b><span>to ETH, PEPE or LP, at any account</span></li>
       </ul>
       <div class="tt-hold" id="pepe-hold" role="status"><b>Opening the pool</b><span>Reading the Tide Pool from Ethereum…</span><i aria-hidden="true"></i></div>
-      <script src="/pepe/frog-wait.js?cb=b699e609" defer></script>
+      <script src="/pepe/frog-wait.js?cb=f9fabf62" defer></script>
     </div>
     <div class="hero-go">
       <button type="button" class="btn" data-hx="shield">Go private</button><button type="button" class="btn ghost" id="hero-how">How it works</button>
@@ -3272,7 +3294,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <button type="button" class="hero-due" id="hero-due" hidden></button>
       <div class="hero-pl" id="hero-pl" role="group" aria-label="Pools open for deposits">
         <p data-plr="sf"><b>Starfish</b><button type="button" data-hx="pool:eth"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</button><button type="button" data-hx="pool:tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button><button type="button" data-hx="pool:dai"><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg>DAI</button><button type="button" data-hx="pool:wsteth"><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg>wstETH</button></p>
-        <p data-plr="tide"><b>Tide Pool</b><button type="button" data-hx="pool:taclp"><svg class="tk" aria-hidden="true"><use href="#tk-tactide"/></svg>TAC</button><button type="button" data-hx="pool:spx"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg>SPX</button><button type="button" data-hx="pool:pepe"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg>PEPE</button><button type="button" data-hx="pool:bold"><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg>BOLD</button></p>
+        <p data-plr="tide"><b>Tide Pool</b><button type="button" data-hx="pool:taclp"><svg class="tk" aria-hidden="true"><use href="#tk-tactide"/></svg>TAC</button><button type="button" data-hx="pool:spx"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg>SPX</button><button type="button" data-hx="pool:pepe"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg>PEPE</button><button type="button" class="solo" data-hx="pool:bold" title="BOLD, held by itself: a dollar coin, not a pair"><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg>BOLD</button></p>
+        <p data-plr="farm" hidden><b>Farm</b><a href="/farm/" id="hero-farm" title="TAC/ETH pool: hold its LP shares in your wallet and earn TAC in points every day, on top of the pool’s own swap fees"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>TAC/ETH<span class="num" id="hero-farm-n"></span><span class="num hero-farm-f" id="hero-farm-f"></span></a></p>
         <p class="hero-pl-n num" id="hero-pl-n"></p>
       </div>
     </div>
@@ -3283,7 +3306,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <span data-nums><b class="num"><span data-num="tx"><span class="sk" style="--w:4ch"></span></span></b>private transactions</span>
       </a>
       <div class="proof-f">
-        <span class="trust">Nobody holds your coins. Nobody can change the rules.</span>
+        <span class="trust">Nobody holds your coins. No pool can be upgraded.</span>
       </div>
     </div>
     <div class="lv-y">
@@ -3291,6 +3314,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="fms" id="fms" role="group" aria-label="What each pool pays now"></div>
     </div>
     <div class="pxs" id="pxs" role="group" aria-label="Prices in dollars"></div>
+    <div class="tape" id="tape" role="region" aria-label="Recent activity on Tacit" hidden>
+      <span class="tape-l"><span class="dot live" aria-hidden="true"></span>Live</span>
+      <div class="tape-v"><ul class="tape-run" id="tape-run"></ul></div>
+    </div>
   </section>
 
   <code id="wd-id" hidden>tacit1…</code>      <!-- the signed-in address, for the browser checks -->
@@ -3330,12 +3357,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h2 class="sr" id="ld-h">How Tacit works</h2>
       <canvas class="ld-c wait" id="ld-c" aria-hidden="true"></canvas>
       <div class="ld-steps">
-        <div class="ld-step"><h3><span><b>Starfish</b><a class="ld-chip live" data-part="starfish" href="/starfish/" aria-label="Starfish: Live"><i>Live</i></a></span> <em>Private money that earns</em></h3><p>Starfish is the V2 pool, live on Ethereum. Each spend and each exit leaves a fee in it, so the notes that stay are worth more.</p><dl><div><dt>Holds today</dt><dd>ETH, TAC, DAI and wstETH</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-to" href="/starfish/">Open Starfish <span aria-hidden="true">→</span></a></div>
-        <div class="ld-step"><h3><span><b>Tide Pool</b><a class="ld-chip live" data-part="tide" href="/spx/" aria-label="Tide Pool: Live"><i>Live</i></a></span> <em>Liquidity that stays private</em></h3><p>The Tide Pool is Starfish’s pool, holding liquidity. A pair in it earns its own swap fees, and a share of the fee every spend and exit leaves.</p><dl><div><dt>Holds today</dt><dd>TAC/ETH, SPX/ETH and PEPE/ETH pairs, and BOLD</dd></div><div><dt>A pair earns</dt><dd>its swap fees and the pool’s fees</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div></dl><a class="ld-to" href="/spx/">Open Tide Pool <span aria-hidden="true">→</span></a></div>
-        <div class="ld-step"><h3><span><b>V2 bridge</b><span class="ld-chip" data-part="bridge"><i>Soon</i></span></span> <em>A proof crosses, not your coins</em></h3><p>The proof reads Bitcoin’s own blocks and shows Ethereum that your BTC is locked. Ethereum checks it for itself.</p><dl><div><dt>Custodian</dt><dd>none</dd></div><div><dt>Signers to trust</dt><dd>none</dd></div><div><dt>What crosses</dt><dd>a proof</dd></div></dl></div>
+        <div class="ld-step"><h3><span><b>Starfish</b><a class="ld-chip live" data-part="starfish" href="/starfish/" aria-label="Starfish: Live"><i>Live</i></a></span> <em>Private money that earns</em></h3><p>Hold and send ETH, TAC, DAI and wstETH privately on Ethereum. Every spend and exit leaves a fee in its coin’s pool, so the notes that stay are worth more.</p><dl><div><dt>Every block</dt><dd>checked by a hash-based proof</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div><div><dt>Bitcoin</dt><dd>planned for a later version</dd></div></dl><a class="ld-to" href="/starfish/">Open Starfish <span aria-hidden="true">→</span></a></div>
+        <div class="ld-step"><h3><span><b>Tide Pool</b><a class="ld-chip live" data-part="tide" href="/spx/" aria-label="Tide Pool: Live"><i>Live</i></a></span> <em>Liquidity that stays private</em></h3><p>Starfish’s design, holding liquidity. A pair keeps earning its swap fees while it is private, plus the fees its own spends and exits leave behind.</p><dl><div><dt>Pairs</dt><dd>TAC/ETH, SPX/ETH and PEPE/ETH</dd></div><div><dt>On its own</dt><dd>BOLD, a dollar coin, not a pair</dd></div><div><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div></dl><a class="ld-to" href="/spx/">Open Tide Pool <span aria-hidden="true">→</span></a></div>
+        <div class="ld-step"><h3><span><b>V2 bridge</b><span class="ld-chip" data-part="bridge"><i>Soon</i></span></span> <em>A proof crosses, not your coins</em></h3><p>Take private ETH and tokens to Bitcoin, and back. The originals wait in a contract on Ethereum. To return, a proof read from Bitcoin’s own blocks releases them as a private note.</p><dl><div><dt>Carries</dt><dd>ETH and Ethereum tokens</dd></div><div><dt>Custodian or signers</dt><dd>none</dd></div><div><dt>Who checks the proof</dt><dd>Ethereum itself</dd></div></dl></div>
         <div class="ld-step"><h3><span><b>Taxis</b><a class="ld-chip live" data-part="taxis" href="/taxis/" aria-label="Taxis: Demos"><i>Demos</i></a></span> <em>A proof opens the lock</em></h3><p>Taxis locks bitcoin to a fact, not to a person. When the fact is true on Ethereum, a proof of it opens the lock on Bitcoin.</p><dl><div><dt>What opens it</dt><dd>a proof about Ethereum or Bitcoin</dd></div><div><dt>Oracle or signers</dt><dd>none</dd></div><div><dt>On mainnet today</dt><dd>small, experimental demos</dd></div></dl><a class="ld-to" href="/taxis/">Open Taxis <span aria-hidden="true">→</span></a></div>
-        <div class="ld-step"><h3><span><b>txBTC</b><span class="ld-chip" data-part="txbtc"><i>Soon</i></span></span> <em>Lock your bitcoin</em></h3><p>Your BTC never leaves Bitcoin. It sits in a lock there, and you get txBTC, which stands for it inside Tacit. Turn it back into BTC whenever you want.</p><dl><div><dt>Your BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>You hold</dt><dd>txBTC</dd></div><div><dt>Each lock</dt><dd>has its own key, split between two makers: no one maker can spend it</dd></div></dl></div>
-        <div class="ld-step"><h3><span><b>Bitcoin pool</b><span class="ld-chip" data-part="pool"><i>Soon</i></span></span> <em>Every note looks the same</em></h3><p>The pool for txBTC. Yours becomes a sealed note in the crowd, and only you can open it.</p><dl><div><dt>Hidden</dt><dd>how much a note holds, and whose it is</dd></div><div><dt>Public</dt><dd>what enters or leaves the pool</dd></div><div><dt>Who can change the rules</dt><dd>nobody</dd></div></dl></div>
+        <div class="ld-step"><h3><span><b>txBTC</b><span class="ld-chip" data-part="txbtc"><i>Soon</i></span></span> <em>Lock your bitcoin</em></h3><p>Your BTC goes into a Taxis lock on Bitcoin, and you get txBTC on Ethereum. Redeem txBTC, and the proof of that opens a lock and pays you BTC.</p><dl><div><dt>The BTC</dt><dd>stays on Bitcoin</dd></div><div><dt>What opens a lock</dt><dd>a proof of the redemption</dd></div><div><dt>Each lock’s key</dt><dd>split between two makers: neither can spend it alone</dd></div></dl></div>
+        <div class="ld-step"><h3><span><b>txBTC pool</b><span class="ld-chip" data-part="pool"><i>Soon</i></span></span> <em>Private bitcoin on Ethereum</em></h3><p>Where txBTC turns private. It becomes a sealed note in one pool with ETH and other tokens, and only you can open it.</p><dl><div><dt>Hidden</dt><dd>how much a note holds, and whose it is</dd></div><div><dt>Public</dt><dd>what enters or leaves, and which coin moves</dd></div><div><dt>Who can change the rules</dt><dd>nobody</dd></div></dl></div>
       </div>
     </div>
   </section>
@@ -3344,23 +3371,23 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <h2 id="as-h">What you can hold</h2>
     <ul class="as-l">
       <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/trade/tac/?src=lander" title="TAC’s price and chart">TAC</a></h3><p>Private money, born on Bitcoin. 21 million, fixed for good.</p><button type="button" data-hx="swap:ether:tac">Buy TAC <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>ETH that stays private and earns, on either chain.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
+      <li><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>Private ETH, on Ethereum or Bitcoin.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
       <li data-tile="txbtc"><canvas class="as-c" data-coin="txbtc" aria-hidden="true"></canvas><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
     </ul>
     <h3 class="as-th">In the Tide Pool <em>the quantum-resistant privacy pool for liquidity</em></h3>
     <ul class="as-l as-l2">
-      <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/tac/tide/" title="The TAC Tide Pool">TAC</a></h3><p>TAC/ETH liquidity in the Tide Pool: private, and paid on every spend and exit. <b class="as-apr" data-tide-apr="4"></b></p><a href="/tac/tide/">Enter the TAC pool <span aria-hidden="true">→</span></a></li>
-      <li><canvas class="as-c" data-coin="spx" aria-hidden="true"></canvas><h3><a href="/spx/" title="The SPX privacy pool">SPX</a></h3><p>SPX/ETH liquidity in the Tide Pool: private, and paid on every spend and exit. <b class="as-apr" data-tide-apr="1"></b></p><a href="/spx/">Enter the SPX pool <span aria-hidden="true">→</span></a></li>
-      <li><canvas class="as-c" data-coin="pepe" aria-hidden="true"></canvas><h3><a href="/pepe/" title="The PEPE privacy pool">PEPE</a></h3><p>PEPE/ETH liquidity in the Tide Pool: private, and paid on every spend and exit. <b class="as-apr" data-tide-apr="2"></b></p><a href="/pepe/">Enter the PEPE pool <span aria-hidden="true">→</span></a></li>
+      <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/tac/tide/" title="The TAC Tide Pool">TAC</a></h3><p>Private TAC/ETH liquidity. It earns the pair’s swap fees, and a fee from each of its spends and exits. <b class="as-apr" data-tide-apr="4"></b></p><a href="/tac/tide/">Enter the TAC pool <span aria-hidden="true">→</span></a></li>
+      <li><canvas class="as-c" data-coin="spx" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/spx/" title="The SPX privacy pool">SPX</a></h3><p>Private SPX/ETH liquidity. It earns the pair’s swap fees, and a fee from each of its spends and exits. <b class="as-apr" data-tide-apr="1"></b></p><a href="/spx/">Enter the SPX pool <span aria-hidden="true">→</span></a></li>
+      <li><canvas class="as-c" data-coin="pepe" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/pepe/" title="The PEPE privacy pool">PEPE</a></h3><p>Private PEPE/ETH liquidity. It earns the pair’s swap fees, and a fee from each of its spends and exits. <b class="as-apr" data-tide-apr="2"></b></p><a href="/pepe/">Enter the PEPE pool <span aria-hidden="true">→</span></a></li>
     </ul>
   </section>
 
   <div class="sx pi ld-end">
     <div class="ld-v2">
       <h2>Make the move to V2</h2>
-      <p>V1 is still safe today, but its proofs would not hold against a quantum computer. V2 checks every block with hash-based proofs, which have no known quantum attack.</p>
+      <p>V1’s proofs rest on an elliptic curve alone. V2 also checks every block with a hash-based proof, which has no known quantum attack.</p>
       <div class="ld-go"><a class="btn ld-open" data-move="deposit" href="/starfish/">Deposit to V2</a><a class="btn ghost ld-open" data-move="from" href="/starfish/?move=tac">Move from V1</a></div>
       <p class="ld-note" id="ld-note">Moving from V1 works for TAC today.</p>
     </div>
@@ -3372,6 +3399,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <li><a href="/crowd/#code"><span class="cw-art" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/Barabazs.png?v=3fd2d781" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/asianviking.jpg?v=5db9c99a" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/dialethia.png?v=fdb3fc68" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"></span><b>13</b><span class="cw-w">GitHub contributors</span></a></li>
       <li><a href="/crowd/#nodes"><span class="cw-art" aria-hidden="true"><img src="/crowd/logos/src-co.svg?v=e0602138" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/logos/dnzn-labs.png?v=86b031f6" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>2</b><span class="cw-w">nodes: SRC CO and DNZN LABS</span></a></li>
       <li><a href="/crowd/#swarm"><span class="cw-art" aria-hidden="true"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>3,785</b><span class="cw-w">in the prover swarm</span></a></li>
+      <li><a href="/crowd/#ceremonies"><span class="cw-art" aria-hidden="true"><img src="/crowd/art/key-282.svg?v=b8015f14" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-281.svg?v=e99f26bc" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-280.svg?v=95542a62" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-279.svg?v=ec341fac" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/key-278.svg?v=450f23ee" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>35,002</b><span class="cw-w">ceremony contributions</span></a></li>
       <li><a href="/crowd/#nfts"><span class="cw-art" aria-hidden="true"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>3,739</b><span class="cw-w">NFT wearers</span></a></li>
     </ul>
   </section>
@@ -3583,10 +3611,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/lander/lander.js?cb=481bf6ea"></script>
-<script type="module" src="/front/main.js?cb=58c22648"></script>
+<script type="module" src="/lander/lander.js?cb=8cfae66e"></script>
+<script type="module" src="/front/main.js?cb=368152a2"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
-<script type="module" src="/front/coins.js?cb=960f1f21"></script>
+<script type="module" src="/front/coins.js?cb=75022b6a"></script>
 </body>
 </html>

@@ -19,7 +19,7 @@ export const PARTS = {
   txbtc: { name: 'txBTC', address: null, page: null, word: 'Live',
     tile: { text: 'Bitcoin that Ethereum programs can hold.', until: ['Try the demo', '/praxis/signet/'] } },
   bridge: { name: 'V2 bridge', address: null, page: null, word: 'Live' },
-  pool: { name: 'Bitcoin pool', address: null, page: null, word: 'Live' },
+  pool: { name: 'txBTC pool', address: null, page: null, word: 'Live' },
   taxis: { name: 'Taxis', address: null, page: '/taxis/', word: 'Demos', open: true },
 };
 

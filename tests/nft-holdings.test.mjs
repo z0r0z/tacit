@@ -198,3 +198,10 @@ test('FACE Contributors is in the set list: the sale contract, read from its dep
   assert.equal(f.deployBlock, 26388200); assert.equal(f.noRarity, true); assert.deepEqual(f.ranges, [[1, 100000]]);
   assert.equal(new Set(NFT_SETS.map((x) => x.address)).size, NFT_SETS.length, 'no address twice');
 });
+
+test('Bad Habits is in the set list: read from its deploy block, ids 1 to 1000, with no ranks', async () => {
+  const { NFT_SETS } = await import('../worker/src/nft-holdings.js');
+  const h = NFT_SETS.find((x) => x.key === 'habit');
+  assert.equal(h?.address, '0xcbd7eee922ae52f536ac0589e0f8d768975e5649');
+  assert.equal(h.deployBlock, 26699807); assert.equal(h.noRarity, true); assert.deepEqual(h.ranges, [[1, 1000]]);
+});
