@@ -38,7 +38,7 @@ const EXTRA = `
 .tide.tide-lp .tl-more[open] > summary { margin-bottom: 8px; }
 @media (max-width: 480px) { .tide.tide-lp .tl-tabs button { padding: 10px 4px; letter-spacing: .06em; } }
 .tide.tide-lp .tl-tabs button { position: relative; }
-.tide.tide-lp .tl-tabs button[data-new]::after { content: ''; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--magenta); }
+.tide.tide-lp .tl-tabs button[data-new]::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--magenta); }
 .tide.tide-lp details.td-boxes:not([open]) { padding: 0; background: none; border: 0; }
 `;
 
