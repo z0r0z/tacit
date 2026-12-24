@@ -53,6 +53,15 @@ test('landing record: average and longest gap, all time and over the last 7 days
   assert.equal(r.gap7.n, 4); assert.equal(r.gap7.max, 3 * 86400 - 4200);
   assert.ok(Math.abs(r.gap7.avg - (600 + 255000 + 1800 + 1200) / 4) < 1e-9);
 });
+test('median gap, landing rate and the recent list with the gap to the landing before', () => {
+  assert.equal(S.median([5, 1, 3]), 3); assert.equal(S.median([1, 2, 3, 10]), 2.5); assert.equal(S.median([]), null); assert.equal(S.median([NaN]), null);
+  const r = S.landingRecord(fixtureLandings, NOW);
+  assert.equal(r.gap7.med, 1500);   // gaps 600, 255000, 1800, 1200 -> sorted 600, 1200, 1800, 255000
+  assert.equal(S.landingRate(fixtureLandings, NOW), 3 / 24); assert.equal(S.landingRate([], NOW), null); assert.equal(S.landingRate([L(1, HOUSE, null)], NOW), null);
+  const rc = S.recentLandings(fixtureLandings, 3);
+  assert.deepEqual(rc.map((x) => x.height), [6, 5, 4]); assert.deepEqual(rc.map((x) => x.since), [1200, 1800, 3 * 86400 - 4200]);
+  assert.equal(S.recentLandings([L(1, HOUSE, null), L(2, HOUSE, 50)], 2)[0].since, null); assert.deepEqual(S.recentLandings([], 3), []);
+});
 test('landings without a time are counted in all time only', () => {
   const r = S.landingRecord([L(1, HOUSE, null), L(2, HOUSE, NOW - 10)], NOW);
   assert.deepEqual([r.total, r.d1, r.d7, r.rows[0].all, r.rows[0].d1], [2, 1, 1, 2, 1]);

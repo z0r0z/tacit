@@ -6,7 +6,7 @@ import { BETA } from '/starfish/tracker-config.js?cb=bdc6b28d';
 import { encodeAggregate3, decodeAggregate3, MULTICALL3 } from '/starfish/tracker-core.js?cb=5a513525';
 import {
   TOPIC, SEL, call, wordsOf, asAddress, parseLanded, parseJoined, parseLeft, parseEndpoint, ZERO, EPOCH_SLOTS, isAddress,
-} from '/starfish/leaders/stats.js?cb=98ef6cdc';
+} from '/starfish/leaders/stats.js?cb=ef8e27ad';
 
 export const CFG = {
   core: BETA.chain,                                                   // TacitBlocksV2

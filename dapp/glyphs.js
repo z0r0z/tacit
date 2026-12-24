@@ -48,7 +48,7 @@ function strokeOf(dx, dy) {
 function field(canvas, ground) {
   const ctx = canvas.getContext('2d'), rgb = ink(), calm = still();
   const ptr = { x: -9999, y: -9999, vx: 0, vy: 0, px: -9999, py: -9999, on: false }, rings = [];
-  let cells = [], raf = 0, last = 0, awake = 0, moved = true, later = 0, idle = 0;
+  let cells = [], raf = 0, last = 0, awake = 0, moved = true, later = 0, idle = 0, settle = 0;
 
   function resize() {
     // the page's own width, not the window's: the canvas must never be the thing that makes the page scroll sideways
@@ -121,7 +121,8 @@ function field(canvas, ground) {
   const onDown = (e) => { rings.push({ x: e.clientX, y: e.clientY, r: 0, life: 40 }); wake(); };
   const onHide = () => { cancelAnimationFrame(raf); if (!document.hidden && !calm) raf = requestAnimationFrame(tick); };
   // the page has moved under the field. With motion reduced there is no loop: the field is laid again where it may now be, and left.
-  const onScroll = () => { moved = true; wake(); if (calm) { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { aim(true); draw(); }); } };
+  // The front page's story stands still while it is scrolled (lander.js, .ld-on): the field waits until the scroll has stopped, so it takes no time from the story's frames.
+  const onScroll = () => { clearTimeout(settle); if (!calm && document.documentElement.classList.contains('ld-on')) { settle = setTimeout(() => { moved = true; wake(); }, 180); return; } moved = true; wake(); if (calm) { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { aim(true); draw(); }); } };
   // a page's content can come after the field is laid (its own script puts it in, a font arrives): what the page holds is read again a moment after its size changes
   // (measured when the browser is idle, so reading the page never takes a turn from the page's own work: a form answering what was typed comes first)
   const whenIdle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 1000 }) : (f) => setTimeout(f, 0), cancelIdle = window.cancelIdleCallback || clearTimeout;
@@ -136,7 +137,7 @@ function field(canvas, ground) {
     raf = requestAnimationFrame(tick);
   }
   return () => {
-    grown.disconnect(); clearTimeout(later); cancelIdle(idle);
+    grown.disconnect(); clearTimeout(later); clearTimeout(settle); cancelIdle(idle);
     cancelAnimationFrame(raf); removeEventListener('resize', resize); removeEventListener('scroll', onScroll); removeEventListener('load', reread);
     removeEventListener('pointermove', onMove); removeEventListener('pointerdown', onDown);
     document.removeEventListener('pointerleave', onLeave); removeEventListener('blur', onLeave); document.removeEventListener('visibilitychange', onHide);

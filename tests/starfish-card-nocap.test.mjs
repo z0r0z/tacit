@@ -127,7 +127,8 @@ for (const [name, roomEth] of [['no room (the caps are gone)', 0], ['a room of b
     await eventually(() => assert.match($('sfc-boost').textContent, /points now/));
     const t = $('sfc-boost').textContent;
     assert.match(t, /2\.00×/);
-    assert.match(t, /Earlier deposits are topped up to any higher later rate\./);
+    assert.match(t, /Earlier deposits earned more, and every deposit keeps the rate it earned at\./);
+    assert.doesNotMatch(t, /round \d/i);
     assert.doesNotMatch(t, /of room filled|cap raise|NaN|Infinity/);
     assert.equal($('sfc-boost').querySelectorAll('.bar').length, 0);
     assert.ok(absurd(t));

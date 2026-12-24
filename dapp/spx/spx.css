@@ -25,7 +25,7 @@ html[data-page="spx"] {
 html[data-page="spx"] body { background: transparent; }
 html[data-page="spx"] body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: url('/spx/bg.webp') center / cover no-repeat; }
 html[data-page="spx"] :is(#how, #tac, .pg, .sx.pi) { display: none; }
-html[data-page="spx"] .hero :is(.starts, .says, .tape) { display: none; }
+html[data-page="spx"] .hero .lv-y { display: none; }
 html[data-page="spx"] ::selection { background: var(--lime); color: var(--black); }
 /* Space Mono's descenders are deeper than the header chips' one-em line box, which their label (overflow: hidden) cuts: a taller line, the chip's height unchanged */
 html[data-page="spx"] header.top .chip { line-height: 1.5; }

@@ -85,7 +85,8 @@ export function commitRows(storage, short, before, settled) {
   return next;
 }
 
-const OPEN = new Set(['open', 'sent', 'waiting']);
+// still on its way: also while its leader restarts or it is being sent again (the wallet's `standing` says those over a row). `held` and `reclaimable` are not: the node refused them
+const OPEN = new Set(['open', 'sent', 'waiting', 'restarting', 'resending', 'stalled']);
 // { [asset]: { arriving, leaving } } in value units. Landed, refused and failed rows count for nothing: a landed one is in the balance already.
 export function totalsOf(rows, incoming = []) {
   const out = {};

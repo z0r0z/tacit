@@ -6855,7 +6855,7 @@ const toSelf = (pub, assetId, ns, amount = null) => withKey((t) => noteToSelf(t,
 const air = makeTacAirdrop({ call: makeRpcCall({ rpcs: RPCS }), keccak256: keccak_256 });
 let AIR = null;
 const AIR_CLOSE = `Claims close ${dayFmt(air.config.deadline)}`;
-if (Number(air.config.deadline) * 1000 < Date.now()) $('#air-news').hidden = true;
+if (Number(air.config.deadline) * 1000 < Date.now()) { const el = $('#air-news'); if (el) el.hidden = true; }
 async function praxisBar() {
   const box = $('#pxb-p');
   if (!box) return;
@@ -7201,7 +7201,7 @@ async function openAddresses() {
     await sleep(100);
   }
 }
-const bswMod =lazy(() => import('/btcswap-page.js?cb=d15f9549'));
+const bswMod =lazy(() => import('/btcswap-page.js?cb=6b84ebbe'));
 const BSW = { pub: null, s: null, say: null, recs: [] };
 const bswHas = (pub) => { try { return Object.keys(localStorage).some((k) => k.startsWith(`tacit-btcswap-v1:mainnet:${pub}:`)); } catch { return false; } };
 async function bswOpen() {
@@ -7271,7 +7271,7 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=d0d850fd'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=a2c2ee24'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
 const TF = { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, pin: null, say: '', open: new Set() };
 const TF_KEPT = (pub) => `tacit-fastbridge-teth-v1:mainnet:${pub}:`;
 function tfForget() { TF.stop?.(); Object.assign(TF, { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, pin: null, say: '' }); TF.open.clear(); }
@@ -8597,7 +8597,7 @@ function sfChips() {
   if (rows.every(([, , g]) => g == null)) return '';
   const pts = sfpApr();
   const pct = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
-  return html`<span class="fms-grp"><span class="fms-g" title="What a share of each Starfish pool has gained since the pool opened, from fees that stay in the pool">TAC rollup v2 (Starfish)</span>${rows.map(([k, sym, g]) => html`<a href="/starfish/?asset=${k}" title="${sym} in TAC rollup v2 (Starfish): a share of its pool is worth ${g == null ? 'the same as at the start' : `${pct(g)} more than when the pool opened`}, from the fees that stay in the pool. Opens the Starfish Shield for ${sym}"><span class="pair">${icoHtml(`tk-${k}`)}</span><small>${sym}</small><b class="num">${g == null ? '–' : `+${pct(g)}`}</b></a>`)}${pts == null ? '' : html`<a href="/starfish/" class="fms-pts" title="Starfish points: every ETH put into a Starfish pool earns points, and season 2 pays TAC for them each day. A new deposit comes back as about ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% of its value in TAC over the ${pts.days} days its points unlock (a pace of about ${Math.round(pts.apr)}% a year), at today’s deposits and prices. The pool’s own gain above is on top."><b class="num">≈${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}%</b><small>in points · ${pts.days}d</small></a>`}</span>`;
+  return html`<span class="fms-grp"><span class="fms-g" title="What a share of each Starfish pool has gained since the pool opened, from fees that stay in the pool">TAC rollup v2 (Starfish)<span class="fms-w">gained since it opened</span></span>${rows.map(([k, sym, g]) => html`<a href="/starfish/?asset=${k}" title="${sym} in TAC rollup v2 (Starfish): a share of its pool is worth ${g == null ? 'the same as at the start' : `${pct(g)} more than when the pool opened`}, from the fees that stay in the pool. Opens the Starfish Shield for ${sym}"><span class="pair">${icoHtml(`tk-${k}`)}</span><small>${sym}</small><b class="num">${g == null ? '–' : `+${pct(g)}`}</b></a>`)}${pts == null ? '' : html`<a href="/starfish/" class="fms-pts" title="Starfish points: every ETH put into a Starfish pool earns points, and season 2 pays TAC for them each day. A new deposit comes back as about ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% of its value in TAC over the ${pts.days} days its points unlock (a pace of about ${Math.round(pts.apr)}% a year), at today’s deposits and prices. The pool’s own gain above is on top."><b class="num">≈${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}%</b><small>in points · ${pts.days}d</small></a>`}</span>`;
 }
 // a labelled group of chips: nothing drawn for a group with no chip
 const fmsGrp = (label, chips) => ((Array.isArray(chips) ? chips.length : chips) ? html`<span class="fms-grp"><span class="fms-g">${label}</span>${chips}</span>` : '');
@@ -10876,9 +10876,16 @@ const usdSmall = (n) => (n > 0 && n < 0.005 ? '<$0.01' : usdFmt(n));
 function paintDash() {
   try { return paintDash0(); } finally { hxHomePaint(); paintHints(); try { hxFinishPaint(); } catch { } }
 }
+/** The first screen's line about what waits for its holder: Your Tacit is under the story, too far down to be seen from there. */
+function heroDue(n) {
+  const b = $('#hero-due');
+  if (!b) return;
+  b.hidden = !n; b.textContent = n ? `${n === 1 ? '1 thing is' : `${n} things are`} waiting for you ↓` : '';
+  b.onclick = () => { const sec = $('#dash'); sec.scrollIntoView({ block: 'center' }); sec.tabIndex = -1; sec.focus({ preventScroll: true }); };
+}
 function paintDash0() {
   const id = dashId(), sec = $('#dash');
-  if (!id) { sec.hidden = true; DASH.id = null; DASH.view = ''; DASH.items = DASH.worth = DASH.groups = null; paintPortfolio(); return; }
+  if (!id) { sec.hidden = true; heroDue(0); DASH.id = null; DASH.view = ''; DASH.items = DASH.worth = DASH.groups = null; paintPortfolio(); return; }
   if (DASH.id !== id) { if (!(id in DASH.bases)) DASH.bases[id] = store.get(id); Object.assign(DASH, { id, base: DASH.bases[id], cur: {} }); }
   const base = DASH.base?.v || {}, k = S.key?.pubHex;
   const items = dashItems().filter((it) => it.core || it.show || Number(base[it.key]?.v || 0) > 0);
@@ -10977,7 +10984,7 @@ function paintDash0() {
     : label ? html`<button class="btn ghost" type="button" data-dash-do="${go}">${label}</button>` : html``}</div>`)}`.s;
   const held = groups.filter((g) => DASH_HELD.has(g.id) && g.rows.some((r) => r.v == null || r.v > 0n));
   const goHtml = html`${held.map((g) => html`<button type="button" data-port="${g.id}"><span>${g.name}</span>${g.usd != null && g.usd >= 0.005 ? html`<b class="num">${usdFmt(g.usd)}</b>` : ''}</button>`)}<button type="button" class="all" data-port="">Portfolio</button>`.s, view = dueHtml + goHtml;
-  sec.hidden = false;
+  sec.hidden = false; heroDue(due.length);
   if (PF.want) { const fresh = Date.now() - PF.want < 300e3; PF.want = 0; if (fresh) openPortfolio(); }
   if (view !== DASH.view) {
     const f = document.activeElement?.closest?.('#dash button');
@@ -11057,7 +11064,7 @@ async function loadNums() {
   store.set(NUMS_KEY, p);
   paintNums(p);
 }
-const refreshNums = () => loadNums().catch(() => { if (!store.get(NUMS_KEY)) paintNums(null); });
+const refreshNums = () => !$('[data-nums]') ? Promise.resolve() : loadNums().catch(() => { if (!store.get(NUMS_KEY)) paintNums(null); });
 if (!TACP.on) { if (store.get(NUMS_KEY)) paintNums(store.get(NUMS_KEY)); refreshNums(); }
 
 const TAPE = { key: '' };
@@ -11139,7 +11146,7 @@ function paintTape(d, rec, extra = []) {
   if (half > 0 && half < strip) fill(Math.ceil(strip / half));
   run.style.setProperty('--tape-s', `${Math.max(60, Math.round(run.scrollWidth / 2 / 24))}s`);
 }
-const refreshTape = () => Promise.all([readStats().catch(() => null), readRecent(), readTapeExtra().catch(() => [])]).then(([d, rec, extra]) => paintTape(d, rec, extra)).catch(() => {});
+const refreshTape = () => !$('#tape') ? Promise.resolve() : Promise.all([readStats().catch(() => null), readRecent(), readTapeExtra().catch(() => [])]).then(([d, rec, extra]) => paintTape(d, rec, extra)).catch(() => {});
 
 // Shield opens on Starfish beta, the new pool, for the coins it holds: ETH, TAC, wstETH and DAI, and dollars zapped into DAI in the same transaction.
 // The card here picks the coin and the amount; the Starfish page signs, proves and shows the node's fee. The V1 pool's shield stays a press away
@@ -11169,7 +11176,7 @@ function sfBody({ field, mid, coin }) {
   const input = html`<input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${sym} to shield" value="${HX.sfAmt}">`;
   return html`${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, coin('sf-coin', zap ? 'You pay' : 'You shield', [['Shield from your wallet', SF_COINS.map(([k2, s2, ic2]) => [k2, s2, ic2, 8, s2]), 'wallet']], k), false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
     ${mid()}
-    ${field('Into', html`<span class="where priv">Starfish beta</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
+    ${field('Into', html`<span class="where priv">Starfish</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
     <dl class="rcpt" id="sf-rc"></dl>
     <div class="act"><button class="go" type="button" id="sf-go">Shield ${sym} in Starfish</button><p class="q" id="sf-q">Opens Starfish with this filled in. You sign there, after its fee is shown.</p></div>
     <div class="hx-sf1" id="sf-v1"></div>`;
@@ -11180,14 +11187,15 @@ function sfPaint() {
   const [k, sym, , lands, a] = sfCoin(), ok = sfAmtOk(HX.sfAmt), out = $('#sf-out', el);
   if (out) { out.textContent = ok ? (a === k ? HX.sfAmt : `≈ ${HX.sfAmt}`) : '0'; out.classList.toggle('ph', !ok); }
   const st = SF.state, pool = st?.pools?.find((p) => Number(p.asset) === SF_ID[a]);
-  const room = pool && BigInt(pool.cap) > BigInt(pool.pool) ? BigInt(pool.cap) - BigInt(pool.pool) : pool ? 0n : null;
+  const capped = pool && BigInt(pool.cap) < (1n << 64n) - 1n;   // the core's u64 maximum is no cap: there is no room line to show
+  const room = capped ? (BigInt(pool.cap) > BigInt(pool.pool) ? BigInt(pool.cap) - BigInt(pool.pool) : 0n) : null;
   const want = ok ? parseUnits(HX.sfAmt, 8) : 0n, over = room != null && a === k && want > room;
   const rows = [['Arrives', a === k ? `private ${lands}` : `private DAI, zapped from ${sym}`],
-    room != null ? ['Room left in beta', `${fmt(room, 8, a === 'eth' || a === 'wsteth' ? 2 : 0)} of ${fmt(BigInt(pool.cap), 8, 0)} ${lands}`] : null].filter(Boolean);
+    room != null ? ['Room left', `${fmt(room, 8, a === 'eth' || a === 'wsteth' ? 2 : 0)} of ${fmt(BigInt(pool.cap), 8, 0)} ${lands}`] : null].filter(Boolean);
   const rc = $('#sf-rc', el);
   if (rc) mount(rc, html`${rows.map(([t, v]) => html`<div><dt>${t}</dt><dd>${v}</dd></div>`)}`);
   const q = $('#sf-q', el);
-  if (q) { q.classList.toggle('warn', over); q.textContent = over ? `Starfish beta has room for ${fmt(room, 8, 4)} more ${lands} for now. Try less.` : 'Opens Starfish with this filled in. You sign there, after its fee is shown.'; }
+  if (q) { q.classList.toggle('warn', over); q.textContent = over ? `Starfish has room for ${fmt(room, 8, 4)} more ${lands} for now. Try less.` : 'Opens Starfish with this filled in. You sign there, after its fee is shown.'; }
   const bal = $('#sf-bal', el), h = k === 'eth' ? hxHeldOf('ether') : k === 'tac' ? hxHeldOf('wtac') : null;
   if (bal) bal.textContent = h && h[0] > 0n ? `${fmt(h[0], h[1], 6)} ${sym} in your wallet` : '';
   const v1 = $('#sf-v1', el), held = sfV1Held();
@@ -12839,6 +12847,11 @@ function hxPayAsk(a, b, amt) {
   return p;
 }
 const HX_MEET = new Set();
+// on the front page the card opens on the first screen, with the way back beside it: the top of the page is where all of it shows
+const hxInView = (card, calm) => {
+  const d = document.documentElement.dataset, behavior = calm ? 'auto' : 'smooth';
+  if (card.closest('.hero') && !d.page && !d.view && !d.sec) window.scrollTo({ top: 0, behavior }); else card.scrollIntoView({ behavior, block: 'center' });
+};
 function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   const [tab, a, b, r] = spec.split(':');
   if (SPXP && (tab === 'borrow' || (tab === 'swap' && !spxPooled()))) return;
@@ -12853,6 +12866,8 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
     }, () => {});
     return;
   }
+  document.documentElement.classList.add('hx-on'); window.__hxAsk = null;      // the front page's card is shut until something asks for it
+  if (tab !== 'swap') SWC.promoFree?.();                                      // the height held for the newcomers' lane is the Swap side's alone
   HX.via = false; HX.flowAsked = true;
   route ||= r === 'private' || r === 'public' ? r : null;
   if (tab === 'swap' && (a === 'sats' || b === 'sats')) { location.href = a === 'sats' ? '/trade/tac/#btc=buy' : TAC_BOOK; return; }
@@ -12877,16 +12892,17 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   if (inCard) { if (HX.tab === 'swap') SWC.card?.focus(); else $('#hx-amt')?.focus(); return; }
   if (hxHomeRequest()) return;
   const card = $('#hx'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
+  hxInView(card, calm);
   if (!calm) card.animate([{ outline: '2px solid var(--orange)', outlineOffset: '2px' }, { outline: '2px solid transparent', outlineOffset: '12px' }], { duration: 1100, easing: 'ease-out' });
 }
 function hxBtcPool() {
+  document.documentElement.classList.add('hx-on');
   if (PFP.on) { pfPageSet(false); if (location.hash === '#portfolio') history.replaceState(null, '', location.pathname + location.search); }
   for (const o of $$('dialog.sheet[open]')) o.close();
   hxKeepAmt(() => { HX.q = null; HX.tab = 'swap'; HX.flow = null; SWC.ask = new URLSearchParams({ from: 'tETH', to: 'TAC', 'from-at': 'btc', 'to-at': 'btc', pool: '1' }); });
   paintHx();
   const card = $('#hx'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
+  hxInView(card, calm);
 }
 const hxLocal = () => !hxUnits() || (HX.mode === 'send' && (hxSendBtc() || HX.ask || !!hxSendFit())) || (HX.mode === 'btc' && HX.dir === 'in') || (HX.mode !== 'unwrap' && !!hxHandoff(HX.mode, null));
 const hxQuoteSoon = (() => { let h; return (now) => { clearTimeout(h); h = setTimeout(() => hxQuote(), now || hxLocal() ? 0 : HX.mode === 'private' && hxTipFresh() ? 120 : 350); }; })();
@@ -15691,7 +15707,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=f0ec04e6').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=2788225a').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -15751,7 +15767,7 @@ function hxLeadPaint() {
   if (!el) return;
   const hk = hxHeadKey(), br = HX.tab === 'bridge', mk = HX.tab === 'swap' && chainOn() ? HXM.key : null;
   let t;
-  if (HX.tab === 'starfish') t = 'Starfish beta: the new private pool.';
+  if (HX.tab === 'starfish') t = 'Starfish: the new private pool.';
   else if (hk === 'shield' && mk === 'wtac>chain') t = 'Fast private TAC, from your wallet.';
   else if (hk === 'shield' && mk === 'tac>chain') t = 'Fast private TAC, from the pool.';
   else if (hk === 'withdraw' && mk === 'ctac>wallet') t = 'Off the Tacit chain to your wallet.';
@@ -15765,7 +15781,7 @@ function hxLeadPaint() {
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'wtac' ? 'TAC into the TAC/ETH pool. Earn TAC every day, in points.' : 'ETH into the TAC/ETH pool. Earn TAC every day, in points.';
   else t = HX.tab === 'borrow' ? 'Lock BTC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
-  const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Starfish beta is the new default →' : '';
+  const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Starfish is the new default →' : '';
   const way = back || (hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '');
   if (el.textContent === (way ? `${t} ${way}` : t)) return;
   el.textContent = way ? `${t} ` : t;
@@ -16797,6 +16813,8 @@ const hxActionIntent = (e) => {
   const b = e.target.closest?.('[data-hx]'), spec = b?.dataset.hx || '';
   if (spec.startsWith('shield:') || spec.startsWith('swap:')) hxActionWarm();
 };
+// a button of the first screen pressed before this file was here (front-route.js opened the card and kept what was asked)
+if (window.__hxAsk) setTimeout(() => { if (window.__hxAsk) hxPreset(window.__hxAsk, ''); });
 document.addEventListener('pointerover', hxActionIntent, { passive: true });
 document.addEventListener('pointerdown', hxActionIntent, { passive: true });
 document.addEventListener('focusin', hxActionIntent);
@@ -16805,65 +16823,7 @@ document.addEventListener('focusin', hxActionIntent);
     const hc = $('.hc'); let spin = null;
     if (hc && hc.animate) hc.addEventListener('pointerenter', () => { if (spin && spin.playState === 'running') return; spin = hc.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(360deg)' }], { duration: 1100, easing: 'cubic-bezier(.3, .7, .2, 1)' }); });
   }
-  const stage = $('.tc-stage'), hand = $('.tc-hand'), ic = $('#tc-ic'), tabs = $$('[data-tc]:not(:disabled)'), TC = { k: 'tac', half: null, back: null, out: null };
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const cycle = () => stage.getAnimations({ subtree: true }).filter((a) => a.animationName && a.animationName !== 'tc-bob');
-  const RESTS = [[0, .14], [.25, .39], [.5, .64], [.75, .89]];
-  const show = () => {
-    const was = $('.tc-set.on'), set = $(`#tc-${TC.k}`);
-    TC.out?.cancel(); TC.out = null;
-    ic.setAttribute('href', `#tk-${TC.k}`);
-    for (const a of cycle()) a.currentTime = 0;
-    if (was === set) return;
-    was?.classList.remove('on'); set.classList.add('on');
-    $('#tac').setAttribute('aria-labelledby', $('h2', set).id);
-    if (!calm()) set.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2, .8, .2, 1)' });
-    for (const b of $$('[data-num]', set)) runCount(b);
-  };
-  const pick = (k) => {
-    if (k === TC.k) return;
-    TC.k = k;
-    for (const t of tabs) { const on = t.dataset.tc === k; t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; }
-    if (calm()) return show();
-    if (TC.half) return;
-    const from = getComputedStyle(hand).rotate;
-    TC.back?.cancel();
-    TC.out = $('.tc-set.on')?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' });
-    TC.half = hand.animate([{ rotate: from === 'none' ? 'y 0deg' : from }, { rotate: 'y 90deg' }], { duration: 160, easing: 'cubic-bezier(.5, 0, .9, .5)' });
-    TC.half.finished.then(() => {
-      TC.half = null;
-      show();
-      TC.back = hand.animate([{ rotate: 'y -90deg' }, { rotate: 'y 0deg' }], { duration: 620, easing: 'cubic-bezier(.34, 1.56, .64, 1)' });
-    }, () => { TC.half = null; });
-  };
-  $('.tc-as').addEventListener('click', (e) => { const t = e.target.closest('[data-tc]'); if (t) pick(t.dataset.tc); });
-  $('.tc-as').addEventListener('keydown', (e) => {
-    const i = tabs.indexOf(document.activeElement), d = { ArrowRight: 1, ArrowLeft: -1 }[e.key], n = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : d ? (i + d + tabs.length) % tabs.length : -1;
-    if (i < 0 || n < 0) return;
-    e.preventDefault(); tabs[n].focus(); pick(tabs[n].dataset.tc);
-  });
-  hand.addEventListener('click', () => {
-    const as = cycle(), coin = as.find((a) => a.animationName === 'tc-spin'), ms = coin?.effect.getComputedTiming().duration;
-    if (!coin || coin.playState !== 'running' || !(ms > 0)) return;
-    const p = (coin.currentTime % ms) / ms, r = RESTS.find(([a, b]) => p >= a && p < b);
-    if (r) for (const a of as) a.currentTime += (r[1] - p) * ms;
-  });
-  if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
-    let f = 0, at = null;
-    stage.addEventListener('pointermove', (e) => {
-      at = e;
-      if (f || calm()) return;
-      f = requestAnimationFrame(() => {
-        f = 0;
-        const r = stage.getBoundingClientRect(), x = Math.max(-1, Math.min(1, (at.clientX - r.left - r.width / 2) / 220)), y = Math.max(-1, Math.min(1, (at.clientY - r.top - r.height / 2) / 140));
-        hand.style.setProperty('--ty', `${(x * 20).toFixed(2)}deg`); hand.style.setProperty('--tx', `${(-y * 16).toFixed(2)}deg`);
-      });
-    });
-    stage.addEventListener('pointerleave', () => { cancelAnimationFrame(f); f = 0; hand.style.removeProperty('--tx'); hand.style.removeProperty('--ty'); });
-  }
 }
-{ const b = $('#how'); if (b && b.querySelector('.sb')) { const go = () => import('/front/story.js?cb=a3d90380').then((m) => m.mountStory()).catch((e) => console.warn('story:', e?.message || e)); if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 2500 }); else setTimeout(go, 600); } }
-{ const k = $('#kept'); if (k && 'IntersectionObserver' in window) { const io = new IntersectionObserver((es) => { if (!es.some((e) => e.isIntersecting)) return; io.disconnect(); import('/weld/flow/viz.js?cb=8f3533d5').then((m) => m.mountFlow($('#kept-v'), { compact: true, quiet: true })).catch(() => { k.hidden = true; }); }, { rootMargin: '400px' }); io.observe(k); } else if (k) k.hidden = true; }
 setInterval(() => { if (!document.hidden) for (const e of $$('[data-left]')) e.textContent = potLeft(); }, 15e3);
 
 function refreshAll() {
@@ -16947,6 +16907,7 @@ const route = () => {
     return;
   }
   const pretty = h.match(/^(shield|earn)\/([A-Za-z0-9._-]{1,42})(?:\/([A-Za-z0-9._-]{1,42}))?(?:\?([^#]*))?$/);
+  if (pretty) document.documentElement.classList.add('hx-on');
   if (pretty) {
     const q = new URLSearchParams(pretty[4] || ''), amt = /^\d{0,12}(?:\.\d{1,18})?$/.test(q.get('amt') || '') ? q.get('amt') : '', lp = q.get('lp') === '1';
     const SRC = { eth: 'ether', ether: 'ether', teth: 'eth', tac: 'tac', wtac: 'wtac' }, s1 = pretty[2].toLowerCase(), s2 = (pretty[3] || '').toLowerCase();

@@ -7,6 +7,7 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { frontPage } from './lib/front-page.mjs';
+import { openCard } from './open-card.mjs';
 
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 let n = 0, fails = 0;
@@ -27,7 +28,7 @@ const b = await chromium.launch(), p = await (await b.newContext({ viewport: { w
 const NOISE = /CORS policy|ERR_FAILED|Failed to load resource/;
 p.on('pageerror', (e) => bad.push('script error: ' + e.message));
 p.on('console', (m) => { if (m.type() === 'error' && !NOISE.test(m.text())) bad.push('console: ' + m.text().slice(0, 160)); });
-await p.goto(BASE + '/', { waitUntil: 'load' });
+await openCard(p); await p.goto(BASE + '/', { waitUntil: 'load' });
 await p.waitForSelector('#hx .go', { timeout: 40000 });
 const tile = () => p.evaluate(() => (document.querySelector('#hx')?.innerText || '').replace(/\s+/g, ' '));
 const waitFor = async (re, ms = 40000) => { const t0 = Date.now(); let t = ''; while (Date.now() - t0 < ms) { t = await tile(); if (re.test(t)) return t; await p.waitForTimeout(500); } return t; };
@@ -44,7 +45,7 @@ ok(!(await p.evaluate(() => document.documentElement.dataset.page)), 'on the fro
   const open = async (hash, wait) => {
     const pg = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
     pg.on('pageerror', (e) => bad.push('script error: ' + e.message));
-    await pg.goto(BASE + '/' + hash, { waitUntil: 'load' });
+    await openCard(pg); await pg.goto(BASE + '/' + hash, { waitUntil: 'load' });
     await pg.waitForSelector('#hx .go', { timeout: 40000 });
     const t0 = Date.now(); let t = '';
     while (Date.now() - t0 < 45000) { t = await pg.evaluate(() => (document.querySelector('#hx')?.innerText || '').replace(/\s+/g, ' ')); if (wait.test(t)) break; await pg.waitForTimeout(600); }
