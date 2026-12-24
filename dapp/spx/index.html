@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=953ed082">
+<link rel="modulepreload" href="/front/main.js?cb=89c9f09e">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1537,8 +1537,6 @@ html:is([data-sec="chains/notes"], [data-sec="tac/notes"]) #tpg-where { border: 
 .cpg-a:not(:has(.tk)) b, .cpg-a:not(:has(.tk)) small { grid-column: 1 / -1; }
 .cpg-go { display: flex; flex-wrap: wrap; gap: 6px; }
 .cpg-opt { flex: 1 1 140px; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; color: inherit; text-decoration: none; background: color-mix(in srgb, var(--ink) 3%, var(--card)); border: 1px solid var(--hair); border-radius: 12px; transition: border-color .15s, background-color .15s; }
-/* a way that waits for Tacit V2: still opens its page, where the swaps already made are kept */
-.cpg-opt.soon { opacity: .55; }
 .cpg-opt b { font-weight: 500; font-size: 13.5px; } .cpg-opt b::after { content: ' →'; color: var(--mute); }
 .cpg-opt small, .cpg-sub { font: 400 11.5px/1.4 var(--mono); color: var(--mute); }
 .cpg-chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
@@ -3090,7 +3088,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <!-- chrome:head:end -->
 <link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
-<link rel="stylesheet" href="/spx/spx.css?cb=0873dfbd">
+<link rel="stylesheet" href="/spx/spx.css?cb=29da63ce">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -3262,7 +3260,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <header><h2 id="cpg-in-h"><span class="cpg-m"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><i aria-hidden="true">→</i><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>Bitcoin to Ethereum</h2><p>Arrives private on Ethereum.</p></header>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><b>BTC</b><small>for private ETH</small></span>
-          <div class="cpg-go"><a class="cpg-opt soon" href="/btc/"><b>Swap</b><small>back with Tacit V2</small></a></div>
+          <div class="cpg-go"><a class="cpg-opt" href="/btc/"><b>Swap</b><small>about 15–30 min · a provider’s rate</small></a></div>
         </div>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small>as private TAC</small></span>
@@ -3277,7 +3275,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <header><h2 id="cpg-out-h"><span class="cpg-m"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><i aria-hidden="true">→</i><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>Ethereum to Bitcoin</h2><p>Arrives at your Bitcoin address.</p></header>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><b>ETH</b><small>for BTC</small></span>
-          <div class="cpg-go"><a class="cpg-opt soon" href="/btc/?dir=e2b"><b>Swap</b><small>back with Tacit V2</small></a></div>
+          <div class="cpg-go"><a class="cpg-opt" href="/btc/?dir=e2b"><b>Swap</b><small>about 15–30 min · a provider’s rate</small></a></div>
         </div>
         <div class="cpg-row">
           <span class="cpg-a"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small>from private TAC</small></span>
@@ -3334,20 +3332,34 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <p class="spx-flip">FLIP THE STOCK MARKET<i aria-hidden="true"></i></p>
         </div>
         <div class="spx-do">
+          <section class="aeon-item" id="spx-item" aria-labelledby="spx-item-h">
+            <h2 id="spx-item-h">SPX PRIVACY POOL</h2>
+            <p class="aeon-apr"><b id="spx-apr">&#8212;</b><small>YIELD &#183; APR %</small></p>
+            <p>Enter with $SPX or ETH. It earns while it sits in the pool. Exit to either.</p>
+            <p class="spx-mv-row"><button type="button" class="spx-mv" id="spx-move" hidden>MOVE FROM V1</button></p>
+            <ul class="aeon-stats"><li>ARMOR <b>69</b></li><li>WEIGHT <b>0</b></li><li>VALUE <b>6900</b></li></ul>
+          </section>
           <p class="sub">Hold <b>$SPX</b> privately. Shield it, send it, take it out, or bridge it to Bitcoin, from one <b>tacit1</b>&nbsp;ID.</p>
-          <ol class="spx-ops" id="spx-ops" aria-label="What you can do with $SPX">
+          <details class="spx-other" id="spx-other"><summary>OTHER WAYS IN <small>V1 pool: shield, send, withdraw, bridge, farm</small></summary>
+          <ol class="spx-ops" id="spx-ops" aria-label="What you can do with $SPX in the V1 pool">
             <li><button type="button" data-hx="shield:0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c:defi"><b>01</b><span>SHIELD</span><small>wallet → private</small></button></li>
             <li><button type="button" data-hx="send:xp0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c"><b>02</b><span>SEND</span><small>to a tacit1 ID</small></button></li>
             <li><button type="button" data-hx="shield:0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c:wallet"><b>03</b><span>WITHDRAW</span><small>private → wallet</small></button></li>
             <li><button type="button" data-hx="bridge:xp0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c"><b>04</b><span>BRIDGE</span><small>to Bitcoin</small></button></li>
             <li class="spx-farm"><button type="button" data-hx="earn:ether"><b>05</b><span>FARM</span><small>earn TAC with SPX, ETH or TAC, privately</small></button></li>
           </ol>
+          </details>
         </div>
       </div>
-      <figure class="spx-lumina">
-        <img src="/spx/lumina.webp" width="1156" height="932" alt="Lumina, the glow nendroid: silver hair, a laurel crown, blue ribbons and white wings" decoding="async">
-        <figcaption><span>LUMINA // SIGNAL</span><small>Stop trading, believe in something.</small></figcaption>
+      <figure class="spx-lumina spx-art" id="spx-art">
+        <div class="spx-art-stage" id="aeon-stage" data-aeon-pool="380 1733 1834 3142 2048 546" data-aeon-manifest="/spx/art/gallery/manifest.json">
+          <img src="/spx/aeon-380.webp" width="480" height="655" alt="Project Aeon #380, a pixel-mosaic portrait" decoding="async" fetchpriority="high">
+          <i class="aeon-spin" aria-hidden="true"></i>
+        </div>
+        <figcaption><span id="aeon-name">AEON #380</span><small>Stop trading, believe in something.</small></figcaption>
       </figure>
+      <script type="module" src="/spx/aeon-pick.js?cb=00c95e39"></script>
+      <script src="/spx/luna-wait.js?cb=3d072cc5" defer></script>
     </div>
     <section class="hx" id="hx" aria-label="Shield, swap, send, earn, withdraw, bridge or borrow"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
     <p class="fback" id="hx-fback" hidden></p>
@@ -3408,6 +3420,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><b>05</b>KILL THEM WITH LOVE</li>
         <li><b>10</b>PERSIST FOREVER</li>
       </ol>
+      <ul class="aeon-stats" aria-label="Item stats"><li>ARMOR <b>69</b></li><li>WEIGHT <b>0</b></li><li>VALUE <b>6900</b></li></ul>
       <p class="spx-more"><a href="https://www.spx6900.com/commandment" target="_blank" rel="noopener">ALL TEN ↗</a></p>
     </div>
     <div class="spx-sec" id="spx-links">
@@ -3819,6 +3832,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=953ed082"></script>
+<script type="module" src="/front/main.js?cb=89c9f09e"></script>
 </body>
 </html>

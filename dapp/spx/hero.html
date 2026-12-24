@@ -7,18 +7,32 @@
           <p class="spx-flip">FLIP THE STOCK MARKET<i aria-hidden="true"></i></p>
         </div>
         <div class="spx-do">
+          <section class="aeon-item" id="spx-item" aria-labelledby="spx-item-h">
+            <h2 id="spx-item-h">SPX PRIVACY POOL</h2>
+            <p class="aeon-apr"><b id="spx-apr">&#8212;</b><small>YIELD &#183; APR %</small></p>
+            <p>Enter with $SPX or ETH. It earns while it sits in the pool. Exit to either.</p>
+            <p class="spx-mv-row"><button type="button" class="spx-mv" id="spx-move" hidden>MOVE FROM V1</button></p>
+            <ul class="aeon-stats"><li>ARMOR <b>69</b></li><li>WEIGHT <b>0</b></li><li>VALUE <b>6900</b></li></ul>
+          </section>
           <p class="sub">Hold <b>$SPX</b> privately. Shield it, send it, take it out, or bridge it to Bitcoin, from one <b>tacit1</b>&nbsp;ID.</p>
-          <ol class="spx-ops" id="spx-ops" aria-label="What you can do with $SPX">
+          <details class="spx-other" id="spx-other"><summary>OTHER WAYS IN <small>V1 pool: shield, send, withdraw, bridge, farm</small></summary>
+          <ol class="spx-ops" id="spx-ops" aria-label="What you can do with $SPX in the V1 pool">
             <li><button type="button" data-hx="shield:0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c:defi"><b>01</b><span>SHIELD</span><small>wallet → private</small></button></li>
             <li><button type="button" data-hx="send:xp0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c"><b>02</b><span>SEND</span><small>to a tacit1 ID</small></button></li>
             <li><button type="button" data-hx="shield:0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c:wallet"><b>03</b><span>WITHDRAW</span><small>private → wallet</small></button></li>
             <li><button type="button" data-hx="bridge:xp0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c"><b>04</b><span>BRIDGE</span><small>to Bitcoin</small></button></li>
             <li class="spx-farm"><button type="button" data-hx="earn:ether"><b>05</b><span>FARM</span><small>earn TAC with SPX, ETH or TAC, privately</small></button></li>
           </ol>
+          </details>
         </div>
       </div>
-      <figure class="spx-lumina">
-        <img src="/spx/lumina.webp" width="1156" height="932" alt="Lumina, the glow nendroid: silver hair, a laurel crown, blue ribbons and white wings" decoding="async">
-        <figcaption><span>LUMINA // SIGNAL</span><small>Stop trading, believe in something.</small></figcaption>
+      <figure class="spx-lumina spx-art" id="spx-art">
+        <div class="spx-art-stage" id="aeon-stage" data-aeon-pool="380 1733 1834 3142 2048 546" data-aeon-manifest="/spx/art/gallery/manifest.json">
+          <img src="/spx/aeon-380.webp" width="480" height="655" alt="Project Aeon #380, a pixel-mosaic portrait" decoding="async" fetchpriority="high">
+          <i class="aeon-spin" aria-hidden="true"></i>
+        </div>
+        <figcaption><span id="aeon-name">AEON #380</span><small>Stop trading, believe in something.</small></figcaption>
       </figure>
+      <script type="module" src="/spx/aeon-pick.js?cb=00c95e39"></script>
+      <script src="/spx/luna-wait.js?cb=3d072cc5" defer></script>
     </div>

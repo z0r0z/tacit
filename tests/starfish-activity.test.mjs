@@ -189,9 +189,10 @@ globalThis.__tacitV2 = { routeFetch: async (url) => {
   return { ok: false, status: 404 };
 } };
 let now = poolAt[1];
+const readChain = async (to, data) => data === '0x054f7d9c' ? '0x' + w32(0) : (data.startsWith('0xb5217bb4') ? '0x' + w32(now[0]) + w32(now[1]) : '0x' + w32((1n << 64n) - 1n));
 W.configure({
   getLogs: chainOf(blocks, poolAt), txStatus: async () => 'mined',
-  read: async (to, data) => data === '0x054f7d9c' ? '0x' + w32(0) : (data.startsWith('0xb5217bb4') ? '0x' + w32(now[0]) + w32(now[1]) : '0x' + w32((1n << 64n) - 1n)),
+  read: readChain,
 });
 function stubWallet() {
   const notes = []; let h = 0;
@@ -364,6 +365,43 @@ test('wallet: the page is told through the adapter, and unreadable saved rows ar
   assert.deepEqual(await check(), [true]);
   globalThis.localStorage = { ...store, getItem: () => { throw new Error('blocked'); } };
   try { assert.deepEqual(await check(), [false], 'blocked'); } finally { globalThis.localStorage = store; }
+});
+
+test('wallet: Tide reads and updates its own pending history even with a matching Starfish account and job', async () => {
+  const { v2WalletFactory } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+  const store = globalThis.localStorage = memStorage();
+  height = 0;
+  // Use a subset so a hardcoded scan of the four beta assets cannot pass.
+  const asked = [];
+  W.configure({ storeTag: 'tide', assets: [{ id: 2 }, { id: 4 }], read: (to, data) => {
+    if (data.startsWith('0xb5217bb4')) asked.push(Number('0x' + data.slice(10)));
+    return readChain(to, data);
+  } });
+  try {
+    const w = v2WalletFactory().forRoot(new Uint8Array(32).fill(7)), short = await w.shortAddress();
+    const key = 'tacit-v2-pending:' + short, tide = 'tide|' + key;
+    const beta = JSON.stringify([{ id: 'same', payload: 'aa' }]);
+    store.setItem(key, beta);
+    store.setItem(tide, JSON.stringify([{ id: 'same', payload: 'bb' }, { id: 'other', payload: 'cc' }]));
+    const check = async () => {
+      const reports = [];
+      asked.length = 0;
+      await w.pendingIncoming({ onDepositIndex: ok => reports.push(ok) });
+      assert.deepEqual(asked.sort(), [2, 4]);
+      return reports;
+    };
+    assert.deepEqual(Object.keys(await w.balances()), ['2', '4']);
+    assert.deepEqual(await check(), [true]);
+    assert.equal(W.pendingPut(short, { id: 'same', status: 'queued' }), true);
+    const updated = [{ id: 'same', payload: 'bb', status: 'queued' }, { id: 'other', payload: 'cc' }];
+    assert.deepEqual(JSON.parse(store.getItem(tide)), updated);
+    assert.deepEqual(W.pendingRead(short), updated);
+    store.setItem(tide, '{unreadable');
+    assert.deepEqual(await check(), [false]);
+    assert.equal(W.pendingPut(short, { id: 'new', payload: 'dd' }), false);
+    assert.equal(store.getItem(tide), '{unreadable');
+    assert.equal(store.getItem(key), beta);
+  } finally { W.configure({ storeTag: undefined, assets: undefined, read: readChain }); }
 });
 
 test('wallet: a leader landing retains recovery until a matching deposit body is scanned', async () => {

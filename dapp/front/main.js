@@ -1972,6 +1972,7 @@ document.addEventListener('click', (e) => {
 });
 const S = { address: null, wallet: null, provider: null, key: null, acct: null, pay: null };
 const PV2 = { remount: null }; // the pool v2 card, mounted again when the sign-in changes
+const TIDE_P = { look: null }; // the Tide Pool panel on /spx/, drawn again when the sign-in changes
 const SWC = { el: null, card: null, p: null, ask: null, url: false, keyw: new Set() };
 const PQK = { pub: null, p: null, v: null };
 const pqReady = () => {
@@ -2074,6 +2075,7 @@ function setKey(k, { quiet = false } = {}) {
   syncAccount(); resetPrivate(); paintWallet(); refreshAll();
   SWC.card?.walletChanged();
   PV2.remount?.();
+  TIDE_P.look?.();
   setTimeout(() => { try { if (HX.chainWant) chainWantGo(); } catch { } }, 0);
   for (const w of [...SWC.keyw]) w.ok();
   setTimeout(() => brTick(true), 4000);
@@ -17011,6 +17013,99 @@ if (poolV2Enabled()) {
     PV2.remount = () => { const k = `${S.key?.pubHex ?? ''}:${r.v2RootOf(S.key, cr.keptRoot) ? 1 : 0}`; if (k === shownFor) return; shownFor = k; m.mountPoolV2Card(sec, host); };
     PV2.remount();
   }).catch(() => {});
+}
+// The Tide Pool (/spx/tide.js, /spx/ only, and only once it is on mainnet or this browser has localStorage "tacit-tide" = "1"): SPX in the V1 pool,
+// with its SPX/ETH and SPX/TAC liquidity and farm positions, moved in one press into the Tide Pool's SPX/ETH slot. The V1 steps are this page's own
+// (exitPosition, stepTakeOut, and a whole-note withdrawal through proveOr), each paid to a deposit box of the sign-in's Tide Pool keys (its v2 root,
+// as pool v2 takes it); the module holds the Tide Pool side. Drawn again when the sign-in changes.
+if (SPXP) import('/spx/tide.js?cb=1b402162').then(async (m) => {
+  // The panels open by themselves once the Tide Pool is on mainnet: its address is asked of Ethereum (through the private route) when the page opens and every 90 seconds
+  // after, and until it has code and answers, nothing new is drawn (a browser with localStorage "tacit-tide" = "1" sees the move's plan alone).
+  if (!m.tideOpen()) {
+    let waiting = false;
+    const t = setInterval(async () => { if (document.hidden || waiting) return; waiting = true; try { if (await m.tideLive()) { clearInterval(t); startTide(m); } } catch { /* asked again */ } waiting = false; }, 90e3);
+    if (await m.tideLive().catch(() => false)) { clearInterval(t); startTide(m); }
+    return;
+  }
+  await startTide(m);
+  if (!m.deployed()) {
+    // shown by the flag before the pool was on chain: the Join and Leave panel joins it once it is (asked once now, then every 90 seconds)
+    const t = setInterval(async () => { if (!document.hidden && await m.tideLive().catch(() => false)) { clearInterval(t); TIDE_P.lp?.(); } }, 90e3);
+    if (await m.tideLive().catch(() => false)) { clearInterval(t); TIDE_P.lp?.(); }
+  }
+}).catch(() => {});
+async function startTide(m) {
+  if (TIDE_P.started) return;
+  TIDE_P.started = true;
+  const [r, cr] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js')]);
+  const sec = document.createElement('section'), panel = document.createElement('div'), st = document.createElement('div');
+  sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool'); st.className = 'status'; st.id = 'tide-st'; st.setAttribute('role', 'status');
+  const lpPanel = document.createElement('div');
+  sec.append(panel, lpPanel, st);
+  // the Tide Pool is the page's main action: it takes the tile's place beside the piece, and the V1 tile (Shield, Send, Withdraw, Bridge) moves in behind "Other ways in"
+  const at = $('.hero'), v1Tile = $('.hx'), other = document.getElementById('spx-other');
+  if (at && v1Tile && other && at.contains(v1Tile)) {
+    other.prepend(v1Tile); at.append(sec);
+    // a link into the tile (#card=send:…, #card=earn:…) opens the line the tile sits behind
+    const openTile = () => { if (/^#card=/.test(location.hash)) other.open = true; };
+    openTile(); addEventListener('hashchange', openTile);
+  }
+  else if (at) at.after(sec); else ($('#main') || document.body).append(sec);
+  const spxK = `xp${SPX_A}`, lcs = (x) => String(x || '').toLowerCase();
+  const notesOf = (k) => freeNotes(P.scan?.[k]?.notes).map((n) => ({ key: kNote(n), units: BigInt(n.value), note: n }));
+  const spxPools = () => (FARM.program?.pools || []).filter((p) => String(p.pair).split('/').includes('SPX') && p.reserves && p.lpAsset);
+  const poolOf = (pid) => spxPools().find((p) => String(p.pid) === String(pid)) || null;
+  // what `shares` of pool `p` give when taken out, by its reserves now: SPX and the other side (ETH or TAC), in V1 units
+  const split = (p, shares) => {
+    const x = p.reserves, total = big(x.lpTotalShares), aSpx = lcs(x.assetA) === lcs(P.scan?.[spxK]?.id);
+    if (!total || !P.scan?.[spxK]?.id) return { spx: 0n, other: 0n, otherKind: 'eth' };
+    const a = big(x.reserveA) * BigInt(shares) / total, b = big(x.reserveB) * BigInt(shares) / total;
+    return { spx: aSpx ? a : b, other: aSpx ? b : a, otherKind: String(p.pair).split('/').includes('TAC') ? 'tac' : 'eth' };
+  };
+  const tell = (v) => say(st, v);
+  const tideRun = async (fn) => { const run = newRun('farm'); try { return await fn(run); } finally { endRun(run); } };
+  async function tideWithdraw(run, note, to) {
+    const t = await getUx(), priv = walletPriv(), units = BigInt(note.value), from = lcs(note.asset) === lcs(CETH_ID) ? 'eth' : spxK;
+    run.take(kNote(note));
+    const label = `Withdraw ${fmt(units, 8, 4)} ${from === 'eth' ? 'ETH' : 'SPX'} to your Tide Pool box`, exit = { to, units: String(units), note: kNote(note), from, sheet: 'farm' };
+    return proveOr({ run, types: ['sendunwrap', 'unwrap'], exit: true, label, sheet: 'farm', status: st, tell, wait: () => run.wait(label, 15 * 60e3, { exit }),
+      go: exitGo(note, to, units),
+      relayed: () => t.unwrap({ note, walletPriv: priv, recipient: to, wait: true, waitOpts: run.wait(label, 15 * 60e3, { exit }) }) });
+  }
+  const host = {
+    pub: () => S.key?.pubHex || null,
+    signIn: () => $('#wallet')?.click(),
+    root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign,
+    address: () => S.wallet, provider: () => S.provider,
+    scale: (k) => (k === 'eth' ? E10 : (xtOf(spxK)?.scale || 1n)),
+    holdings: async () => {
+      if (!P.scan) await scanPrivate().catch(() => {});
+      if (!FARM.program) await loadProgram().catch(() => {});
+      if (!FARM.positions) await loadPositions().catch(() => {});
+      const pools = spxPools(), lpNotes = freeNotes(P.scan?.notes);
+      return {
+        spx: notesOf(spxK),
+        lps: pools.flatMap((p) => lpNotes.filter(isLp(p)).map((n) => ({ key: kNote(n), pid: p.pid, pair: p.pair, units: BigInt(n.value), ...split(p, n.value) }))),
+        farms: (FARM.positions || []).flatMap((pos) => { const p = pools.find((q) => lcs(q.lpAsset) === lcs(pos.lpAsset)); return p && !takenByOther(null, kPos(pos)) ? [{ key: pos.receiptLeaf, pid: p.pid, pair: p.pair, shares: big(pos.shares), unlockAt: Number(pos.unlockAt || 0), pending: big(pos.pendingUnits) || 0n, ...split(p, big(pos.shares) || 0n) }] : []; }),
+      };
+    },
+    spxNotes: async () => notesOf(spxK), ethNotes: async () => notesOf('eth'),
+    feeOf: async (n) => { const t = await getUx(), tk = t.poolTickerOf(lcs(n.asset)); return t.quoteUnwrapFee(BigInt(n.value), tk, { minFee: BigInt(await t.quoteOpFee(tk, 'unwrap')) }).fee; },
+    exitFarm: (s) => tideRun((run) => { const pos = (FARM.positions || []).find((x) => x.receiptLeaf === s.key), p = poolOf(s.pid); if (!pos || !p) throw new Error('That farm position is no longer here. Press again: the move reads your balance afresh.'); return exitPosition(run, p, samePos(pos), tell, st); }),
+    takeOut: (s) => tideRun((run) => { const p = poolOf(s.pid), n = freeNotes(P.scan?.notes).filter((x) => kNote(x) === s.key); if (!p || !n.length) throw new Error('That liquidity note is no longer free. Press again: the move reads your balance afresh.'); return stepTakeOut(run, p, n, tell, st); }),
+    withdraw: (note, to) => tideRun((run) => tideWithdraw(run, note, to)),
+    rescan: () => scanPrivate(true).catch(() => {}),
+  };
+  let shownFor;
+  // Join and Leave (any holder, not only V1): drawn once the pool is on chain
+  let lpMount = null;
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=c9018cca')).mountTideLp; lpMount(lpPanel, host); };
+  TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
+  // the small "Move from V1" button by the headline: opens the move panel (or says there is nothing to move)
+  const mvBtn = document.getElementById('spx-move');
+  if (mvBtn) { mvBtn.hidden = false; mvBtn.onclick = () => { if (!m.openMove()) say(st, 'Nothing to move from V1 on this sign-in.'); }; }
+  TIDE_P.look();
+  setInterval(() => { if (!document.hidden) { m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); } }, 60e3);
 }
 if (document.documentElement.dataset.page === 'spx') {
   const SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c';
