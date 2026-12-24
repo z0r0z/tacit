@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=91f0d9b2';
+import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop } from '/spx/tide.js?cb=0585c13e';
 import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=9a5fd2c5';
 
 const EXTRA = `
@@ -70,6 +70,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   }
   // what the reader is asked before anything is proved or signed: the action, the exact amount, the bound, and (for a token) what the wallet will ask next
   const confirmSpend = (x) => globalThis.confirm([
+    x.kind === 'deposit' && x.uncertain ? 'An earlier deposit may already have been sent. Check your wallet history before continuing. Continuing creates a separate deposit.' : '',
     x.send ? 'Send inside the Tide Pool. No Ethereum transaction: the leader takes it into a block.' : x.kind === 'send' ? 'Exit the Tide Pool. Your private balance goes to the payout box below.' : x.via ? 'Enter the Tide Pool with your LP.' : 'Enter the Tide Pool.',
     x.pay ? `You pay: ${S.payLine || x.pay}.` : '', x.note || '', x.more || '',
     x.via && x.payAmount ? askText(x.via, sigText(BigInt(x.payAmount), 18), lpName()) : '',

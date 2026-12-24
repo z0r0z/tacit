@@ -145,6 +145,12 @@ await check('typing an amount shows the zap\'s own quote less the 0.3% limit, an
   b.click(); await tick();
   assert.equal(calls.deposit.length, 1);
   const [id, units, o] = calls.deposit[0];
+  const first = calls.asked.at(-1);
+  assert.doesNotMatch(first, /separate deposit/);
+  o.confirm({ kind: 'deposit', uncertain: { amount: String(units) }, note: o.note, pay: o.payText, more: o.more });
+  assert.match(calls.asked.at(-1), /may already have been sent.*separate deposit/);
+  assert.match(calls.asked.at(-1), /Enter the Tide Pool.*\s+You pay: ETH, plus network gas\.\s+Price limit 0\.3%/);
+  calls.asked.pop();
   assert.equal(id, 1); assert.equal(units, 4985n, '5,000,000,000 quoted, 0.3% under, in units of 1e6');
   assert.equal(o.pay.kind, 'eth'); assert.equal(o.pay.amount, 10n ** 18n);
   assert.match(calls.asked.at(-1), /^Enter the Tide Pool\.\n\nYou pay: 1 ETH, plus network gas\.\n\nPrice limit 0\.3%/, 'the confirmation names the exact amount and the limit');

@@ -827,22 +827,33 @@ try {
       assert.equal(await take.isDisabled(), false);
     }
 
+    await page.reload();
+    await page.waitForFunction(() => window.reads?.length === 1);
+    await page.evaluate(() => reads[0](4, ['paused', 'restarting'].map(state =>
+      ({ id: state, state, kind: 'withdraw', asset: 1, units: '10', at: Date.now() }))));
+    const paused = page.locator('#sfc-acts [data-state="paused"]');
+    assert.match(await paused.textContent(), /Automatic retries paused/);
+    assert.equal(await paused.locator('[data-dismiss]').count(), 0);
+    const restarting = await page.locator('#sfc-acts [data-state="restarting"]').textContent();
+    assert.match(restarting, /confirm this spend/);
+    assert.doesNotMatch(restarting, /deposit/i);
+
     // A late resend or reclaim must not write to a different session.
-    for (const action of ['resend', 'reclaim']) {
+    for (const [action, fail] of [['resend', false], ['reclaim', true], ['reclaim', false]]) {
       await page.reload();
       await page.waitForFunction(() => window.reads?.length === 1);
       await finish(0, 4);
-      await page.evaluate(action => {
+      await page.evaluate(([action, fail]) => {
         mockWallet[action] = (id, current) => new Promise((resolve, reject) => {
           if (action === 'reclaim') window.currentTake = current;
-          window.finishAction = () => action === 'resend' ? resolve({}) : reject(Error('old session'));
+          window.finishAction = () => fail ? reject(Error('old session')) : resolve({ outcome: 'mined' });
         });
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset[action] = 'abcd';
         document.querySelector('#sfc-acts').append(button);
         button.click();
-      }, action);
+      }, [action, fail]);
       await disconnect();
       if (action === 'reclaim') assert.equal(await page.evaluate(() => currentTake()), false);
       const before = await notice();

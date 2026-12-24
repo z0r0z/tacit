@@ -63,17 +63,24 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
   return { wallet, calls, notes };
 }
 
-test('a wrapped LP maximum uses the deployment decimals on both refusal and confirmation', async () => {
-  const { wallet, notes } = fixture(100000000n, 2000000n, 1);
-  notes.pop(); // Remove the unrelated asset before moving the three live notes to the LP slot.
-  for (const n of notes) n.asset = 1;
-  W.configure({ assets: [{ id: 1, symbol: 'SPX/ETH LP', decimals: 22 }] });
+for (const [id, symbol, decimals, balance, max] of [
+  [1, 'SPX/ETH LP', 22, '0.0014985', '0.001098'],
+  [4, 'TAC/ETH LP', 17, '149.85', '109.8'],
+]) test(symbol + ' uses deployment decimals for send and exit limits', async () => {
+  const { wallet, notes } = fixture(100000000n, 2000000n, id);
+  notes.pop(); // Remove the unrelated asset before moving the live notes to the LP slot.
+  for (const n of notes) n.asset = id;
+  W.configure({ assets: [{ id, symbol, decimals }] });
   try {
-    await assert.rejects(W.send(wallet, 1, 1098000001n, priv), /two notes.*0\.001098 SPX\/ETH LP/);
-    await assert.rejects(W.send(wallet, 1, 1098000000n, priv, { confirm(info) {
-      assert.match(info.note, /0\.001098 SPX\/ETH LP/);
-      return false;
-    } }), /Cancelled/);
+    for (const to of [priv, eth]) {
+      await assert.rejects(W.send(wallet, id, 1500000001n, to), e => e.message.includes('You have ' + balance + '. Nothing was sent.'));
+      const limit = 'Maximum amount for one spend after the node fee: ' + max + ' ' + symbol + '.';
+      await assert.rejects(W.send(wallet, id, 1098000001n, to), e => e.message.includes('two notes') && e.message.endsWith(limit));
+      await assert.rejects(W.send(wallet, id, 1098000000n, to, { confirm(info) {
+        assert.ok(info.note.includes(limit));
+        return false;
+      } }), /Cancelled/);
+    }
   } finally { W.configure({ assets: undefined }); }
 });
 

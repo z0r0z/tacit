@@ -4,6 +4,7 @@
 //   node --test tests/starfish-frozen-reclaim.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { JSDOM } from './_jsdom.mjs';
 
@@ -24,6 +25,7 @@ const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 const ui = await import('../dapp/starfish/wallet/starfish-v2.js');
 const T = wm.__test, U = ui.__uiTest;
 const w = (hex) => hex.padStart(64, '0');
+let onReclaimRead;
 let frozen = false, receipts = [], sent = 0, queued = false;
 let madeAt = 1_766_000_000;
 const answer = (to, data) => data.startsWith('0x054f7d9c') ? '0x' + w(frozen ? '1' : '0')                         // frozen()
@@ -32,7 +34,7 @@ const answer = (to, data) => data.startsWith('0x054f7d9c') ? '0x' + w(frozen ? '
   : '0x' + w('');
 wm.configureV2Wallet({
   chainId: 1, pollMs: 1,
-  read: async (to, data) => { if (data.startsWith('0x1daa57fb') && queued) throw Object.assign(new Error('execution reverted: 0x3c8046cf'), { revert: true }); return answer(to, data); },
+  read: async (to, data) => { if (data.startsWith('0x1daa57fb')) onReclaimRead?.(); if (data.startsWith('0x1daa57fb') && queued) throw Object.assign(new Error('execution reverted: 0x3c8046cf'), { revert: true }); return answer(to, data); },
   readEach: async (to, data) => [answer(to, data), answer(to, data)],
   sendTx: async () => { sent++; return '0x' + String(sent).padStart(64, '0'); },
   txStatus: async () => receipts.shift() ?? null,
@@ -93,6 +95,38 @@ test('a reclaim waits for Ethereum: a refusal throws, a mined one drops the depo
   const r = await T.reclaim(wallet, 'd1');
   assert.equal(r.outcome, 'mined'); assert.equal(r.asset, 1); assert.equal(r.amount, '1150000'); assert.equal(r.refund, reclaim.refund);
   assert.equal(rows().length, 0, 'a mined reclaim takes the row away');
+});
+
+test('the real wallet adapter checks the session again after the reclaim read', async t => {
+  const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+  glue.initSync({ module: readFileSync(new URL('starfish/wallet/tacit_wallet_v2_bg.wasm', DAPP)) });
+  const adapter = wm.v2WalletFactory().forRoot(new Uint8Array(32).fill(7));
+  const key = 'tacit-v2-pending:' + await adapter.shortAddress();
+  store.set(key, JSON.stringify([depositRow('d3')]));
+  const before = sent;
+  let current = true;
+  onReclaimRead = () => { current = false; };
+  t.after(() => { onReclaimRead = undefined; store.delete(key); });
+  receipts = ['mined'];
+  await assert.rejects(adapter.reclaim('d3', () => current), /Wallet changed/);
+  assert.equal(current, false);
+  assert.equal(sent, before);
+  assert.equal(JSON.parse(store.get(key))[0].id, 'd3');
+  assert.equal((await adapter.reclaim('d3', () => true)).outcome, 'mined');
+  assert.equal(sent, before + 1);
+});
+
+test('only an identical refusal already displayed on a refused card is hidden', () => {
+  const u = createUi({ shortAddress: () => 'beef' });
+  const root = document.createElement('main');
+  const refusal = 'The node refused this submission. Check your wallet history before sending again.';
+  for (const [stage, suffix, count] of [['refused', '', 1], ['refused', ' Extra detail.', 2], ['accepted', '', 1]]) {
+    u.state.progress = { id: 'a1', stage, kind: 'send', acceptedAt: Date.now() };
+    u.state.status = 'error:' + refusal + suffix;
+    u.render({ root });
+    assert.equal(root.textContent.split(refusal).length - 1, count, stage + suffix);
+    if (suffix) assert.ok(root.textContent.includes(refusal + suffix));
+  }
 });
 
 test('the card: a refusal stays readable through the card\'s own refresh, and a mined reclaim clears the card and says what came back', async () => {

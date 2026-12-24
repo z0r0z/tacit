@@ -23,6 +23,14 @@ const tw = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
 tw.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });   // the real pool arithmetic (AssetTerms)
 const { __test: T } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 const B = await import('../dapp/bold/bold.js');
+test('BOLD warns before repeating a deposit with an unknown outcome', () => {
+  const info = { amount: '100000000' };
+  const original = B.confirmText('enter', info, { approve: true });
+  assert.doesNotMatch(original, /separate deposit/);
+  const retry = B.confirmText('enter', { ...info, uncertain: { amount: info.amount } }, { approve: true });
+  assert.match(retry, /may already have been sent.*separate deposit/);
+  assert.ok(retry.endsWith(original));
+});
 const { TIDE } = await import('../dapp/spx/tide.js');
 
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');

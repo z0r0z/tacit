@@ -247,16 +247,34 @@ test('a cancelled confirmation, or a wallet that refuses to sign, leaves nothing
   await assert.rejects(run(2000n), /cancelled the approval/); assert.equal(sentTx.length, 1, 'only the approval was asked; nothing was deposited'); assert.ok(!ev.some((x) => x[0] === 'post-spend'));
 });
 
+test('a missing LP deposit hash warns on retry, but an explicit refusal does not', async () => {
+  for (const lost of [true, false]) {
+    reset();
+    T.configure({ sendTx: async tx => {
+      tx.onWalletPhase('submit');
+      if (lost) return null;
+      throw Object.assign(new Error('Rejected'), { code: 4001 });
+    } });
+    await assert.rejects(run(2000n), lost ? /may have been sent/ : /cancelled/);
+    assert.deepEqual(T.pendingRead('beef').map(r => r.uncertain), lost ? [true] : []);
+    await assert.rejects(run(2000n, { confirm(info) {
+      assert.equal(!!info.uncertain, lost);
+      if (lost) assert.equal(info.uncertain.amount, '2000');
+      return false;
+    } }), /Cancelled/);
+  }
+});
+
 test('what the page\'s own wallet hooks say, in their own plain words, reaches the reader: a wrong network is never turned into "could not send"', async () => {
   const wrong = () => Object.assign(new Error('Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.'), { said: true });
   reset(); T.configure({ signTypedData: async () => { throw wrong(); } });
   await assert.rejects(run(2000n), (e) => e.message === 'Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.'); assert.equal(sentTx.length, 0);
-  reset(); T.configure({ sendTx: async () => { throw wrong(); } });
+  reset(); T.configure({ sendTx: async tx => { tx.onWalletPhase('prepare'); throw wrong(); } });
   await assert.rejects(run(2000n), (e) => e.message === 'Switch your wallet to Ethereum Mainnet, then try again. Nothing was sent.' && e.dropped === true);
   assert.ok(!ev.some((x) => x[0] === 'tx'), 'nothing reached Ethereum');
   // a raw wallet error still never reaches the reader as it is
-  reset(); T.configure({ sendTx: async () => { throw new Error('{"code":-32603,"message":"Internal JSON-RPC error."}'); } });
-  await assert.rejects(run(2000n), (e) => /^Your wallet could not (reach Ethereum to set up this deposit|send the deposit)\. Nothing was sent\./.test(e.message) && !/[{}]|JSON/.test(e.message));
+  reset(); T.configure({ sendTx: async tx => { tx.onWalletPhase('submit'); throw new Error('{"code":-32603,"message":"Internal JSON-RPC error."}'); } });
+  await assert.rejects(run(2000n), (e) => /may have been sent/.test(e.message) && !!e.uncertain && !/[{}]|JSON/.test(e.message));
 });
 
 test('a permit and a Permit2 transfer are signed for exactly units x the zap\'s LP_PER_UNIT, as LpDepositZap checks it: never the maximum, never one more, for every slot\'s unit', async () => {
@@ -327,7 +345,7 @@ test('a refusal by LpDepositZap is told as what it means, never as a pool rate t
   assert.match(T.sendFailureText(new Error('execution reverted'), 1, ''), /pool rate or the cap may have just changed/);
   assert.match(T.sendFailureText(Object.assign(new Error('execution reverted'), { data: '0x' + SEL.TransferFromFailed }), 1, ''), /pool rate or the cap may have just changed/);
   // end to end: the wallet's estimate reverts with TransferFromFailed after the signature, so the leader's spend is dropped and the reader gets the plain sentence
-  reset(); T.configure({ sendTx: async () => { throw { code: -32603, message: 'Internal JSON-RPC error.', data: { code: 3, message: 'execution reverted', data: '0x' + SEL.TransferFromFailed } }; } });
+  reset(); T.configure({ sendTx: async tx => { tx.onWalletPhase('prepare'); throw { code: -32603, message: 'Internal JSON-RPC error.', data: { code: 3, message: 'execution reverted', data: '0x' + SEL.TransferFromFailed } }; } });
   await assert.rejects(run(2000n), (e) => e.said === true && e.dropped === true && want.TransferFromFailed.test(e.message) && !/pool rate|0x[0-9a-f]{8}|\{/.test(e.message));
 });
 

@@ -175,6 +175,12 @@ test('Tide distinguishes wallet preparation, explicit refusal and uncertain subm
   globalThis.__tacitV2.routeFetch = async (url, o) => url.endsWith('/fee')
     ? reply(200, { assets: [{ asset: 1, depositFee: '10', fee: '10' }] })
     : o?.method === 'POST' ? reply(200, { id: 'cd'.repeat(32), status: 'queued' }) : reply(404, {});
+  await t.test('box completion quotes the fee in wrapped LP units', async () => {
+    W.configure({ assets: [{ id: 1, symbol: 'SPX/ETH LP', decimals: 22 }] });
+    try {
+      await assert.rejects(W.completeBox(w, 7, 1, 1n, { refund: box, tipTo: me }), /the 0\.000000000009 SPX\/ETH LP node fee/);
+    } finally { W.configure({ assets: undefined }); }
+  });
   for (const [name, p, expected, keep] of [
     ['no wallet', null, /Connect an Ethereum wallet/, false],
     ['switch failed', elsewhere, /Switch your wallet to Ethereum Mainnet/, false],

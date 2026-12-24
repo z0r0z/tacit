@@ -2160,7 +2160,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
   return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind, swapMax, stableMax, payToken };
 }
-async function submitDeposit(short, posted, asset, tx, submit = null) {
+async function submitDeposit(short, posted, asset, tx, submit = null, lp = false) {
   let txHash, phase;
   // A relay marks an unknown outcome itself. Its row is never `uncertain`: a box completes once, so a refresh may post its proof again.
   if (submit) {
@@ -2175,7 +2175,7 @@ async function submitDeposit(short, posted, asset, tx, submit = null) {
     phase = 'submitted';
     if (typeof txHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txHash)) throw new Error('Missing transaction hash');
   } catch (e) {
-    const message = depositFailureByPhase(e, asset, phase);
+    const message = lp && phase === 'prepare' ? sendFailureText(e, asset, 'lp') : depositFailureByPhase(e, asset, phase);
     if (!message) throw said(UNCERTAIN_DEPOSIT, { uncertain: posted.pending, cause: e });
     pendingDrop(short, posted.pending.id);
     throw said(message, { dropped: true, droppedId: posted.pending.id, cause: e });
@@ -2421,7 +2421,7 @@ async function zapDeposit(wallet, asset, units, options = {}) {
     const have = readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`).catch(() => '0x'));
     if (have < payAmount) throw said('Your Ethereum wallet holds less of that token than this. Nothing was sent.');
   }
-  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: options.note, lands: String(terms.paidOut(shares - fee)), pay: options.payText, more: options.more, places: 6, exact: false, ...(lp ? { via, payAmount: String(payAmount), spender: zap, token } : {}) });
+  await confirmSpend(options, { kind: 'deposit', uncertain: uncertainDeposit(wallet, asset), asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: options.note, lands: String(terms.paidOut(shares - fee)), pay: options.payText, more: options.more, places: 6, exact: false, ...(lp ? { via, payAmount: String(payAmount), spender: zap, token } : {}) });
   options.onStage?.('sending', { asset, amount: String(value), kind: 'deposit' });
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
   saveCounters(wallet, wallet.shortAddress());
@@ -2446,13 +2446,13 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   }
   const short = wallet.shortAddress();
   const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
-  const posted = await announce(spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(value), kind: 'deposit', reclaim: { asset: assetWord(asset), shares: String(spent_shares(spent)), amount: String(spent.depositAmount()), body: hex(body), refund: hex(refund) } } }, false);
+  const posted = await announce(spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(value), kind: 'deposit', uncertain: true, reclaim: { asset: assetWord(asset), shares: String(spent_shares(spent)), amount: String(spent.depositAmount()), body: hex(body), refund: hex(refund) } } }, false);
   options.onStage?.('wallet', { ...posted.pending });
-  let txHash;
-  try { txHash = await sendTx({ to: zap, data, value: ethValue, label: lp ? 'Deposit your liquidity tokens into the Tide Pool' : `Join the Tide Pool with ${pay.kind === 'eth' ? 'ETH' : 'your token'}` }); }
-  catch (e) { pendingDrop(short, posted.pending.id); throw said(sendFailureText(e, 1, lp ? 'lp' : ''), { dropped: true, droppedId: posted.pending.id, cause: e }); }
-  options.onStage?.('sent', { ...posted.pending, txHash: sentHash(txHash) });
-  pendingPut(short, { id: posted.pending.id, txHash: sentHash(txHash) });
+  const txHash = await submitDeposit(short, posted, asset, {
+    to: zap, data, value: ethValue,
+    label: lp ? 'Deposit your liquidity tokens into the Tide Pool' : `Join the Tide Pool with ${pay.kind === 'eth' ? 'ETH' : 'your token'}`,
+  }, null, lp);
+  options.onStage?.('sent', { ...posted.pending, txHash });
   addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: Number(asset), units: String(terms.paidOut(shares - fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(spent.payload()) });
   if (await txOutcome(sentHash(txHash)) === 'reverted') {
     pendingDrop(short, posted.pending.id);

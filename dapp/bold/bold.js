@@ -11,7 +11,7 @@
 // Why the approval is given inside the wallet's confirmation: the shared wallet pays an asset-3 deposit from an allowance the chain already holds when there is one (its
 // first choice), and the Tide Pool takes deposits only that way. So the allowance is made exact and waited for before the wallet proves, and the wallet then sends the deposit
 // to the chain itself. A Permit2 or zap allowance the account has elsewhere is never used.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=91f0d9b2';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=0585c13e';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=9a5fd2c5';
 
 export const SLOT = 3;
@@ -104,6 +104,7 @@ export async function approveExact({ host, c, base, say = () => {}, pollMs = 300
 export function confirmText(kind, info = {}, { approve = false, to = '' } = {}) {
   const fee = info.fee != null ? boldText(info.fee, 4) : null;
   if (kind === 'enter') return [
+    info.uncertain ? 'An earlier deposit may already have been sent. Check your wallet history before continuing. Continuing creates a separate deposit.' : '',
     `Enter the Tide Pool with ${boldText(info.amount, 8)} BOLD, plus network gas.`,
     info.lands != null ? `In the pool: ${boldText(info.lands, 4)} BOLD${fee ? ` (the leader's fee of ${fee} BOLD comes out of it)` : ''}. What the pool's rate does not use comes back to your wallet when the block lands.` : '',
     approve ? 'Your wallet asks twice: an approval of exactly this amount for the Tide Pool, then the deposit. Both are Ethereum transactions.' : 'Your wallet asks once: the deposit, an Ethereum transaction.',
