@@ -564,14 +564,18 @@ test('a first read that fails leaves the picture the page drew from its store, a
   assert.doesNotMatch(root.textContent, /PILOT OPENS SOON|RECONNECTING/);
 });
 
-test('the asset rows show a fractional cap whole and a pool with no cap says so, to the eye and to a screen reader', async () => {
+test('the asset rows show only what each pool holds: no cap text and no cap bar, whatever the caps are', async () => {
   const half = 5n * 10n ** 7n, none = (1n << 64n) - 1n;
   const { json } = await keptPicture({ caps: [25n * 10n ** 7n, none, half, 10n ** 9n] });
   const { root } = await bootTracker(json);
-  const rows = [...root.querySelectorAll('.sft-arow[data-asset]')].map((r) => ({ asset: r.dataset.asset, cap: r.querySelector('.cap').textContent, label: r.querySelector('.bar').getAttribute('aria-label') }));
-  assert.deepEqual(rows.map((r) => r.cap), ['of 2.5', 'of no cap', 'of 0.5', 'of 10']);
-  assert.equal(rows[1].label, `${rows[1].asset} has no cap`);
-  assert.match(rows[0].label, /^ETH 40\.0 percent of its cap$/);
+  const rows = [...root.querySelectorAll('.sft-arow[data-asset]')];
+  assert.equal(rows.length, 4);
+  for (const r of rows) {
+    assert.equal(r.querySelector('.cap'), null);
+    assert.equal(r.querySelector('.bar'), null);
+    assert.ok(r.querySelector('.sft-apool .amt').textContent.length > 0);
+    assert.doesNotMatch(r.textContent, /of no cap|of 2\.5|percent of its cap/);
+  }
 });
 
 test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
