@@ -267,6 +267,13 @@ test('wallet: kept blocks are not taken, and not thrown away, when the chain can
   W.configure({ getLogs: chainOf(blocks, poolAt) });
 });
 
+test('card: the round dismiss style is for the dismiss button only, never "Resend now" or "Take it back" inside a row', () => {
+  const css = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  const round = [...css.matchAll(/^(\.sfc-acts[^{\n]*button[^{\n]*)\{/gm)].map((m) => m[1].trim());
+  assert.ok(round.length > 0);
+  for (const selector of round) assert.match(selector, /button\[data-dismiss\]/, selector);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try { await f(); console.log('  ok  ' + name); } catch (e) { failed++; console.log('FAIL  ' + name + '\n', e); }
