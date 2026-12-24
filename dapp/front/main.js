@@ -17164,6 +17164,7 @@ if (poolV2Enabled()) {
 if (SPXP) import('/spx/tide.js?cb=70c84486').then(async (m) => {
   // The panels open by themselves once the Tide Pool is on mainnet: its address is asked of Ethereum (through the private route) when the page opens and every 90 seconds
   // after, and until it has code and answers, nothing new is drawn (a browser with localStorage "tacit-tide" = "1" sees the move's plan alone).
+  if (new URLSearchParams(location.search).get('pool') === 'tac-spx') return startTide(m, true);
   if (!m.tideOpen()) {
     let waiting = false;
     const t = setInterval(async () => { if (document.hidden || waiting) return; waiting = true; try { if (await m.tideLive()) { clearInterval(t); startTide(m); } } catch { /* asked again */ } waiting = false; }, 90e3);
@@ -17177,7 +17178,7 @@ if (SPXP) import('/spx/tide.js?cb=70c84486').then(async (m) => {
     if (await m.tideLive().catch(() => false)) { clearInterval(t); TIDE_P.lp?.(); }
   }
 }).catch(() => {});
-async function startTide(m) {
+async function startTide(m, tacSpx = false) {
   if (TIDE_P.started) return;
   TIDE_P.started = true;
   const [r, cr] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js')]);
@@ -17202,9 +17203,9 @@ async function startTide(m) {
   const tell = (v) => say(st, v);
   const tideRun = async (fn) => { const run = newRun('farm'); try { return await fn(run); } finally { endRun(run); } };
   async function tideWithdraw(run, note, to) {
-    const t = await getUx(), priv = walletPriv(), units = BigInt(note.value), from = lcs(note.asset) === lcs(CETH_ID) ? 'eth' : spxK;
+    const t = await getUx(), priv = walletPriv(), units = BigInt(note.value), from = lcs(note.asset) === lcs(CETH_ID) ? 'eth' : lcs(note.asset) === lcs(t.assetByTicker.cTAC.assetId) ? 'tac' : spxK;
     run.take(kNote(note));
-    const label = `Withdraw ${fmt(units, 8, 4)} ${from === 'eth' ? 'ETH' : 'SPX'} to your Tide Pool box`, exit = { to, units: String(units), note: kNote(note), from, sheet: 'farm' };
+    const label = `Withdraw ${fmt(units, 8, 4)} ${from === 'eth' ? 'ETH' : from === 'tac' ? 'TAC' : 'SPX'} to ${tacSpx ? to : 'your Tide Pool box'}`, exit = { to, units: String(units), note: kNote(note), from, sheet: 'farm' };
     return proveOr({ run, types: ['sendunwrap', 'unwrap'], exit: true, label, sheet: 'farm', status: st, tell, wait: () => run.wait(label, 15 * 60e3, { exit }),
       go: exitGo(note, to, units),
       relayed: () => t.unwrap({ note, walletPriv: priv, recipient: to, wait: true, waitOpts: run.wait(label, 15 * 60e3, { exit }) }) });
@@ -17222,7 +17223,7 @@ async function startTide(m) {
       const pools = spxPools(), lpNotes = freeNotes(P.scan?.notes);
       return {
         spx: notesOf(spxK),
-        lps: pools.flatMap((p) => lpNotes.filter(isLp(p)).map((n) => ({ key: kNote(n), pid: p.pid, pair: p.pair, units: BigInt(n.value), ...split(p, n.value) }))),
+        lps: pools.flatMap((p) => lpNotes.filter(isLp(p)).map((n) => ({ key: kNote(n), pid: p.pid, poolId: p.poolId, pair: p.pair, units: BigInt(n.value), ...split(p, n.value) }))),
         farms: (FARM.positions || []).flatMap((pos) => { const p = pools.find((q) => lcs(q.lpAsset) === lcs(pos.lpAsset)); return p && !takenByOther(null, kPos(pos)) ? [{ key: pos.receiptLeaf, pid: p.pid, pair: p.pair, shares: big(pos.shares), unlockAt: Number(pos.unlockAt || 0), pending: big(pos.pendingUnits) || 0n, ...split(p, big(pos.shares) || 0n) }] : []; }),
       };
     },
@@ -17233,6 +17234,15 @@ async function startTide(m) {
     withdraw: (note, to) => tideRun((run) => tideWithdraw(run, note, to)),
     rescan: () => scanPrivate(true).catch(() => {}),
   };
+  const switchPool = document.createElement('a');
+  switchPool.href = tacSpx ? '/spx/' : '/spx/?pool=tac-spx';
+  switchPool.textContent = tacSpx ? 'Back to SPX/ETH' : 'TAC/SPX pool preview';
+  sec.prepend(switchPool);
+  if (tacSpx) {
+    const { mountTacSpx } = await import('/spx/tac-spx.js');
+    host.tacNotes = () => notesOf('tac');
+    return mountTacSpx(panel, host, m);
+  }
   let shownFor;
   // Join and Leave (any holder, not only V1): drawn once the pool is on chain
   let lpMount = null;

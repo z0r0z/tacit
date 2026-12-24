@@ -1962,7 +1962,8 @@ async function lpAuthorize({ asset, spent, refund, token, zap, who, payAmount, v
 }
 async function zapDeposit(wallet, asset, units, options = {}) {
   assertOpenForDeposits();
-  const c = configuredContracts(), pay = options.pay || {}, lp = pay.kind === 'lp';
+  const c = configuredContracts(), pay = options.pay || {}, migrate = pay.kind === 'tac-spx', lp = pay.kind === 'lp' || migrate;
+  if (migrate && (!c.tacSpx || asset !== 2 || pay.tac <= 0n || pay.spx <= 0n || pay.deadline <= now())) throw said('Invalid TAC/SPX quote.');
   const zap = lp ? c.lpZaps?.[Number(asset)] : c.zaps?.[Number(asset)];
   if (!/^0x[0-9a-f]{40}$/i.test(String(zap || ''))) throw said(lp ? 'This slot takes no liquidity tokens here. Nothing was sent.' : 'This slot has no zap here. Nothing was sent.');
   if (pay.kind !== 'eth' && pay.kind !== 'token' && !lp) throw said('Pick ETH or the token to pay with. Nothing was sent.');
@@ -1987,10 +1988,17 @@ async function zapDeposit(wallet, asset, units, options = {}) {
     // the zap takes exactly `units * LP_PER_UNIT`: what is signed or approved is that, read from the zap itself, and never an amount the page names alone
     const per = readWord(await read(zap, `0x${zapSel('LP_PER_UNIT()')}`));
     if (per <= 0n || payAmount !== value * per) throw said('What you pay does not match what this slot takes for that deposit. Nothing was sent.');
-    if (readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`)) < payAmount) throw said('Your Ethereum wallet holds less of that liquidity token than this. Nothing was sent.');
-    permit = await tokenPermits(token);
-    via = pay.via && pay.via !== 'auto' ? pay.via : await lpVia(token, zap, who, payAmount, permit);
-    if (!['held', 'allowance', 'permit', 'permit2'].includes(via) || (via === 'permit' && !permit)) throw said('That liquidity token cannot be paid that way. Nothing was sent.');
+    if (migrate) {
+      via = 'tac-spx';
+      for (const [coin, limit] of [[c.tacSpx.tac, pay.tac], [c.tacSpx.spx, pay.spx]]) {
+        if (readWord(await read(coin, `0x${SEL.balanceOf}${addr(who)}`)) < limit) throw said('Wait for both withdrawals or lower the amounts.');
+      }
+    } else {
+      if (readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`)) < payAmount) throw said('Your Ethereum wallet holds less of that liquidity token than this. Nothing was sent.');
+      permit = await tokenPermits(token);
+      via = pay.via && pay.via !== 'auto' ? pay.via : await lpVia(token, zap, who, payAmount, permit);
+      if (!['held', 'allowance', 'permit', 'permit2'].includes(via) || (via === 'permit' && !permit)) throw said('That liquidity token cannot be paid that way. Nothing was sent.');
+    }
   } else if (pay.kind === 'eth') {
     const have = readWord(await readWordQuorum(MULTICALL3, `4d2301cc${addr(who)}`).catch(() => '0'.repeat(64)));
     if (have && have < payAmount) throw said('Your Ethereum wallet has less ETH than this. Nothing was sent.');
@@ -2006,6 +2014,13 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   if (lp && BigInt(spent.depositAmount()) !== value) throw said('The proof does not match what you pay. Nothing was sent.');
   let data, ethValue = 0n;
   if (pay.kind === 'eth') { data = zapInData(asset, spent, refund, pay); ethValue = payAmount; }
+  else if (migrate) {
+    await approveExact(c.tacSpx.tac, who, zap, pay.tac, options);
+    await approveExact(c.tacSpx.spx, who, zap, pay.spx, options);
+    if (now() >= pay.deadline || lcAddr(owner()) !== lcAddr(who)) throw said('Quote expired or account changed. Refresh and try again.');
+    data = staticCall(zapSel(`migrate(${ZAP_TUPLE},uint256,uint256,uint256)`),
+      [depositTuple(asset, spent, refund), word(pay.tac), word(pay.spx), word(pay.deadline)]);
+  }
   else if (lp) data = await lpAuthorize({ asset, spent, refund, token, zap, who, payAmount, via, permit, options });
   else if (pay.via === 'allowance') {
     await approveExact(token, who, zap, payAmount, options);

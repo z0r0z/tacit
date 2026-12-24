@@ -345,3 +345,38 @@ test('the Tide config names the LP zaps and tokens by slot, and a deposit with n
   assert.match(src, /lpZaps: Object\.fromEntries/); assert.match(src, /lpTokens: Object\.fromEntries/);
   assert.match(src, /for \(const a of \[s\.zap, s\.pair, s\.pool, s\.token, s\.wrapper, s\.exitBoxes, s\.lpZap\]\)/, 'an LP zap is a dead end for every payout');
 });
+
+test('TAC/SPX migration binds the proof, both input ceilings and expiry to the dedicated slot', async () => {
+  reset();
+  const tac = '0x' + '12'.repeat(20), spx = '0x' + '34'.repeat(20);
+  const deadline = Math.floor(Date.now() / 1000) + 600;
+  const pay = { kind: 'tac-spx', amount: 50000n * 10n ** 10n, tac: 900n, spx: 450n, deadline };
+  const deposit = () => T.zapDeposit(wallet, 2, 50000n, { pay, timeoutMs: 1, confirm: () => true });
+  await assert.rejects(deposit, /Invalid TAC/);
+  configure({ tacSpx: { tac, spx }, lpZaps: { 2: LPZAP }, lpTokens: { 2: PAIR } });
+  chain.per = 10n ** 10n;
+  const allowed = new Map();
+  T.configure({
+    read: async (to, data) => {
+      if ([tac, spx].includes(to)) {
+        if (data.startsWith('0x70a08231')) return '0x' + word(1000);
+        if (data.startsWith('0xdd62ed3e')) return '0x' + word(allowed.get(to) || 0n);
+      }
+      return read(to, data);
+    },
+    sendTx: async tx => {
+      if (tx.data.startsWith('0x095ea7b3')) allowed.set(tx.to, BigInt('0x' + tx.data.slice(-64)));
+      sentTx.push(tx);
+      return '0x' + 'ab'.repeat(32);
+    },
+  });
+  await deposit();
+  assert.deepEqual([...allowed], [[tac, 900n], [spx, 450n]]);
+  const tx = sentTx.at(-1);
+  assert.equal(tx.to, LPZAP);
+  const sig = 'migrate((bytes32,uint256,uint256,bytes32,address),uint256,uint256,uint256)';
+  assert.equal(tx.data.slice(0, 10), '0x' + hx(kec(utf8(sig)).slice(0, 4)));
+  assert.equal(tx.data.slice(10, 74), word(2));
+  assert.equal(tx.data.slice(-192), word(900) + word(450) + word(deadline));
+  reset();
+});

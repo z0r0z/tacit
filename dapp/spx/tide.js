@@ -372,26 +372,29 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 }
 
 // ---- the Tide Pool wallet: the Starfish wallet module, set up for this deployment ----------------------------------------------------------
-let lib = null;
-export function loadWallet(host) {
+let lib = null, walletDeployment;
+export function loadWallet(host, deployment = TIDE) {
+  const poolConfig = deployment;
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
+  if (lib && walletDeployment !== deployment) throw said('Reload to switch pools.');
+  walletDeployment = deployment;
   return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=4cbbd153')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
-    v2.nodeUrl = TIDE.node;
+    v2.nodeUrl = poolConfig.node;
     v2.routeFetch ||= apiFetch({ fetchImpl: () => Promise.reject(said('The private route is not answering. Try again in a minute.')), ask: () => false });
     wm.configureV2Wallet({
-      chainId: TIDE.chainId,
-      storeTag: 'tide',
-      assets: TIDE_ASSETS,
-      maxTip: feeCap,
-      contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true,
+      chainId: poolConfig.chainId,
+      storeTag: poolConfig.storeTag || 'tide',
+      assets: poolConfig.assets || TIDE_ASSETS,
+      maxTip: poolConfig.maxTip || feeCap,
+      contracts: { chain: poolConfig.chain, boxes: poolConfig.boxes, zap: poolConfig.zap, registry: poolConfig.registry, tokens: poolConfig.tokens, noCaps: true,
         // the LP zaps by slot, the token each takes in, and where a payout or change is lost (the wallet refuses them as a refund or exit address)
-        zaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
-        payTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap && x.token).map(([k, x]) => [k, x.token])),
+        zaps: Object.fromEntries(Object.entries(poolConfig.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
+        payTokens: Object.fromEntries(Object.entries(poolConfig.slots || {}).filter(([, x]) => x.zap && x.token).map(([k, x]) => [k, x.token])),
         // the LpDepositZap of each slot that has one, and the LP token it takes (the pair, or the Precision pool)
-        lpZaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.lpZap).map(([k, x]) => [k, x.lpZap])),
-        lpTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.lpZap && (x.pool || x.pair || x.token)).map(([k, x]) => [k, x.pool || x.pair || x.token])), deadEnds: deadEnds() },
+        lpZaps: Object.fromEntries(Object.entries(poolConfig.slots || {}).filter(([, x]) => x.lpZap).map(([k, x]) => [k, x.lpZap])),
+        lpTokens: Object.fromEntries(Object.entries(poolConfig.slots || {}).filter(([, x]) => x.lpZap && (x.pool || x.pair || x.token)).map(([k, x]) => [k, x.pool || x.pair || x.token])), ...(poolConfig === TIDE ? { deadEnds: deadEnds() } : { deadEnds: poolConfig.deadEnds, tacSpx: poolConfig.tacSpx }) },
       keccak: d.keccak_256,
       owner: () => host.address(),
       read: c.read,
@@ -399,7 +402,7 @@ export function loadWallet(host) {
       readAt: (to, data, block = 'latest') => c.rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => c.rpc('eth_getBlockByNumber', [block, false]),
       getLogs: async (filter) => {
-        const born = BigInt(TIDE.born || 0), head = BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
+        const born = BigInt(poolConfig.born || 0), head = BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
         const from = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
         for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
         return (await Promise.all(asks)).flat();
