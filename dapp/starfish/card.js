@@ -271,7 +271,9 @@ function balanceRow(a) {
 async function fee() {
   if (Date.now() - S.feeAt < 30_000) return;
   S.feeAt = Date.now();
-  readV2State().then((s) => { if (s && typeof s === 'object') S.leader = { height: s.height, pending: s.pending, time: s.time }; if (Array.isArray(s?.pools)) { S.pools = s.pools; paint(); } }, () => {});
+  // (a read that brings no pools, the first time, says so: the list's kept room is given up, see paintCaps)
+  const noPools = () => { if (!S.pools && !S.poolsFailed) { S.poolsFailed = true; paintCaps(); } };
+  readV2State().then((s) => { if (s && typeof s === 'object') S.leader = { height: s.height, pending: s.pending, time: s.time }; if (Array.isArray(s?.pools)) { S.pools = s.pools; S.poolsFailed = false; paint(); } else noPools(); }, noPools);
   try { S.fee = await readV2Fee(); } catch { S.feeAt = Date.now() - 25_000; }
   paint();
 }
@@ -1156,9 +1158,13 @@ function paintCaps() {
   const el = $('sfc-caps');
   const n = (x) => (x >= 1e4 ? `${+(x / 1e3).toFixed(1)}k` : x >= 100 ? String(Math.round(x)) : String(+x.toPrecision(x < 1 ? 2 : 3)));
   const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8 })).filter((r) => r.a && Number.isFinite(r.have));
-  el.hidden = !rows.length;
   if (rows.length) readTvlPrices();
   const total = rows.length === V2_ASSETS.length ? tvlUsd(rows, tvlPx) : null;
+  // The list keeps its full room (`data-wait`, sized in the page's style) while the node's state is still being read, and then while the total's prices are: the tabs
+  // and the form under it stay where they are as each arrives. A read that fails gives the room up.
+  const waitRows = !rows.length && !S.poolsFailed, waitPrice = rows.length === V2_ASSETS.length && total == null && !tvlAt;
+  el.hidden = !rows.length && !waitRows;
+  el.toggleAttribute('data-wait', waitRows || waitPrice);
   const html = (total != null ? `<li class="sfc-tvl"><span>Total in the pool <b>${usdText(total)}</b></span></li>` : '')
     + rows.map((r) => `<li class="a-${r.a.key}"><svg aria-hidden="true"><use href="#tk-${r.a.key}"/></svg><span><b>${n(r.have)}</b> ${r.a.symbol}</span></li>`).join('');
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
