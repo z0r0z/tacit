@@ -95,7 +95,7 @@ try {
   await wait(p, () => /Goes in/.test(document.querySelector('#fm-rcpt')?.textContent || '') && Number(document.querySelector('#fm-tacamt')?.value) > 0, 60000);
   ok(/Add liquidity/.test(await p.textContent('#fm-go')) && !(await p.$eval('#fm-go', (b) => b.disabled)), `the pool opens filled in (${await p.inputValue('#fm-amt')} ETH + ${await p.inputValue('#fm-tacamt')} TAC)`);
   ok(/TAC a day/.test(await p.textContent('#fm-rcpt')), 'and its receipt says what the shares earn a day');
-  ok(!(await p.$eval('#fm-prog', (e) => e.checkVisibility())), 'with the private farms left to the rows of the page');
+  ok(!(await p.evaluate(() => document.querySelector('#fm-prog')?.checkVisibility())), 'with no list of farms in the form: the ended ones are the page\'s own row');
 } catch (e) {
   fails++; console.log('FAIL', e.message.split('\n')[0]);
 } finally { await browser.close(); }
