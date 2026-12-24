@@ -469,6 +469,10 @@ await check('the leader’s fee is said before anything is signed: what a deposi
   assert.ok(!btn(root, 'ENTER THE POOL') || btn(root, 'ENTER THE POOL').disabled, 'the amount is spent: nothing is left to press twice');
   assert.doesNotMatch(text([...root.querySelectorAll('.tl-pane')].find((x) => !x.hidden)), /YOU GET, AT LEAST/, 'the quote of the deposit that was sent is gone');
   calls.fee = null; await landAll();
+  await feeIs('1000000'); btn(root, 'SEND').click(); await tick();
+  [...root.querySelectorAll('.tl-pane')].find((x) => !x.hidden).querySelectorAll('.tl-pct button')[2].click(); await tick();
+  assert.match(text(root), /The leader’s fee is more than what you are sending\./);
+  nodeSays.fee = null; btn(root, 'ENTER').click(); await tick();
 });
 await check('RECEIVE says the least a payment should be, keeps one under it in view with what to add, and says what a sweep leaves after both fees', async () => {
   const a = (x) => '0x' + x.repeat(20), box = (n, x, spx, units, small) => ({ n: T.INBOX + n, address: a(x), eth: 0n, spx, lp: 0n, wrapped: 0n, made: units * 10n ** 10n, small });
