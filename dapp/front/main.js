@@ -11229,7 +11229,21 @@ function plSet(k, pay = '') {
   HX.sfa = k; HX.sfp = plOf(k).pay.some(([x]) => x === pay) ? pay : '';
   return true;
 }
-const sfAmtOk = (v) => /^\d{1,12}(\.\d{1,8})?$/.test(v) && Number(v) > 0;
+// Keep the typed text intact. A blank opens the pool, but an invalid amount must never do so.
+function sfAmount(raw, pool, pay) {
+  const v = raw.trim();
+  if (!v) return { amount: '' };
+  // A decimal keyboard can send a comma. Ask rather than guessing whether 1,234 means 1234.
+  if (!/^\d*[.,]?\d*$/.test(v) || /^[1-9]\d{0,2},\d{3}$/.test(v)) {
+    return { error: 'Use a decimal point and no thousands separators, for example 1234.56.' };
+  }
+  const [whole, fraction = ''] = v.split(/[.,]/);
+  if (!/[1-9]/.test(v)) return { error: 'Enter an amount greater than zero or leave it blank.' };
+  if (whole.length > 12) return { error: 'Use at most 12 digits before the decimal point.' };
+  const places = pay === 'usdc' || pay === 'usdt' ? 6 : plLp(pool) && pay !== 'spx' ? 18 : 8;
+  if (fraction.length > places) return { error: `Use at most ${places} decimal places for this deposit.` };
+  return { amount: (whole || '0') + (fraction ? '.' + fraction : '') };
+}
 const usdK = (x) => (x >= 1e6 ? `$${(x / 1e6).toFixed(2)}M` : x >= 1e4 ? `$${Math.round(x / 1e3)}k` : x >= 1e3 ? `$${(x / 1e3).toFixed(1)}k` : `$${Math.round(x)}`);
 // "Other ways in" keeps the V1 pool's shield for this tab's visit; a new visit opens on Starfish again
 function hxSpxPage() { return document.documentElement.dataset.page === 'spx'; }   // SPXP, read before it is declared
@@ -11237,10 +11251,13 @@ function hxV1Kept() { try { return sessionStorage.getItem('tacit-hx-v1') === '1'
 function hxV1Go() { HX.v1 = true; try { sessionStorage.setItem(SF_V1, '1'); } catch { } hxKeepAmt(() => { hxSetTab('shield'); HX.q = null; }); hxRemember(); paintHx(); }
 function hxV1Leave() { HX.v1 = false; try { sessionStorage.setItem(SF_V1, '0'); } catch { } hxSetTab('shield'); hxRemember(); paintHx(); }
 // where the button goes: the pool's own page, with the coin and the amount filled in (Starfish: `asset` or `pay` with `amt`; a Tide Pool page: `enter` and `with`)
-function sfLink() {
-  const p = plOf(), [pk] = plPay(p), q = new URLSearchParams(), ok = sfAmtOk(HX.sfAmt);
-  if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (ok) q.set('amt', HX.sfAmt); return `/starfish/?${q}`; }
-  if (ok) { q.set('enter', HX.sfAmt); if (!p.solo) q.set('with', pk === 'eth' ? 'eth' : 'token'); }
+function sfLink(input) {
+  const p = plOf(), [pk] = plPay(p), q = new URLSearchParams();
+  const { amount, error } = sfAmount(input.value, p, pk);
+  input.setCustomValidity(error || '');
+  if (error) { input.reportValidity(); return null; }
+  if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (amount) q.set('amt', amount); return `/starfish/?${q}`; }
+  if (amount) { q.set('enter', amount); if (!p.solo) q.set('with', pk === 'eth' ? 'eth' : 'token'); }
   const qs = q.toString();
   return qs ? `${p.page}?${qs}` : p.page;
 }
@@ -11349,13 +11366,11 @@ function sfWire(el) {
   $('#sf-coin', p)?.addEventListener('change', (e) => { const k = e.target.value; if (k === plPay()[0] || !plOf().pay.some(([x]) => x === k)) return; HX.sfp = k; hxRemember(); paintHx(); $('.coin[data-pk="sf-coin"]')?.focus(); });
   const inp = $('#sf-amt', p);
   if (inp) inp.oninput = () => {
-    let dot = false;
-    const v = [...inp.value.replace(/,/g, '.')].filter((c) => (c === '.' ? !dot && (dot = true) : /\d/.test(c))).join('');
-    if (v !== inp.value) inp.value = v;
-    HX.sfAmt = v;
+    inp.setCustomValidity('');
+    HX.sfAmt = inp.value;
   };
   if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#sf-go', p)?.click(); } };
-  $('#sf-go', p).onclick = () => { location.assign(sfLink()); };
+  $('#sf-go', p).onclick = () => { const url = inp && sfLink(inp); if (url) location.assign(url); };
   p.onclick = (e) => {
     if (e.target.closest('[data-sfw]')) { e.preventDefault(); hxPickTab('withdraw'); }
     else if (e.target.closest('[data-sfv1]')) { e.preventDefault(); hxV1Go(); }

@@ -83,8 +83,39 @@ try {
     await page.fill('#sf-amt', '100');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
     ok(went[2]?.pathname === '/bold/' && went[2].searchParams.get('enter') === '100' && !went[2].searchParams.has('with'), `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search})`);
-    await page.unroute(/\/(spx|pepe|bold|starfish)\/(\?|$)/);
     await page.goBack(); await dep(page, 'bold');
+    const amount = page.locator('#sf-amt');
+    for (const value of ['1,234.56', '1.234,56', '1,000', '-1', '1e3', '0', '.', '1234567890123', '0.123456789']) {
+      await amount.fill(value);
+      await amount.press('Enter');
+      ok(await amount.inputValue() === value && await amount.evaluate(i => i.validity.customError) && went.length === 3,
+        `${name}: keeps ${value} for correction without opening the pool`);
+    }
+    await page.click('#hxd [data-pl="dai"]'); await dep(page, 'dai');
+    await page.selectOption('#sf-coin', 'usdc');
+    await amount.fill('1.0000001'); await page.click('#sf-go');
+    ok(await amount.evaluate(i => i.validationMessage.includes('6 decimal')), `${name}: USDC rejects excess precision`);
+    for (const [value, expected] of [['.5', '0.5'], ['1.', '1'], ['0,25', '0.25'], ['', null]]) {
+      await amount.fill(value);
+      await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there');
+      const target = went.at(-1);
+      ok(target.pathname === '/starfish/' && target.searchParams.get('pay') === 'usdc' && target.searchParams.get('amt') === expected,
+        `${name}: USDC handoff preserves ${value || 'blank'}`);
+      await page.goBack(); await dep(page, 'dai');
+    }
+    await page.click('#hxd [data-pl="spx"]'); await dep(page, 'spx');
+    await page.selectOption('#sf-coin', 'spx');
+    await amount.fill('1.123456789'); await page.click('#sf-go');
+    ok(await amount.evaluate(i => i.validationMessage.includes('8 decimal')), `${name}: SPX rejects excess precision`);
+    await page.selectOption('#sf-coin', 'eth');
+    const exact = '1.123456789012345678';
+    await amount.fill(exact); await amount.press('Enter');
+    await page.waitForFunction(() => document.title === 'there');
+    ok(went.at(-1).pathname === '/spx/' && went.at(-1).searchParams.get('enter') === exact &&
+      went.at(-1).searchParams.get('with') === 'eth', `${name}: switching to ETH preserves all 18 decimal places`);
+    await page.goBack(); await dep(page, 'spx');
+    await page.click('#hxd [data-pl="bold"]'); await dep(page, 'bold');
+    await page.unroute(/\/(spx|pepe|bold|starfish)\/(\?|$)/);
     // the tabbed card (the V1 pool's own tools) is one press away, and Go private brings Deposit back
     ok(/V1 pool/.test(await page.textContent('#sf-v1')) && await page.isVisible('#sf-v1 [data-sfw]') && await page.isVisible('#sf-v1 [data-sfv1]'), `${name}: the card says where V1 coins are, with a way to withdraw them (${(await page.textContent('#sf-v1')).trim()})`);
     await page.click('#sf-v1 [data-sfv1]'); await on(page, 'shield');
