@@ -107,12 +107,12 @@ export function confirmText(kind, info = {}, { approve = false, to = '' } = {}) 
     `Enter the Tide Pool with ${boldText(info.amount, 8)} BOLD, plus network gas.`,
     info.lands != null ? `In the pool: ${boldText(info.lands, 4)} BOLD${fee ? ` (the leader's fee of ${fee} BOLD comes out of it)` : ''}. What the pool's rate does not use comes back to your wallet when the block lands.` : '',
     approve ? 'Your wallet asks twice: an approval of exactly this amount for the Tide Pool, then the deposit. Both are Ethereum transactions.' : 'Your wallet asks once: the deposit, an Ethereum transaction.',
-    'The deposit shows on Ethereum. What you do inside the pool after it does not.',
+    'The deposit shows on Ethereum. Who you pay inside the pool after it, and how much, does not.',
   ].filter(Boolean).join('\n\n');
   if (kind === 'send') return [
     `Send ${boldText(info.amount, 8)} BOLD inside the Tide Pool to ${to || info.recipient}.`,
     fee ? `Fee: ${fee} BOLD, from your private balance.` : '',
-    'No Ethereum transaction: the leader takes it into a block, and nothing of it shows on Ethereum.',
+    'No Ethereum transaction from you: a leader takes it into a block, and who sent what to whom does not show on Ethereum.',
   ].filter(Boolean).join('\n\n');
   return [
     `Exit ${boldText(info.amount, 8)} BOLD to ${info.recipient || to}.`,
@@ -330,7 +330,7 @@ export function mountBold(root, host) {
     enter: el('div', { class: 'bd-pane', role: 'tabpanel' }, amountRow('enter', inEnter), heldP, goEnter,
       el('p', { class: 'bd-fine' }, 'One approval of exactly this amount, then the deposit. A leader takes it into a block.')),
     send: el('div', { class: 'bd-pane', role: 'tabpanel' }, el('label', { class: 'bd-amt' }, el('span', { class: 'bd-lab' }, 'To'), el('span', { class: 'bd-field' }, toSend)), amountRow('send', inSend), sendHint, goSend,
-      el('p', { class: 'bd-fine' }, 'Stays inside the pool: nothing of it shows on Ethereum.'), addrBox, addrBtn),
+      el('p', { class: 'bd-fine' }, 'Stays inside the pool: who sent what to whom does not show on Ethereum.'), addrBox, addrBtn),
     exit: el('div', { class: 'bd-pane', role: 'tabpanel' }, amountRow('exit', inExit), el('label', { class: 'bd-amt' }, el('span', { class: 'bd-lab' }, 'Pay out to'), el('span', { class: 'bd-field' }, toExit)), exitHint, goExit,
       el('p', { class: 'bd-fine' }, 'Paid in BOLD to that address as the block lands. Nothing to claim.')),
   };

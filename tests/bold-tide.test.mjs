@@ -193,7 +193,7 @@ test('SEND goes only to a Tide Pool address, EXIT only to an Ethereum address th
   const to = 'tacit2:' + 'ab'.repeat(40);
   await B.send({ w, to, units: 3_00000000n, ask });
   assert.equal(order(), `send:3:300000000:${to} > ask`);
-  assert.match(asked[0], /^Send 3(\.0+)? BOLD inside the Tide Pool to tacit2:/); assert.match(asked[0], /Fee: 0\.1925 BOLD, from your private balance\./); assert.match(asked[0], /nothing of it shows on Ethereum/);
+  assert.match(asked[0], /^Send 3(\.0+)? BOLD inside the Tide Pool to tacit2:/); assert.match(asked[0], /Fee: 0\.1925 BOLD, from your private balance\./); assert.match(asked[0], /who sent what to whom does not show on Ethereum/);
   reset();
   const out = await B.exit({ w, host, to: '', units: 2_00000000n, ask });
   assert.equal(order(), `send:3:200000000:${ME} > ask`); assert.equal(out.to, ME);
