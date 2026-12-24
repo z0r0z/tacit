@@ -55,10 +55,11 @@ const TX_FINAL = 300;
 const PAST_STEP = 7200, PAST_DAILY = 21, PAST_MAX = 40;
 // A list of record is read from a node's traces (see `traced`), TRACE_SPAN blocks a request (one that wide answers in about a second), for at most
 // `traceBudget` spans and `traceMs` milliseconds for an address in one reading: a long history is read over several readings. The one keyless node that
-// serves traces cuts a busy address (a server's, shared with others) down to 100 blocks a request: then the spans are that narrow, and after TRACE_WIDEN
-// of them in a row the full width is tried again.
+// serves traces is many nodes behind one name. Some answer a span this wide at once; others refuse more than 100 blocks ("currently limited to 100 blocks")
+// and take so long over those that the request times out, so a narrower span is no way round them. A span that is refused or times out is asked again,
+// up to TRACE_TRIES points' worth (a refusal comes back at once and costs one, a timeout three), and then the node is left for the next reading.
 const TRACE_NODES = ['https://eth.drpc.org'];
-const TRACE_SPAN = 2000, TRACE_WIDEN = 20;
+const TRACE_SPAN = 2000, TRACE_TRIES = 8;
 const BOARD_MAX = 500;
 const TIMED_MAX = 300;
 
@@ -254,33 +255,41 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   // every call (over those three days the same rows as Blockscout's, to the wei) but mark only the call that itself reverted, not the calls under it: so
   // every payment out is here, and a reverted price check still reads as ETH in, which the pool's past balances settle (see `settled`).
   // A row is undated (`ts: null`). Requests go one at a time, spaced as the explorers' are. Throws when no trace node answers; one that fails is set aside
-  // as an explorer is, except that a node which names the widest span it will answer is not: the error carries that as `cap`, to be asked again narrower.
-  const tspan = { n: TRACE_SPAN, ok: 0 };
+  // as an explorer is, after the span has been asked again as TRACE_TRIES allows (counted per node, so two addresses read at once share the count).
+  const strikes = new Map();
   let tchain = Promise.resolve();
   const tslot = (fn) => { const p = tchain.then(fn); tchain = p.catch(() => {}).then(() => sleep(gapMs)); return p; };
   async function traced(address, from, to) {
     let last = null;
     for (const node of TRACE_NODES) {
-      if ((aside.get(node) || 0) > Date.now()) { last ||= new Error('trace node busy'); continue; }
-      try {
-        const rows = [], seen = new Set();
-        for (const side of ['toAddress', 'fromAddress']) {
-          const j = await tslot(() => post(node, { jsonrpc: '2.0', id: 1, method: 'trace_filter', params: [{ fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), [side]: [address] }] }, 30e3));
-          if (!Array.isArray(j.result)) throw new Error('no traces');
-          for (const x of j.result) {
-            const a = x.action || {}, at = (x.traceAddress || []).join('_'), key = `${x.transactionHash}:${at}`;
-            if (x.type !== 'call' || seen.has(key)) continue;
-            seen.add(key);
-            const v = BigInt(a.value || '0x0');
-            if (at !== '' && (v === 0n || a.callType !== 'call')) continue;       // inside a transaction, only a call that carries ETH (not a delegatecall's frame)
-            rows.push({ h: lc(x.transactionHash), b: Number(x.blockNumber), ts: null, f: lc(a.from), t: lc(a.to), v: v.toString(), e: x.error ? '1' : '0', m: lc(String(a.input || '').slice(0, 10)), c: a.callType || 'call', ix: at });
+      const left = () => { if ((aside.get(node) || 0) > Date.now()) throw Object.assign(new Error('trace node busy'), { left: true }); };
+      for (;;) {
+        try {
+          left();
+          const rows = [], seen = new Set();
+          for (const side of ['toAddress', 'fromAddress']) {
+            const j = await tslot(() => { left(); return post(node, { jsonrpc: '2.0', id: 1, method: 'trace_filter', params: [{ fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), [side]: [address] }] }, 30e3); });   // asked as its turn comes: not sent to a node left while it waited
+            if (!Array.isArray(j.result)) throw new Error('no traces');
+            for (const x of j.result) {
+              const a = x.action || {}, at = (x.traceAddress || []).join('_'), key = `${x.transactionHash}:${at}`;
+              if (x.type !== 'call' || seen.has(key)) continue;
+              seen.add(key);
+              const v = BigInt(a.value || '0x0');
+              if (at !== '' && (v === 0n || a.callType !== 'call')) continue;       // inside a transaction, only a call that carries ETH (not a delegatecall's frame)
+              rows.push({ h: lc(x.transactionHash), b: Number(x.blockNumber), ts: null, f: lc(a.from), t: lc(a.to), v: v.toString(), e: x.error ? '1' : '0', m: lc(String(a.input || '').slice(0, 10)), c: a.callType || 'call', ix: at });
+            }
           }
+          strikes.set(node, 0);
+          return rows.sort((x, y) => x.b - y.b);
+        } catch (e) {
+          if (e.left) { last ||= e; break; }
+          last = e;
+          const slow = e.timeout || /time(d)? ?out/i.test(e.message || ''), refused = !slow && !!narrower(e, to - from + 1);
+          const spent = (strikes.get(node) || 0) + (slow ? 3 : refused ? 1 : TRACE_TRIES);
+          if (spent >= TRACE_TRIES) { strikes.set(node, 0); aside.set(node, Date.now() + 10 * 60e3); break; }
+          strikes.set(node, spent);
+          await sleep(gapMs * 5);
         }
-        return rows.sort((x, y) => x.b - y.b);
-      } catch (e) {
-        const cap = narrower(e, to - from + 1)?.cap;
-        if (cap) throw Object.assign(e, { cap });
-        last = e; aside.set(node, Date.now() + 10 * 60e3);
       }
     }
     throw last;
@@ -298,7 +307,7 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
   async function read(keep = {}, { onPart = () => {}, only = null } = {}) {
     const k = { v: 2, logs: { ...(keep.v === 2 ? keep.logs : {}) }, txs: { ...(keep.v === 2 ? keep.txs : {}) }, senders: { ...(keep.v === 2 ? keep.senders : {}) }, past: [...((keep.v === 2 && keep.past) || [])] };
     for (const n of Object.keys(k.txs)) if (n.endsWith(':r')) delete k.txs[n];   // records once kept from an explorer: the traces are the record now
-    const heads = {}, lists = {};   // lists: per transaction list, the block its record reaches, the head, the span the node cut it to and why it stopped answering, if it did
+    const heads = {}, lists = {};   // lists: per transaction list, the block its record reaches, the head, and why the trace node stopped answering, if it did
     const head = (chain) => (heads[chain] ||= rpc(chain, 'eth_blockNumber', []).then((h) => Number(BigInt(h))));
 
     async function logsOf(name, chain, addresses, from, topics = null) {
@@ -332,15 +341,9 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       let whole = rec.to, err = null, fresh = [];
       try {
         for (let i = 0; whole < to && i < traceBudget && Date.now() - began < traceMs; i++) {
-          const a = whole + 1, b = Math.min(whole + tspan.n, to);
-          try {
-            spans.push({ a, b, rows: await traced(address, a, b) });
-            whole = b;
-            if (++tspan.ok >= TRACE_WIDEN && tspan.n < TRACE_SPAN) { tspan.n = TRACE_SPAN; tspan.ok = 0; }
-          } catch (e) {
-            if (!e.cap) throw e;
-            tspan.n = e.cap; tspan.ok = 0;                      // the node named its span: the same blocks again, that narrow
-          }
+          const a = whole + 1, b = Math.min(whole + TRACE_SPAN, to);
+          spans.push({ a, b, rows: await traced(address, a, b) });
+          whole = b;
         }
       } catch (e) { err = (e && e.message) || String(e); }
       try {
@@ -354,15 +357,15 @@ export function makeStatsReader({ fetchImpl = (...a) => fetch(...a), gapMs = 200
       } catch (e) { fresh = []; whole = rec.to; err = (e && e.message) || String(e); }
       const rows = [...rec.items, ...fresh], keepTo = Math.min(whole, final);
       if (keepTo > rec.to) k.txs[key] = { to: keepTo, items: rows.filter((t) => t.b <= keepTo) };
-      return { rows, whole, to, err, span: tspan.n };
+      return { rows, whole, to, err };
     }
     // A transaction list is its part of the address's record (`rec`): the transactions sent to the address, or the calls inside a transaction. Where the
     // record stops short of the head, the blocks past it stand in from whichever explorer answers, kept under `<name>` so they are not asked for again and
     // dropped as the record passes them (a list kept before there was a record is such a stand-in whole).
     async function txsOf(name, action, address, rec) {
-      const { rows, whole, to, err, span } = await rec(), final = to - TX_FINAL, top = action === 'txlist';
+      const { rows, whole, to, err } = await rec(), final = to - TX_FINAL, top = action === 'txlist';
       const mine = rows.filter((t) => (t.ix === '') === top);
-      lists[name] = { record: whole, head: to, ...(span < TRACE_SPAN ? { span } : {}), ...(err ? { err } : {}) };
+      lists[name] = { record: whole, head: to, ...(err ? { err } : {}) };
       if (whole >= to) { delete k.txs[name]; return mine; }
       const old = k.txs[name], start = Math.max(whole, old ? old.to : -1) + 1;
       const rest = [...(old ? old.items : []), ...(await bsTxs(1, address, action, start)).map((t) => slimTx(t, !top))].filter((t) => t.b > whole);

@@ -2,7 +2,7 @@
 // computer), so there the module first plays a moment of silence through a sound element, which opens the device off the main thread, and makes the context only when that
 // clip has played to its end. These cases hold the order of those steps, with a browser made of stand-ins: when the context is made, how often the chime rings, and that
 // every other browser is left on the old road.
-//   node --test tests/reward-pop-chime.test.mjs
+//   node --test tests/starfish-chime.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -85,19 +85,34 @@ test('where the silence cannot be played (a page whose policy loads no media, a 
   }
 });
 
-test('a clip that neither ends nor fails does not hold the chime for good: after 2.5 s it rings the old way', async () => {
-  const real = [globalThis.setTimeout, globalThis.clearTimeout], set = [];
-  globalThis.setTimeout = (f, ms) => { set.push({ f, ms }); return set.length; };
-  globalThis.clearTimeout = () => {};
+test('a slow clip (a slow line, a busy machine) never brings the old block back: no context is made while the sound opens, however long, and a chime that waited over 3 s is left out', async () => {
+  const real = [Date.now, globalThis.setTimeout], timers = [];
+  let now = 1_000_000;
+  Date.now = () => now;
+  globalThis.setTimeout = (f, ms) => { timers.push(ms); return real[1](f, ms); };
+  try {
+    const { chime, warmChime, seen } = await page();
+    warmChime();
+    seen.clips[0].allow(); await settle();
+    now += 2600; chime(); await settle();                       // the coins fly while the sound is still opening
+    now += 60_000; await settle();
+    assert.deepEqual([seen.contexts, seen.notes, seen.clips.length], [0, 0, 1], 'a minute on, still nothing made: a context made while the device opens blocks longer than one made cold');
+    assert.deepEqual(timers, [], 'the module sets no time limit');
+    seen.clips[0].fire('ended'); await settle();
+    assert.deepEqual([seen.contexts, seen.notes], [1, 0], 'the sound is open for the next chime; the one from a minute ago does not ring now');
+    chime();
+    assert.deepEqual([seen.contexts, seen.notes], [1, 2]);
+  } finally { [Date.now, globalThis.setTimeout] = real; }
+});
+
+test('a chime whose sound opens within 3 s of being asked for still rings', async () => {
+  const real = Date.now; let now = 1_000_000; Date.now = () => now;
   try {
     const { chime, seen } = await page();
-    chime();
-    seen.clips[0].allow(); await settle();
-    assert.deepEqual(set.map((x) => x.ms), [2500]);
-    assert.deepEqual([seen.contexts, seen.notes], [0, 0]);
-    set[0].f(); await settle();
+    chime(); seen.clips[0].allow(); await settle();
+    now += 2900; seen.clips[0].fire('ended'); await settle();
     assert.deepEqual([seen.contexts, seen.notes], [1, 2]);
-  } finally { [globalThis.setTimeout, globalThis.clearTimeout] = real; }
+  } finally { Date.now = real; }
 });
 
 test('every other browser is left as it was: a phone, a tablet on Android, Firefox and Safari make the context when the chime rings and play no silence', async () => {
