@@ -65,6 +65,9 @@ html[data-page="spx"] .tide .td-sea h2 { padding: 18px 22px 20px; font: 400 clam
 html[data-page="spx"] .tide .td-sea h2 span { margin-bottom: 10px; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; color: var(--tt-band-mute); }
 html[data-page="spx"] .tide .td-sea h2 .td-nb { font-weight: 400; font-style: italic; color: var(--ac); }
 html[data-page="spx"] .tide .td-in { gap: 14px; padding: 20px 22px 22px; }
+/* the V1 card's button sits under its words, on the left: the help button floats over the right edge */
+html[data-page="spx"] .tide .td-bar { flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px 22px 18px; }
+html[data-page="spx"] .tide .td-bar > div { flex: none; }
 html[data-page="spx"] .tide .td-bar + .td-in:not(:has(> :not(:empty, [hidden]))) { display: none; }
 html[data-page="spx"] .tide p { color: var(--mute); }
 html[data-page="spx"] .tide b { font-weight: 600; }
@@ -152,19 +155,16 @@ html[data-page="spx"] .tt-ca code { font: 400 12px/1.5 var(--mono); overflow-wra
 /* the asset's own mark in the tag and the fine print */
 html[data-page="spx"] .tt-tag span { display: inline-flex; align-items: center; gap: 7px; }
 html[data-page="spx"] .tt-ic { display: block; width: 15px; height: 15px; margin: -3px 0 -3px -3px; border-radius: 50%; }
-html[data-page="spx"] .tt-fine { max-width: 62em; margin: 48px 0 0; font: 400 13px/1.5 var(--sans); color: var(--mute); }
 
-/* PROJECT AEON. The piece, crisp, in the pink corner brackets the collection puts round its stickers: a link to it on OpenSea; the next one fades in over it (spx/aeon-pick.js) */
+/* PROJECT AEON. The piece, crisp, on a card like the page's others: a link to it on OpenSea; the next one fades in over it (spx/aeon-pick.js) */
 html[data-page="spx"] { --navy: #0b1233; --glitch: #8ff1ff; --tip-ink: #f1ede4; --tip-mute: #b9b2a3; --tip-gold: #c9b37e; }
-html[data-page="spx"] .spx-art { grid-area: art; position: relative; align-self: start; width: 100%; max-width: 264px; margin: 8px 0 12px; background: var(--navy); }
-html[data-page="spx"] .spx-art::after { content: ''; position: absolute; inset: -8px; z-index: 1; pointer-events: none; --k: 3px; --l: 24px; --c: var(--ac); background: linear-gradient(var(--c), var(--c)) 0 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 0 / var(--k) var(--l), linear-gradient(var(--c), var(--c)) 100% 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 0 / var(--k) var(--l), linear-gradient(var(--c), var(--c)) 0 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 100% / var(--k) var(--l), linear-gradient(var(--c), var(--c)) 100% 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 100% / var(--k) var(--l); background-repeat: no-repeat; }
+html[data-page="spx"] .spx-art { grid-area: art; position: relative; align-self: start; width: 100%; max-width: 264px; margin: 0; overflow: hidden; border-radius: 14px; background: var(--navy); }
 html[data-page="spx"] .spx-art-stage { position: relative; display: block; aspect-ratio: 480 / 655; overflow: hidden; background: var(--navy); }
 html[data-page="spx"] .spx-art-stage > img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
 html[data-page="spx"] .spx-art-stage > img.aeon-next { opacity: 0; transition: opacity .7s ease; }
 html[data-page="spx"] .spx-art-stage > img.aeon-on { opacity: 1; }
 html[data-page="spx"] .spx-art-stage:focus-visible { outline-offset: -3px; }
 html[data-page="spx"] .spx-art figcaption { display: grid; gap: 5px; padding: 11px 12px 12px; color: var(--glitch); font: 700 12px/1.1 'Orbitron', var(--mono); letter-spacing: .12em; }
-html[data-page="spx"] .spx-art figcaption small { font: 400 11px/1.35 var(--mono); letter-spacing: 0; color: rgba(255, 255, 255, .82); }
 html[data-page="spx"] .spx-side { grid-area: side; align-self: center; min-width: 0; }
 html[data-page="spx"] .spx-side .tt-ca { margin-top: 18px; }
 /* what you hold: the collection's dark game-item card, in both schemes */
@@ -174,6 +174,6 @@ html[data-page="spx"] .tide .tl-pos strong { font: 700 17px/1.3 'Orbitron', var(
 /* the waiting scene (spx/luna-wait.js) keeps the pieces' own colours, not the panel's */
 html[data-page="spx"] .tide .tl-luna { --lime: var(--glitch); --magenta: #ff4fa3; --magenta-ink: #b8006a; --cyan: #7dffb0; --disp: 'Orbitron', var(--mono); }
 html[data-page="spx"] .tide .tl-luna .lw-status { color: #0a0a0a; }
-@media (max-width: 1079px) { html[data-page="spx"] .spx-art { max-width: 230px; margin: 8px 0 30px 8px; } }
-@media (max-width: 759px) { html[data-page="spx"] .spx-art { max-width: min(76%, 280px); margin: 40px auto 34px; } }
+@media (max-width: 1079px) { html[data-page="spx"] .spx-art { max-width: 230px; margin: 0 0 20px; } }
+@media (max-width: 759px) { html[data-page="spx"] .spx-art { max-width: min(76%, 280px); margin: 24px auto; } }
 @media (prefers-reduced-motion: reduce) { html[data-page="spx"] .spx-art-stage > img.aeon-next { transition: none; } }

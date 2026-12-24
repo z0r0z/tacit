@@ -2842,6 +2842,13 @@ function boxIndexOf(index) {
 /// Completes box `index` of `asset` into a deposit of `amount` (value units). The spend goes to the node first and the signed `complete` call to Ethereum after it, as `deposit` does.
 /// `options`: refund (default the connected account), tip (base units of the asset's token, default 0), tipTo (default whoever sends the call), submit (sends the signed call in place
 /// of the connected wallet and answers its transaction hash; an error it marks `ambiguous` may still have been sent, so the spend's record is kept).
+/// A price mark as a completion carries it: a 16-bit mantissa, then an 8-bit shift. Zero for none.
+function packMark(mark) {
+  const m = BigInt(mark || 0);
+  let shift = 0n;
+  while (m >> shift > 0xffffn) shift++;
+  return ((m >> shift) << 8n) | shift;
+}
 async function completeBox(wallet, index, asset, amount, options = {}) {
   assertOpenForDeposits();
   const i = boxIndexOf(index), id = Number(asset), value = BigInt(amount);
@@ -2856,7 +2863,8 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const feeUnits = checkFee(terms, id, fee, value, options);
   await confirmSpend(options, { kind: 'complete-box', asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
   const epoch = await boxEpoch(wallet, i, id, options.read);
-  const validUntil = BigInt(now() + 1800);
+  // boxes that trade to complete take the pool price the owner saw, packed above the time (`options.priceMark`: the contract's `priceMark`)
+  const validUntil = BigInt(now() + 1800) | (packMark(options.priceMark) << 40n);
   let call = null;
   const { spent } = await proveFitting(() => {
     call = wallet.completeBox(i, terms, shares, value, fee, refund, tip, tipTo, validUntil, epoch);

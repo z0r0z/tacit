@@ -2203,8 +2203,9 @@ const STATS_TTL_MS = 15 * 60 * 1000;
 const _stats = { body: null, at: 0, reading: null, keep: {}, inflight: null, loading: null };
 // The reading and what it kept outlast a restart (REGISTRY_KV): a deploy doesn't send every chain's history to be read again,
 // and a history too long for one reading (Base's, from nodes that answer 500 or 1,000 blocks at a time) is read a piece per
-// reading, once. This reading may ask the nodes more often than a visitor's browser does, for that reason.
-const STATS_KEEP_KEY = 'stats:keep:v1', STATS_LAST_KEY = 'stats:last:v1', STATS_LOG_BUDGET = 150;
+// reading, once. This reading may ask the nodes more often than a visitor's browser does, for that reason. The same goes for the
+// transaction lists, read from a node's traces: up to STATS_TRACE_BUDGET spans of blocks and STATS_TRACE_MS for an address a reading.
+const STATS_KEEP_KEY = 'stats:keep:v1', STATS_LAST_KEY = 'stats:last:v1', STATS_LOG_BUDGET = 150, STATS_TRACE_BUDGET = 600, STATS_TRACE_MS = 240e3;
 function loadStats(env) {
   return (_stats.loading ||= (async () => {
     if (!env.REGISTRY_KV) return;
@@ -2245,7 +2246,7 @@ function refreshStats(env) {
     }
     throw new Error(`no ${u.pathname}`);
   };
-  _stats.inflight = loadStats(env).then(() => makeStatsReader({ getApi, logBudget: STATS_LOG_BUDGET }).read(_stats.keep))
+  _stats.inflight = loadStats(env).then(() => makeStatsReader({ getApi, logBudget: STATS_LOG_BUDGET, traceBudget: STATS_TRACE_BUDGET, traceMs: STATS_TRACE_MS }).read(_stats.keep))
     .then(async ({ reading, keep }) => {
       _stats.keep = keep;
       _stats.reading = mergeReadings(_stats.reading, reading);

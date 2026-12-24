@@ -3,7 +3,9 @@
 // answer, and a part that can't be read reported as such while the rest still is.
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, toJson, fromJson, mergeReadings, ZERO32, settled } from '../dapp/weld/stats/read.js';
+import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, FROM, toJson, fromJson, mergeReadings, ZERO32, settled } from '../dapp/weld/stats/read.js';
+
+FROM.sf = FROM.main;   // this world's chain is younger than the real Starfish: here it is deployed with everything else
 
 const lc = (s) => String(s).toLowerCase();
 const w = (v) => (BigInt(v) < 0n ? (1n << 256n) + BigInt(v) : BigInt(v)).toString(16).padStart(64, '0');
@@ -25,7 +27,7 @@ function world() {
   };
   const txs = [], internal = [], senders = {}, balances = { [lc(A.pool)]: 0n, [`1:${lc(A.evmPool)}`]: 0n, [`8453:${lc(A.evmPool)}`]: 0n, [`4663:${lc(A.evmPool)}`]: 0n };
   const state = { outstanding: 0n, leafCount: 0, crossOuts: 3, consumed: 1, tip: 969_000, attested: 968_990, anchor: 964_163, supply: 2_500_000n * 10n ** 18n, locks: {} };
-  const calls = { explorer: [], rpc: [] };
+  const calls = { explorer: [], rpc: [], traces: [] };
   const w_ = {
     logs, heads, txs, internal, senders, balances, state, calls,
     deposit(block, amount, from, direct) {
@@ -102,6 +104,22 @@ function world() {
     if (method === 'eth_getBlockByNumber') {
       const b = params[0] === 'latest' ? heads[chain] : Number(BigInt(params[0]));
       return { number: h(b), timestamp: h(T0 + (b - 26_000_000) * 12) };
+    }
+    // A node's traces: every call, the transactions sent to an address and the calls inside one. As the real node does, it marks only a call that itself
+    // failed: a call under a reverted parent (`reverted`) carries no error. Nothing is left out (`bsOnly` rows are here).
+    if (method === 'trace_filter') {
+      if (w_.traceDown) return { error: 'the method trace_filter is not available' };
+      const q = params[0], from = Number(BigInt(q.fromBlock)), to = Number(BigInt(q.toBlock)), into = (q.toAddress || []).map(lc), outOf = (q.fromAddress || []).map(lc);
+      calls.traces.push({ from, to, address: lc((q.toAddress || q.fromAddress)[0]) });
+      // the real node is many behind one name: some refuse a span over 100 blocks, and say so, and take too long over a narrow one
+      if (w_.traceCap && to - from + 1 > w_.traceCap(calls.traces.length)) return { error: `Block range too large; currently limited to ${w_.traceCap(calls.traces.length)} blocks` };
+      if (w_.traceSlow && w_.traceSlow(calls.traces.length)) return { error: 'Request timeout on the free plan, please upgrade to paid plan' };
+      const within = (t) => Number(t.blockNumber) >= from && Number(t.blockNumber) <= to && Number(t.blockNumber) <= heads[chain] && (into.includes(lc(t.to)) || outOf.includes(lc(t.from)));
+      const trace = (t, top) => ({
+        action: { callType: t.callType || 'call', from: t.from, to: t.to, value: h(BigInt(t.value || 0)), input: t.methodId || '0x' }, blockNumber: Number(t.blockNumber),
+        transactionHash: t.hash || t.transactionHash, traceAddress: top ? [] : String(t.index ?? '0').split('_').map(Number), type: 'call', ...(t.isError === '1' ? { error: 'Reverted' } : {}),
+      });
+      return [...txs.filter(within).map((t) => trace(t, true)), ...internal.filter(within).map((t) => trace(t, false))];
     }
     if (method === 'eth_getLogs') {
       const q = params[0], from = Number(BigInt(q.fromBlock)), to = Number(BigInt(q.toBlock)), as = [].concat(q.address).map(lc);
@@ -216,8 +234,9 @@ test('stats reading: every figure, counted as the stats page shows it', async ()
   assert.equal(dev[1].bal, dev[1].dep - dev[1].wd, 'so in less out is what the pool holds');
   assert.equal(dev[8453].dep, 5n * 10n ** 17n, 'Base read in spite of its 2,000-block RPC cap');
   assert.equal(dev[4663].dep, 2n * 10n ** 17n);
-  assert.ok(x.calls.explorer.every((q) => /txlist|balancehistory|base\.blockscout/.test(q)), `the explorer is asked only for transaction lists, the Tacit pool's past balance, and for Base's first read (${x.calls.explorer.join(' | ')})`);
-  assert.equal(x.calls.explorer.length, 6, 'the Tacit pool\'s two lists, Starfish\'s two, the one past balance there is to read, and Base\'s first read');
+  assert.ok(x.calls.explorer.every((q) => /balancehistory|base\.blockscout/.test(q)), `the explorer is asked only for the Tacit pool's past balance, and for Base's first read (${x.calls.explorer.join(' | ')})`);
+  assert.equal(x.calls.explorer.length, 2, 'the one past balance there is to read, and Base\'s first read: the transaction lists come from the node\'s traces');
+  assert.ok(x.calls.traces.length > 0 && keep.txs['pool:t'].to === x.heads[1] - 300 && !keep.txs.txlist && !keep.txs.internal, 'and what the traces gave is kept as the record, final blocks only');
   assert.deepEqual([r.sf.held, r.sf.inWei, r.sf.outWei, r.sf.deposits, r.sf.moves, r.sf.assets], [0n, 0n, 0n, 0, null, null], 'Starfish, with nothing in it yet, no leader answering and its token balances unread');
   assert.ok(keep.logs['1'].to === x.heads[1] - 75 && keep.logs['1'].items.every((l) => l.b <= keep.logs['1'].to), 'only what is final is kept');
 });
@@ -228,21 +247,22 @@ test('stats reading: a later reading from what an earlier one kept agrees with o
   const first = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
   const kept = fromJson(toJson(first.keep));
   populate(x, 2);
-  x.calls.explorer.length = 0; x.calls.rpc.length = 0;
+  x.calls.explorer.length = 0; x.calls.rpc.length = 0; x.calls.traces.length = 0;
   const warm = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read(kept);
-  const warmExplorer = [...x.calls.explorer];
+  const warmExplorer = [...x.calls.explorer], warmTraces = [...x.calls.traces];
   const cold = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
   assert.deepEqual(warm.reading.errors, {});
   assert.deepEqual(figures(warm.reading), figures(cold.reading), 'the same figures either way');
   assert.equal(warm.reading.eth.deposits, 5, 'including a deposit in the blocks just behind the old head');
   assert.equal(warm.reading.btc.out, 300_000_000n);
-  assert.equal(warmExplorer.length, 4, `four explorer requests: the Tacit pool's transaction lists and Starfish's (${warmExplorer.join(' | ')})`);
-  assert.ok(warmExplorer.every((q) => Number(new URLSearchParams(q.split('?')[1]).get('startblock')) > 0), 'each from where the kept list ends');
+  assert.equal(warmExplorer.length, 0, `no explorer request: the lists come from the traces (${warmExplorer.join(' | ')})`);
+  assert.ok(warmTraces.length > 0 && warmTraces.every((q) => q.from === kept.txs['pool:t'].to + 1), `and the traces are asked from where the kept record ends (${JSON.stringify(warmTraces)})`);
 });
 
 test('stats reading: the explorers are taken in turn, and one that is busy hands its requests to the other', async () => {
   const x = world();
   populate(x, 1);
+  x.traceDown = true;                                       // no traces, so the explorers stand in for every list
   x.explorerDown = /blockscout/;
   const { reading: r } = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
   assert.deepEqual(r.errors, {}, 'every part read');
@@ -250,7 +270,7 @@ test('stats reading: the explorers are taken in turn, and one that is busy hands
   assert.equal(r.eth.outWei, 2n * 10n ** 17n);
   const eth = x.calls.explorer.filter((q) => !/base|8453/.test(q));
   const busy = eth.filter((q) => /blockscout/.test(q)).length;
-  assert.equal(busy, 1, `a busy explorer is asked once, then set aside: the lists waiting their turn do not ask it (${eth.join(' | ')})`);
+  assert.ok(busy >= 1 && busy <= 2, `a busy explorer is asked by the lists whose turn it was when they began, then set aside (${eth.join(' | ')})`);
   assert.equal(eth.filter((q) => /routescan/.test(q)).length, 5, 'the other answers all four lists, and the past balance');
 });
 
@@ -258,8 +278,11 @@ test('stats reading: with the explorers down, what the chains alone answer is st
   const x = world();
   populate(x, 1);
   x.explorerDown = true;
+  const traced = (await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({})).reading;
+  assert.ok(!traced.errors.eth && !traced.errors.link && traced.eth.outWei === 2n * 10n ** 17n && traced.link.attests === 2, 'the transaction lists come from the node\'s traces, so they need no explorer');
+  x.traceDown = true;
   const { reading: r } = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
-  assert.ok(r.errors.eth && r.errors.link, 'the parts that need a transaction list say so');
+  assert.ok(r.errors.eth && r.errors.link, 'with no traces either, the parts that need a transaction list say so');
   assert.equal(r.eth, null);
   for (const part of ['btc', 'tac', 'pts']) assert.ok(r[part], `${part} is read from the chain`);
   assert.equal(r.btc.out, 250_000_000n);
@@ -508,49 +531,87 @@ test('private ETH line: a pool\'s flows are settled against the balances it real
   assert.equal(p.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), p.held, 'the settled flows end on what the pool holds');
 });
 
-test('stats reading: transaction lists are kept from Blockscout alone; Routescan stands in only until Blockscout has been read', async () => {
+test('stats reading: transaction lists are kept from the node\'s traces; an explorer stands in only until the traces have been read', async () => {
   const x = world(), E = 10n ** 18n, at = (n) => 26_000_000 - 1_900 + n, stamp = (b) => String(T0 + (b - 26_000_000) * 12);
   populate(x, 1);
   // A router asks the pool for a price by sending 5 ETH in and reverting: no ETH moves. And a payment out of 0.07 ETH that Routescan does not list.
   x.internal.push({ transactionHash: '0x' + 'e1'.repeat(32), index: '4', from: '0x' + '9d'.repeat(20), to: lc(A.pool), value: String(5n * E), callType: 'call', isError: '0', reverted: true, timeStamp: stamp(at(950)), blockNumber: String(at(950)) });
   x.internal.push({ transactionHash: '0x' + 'e2'.repeat(32), index: '1', from: lc(A.pool), to: '0x' + '4d'.repeat(20), value: String(7n * E / 100n), callType: 'call', isError: '0', bsOnly: true, timeStamp: stamp(at(1000)), blockNumber: String(at(1000)) });
   const net = (r) => r.eth.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n);
-  x.explorerDown = /eth\.blockscout/;
+  x.traceDown = true; x.explorerDown = /eth\.blockscout/;
   const first = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
-  assert.deepEqual(first.reading.errors, {}, 'with Blockscout busy the reading is still made');
-  assert.equal(net(first.reading), 18n * E / 10n - 2n * E / 10n + 5n * E, 'from Routescan, which counts the reverted 5 ETH and misses the 0.07 ETH paid out');
-  assert.ok(!first.keep.txs['internal:r'] && first.keep.txs.internal.items.length > 0, 'its rows are kept only as a stand-in, not as the record');
-  assert.ok(first.reading.lists.internal.record === -1 && /busy/.test(first.reading.lists.internal.err), 'and the reading says the record has not begun, and why');
-  x.explorerDown = false;
+  assert.deepEqual(first.reading.errors, {}, 'with no traces the reading is still made');
+  assert.equal(first.reading.eth.outWei, 2n * E / 10n, 'from Routescan, which misses the 0.07 ETH paid out: Withdrawn reads low');
+  assert.equal(net(first.reading), 18n * E / 10n - 2n * E / 10n + 5n * E, 'and counts the reverted 5 ETH as ETH in');
+  assert.ok(!first.keep.txs['pool:t'] && first.keep.txs.internal.items.length > 0, 'its rows are kept only as a stand-in, not as the record');
+  assert.ok(first.reading.lists.internal.record === FROM.main - 1 && /not available/.test(first.reading.lists.internal.err), 'and the reading says the record has not begun, and why');
+  x.traceDown = false;
   const second = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read(first.keep);
   assert.deepEqual(second.reading.errors, {});
-  assert.equal(net(second.reading), 18n * E / 10n - 2n * E / 10n - 7n * E / 100n, 'once Blockscout answers, the reverted call is not ETH in and the payment out is counted');
-  assert.equal(second.reading.eth.outWei, 2n * E / 10n + 7n * E / 100n, 'so Withdrawn is whole');
-  assert.ok(second.keep.txs['internal:r'].items.length > 0 && !second.keep.txs.internal && !second.keep.txs.txlist, 'the record is kept, and the stand-in rows are dropped');
+  assert.equal(second.reading.eth.outWei, 2n * E / 10n + 7n * E / 100n, 'once the traces answer, every payment out is counted: Withdrawn is whole');
+  assert.equal(net(second.reading), 18n * E / 10n - 2n * E / 10n - 7n * E / 100n + 5n * E, 'the reverted call still reads as ETH in (the node marks only the call that itself reverted): the past balances settle that');
+  assert.ok(second.keep.txs['pool:t'].items.length > 0 && !second.keep.txs.internal && !second.keep.txs.txlist, 'the record is kept, and the stand-in rows are dropped');
   assert.ok(second.reading.lists.internal.record === second.reading.lists.internal.head && !second.reading.lists.internal.err, 'and the reading says the record reaches the head');
+  assert.ok(second.keep.txs['pool:t'].items.every((t) => t.ts === T0 + (t.b - 26_000_000) * 12), 'each row dated by its block');
   const cold = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
   assert.equal(net(cold.reading), net(second.reading), 'the same as a reading from nothing');
+  // a record once kept from an explorer is dropped: the traces are the record
+  const old = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({ ...second.keep, txs: { ...second.keep.txs, 'internal:r': { to: 5, items: [] } } });
+  assert.ok(!('internal:r' in old.keep.txs));
 });
 
-test('stats reading: a long list is read from Blockscout a few pages a reading, and no row is lost or counted twice where a page ends', async () => {
-  const x = world(), E = 10n ** 18n, at = (n) => 26_000_000 - 1_900 + n, N = 8600, each = 10n ** 12n;
+test('stats reading: a long history is read from the traces a few spans a reading, and no row is lost or counted twice where a span ends', async () => {
+  const x = world(), E = 10n ** 18n, each = 10n ** 12n;
   populate(x, 1);
-  // 8,600 small payments in, five to a block, so every page of a thousand ends inside a block
-  for (let i = 0; i < N; i++) {
-    const b = at(Math.floor(i / 5));
-    x.internal.push({ transactionHash: '0x' + (0xf00000 + i).toString(16).padStart(64, '0'), index: String(i % 5), from: '0x' + '9d'.repeat(20), to: lc(A.pool), value: String(each), callType: 'call', isError: '0', timeStamp: String(T0 + (b - 26_000_000) * 12), blockNumber: String(b) });
-  }
-  const net = (r) => r.eth.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), want = 18n * E / 10n - 2n * E / 10n + BigInt(N) * each;
-  const first = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({});
+  x.heads[1] = 26_006_500;                                  // four spans and part of a fifth from the pool's first block
+  // small payments in on both sides of each span's end, and two in one block deep in the last span
+  const blocks = [25_999_999, 26_000_000, 26_001_999, 26_002_000, 26_003_100, 26_003_100, 26_005_999, 26_006_000, 26_006_500];
+  blocks.forEach((b, i) => x.internal.push({ transactionHash: '0x' + (0xf00000 + i).toString(16).padStart(64, '0'), index: String(i), from: '0x' + '9d'.repeat(20), to: lc(A.pool), value: String(each), callType: 'call', isError: '0', timeStamp: String(T0 + (b - 26_000_000) * 12), blockNumber: String(b) }));
+  const net = (r) => r.eth.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), want = 18n * E / 10n - 2n * E / 10n + BigInt(blocks.length) * each;
+  const first = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 2 }).read({});
   assert.deepEqual(first.reading.errors, {});
   const l1 = first.reading.lists.internal;
-  assert.ok(l1.record > at(0) && l1.record < l1.head && !l1.err, `the first reading takes the record part of the way (${JSON.stringify(l1)})`);
-  assert.equal(net(first.reading), want, 'and the rest stands in, each row once');
-  const pages = x.calls.explorer.filter((q) => /eth\.blockscout/.test(q) && /txlistinternal/.test(q) && q.toLowerCase().includes(lc(A.pool))).length;
-  const second = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read(first.keep);
+  assert.ok(l1.record === 26_001_999 && l1.head === 26_006_500 && !l1.err, `the first reading takes the record two spans on (${JSON.stringify(l1)})`);
+  assert.equal(net(first.reading), want, 'and an explorer stands in for the rest, each row once');
+  assert.equal(x.calls.traces.filter((q) => q.address === lc(A.pool)).length, 4, 'two spans, each asked for calls in and calls out');
+  assert.ok(first.keep.txs.internal.items.every((t) => t.b > 26_001_999), 'the stand-in keeps only what the record has not reached');
+  const second = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 2 }).read(first.keep);
   const l2 = second.reading.lists.internal;
-  assert.ok(l2.record === l2.head && !second.keep.txs.internal, `the next reading finishes it and drops the stand-in (${JSON.stringify(l2)})`);
+  assert.ok(l2.record === 26_005_999 && l2.record < l2.head, `the next reading takes it two more (${JSON.stringify(l2)})`);
   assert.equal(net(second.reading), want, 'with the same total');
-  assert.equal(new Set(second.keep.txs['internal:r'].items.map((t) => `${t.h}:${t.ix}`)).size, second.keep.txs['internal:r'].items.length, 'and no row kept twice');
-  assert.ok(pages >= 8 && pages <= 18, `eight pages of the record in the first reading, then the stand-in's (${pages})`);
+  const third = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 2 }).read(second.keep);
+  const l3 = third.reading.lists.internal, rows = third.keep.txs['pool:t'].items;
+  assert.ok(l3.record === l3.head && !third.keep.txs.internal, `and the one after finishes it and drops the stand-in (${JSON.stringify(l3)})`);
+  assert.equal(net(third.reading), want, 'with the same total');
+  assert.equal(new Set(rows.map((t) => `${t.h}:${t.ix}`)).size, rows.length, 'and no row kept twice');
+  const cold = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 50 }).read({});
+  assert.equal(net(cold.reading), want, 'the same as one reading that takes it all');
+});
+
+test('stats reading: a span the trace node refuses or times out on is asked again, and a node that keeps refusing is left for the next reading', async () => {
+  const x = world(), E = 10n ** 18n, each = 10n ** 12n;
+  populate(x, 1);
+  x.heads[1] = 26_006_500;
+  const blocks = [25_998_099, 25_999_999, 26_000_000, 26_003_100, 26_006_500];
+  blocks.forEach((b, i) => x.internal.push({ transactionHash: '0x' + (0xf10000 + i).toString(16).padStart(64, '0'), index: String(i), from: '0x' + '9d'.repeat(20), to: lc(A.pool), value: String(each), callType: 'call', isError: '0', timeStamp: String(T0 + (b - 26_000_000) * 12), blockNumber: String(b) }));
+  const net = (r) => r.eth.series.flows.reduce((n, [, v]) => n + BigInt(v), 0n), want = 18n * E / 10n - 2n * E / 10n + BigInt(blocks.length) * each;
+  // every node behind the name refuses the span: asked eight times, then left
+  x.traceCap = () => 100;
+  const shut = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 50 }).read({});
+  const l = shut.reading.lists.internal;
+  assert.deepEqual(shut.reading.errors, {});
+  assert.ok(l.record === FROM.main - 1 && /limited to 100 blocks/.test(l.err), `the record does not begin, and the reading says why (${JSON.stringify(l)})`);
+  assert.equal(x.calls.traces.length, 8, 'the span is asked eight times in all, at its full width each time, and the other address does not ask a node that was just left');
+  assert.ok(x.calls.traces.every((q) => q.to - q.from + 1 === 2000), 'never narrower: the nodes that refuse a wide span time out on a narrow one');
+  assert.equal(net(shut.reading), want, 'an explorer stands in for all of it');
+  // some refuse, one times out, most answer: one reading takes the whole record
+  const before = x.calls.traces.length;
+  x.traceCap = (n) => ((n - before) % 4 === 1 ? 100 : 2000);
+  x.traceSlow = (n) => n - before === 7;
+  const { reading: r, keep } = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 50 }).read(shut.keep);
+  assert.ok(r.lists.internal.record === r.lists.internal.head && !r.lists.internal.err && !keep.txs.internal, `asked again, each span is answered in the end (${JSON.stringify(r.lists.internal)})`);
+  assert.equal(net(r), want, 'with the same total');
+  const rows = keep.txs['pool:t'].items;
+  assert.equal(new Set(rows.map((t) => `${t.h}:${t.ix}`)).size, rows.length, 'no row kept twice');
+  assert.ok(rows.every((t) => t.ts === T0 + (t.b - 26_000_000) * 12), 'and each dated by its block');
 });
