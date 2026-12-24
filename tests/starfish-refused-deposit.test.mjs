@@ -129,3 +129,42 @@ test('an old uncertain deposit keeps its warning and recovery data beyond the sh
   assert.ok(!rows()[0].shelved);
   assert.deepEqual(seen, []);
 });
+
+test('a background pass leaves the warning for the first interested panel, exactly once', async () => {
+  store = new Map(); held = false; receipt = { id: 'silent', status: 'queued' };
+  const row = oldRow('silent', '63', { txHash: '0x' + '01'.repeat(32) });
+  store.set('tacit-v2-pending:beef', JSON.stringify([row]));
+  T.configure({ txStatus: async () => 'pending' });
+  try {
+    assert.deepEqual(await T.reconcilePending(wallet), []);
+    assert.equal(rows()[0].shelved, true);
+    await T.reconcilePending(wallet, { onStage: () => false });
+    const warnings = [];
+    const show = () => T.reconcilePending(wallet, { onStage: (stage, info) => warnings.push([stage, info]) });
+    await show(); await show();
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0][0], 'dropped');
+    assert.equal(warnings[0][1].shelved, true);
+    assert.match(warnings[0][1].message, /pending wallet transactions/);
+    assert.deepEqual(rows()[0].reclaim, row.reclaim);
+  } finally { T.configure({ txStatus: undefined }); }
+});
+
+test('a transaction lookup cannot shelve a changed deposit or recreate a removed one', async () => {
+  const key = 'tacit-v2-pending:beef';
+  const changes = [null, { uncertain: true }, { revertedTx: 'failed' }, { payload: '0x12' },
+    { txHash: '0x' + '03'.repeat(32) }, { forced: true }, { status: 'landed' }];
+  try {
+    for (const change of changes) {
+      store = new Map(); held = false; receipt = { id: 'race', status: 'queued' };
+      const row = oldRow('race', '64', { txHash: '0x' + '02'.repeat(32) });
+      const next = change ? [{ ...row, ...change }] : [];
+      store.set(key, JSON.stringify([row]));
+      T.configure({ txStatus: async () => { store.set(key, JSON.stringify(next)); return 'pending'; } });
+      const { out, seen } = await stages();
+      assert.deepEqual(JSON.parse(store.get(key)), next);
+      assert.equal(out.length, next.length);
+      assert.deepEqual(seen, []);
+    }
+  } finally { T.configure({ txStatus: undefined }); }
+});

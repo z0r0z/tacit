@@ -358,6 +358,21 @@ test('a deposit too small for the fee names the fee in the slot\'s own decimals:
   T.configure({ assets: undefined });
 });
 
+test('a host can leave more room for the rate than 25 bps: by asset and pool, up to 50 unless it raises the most', async () => {
+  const real = wallet.deposit; let asked = null;
+  wallet.deposit = (...a) => { asked = a; return real(...a); };
+  try {
+    const seen = [];
+    for (const [most, bps] of [[1000, 300n], [undefined, 50n]]) {
+      reset(); configure(); T.configure({ depositRoomBps: (asset, chain) => { seen.push([asset, chain.pool > 0n, chain.shares > 0n]); return 300; }, depositRoomMax: most });
+      await run(4985n);
+      const [terms, shares, value] = asked;
+      assert.equal(shares, terms.bought(value, bps), `most ${most}`);
+    }
+    assert.deepEqual(seen[0], [1, true, true]);
+  } finally { wallet.deposit = real; T.configure({ depositRoomBps: undefined, depositRoomMax: undefined }); }
+});
+
 test('the Tide config names the LP zaps and tokens by slot, and a deposit with no LpDepositZap in the deployment is refused', () => {
   const src = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8');
   assert.match(src, /lpZaps: Object\.fromEntries/); assert.match(src, /lpTokens: Object\.fromEntries/);

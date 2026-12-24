@@ -14,6 +14,11 @@
 //   POST /tide-move/complete     { data } -> { id, state }
 //   GET  /tide-move/status/<id>  -> { id, state, txHash?, error? }
 //
+// A deposit that no longer buys its shares (the rate moved before its block) can never be taken in, and TidePool.reclaim sends it back to the refund
+// address it names: at once, or for any deposit after seven days. Anyone may send that, so the relay does, every TIDE_MOVE_RECLAIM_MS (default a minute,
+// 0 turns it off), at most TIDE_MOVE_RECLAIMS_PER_DAY (48) a day: nobody has to notice, or hold ETH, to have their own deposit back. It finds the deposits
+// in the chain's `Deposited` events, read from TIDE_MOVE_LOG_URLS.
+//
 // The tips are the slot's token, and they pile up in the relay's account (those of slots 2 to 4 are left there, for the operator to take). With TIDE_MOVE_ZAP set, the relay turns them back into the ETH its gas is
 // paid in: every TIDE_MOVE_SWEEP_MS (default 20 minutes) it reads the pair, and when no completion is in flight and the tips would bring at least
 // TIDE_MOVE_SWEEP_MIN_WEI (default 0.01 ETH) for at most a twentieth of that in gas, it signs an EIP-2612 permit of exactly those tips to the zap and
@@ -47,6 +52,15 @@ const SWEEP_SLIP_BPS = 50n;
 const SWEEP_GAS = 400_000n;          // a permit, an unwrap, a burn, a swap and an unwrapping of WETH, with room
 const PERMIT_SECS = 15 * 60;
 const OUT_ETH = 1n;
+const RECLAIM_MS = 60e3;
+const RECLAIM_AFTER_S = 7 * 24 * 3600;    // TidePool.RECLAIM_AFTER
+const RECLAIMS_PER_DAY = 48;
+const RECLAIM_LOOKBACK = 60_000n;         // blocks read back at the first pass, about eight days: an older one anyone may send back
+const LOG_CHUNK = 5_000n;                 // blocks to one eth_getLogs, cut down to LOG_LEAST for an endpoint that answers less
+const LOG_LEAST = 100n;
+// the logs' own endpoints: the first answers 5,000 blocks of any age, the other two only recent blocks or short ranges
+const LOG_URLS = 'https://rpc.mevblocker.io,https://ethereum-rpc.publicnode.com,https://eth.drpc.org';
+const REORG = 12n;                        // the last blocks are read again each pass
 
 const enc = new TextEncoder();
 const hex = (b) => bytesToHex(b);
@@ -57,6 +71,93 @@ const PERMIT_TYPEHASH = hex(keccak_256(enc.encode('Permit(address owner,address 
 const num = (r) => { const h = String(r || '').replace(/^0x/, ''); if (h.length < 64) throw new Error('short read'); return BigInt('0x' + h.slice(0, 64)); };
 const adr = (r) => '0x' + String(r || '').replace(/^0x/, '').slice(24, 64).toLowerCase();
 const bytesOfHex = (h) => Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
+
+export const DEPOSITED_TOPIC = '0x' + hex(keccak_256(enc.encode('Deposited(bytes32,uint256,uint256,bytes32,address,address)')));
+/// `eth_getLogs` from the first of `urls` that answers it.
+export function logReader(urls) {
+  return async (filter) => {
+    let last;
+    for (const u of urls) {
+      try {
+        const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getLogs', params: [filter] }), signal: AbortSignal.timeout(12_000) });
+        const j = await r.json();
+        if (Array.isArray(j.result)) return j.result;
+        last = new Error(j.error?.message || 'no logs in the answer');
+      } catch (e) { last = e; }
+    }
+    throw last;
+  };
+}
+
+/// A `Deposited` log as `reclaim` takes it, with the key the chain keeps it under: keccak256(abi.encode(asset, shares, body, amount, refund)).
+export function depositOf(log) {
+  const d = String(log?.data || '').replace(/^0x/, ''), asset = String(log?.topics?.[1] || '').replace(/^0x/, '');
+  if (d.length < 256 || asset.length !== 64) return null;
+  const [shares, amount, body, refund] = [0, 1, 2, 3].map((i) => d.slice(i * 64, i * 64 + 64));
+  return { key: hex(keccak_256(bytesOfHex(asset + shares + body + amount + refund))), asset, shares, amount, body, refund };
+}
+
+/// One pass at a time over the pool's pending deposits: each that no block can take any more (`stale`, a frozen chain, or seven days old) is sent back
+/// to its refund address with `reclaim`, one a pass, when nothing else of the relay's is in flight. `own` is the relay's (`call`, `rpc`, `send`, `open`);
+/// the chain is read from `boxes.CHAIN()`, the deposits from `logs(filter)` (default: the relay's own endpoints). Resolves to
+/// { sent: { refund, txHash } | null, why }, and never rejects. A log read that fails leaves its blocks for the next pass and checks what is known.
+export function makeReclaimer({ own, boxes, now = () => Date.now(), perDay = RECLAIMS_PER_DAY, lookback = RECLAIM_LOOKBACK, log = () => {}, logs = null }) {
+  const logsOf = logs || ((filter) => own.rpc('eth_getLogs', [filter]));
+  const waiting = new Map();   // key -> deposit seen made and not yet seen gone
+  let chain = null, next = null, day = '', sent = 0, busy = false;
+  const hx = (n) => '0x' + n.toString(16);
+  const flag = async (data) => num(await own.call(chain, data)) !== 0n;
+  return async function reclaimStranded() {
+    if (busy) return { sent: null, why: 'a pass is already running' };
+    busy = true;
+    try {
+      chain ||= adr(await own.call(boxes, '0x' + sel('CHAIN()')));
+      const head = BigInt(await own.rpc('eth_blockNumber', []));
+      if (next == null) next = head > lookback ? head - lookback : 0n;
+      for (let chunk = LOG_CHUNK; next <= head;) {
+        const to = next + chunk - 1n < head ? next + chunk - 1n : head;
+        let found;
+        try { found = await logsOf({ address: chain, topics: [DEPOSITED_TOPIC], fromBlock: hx(next), toBlock: hx(to) }); }
+        catch (e) {
+          if (chunk > LOG_LEAST) { chunk = chunk / 10n > LOG_LEAST ? chunk / 10n : LOG_LEAST; continue; }
+          log(`send back: blocks from ${next} are not read yet: ${String(e?.message || e).slice(0, 120)}`);
+          break;
+        }
+        for (const l of found || []) { const d = depositOf(l); if (d) waiting.set(d.key, d); }
+        next = to + 1n;
+      }
+      if (next > head) next = head > REORG ? head - REORG : 0n;
+      const today = new Date(now()).toISOString().slice(0, 10);
+      if (today !== day) { day = today; sent = 0; }
+      const frozen = waiting.size ? await flag('0x' + sel('frozen()')) : false;
+      for (const [key, d] of waiting) {
+        const p = String(await own.call(chain, '0x' + sel('pending(bytes32)') + key)).replace(/^0x/, '');
+        if (p.length < 128) throw new Error('short read');
+        if (/^0+$/.test(p.slice(0, 64))) { waiting.delete(key); continue; }   // taken in by a block, or already sent back
+        const old = now() / 1000 >= Number(BigInt('0x' + p.slice(64, 128))) + RECLAIM_AFTER_S;
+        if (!frozen && !old && !(await flag('0x' + sel('stale(bytes32,uint256,uint256)') + d.asset + d.shares + d.amount))) continue;
+        if (sent >= perDay) return { sent: null, why: 'the day\u2019s send-backs are used up' };
+        if (own.open()) return { sent: null, why: 'other sends are in flight' };
+        const data = '0x' + sel('reclaim(bytes32,uint256,uint256,bytes32,address)') + d.asset + d.shares + d.amount + d.body + d.refund;
+        try {
+          const job = await own.send({ to: chain, data, until: BigInt(Math.floor(now() / 1000) + PERMIT_SECS), label: 'reclaim' });
+          sent += 1;
+          log(`sending a stranded deposit back to 0x${d.refund.slice(24)}: ${job.txHash}`);
+          return { sent: { key, refund: '0x' + d.refund.slice(24), txHash: job.txHash }, why: '' };
+        } catch (e) {
+          // one the contract will not give back now (a forced entry for it is queued, or someone else just sent it) is left for a later pass
+          if (!(e instanceof Refusal) || e.status !== 400) throw e;
+          log(`send back ${key.slice(0, 12)}: ${e.message}`);
+        }
+      }
+      return { sent: null, why: 'nothing to send back' };
+    } catch (e) {
+      const why = e instanceof Refusal ? e.message : String(e?.message || e).slice(0, 160);
+      log(`send back: ${why}`);
+      return { sent: null, why };
+    } finally { busy = false; }
+  };
+}
 
 /// The sweep as it stands: what the relay holds in the zap's wrapper, the part that unwraps whole, what the zap would pay for it in ETH now, what
 /// the recent pair reads say it is worth, the gas it would cost, and whether it should go. Reads only.
@@ -129,7 +230,7 @@ export async function readBoldWei(call, now = Date.now()) {
 }
 const otherOf = (pair) => PAIR_OTHER[pair.toLowerCase()] || (() => { throw new Error('unknown pair'); })();
 
-export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[tide-move] ${m}`), send = null, lpPrice = null } = {}) {
+export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[tide-move] ${m}`), send = null, lpPrice = null, logs = null } = {}) {
   const boxes = String(env.TIDE_MOVE_BOXES || '').trim().toLowerCase();
   if (!env.TIDE_MOVE_RELAY_KEY) return null;
   if (!/^0x[0-9a-f]{40}$/.test(boxes)) { log('TIDE_MOVE_BOXES is not an address: the relay stays off'); return null; }
@@ -155,6 +256,12 @@ export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pol
     publicFallback: false,   // a stalled completion is re-sent privately or expires: it is never offered to the public mempool
   });
   if (!handler) return null;
+  const again = env.TIDE_MOVE_RECLAIM_MS === undefined || env.TIDE_MOVE_RECLAIM_MS === '' ? RECLAIM_MS : Number(env.TIDE_MOVE_RECLAIM_MS);
+  if (again > 0) {
+    const urls = String(env.TIDE_MOVE_LOG_URLS || LOG_URLS).split(',').map((u) => u.trim()).filter(Boolean);
+    handler.reclaim = makeReclaimer({ own: handler.own, boxes, now, log, logs: logs || (rpc ? null : logReader(urls)), perDay: Number(env.TIDE_MOVE_RECLAIMS_PER_DAY || RECLAIMS_PER_DAY) });
+    const t = setInterval(() => { handler.reclaim(); }, again); t.unref?.(); handler.stopReclaim = () => clearInterval(t);
+  }
   const zap = String(env.TIDE_MOVE_ZAP || '').trim().toLowerCase();
   if (zap && !/^0x[0-9a-f]{40}$/.test(zap)) log('TIDE_MOVE_ZAP is not an address: tips stay as they are');
   if (/^0x[0-9a-f]{40}$/.test(zap)) {

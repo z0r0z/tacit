@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=e1a12898';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=a0e36835';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -64,6 +64,19 @@ export const TIDE_ASSETS = Object.freeze([
 // The wallet caps what it pays a node's fee at, and its own floors are written for the Starfish beta's asset numbers (this pool's slot 2 would get none, and a small
 // spend would be refused). The panel prices each slot here as it reads it, and the cap is then 5% of the spend or FEE_CAP_WEI worth of the slot, whichever is more.
 export const FEE_CAP_WEI = 10n ** 16n;
+// A deposit has to cover its shares at the rate when its block lands, and every spend that lands first leaves its asset's least fee in the pool. In a
+// small pool one of those moves the rate by more than the wallet's usual 0.25%, and a deposit the rate has outrun is never taken in: it has to be sent
+// back (the relay does that) and made again, which costs its tip a second time. So a
+// Tide deposit leaves room for DEPOSIT_SPENDS of them (the block program's MIN_FEE over the pool and its VIRTUAL units, by asset). What is not used is
+// paid back to the deposit's refund address as the block lands.
+const LEAST_FEE = [1_000n, 1_000_000n, 2_000_000n, 1_000n], VIRTUAL = [100_000n, 100_000_000n, 100_000_000n, 100_000n], DEPOSIT_SPENDS = 5n;
+export function depositRoom(asset, chain) {
+  const i = Number(asset) - 1;
+  if (!(i >= 0 && i < 4)) return 25;
+  const all = BigInt(chain?.pool || 0) + VIRTUAL[i];
+  return Math.max(25, Math.min(1000, Number((DEPOSIT_SPENDS * LEAST_FEE[i] * 10_000n + all - 1n) / all)));   // the wallet's own floor, and depositRoomMax
+}
+
 export const unitWorth = {};   // slot id -> { sample, wei }: what `sample` value units are worth, in wei
 export function feeCap(asset, amount) {
   const w = unitWorth[Number(asset)];
@@ -389,7 +402,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=76c1e820')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=118ce6fe')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -399,6 +412,9 @@ export function loadWallet(host) {
       storeTag: 'tide',
       assets: TIDE_ASSETS,
       maxTip: feeCap,
+      depositRoomBps: depositRoom,
+      depositRoomMax: 1000,
+      staleReclaim: true,   // a pending deposit the rate has outrun may go back at once (TidePool.reclaim), and the relay sends it
       contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true,
         // the LP zaps by slot, the token each takes in, and where a payout or change is lost (the wallet refuses them as a refund or exit address)
         zaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
@@ -581,7 +597,14 @@ export async function refreshDeposits(state, host, wallet, asset, repaint) {
   state.refundsAt = Date.now();
   // The previous controls are stale until this read supplies current rows.
   if (state.reviews?.length) repaint?.();
-  const rows = await wallet.pending({ refundAsset: asset, refundAddress: account, refundAddresses: inbox });
+  state.shelfNotice = '';
+  const onStage = (stage, row) => {
+    if (stage !== 'dropped' || !row.shelved || !current() || row.asset !== asset || !ours(lc(row.reclaim?.refund))) return false;
+    state.shelfNotice = row.message;
+    repaint?.();
+    return true;
+  };
+  const rows = await wallet.pending({ refundAsset: asset, refundAddress: account, refundAddresses: inbox, onStage });
   if (!current()) return;
   state.refunds = depositRows(rows, asset).filter(r => ours(r.refund));
   state.reviews = rows.filter(r => r.kind === 'deposit' && r.asset === asset && r.uncertain &&
@@ -592,7 +615,8 @@ export async function refreshDeposits(state, host, wallet, asset, repaint) {
 }
 export function reviewControls(state, act, format, buttonClass) {
   if (!state.refundCurrent?.()) return [];
-  return (state.reviews || []).map(r => {
+  const notices = state.shelfNotice ? [el('p', {}, state.shelfNotice)] : [];
+  return notices.concat((state.reviews || []).map(r => {
     const stale = !r.current();
     const action = stale ? (state.readFail ? 'Review unavailable' : 'Checking deposit…') : 'Review deposit';
     const when = Number.isFinite(r.acceptedAt) ? new Date(r.acceptedAt).toLocaleString() : '';
@@ -608,7 +632,7 @@ export function reviewControls(state, act, format, buttonClass) {
           state.refundsAt = 0;
         }
       }) }, action));
-  });
+  }));
 }
 /// Takes everything box MOVE_BASE + n holds out to `to`: the slot's token, the LP, SPX, then ETH, one signed reclaim each, sent from the reader's
 /// wallet. Each is public and shows `to` with the box. Every reclaim moves the box's epoch, which the next one signs for, so each is waited for
@@ -972,7 +996,7 @@ export function mountTide(root, host) {
     for (const r of S.refunds) {
       if (!r.now && !(r.madeAt && nowSecs - r.madeAt > 3600)) continue;
       rows.push(el('li', {},
-        el('div', {}, el('b', {}, worthText(r.worth, r.units * UNIT)), r.now ? ' was not taken in by a block. Send it back to its box, then move it in again.'
+        el('div', {}, el('b', {}, worthText(r.worth, r.units * UNIT)), r.now ? ' was not taken in by a block. It goes back to its box, usually on its own within a few minutes. Then move it in again.'
           : ` is waiting for a block. If none takes it, it can go back to its box from ${new Date(r.at * 1000).toLocaleDateString()}.`, el('em', {}, `box ${shortAddr(r.refund)}`)),
         r.now ? el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => sendBack(r) }, 'SEND IT BACK TO ITS BOX')) : null));
     }

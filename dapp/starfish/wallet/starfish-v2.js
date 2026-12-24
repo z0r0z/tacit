@@ -737,8 +737,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const priorLandings = new Map(ui.landed);
     const scanBatch = {};
     let landed, dropped, stale = false, nextRead = null;
-    const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit, scannedSend }) => {
-      if (wallet !== binding()) return;
+    const onStage = (stage, { id, kind, receipt, uncertain, message, seen, scannedDeposit, scannedSend, shelved }) => {
+      if (wallet !== binding()) return false;
       // A spent input alone cannot identify a deposit. Require its scanned body.
       const verified = seen === true && (kind === 'send' ? scannedSend === true : scannedDeposit === true);
       if (stage === 'superseded') {
@@ -750,7 +750,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (receipt) receipt = { ...receipt, seen: verified };
       if (stage === 'landed' && verified) rememberScan(wallet, id, { stage, receipt, scanBatch });
       if (stage === 'held') ui.landed.delete(String(id));
-      if (stage === 'dropped') dropped = { id: String(id), message };
+      if (stage === 'dropped') dropped = { id: String(id), message, shelved };
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
       // the wallet reports a landing once, then its row is gone: remembered, in case this read is out of date when it ends
       if (!(uncertain && receipt.matched === 'effects')) ui.landed.set(String(id), receipt);
@@ -843,7 +843,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && unverified(x));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
         if (dropped) {
-          ui.dropped.add(dropped.id);
+          // A late Ethereum transaction can restore a shelved deposit on this same card.
+          if (!dropped.shelved) ui.dropped.add(dropped.id);
           if (String(ui.progress?.id) === dropped.id) ui.progress = null;
           ui.status = 'info:' + dropped.message;
         }

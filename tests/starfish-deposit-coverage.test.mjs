@@ -325,3 +325,31 @@ for (const early of [false, true]) {
     assert.doesNotMatch(m.html(), /Trying again/);
   } finally { m.end(); }
 }
+
+// The same open card must recover a deposit mined after its waiting period.
+{
+  const wallet = { v2Root: new Uint8Array(32).fill(1) };
+  const row = { id: 'late', kind: 'deposit', asset: 1, amount: '300000', acceptedAt: 1,
+    reclaim: {}, payload: '0x01', status: 'queued' };
+  let phase = 0;
+  const binding = { pending: async ({ onStage }) => {
+    if (!phase) return [row];
+    if (phase === 1) {
+      onStage('dropped', { ...row, shelved: true, message: 'Check pending wallet transactions.' });
+      return [];
+    }
+    return [{ ...row, status: 'refused', shelved: false, onChain: true, reclaimNow: true }];
+  } };
+  const m = mount({ getWallet: () => wallet, getBinding: () => binding });
+  const refresh = async () => { m.ui.state.readAt = 0; await m.ui.refresh(); };
+  try {
+    await refresh();
+    assert.equal(m.ui.state.pending[0].id, row.id);
+    phase = 1; await refresh();
+    assert.equal(m.ui.state.pending.length, 0);
+    assert.match(m.html(), /Check pending wallet transactions/);
+    phase = 2; await refresh();
+    assert.equal(m.ui.state.pending[0].id, row.id);
+    assert.match(m.html(), /data-v2-reclaim/);
+  } finally { m.end(); }
+}

@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth } from '/spx/tide.js?cb=7c0597e9';
-import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, saveFoundExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=e1a12898';
+import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth } from '/spx/tide.js?cb=6906ecd3';
+import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, saveFoundExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=a0e36835';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -56,7 +56,7 @@ const feesOf = (r, id) => {
   if (!a) return null;
   try {
     const pool = BigInt(a.pool || 0), shares = BigInt(a.shares || 0), units = (n) => (n == null ? null : shares > 0n && pool > 0n ? BigInt(n) * pool / shares : BigInt(n));
-    return { deposit: units(a.depositFee), spend: units(a.fee ?? a.leastFee) };
+    return { pool, deposit: units(a.depositFee), spend: units(a.fee ?? a.leastFee) };
   } catch { return null; }
 };
 
@@ -252,8 +252,10 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     return g > held ? held : g;
   };
   const mineUnits = () => S.pos?.find((p) => p.slot.id === main?.id)?.units ?? null;
-  // what a sweep leaves in the pool: what the box makes, less the relay's tip and the leader's fee
-  const netOf = (b) => { const u = unitsFor(b.made, S.inbox?.tip ?? 0n) - (S.fees?.deposit ?? 0n); return u > 0n ? u : 0n; };
+  // a deposit pays for a little more than it buys, for the pool's price to move before its block (tide.js depositRoom): what of `u` units lands in the pool
+  const inPool = (u) => u - u * BigInt(depositRoom(main?.id ?? 1, { pool: S.fees?.pool ?? 0n })) / 10_000n;
+  // what a sweep leaves in the pool: what the box makes, less the relay's tip, that extra (it comes back to the box) and the leader's fee
+  const netOf = (b) => { const u = inPool(unitsFor(b.made, S.inbox?.tip ?? 0n)) - (S.fees?.deposit ?? 0n); return u > 0n ? u : 0n; };
   // a send sized in the slot's token: the units whose exit to it pays that much now
   let sTimer = null, sSeq = 0;
   const sendWant = () => (canSize && S.sendAmt.trim() ? parseUnits(S.sendAmt, main.tokenDecimals) : null);
@@ -345,7 +347,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       if (!amt) throw said('Enter an amount.');
       S.lastUnits = S.quote ? String(S.quote.units) : null; S.payLine = `${S.amount.trim()} ${S.pay === 'eth' ? 'ETH' : slot.tokenSymbol}, plus network gas`;
       const w = await walletNow();
-      await join({ ...common, wallet: w, pay: S.pay, amount: amt, fmt: { lp: (x) => sigText(x, 18), token: (x) => amountText(x, slot.tokenDecimals, slot.tokenDecimals) } });
+      await join({ ...common, wallet: w, pay: S.pay, amount: amt, room: depositRoom(main.id, { pool: S.fees?.pool ?? 0n }), fmt: { lp: (x) => sigText(x, 18), token: (x) => amountText(x, slot.tokenDecimals, slot.tokenDecimals) } });
     }
     S.amount = ''; amtIn.value = ''; S.quote = null; S.qErr = ''; qSeq++;
     say('');
@@ -573,8 +575,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const typedLp = lpMode && S.amount.trim() ? parseUnits(S.amount, 18) : null;
     // what a deposit leaves in the pool: what it buys less the leader's fee, which is the same whatever the size
     const feeD = S.fees?.deposit ?? null, bought = lpMode ? units : q?.units || 0n;
-    const tooSmall = feeD != null && bought > 0n && bought <= feeD;
-    const net = (x) => (feeD == null ? x : x * (q.units > feeD ? q.units - feeD : 0n) / q.units);
+    const tooSmall = feeD != null && bought > 0n && inPool(bought) <= feeD;
+    const net = (x) => { const kept = inPool(q.units) - (feeD ?? 0n); return x * (kept > 0n ? kept : 0n) / q.units; };
     const ofIt = () => { const p = Number(feeD * 1000n / bought) / 10; return p < 10 ? p.toFixed(1) : String(Math.round(p)); };
     holdP.textContent = lpMode ? (!signed ? 'Sign in to see the liquidity tokens you hold.' : S.hold ? (S.hold.balance === 0n ? `You have no ${main.name} LP.` : `You hold ${sigText(S.hold.balance, 18)} LP: ${S.hold.units} whole unit${S.hold.units === 1n ? '' : 's'}.`) : '') : '';
     quoteBox.replaceChildren(...[
@@ -658,7 +660,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const waiting = (S.refundCurrent?.() ? S.refunds : []).filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
     refundBox.replaceChildren(...reviewControls(S, act, valText, 'td-btn'),
       ...(waiting.length ? [el('div', { class: 'td-boxes' }, el('small', {}, 'YOUR DEPOSITS WAITING'), el('ul', {}, ...waiting.map((r) => el('li', {},
-      el('div', {}, el('b', {}, valText(r.units)), r.now ? ` was not taken in by a block. Send it back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'}.` : ` is waiting for a block. If none takes it, it can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'} from ${new Date(r.at * 1000).toLocaleDateString()}.`),
+      el('div', {}, el('b', {}, valText(r.units)), r.now ? ` was not taken in by a block. It goes back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'}, usually on its own within a few minutes. You can also send it back now.` : ` is waiting for a block. If none takes it, it can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'} from ${new Date(r.at * 1000).toLocaleDateString()}.`),
       r.now ? el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => doReclaim(r) }, isInbox(r.refund) ? 'SEND IT BACK' : 'SEND IT BACK TO MY WALLET')) : null))))] : []));
     // leave
     const p = S.plan;

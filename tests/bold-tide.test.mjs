@@ -357,3 +357,19 @@ test('Tide checks and reviews this wallet’s receiving addresses without a conn
   assert.deepEqual(state.reviews, []);
   assert.deepEqual(state.refunds, []);
 });
+
+test('Tide only acknowledges a shelving warning for this slot and current wallet', async () => {
+  const { refreshDeposits } = await import('../dapp/spx/tide.js');
+  const account = '0x' + 'ab'.repeat(20), state = {};
+  let pub = 'original', notify;
+  const host = () => ({ address: () => account, pub: () => pub, root: () => true });
+  const wallet = { pending: async ({ onStage }) => { notify = onStage; return []; } };
+  await refreshDeposits(state, host, wallet, B.SLOT);
+  const row = { asset: B.SLOT, shelved: true, reclaim: { refund: account }, message: 'Check your wallet.' };
+  assert.equal(notify('dropped', { ...row, asset: B.SLOT + 1 }), false);
+  assert.equal(notify('dropped', { ...row, reclaim: { refund: '0x' + 'cc'.repeat(20) } }), false);
+  assert.equal(notify('dropped', row), true);
+  assert.equal(state.shelfNotice, row.message);
+  pub = 'other';
+  assert.equal(notify('dropped', row), false);
+});
