@@ -1396,6 +1396,8 @@ async function chainFrozen() {
   return lastFrozen;
 }
 const DEPOSIT_NOT_MADE = /not made on Ethereum in time|may be reclaimed now/i;
+// How long a deposit may be missing from the contract before its row stops waiting (the node's own wait for one).
+const DEPOSIT_UNSENT_MS = 60 * 60_000;
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
   const frozen = rows.length ? await chainFrozen() : false;
@@ -1497,6 +1499,18 @@ async function reconcilePending(wallet, options = {}) {
         try { if (/not made on Ethereum in time/i.test(String(receipt?.error || ''))) markNotMade(activityStore(), short, record.id); else dropRow(activityStore(), short, record.id); } catch {}
         const never = /not made on Ethereum in time/i.test(String(receipt?.error || ''));
         options.onStage?.('dropped', { ...record, message: never ? 'Your deposit transaction never reached Ethereum, so nothing was taken. Press Deposit again.' : 'The contract no longer holds this deposit: it was already reclaimed to its refund address.' });
+        continue;
+      }
+      // The leader's refusal above is not enough: a leader that restarted has forgotten the spend, and posting it again would start its wait over, for good.
+      // So the chain decides. A row past that wait with no deposit on the contract is shelved: not posted, not shown. Its bytes stay, and it comes back
+      // if the deposit turns up (a wallet that sends the transaction late).
+      if (held?.held && record.shelved) { pendingPut(short, { id: record.id, shelved: false }); record.shelved = false; }
+      if (record.shelved) continue;
+      if (held && !held.held && !record.forced && record.status !== 'landed' && (options.now || Date.now()) - Number(record.acceptedAt) >= DEPOSIT_UNSENT_MS
+        // (a sent one only where its transaction can be looked up and has not run)
+        && (!record.txHash || (cfg.txStatus && await Promise.resolve(cfg.txStatus(record.txHash)).catch(() => 'mined') !== 'mined'))) {
+        pendingPut(short, { id: record.id, shelved: true, onChain: false });
+        options.onStage?.('dropped', { ...record, message: 'Ethereum holds no deposit for an earlier one you started, so it is no longer waiting for a block. Check your private balance and your wallet\u2019s pending transactions before you deposit again.' });
         continue;
       }
       if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && /may be reclaimed now/i.test(String(receipt?.error || '')) });
@@ -4187,7 +4201,7 @@ function adapter(root) {
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
     pending: async ({ onStage, refundAsset, refundAddress, refundAddresses } = {}) => {
       const w = await use();
-      const rows = await reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress()));
+      const rows = await reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress()).filter(x => !x.shelved));
       return checkRefunds(rows, refundAsset, refundAddress, refundAddresses);
     },
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record

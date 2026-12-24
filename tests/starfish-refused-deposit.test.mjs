@@ -83,3 +83,49 @@ test('an unconfirmed repeat withdrawal offers review before direct recovery, nev
   assert.match(U.progressPanel('Withdrawal', { ...row, forceReady: true }), /data-v2-force/);
   assert.doesNotMatch(U.progressPanel('Withdrawal', { ...row, stage: 'restarting' }), /data-v2-resend|resent automatically/);
 });
+
+const HOUR = 3600_000;
+const oldRow = (id, body, more = {}) => ({ ...depositRow(id, body), acceptedAt: Date.now() - 30 * HOUR, ...more });
+const stages = async () => { const seen = []; const out = await T.reconcilePending(wallet, { onStage: (stage) => seen.push(stage) }); return { out, seen }; };
+test('3: an old deposit that never reached Ethereum stops waiting, whatever the leader says, and is not posted again', async () => {
+  for (const [n, said] of [[null, 'missing'], [{ id: 'u', status: 'queued' }, 'queued']]) {
+    store = new Map(); held = false; receipt = n && { ...n, id: said };
+    store.set('tacit-v2-pending:beef', JSON.stringify([oldRow(said, said === 'missing' ? '56' : '57')]));
+    const first = await stages();
+    assert.deepEqual(first.seen, ['dropped'], said);
+    assert.equal(first.out.length, 0, said);
+    assert.equal(rows()[0].shelved, true, 'the bytes are kept');
+    const next = await stages();
+    assert.deepEqual([next.seen, next.out.length], [[], 0], 'said once, and never reposted');
+  }
+});
+test('3: a shelved deposit comes back once the contract holds it', async () => {
+  store = new Map(); held = true; receipt = { id: 'late', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([oldRow('late', '58', { shelved: true })]));
+  const { out } = await stages();
+  assert.equal(out.length, 1);
+  assert.equal(rows()[0].shelved, false);
+});
+test('3: a deposit younger than the wait is left alone', async () => {
+  store = new Map(); held = false; receipt = { id: 'new', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([depositRow('new', '59')]));
+  const { out, seen } = await stages();
+  assert.deepEqual([out.length, seen], [1, []]);
+});
+test('3: a sent deposit is not shelved where its transaction cannot be looked up', async () => {
+  store = new Map(); held = false; receipt = { id: 'sent', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([oldRow('sent', '5a', { txHash: '0x' + '11'.repeat(32) })]));
+  const { out, seen } = await stages();
+  assert.deepEqual([out.length, seen], [1, []]);
+});
+
+test('an old uncertain deposit keeps its warning and recovery data beyond the shelving timeout', async () => {
+  store = new Map(); held = false; receipt = { id: 'unknown', status: 'missing' };
+  const row = oldRow('unknown', '5b', { uncertain: true });
+  store.set('tacit-v2-pending:beef', JSON.stringify([row]));
+  const { out, seen } = await stages();
+  assert.equal(out[0].uncertain, true);
+  assert.deepEqual(rows()[0].reclaim, row.reclaim);
+  assert.ok(!rows()[0].shelved);
+  assert.deepEqual(seen, []);
+});

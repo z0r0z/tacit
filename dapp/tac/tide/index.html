@@ -14,9 +14,9 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=58226351"></script>
+<script src="/front-route.js?cb=eb5d131e"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
-<link rel="preload" href="/swap/card.css?cb=b9646586" as="style">
+<link rel="preload" href="/tac/tide/tide.css?cb=9d6002b8" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -39,7 +39,7 @@
 <!-- preload:begin -->
 <link rel="modulepreload" href="/lander/lander.js?cb=8cfae66e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/main.js?cb=8980f641">
+<link rel="modulepreload" href="/front/main.js?cb=f6a12891">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -77,7 +77,7 @@
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=28207241">
+<link rel="modulepreload" href="/portfolio.js?cb=519af5a7">
 <link rel="modulepreload" href="/px-strip.js?cb=a9d5dc44">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
@@ -105,17 +105,15 @@
 <link rel="modulepreload" href="/private-route.js">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
-<link rel="modulepreload" href="/swap/card.js?cb=eb729b64">
-<link rel="modulepreload" href="/trade/wallet.js?cb=91ef0c11">
-<link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
-<link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/swap/aggregate.js?cb=ecde94a5">
-<link rel="modulepreload" href="/swap/solvers.js?cb=669b2617">
-<link rel="modulepreload" href="/swap/link.js?cb=00bf0557">
-<link rel="modulepreload" href="/swap/route-name.js?cb=2a0317f3">
-<link rel="modulepreload" href="/points-note.js?cb=40738db7">
+<link rel="modulepreload" href="/spx/tide-open.js?cb=55f51d27">
+<link rel="modulepreload" href="/spx/tide.js?cb=7c0597e9">
+<link rel="modulepreload" href="/private-route.js?cb=10220310">
+<link rel="modulepreload" href="/json-rpc.js?cb=03f17406">
+<link rel="modulepreload" href="/spx/tide-lp.js?cb=e1a12898">
+<link rel="modulepreload" href="/spx/tide-lp-ui.js?cb=21834f01">
+<link rel="modulepreload" href="/pool-v2/root.js">
+<link rel="modulepreload" href="/sealed-request.js?cb=9e380991">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -3038,7 +3036,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=b06bf4e7">
 <script type="module" src="/chrome.js?cb=63f4ecf5"></script>
 <!-- chrome:head:end -->
-<link rel="stylesheet" href="/tac/tide/tide.css?cb=70ad493d">
+<link rel="stylesheet" href="/tac/tide/tide.css?cb=9d6002b8">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -3286,6 +3284,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><b>Exit</b><span>to ETH, TAC or LP, at any account</span></li>
       </ul>
       <div class="tt-hold" id="tac-tide-hold" role="status"><b>Opening the pool</b><span>Reading the Tide Pool from Ethereum…</span><i aria-hidden="true"></i></div>
+      <script type="module" async src="/spx/tide-open.js?cb=55f51d27"></script>
       <script src="/tac/tide/tac-wait.js?cb=10a2e38b" defer></script>
     </div>
     <div class="hero-go">
@@ -3612,7 +3611,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=8cfae66e"></script>
-<script type="module" src="/front/main.js?cb=8980f641"></script>
+<script type="module" src="/front/main.js?cb=f6a12891"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
 <script type="module" src="/front/coins.js?cb=75022b6a"></script>

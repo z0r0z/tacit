@@ -34,7 +34,7 @@ ok(!!cspOf(page) && cspOf(page) === cspOf(front), 'its CSP is the front page’s
 const scriptOf = (t) => /<script type="module">([\s\S]*?)<\/script>/.exec(t)?.[1];
 ok(!!scriptOf(page) && scriptOf(page) === scriptOf(front), 'and its code (/front/main.js) is the front page’s, byte for byte');
 const srcs = (t) => [...t.matchAll(/<script\b[^>]*\bsrc="([^"?]+)/g)].map((m) => m[1]);
-ok(JSON.stringify(srcs(raw).filter((s) => !s.startsWith('/pepe/'))) === JSON.stringify(srcs(read('index.html'))) && JSON.stringify(srcs(raw).filter((s) => s.startsWith('/pepe/'))) === '["/pepe/frog-wait.js"]', 'its scripts are the front page’s and its one own, the waiting animation');
+ok(JSON.stringify(srcs(raw).filter((s) => !s.startsWith('/pepe/') && s !== '/spx/tide-open.js')) === JSON.stringify(srcs(read('index.html'))) && srcs(raw).filter((s) => s === '/spx/tide-open.js').length === 1 && JSON.stringify(srcs(raw).filter((s) => s.startsWith('/pepe/'))) === '["/pepe/frog-wait.js"]', 'its scripts are the front page’s, the Tide pages’ early question (/spx/tide-open.js), and its one own, the waiting animation');
 ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h">PEPE, <span class="tt-w2">private and paid<\/span><\/h1>/.test(page), 'its hero h1 is its own, in the place of the front page’s title');
 const parts = read('pepe/hero.html') + read('pepe/below.html');
 const addrs = new Set((parts.match(/0x[0-9a-fA-F]{40}/g) || []).map((a) => a.toLowerCase()));

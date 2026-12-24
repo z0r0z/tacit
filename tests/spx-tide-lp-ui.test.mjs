@@ -90,7 +90,7 @@ const wallet = {
     if (o.confirm && !o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more, ...(o.pay.kind === 'lp' ? { via: 'permit', payAmount: String(o.pay.amount), spender: LPZAP } : {}), ...(calls.fee ? { fee: calls.fee, lands: calls.lands, uncertain: calls.uncertain } : {}) })) throw new Error('Cancelled. Nothing was sent.');
     if (o.pay.kind === 'lp') o.onStage?.('sign', { amount: String(o.pay.amount), via: 'permit', spender: LPZAP });
     const rid = String(calls.n).padStart(2, '0').repeat(32); o.onStage?.('wallet', { id: rid }); o.onStage?.('sent', { id: rid, txHash: '0x' + 'cd'.repeat(32) }); return { ok: true }; },
-  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); if (o.confirm && !o.confirm({ kind: 'send', amount: String(units), recipient: to })) throw new Error('Cancelled. Nothing was sent.'); o.onStage?.('accepted', { id: 'ee'.repeat(32), receipt: { status: 'queued' } }); return {}; },
+  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); if (o.confirm && !o.confirm({ kind: 'send', amount: String(units), fee: o.exitShares == null ? '17' : undefined, recipient: to })) throw new Error('Cancelled. Nothing was sent.'); o.onStage?.('accepted', { id: 'ee'.repeat(32), receipt: { status: 'queued' } }); return {}; },
 };
 // the Tide Pool's node: what it answers to `/state` and `/receipt/<id>` (null: it does not answer), noted
 const nodeSays = { state: { height: 0, deposits: 1, pending: 2 }, receipt: { status: 'queued', expectedHeight: 1 }, down: false };
@@ -216,7 +216,7 @@ await check('LEAVE: the plan names the least and the payee, the box is the one w
   assert.equal(990n % 4093n, L.refResidue(REF)); assert.equal(quoteTags.at(-1), REF, 'the exit was quoted at its reference block');
   const recs = L.readExits('pubkey0123456789abcdef', globalThis.localStorage);
   assert.equal(recs.length, 1); assert.equal(recs[0].box, to); assert.equal(L.exitTerms(recs[0]).settler, ME);
-  assert.ok(btn(root, 'SETTLE'), 'the exit waits to be settled');
+  assert.ok(btn(root, 'SETTLE ONCE IT LANDS')?.disabled, 'the exit is listed, and cannot be settled before its block lands');
   assert.match(calls.asked.at(-1), /^Exit the Tide Pool\. Your private balance goes to the payout box below\.\n\nYou get, at least: .* ETH\. Price limit 0\.3%\./, 'the exit is confirmed with the least it pays');
   assert.match(calls.asked.at(-1), /stays in your pool balance, so your key/, 'and with what it holds back');
   // the wallet holds the next spend until this one is in a block: the button says so, and what left is shown leaving at once
@@ -228,6 +228,7 @@ await check('LEAVE: the plan names the least and the payee, the box is the one w
   assert.match(text(root.querySelector('[data-tide-wait]')), /Exit · .*The leader has it and is proving/, 'the exit is followed too');
 });
 await check('an exit made before key-recovery is tagged as kept only in this browser; FIND MY EXITS finds the new one again from the key and Ethereum alone', async () => {
+  const parked = L.readWaits('pubkey0123456789abcdef', globalThis.localStorage); await landAll();   // as landed: the log below says block 7 paid it
   const pub = 'pubkey0123456789abcdef', store = globalThis.localStorage, [mine] = L.readExits(pub, store);
   const ok = '0x' + '9'.repeat(40), old = { v: 1, slot: 1, box: ok, terms: { kind: 1, recipient: ME, minOut: '5', deadline: '9', salt: '0x' + '1'.repeat(64), tip: '0', settler: ME }, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' };
   L.writeExits(pub, [mine, old], store); root.__tlp.refresh(); await tick();
@@ -286,6 +287,7 @@ await check('an exit made before key-recovery is tagged as kept only in this bro
   root.__tlp.refresh(); await tick();
   btn(root, 'FIND MY EXITS').click(); await tick(); await tick();
   noteRows = []; logsNow = [];
+  L.writeWaits('pubkey0123456789abcdef', parked, globalThis.localStorage); root.querySelector('[data-tide-wait]').__wait.refresh(); await tick();
 });
 await check('a dead-end payout address is refused with no button, and nothing is sent', async () => {
   // (as if the exit above had landed: while it waits, the exit button waits with it)
@@ -457,6 +459,7 @@ await check('SEND: a private send goes to a Tide Pool address only; an Ethereum 
   const addr = 'tacit2:' + 'cd'.repeat(32); calls.asked.length = 0;
   type(to, addr); await tick(); btn(root, 'SEND PRIVATELY').click(); await tick();
   assert.equal(calls.send.length, before + 1); assert.equal(calls.send.at(-1)[2], addr); assert.equal(calls.send.at(-1)[1], 1000n, 'the whole of what can be sent, at 100%');
+  assert.equal(L.readWaits(who, globalThis.localStorage).find(x => x.id === 'ee'.repeat(32)).fee, '17', 'persist the fee confirmed for this send');
   assert.match(calls.asked.at(-1), /^Send inside the Tide Pool\./); assert.match(calls.asked.at(-1), new RegExp('To: ' + addr)); assert.match(calls.asked.at(-1), /You send: ≈ .* (LP|ETH)\. Fee:/);
   assert.match(text(root), /Sent inside the pool\. It reaches that address once a block takes it in\./);
   // my own address, for others to send to
@@ -528,7 +531,16 @@ await check('reviewing an unknown Tide deposit requires confirmation and never s
     m.state.refundsAt = 0; m.refresh(); await tick(); await tick();
     assert.equal(text(root).split('Review deposit').length, 2);
     globalThis.confirm = () => false;
-    btn(root, 'Review deposit').click(); await tick(); await tick();
+    const read = wallet.balances, prior = m.state.refundCurrent;
+    let release;
+    wallet.balances = () => new Promise(resolve => { release = resolve; });
+    try {
+      btn(root, 'Review deposit').click(); await tick();
+      assert.equal(m.state.refundsAt, 0, 'invalidate cached deposits after the action');
+      assert.equal(btn(root, 'Review deposit').disabled, false, 'repaint before balances return');
+    } finally { wallet.balances = read; release?.(await read()); }
+    await tick(); await tick();
+    assert.equal(prior(), false, 'refresh the review after cancellation');
     assert.equal(reviewed, 0);
     globalThis.confirm = original;
     btn(root, 'Review deposit').click(); await tick(); await tick();
@@ -579,11 +591,38 @@ await check('a lock or another wallet clears what was on the panel: the last one
   assert.match(text(root), /Review deposit/);
   const previous = m.state.refundCurrent;
   pendingRows = [];
-  who = 'another0123456789abcdef'; m.refresh(); await tick();
+  who = 'another0123456789abcdef'; m.refresh();
+  assert.deepEqual(m.state.reviews, []);
+  assert.equal(m.state.refundWallet, null);
+  assert.equal(m.state.refundCurrent, null);
+  await tick();
   assert.equal(previous(), false);
   assert.doesNotMatch(text(root), /Review deposit/);
   assert.doesNotMatch(text(root), /YOUR POOL ADDRESS/); assert.doesNotMatch(text(root), /YOUR EXITS/); assert.equal(to.value, '');
-  who = 'pubkey0123456789abcdef'; m.refresh(); await tick();
+  hasRoot = false; m.refresh(); await tick();
+  assert.equal(m.state.refundCurrent, null, 'clear the session on lock even with the same public key');
+  assert.equal(m.state.refundWallet, null);
+  hasRoot = true; who = 'pubkey0123456789abcdef'; m.refresh(); await tick();
+});
+await check('a balance that arrives after another wallet took over is never drawn: the look that asked for it belongs to the last one', async () => {
+  const was = wallet.balances, gate = {}, seen = [];
+  wallet.balances = () => { const mine = who; return new Promise((ok) => { (gate[mine] ||= []).push(() => ok({ 1: mine === 'pubkey0123456789abcdef' ? '777000000000' : '300000000000', 2: '0', 3: '0', 4: '0' })); }); };
+  const eye = new dom.window.MutationObserver(() => seen.push(text(root))); eye.observe(root, { childList: true, subtree: true, characterData: true });
+  const let_ = async (k) => { for (const go of gate[k]?.splice(0) || []) go(); await tick(); };
+  try {
+    m.refresh(); await tick();
+    who = 'another0123456789abcdef'; m.refresh(); await tick();
+    assert.ok(gate.pubkey0123456789abcdef?.length && gate.another0123456789abcdef?.length, 'both looks are waiting for a balance');
+    pendingRows = [{ id: 'cb'.repeat(32), kind: 'deposit', asset: 1, uncertain: true, acceptedAt: Date.now(),
+      reclaim: { body: 'ab', amount: '5000', refund: ME } }];
+    await let_('pubkey0123456789abcdef'); m.refresh(); await tick();
+    assert.ok(![text(root), ...seen].some(t => /Review deposit/.test(t)), 'a late balance never restores the earlier wallet’s review controls');
+    assert.equal(m.state.refundCurrent, null);
+    pendingRows = [];
+    assert.ok(![text(root), ...seen].some((t) => /0\.777/.test(t)), 'the last wallet’s position is not on the panel, not even for a moment');
+    await let_('another0123456789abcdef');
+    assert.match(text(root), /≈ 0\.3 LP|≈ 0\.3000 LP/, 'the wallet that is here sees its own');
+  } finally { eye.disconnect(); wallet.balances = was; who = 'pubkey0123456789abcdef'; await let_('another0123456789abcdef'); await let_('pubkey0123456789abcdef'); m.refresh(); await tick(); }
 });
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);

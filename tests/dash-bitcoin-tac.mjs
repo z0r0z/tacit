@@ -34,10 +34,11 @@ const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', 
 const CORS = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
 const COIN = [{ txid: 'aa'.repeat(32), vout: 0, value: 250000, status: { confirmed: true, block_height: 900000, block_time: 1700000000 } }];
 const TACIT_JS = readFileSync(join(DAPP, 'tacit.js'), 'utf8') + '\n_testSetScanHoldingsOverride(() => (globalThis.__held ? globalThis.__held() : new Map()));\n';
+const ROUTE_JS = readFileSync(join(DAPP, 'private-route.js'), 'utf8').replace(/(api: \{ url: 'https:\/\/api\.tacit\.finance', id: 'a', gateway: ')[0-9a-f]+'/, "$1'");
 
 const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] });
 // a fresh browser context (so no earlier visit's tiles are remembered) with the key opened and the Bitcoin address read; `utxos` are the address's coins
-async function visit(utxos) {
+async function visit(utxos, want) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1300 }, serviceWorkers: 'block' });
   await ctx.addInitScript(([tac, teth, fair]) => {
     const note = (txid, amount) => ({ utxo: { txid, vout: 0, status: { confirmed: true } }, amount });
@@ -50,6 +51,8 @@ async function visit(utxos) {
   await ctx.route('**/*', (r) => {
     const u = r.request().url();
     if (u.startsWith(BASE)) {
+      // the address is asked about through the private route when the page names a gateway (dapp/esplora-route.js); no forwarder is reachable here, so the page names none and reads the explorer this test answers
+      if (new URL(u).pathname === '/private-route.js') return r.fulfill({ status: 200, headers: { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }, body: ROUTE_JS });
       if (new URL(u).pathname === '/tacit.js') return r.fulfill({ status: 200, headers: { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }, body: TACIT_JS });
       return r.continue();
     }
@@ -72,6 +75,9 @@ async function visit(utxos) {
   // the Portfolio page, and its Refresh, which reads the Bitcoin address again and repaints (the Ethereum reads here are refused, so nothing else would)
   await page.click('#dash-go button.all');
   await page.waitForSelector('html[data-view="portfolio"] #ppg-body .ppg-card', { timeout: 20000 });
+  // opening the page is enough to read the Bitcoin address: nobody has pressed Refresh yet
+  const unasked = await page.waitForFunction((want) => (document.querySelector('#ppg-body .ppg-list')?.textContent || '').includes(want), want, { timeout: 45000 }).then(() => true, () => false);
+  ok(unasked, `what the address holds shows as the Portfolio opens, with no press of Refresh (${want})`);
   await page.click('#ppg-re');
   await page.waitForFunction(() => !document.querySelector('#ppg-re')?.disabled, null, { timeout: 60000 }).catch(() => {});
   return { ctx, page, errors };
@@ -86,7 +92,7 @@ const tagsOf = (page, a) => page.$$eval(`${asset(a)} .ppg-tag`, (es) => es.map((
 try {
   // a key whose Bitcoin address holds some BTC, TAC, tETH and FAIR
   {
-    const { ctx, page, errors } = await visit(COIN);
+    const { ctx, page, errors } = await visit(COIN, '0.0025');
     const text = (sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim());
     await page.waitForFunction(() => /6,388,437\.49/.test(document.querySelector('#ppg-body [data-pf-open="tac"]')?.textContent || ''), null, { timeout: 60000 }).catch(() => {});
     if (process.env.DEBUG) console.log(await assets(page));
@@ -119,7 +125,7 @@ try {
   }
   // a key whose Bitcoin address holds no coin, only TAC: the TAC tile is there and a BTC tile of 0 is not
   {
-    const { ctx, page } = await visit([]);
+    const { ctx, page } = await visit([], '6,388,437.49');
     await page.waitForFunction(() => /6,388,437\.49/.test(document.querySelector('#ppg-body [data-pf-open="tac"]')?.textContent || ''), null, { timeout: 60000 }).catch(() => {});
     if (process.env.DEBUG) console.log(await assets(page));
     await open(page, 'tac');
