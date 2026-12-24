@@ -253,6 +253,26 @@ await check('an exit made before key-recovery is tagged as kept only in this bro
   await search(() => store.setItem(key, '[{'));
   assert.equal(store.getItem(key), '[{');
   assert.match(text(root), /Could not verify the saved exit list/);
+  // Valid JSON can still contain an unusable record alongside a legacy exit.
+  const mixed = JSON.stringify([old, { ...old, box: '0x' + '8'.repeat(40), terms: null }]);
+  await search(() => store.setItem(key, mixed));
+  assert.equal(store.getItem(key), mixed, 'preserve the entire damaged list');
+  assert.match(text(root), /Could not verify the saved exit list/);
+
+  const originalPub = host.pub, other = 'second-wallet-abcdef';
+  const otherKey = 'tacit-tide-exits-v1:' + other.slice(0, 16);
+  const previous = JSON.stringify([old]);
+  try {
+    await search(() => {
+      store.setItem(key, previous);
+      host.pub = () => other;
+    });
+    assert.equal(store.getItem(key), previous, 'do not append after switching wallets');
+    assert.equal(store.getItem(otherKey), null, 'do not save under the new wallet');
+    assert.match(text(root), /Wallet changed/);
+  } finally {
+    host.pub = originalPub;
+  }
   L.writeExits(pub, found, store);
   btn(root, 'SEARCH AGAIN').click(); await tick(); await tick();
   noteRows = []; logsNow = [];
