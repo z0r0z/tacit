@@ -153,7 +153,7 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   await p.waitForTimeout(1200);
   const w1 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .frw'); return r && { shown: !r.hidden && !!r.offsetParent, status: r.querySelector('.frw-status').textContent, cur: [...r.querySelectorAll('.frw-steps li')].findIndex((li) => li.getAttribute('aria-current') === 'step'), el: r.querySelector('.frw-el').textContent, scene: r.querySelector('.frw-pond').dataset.scene, frog: r.querySelector('.frw-frog').style.left }; });
   ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 40 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.frog === '50%', `while a block proves the frog sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
-  if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .frw'); await el.scrollIntoViewIfNeeded(); await p.waitForTimeout(400); await small(await el.screenshot(), 440, 'waiting-proving.png'); }
+  if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .frw'); await el.evaluate((e) => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); await small(await el.screenshot(), 440, 'waiting-proving.png'); }
   await p.evaluate(() => window.lunaWait.show('done'));
   await p.waitForTimeout(900);
   const w2 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .frw'); return { status: r.querySelector('.frw-status').textContent, el: r.querySelector('.frw-el').textContent, scene: r.querySelector('.frw-pond').dataset.scene }; });
