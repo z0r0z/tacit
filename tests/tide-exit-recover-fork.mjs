@@ -123,8 +123,8 @@ for (const [kind, units, k] of [['eth', 5_000_000n, 0], ['lp', 3_000_000n, 1]]) 
 if (plans.length !== 2) { console.log('cannot go on without both plans'); finish(1); }
 check('the two exits have two boxes', plans[0].box !== plans[1].box);
 
-// 2. time passes (about 2 days of blocks, so the reference block is well behind), then each exit's block lands
-await rpc('anvil_mine', [hexn(14_000), hexn(12)]);
+// 2. time passes (about 7 hours of blocks, so the reference block is well behind), then each exit's block lands
+await rpc('anvil_mine', [hexn(2_000), hexn(12)]);
 const heights = [];
 for (const [i, p] of plans.entries()) {
   const height = 1000 + i;
