@@ -5,7 +5,7 @@ import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=dec05be3';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=b39415bb';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -33,7 +33,7 @@ const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=ca81d369'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b4f4f07d'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -322,7 +322,7 @@ async function publishName() {
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=dec05be3'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=b39415bb'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -363,8 +363,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=ffda2626'), import('/starfish/wallet/box-complete.js?cb=c1ffb6f6')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=873a5ccc').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=4d166307'), import('/starfish/wallet/box-complete.js?cb=c1ffb6f6')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=70d84096').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => globalThis.confirm(text), say,
@@ -402,18 +402,23 @@ function paintEarn() {
 // force (terms.boost): the extra above 1x is e0 at c0 ETH counted, halves every halfEth counted after that, and stops at floor. It never
 // rises, so sooner earns more; shown here is where it stands and how far the next round step down is.
 const STEPS = [4, 3, 2.5, 2, 1.75, 1.5, 1.25, 1.1];
+// A round's room worth drawing: more than nothing and below 1e8 ETH (about all the ETH there is). Beyond that the caps are effectively off.
+const roundHasRoom = (room) => Number.isFinite(room) && room > 0 && room < 1e8;
 const ethN = (n) => (n < 100 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US'));
 function paintBoost() {
   const el = $('sfc-boost'), t = pts?.terms;
   if (!el || !t) return;
   const per = Number(t.pointsPerEth), b = t.boost, x2 = (v) => `${Number(v).toFixed(2)}\u00d7`;
   const cap = Number(t.capEth) > 0 ? `, up to ${Number(t.capEth)} ETH of value a day` : '';
-  const lead = (m) => `<b>Early depositor boost${b?.round ? ` \u00b7 round ${b.round.number}` : ''}</b><span class="bx"><strong>${x2(m)}</strong><span>points now</span></span>`
+  const lead = (m, plain) => `<b>Early depositor boost${b?.round && !plain ? ` \u00b7 round ${b.round.number}` : ''}</b><span class="bx"><strong>${x2(m)}</strong><span>points now</span></span>`
     + `<small class="bl">Each 1 ETH of value earns about ${Math.round(per * m).toLocaleString('en-US')} points, in ETH, TAC, DAI or wstETH${cap}.</small>`;
   const fair = '<small>Earlier deposits are topped up to any higher later rate.</small>';
+  const kept = '<small>Earlier deposits earned more, and every deposit keeps the rate it earned at.</small>';
   // Cap rounds: each deposit cap raise opens a round; the boost slides down as the room in today's caps fills, then holds until the next raise.
   if (b?.round) {
     const r = b.round, m = Number(b.now), room = Number(r.roomEth), done = Math.min(room, Number(r.filledEth));
+    // No room to fill (the caps are gone, or are so high no room is worth a bar): the rate and the plain promise, no bar.
+    if (!roundHasRoom(room)) { el.innerHTML = lead(m, true) + kept; paintCapNote(null); return; }
     const fill = room > 0 ? (done / room) * 100 : 100, flat = Math.abs(r.start - r.end) < 1e-6;
     el.innerHTML = lead(m)
       + `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of this round's room filled"><i style="width:${fill.toFixed(1)}%"></i></span>`
@@ -920,7 +925,7 @@ function paintMoving() {
     $('sfc-amt-label').textContent = 'You move';
     $('sfc-who').textContent = S.address ? short(S.address) : '';
     card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=873a5ccc')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=70d84096')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
@@ -930,7 +935,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=ffda2626')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=4d166307')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -971,7 +976,7 @@ function paintGift() {
   if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
   $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
   if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
-  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=796ac3a4')).then((m) => {
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=d0cc3490')).then((m) => {
     if (!gifting()) return;
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
@@ -1042,7 +1047,7 @@ function paint() {
   if (stop) { go.disabled = true; go.textContent = stop; }
   const bal = $('sfc-bal');
   bal.hidden = !S.root;
-  if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
+  if (S.root) bal.innerHTML = '<li class="sfc-tvl sfc-yours"><span>Your private balance</span></li>' + V2_ASSETS.map(balanceRow).join('');
   paintCombine();
   paintActs();
   $('sfc-line').textContent = line();
@@ -1101,16 +1106,47 @@ async function combineNotes(id) {
     say(plain(e), { bad: true });
   } finally { free(); }
 }
-// How much each pool holds against its cap, from the same public state read as the yield rows.
+// What each pool holds: the total in the core, one row per asset, and the whole of it in dollars. Caps are gone, so there is no limit to show.
+// The total is priced from reads the page already trusts: Uniswap's quoter for DAI per ETH (DAI counts as a dollar), the Precision pool for TAC, the zap for wstETH.
+const QUOTE_SINGLE = 'c6a5026a', WETH_ADDR = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2n, DAI_TOKEN = 0x6B175474E89094C44Da98b954EedeAC495271d0Fn;
+let tvlPx = null, tvlAt = 0, tvlLoad = null;
+function readTvlPrices() {
+  if (tvlLoad || Date.now() - tvlAt < 120_000) return;
+  tvlLoad = (async () => {
+    const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
+    const call = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
+    const [wst, sp, q] = await Promise.all([
+      call(V2_CONTRACTS.zap, `0x${WSTETH_COST}${word(10n ** 8n)}`),
+      call('0x0155358241411dB868BA714aE7c83A27087e3D6E', '0x2af1f249'),
+      call('0x61fFE014bA17989E743c5F6cB21bF9697530B21e', `0x${QUOTE_SINGLE}${word(WETH_ADDR)}${word(DAI_TOKEN)}${word(10n ** 18n)}${word(500n)}${word(0n)}`),
+    ]);
+    const sq = Number(BigInt(sp)) / 1e18, daiPerEth = Number(BigInt(`0x${String(q).slice(2, 66)}`)) / 1e18, wstEth = Number(BigInt(wst)) / 1e18;
+    tvlPx = sq > 0 && daiPerEth > 0 && wstEth > 0 ? { tacEth: 1 / (sq * sq), wstEth, daiPerEth } : null;
+  })().catch(() => {}).then(() => { tvlLoad = null; tvlAt = Date.now(); paintCaps(); });
+}
+// The pools' total in dollars (ETH x DAI per ETH), or null while a price is missing: a half-priced total would mislead.
+function tvlUsd(pools, px) {
+  if (!px) return null;
+  let eth = 0;
+  for (const r of pools) {
+    const have = r.have;
+    eth += r.a.key === 'eth' ? have : r.a.key === 'wsteth' ? have * px.wstEth : r.a.key === 'tac' ? have * px.tacEth : have / px.daiPerEth;
+  }
+  return Number.isFinite(eth) && eth > 0 ? eth * px.daiPerEth : null;
+}
+const usdText = (x) => (x >= 1e6 ? `$${+(x / 1e6).toFixed(2)}M` : x >= 1e4 ? `$${Math.round(x / 1e3)}k` : `$${Math.round(x).toLocaleString('en-US')}`);
 function paintCaps() {
   const el = $('sfc-caps');
   const n = (x) => (x >= 1e4 ? `${+(x / 1e3).toFixed(1)}k` : x >= 100 ? String(Math.round(x)) : String(+x.toPrecision(x < 1 ? 2 : 3)));
-  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8, cap: Number(p.cap) / 1e8 })).filter((r) => r.a && r.cap > 0 && Number.isFinite(r.have));
+  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8 })).filter((r) => r.a && Number.isFinite(r.have));
   el.hidden = !rows.length;
-  const html = rows.map((r) => `<li class="a-${r.a.key}"><svg aria-hidden="true"><use href="#tk-${r.a.key}"/></svg><span><b>${n(r.have)}</b> / ${n(r.cap)} ${r.a.symbol}<i style="--p:${Math.min(100, (r.have / r.cap) * 100).toFixed(1)}%"></i></span></li>`).join('');
+  if (rows.length) readTvlPrices();
+  const total = rows.length === V2_ASSETS.length ? tvlUsd(rows, tvlPx) : null;
+  const html = (total != null ? `<li class="sfc-tvl"><span>Total in the pool <b>${usdText(total)}</b></span></li>` : '')
+    + rows.map((r) => `<li class="a-${r.a.key}"><svg aria-hidden="true"><use href="#tk-${r.a.key}"/></svg><span><b>${n(r.have)}</b> ${r.a.symbol}</span></li>`).join('');
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
   const note = $('sfc-capnote');
-  if (note) note.hidden = !note.dataset.on || el.hidden;
+  if (note) note.hidden = true;
 }
 
 // The token dropdown. Its options carry data-asset, so a choice goes through the card's click handler like any other.
@@ -1392,4 +1428,4 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   card.hidden = true;
 }
 
-export { actsHtml };
+export { actsHtml, roundHasRoom, tvlUsd, usdText };

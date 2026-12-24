@@ -174,7 +174,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/story.js', 'front-route.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/story.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/tide-lp-ui.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
 // The page's glyph pictures follow the same order: the stage, what the clips share, the clips, their player, its worker, the page's script.
@@ -184,6 +184,7 @@ const STARFISH_CB_FILES = ['starfish/tracker-config.js', 'starfish/tracker-core.
   'starfish/glyph/player.js', 'starfish/glyph/worker.js', 'starfish/glyphs.js',
   'starfish/wallet/wc.js', 'starfish/wallet/remember.js', 'starfish/wallet/config.js', 'starfish/wallet/move-guard.js', 'starfish/wallet/points-link.js', 'starfish/wallet/box-complete.js', 'starfish/wallet/move.js', 'starfish/wallet/starfish-v2.js', 'starfish/wallet/activity.js', 'starfish/wallet/scan-cache.js', 'starfish/wallet/exodus-local.js', 'starfish/wallet/starfish-v2-wallet.js', 'starfish/wallet/page.js', 'starfish/wallet/index.html',
   'starfish/wallet/gift.js', 'starfish/wallet/gift-ui.js', 'starfish/wallet/tornado.js',
+  'starfish/leaders/chain.js', 'starfish/leaders/page.js', 'starfish/leaders/index.html',
   'starfish/card.js', 'starfish/index.html'];
 const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
 // dapp/tac/ holds TAC's Bitcoin pool, which TAC's page draws: pool.js lazy-imports sats.js and claim.js, so those are hashed first, then pool.js
@@ -485,8 +486,8 @@ function pageCacheBust(files, write) {
 // <template>, which the script clones into the head. The root of this group may be named by the page's own modules rather than by the page.
 // Generated here so it cannot go stale; --verify-only reports a block that no longer matches.
 // The front page's module is a file (front/main.js), so its preload-later and preload-intent blocks are written there.
-const PRELOAD_CODE = { 'index.html': 'front/main.js', 'starfish/index.html': 'starfish/tracker.js' };
-const PRELOAD_PAGES = ['providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'trade/tac/orders/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'pq/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html', 'taxis/index.html', 'starfish/index.html', 'starfish/wallet/index.html'];
+const PRELOAD_CODE = { 'index.html': 'front/main.js', 'starfish/index.html': 'starfish/tracker.js', 'starfish/leaders/index.html': 'starfish/leaders/page.js' };
+const PRELOAD_PAGES = ['providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'trade/tac/orders/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'pq/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html', 'taxis/index.html', 'starfish/index.html', 'starfish/wallet/index.html', 'starfish/leaders/index.html'];
 const STATIC_IMPORT = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
 const WARM_BLOCK = /<!-- warm:begin -->[\s\S]*?<!-- warm:end -->/;
 const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_BLOCK = /\/\/ preload-later:begin\n[\s\S]*?\/\/ preload-later:end/, INTENT_BLOCK = /\/\/ preload-intent:begin\n[\s\S]*?\/\/ preload-intent:end/;

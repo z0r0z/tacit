@@ -104,8 +104,9 @@ export function v2Enabled() {
   return true;   // this module is loaded only by /starfish/wallet/
 }
 
+// A page that holds another deployment's wallet (the SPX page's TidePool) names that deployment's node; every other page asks Starfish beta's.
 export function v2NodeUrl() {
-  return V2_NODE_URL;
+  return globalThis.__tacitV2?.nodeUrl || V2_NODE_URL;
 }
 
 // Only a node on this machine (development) is fetched directly; any other host goes through the v2-specific route or not at all.
