@@ -41,8 +41,8 @@ const DWELL = { cook: 4200, stat: 3800, stk: 4000 };
 const RM_PANEL = { send: 'send', wait: 'wait', prove: 'cook', land: 'land', done: 'done' };
 const FULL = [['SENT', 'send'], ['LEADER', 'wait'], ['PROOF', 'prove'], ['LANDING', 'land'], ['DONE', 'done']];
 const BASIC = [['SENT', 'send'], ['BLOCK', 'wait', 'prove', 'land'], ['DONE', 'done']];
-const ETA = 'Usually 5 to 40 minutes.';
-const LONG = 45 * 60e3, LONGER = 'Longer than usual. Your funds stay yours the whole time.';
+const ETA = 'Usually 5 to 20 minutes.';
+const LONG = 30 * 60e3, LONGER = 'Longer than usual. Your funds stay yours the whole time.';
 const PANEL = {
   send: { n: 1, file: 'tide.exe',  tag: 'DEPOSIT.SENT>>OK',     lines: [''] },
   wait: { n: 2, file: 'leader.sys', tag: 'LEADER>>NOT.YET',      lines: ['Waiting for the leader to pick it up.', 'The leader has not looked yet.', 'Queue: nice.'] },
@@ -104,6 +104,12 @@ const CSS = `
 .lw-status b{font:700 10px/1.2 var(--lw-mono);letter-spacing:.14em;color:#0a246a;margin-right:8px;white-space:nowrap}
 .lw-status .lw-say{font-weight:700}
 .lw-status .lw-eta{display:block;margin-top:2px;color:#3d3d3d}
+.lw-bar{position:relative;height:18px;margin:0;padding:3px;background:#ece9d8;border:2px solid #0a246a;box-shadow:4px 4px 0 rgba(10,10,10,.55);overflow:hidden}
+.lw-bar i{position:absolute;left:3px;top:3px;bottom:3px;width:calc((100% - 6px) * var(--p,0));transition:width 1.2s linear;background:repeating-linear-gradient(90deg,var(--lw-mag) 0 9px,transparent 9px 12px);overflow:hidden}
+.lw-bar i::after{content:'';position:absolute;top:0;bottom:0;left:0;width:21px;background:repeating-linear-gradient(90deg,var(--lw-lime) 0 9px,transparent 9px 12px);animation:lw-glint 2.4s steps(24,end) infinite}
+.lw[data-stage="done"] .lw-bar i{background:repeating-linear-gradient(90deg,var(--lw-lime) 0 9px,transparent 9px 12px)}
+.lw[data-stage="done"] .lw-bar i::after{display:none}
+@keyframes lw-glint{from{transform:translateX(-24px)}to{transform:translateX(calc(var(--w,300px) + 24px))}}
 .lw-hint{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;margin:0;color:var(--lw-mute);font:400 11.5px/1.4 var(--lw-mono)}
 .lw-el{font-variant-numeric:tabular-nums}
 
@@ -224,13 +230,14 @@ function build(host, opts = {}) {
       <div class="aw-corner" aria-hidden="true"></div>
     </div>
     <ol class="lw-steps" aria-label="Deposit steps">${steps.map(([name], i) => `<li data-s="todo"><i aria-hidden="true">${i + 1}</i><span>${name}<span class="lw-sr"></span></span><em class="lw-pips" aria-hidden="true"></em></li>`).join('')}</ol>
+    <div class="lw-bar" aria-hidden="true"><i></i></div>
     <p class="lw-status" role="status" aria-live="polite" aria-atomic="true"></p>
     <p class="lw-hint" aria-hidden="true"><span class="lw-note"></span><span class="lw-el"></span></p>
   </div>`);
   host.append(root);
   const q = (s) => root.querySelector(s);
   const inst = { root, host, base, steps, opts, stage: null, scene: null, panel: null, idx: 0, tm: 0, clock: 0, t0: 0, hold: false, seen: {}, paused: false, rm: false, piece: 0, fixed: !!opts.token,
-    screen: q('.lw-screen'), art: q('.aw-art'), strips: [...root.querySelectorAll('.aw-st')], title: q('.aw-ttl'), file: q('.aw-file'), tag: q('.lw-tag'), line: q('.lw-line'), num: q('.lw-num'), status: q('.lw-status'), note: q('.lw-note'), elapsed: q('.lw-el'), panels: {} };
+    screen: q('.lw-screen'), art: q('.aw-art'), strips: [...root.querySelectorAll('.aw-st')], title: q('.aw-ttl'), file: q('.aw-file'), tag: q('.lw-tag'), line: q('.lw-line'), num: q('.lw-num'), status: q('.lw-status'), bar: q('.lw-bar i'), p: 0, stT: 0, note: q('.lw-note'), elapsed: q('.lw-el'), panels: {} };
   ORDER.forEach((id) => { inst.panels[id] = true; });
   loadGallery(base, () => { if (inst.dead) return; const id = opts.token && ((GAL.tokens || []).some((x) => x.id === opts.token)) ? opts.token : randToken(inst, 0); if (id) pick(inst, id); });
   const syncRm = () => { inst.rm = !!(opts.reduceMotion || (mq && mq.matches)); if (inst.rm) root.dataset.rm = '1'; else delete root.dataset.rm; };
@@ -290,9 +297,29 @@ function render(inst) {
   const panel = inst.forcePanel || (inst.rm ? RM_PANEL[sc] : SCENE[sc].panels[0]);
   go(inst, panel, inst.panel !== panel);
 }
+const PREP = new Set(['fee', 'sending', 'approve', 'sign', 'proof', 'wallet']);
+const ease = (secs, tau) => 1 - Math.exp(-Math.max(0, secs) / tau);
+function fillOf(inst, at = Date.now()) {
+  const k = inst.stage, inStage = (at - (inst.stT || at)) / 1000, all = (at - (inst.t0 || at)) / 1000;
+  if (k === 'done') return 1;
+  if (PREP.has(k)) return 0.03 + 0.09 * ease(inStage, 25);
+  if (k === 'sent') return 0.12 + 0.08 * ease(inStage, 12);
+  if (k === 'accepted') return 0.2;
+  // the block: about five minutes is a typical proving, so the fill keeps moving and slows the longer it takes; it stops short of the landing
+  if (k === 'waiting' || k === 'proving') return 0.22 + 0.7 * ease(all - 20, 300);
+  if (k === 'landing') return 0.94 + 0.05 * ease(inStage, 20);
+  return inst.p || 0;
+}
+function fill(inst) {
+  if (!inst.bar) return;
+  inst.p = Math.max(inst.p || 0, Math.min(1, fillOf(inst)));
+  inst.bar.style.setProperty('--p', inst.p.toFixed(4));
+  inst.bar.style.setProperty('--w', `${Math.round(inst.p * Math.max(0, (inst.bar.parentNode?.clientWidth || 300) - 10))}px`);
+}
 function tickClock(inst) {
   clearInterval(inst.clock);
   const paint = () => {
+    fill(inst);
     inst.elapsed.textContent = inst.t0 ? (STAGE[inst.stage].scene === 'done' ? `took ${mmss(inst.end - inst.t0)}` : `${mmss(Date.now() - inst.t0)} so far`) : '';
     // past the usual time the line says so, and that the funds are not at risk
     const eta = inst.status.querySelector('.lw-eta'), sc = STAGE[inst.stage].scene;
@@ -338,7 +365,7 @@ const api = {
     const same = inst.stage === key && !opts.panel && !inst.forcePanel && (!opts.kind || opts.kind === inst.kind);
     if (same) return true;
     if (!inst.t0 || prevScene === 'done' || !prevScene) {   // a new wait starts: a new random piece (unless the page fixed one)
-      inst.t0 = opts.since > 0 && opts.since < Date.now() ? Number(opts.since) : Date.now(); inst.end = 0; inst.seen = {};   // `since`: when the wait really began (a reload)
+      inst.t0 = opts.since > 0 && opts.since < Date.now() ? Number(opts.since) : Date.now(); inst.end = 0; inst.seen = {}; inst.p = 0;   // `since`: when the wait really began (a reload)
       if (inst.started && !inst.fixed) { const id = randToken(inst, inst.piece); if (id) pick(inst, id); }
       inst.started = true;
       inst.kind = opts.kind || 'join';   // a new wait is what the caller says it is (a deposit when it does not say)
@@ -349,7 +376,8 @@ const api = {
       if (inst.io) { inst.io.unobserve(inst.root); inst.io.observe(inst.root); }
     }
     inst.root.hidden = false; inst.syncRm();
-    inst.stage = key; inst.scene = st.scene; inst.sub = st.sub || inst.sub; inst.hold = !!opts.hold;
+    if (inst.stage !== key) inst.stT = Date.now();
+    inst.stage = key; inst.root.dataset.stage = key; inst.scene = st.scene; inst.sub = st.sub || inst.sub; inst.hold = !!opts.hold;
     inst.forcePanel = opts.panel && inst.panels[opts.panel] ? opts.panel : null;
     clearTimeout(inst.tm);
     render(inst);
@@ -360,7 +388,7 @@ const api = {
   stop() {
     if (!S) return;
     clearTimeout(S.tm); clearTimeout(S.sayTm); clearInterval(S.clock);
-    S.root.hidden = true; S.stage = null; S.scene = null; S.panel = null; S.t0 = 0; S.forcePanel = null; S.hold = false;
+    S.root.hidden = true; S.stage = null; S.scene = null; S.panel = null; S.t0 = 0; S.p = 0; delete S.root.dataset.stage; S.forcePanel = null; S.hold = false;
     S.status.textContent = '';
   },
   get stage() { return S && S.stage; },

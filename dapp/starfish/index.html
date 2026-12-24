@@ -177,6 +177,16 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 @media (prefers-reduced-motion: reduce) { .sfc-prog i { transition: none; } }
 .sfc-acts p { margin: 5px 0 0; font-size: 11.5px; color: var(--mute); }
 .sfc-acts p a { color: var(--ink); text-underline-offset: 3px; }
+.sfc-acts div.sfc-more { display: block; }
+.sfc-acts div.sfc-more:empty { display: none; }
+.sfc-acts > li { animation: sfc-in .32s cubic-bezier(.2, .7, .2, 1) backwards; }
+@keyframes sfc-in { from { opacity: 0; transform: translateY(6px); } }
+.sfc-prog[data-busy] i { width: 38%; transition: none; animation: sfc-busy 1.2s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes sfc-busy { from { transform: translateX(-100%); } to { transform: translateX(264%); } }
+.sfc-bal small[data-arriving]::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; vertical-align: 1px; border-radius: 50%; background: var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
+.sfc-bal b[data-moved] { animation: sfc-moved 1.1s ease-out; }
+@keyframes sfc-moved { from { color: var(--kem); } }
+@media (prefers-reduced-motion: reduce) { .sfc-acts > li, .sfc-bal b[data-moved], .sfc-bal small[data-arriving]::before { animation: none; } .sfc-prog[data-busy] i { animation: none; width: 100%; opacity: .45; } }
 .sfc-bal svg { width: 18px; height: 18px; flex: none; }
 .sfc-bal b { font-weight: 500; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 .sfc-bal i { font-style: normal; color: var(--mute); }
@@ -224,6 +234,9 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 @media (pointer: coarse) { .sfc-self button { min-height: 36px; } }
 .sfc-pct { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 12px; color: var(--mute); }
 .sfc-pct[hidden] { display: none; }
+.sfc-pct[data-wait] > span:first-child::after { content: ''; display: inline-block; width: 52px; height: 9px; margin-left: 8px; vertical-align: -1px; border-radius: 6px; background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 7%, transparent) 30%, color-mix(in srgb, var(--ink) 17%, transparent) 50%, color-mix(in srgb, var(--ink) 7%, transparent) 70%) 0 0 / 220% 100%; animation: sfc-load 1.25s linear infinite; }
+.sfc-pct[data-wait] .sfc-pcts { opacity: .45; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .sfc-pct[data-wait] > span:first-child::after { animation: none; } }
 .sfc-pct > span:first-child { font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 .sfc-pcts { display: flex; gap: 6px; margin-left: auto; }
 .sfc-pcts button { min-height: 28px; padding: 4px 9px; font: inherit; font-size: 11px; color: var(--mute); background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .2s ease, color .2s ease; }
@@ -468,20 +481,20 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js /route-nostr.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=244eae05">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=0acc6058">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=adabbd6d">
+<link rel="modulepreload" href="/starfish/card.js?cb=00a64ede">
 <link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=22946704">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
-<link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
+<link rel="modulepreload" href="/starfish/wallet/remember.js?cb=531b4c28">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=55f73af6">
 <link rel="modulepreload" href="/starfish/wallet/tacit2-id.js?cb=e9b94ff4">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=b2d664ca">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=eec4f845">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
@@ -662,8 +675,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/glyphs.js?cb=b2d664ca" async></script>
-<script type="module" src="/starfish/tracker.js?cb=244eae05"></script>
-<script type="module" src="/starfish/card.js?cb=adabbd6d"></script>
+<script type="module" src="/starfish/glyphs.js?cb=eec4f845" async></script>
+<script type="module" src="/starfish/tracker.js?cb=0acc6058"></script>
+<script type="module" src="/starfish/card.js?cb=00a64ede"></script>
 </body>
 </html>

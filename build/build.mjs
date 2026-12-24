@@ -367,7 +367,7 @@ function tacPage(write) {
 // work as they do there), with the page's own parts (spx/hero.html in the place of the title, spx/below.html above the explainer) and its own styles and fonts (spx/spx.css) added. spx/index.html is
 // made from index.html here, differing only in the head's name for it, those additions and a mark on <html> that lets the styles lay it out as this page.
 // It is made after the tokens and pin of index.html are final, and `--verify-only` fails when it is not what this makes.
-const SPX_PAGE_DESC = 'SPX6900, privately: shield $SPX into the Tacit DeFi pool, send it, take it out or bridge it to Bitcoin.';
+const SPX_PAGE_DESC = 'SPX6900, privately: enter the Tide Pool with ETH or $SPX, earn while it sits there, and exit to either.';
 const SPX_PAGE_SWAPS = [
   ['<html lang="en">', '<html lang="en" data-page="spx">'],
   ['<title>tacit defi</title>', '<title>tacit SPX</title>'],
@@ -395,7 +395,7 @@ function spxPageOf(text) {
   text = text.replace(held, '').replace(below, () => held + below);
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
-    .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="preload" href="/fonts/space-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);
+    .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);
   const desc = /(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g;
   if ((text.match(desc) || []).length !== 2) throw new Error('index.html should have one description and one og:description: update spxPageOf in build/build.mjs');
   return text.replace(desc, (m, a, b) => `${a}${SPX_PAGE_DESC}${b}`)

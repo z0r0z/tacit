@@ -5,7 +5,7 @@
 //   open without the opener, the contract address is shown whole and is the token the swap card lists as SPX;
 //   browser: the Tide Pool's panel is the page's one action, in the place the hero keeps for it, and the V1 tile is never shown (not on the first paint either);
 //   the Project Aeon piece turns to the next every few seconds, holds while the pointer is on it, and links to the piece shown on OpenSea; SPX's address sits
-//   under it; none of the old parts (ticker, wordmark card, Other ways in, roster, commandments, links); nothing scrolls sideways at 1280, 820 and 390; no
+//   beside it, with the pool's yield and three lines; the page wears the ground, faces and dark scheme of the other Tide pages; none of the old parts (ticker, wordmark card, Other ways in, roster, commandments, links); nothing scrolls sideways at 1280, 820 and 390; no
 //   script error and no CSP violation.
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/spx-page.mjs
@@ -51,7 +51,7 @@ const cspOf = (t) => /<meta http-equiv="Content-Security-Policy" content="([^"]*
 ok(!!cspOf(page) && cspOf(page) === cspOf(front), 'its CSP is the front page’s');
 const scriptOf = (t) => /<script type="module">([\s\S]*?)<\/script>/.exec(t)?.[1];
 ok(!!scriptOf(page) && scriptOf(page) === scriptOf(front), 'and its code (/front/main.js) is the front page’s, byte for byte');
-ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h" class="sr">SPX6900 in the Tide Pool<\/h1>/.test(page) && !page.includes('Private DeFi<span class="sr">'), 'its one h1 names the page, in the place of the front page’s');
+ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h">SPX6900, <span class="tt-w2">private and paid<\/span><\/h1>/.test(page) && !page.includes('Private DeFi<span class="sr">'), 'its one h1 names the page, in the place of the front page’s');
 ok(!/data-hx="(?:shield|send|bridge|earn):/.test(read('spx/hero.html')) && !/spx-other|spx-ops|spx-tick|spx-flip|spx-roster|spx-law|spx-links/.test(read('spx/hero.html') + read('spx/below.html')), 'none of the old parts: no V1 moves, ticker, wordmark card, roster, commandments or links');
 const parts = read('spx/hero.html') + read('spx/below.html'), AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c';
 const addrs = new Set((parts.match(/0x[0-9a-fA-F]{40}/g) || []).map((a) => a.toLowerCase()));
@@ -65,7 +65,7 @@ const site = [...new Set([...page.matchAll(/(?:src|href)="(\/spx\/[^"?]+|\/fonts
 ok(site.length >= 4 && site.every((f) => existsSync(join(DAPP, f))), `every file the page names under /spx/ and /fonts/ is there (${site.length})`);
 const css = read('spx/spx.css');
 const cssFiles = [...css.matchAll(/url\('(\/[^')?]+)'\)/g)].map((m) => m[1]);
-ok(cssFiles.length >= 4 && cssFiles.every((f) => existsSync(join(DAPP, f))), `and every file its stylesheet names (${cssFiles.length})`);
+ok(cssFiles.length >= 1 && cssFiles.every((f) => existsSync(join(DAPP, f))), `and every file its stylesheet names (${cssFiles.length})`);
 ok(new RegExp(`<link rel="stylesheet" href="/spx/spx\\.css\\?cb=[0-9a-f]{8}">`).test(page), 'the stylesheet is linked with its cache token');
 const preludes = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((x) => x && !x.startsWith('@') && !/^(?:\d+%|from|to)$/.test(x));
 const splitTop = (x) => { const o = []; let d = 0, c = ''; for (const ch of x) { if (ch === '(' || ch === '[') d++; if (ch === ')' || ch === ']') d--; if (ch === ',' && !d) { o.push(c); c = ''; } else c += ch; } return [...o, c]; };
@@ -114,7 +114,12 @@ const name = (p) => p.evaluate(() => document.getElementById('aeon-name')?.textC
   ok(n0 && n1 && n0 !== n1, `the piece turns to the next by itself (${n0} > ${n1})`);
   await p.hover('#aeon-stage'); await p.waitForTimeout(300); const h0 = await name(p); await p.waitForTimeout(9500); const h1 = await name(p);
   ok(h0 === h1 && await p.evaluate(() => document.querySelectorAll('#aeon-stage img').length === 1), `and holds while the pointer is on it (${h0})`);
-  ok(await p.evaluate((a) => { const c = document.querySelector('.spx-side .spx-ca'); return !!c && c.textContent.includes(a) && c.querySelector('a')?.href === `https://etherscan.io/token/${a}`; }, SPX), 'SPX’s address sits under the piece, linked to Etherscan');
+  ok(await p.evaluate((a) => { const c = document.querySelector('.spx-side .tt-ca'); return !!c && c.textContent.includes(a) && c.querySelector('a')?.href === `https://etherscan.io/token/${a}`; }, SPX), 'SPX’s address sits beside the piece, linked to Etherscan');
+  // the shared Tide look, with the piece still crisp and in its brackets
+  const look = () => p.evaluate(() => { const g = (s, k, e) => getComputedStyle(document.querySelector(s), e)[k]; return { ground: g('html', 'backgroundColor'), h1: g('#hero-h', 'fontFamily'), px: g('.spx-art-stage > img', 'imageRendering'), br: g('.spx-art', 'backgroundImage', '::after'), r: g('#tide .tide', 'borderRadius') }; });
+  const lt = await look(); await p.emulateMedia({ colorScheme: 'dark' }); const dk = await look();
+  ok(lt.ground === 'rgb(230, 230, 228)' && dk.ground === 'rgb(19, 20, 23)' && /^"?Instrument Serif/.test(lt.h1) && lt.r === '18px', `it wears the Tide pages’ look, light and dark (${lt.ground}, ${dk.ground})`);
+  ok(lt.px === 'pixelated' && /255, 79, 163/.test(lt.br), 'and the piece stays crisp, in Aeon pink brackets');
   ok(bad.length === 0, `no script error and no CSP violation${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }
