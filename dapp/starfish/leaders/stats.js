@@ -78,6 +78,21 @@ export const safeUrl = (u) => { try { const x = new URL(u); return x.protocol ==
 
 // ---- the landing record
 const DAY = 86400;
+export const median = (xs) => { const s = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+// blocks landed per hour over the last `hours` hours (24 by default); null while no landing has a time
+export function landingRate(landings, now, hours = 24) {
+  const timed = landings.filter((l) => l.time != null);
+  if (!timed.length) return null;
+  return timed.filter((l) => l.time > now - hours * 3600).length / hours;
+}
+// the newest `n` landings, newest first, each with the seconds since the landing before it (null when either time is unknown)
+export function recentLandings(landings, n = 8) {
+  const list = [...landings].sort((a, b) => a.height - b.height);
+  return list.slice(-n).map((l, i, a) => {
+    const prev = i > 0 ? a[i - 1] : list[list.length - a.length - 1];
+    return { ...l, since: prev && prev.time != null && l.time != null ? Math.max(0, l.time - prev.time) : null };
+  }).reverse();
+}
 // landings: [{ height, by, time }] in any order, `now` in seconds. Counts per leader over 24 h, 7 d and all time; the last landing; the share of all landings;
 // the average and the longest gap between landings (all time and over the last 7 days); the landings that have no time yet are counted but not placed in a window.
 export function landingRecord(landings, now) {
@@ -96,7 +111,7 @@ export function landingRecord(landings, now) {
   const total = list.length;
   const rows = [...per.values()].sort((a, b) => b.all - a.all || (a.by < b.by ? -1 : 1)).map((r) => ({ ...r, share: total ? r.all / total : 0 }));
   const gaps = (xs) => { const t = xs.filter((l) => l.time != null).map((l) => l.time); const g = []; for (let i = 1; i < t.length; i++) g.push(t[i] - t[i - 1]); return g; };
-  const stat = (g) => (g.length ? { avg: g.reduce((a, b) => a + b, 0) / g.length, max: Math.max(...g), n: g.length } : null);
+  const stat = (g) => (g.length ? { avg: g.reduce((a, b) => a + b, 0) / g.length, med: median(g), max: Math.max(...g), n: g.length } : null);
   const d7 = list.filter((l) => l.time != null && l.time > now - 7 * DAY);
   return {
     total, rows,
