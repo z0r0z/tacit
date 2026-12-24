@@ -2,7 +2,7 @@
   var CLASSIC = '/classic.html';
   var TABS = ['wallet', 'holdings', 'transfer', 'discover', 'market', 'pool', 'farms', 'etch', 'factory', 'drops', 'claim',
     'about', 'mixer', 'confidential-pool', 'otc', 'cdp', 'csend', 'cswap', 'earn', 'points'];
-  var PAGES = ['sats', 'secret-sats', 'ceremony', 'tacit-v1', 'tac', 'trade', 'trade/tac', 'teth', 'cbtc', 'vault', 'pay', 'weld/stats', 'weld/keeper', 'pay/eth', 'swap', 'assets', 'rewards', 'bridge', 'discord', 'farm', 'spx',
+  var PAGES = ['sats', 'secret-sats', 'ceremony', 'tacit-v1', 'tac', 'trade', 'trade/tac', 'teth', 'cbtc', 'vault', 'pay', 'weld/stats', 'weld/keeper', 'pay/eth', 'swap', 'assets', 'rewards', 'bridge', 'discord', 'farm', 'spx', 'pepe', 'bold',
     'govern', 'gov', 'etch', 'nodes', 'fast', 'btc', 'help', 'build', 'shop', 'vanity', 'face', 'tasks', 'relay', 'splitter', 'recover', 'prove', 'chain', 'praxis', 'praxis/signet', 'starfish', 'starfish/docs', 'starfish/wallet', 'starfish/app', 'zombi', 'docs/btc', 'docs/chain'];
   var CLASSIC_HASH = /^#(?:(?:tab|recv|claim|dclaim|gate|tacit-invoice|amm)=|amm-?ceremony$)/;
   var CLASSIC_QUERY = ['ceremony', 'coordinator', 'amm', 'ammceremony'];
@@ -26,7 +26,7 @@
     if (seg === 'vault/btc') return away('/vault/' + q + (h && h !== '#' ? h : '#btc'));
     if (PAGES.indexOf(seg) !== -1 && !/\/$/.test(path)) return away('/' + seg + '/' + q + h);
     if (seg === 'classic') return away(CLASSIC + q + h);
-    if (seg === 'tac' || seg === 'spx') return;
+    if (seg === 'tac' || seg === 'spx' || seg === 'pepe' || seg === 'bold') return;
     if (TABS.indexOf(seg) !== -1) {
       if (h) return away(CLASSIC + q + h);
       var qs = new URLSearchParams(q), aid = qs.get('aid') || '', lane = qs.get('lane') || '', tab = '#tab=' + seg;

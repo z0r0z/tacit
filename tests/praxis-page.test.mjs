@@ -199,7 +199,7 @@ console.log('what a shared link looks like');
 
 console.log('closed as shipped: no banner on the landing page, and the page is closed before any script has read anything');
 {
-  ok(!['index.html', 'tac/index.html', 'spx/index.html'].some((p) => /class="pxb"/.test(frontPage(join(DAPP, p)))), 'the front page and the pages built from it no longer ask anyone to contribute');
+  ok(!['index.html', 'tac/index.html', 'spx/index.html', 'pepe/index.html'].some((p) => /class="pxb"/.test(frontPage(join(DAPP, p)))), 'the front page and the pages built from it no longer ask anyone to contribute');
   const shipped = readFileSync(join(DAPP, 'praxis/index.html'), 'utf8');
   const copy = JSON.parse(readFileSync(join(DAPP, 'praxis/transcript.json'), 'utf8'));
   ok(/<html lang="en" data-closed>/.test(shipped) && copy.closed === true && shipped.includes(`<b id="done-file">phase2-${copy.head_index}</b>`) && shipped.includes(copy.head_sha256), `the shipped page and its saved transcript agree on phase2-${copy.head_index}`);

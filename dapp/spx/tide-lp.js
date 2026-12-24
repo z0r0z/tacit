@@ -35,7 +35,7 @@ export const SIGS = Object.freeze({
   zapInEth: 'zapInEth((bytes32,uint256,uint256,bytes32,address))', zapInToken: 'zapInToken((bytes32,uint256,uint256,bytes32,address),uint256)',
   zapInTokenPermit2: 'zapInTokenPermit2((bytes32,uint256,uint256,bytes32,address),uint256,uint256,uint256,bytes)', errNotSettler: 'NotSettler()',
   // the LpDepositZap's immutables (contracts/starfish/src/LpDepositZap.sol): what a page checks before it offers to deposit LP tokens
-  pools: 'pools(bytes32)',
+  pools: 'pools(bytes32)', owed: 'owed(bytes32,address)',
   lpZapChain: 'CHAIN()', lpZapAsset: 'ASSET()', lpZapLp: 'LP()', lpZapWrapper: 'WRAPPER()', lpZapPermit2: 'PERMIT2()',
 });
 // the selectors a page calls with, set once from the signatures (the module has no hash of its own: `keccak` is the page's)
@@ -259,14 +259,18 @@ export async function leave({ wallet, slot, plan, pub, onStage, confirm, storage
     if (!rows.some(mine)) return;
     writeExits(pub, sent ? rows.map(x => mine(x) ? { ...x, state: 'sent' } : x) : rows.filter(x => !mine(x)), storage);
   };
-  // After the wallet starts posting, even an error can follow acceptance. A
-  // different tab may already have reconciled and retired the spend proof.
-  let posting = false;
-  const beforePost = () => { requireSaved(); posting = true; };
+  // A proof may be recovered later. Once posting starts, even a cancellation
+  // message can follow acceptance. Keep the box in either case.
+  let keepBox = false;
+  const stage = (st, info) => {
+    if (st === 'proof' || st === 'accepted') keepBox = true;
+    onStage?.(st, info);
+  };
+  const beforePost = () => { requireSaved(); keepBox = true; };
   try {
-    await wallet.send(slot.id, plan.units, plan.box, { onStage, confirm, beforePost, ...(timeoutMs != null ? { timeoutMs } : {}) });
+    await wallet.send(slot.id, plan.units, plan.box, { onStage: stage, confirm, beforePost, ...(timeoutMs != null ? { timeoutMs } : {}) });
   } catch (e) {
-    if (!posting && (e?.said || e?.code === 4001 || /Nothing was sent|Cancelled/.test(String(e?.message || e)))) update(false);
+    if (!keepBox) update(false);
     throw e;
   }
   update(true);
@@ -290,13 +294,32 @@ export async function sendPrivate({ wallet, slot, units, to, onStage, confirm, t
 }
 
 /// Whether an exit may be settled now, by asking Ethereum to run the settle from `from` (read only). → { ok, late, why }
-export async function canSettle({ c, slot, rec, from, now = Math.floor(Date.now() / 1000), sel }) {
+/// When Ethereum will not run it, what is waiting for the box says why: nothing there yet (or paid), or a price past the exit's limit.
+export async function canSettle({ c, dep = null, slot, rec, from, now = Math.floor(Date.now() / 1000), sel }) {
   const t = exitTerms(rec), late = BigInt(now) > t.deadline;
   try { await c.rpc('eth_call', [{ from, to: slot.exitBoxes, data: settleData(t, sel) }, 'latest']); return { ok: true, late, why: '' }; }
   catch (e) {
     const m = String(e?.message || e?.data || e || '');
     if (m.includes(sel.errNotSettler) || /NotSettler/.test(m)) return { ok: false, late, why: 'This account may not settle this payout before its deadline.' };
-    return { ok: false, late, why: late ? 'Nothing has reached the box yet, or it has been paid.' : 'The exit has not reached its box yet: a block has to take it in first.' };
+    // what the box holds, plus what the chain has credited it and the settle collects first (unread: the plain answer below)
+    const word0 = async (to, data) => { try { return asWord(await c.read(to, data)); } catch { return null; } };
+    const [held, owed] = await Promise.all([
+      word0(slot.wrapper, `0x${sel.balanceOf}${addrWord(rec.box)}`),
+      dep?.chain && sel.owed ? word0(dep.chain, `0x${sel.owed}${word(slot.id)}${addrWord(rec.box)}`) : Promise.resolve(0n),
+    ]);
+    if (held == null || owed == null) return { ok: false, late, why: late ? 'Nothing has reached the box yet, or it has been paid.' : 'The exit has not reached its box yet: a block has to take it in first.' };
+    if (held + owed === 0n) {
+      if (rec.state === 'making') return { ok: false, late, empty: true, why: 'Nothing has reached this box, and this exit was never confirmed as sent. If your balance did not go down, it was not sent: FORGET it.' };
+      return { ok: false, late, empty: true, why: late ? 'This box is empty: it has been paid, or its exit never landed. FORGET it once you have your payout.' : 'The exit has not reached its box yet: a block has to take it in first.' };
+    }
+    if (!late && t.kind !== KIND.lp) {
+      const q = await word0(slot.zap, `0x${sel.quoteOut}${word(held + owed)}${word(t.kind)}`);
+      if (q != null && q < t.minOut) {
+        const at = new Date(Number(t.deadline) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return { ok: false, late, priced: true, why: `The price has moved past this exit's limit, so it would pay less than its minimum. Try again when the price comes back, or settle after ${at}: then it pays as LP, with no price limit.` };
+      }
+    }
+    return { ok: false, late, why: 'Ethereum would not run this settle just now. Try again in a moment.' };
   }
 }
 /// Has the reader's wallet on Ethereum mainnet before anything is signed or sent: asks it to switch when it is on another network, and says in plain words when it will not.

@@ -101,6 +101,21 @@ test('Tide keeps exits across a late cancellation message and refuses to reuse t
   assert.deepEqual(exitTerms(readExits(pub)[0]), terms);
 });
 
+test('Tide preserves the box after proof or acceptance even if a later callback reports cancellation', async () => {
+  for (const stage of ['proof', 'accepted']) {
+    store.clear();
+    const info = { attempt: 1 };
+    const wallet = { send: async (_, __, ___, opts) => opts.onStage(stage, info) };
+    const onStage = (name, detail) => {
+      assert.equal(name, stage);
+      assert.equal(detail, info);
+      throw Object.assign(Error('Cancelled. Nothing was sent.'), { code: 4001 });
+    };
+    await assert.rejects(leave({ wallet, slot, plan, pub, onStage }), /Cancelled/);
+    assert.deepEqual(exitTerms(readExits(pub)[0]), terms);
+  }
+});
+
 test('a payout requires durable terms both before sending and before posting', async () => {
   store.clear();
   let sends = 0, posts = 0;

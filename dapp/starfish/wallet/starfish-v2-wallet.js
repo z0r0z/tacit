@@ -51,6 +51,10 @@ const assetWord = (id) => word(id);
 // a deployment that names its own assets (the Tide Pool's four slots) reads and shows those, not Starfish's
 const assetList = () => cfg.assets || V2_ASSETS;
 const tokenName = (id) => (cfg.assets || V2_ASSETS).find((x) => x.id === id)?.symbol || `asset ${id}`;
+// a value unit is 1e10 of an asset's smallest unit: 1e-8 of an 18-decimal token, but far less of a wrapped LP slot
+// (`decimals` 22 makes a unit 1e-12 LP), so a message that names an amount reads the asset's own decimals
+const unitDecimals = (id) => { const d = assetList().find((x) => x.id === Number(id))?.decimals; return Number.isInteger(d) && d >= 10 ? d - 10 : VALUE_DECIMALS; };
+const assetValue = (id, units, max) => { const d = unitDecimals(id); return formatUnits(units, d, d === VALUE_DECIMALS ? (max ?? 8) : d); };
 const now = () => Math.floor(Date.now() / 1000);
 const json = (x) => { try { return JSON.parse(x); } catch { return []; } };
 
@@ -2123,7 +2127,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
   // a deposit must buy more than its fee (the wallet refuses one that does not): said before anything is asked of the user
   const shares = terms.bought(value, depositRoomBps());
-  if (shares <= fee) throw said(`The amount is too small for the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
+  if (shares <= fee) throw said(`The amount is too small for the ${assetValue(asset, terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
   const { units: feeUnits } = checkFee(terms, asset, fee, value, options);
   // paying with ETH: priced before anything is proven, so the most it can cost is in what the user confirms
   let swapMax = null;
@@ -2399,7 +2403,7 @@ async function zapDeposit(wallet, asset, units, options = {}) {
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
   const shares = terms.bought(value, depositRoomBps());
-  if (shares <= fee) throw said(`The amount is too small for the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee. Nothing was sent.`);
+  if (shares <= fee) throw said(`The amount is too small for the ${assetValue(asset, terms.paidOut(fee))} ${tokenName(asset)} node fee. Nothing was sent.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
   let via = null, permit = null;
   if (lp) {
@@ -2573,7 +2577,7 @@ async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   const shares = terms.bought(value, 0n);
   const held = BigInt(wallet.balance(Number(asset)));
   if (held === 0n) throw said(`You have 0 ${tokenName(asset)} privately. Nothing was sent.`);
-  if (shares + fee > held) throw said(`That is more than your private ${tokenName(asset)} with the fee. You have ${formatValue(terms.paidOut(held), 6)}. Nothing was sent.`);
+  if (shares + fee > held) throw said(`That is more than your private ${tokenName(asset)} with the fee. You have ${assetValue(asset, terms.paidOut(held), 6)}. Nothing was sent.`);
   const { units: feeUnits, dynamic, useDefault } = checkFee(terms, asset, fee, value, options);
   const typed = /^0x[0-9a-f]{40}$/i.test(raw);
   if (typed) { checkTypedAddress(raw); await assertPayable(raw); }
@@ -3928,7 +3932,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const terms = termsFor(id, chain.pool, chain.shares), f = feeEntry(feeQuote, id);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
   const shares = terms.bought(value, depositRoomBps());
-  if (shares <= fee) throw said(`The amount is too small for the ${formatValue(terms.paidOut(fee))} ${tokenName(id)} node fee.`);
+  if (shares <= fee) throw said(`The amount is too small for the ${assetValue(id, terms.paidOut(fee))} ${tokenName(id)} node fee.`);
   const { units: feeUnits } = checkFee(terms, id, fee, value, options);
   await confirmSpend(options, { kind: 'complete-box', uncertain: uncertainDeposit(wallet, id), asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
   const epoch = await boxEpoch(wallet, i, id, options.read);
