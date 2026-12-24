@@ -169,7 +169,7 @@ await check('EXIT: the payout box comes from slot 2\'s exit boxes, the private e
   assert.equal(id, 2); assert.equal(units, 1000n); assert.match(to, /^0x[0-9a-f]{40}$/);
   assert.ok(reads.some((r) => r[0] === 'read' && r[1] === S2.exitBoxes && r[2] === sel.boxOf), 'the box was asked of slot 2\'s exit boxes');
   const recs = L.readExits(PUB, globalThis.localStorage); assert.equal(recs.at(-1).slot, 2); assert.equal(recs.at(-1).box, to);
-  assert.ok(btn(root, 'SETTLE'), 'the exit waits to be settled');
+  assert.ok(btn(root, 'SETTLE ONCE IT LANDS')?.disabled, 'the exit is listed, and cannot be settled before its block lands');
 });
 await check('the in-flight list shows slot 2\'s spends only: a slot-1 deposit filed by the SPX page is not shown here', async () => {
   const w = root.querySelector('[data-tide-wait]'), before = w.querySelectorAll('.td-wait-row').length;

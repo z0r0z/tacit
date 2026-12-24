@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=adb23e64"></script>
+<script src="/front-route.js?cb=eb5d131e"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=b9646586" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -38,7 +38,7 @@
 <!-- preload:begin -->
 <link rel="modulepreload" href="/lander/lander.js?cb=8cfae66e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/main.js?cb=bdc8537f">
+<link rel="modulepreload" href="/front/main.js?cb=f0d99fe8">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -76,7 +76,7 @@
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=28207241">
+<link rel="modulepreload" href="/portfolio.js?cb=519af5a7">
 <link rel="modulepreload" href="/px-strip.js?cb=a9d5dc44">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
@@ -104,7 +104,7 @@
 <link rel="modulepreload" href="/private-route.js">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
-<link rel="modulepreload" href="/swap/card.js?cb=ba60ae35">
+<link rel="modulepreload" href="/swap/card.js?cb=8b5ba7d8">
 <link rel="modulepreload" href="/trade/wallet.js?cb=91ef0c11">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -1254,7 +1254,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   & .lv .tape { grid-column: 1 / -1; margin-top: 0; }
   & .fms-w { display: block; font-size: 13px; color: color-mix(in srgb, var(--mute) 80%, transparent); }
   & .as { padding-top: 120px; }
-  & .as-l { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px; margin: 36px 0 0; padding: 0; list-style: none; }
+  & .as-l { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 40px; margin: 36px 0 0; padding: 0; list-style: none; }
   & .as-l li { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   & .as-c { display: block; width: 150px; max-width: 100%; aspect-ratio: 1; margin-left: -8px; }
   & .as-l h3 { margin: 14px 0 0; font: 400 28px/1.1 var(--serif); letter-spacing: -.02em; }
@@ -3035,7 +3035,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=b06bf4e7">
-<script type="module" src="/chrome.js?cb=63f4ecf5"></script>
+<script type="module" src="/chrome.js?cb=c5f679d5"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -3335,9 +3335,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <h2 id="as-h">What you can hold</h2>
     <ul class="as-l">
       <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/trade/tac/?src=lander" title="TAC’s price and chart">TAC</a></h3><p>Private money, born on Bitcoin. 21 million, fixed for good.</p><button type="button" data-hx="swap:ether:tac">Buy TAC <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>Private ETH, on Ethereum or Bitcoin.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
-      <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
+      <li hidden><canvas class="as-c" data-coin="teth" aria-hidden="true"></canvas><h3>tETH</h3><p>Private ETH, on Ethereum or Bitcoin.</p><button type="button" data-hx="shield:ether:defi">Shield ETH <span aria-hidden="true">→</span></button></li>
+      <li hidden><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
+      <li hidden><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
       <li data-tile="txbtc"><canvas class="as-c" data-coin="txbtc" aria-hidden="true"></canvas><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
     </ul>
     <h3 class="as-th">In the Tide Pool <em>the quantum-resistant privacy pool for liquidity</em></h3>
@@ -3576,7 +3576,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=8cfae66e"></script>
-<script type="module" src="/front/main.js?cb=bdc8537f"></script>
+<script type="module" src="/front/main.js?cb=f0d99fe8"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
 <script type="module" src="/front/coins.js?cb=75022b6a"></script>

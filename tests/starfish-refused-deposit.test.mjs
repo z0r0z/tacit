@@ -74,3 +74,78 @@ test('4: a spend another leader\'s block took in reads as landed in that block, 
   assert.match(html, /Landed in block 412 \(a block by another Starfish leader\)/);
   assert.doesNotMatch(html, /could not confirm/);
 });
+
+const HOUR = 3600_000;
+const oldRow = (id, body, more = {}) => ({ ...depositRow(id, body), acceptedAt: Date.now() - 30 * HOUR, ...more });
+const stages = async () => { const seen = []; const out = await T.reconcilePending(wallet, { onStage: (stage) => seen.push(stage) }); return { out, seen }; };
+test('3: an old deposit that never reached Ethereum stops waiting, whatever the leader says, and is not posted again', async () => {
+  for (const [n, said] of [[null, 'missing'], [{ id: 'u', status: 'queued' }, 'queued']]) {
+    store = new Map(); held = false; receipt = n && { ...n, id: said };
+    store.set('tacit-v2-pending:beef', JSON.stringify([oldRow(said, said === 'missing' ? '56' : '57')]));
+    const first = await stages();
+    assert.deepEqual(first.seen, ['dropped'], said);
+    assert.equal(first.out.length, 0, said);
+    assert.equal(rows()[0].shelved, true, 'the bytes are kept');
+    const next = await stages();
+    assert.deepEqual([next.seen, next.out.length], [[], 0], 'said once, and never reposted');
+  }
+});
+test('3: a shelved deposit comes back once the contract holds it', async () => {
+  store = new Map(); held = true; receipt = { id: 'late', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([oldRow('late', '58', { shelved: true })]));
+  const { out } = await stages();
+  assert.equal(out.length, 1);
+  assert.equal(rows()[0].shelved, false);
+});
+test('3: a deposit younger than the wait is left alone', async () => {
+  store = new Map(); held = false; receipt = { id: 'new', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([depositRow('new', '59')]));
+  const { out, seen } = await stages();
+  assert.deepEqual([out.length, seen], [1, []]);
+});
+test('3: a sent deposit is not shelved where its transaction cannot be looked up', async () => {
+  store = new Map(); held = false; receipt = { id: 'sent', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([oldRow('sent', '5a', { txHash: '0x' + '11'.repeat(32) })]));
+  const { out, seen } = await stages();
+  assert.deepEqual([out.length, seen], [1, []]);
+});
+
+test('4: the note is said by the first pass with a listener, even after a silent one shelved the row, and only once', async () => {
+  store = new Map(); held = false; receipt = { id: 'q', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([oldRow('q', '5b')]));
+  await T.reconcilePending(wallet);                                              // as the wallet opens: nobody listens
+  assert.equal(rows()[0].shelved, true);
+  assert.deepEqual((await stages()).seen, ['dropped']);
+  assert.deepEqual((await stages()).seen, []);
+});
+test('4: a card row for a shelved deposit is over: not arriving, and dismissible', () => {
+  const row = { id: 'q', kind: 'deposit', asset: 2, units: '5', state: 'sent', marks: {} };
+  assert.equal(T.standing(row, { shelved: true, onChain: false }).state, 'gone');
+  assert.equal(T.standing({ ...row, state: 'reclaimable' }, undefined).state, 'gone', 'no record to take it back with');
+  assert.equal(T.standing({ ...row, state: 'reclaimable', mined: true }, undefined).state, 'reclaimable');
+  assert.equal(T.standing(row, undefined).state, 'sent');
+  assert.equal(T.standing({ ...row, state: 'landed' }, { shelved: true }).state, 'landed');
+});
+test('4: a wait with no transaction and no deposit on the contract is not said to be in line', () => {
+  const card = U.progressPanel('', { stage: 'accepted', kind: 'deposit', onChain: false, acceptedAt: Date.now() - 60_000, estimateSeconds: 600 }, { state: {}, fee: {} });
+  assert.match(card, /Waiting for your deposit on Ethereum/);
+  assert.doesNotMatch(card, /in line|Landing in about/);
+});
+
+test('5: a deposit the contract holds, whose row was never drawn, gets its card row from the saved spend', async () => {
+  const activity = () => JSON.parse(store.get('tacit-v2-activity:beef') || '[]');
+  const saved = { ...depositRow('r1', '9a'), payload: '0x' + 'cd'.repeat(500), asset: 2, amount: '900', lands: '880' };
+  store = new Map(); held = false; receipt = { id: 'r1', status: 'queued' };
+  store.set('tacit-v2-pending:beef', JSON.stringify([saved]));
+  await T.reconcilePending(wallet);
+  assert.equal(activity().length, 0, 'not on Ethereum yet: no row');
+  store = new Map(); held = true;
+  store.set('tacit-v2-pending:beef', JSON.stringify([{ ...saved, reclaim: { ...saved.reclaim, body: '0x' + '9b'.repeat(32) } }]));
+  await T.reconcilePending(wallet);
+  await T.reconcilePending(wallet);
+  assert.deepEqual(activity().map((r) => [r.id, r.kind, r.asset, r.units, r.mined, r.txHash]), [['r1', 'deposit', 2, '880', true, null]], 'one row, with what lands private');
+  const own = [{ ...activity()[0], txHash: '0x' + '34'.repeat(32), units: '881' }];
+  store.set('tacit-v2-activity:beef', JSON.stringify(own));
+  await T.reconcilePending(wallet);
+  assert.deepEqual(activity(), own, 'a row the page drew itself is left as it is');
+});

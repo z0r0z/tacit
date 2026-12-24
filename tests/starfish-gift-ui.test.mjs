@@ -589,6 +589,23 @@ await check('claimer: a gift held in several notes says one move takes part of i
   assert.match(text(root), /one move takes up to 6\.99995 ETH.* Claim again for the rest/);
 });
 
+await check('claimer: a claim the leader takes and then refuses is not called claimed, and the link goes back', async () => {
+  const back = [];
+  const { w, env, root, got } = setup({ connected: false, over: { undone: (hash) => back.push(hash) } });
+  const { gift, hash } = await giftLink(w);
+  gift.adapter.refuse = true;
+  UI.mountClaimGift(root, env, hash);
+  await until(() => root.querySelector('.sfg-big')?.textContent === '2 ETH', 'the gift');
+  click(btn(root, 'Another address'));
+  type(root.querySelector('input[aria-label="Where to send it"]'), '0x' + 'cd'.repeat(20));
+  click(btn(root, 'Claim'));
+  await until(() => /refused this claim/.test(text(root)), 'the refusal is said');
+  assert.doesNotMatch(text(root), /Claimed\. It reaches/);
+  assert.equal(got.dones, 1, 'the link had left the address bar');
+  assert.deepEqual(back, [hash], 'and it is put back');
+  assert.ok(btn(root, 'Claim'), 'the claim is offered again');
+});
+
 await check('claimer: a claim that fails shows the reason, keeps the gift, and reads what is there again', async () => {
   const { w, env, root, got } = setup({ connected: false });
   const { gift, hash } = await giftLink(w);

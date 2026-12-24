@@ -94,7 +94,7 @@ function rig({ chain, headEth = null, cache = null, failAt = null, TACPon = fals
   ok(chip({ young: false, apy: 0.0004 }).s.includes('<0.1%') && chip({ young: false, apy: 0.37 }).s.includes('>37%<'), 'a very small figure is under 0.1%, a large one is rounded');
   ok(chip(null) === '' && chip({ young: true, apy: null, ppm: 5000 }) === '' && chip({ young: false, apy: 0 }) === '', 'no figure, a young chain, or a zero one: no chip');
 }
-ok(/const view = html`\$\{fmsGrp\('TAC rollup v1', chainChip\(\)\)\}\$\{fmsGrp\('Precision pool', shown\.map\(/.test(src), 'the row is grouped by where the yield is earned and the chain’s chip comes first, before the farms');
+ok(/const view = html`\$\{fmsGrp\('Tide Pool', tideChips\(\)\)\}\$\{fmsGrp\('TAC rollup v1', chainChip\(\)\)\}\$\{fmsGrp\('Precision pool', shown\.map\(/.test(src), 'the row is grouped by where the yield is earned and the two chains’ chips come first, before the farms');
 ok(/el\.classList\.toggle\('on', shown\.length > 0 \|\| !!chainChip\(\) \|\| !!view\.s\.includes\('fms-g'\)\)/.test(src), 'the row shows for the chip alone, or for the Starfish chips alone');
 ok(/FMS_SHOWN = chips\.filter\(\(c\) => !c\.off\);[\s\S]{0,200}fmsPaint\(\);/.test(src), 'the farms draw through the same function, so the chip is not lost when they load');
 console.log(`\n${pass} passed, ${fail} failed`);
