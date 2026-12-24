@@ -7,9 +7,35 @@ const ease = (v) => (v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2);
 /** A mark's colour at full strength: how dark a glyph is comes from the light on the coin. */
 const bright = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), k = 255 / Math.max(...c); return `rgb(${c.map((v) => Math.round(v * k)).join()})`; };
 /** The mark's strokes, off the symbol, on the coin's face: the symbol's ring is the coin's own rim, so it is left out. */
-const painter = (id) => (ctx, size) => {
-  ctx.translate(size / 2, size / 2); ctx.scale(6.4, 6.4); ctx.translate(-16, -16);
+const hex6 = (h) => (h.length === 4 ? `#${[...h.slice(1)].map((c) => c + c).join('')}` : h);
+/* On a light page a coin's canvas is shown through the sheets' filter (invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72): the hue kept, light and dark swapped), so a
+   mark in one colour reads as ink on paper. A logo has lights and darks of its own, which that would swap: there each of its colours is painted as the colour the filter
+   turns into it (`before`), deepened a little because glyphs cover only part of a cell. The numbers are that filter's: change them together. */
+const LIGHT = matchMedia('(prefers-color-scheme: light)'), DEEP = 0.62;
+const HUE = [[-0.574, 1.43, 0.144], [0.426, 0.43, 0.144], [0.426, 1.43, -0.856]], UNSAT = ((k) => [[0.213 + 0.787 * k, 0.715 - 0.715 * k, 0.072 - 0.072 * k], [0.213 - 0.213 * k, 0.715 + 0.285 * k, 0.072 - 0.072 * k], [0.213 - 0.213 * k, 0.715 - 0.715 * k, 0.072 + 0.928 * k]])(1 / 1.5);
+const by = (m, [r, g, b]) => m.map((row) => row[0] * r + row[1] * g + row[2] * b);
+const before = (hex) => `rgb(${by(HUE, by(UNSAT, [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) * DEEP / 0.72))).map((v) => Math.round(255 * Math.min(1, Math.max(0, 1 - v)))).join()})`;
+const painter = (id, logo) => (ctx, size) => {
+  ctx.translate(size / 2, size / 2);
   ctx.lineCap = ctx.lineJoin = 'round';
+  // data-logo: the coin is struck with the asset's own logo, the filled shapes of its #tk- symbol, inside the rim and each in its own colour.
+  // What the logo draws in black is cut out of the rest, so its lines read as the coin's dark ground. On a light page the ground is the paper: there what the logo
+  // draws in white is cut out, and its black lines are struck (in the white the page's filter turns to black)
+  const own = logo && document.getElementById(`tk-${id}`);
+  if (own && own.querySelector('path[fill]')) {
+    const paper = LIGHT.matches;
+    ctx.scale(4.95, 4.95); ctx.translate(-16, -16);
+    for (const p of own.querySelectorAll('path[fill]')) {
+      const fill = p.getAttribute('fill'), d = new Path2D(p.getAttribute('d')), dark = /^(black|#000|#000000)$/i.test(fill), white = /^(white|#fff|#ffffff)$/i.test(fill), cut = paper ? white : dark;
+      ctx.globalCompositeOperation = cut ? 'destination-out' : 'source-over';
+      ctx.fillStyle = ctx.strokeStyle = cut ? '#000' : paper ? (dark ? '#fff' : before(hex6(fill))) : bright(hex6(fill));
+      ctx.fill(d);
+      if (dark) { ctx.lineWidth = 0.42; ctx.stroke(d); }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    return;
+  }
+  ctx.scale(6.4, 6.4); ctx.translate(-16, -16);
   // a coin whose icon is its own logo (an image, or filled shapes) keeps its drawn mark for the glyphs under #gm-
   for (const p of (document.getElementById(`gm-${id}`) || document.getElementById(`tk-${id}`))?.querySelectorAll('path') || []) {
     const of = (name) => p.getAttribute(name) ?? p.closest(`g[${name}]`)?.getAttribute(name);
@@ -21,12 +47,12 @@ const painter = (id) => (ctx, size) => {
 async function start() {
   const [{ createStage, mul, rotX, rotY }, { coinSolid }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/lander/coin-solid.js?cb=ac633d01')]);
   const coins = boxes.map((canvas, i) => {
-    const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid: 1.5 }), body = coinSolid(stage, painter(canvas.dataset.coin));
-    const me = { canvas, stage, i, from: 0, seen: false, over: false, last: 0, width: 0 };
+    const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid: Number(canvas.dataset.grid) || 1.5 }), strike = () => coinSolid(stage, painter(canvas.dataset.coin, 'logo' in canvas.dataset));
+    const me = { canvas, stage, i, from: 0, seen: false, over: false, last: 0, width: 0, body: strike(), strike, logo: 'logo' in canvas.dataset };
     me.scene = { T: 1, draw(F) {
       F.fieldLevel = 0;
       const now = me.now / 1000, v = me.from ? Math.min(1, Math.max(0, (me.now - me.from) / TURN)) : 1;
-      F.solid({ ...body, view: { m: mul(rotX(-0.12 + 0.04 * Math.sin(now * 0.7 + i)), rotY(TAU * (ease(v) - 1) + 0.3 * Math.sin(now * 0.55 + i * 0.9))), cx: 480, cy: 270, scale: 1 }, fade: 1 });
+      F.solid({ ...me.body, view: { m: mul(rotX(-0.12 + 0.04 * Math.sin(now * 0.7 + i)), rotY(TAU * (ease(v) - 1) + 0.3 * Math.sin(now * 0.55 + i * 0.9))), cx: 480, cy: 270, scale: 1 }, fade: 1 });
     } };
     canvas.closest('li').addEventListener('pointerenter', () => spin(me));
     return me;
@@ -52,6 +78,8 @@ async function start() {
   for (const c of coins) { sized.observe(c.canvas); near.observe(c.canvas); }
   document.addEventListener('visibilitychange', wake);
   STILL.addEventListener('change', wake);
+  // a logo coin is struck for the page's ground: struck again when the ground changes
+  LIGHT.addEventListener('change', () => { for (const c of coins) if (c.logo) { c.body = c.strike(); c.last = 0; } wake(); });
 }
 
 if (boxes.length) {

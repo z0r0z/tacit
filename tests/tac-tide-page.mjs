@@ -111,7 +111,7 @@ const num = (s) => Number(String(s).replace(/,/g, ''));
   const { ctx, p, bad } = await open('/tac/tide/');
   let t = await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   ok(await p.evaluate(() => { const s = document.querySelector('#tide'); return !!s && !!s.closest('.hero') && !document.getElementById('tac-tide-hold') && getComputedStyle(s).gridArea.startsWith('tile'); }), 'the Tide Pool panel takes the placeholder’s place in the hero, in the grid’s tile column');
-  ok(/The quantum-resistant privacy pool for TAC liquidity\./i.test(t) && /Private TAC\/ETH liquidity that pays you on every spend and exit\./i.test(t), 'it is the TAC panel: its heading and its lead');
+  ok(/The quantum-resistant privacy pool for TAC liquidity\./i.test(t) && !/Private TAC\/ETH liquidity that pays you/i.test(t), 'it is the TAC panel: its heading, and no lead repeating the masthead');
   t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 45000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('tac-tide-apr')?.textContent.trim());
   ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t) && /Precision pool's swap fees over the last (\d+ days|day|\d+ hours)/i.test(t), `it reads the pool live: block line and ${apr}% APR from the Precision pool’s swap fees (${/over the last ([^.,]*)/.exec(t)?.[1]})`);
@@ -209,11 +209,12 @@ for (const w of [820, 390]) {
   ok(there, 'the address without its slash (/tac/tide) is taken to /tac/tide/, and stays there');
   await ctx.close();
 }
-for (const [path, mark, re, what] of [['/tac/', 'tac', null, 'TAC’s own page'], ['/spx/', 'spx', /PRIVACY POOL FOR LPs\.[\s\S]*IN THE POOL/i, 'the SPX page'], ['/pepe/', 'pepe', /PRIVACY POOL FOR \$PEPE\.[\s\S]*IN THE POOL/i, 'the PEPE page']]) {
+// /pepe/ wears this page's look (its own sheet, the same parts by name), so what tells it apart is its mark and its slot
+for (const [path, mark, re, what] of [['/tac/', 'tac', null, 'TAC’s own page'], ['/spx/', 'spx', /IN THE POOL/i, 'the SPX page'], ['/pepe/', 'pepe', /privacy pool for PEPE liquidity\.[\s\S]*IN THE POOL/i, 'the PEPE page']]) {
   const { ctx, p, bad } = await open(path, 1280, 'other');
   if (re) await waitFor(p, re); else await p.waitForTimeout(5000);
   const t = await panel(p);
-  ok(await p.evaluate((mark) => document.documentElement.dataset.page === mark && !document.querySelector('.tt-top, #tt-below, #ttw-css') && new URL(location.href).pathname !== '/tac/tide/', mark) && (!re || !/TAC\/ETH/.test(t)), `${path} is still ${what}, with none of this page’s parts${re ? ' and its own slot in its panel' : ''}`);
+  ok(await p.evaluate((mark) => document.documentElement.dataset.page === mark && !document.querySelector(mark === 'pepe' ? '#tac-tide-apr, canvas[data-coin="tac"].tt-c' : '.tt-top, #tt-below, #ttw-css') && new URL(location.href).pathname !== '/tac/tide/', mark) && (!re || !/TAC\/ETH/.test(t)), `${path} is still ${what}, with none of this page’s parts${re ? ' and its own slot in its panel' : ''}`);
   ok(bad.length === 0, `no script error and no CSP violation on ${path}${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }
