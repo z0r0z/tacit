@@ -28,6 +28,7 @@ export const CHROME_PAGES = {
 // 24×24 line drawings, the lander's tabs' hand; drawn by chrome.css (stroke, round caps) unless a glyph is .fill. The tac glyph is the TAC logo's t in its ring, at the logo's proportions (slanted stem, wide high bar, foot sweeping right); assets is a stack of coins. The llama is DefiLlama's mark in one colour
 // (its badge, the llama paler, as the logo has it), the GitHub, X and Discord glyphs are theirs
 const G = {
+  home: '<path d="M4 10.5L12 4l8 6.5V20h-5.5v-6h-5v6H4z"/>',
   tac: '<circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/>',
   assets: '<ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/>',
   pay: '<path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/>',
@@ -70,30 +71,37 @@ const G = {
 const FILLED = new Set(['github', 'x', 'llama', 'discord', 'ethbeat', 'qday']);
 const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : ''} aria-hidden="true">${G[k]}</svg>`;
 
-// The sections of the app, always in the header: what you hold, TAC, DeFi, paying, moving between chains, borrowing, and what there is to claim. A wide
-// header names them, a narrower one shows their glyphs, and on a phone they are the bar at the foot of the window (its fifth entry is the More page).
+// The sections of the app, always in the header: home, what you hold, TAC, DeFi, paying, what there is to claim, and Starfish. A wide header names them, a
+// narrower one shows their glyphs, and on a phone four are the bar at the foot of the window (its fifth entry is the More page). DeFi and Pay hold more
+// than one thing (SUBS: the bridge and borrowing are DeFi's), in a small panel under the pointer or the keyboard's focus; the side menu lists them.
 // DeFi, Pay and Bridge are views of the front page (its card, TAC's page and its sheets, each cut to the one thing); TAC is everything that is
 // TAC's alone, each a page or a view that was already there: its price and markets (the trade page), shielding it, staking it, its bridges and its
 // notes on Bitcoin; Borrow and Rewards are pages of their own. The menu holds the pages no section is, in three named groups: the holder's own
-// (Assets, the Tacit chain's page, Starfish, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
+// (Assets, the Tacit chain's page, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
 // the ways to help build it (Prove is mining, Tasks pay for small jobs, the Praxis ceremony, Govern is where TAC holders signal on proposals). Build and Stats are in every page's footer. TAC's
 // entry opens the trade page, where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page
 // counts and nothing else.
-const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['defi', '/#/defi', 'DeFi'], ['payments', '/#/payments', 'Pay'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow'], ['rewards', '/rewards/', 'Rewards']];
+const MAIN = [['home', '/', 'Home'], ['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['defi', '/#/defi', 'DeFi'], ['payments', '/#/payments', 'Pay'], ['rewards', '/rewards/', 'Rewards'], ['starfish', '/starfish/', 'Starfish']];
+const SUBS = {
+  defi: [['swap', '/#/defi/swap', 'Swap'], ['pools', '/farm/', 'Pools'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow']],
+  payments: [['send', '/#/payments/send', 'Send'], ['request', '/#/payments/request', 'Request'], ['links', '/tac/?v=links#pool/send', 'Send via link']],
+};
 // the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
 const MORE = [
-  ['Yours', [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['starfish', '/starfish/', 'Starfish'], ['pay', '/pay/', 'Pay pool']]],
+  ['Yours', [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['pay', '/pay/', 'Pay pool']]],
   ['Make', [['orders', '/trade/tac/orders/', 'TAC orders'], ['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['face', '/face/', 'FACE'], ['taxis', '/taxis/', 'Taxis']]],
   ['Help build', [['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['praxis', '/praxis/', 'Praxis'], ['govern', '/govern/', 'Govern'], ['crowd', '/crowd/', 'Crowd'], ['qday', '/pq/#qday', 'Q-Day']]],
 ];
 const MORE_ALL = MORE.flatMap(([, l]) => l);
-const BAR = 4;   // how many of the sections the phone's bar holds before More; the rest are first in the menu there
+// the phone's bar, before More; and what it has no room for, first in the menu there
+const BAR = MAIN.slice(1, 5), REST = [...SUBS.defi.slice(2), ...MAIN.slice(5)];
 
 const here = (key, k) => (key === k ? ' aria-current="page"' : '');
 
 export function navHtml(key) {
-  const main = MAIN.map(([k, href, name]) => `<a href="${href}" title="${name}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n    ');
-  const phone = MAIN.slice(BAR).map(([k, href, name]) => `<a class="pr" href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ');
+  const sub = (k) => (SUBS[k] ? `<div class="sn-d" data-of="${k}"><div>${SUBS[k].map(([s, href, name]) => `<a href="${href}"${here(key, s)}>${name}</a>`).join('')}</div></div>` : '');
+  const main = MAIN.map(([k, href, name]) => `<a href="${href}" title="${name}"${here(key, k)}>${svg(k)}<span>${name}</span></a>${sub(k)}`).join('\n    ');
+  const phone = REST.map(([k, href, name]) => `<a class="pr" href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ');
   const more = MORE.map(([g, l]) => `<p class="smg">${g}</p>\n      ${l.map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ')}`).join('\n      ');
   const inMenu = MORE_ALL.some(([k]) => k === key);
   return `<nav class="sn" aria-label="Sections">
@@ -125,8 +133,8 @@ const OUT = [
   ['discord', 'Tacit Discord community', 'https://discord.gg/VxYx9XSBrM'],
 ];
 export function barHtml(key) {
-  const tabs = MAIN.slice(0, BAR).map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n  ');
-  const rest = MAIN.slice(BAR).some(([k]) => k === key) || MORE_ALL.some(([k]) => k === key);
+  const tabs = BAR.map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n  ');
+  const rest = REST.some(([k]) => k === key) || MORE_ALL.some(([k]) => k === key);
   return `<nav class="bn" aria-label="Sections">
   ${tabs}
   <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('more')}<span>More</span></a>

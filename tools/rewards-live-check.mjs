@@ -59,7 +59,7 @@ try {
   // the ways in
   p = await open();
   await p.goto(`${BASE}/`);
-  ok((await p.getAttribute('#air-news', 'href')) === '/rewards/', "the lander's airdrop line links to the rewards page");
+  ok((await p.getAttribute('header.top .sn a[href="/rewards/"]', 'href')) === '/rewards/', 'the header menu links to the rewards page');
   await p.goto(`${BASE}/airdrop`);
   await p.waitForURL('**/rewards/**', { timeout: 15000 }).catch(() => {});
   ok(new URL(p.url()).pathname === '/rewards/', `/airdrop lands on the rewards page (${p.url()})`);

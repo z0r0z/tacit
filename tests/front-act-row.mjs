@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -42,7 +43,7 @@ async function row({ program, retried = false, click = false }) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
-  await page.goto(BASE + '/', { waitUntil: 'commit' });
+  await openCard(page); await page.goto(BASE + '/', { waitUntil: 'commit' });
   await page.waitForSelector('#hx-swap #amt', { timeout: 40000 }).catch(() => {});
   await page.waitForSelector('#act', { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => typeof document.querySelector('#act')?.onclick === 'function', null, { timeout: 40000 }).catch(() => {});
