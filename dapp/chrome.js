@@ -232,8 +232,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   // a row, or a section with what it holds under it: [key, [[key, name?], …]]
   function group(rows) {
     const section = el('div', { className: 'ts-group' });
-    for (const [key, subs] of rows) {
-      const name = add(section, key);
+    for (const [key, subs, title] of rows) {
+      const name = add(section, key, title);
       if (!subs) continue;
       const under = el('div', { className: 'ts-sub' }), list = el('div', {});
       under.setAttribute('role', 'group'); under.setAttribute('aria-label', name);
@@ -245,7 +245,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   // the header's own (Starfish, its last, has the tile at the foot). Swapping, the pools, bridging, borrowing and paying are the front page's card (z, 12-24): no section here
   group([
     ['/'], ['portfolio'], ['tac'],
-    ['rewards'],
+    ['rewards'], ['/shop/', null, 'NFT shop'], ['/prove/'],
   ]);
   const last = el('div', { className: 'ts-group' }), more = el('a', { href: hrefs.menu });
   more.append(source.querySelector('.sm > summary svg').cloneNode(true), el('span', { textContent: 'More' }));
