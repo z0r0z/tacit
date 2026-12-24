@@ -73,9 +73,11 @@ html[data-page="bold"] .bd-panel > :not(.bd-head) { min-width: 0; margin-inline:
 html[data-page="bold"] .bd-panel > div:empty { display: none; }
 html[data-page="bold"] .bd-pane > * { min-width: 0; }
 html[data-page="bold"] .bd-loading { margin-block: 22px 0; font: 500 11px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+/* the drawn panel's height, kept while it is read, so nothing under it moves when it is drawn */
+html[data-page="bold"] .bd-panel:has(> .bd-loading) { align-content: start; min-height: 538px; }
 html[data-page="bold"] .bd-head { display: grid; gap: 10px; margin: 0 0 6px; padding: 18px 22px 20px; background: var(--tt-band); }
 html[data-page="bold"] .bd-head h2 { order: 2; margin: 0; font: 400 clamp(21px, 2vw, 25px)/1.16 var(--serif); letter-spacing: -.015em; color: var(--tt-band-ink); }
-html[data-page="bold"] .bd-state { order: 1; margin: 0; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--tt-band-mute); }
+html[data-page="bold"] .bd-state { order: 1; min-height: 1.2em; margin: 0; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--tt-band-mute); }
 html[data-page="bold"] .bd-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-block: 0; }
 html[data-page="bold"] .bd-stats > div { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 13px 15px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 16px; }
 html[data-page="bold"] .bd-stats > div:last-child { background: var(--tt-tint); border-color: var(--tt-edge); }
