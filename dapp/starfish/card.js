@@ -130,11 +130,17 @@ async function resume() {
   balances();
 }
 
+// Asked at a press that ends in coins: the chime's sound opens while the proof and the wallet take their time, so the chime rings with the coins and the page never stands
+// still for it (reward-pop.js says why a first sound does that).
+function warmCheer() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  import('/reward-pop.js?cb=a1933083').then(({ warmChime }) => warmChime(), () => {});
+}
 // The front page's TAC coins (reward-pop.js), without its points figure.
 function cheer(anchor = $('sfc-go')) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  import('/reward-pop.js?cb=88973dac').then(({ rewardPop, chime }) => {
-    // the coins first, their chime once they are on the screen: a browser takes about 0.2 s to open its sound the first time, and nothing waits for that
+  import('/reward-pop.js?cb=a1933083').then(({ rewardPop, chime }) => {
+    // the coins first, their chime once they are on the screen: where the sound could not be opened ahead (warmCheer), a browser takes about 0.2 s to open it, and the coins do not wait
     rewardPop(anchor, { pts: 1, sound: false });
     const label = document.querySelector('body > .rpop:last-child b');
     if (label) label.style.display = 'none';
@@ -442,6 +448,7 @@ async function goReceive() {
   }
   if (b.index == null) { say('Finish this one in the wallet.', { wallet: true }); return; }
   say('Proving on this device…');
+  warmCheer();
   await new Promise((ok) => setTimeout(ok, 30));
   const mine = flow;
   const onStage = (stage, info = {}) => {
@@ -1386,6 +1393,7 @@ async function go(direct = false) {
     if (t === 'deposit') {
       fl = S.flight = { key: `flight-${mine}`, id: null, asset: landing().id, units: landsPrivate(), typed: $('sfc-amt').value, step: 'Proof', label: 'Proving on this device', button: 'Proving\u2026', sent: 0, mined: false, seen: false, txHash: null };
       S.flights.push(fl);
+      warmCheer();
       paint();
     }
     const stepTo = (step, label, button) => { if (!fl || fl.sent || !S.flights.includes(fl)) return; Object.assign(fl, { step, label, button }); paint(); };
