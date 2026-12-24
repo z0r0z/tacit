@@ -73,6 +73,7 @@ function world() {
       [`${lc(A.pool)}:${SEL.crossOuts}`]: state.crossOuts, [`${lc(A.pool)}:${SEL.consumed}`]: state.consumed, [`${lc(A.pool)}:${SEL.nextLeafIndex}`]: state.leafCount,
       [`${lc(A.tacbtc)}:${SEL.totalSupply}`]: 9n * 10n ** 13n, [`${lc(A.tacusd)}:${SEL.totalSupply}`]: 0, [`${lc(A.engine)}:${SEL.outstandingCusd}`]: state.outstanding,
       [`${lc(A.tac)}:${SEL.totalSupply}`]: state.supply, [`${lc(A.points)}:${SEL.totalAllocated}`]: 5555n * 10n ** 18n, [`${lc(A.points)}:${SEL.totalClaimed}`]: 313n * 10n ** 18n,
+      ...(state.points2 ? { [`${lc(A.points2)}:${SEL.totalAllocated}`]: state.points2.allocated, [`${lc(A.points2)}:${SEL.totalClaimed}`]: state.points2.claimed } : {}),   // season 2's distributor, when the test has one
       [`${lc(A.relay)}:${SEL.blockHeight}`]: arg === '0x' + 'aa'.repeat(32) ? state.attested : state.anchor,
       [`${lc(A.pool)}:${SEL.lockVBtc}`]: L.vBtc || 0, [`${lc(A.pool)}:${SEL.minted}`]: L.minted ? 1 : 0, [`${lc(A.pool)}:${SEL.lockSpent}`]: L.spent ? 1 : 0,
       [`${lc(A.pool)}:${SEL.lockRedeemed}`]: L.redeemed ? 1 : 0, [`${lc(A.engine)}:${SEL.escrowTotal}`]: L.escrow || 0,
@@ -414,4 +415,23 @@ test('stats reading: TAC carries the times it went each way and nothing else of 
   assert.ok([...r.tac.times.out, ...r.tac.times.in].every((v) => Number.isFinite(v) && v > 0), 'times only');
   assert.deepEqual(r.tac.times.out, [...r.tac.times.out].sort((a, b) => a - b), 'oldest first');
   assert.ok(!JSON.stringify(Object.keys(r.tac.times)).includes('0x'), 'no address among the keys');
+});
+
+test('stats reading: TAC allocated and claimed for points are both seasons\' distributors together, and a season 2 that cannot be read leaves season 1\'s figures', async () => {
+  const E18 = 10n ** 18n;
+  assert.equal(A.points2, '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0');
+  const x = world();
+  populate(x, 1);
+  const alone = (await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({})).reading;
+  assert.equal(alone.pts.allocated, 5555n * E18, 'season 2 not readable: season 1\'s figures, and the points part is not reported failing');
+  assert.equal(alone.pts.claimed, 313n * E18);
+  assert.equal(alone.errors.pts, undefined);
+  assert.equal(alone.pts.participants, 2, 'the board is season 1\'s as it was');
+  x.state.points2 = { allocated: 0n, claimed: 0n };
+  const empty = (await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({})).reading;
+  assert.equal(empty.pts.allocated, 5555n * E18, 'a season 2 with nothing in it adds nothing'); assert.equal(empty.pts.claimed, 313n * E18);
+  x.state.points2 = { allocated: 1000n * E18, claimed: 40n * E18 };
+  const both = (await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0 }).read({})).reading;
+  assert.equal(both.pts.allocated, 6555n * E18, 'allocated: season 1\'s and season 2\'s'); assert.equal(both.pts.claimed, 353n * E18, 'claimed: season 1\'s and season 2\'s');
+  assert.deepEqual(both.errors, {});
 });

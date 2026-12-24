@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-c3YcG9RdquA0ksA3/yIH4UyqBwxTUtzQZPmJd9Liof0=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-oJGdMldrH2kzSpRKZF/8KWgXakOq4rEIHp50YqOqxLM=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -43,7 +43,7 @@
 <link rel="modulepreload" href="/json-rpc.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
-<link rel="modulepreload" href="/private-route.js?cb=bb913964">
+<link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <!-- preload:end -->
 <!-- The first reads go to these four: their connections open while the modules load. -->
@@ -424,6 +424,7 @@ input::placeholder { color: var(--mute); opacity: 1; }
 .perks li::before { content: ''; flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--orange); }
 .perks b { font-weight: 500; }
 .earn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0 4px; }
+.earn.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .earn div { padding: 10px 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
 .earn b { display: block; font: 500 18px/1.2 var(--mono); letter-spacing: -.02em; overflow-wrap: anywhere; }
 @media (max-width: 400px) { .earn b { font-size: 14px; } }
@@ -675,13 +676,14 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
   .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
 }
-/* seven tabs need about 720px in one row: below that, four and three */
-@media (max-width: 719px) {
+/* eight tabs need about 820px in one row: below that, four and four */
+@media (max-width: 839px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
 .sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
 .sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
@@ -812,7 +814,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=b7142ce6" defer></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
+<script type="module" src="/chrome.js?cb=338a6f04"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -865,6 +868,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/taxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
             <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -1005,10 +1009,10 @@ import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { qrSvg as qrMarkup } from '/qr.js?cb=7ca24213';
 import { keeperIdOf, KEEPERS as POOL_KEEPERS } from '/evm-pool-tokens.js?cb=16e0e196';
-import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints, namesNote, namesNoteOrTx } from '/private-route.js?cb=bb913964';
+import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints, namesNote, namesNoteOrTx } from '/private-route.js?cb=37412e3f';
 globalThis.__tacitBundlerFetch ||= bundlerFetch();
 import { signBoxSync as signBox, boxSigOk as boxRecordOk } from '/box-record.js?cb=c66c8473';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=18dd5b40';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=a92db6f2';
 import { keptRoot, keepRoot, dropRoot } from '/tacit-chain-root.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
@@ -1484,7 +1488,7 @@ function otherWallet() { return knownWallets(KNOWN_IDS).other; }
 const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a pasted key' })[k.mode] || 'your wallet';
 
-const TACIT_URL = '/tacit.js?cb=9096fee2';
+const TACIT_URL = '/tacit.js?cb=11af2e2a';
 const SHARED_NET = 'tacit-network-v1', PREV_NET = 'tacit-pay-prev-net-v1';
 const SHARED_WALLET_KEYS = ['tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
   ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`])];
@@ -4936,7 +4940,30 @@ async function payFromWallet(btn) {
 }
 
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
-const PTS = { who: null, at: 0, v: null, reading: null, err: null, expect: [] };
+// ── Points, season 2 ── (what the card says of it and the TAC it owes; read apart from season 1's, which it never changes or waits for)
+const SEASON2 = { distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', start: Date.UTC(2026, 11, 22), days: 90 };   // first day 2026-12-22 00:00 UTC, 90 days
+SEASON2.end = SEASON2.start + SEASON2.days * 864e5;
+// What the card says is shared out, true of the day it is read on: season 1's pot through December 21, season 2's from December 22 for its 90 days, nothing promised after.
+const ptsLede = (ms = Date.now()) => (ms < SEASON2.start ? 'Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points, through December 21. Season 2 starts December 22.'
+  : ms < SEASON2.end ? 'Season 2 (90 days from December 22) pays TAC for V2 deposits, proving and TAC/ETH liquidity. Depositing ETH into this pool no longer earns points.'
+  : 'Deposit ETH into the pool and earn points.');
+// Season 2's TAC to claim for a wallet, from its own service (behind /s2/ on the same host: a plain GET, no cookies or headers) and its own distributor, written into this page:
+// null when the service did not answer (what was read before stands), 0 when it has nothing usable or names another contract, else what that distributor says is owed under the proof.
+async function readSeason2Owed(who) {
+  try {
+    const c = await fetch(`${API}/s2/claim/${who}`, { credentials: 'omit', signal: AbortSignal.timeout?.(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (c == null) return null;
+    if (typeof c !== 'object' || Array.isArray(c) || String(c.distributor || '').toLowerCase() !== SEASON2.distributor.toLowerCase()) return 0n;
+    const cum = /^\d{1,78}$/.test(String(c.cumulativeAmount ?? '')) ? BigInt(c.cumulativeAmount) : 0n;
+    if (!(cum > 0n) || !Array.isArray(c.proof) || !c.proof.length || c.proof.length > 64 || !c.proof.every((h) => /^0x[0-9a-fA-F]{64}$/.test(String(h)))) return 0n;
+    return BigInt(await (await rpcApart(CHAINS[0]))('eth_call', [{ to: SEASON2.distributor, data: '0x787eef2e' + strip(who).padStart(64, '0') + cum.toString(16).padStart(64, '0') }, 'latest']));
+  } catch { return null; }
+}
+function ptsSeason2(who) {
+  readSeason2Owed(who).then((owed) => { if (owed == null) return; PTS.o2 = { who, owed }; if (PTS.who === who) paintPoints(); }, () => {});
+}
+// ── end Points, season 2 ──
+const PTS = { who: null, at: 0, v: null, reading: null, err: null, expect: [], o2: null };
 const PTS_OK = 'tacit-pay-pts-ok-v1';
 const ptsOk = (who) => { try { return !!who && sessionStorage.getItem(PTS_OK) === who; } catch { return false; } };
 const ptsAllow = (who) => { try { sessionStorage.setItem(PTS_OK, who); } catch {} };
@@ -4980,26 +5007,28 @@ function readPoints(force = false) {
     };
     ptsMatch(PTS.v.deposits);
     PTS.at = Date.now();
+    ptsSeason2(who);
   })().catch((e) => { if (PTS.who === who) Object.assign(PTS, { v: null, err: e, at: Date.now() }); }).finally(() => { PTS.reading = null; paintPoints(); });
   return PTS.reading;
 }
 const ptsFmt = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
 function paintPoints() {
   const v = PTS.who && PTS.who === lc(S.wallet || '') ? PTS.v : null, el = $('#points-body');
+  const owed = v ? v.owed + (PTS.o2?.who === PTS.who ? PTS.o2.owed : 0n) : 0n, s2 = Date.now() >= SEASON2.start;   // season 1's TAC to claim, and season 2's with it; from season 2's first day there is no season 1 figure for today
   keepFocus(el, () => mountOnce(el, html`
-    <p class="lede-s">Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points.</p>
+    <p class="lede-s" id="pts-lede">${ptsLede()}</p>
     <ul class="perks">
       <li><span><b>1,000+ points per ETH</b> deposited on ${crow(CHAINS, ',')} more while the pool is young.</span></li>
       <li><span><b>1.2×</b> if your wallet has received ETH from <a id="pts-pp" href="https://v1.privacypools.com" target="_blank" rel="noopener">Privacy Pools</a>.</span></li>
       <li><span>ETH you leave in the private pools keeps earning points each day. <a id="pts-hold" href="/#points">Count what you hold →</a></span></li>
       <li><span>Paying a link or deposit address from your wallet counts too; holding TAC adds a boost.</span></li>
     </ul>
-    ${S.wallet ? (v ? html`<div class="earn">
+    ${S.wallet ? (v ? html`<div class="earn${s2 ? ' two' : ''}">
         <div><b class="num">${ptsFmt(v.points)}</b><span>your points${v.pool && v.pool < v.points ? ` · ${ptsFmt(v.pool)} from the pool` : ''}</span></div>
-        <div><b class="num">${fmt(v.today, 18, 2)}</b><span>TAC today${v.share ? ` · ${v.share * 100 < 0.1 ? 'under 0.1' : (v.share * 100).toFixed(1)}%` : ''}</span></div>
-        <div><b class="num">${fmt(v.owed, 18, 2, true)}</b><span>TAC to claim</span></div>
+        ${s2 ? '' : html`<div><b class="num">${fmt(v.today, 18, 2)}</b><span>TAC today${v.share ? ` · ${v.share * 100 < 0.1 ? 'under 0.1' : (v.share * 100).toFixed(1)}%` : ''}</span></div>`}
+        <div><b class="num">${fmt(owed, 18, 2, true)}</b><span>TAC to claim</span></div>
       </div>
-      <p class="note mute">Today’s TAC is shared out in <span id="pts-clock">${dayLeft()}</span>. Read ${ago(Math.floor(PTS.at / 1000))}.</p>
+      <p class="note mute">${s2 ? '' : html`Today’s TAC is shared out in <span id="pts-clock">${dayLeft()}</span>. `}Read ${ago(Math.floor(PTS.at / 1000))}.</p>
       ${v.pp ? html`<p class="note ok">Your Privacy Pools boost is on.</p>` : ''}`
       : PTS.reading ? html`<p class="note"><span class="sk" style="--w:14ch"></span></p>`
       : PTS.err ? html`<p class="note err">Could not read your points. <button class="link" type="button" id="pts-show">Try again</button></p>`
@@ -5008,7 +5037,7 @@ function paintPoints() {
     ${(() => { const mine = PTS.expect.filter((e) => S.wallet && e.who === lc(S.wallet)), ok = ptsOk(lc(S.wallet || ''));
       return mine.length ? html`<div class="lbl"><span>Your latest</span><span>${ptsCounting() ? 'counting' : 'counted'}</span></div>${mine.map((e) => kvRow(html`${fmt(e.a, 18, 6)} ETH on ${cname(e.c, true)}`, e.pts != null ? `+${ptsFmt(e.pts)} points` : `≈ ${ptsFmt(e.est)} points · ${ok ? 'counting…' : 'show your points to see it counted'}`, e.pts != null ? 'ok' : ''))}
         <p class="note mute">Counted once a deposit is final on its chain, or a link payment moves into the payee’s balance.</p>` : ''; })()}
-    <div class="foot-a"><a class="link" id="pts-claim" href="/rewards/">${v?.owed > 0n ? 'Claim your TAC →' : 'Track and claim your TAC →'}</a>${S.wallet ? '' : html`<button class="link" type="button" id="pts-conn">Connect wallet</button>`}</div>`));
+    <div class="foot-a"><a class="link" id="pts-claim" href="/rewards/">${owed > 0n ? 'Claim your TAC →' : 'Track and claim your TAC →'}</a>${S.wallet ? '' : html`<button class="link" type="button" id="pts-conn">Connect wallet</button>`}</div>`));
   const show = $('#pts-show'), conn = $('#pts-conn');
   if (show) show.onclick = () => { ptsAllow(lc(S.wallet)); readPoints(true); paintPoints(); };
   if (S.wallet && ptsOk(lc(S.wallet)) && !v && !PTS.reading && !PTS.err) readPoints();
@@ -5016,8 +5045,9 @@ function paintPoints() {
 }
 setInterval(() => {
   if (document.hidden) return;
-  const clock = $('#pts-clock');
+  const clock = $('#pts-clock'), lede = $('#pts-lede');
   if (clock) clock.textContent = dayLeft();
+  if (lede && lede.textContent !== ptsLede()) paintPoints();
   const who = S.wallet && lc(S.wallet);
   if (who && ptsOk(who) && !PTS.reading && Date.now() - PTS.at > (ptsCounting() ? 15e3 : 60e3)) readPoints(true);
 }, 5_000);

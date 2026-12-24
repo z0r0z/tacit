@@ -90,10 +90,11 @@ try {
       window.rows = () => w.pendingRead(short);
       window.record = () => readRec(short);
       window.reconcile = () => w.reconcilePending(signer);
-      mountMove(document.querySelector('main'), {
+      const move = mountMove(document.querySelector('main'), {
         wallet: () => wallet, address: () => null, read, getLogs: async () => [],
         rpc: async (_, [a]) => a === box && phase() === 'landed' ? '0x01' : '0x',
       });
+      window.emptyBox = () => move.state.used.some(b => b.address === box && b.created && b.held === 0n);
     });
   });
   async function open() {
@@ -129,13 +130,15 @@ try {
   await first.evaluate(() => { localStorage.phase = 'landed'; });
   await first.close();
   const reopened = await open();
-  await reopened.getByText('Moved', { exact: true }).waitFor();
+  // Wait for the empty box itself. The wallet hasn't scanned the deposit yet.
+  await reopened.waitForFunction(() => window.emptyBox?.());
+  await reopened.getByText('Where is your TAC?', { exact: true }).waitFor();
   assert.equal(await reopened.evaluate(() => window.record()), null);
   assert.deepEqual(await reopened.evaluate(() => window.rows()), original);
   // A leader receipt alone must leave the original proof available until the wallet scans the block.
-  const retained = [{ ...original[0], status: 'landed', receipt: { status: 'landed' } }];
-  assert.deepEqual(await reopened.evaluate(() => window.reconcile()), retained);
-  assert.deepEqual(await reopened.evaluate(() => window.rows()), retained);
+  const retained = { ...original[0], status: 'landed', receipt: { status: 'landed' } };
+  assert.deepEqual(await reopened.evaluate(() => window.reconcile()), [{ ...retained, frozen: false }]);
+  assert.deepEqual(await reopened.evaluate(() => window.rows()), [retained]);
   assert.deepEqual(calls, ['spend-01', 'complete', 'spend-02', 'complete']);
   assert.deepEqual(errors, []);
   console.log('ok - reopening detects the emptied box without resubmitting, then the receipt preserves the proof until a wallet scan');

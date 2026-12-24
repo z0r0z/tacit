@@ -1,7 +1,7 @@
 // /prove/: the network's blocks as they land, the proofs waiting and the provers making them, and this computer's own prover, started
 // and paused from here. The computer's tacit-prover (installed once with the line the page shows) answers on 127.0.0.1; the API's chain
 // (GET /prover/blocks) and proof pool, and the points service, say what the network did and what an address has made and been paid.
-import '/relay-route.js?cb=adb55cbb';
+import '/relay-route.js?cb=5b1e81bc';
 import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtProof } from '/community-prove.js?cb=df99edab';
 import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
@@ -13,7 +13,7 @@ import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCe
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
-const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';
+const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points-s2.onrender.com', POINTS_S1 = 'https://tacit-points.onrender.com', LOCAL = 'http://127.0.0.1:47815';
 const SAVED_ADDR = 'tacit-prove-address';                          // shared with the keeper page's card
 const SHOW = 40, FEW = 5;                                          // blocks on the strip, and how many are read each time once it is drawn
 const $ = (s) => document.querySelector(s);
@@ -85,6 +85,10 @@ addEventListener('tacit:prove-wallet', (e) => {
   if (a && !$('#desk').hidden && !$('#addr').value.trim()) { $('#addr').value = a; addressChanged(); }
 });
 
+// Season 1 paid its mining pot out until day 20808 and has been off since; its total is read once (no address) and added to the lifetime "TAC paid out".
+let paidS1 = null;
+const readPaidS1 = () => get(`${POINTS_S1}/mine`).then((m) => { const c = m?.pocket?.creditedWei; if (/^\d+$/.test(String(c ?? ''))) { paidS1 = BigInt(c); if (points) paintNet(); } }).catch(() => {});
+readPaidS1();
 let pointsFor = null;
 async function readRemote() {
   const a = addr();
@@ -424,7 +428,7 @@ function paintNet() {
   setNum('#n-done', done == null ? '—' : done.toLocaleString('en-US'));
   // what the mining campaign has paid out so far, from the points service's pot (the same figure as "Prover pot" under More numbers)
   const credited = points?.pocket?.creditedWei;
-  setNum('#n-paid', /^\d+$/.test(String(credited ?? '')) ? Number(tac(credited, 0)).toLocaleString('en-US') : '—');
+  setNum('#n-paid', /^\d+$/.test(String(credited ?? '')) ? Number(tac(String(BigInt(credited) + (paidS1 ?? 0n)), 0)).toLocaleString('en-US') : '—');
   paintIdle(); paintNow(); paintOffer();
   const cells = nextCells(), ghost = $('#chain .cube.ghost');
   if (cells !== nextShown && ghost) { nextShown = cells; ghost.innerHTML = cells; }   // drawn again only when the counts change, so the lit squares keep their beat
@@ -964,7 +968,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=fcaef10f').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=a4d84aa7').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
@@ -988,7 +992,7 @@ let fwdLoaded = false;
 async function loadForwarders() {
   if (fwdLoaded) return;
   fwdLoaded = true;
-  const { ROUTE } = await import('/private-route.js?cb=bb913964');
+  const { ROUTE } = await import('/private-route.js?cb=37412e3f');
   const box = $('#fwd-box');
   const cmd = $('#fwd-cmd');
   if (cmd) cmd.textContent = `FORWARD_URL=https://your.host node tools/community-runner.mjs forward\nnode tools/private-route-check.mjs --service ${ROUTE.keeper} --gateway ${ROUTE.gateway} --forwarder https://your.host`;

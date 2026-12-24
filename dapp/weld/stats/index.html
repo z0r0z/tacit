@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module (its sha256 pinned in script-src by build/build.mjs) and the reading it imports. It reads
      public data only: no wallet, no key; it keeps the last reading, and the chain data behind it, to read on from. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gMU3/YCqyblDHLHzCQ0L2I1Sy/X0naSjpLW3aRUntPo='; connect-src https://api.tacit.finance https://mainnet.gateway.tenderly.co https://ethereum-rpc.publicnode.com https://eth.drpc.org https://mainnet.base.org https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://rpc.mainnet.chain.robinhood.com https://eth.blockscout.com https://base.blockscout.com https://api.routescan.io https://mempool.space https://blockstream.info https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BdgQrw5G1E1YjsP9UofNa16NsqIhiqqfQU7tjEhGLk0='; connect-src https://api.tacit.finance https://mainnet.gateway.tenderly.co https://ethereum-rpc.publicnode.com https://eth.drpc.org https://mainnet.base.org https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://rpc.mainnet.chain.robinhood.com https://eth.blockscout.com https://base.blockscout.com https://api.routescan.io https://mempool.space https://blockstream.info https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
@@ -337,13 +337,14 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
   .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
 }
-/* seven tabs need about 720px in one row: below that, four and three */
-@media (max-width: 719px) {
+/* eight tabs need about 820px in one row: below that, four and four */
+@media (max-width: 839px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
 .sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
 .sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
@@ -474,7 +475,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=b7142ce6" defer></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
+<script type="module" src="/chrome.js?cb=338a6f04"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -528,6 +530,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/taxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
             <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -656,7 +659,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module">
 // The page paints; the reading itself (what is read, from where, and how each figure is counted) is ./read.js, which the
 // API also runs for the shared snapshot. It reads public data only: no wallet, no key.
-import { makeStatsReader, mergeReadings, privateEth, toJson, fromJson, A, API, CHAINS } from '/weld/stats/read.js?cb=b98861d7';
+import { makeStatsReader, mergeReadings, privateEth, toJson, fromJson, A, API, CHAINS } from '/weld/stats/read.js?cb=019b79b8';
 import { bodyType } from '/rpc-body.js';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 
@@ -864,8 +867,8 @@ function showVaults(v) {
   if (!v) return paint('vlt', VPLACE.map((c) => ({ ...c, v: '—', err: true, m: 'not read yet' })));
   const [usdDebt, ethDebt, usdTac, ethTac] = v;
   paint('vlt', [
-    { k: 'TACD borrowed', icon: 'tk-tacd', v: fmt(usdDebt, 18, 2), u: 'TACD', m: `${addr(VAULTS.usd, 1, 'dollar vault')} · <a href="/vault/">borrow →</a>` },
-    { k: 'TACE borrowed', icon: 'tk-tace', v: fmt(ethDebt, 18, 4), u: 'TACE', m: `${addr(VAULTS.eth, 1, 'ether vault')} · <a href="/vault/">borrow →</a>` },
+    { k: 'TACD borrowed', icon: 'tk-tacd', v: fmt(usdDebt, 18, 2), u: 'TACD', m: addr(VAULTS.usd, 1, 'dollar vault') },
+    { k: 'TACE borrowed', icon: 'tk-tace', v: fmt(ethDebt, 18, 4), u: 'TACE', m: addr(VAULTS.eth, 1, 'ether vault') },
     { k: 'TAC deposited', icon: 'tk-tac', v: fmt(usdTac + ethTac, 18, 2), u: 'TAC', m: `${fmt(usdTac, 18, 2)} in the dollar vault · ${fmt(ethTac, 18, 2)} in the ether vault` },
   ]);
 }

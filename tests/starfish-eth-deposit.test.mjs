@@ -126,7 +126,7 @@ for (const [asset, symbol] of [[2, 'TAC'], [3, 'DAI'], [4, 'wstETH']]) {
 
 test('switched TAC refuses ETH funding before quoting or proving', async () => {
   const f = setup(2, { switched: true });
-  await assert.rejects(f.run(), /Paying with ETH is not available for TAC since TAC switched/);
+  await assert.rejects(f.run(), /Paying with ETH is not available for TAC.*Nothing was sent\. Pay with TAC/);
   assert.deepEqual(f.quotes, []);
   assert.deepEqual(f.events, []);
 });
@@ -159,7 +159,8 @@ test('cancelling an ETH quote stops before proving', async () => {
 for (const [asset, label] of [[2, 'one TAC price'], [3, 'equal DAI prices from different venues']]) {
   test(label + ' cannot establish agreement', async () => {
     const f = setup(asset, { disagree: true });
-    await assert.rejects(f.run(), /two Ethereum nodes/);
+    const refusal = asset === 2 ? /two Ethereum nodes agree/ : /could not be checked on two Ethereum endpoints/;
+    await assert.rejects(f.run(), refusal);
     assert.deepEqual(f.events, []);
   });
 }

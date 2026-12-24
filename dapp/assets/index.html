@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://api.tacit.finance https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit assets</title>
-<meta name="description" content="Tacit’s own assets: TAC, tETH, cBTC, cUSD, TACD and TACE. What each is, its price, and where to trade, hold or borrow it.">
+<meta name="description" content="Tacit’s own assets: TAC, tETH, cBTC, cUSD, TACD and TACE. What each is, its price, and where to use it.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/assets/">
@@ -25,7 +25,7 @@
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <!-- preload-roots: /assets/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/assets/app.js?cb=abf3a2b0">
+<link rel="modulepreload" href="/assets/app.js?cb=e8873b0e">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -36,11 +36,8 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/assets/farms.js?cb=14660d80">
+<link rel="modulepreload" href="/assets/farms.js?cb=753bf389">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
-<link rel="modulepreload" href="/trade/batch.js">
-<link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -323,13 +320,14 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
   .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
 }
-/* seven tabs need about 720px in one row: below that, four and three */
-@media (max-width: 719px) {
+/* eight tabs need about 820px in one row: below that, four and four */
+@media (max-width: 839px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
 .sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
 .sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
@@ -460,7 +458,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=b7142ce6" defer></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
+<script type="module" src="/chrome.js?cb=338a6f04"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -512,6 +511,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/taxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
             <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -535,20 +535,18 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <li><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><div class="t"><a class="m" href="/teth/"><span class="n"><b>tETH</b><small class="num" id="px-teth"></small></span><span class="d">ETH made private in the Tacit pool.</span></a><div class="acts"><span class="vb" aria-hidden="true">Get tETH <i>→</i></span><a class="ern" id="er-teth" data-sym="tETH" hidden></a></div></div></li>
       <li><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg><div class="t"><a class="m" href="/cbtc/"><span class="n"><b>cBTC</b><small class="num" id="px-cbtc"></small></span><span class="d">Private bitcoin, 1:1 with BTC locked at your own address.<small>In public: <svg class="tk" aria-hidden="true"><use href="#tk-tacbtc"/></svg>tacBTC</small></span></a><div class="acts"><span class="vb" aria-hidden="true">Lock BTC <i>→</i></span><a class="ern" id="er-cbtc" data-sym="cBTC" hidden></a></div></div></li>
       <li><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg><div class="t"><a class="m" href="/vault/#btc"><span class="n"><b>cUSD</b></span><span class="d">A private dollar borrowed against cBTC.<small>In public: <svg class="tk" aria-hidden="true"><use href="#tk-tacusd"/></svg>tacUSD</small></span></a><div class="acts"><span class="vb" aria-hidden="true">Borrow cUSD <i>→</i></span><a class="ern" id="er-cusd" data-sym="cUSD" hidden></a></div></div></li>
-      <li><svg class="tk" aria-hidden="true"><use href="#tk-tacd"/></svg><div class="t"><a class="m" href="/vault/#v=usd"><span class="n"><b>TACD</b></span><span class="d">A dollar borrowed against TAC.</span></a><div class="acts"><span class="vb" aria-hidden="true">Borrow TACD <i>→</i></span><a class="ern" id="er-tacd" data-sym="TACD" hidden></a></div></div></li>
-      <li><svg class="tk" aria-hidden="true"><use href="#tk-tace"/></svg><div class="t"><a class="m" href="/vault/#v=eth"><span class="n"><b>TACE</b></span><span class="d">Ether borrowed against TAC.</span></a><div class="acts"><span class="vb" aria-hidden="true">Borrow TACE <i>→</i></span><a class="ern" id="er-tace" data-sym="TACE" hidden></a></div></div></li>
+      <li><svg class="tk" aria-hidden="true"><use href="#tk-tacd"/></svg><div class="t"><a class="m" href="/vault/#v=usd"><span class="n"><b>TACD</b></span><span class="d">A dollar issued as debt against TAC.</span></a></div></li>
+      <li><svg class="tk" aria-hidden="true"><use href="#tk-tace"/></svg><div class="t"><a class="m" href="/vault/#v=eth"><span class="n"><b>TACE</b></span><span class="d">Ether issued as debt against TAC.</span></a></div></li>
     </ul>
 
     <section class="fr" aria-labelledby="fr-h">
       <div class="fr-h"><h2 id="fr-h">Farm <em>TAC</em></h2><a href="/rewards/">All rewards <span aria-hidden="true">→</span></a></div>
-      <p class="fr-s">Liquidity earns TAC. The deeper the TACD and TACE pools, the better borrowing against TAC works.</p>
+      <p class="fr-s">Liquidity earns TAC.</p>
       <ul class="fl" id="fl">
         <li><a id="fr-pub" data-pair="TAC ETH" href="/#card=earn:ether:public"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><span class="n"><b>TAC / ETH</b><small class="sub">Public pool</small></span><span class="a"><b class="num apr"></b><small class="day">APR now</small><span class="go" aria-hidden="true">→</span></span></a></li>
         <li><a id="fr-p0" data-pair="tETH TAC" href="/#card=earn:ether:p0"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></span><span class="n"><b>tETH / TAC</b><small class="sub">Private pool</small></span><span class="a"><b class="num apr"></b><small class="day">APR now</small><span class="go" aria-hidden="true">→</span></span></a></li>
         <li><a id="fr-p1" data-pair="tETH cUSD" href="/#card=earn:ether:p1"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg></span><span class="n"><b>tETH / cUSD</b><small class="sub">Private pool</small></span><span class="a"><b class="num apr"></b><small class="day">APR now</small><span class="go" aria-hidden="true">→</span></span></a></li>
         <li><a id="fr-p2" data-pair="tETH cBTC" href="/#card=earn:ether:p2"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg></span><span class="n"><b>tETH / cBTC</b><small class="sub">Private pool</small></span><span class="a"><b class="num apr"></b><small class="day">APR now</small><span class="go" aria-hidden="true">→</span></span></a></li>
-        <li><a id="fr-tacd" data-pair="TACD USDC" href="/vault/#v=usd&amp;pools"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tacd"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-usdc"/></svg></span><span class="n"><b>TACD / USDC</b><small class="sub">Borrow market</small></span><span class="a"><b class="num apr"></b><small class="day">APR now</small><span class="go" aria-hidden="true">→</span></span></a></li>
-        <li><a id="fr-tace" data-pair="TACE ETH" href="/vault/#v=eth&amp;pools"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tace"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span><span class="n"><b>TACE / ETH</b><small class="sub">Borrow market</small></span><span class="a"><b class="num apr"></b><small class="day">APR now</small><span class="go" aria-hidden="true">→</span></span></a></li>
       </ul>
     </section>
   </main>
@@ -579,6 +577,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/assets/app.js?cb=abf3a2b0"></script>
+<script type="module" src="/assets/app.js?cb=e8873b0e"></script>
 </body>
 </html>

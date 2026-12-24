@@ -24,13 +24,13 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload-roots: /teth/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/teth/app.js?cb=27125a43">
-<link rel="modulepreload" href="/relay-route.js?cb=adb55cbb">
-<link rel="modulepreload" href="/private-route.js?cb=bb913964">
+<link rel="modulepreload" href="/teth/app.js?cb=4cea22bc">
+<link rel="modulepreload" href="/relay-route.js?cb=5b1e81bc">
+<link rel="modulepreload" href="/private-route.js?cb=37412e3f">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/chart.js?cb=c0b1d232">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/trade/connect.js?cb=c15e8f94">
+<link rel="modulepreload" href="/trade/connect.js?cb=19feee56">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -43,7 +43,7 @@
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
-<link rel="modulepreload" href="/trade/key.js?cb=62b8c1b9">
+<link rel="modulepreload" href="/trade/key.js?cb=98e2e1c2">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/tacit-chain-root.js">
@@ -52,7 +52,7 @@
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/trade/sign-in.js?cb=36c51eb5">
 <link rel="modulepreload" href="/sign-wait.js?cb=ab42ced1">
-<link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
+<link rel="modulepreload" href="/tab-key.js?cb=a92db6f2">
 <link rel="modulepreload" href="/teth/read.js?cb=45afa78d">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">
 <link rel="modulepreload" href="/zrouter-guard.js">
@@ -62,7 +62,7 @@
 <link rel="modulepreload" href="/teth/prover.js?cb=e8ad4a3c">
 <link rel="modulepreload" href="/relay/abi.js?cb=190ea12d">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
-<link rel="modulepreload" href="/trade/depth.js?cb=4f87419e">
+<link rel="modulepreload" href="/trade/depth.js?cb=09d0b739">
 <link rel="modulepreload" href="/trade/book.js?cb=577d1f94">
 <link rel="modulepreload" href="/trade/tape.js?cb=337da1f0">
 <link rel="modulepreload" href="/teth/market.js?cb=9f101281">
@@ -337,8 +337,9 @@ input::placeholder { color: var(--mute); opacity: .7; }
 @media (hover: hover) { .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
 .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
 .linkbtn:hover { color: var(--ink); }
-.slip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 0; font-size: 12px; }
-.slip .seg button { min-height: 24px; padding: 2px 10px; font-size: 12px; }
+.slip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 14px 0 0; font-size: 12px; }
+.slip .seg { display: flex; flex-wrap: wrap; max-width: 100%; margin-left: auto; }      /* a choice too wide for the row goes under its label, and if it is still too wide its buttons wrap: none of them spills out of the pill */
+.slip .seg button { flex: 1 1 auto; min-height: 24px; padding: 2px 10px; font-size: 12px; }
 .ack { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; cursor: pointer; }
 .ack input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
 .kv b.err { color: var(--down); }
@@ -354,16 +355,6 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .status { font-size: 12.5px; min-height: 0; margin-top: 12px; overflow-wrap: anywhere; }
 .status:empty { margin-top: 0; }
 .status a { color: var(--ink); }
-/* Borrow against TAC: a line and a link to the vault page, sized to what the wallet's TAC could borrow once that is read. Its height is held from the first paint
-   (two lines of text and the link), so the figures arriving move nothing. */
-.bw { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-height: 108px; margin: 14px 0 0; padding: 12px 14px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; font-size: 12.5px; }
-.bw p { margin: 0; }
-.bw-l { color: var(--mute); } .bw-l b { color: var(--ink); font-weight: 500; }
-.bw-a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-.bw-go { display: inline-flex; align-items: center; min-height: 34px; padding: 4px 12px; border: 1px solid var(--ink); border-radius: 10px; color: var(--ink); font-weight: 500; text-decoration: none; transition: background .15s, color .15s; }
-.bw-go:hover { background: var(--ink); color: var(--card); }
-.bw-alt { color: var(--mute); } .bw-alt:hover { color: var(--ink); }
-@media (min-width: 600px) and (max-width: 980px) { .bw { min-height: 88px; } }
 
 /* where it trades */
 .table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -507,7 +498,7 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
 .lim-px { margin-bottom: 6px; } .lim-px input { font-size: 22px; } .lim-part { margin-top: 10px; }
 .p-ticket.on-btc #tk-type { display: none; }
-.p-ticket.on-btc > :not(h2):not(#tk-venue):not(#btc-ticket):not(#bw):not(#stk-alt) { display: none !important; }
+.p-ticket.on-btc > :not(h2):not(#tk-venue):not(#btc-ticket):not(#stk-alt) { display: none !important; }
 /* The venue switch at the top of the ticket (Ethereum | Bitcoin): across the ticket, with the chart's buttons' look, and on a phone, where the ticket comes first, it is what shows Bitcoin is there */
 #tk-venue { display: grid; grid-auto-columns: minmax(0, 1fr); margin: 0 0 14px; } #tk-venue[hidden] { display: none; } #tk-venue button { min-height: 34px; } @media (pointer: coarse) { #tk-venue button { min-height: var(--tap); } }
 #btc-ticket .bt { margin: 0 0 16px; display: grid; gap: 12px; } #btc-ticket .bt > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
@@ -781,13 +772,14 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .bx > .sh[data-of="chains"] { --shw: min(776px, calc(100vw - 32px)); width: var(--shw); margin-left: calc(50% - var(--shw) / 2); margin-right: 0; }
   .sh[data-of="chains"] .sh-t { grid-auto-columns: auto; }
 }
-/* seven tabs need about 720px in one row: below that, four and three */
-@media (max-width: 719px) {
+/* eight tabs need about 820px in one row: below that, four and four */
+@media (max-width: 839px) {
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more .sh-g { border-top: 0; padding: 16px 2px 4px; font: 500 11px/1.4 var(--sans, var(--mono)); letter-spacing: .07em; text-transform: uppercase; color: var(--mute); } .sh-more .sh-g + li { border-top: 0; } .sh-more .sh-g:not(:first-child) { border-top: 1px solid var(--hair); margin-top: 4px; }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
 .sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
 .sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
@@ -918,7 +910,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=b7142ce6" defer></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
+<script type="module" src="/chrome.js?cb=338a6f04"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -966,6 +959,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/taxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
             <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -1107,6 +1101,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/teth/app.js?cb=27125a43"></script>
+<script type="module" src="/teth/app.js?cb=4cea22bc"></script>
 </body>
 </html>

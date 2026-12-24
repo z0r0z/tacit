@@ -1,0 +1,676 @@
+// The app around the wallet: tabs, the "verified against Ethereum" badge, leaders, the force path, receive, and withdrawing as a stablecoin.
+// The wallet and its card (createV2Ui) stay as the site has them; this file adds the screens and reads that make the page work without a server of ours.
+import { V2_ASSETS, V2_CONTRACTS, STABLE_PAY, VALUE_DECIMALS, assetOf, feeShown, formatValue, parseUnits, classifyRecipient } from '/starfish/wallet/starfish-v2.js';
+import { stableOutCheck } from '/starfish/wallet/starfish-v2-wallet.js';
+import { qrSvg } from '/qr.js';
+import { probe, HOUSE, goodLeader, publicLeader, leaderRefusal, cleanLeaders } from './leaders.js';
+import { BORN_BLOCK } from './chain-blocks.js';
+import { review } from './review.js';
+import { SIG, callData, capsFrom, fmtUnits } from '/starfish/tracker-core.js';
+
+const SEATS = '0x000000000001c30175a9c8d3f72cd1b756fcd312';
+const SEATS_BORN = 26645803;   // the seats contract's deployment block (five blocks before the landing contract)
+const FORCE_DELAY = 3600, LAND_WINDOW = 1200, EXODUS_AFTER = 30 * 86400, MIN_FORCED_LEN = 65536;
+const TABS = ['deposit', 'send', 'withdraw', 'receive', 'settings'];
+const OLD_TABS = { activity: 'deposit', leaders: 'settings', force: 'settings' };   // links made before the settings view
+// One table of the coins a deposit can be paid in or a withdrawal taken as (the wallet's own list). Zap-in for USDe and BOLD goes through a second zap that the
+// wallet offers only once that zap's address is set; withdrawing as either goes through the swap intent and needs no zap contract, so both are open here.
+export const COINS = STABLE_PAY.map((p) => ({ ...p, logo: `tk-${p.key}`, live: true }));
+// What a withdrawal can be received as, by the asset withdrawn: the coin as it is first (no swap), then the swaps the wallet's exitToStable takes.
+// DAI: the stablecoins, or ETH (key 'eth': DAI → USDC → WETH on Uniswap, unwrapped). wstETH: ETH (key 'wsteth-eth': wstETH → WETH, unwrapped).
+const ETH_OUT = { symbol: 'ETH', logo: 'tk-eth', decimals: 18, live: true };
+export const OUT_OPTIONS = {
+  3: [{ key: 'dai', symbol: 'DAI', logo: 'tk-dai', live: true, asIs: true }, ...COINS, { ...ETH_OUT, key: 'eth' }],
+  4: [{ key: 'wsteth', symbol: 'wstETH', logo: 'tk-wsteth', live: true, asIs: true }, { ...ETH_OUT, key: 'wsteth-eth' }],
+};
+const WSTETH_ADDR = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0';
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const word = (n) => BigInt(n).toString(16).padStart(64, '0');
+const short = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
+const clock = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(x).padStart(2, '0')}s`; };
+const ago = (s) => (s < 90 ? `${Math.max(0, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+const fmtEth = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumFractionDigits: 5 });
+
+export function mountApp(ctx) {
+  const { $, ui, S, settings, saveSettings, DEFAULTS, shared, endpoints, solo = () => false, registryRpcs, rpc, read, chain, landing, binding, say, keccak, bytesToHex, crossRead, readRegistry } = ctx;
+  const st = ui.state;
+  const sel = (sig) => '0x' + bytesToHex(keccak(new TextEncoder().encode(sig))).slice(0, 8);
+  const SEL = { height: sel('height()'), noteRoot: sel('noteRoot()'), state: sel('state()'), lastLanded: sel('lastLanded()'), queued: sel('queued()'), queueDone: sel('queueDone()'), frozen: sel('frozen()'), backlogged: sel('backlogged()'), forceFeeNow: sel('forceFeeNow()'), leader: sel('leader()'), house: sel('house()'), seatsOf: sel('seatsOf(address)'), endpoint: bytesToHex(keccak(new TextEncoder().encode('Endpoint(address,string)'))) };
+  const num = (hex) => BigInt(hex || '0x0');
+  const tabs = $('tabs');
+  let tab = 'deposit';
+  const L = { stat: {}, seats: null, reg: null, busy: {} };
+  // A panel redraw keeps what the user is doing in it: an unchanged panel is not touched, and open <details>, typed text and focus are carried over.
+  function paint(el, html) {
+    if (el.__html === html) return;
+    const open = [...el.querySelectorAll('details')].map((d) => d.open);
+    const fields = [...el.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea')].map((i) => [i.id || i.name || i.getAttribute('placeholder') || '', i.value]);
+    const a = document.activeElement, focusAt = a && el.contains(a) ? [...el.querySelectorAll('input,textarea,button,select')].indexOf(a) : -1;
+    const sel = a && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd] : null;
+    el.innerHTML = html; el.__html = html;
+    el.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
+    [...el.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea')].forEach((i, k) => { const f = fields[k]; if (f && f[0] === (i.id || i.name || i.getAttribute('placeholder') || '') && f[1] && !i.value) i.value = f[1]; });
+    if (focusAt >= 0) { const n = el.querySelectorAll('input,textarea,button,select')[focusAt]; if (n) { n.focus(); try { if (sel && 'setSelectionRange' in n) n.setSelectionRange(sel[0], sel[1]); } catch { /* not a text field */ } } }
+  }
+
+  const OUT = $('p-out');   // held by reference: it is moved into the card, above the fee line, each time the card draws
+  const W = { out: 'dai', quote: null, swaps: [], toolNote: '' };
+  const R = { whole: null, short: null, qr: '', seen: new Set(), publishing: false };
+  try { for (const k of JSON.parse(globalThis.localStorage?.getItem('tacit-v2-dapp-seen') || '[]')) R.seen.add(k); } catch { /* none */ }
+
+  // ---- the badge: what this page checked against Ethereum -------------------------------------------------------------------------------------
+  const badge = (state, text, title = '') => { const b = $('vbadge'); b.dataset.state = state; $('vtext').textContent = text; b.title = title; if (!$('vpanel').hidden) drawPanel(); };
+  // The badge's panel: one plain sentence first, the details muted underneath, endpoint hosts as chips. It closes with ×, a second press on the
+  // badge, Escape, or a press anywhere outside it.
+  // how the blocks' logs were confirmed: the page's own list needs one endpoint (another that disagrees stops it), a list of the user's needs two, "my own node" one
+  const howLogs = (one) => (one ? (settings.own ? 'came from your own node' : "came from the page's own endpoints (one is enough there, unless another disagrees)") : 'came back identical from at least two endpoints');
+  const chips = (xs) => xs.length ? `<span class="vchips">${xs.map((x) => `<span class="vchip">${esc(String(x).replace(/^www\./, ''))}</span>`).join('')}</span>` : '';
+  function drawPanel() {
+    const b = $('vbadge'), c = chain.status(), ok = b.dataset.state === 'ok', one = c.quorum === 1, mine = one && settings.own, open = !!S.key?.v2Root;
+    const lead = ok ? (mine ? `Verified against Ethereum through your own node: block ${c.height} matches the contract.` : `Verified against Ethereum: block ${c.height} matches the contract (${c.agree} of ${c.asked} endpoints agree).`)
+      : esc((b.title || $('vtext').textContent).split(/(?<=\.) /)[0]);
+    const rows = [];
+    if (c.pinned) rows.push(['Checked at', `Ethereum block ${c.pinned.toLocaleString('en-US')}`]);
+    if (c.hosts.length) rows.push([mine ? 'Endpoint' : 'Agree', chips(c.hosts)]);
+    if (c.top > 0) rows.push(['Logs from', c.logHosts.length ? chips(c.logHosts) : 'this browser\'s verified copy, checked against the contract at the tip']);
+    if (c.behind.length) rows.push(['Behind', chips(c.behind)]);
+    if (c.ahead?.length) rows.push(['Set aside', chips(c.ahead)]);
+    if (c.dissent?.length) rows.push(['Other answer', chips(c.dissent)]);
+    if (open && scan) rows.push(['Your wallet', `scanned ${scan.height.toLocaleString('en-US')} of ${c.height.toLocaleString('en-US')} blocks, its note tree checked against each`]);
+    if (ok && c.state) rows.push(['State digest', `<span class="mono">${esc(String(c.state).slice(0, 18))}…</span>`]);
+    const how = !ok && b.dataset.state === 'checking' ? '<p class="vhow">The page reads every Starfish block from Ethereum and compares the newest with the contract. The dot turns green when they match.</p>' : ok ? `<p class="vhow">Every block's Published log ${howLogs(one)}, and the newest block's note root equals the one the contract holds.</p>` : '';
+    $('vpanel').innerHTML = `<div class="vtop"><p class="vlead">${lead}</p><button type="button" class="vx" data-vclose aria-label="Close">×</button></div>${how}${rows.length ? `<dl class="vrows">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}`;
+  }
+  const panelOpen = (on) => { const p = $('vpanel'); p.hidden = !on; $('vbadge').setAttribute('aria-expanded', String(on)); if (on) drawPanel(); };
+  let verifying = false, scan = null, reorged = 0, retry = null;
+  globalThis.addEventListener('tacit:v2-scan', (e) => { scan = { ...e.detail, at: Date.now() }; verify(); });
+  const hostList = (xs) => xs.map((x) => String(x).replace(/^www\./, '')).join(', ') || 'none';
+  async function verify() {
+    if (verifying) return; verifying = true;
+    try {
+      if (endpoints().length < (solo() ? 1 : 2)) return badge('bad', 'Not verified · needs two endpoints', 'The badge needs two Ethereum endpoints that agree. Add one under Settings.');
+      if ($('vbadge').dataset.state !== 'ok') badge('checking', 'Checking the chain…');
+      const slow = setTimeout(() => { if ($('vbadge').dataset.state === 'checking') badge('checking', 'Still reading the chain…', 'The Ethereum endpoints are slow to serve old logs. The page keeps reading.'); }, 20000);
+      await chain.refresh().finally(() => clearTimeout(slow));
+      const c = chain.status();
+      const addNode = ' If this keeps happening, add a node of your own under Settings → Ethereum endpoints: the public ones can refuse to serve old logs.';
+      const why = `Endpoints that agree: ${hostList(c.hosts)}. Logs served by: ${hostList(c.logHosts)}.${c.behind.length ? ` Behind: ${hostList(c.behind)}.` : ''}${c.ahead?.length ? ` Set aside, far ahead of the others: ${hostList(c.ahead)}.` : ''}${c.dissent?.length ? ` Gave another answer: ${hostList(c.dissent)}.` : ''}`;
+      // a reorg two endpoints confirmed: shown until the chain has been read past it again
+      if (reorged && (c.error || c.top < reorged)) return badge('bad', 'Ethereum changed · reload', `Ethereum changed at Starfish block ${reorged}. Reload to read it again.`);
+      reorged = 0;
+      if (!c.pinned || c.agree < (c.quorum || 2)) return /fewer than two Ethereum endpoints answered/.test(c.error || '') ? badge('bad', 'No endpoints answered · retrying', `${c.error}. ${why}${addNode}`) : badge('bad', 'Not verified · retrying', `${c.error || 'fewer than two endpoints agree'}. ${why}${addNode}`);
+      if (c.top < c.height) return /^held up to/.test(c.error || '') ? badge('checking', `Checking · block ${c.top} of ${c.height}`, why) : badge('bad', 'Not verified · retrying', `${c.error}. ${why}${addNode}`);
+      if (c.error) return badge('bad', 'Not verified · retrying', `${c.error}. ${why}${addNode}`);
+      const open = !!S.key?.v2Root;
+      if (open && scan?.error) return badge('bad', 'Wallet scan stopped · retrying', `Your wallet's last scan stopped (${scan.error.slice(0, 160)}). ${why}`);
+      if (open && (!scan || scan.height < c.height)) return badge('checking', `Syncing wallet · ${scan?.height ?? 0} of ${c.height}`, why);
+      const one = c.quorum === 1;
+      loadTvl();
+      badge('ok', one && settings.own ? `Verified by your node · block ${c.height}` : `Verified · block ${c.height}`, `Verified against Ethereum${one && settings.own ? ' through your own node alone (add a second endpoint for a cross-check)' : ''}. Every block's Published log ${howLogs(one)}, and block ${c.height}'s note root equals the contract's at Ethereum block ${c.pinned} (${c.agree} of ${c.asked} endpoints agree).${open ? ` Your wallet scanned all ${c.height} blocks, checking its note tree against each.` : ''} ${why} State digest ${String(c.state).slice(0, 18)}…`);
+      $('vbadge').dataset.detail = `${c.agree}/${c.asked}`;
+    } catch (e) { badge('bad', 'Not verified · retrying', String(e?.message || e).slice(0, 200)); } finally {
+      verifying = false;
+      // anything short of verified is read again soon, not at the five-minute check
+      clearTimeout(retry); retry = null;
+      if ($('vbadge').dataset.state !== 'ok' && endpoints().length >= (solo() ? 1 : 2)) retry = setTimeout(verify, 15000);
+    }
+  }
+  function reorg(h) { reorged = h; say(`Ethereum changed at Starfish block ${h}. Reload the page to read the chain again.`); verify(); }
+
+  // ---- registry (endpoints) and the settings drawer -------------------------------------------------------------------------------------------
+  async function loadRegistry() {
+    try {
+      const reg = await readRegistry(settings.rpcs);
+      L.reg = reg;
+      if (settings.registry) for (const u of reg.rpc) if (!registryRpcs.includes(u) && !settings.rpcs.includes(u)) registryRpcs.push(u);
+      $('s-registry-now').textContent = reg.from ? `Registry ${reg.from === 'chain' ? `read through ${reg.hosts.length} endpoints that agreed` : 'kept from the last read'}: ${reg.rpc.length} endpoint${reg.rpc.length === 1 ? '' : 's'}, ${reg.leaders.length} leader${reg.leaders.length === 1 ? '' : 's'}.` : 'The registry could not be read just now; your list stands.';
+      settingsShown();
+    } catch { /* the list stands */ }
+  }
+  function settingsShown() {
+    $('s-rpc-now').textContent = endpoints().map((u) => new URL(u).host).join(', ');
+    const on = settings.leaders.filter((l) => l.on);
+    $('s-leader-now').textContent = on.length ? on.map((l) => new URL(l.url).host).join(', ') : 'none';
+  }
+  $('s-rpcs').value = settings.rpcs.join('\n');
+  $('s-registry').checked = settings.registry; $('s-trust').checked = !!settings.trustOwn;
+  document.querySelector(`input[name="s-source"][value="${settings.source}"]`).checked = true;
+  $('s-save').addEventListener('click', () => {
+    const rpcs = $('s-rpcs').value.split(/\s+/).filter(Boolean);
+    if (!rpcs.length || !rpcs.every(goodLeader)) return say('Each Ethereum endpoint must be an https:// address (or http://localhost).');
+    settings.own = JSON.stringify(rpcs) !== JSON.stringify(DEFAULTS.rpcs);
+    settings.rpcs = rpcs; settings.registry = $('s-registry').checked; settings.trustOwn = $('s-trust').checked;
+    if (settings.trustOwn && (rpcs.length !== 1 || !settings.own)) return say('Trust only my own node needs exactly one endpoint of your own in the list.');
+    settings.source = document.querySelector('input[name="s-source"]:checked')?.value === 'leader' ? 'leader' : 'chain';
+    if (!saveSettings(settings)) return say('This browser did not save the settings. Allow site storage, or use Save to file.');
+    if (!shared) return location.reload();
+    applySettings(); say('Saved for as long as this page stays open.');
+  });
+  // settings in a file: a researcher's own node list survives a new copy (a new CID) of this page
+  $('s-export').addEventListener('click', () => {
+    const body = JSON.stringify({ kind: 'tacit-v2-settings', v: 1, rpcs: settings.own ? settings.rpcs : [], leaders: settings.leaders, source: settings.source, registry: settings.registry, trustOwn: !!settings.trustOwn }, null, 1);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' })); a.download = 'tacit-v2-settings.json';
+    document.body.append(a); a.click(); a.remove();
+  });
+  $('s-import').addEventListener('click', () => $('s-import-file').click());
+  $('s-import-file').addEventListener('change', async (e) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    let o; try { o = JSON.parse(await f.text()); } catch { return say('That is not a Tacit V2 settings file.'); }
+    if (o?.kind !== 'tacit-v2-settings') return say('That is not a Tacit V2 settings file.');
+    const rpcs = Array.isArray(o.rpcs) ? o.rpcs.map(String).filter(goodLeader) : [];
+    const leaders = cleanLeaders(o.leaders);
+    Object.assign(settings, { rpcs: rpcs.length ? rpcs : [...DEFAULTS.rpcs], own: rpcs.length > 0, leaders, source: o.source === 'leader' ? 'leader' : 'chain', registry: o.registry !== false, trustOwn: o.trustOwn === true && rpcs.length === 1 });
+    if (!saveSettings(settings)) return say('This browser did not save the settings. Allow site storage, or use Save to file.');
+    if (!shared) return location.reload();
+    $('s-rpcs').value = settings.rpcs.join('\n'); $('s-registry').checked = settings.registry; $('s-trust').checked = !!settings.trustOwn;
+    document.querySelector(`input[name="s-source"][value="${settings.source}"]`).checked = true;
+    applySettings(); say(`Loaded: ${settings.rpcs.length} endpoint${settings.rpcs.length === 1 ? '' : 's'}, ${leaders.length} leader${leaders.length === 1 ? '' : 's'}.`);
+  });
+  $('s-forget').hidden = shared;
+  $('s-forget').addEventListener('click', async () => {
+    await chain.forget?.();
+    say('Reading every block from Ethereum again.'); verify();
+  });
+  $('s-reset').addEventListener('click', async () => {
+    if (!(await review({ title: 'Reset settings?', ok: 'Reset', danger: true, note: 'Go back to the page\'s own Ethereum endpoints and the house leader. Endpoints and leaders you added are removed.' }))) return;
+    if (!shared) { try { globalThis.localStorage?.removeItem('tacit-v2-dapp-settings'); globalThis.localStorage?.removeItem('tacit-v2-dapp-registry-v1'); } catch { /* none */ } return location.reload(); }
+    Object.assign(settings, { rpcs: [...DEFAULTS.rpcs], own: false, trustOwn: false, registry: DEFAULTS.registry, source: DEFAULTS.source, leaders: DEFAULTS.leaders.map((l) => ({ ...l })) });
+    saveSettings(settings); $('s-rpcs').value = settings.rpcs.join('\n'); $('s-registry').checked = settings.registry; applySettings(); say('Back to the page\'s own endpoints and the house leader.');
+  });
+  // in a page that cannot keep settings between visits, they take effect at once
+  function applySettings() { registryRpcs.length = 0; loadRegistry(); settingsShown(); st.readAt = 0; ui.refresh(); renderLline(); if (tab === 'settings') renderLeaders(); verify(); }
+  if (shared) { $('s-save').textContent = 'Save'; const n = $('s-shared'); if (n) n.hidden = false; }
+
+  // ---- tabs ----------------------------------------------------------------------------------------------------------------------------------
+  // Four tabs up front, like the main Starfish card; leaders, force, endpoints and swap backups sit behind the gear.
+  const MAIN = ['p-card', 'p-activity'];
+  const panelOf = { deposit: MAIN, send: MAIN, withdraw: MAIN, receive: ['p-receive'], settings: ['p-settings'] };
+  let lastMain = 'deposit', lastView = 'deposit';
+  function setTab(t, { push = true, open = null } = {}) {
+    t = OLD_TABS[t] || t;
+    if (!TABS.includes(t)) t = 'deposit';
+    const tab0 = tab;
+    tab = t;
+    if (MAIN === panelOf[t]) lastMain = t;
+    if (t !== 'settings') lastView = t;
+    for (const b of tabs.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
+    tabs.hidden = t === 'settings';
+    for (const id of ['p-card', 'p-activity', 'p-receive', 'p-settings']) $(id).hidden = !panelOf[t].includes(id);
+    $('gear').setAttribute('aria-pressed', String(t === 'settings'));
+    document.body.dataset.view = t;
+    // a tab change starts clean: no message, error or open fee details from the last one
+    if (t !== tab0 && !st.busy) { say(''); st.feeOpen = false; }
+    if (t === 'deposit' || t === 'send' || t === 'withdraw') { st.mode = t === 'deposit' ? 'deposit' : 'send'; st.withdrawOnly = t === 'withdraw'; st.status = ''; }
+    if (open) { const d = $(open); if (d) { d.open = true; setTimeout(() => d.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0); } }
+    if (push) try { history.replaceState(null, '', `#${t}`); } catch { /* a file page may refuse */ }
+    ctx.paint(); renderAll();
+    if (t === 'settings') { loadLeaders(); loadForce(); loadSwaps(); renderWalkaway(); readFrozen(); }
+    if (t === 'receive') loadReceive();
+    if (t !== 'settings' && t !== 'receive') globalThis.scrollTo?.({ top: 0 });
+  }
+  tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
+  $('gear').addEventListener('click', () => setTab(tab === 'settings' ? lastView : 'settings'));
+  $('p-settings').addEventListener('click', (e) => { if (e.target.closest('[data-back]')) setTab(lastView); });
+  { const bar = $('notebar'), line = $('note'); let gone = null;
+    const show = () => { clearTimeout(gone); const s = line.textContent; bar.hidden = !s; if (s && s.length <= 40 && !s.includes('…')) gone = setTimeout(() => { bar.hidden = true; }, 8000); };
+    new MutationObserver(show).observe(line, { childList: true, characterData: true, subtree: true }); show();
+    $('note-x').addEventListener('click', () => { bar.hidden = true; }); }
+  $('vbadge').addEventListener('click', () => panelOpen($('vpanel').hidden));
+  $('vpanel').addEventListener('click', (e) => { if (e.target.closest('[data-vclose]')) panelOpen(false); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (!$('vpanel').hidden) { panelOpen(false); $('vbadge').focus(); }
+    else if (tab === 'settings') { const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) a.blur(); else setTab(lastView); }
+  });
+  document.addEventListener('pointerdown', (e) => { if (!$('vpanel').hidden && !e.target.closest('#vpanel, #vbadge')) panelOpen(false); });
+
+  // ---- withdraw as a stablecoin (zap out) ----------------------------------------------------------------------------------------------------
+  const outOpts = () => OUT_OPTIONS[st.asset?.id] || [];
+  const outCoin = () => outOpts().find((c) => c.key === W.out && c.live && !c.asIs) || null;
+  const dai = () => outOpts().length > 0;   // the withdrawn asset has a Receive as (DAI or wstETH)
+  const wsym = () => st.asset?.symbol || 'DAI';
+  const typed = () => { try { const t = String(st.amount || '').trim().replace(/^\./, '0.').replace(/\.$/, ''); return t ? parseUnits(t, VALUE_DECIMALS) : 0n; } catch { return 0n; } };
+  let quoteTimer = null;
+  function priceOut() {
+    clearTimeout(quoteTimer);
+    const c = outCoin(), n = typed(), key = c ? `${c.key}:${n}` : '';
+    if (!c || !n || W.quote?.key === key) return;
+    quoteTimer = setTimeout(async () => {
+      let q = null, thin = false;
+      // as the wallet sizes it: the exit pays about the amount less its 0.1% fee; the swap takes that less 0.5% and two units of room, and the
+      // rest comes back in the withdrawn coin to the same address when the swap runs
+      const proceeds = n - n / 1000n, asked = proceeds - (2n + proceeds * 50n / 10000n);
+      try { if (asked > 0n) { const r = await stableOutCheck(c.key, asked * 10n ** 10n); if (r.thin) thin = true; else q = r.quoted; } } catch { /* the line says there is no price */ }
+      W.quote = { key, q, thin, asked, change: proceeds - asked }; renderOut();
+    }, 400);
+  }
+  function feeLine() {
+    const f = st.fee?.assets?.find((x) => Number(x.asset) === (st.asset?.id || 3)), v = f && feeShown(f, 'send');
+    return v == null ? '' : `${formatValue(v)} ${wsym()}`;
+  }
+  function renderOut() {
+    const box = OUT;
+    const show = tab === 'withdraw';
+    box.hidden = !show; document.body.dataset.outOn = show && dai() && outCoin() ? '1' : '';
+    if (!show) return;
+    const open = W.swaps.filter((x) => x.state !== 'done').length;
+    const waiting = open ? `<p class="fine">${open} swap${open === 1 ? '' : 's'} to finish. <button type="button" class="link" data-open-swaps>Open</button></p>` : '';
+    if (!dai()) { box.dataset.frame = ''; box.innerHTML = waiting; box.hidden = !waiting; loadSwaps(); return; }
+    if (!outOpts().some((x) => x.key === W.out)) { W.out = outOpts()[0].key; W.quote = null; }
+    const c = outCoin(), n = typed(), ws = wsym();
+    let line = '';
+    if (c) {
+      const key = `${c.key}:${n}`;
+      if (!n) line = 'Enter an amount.';
+      else if (W.quote?.key !== key) line = 'Getting a price…';
+      else if (W.quote.thin) line = `There is not enough ${c.symbol} in the swap pool for that much right now. Try less, or receive ${ws}.`;
+      else if (!W.quote.q) line = `No ${c.symbol} price for this amount right now. Try another amount.`;
+      else { const got = Number(W.quote.q) / 10 ** c.decimals, f = (x) => x.toLocaleString('en-US', { maximumFractionDigits: c.symbol === 'ETH' ? 6 : 4 }); line = `Swaps ${formatValue(W.quote.asked)} ${ws} for about ${f(got)} ${c.symbol} (at least ${f(got * 0.995)}). About ${formatValue(W.quote.change, ws === 'wstETH' ? 6 : 4)} ${ws} left over goes to the same address${c.key === 'bold' ? ', plus any USDC left from the first swap' : ''}. Fee ${feeLine() || '…'}, plus 0.1% left in the pool.`; }
+    }
+    // the chips and the button are drawn once per choice; the price line and the swaps line change in place, so a press on a chip is never lost to a redraw
+    const frame = `<span class="k-small">Receive as</span><div class="out-chips" role="group" aria-label="Receive as">${outOpts().map((x) => `<button type="button" data-out="${x.key}" aria-pressed="${x.key === W.out}"${x.live ? '' : ' disabled title="Coming with its zap"'}>${x.logo ? `<svg aria-hidden="true"><use href="#${x.logo}"/></svg>` : ''}${esc(x.symbol)}</button>`).join('')}</div>${c ? `<p class="hint" data-out-line></p><button type="button" class="v2-go out-go" data-out-go>Withdraw as ${esc(c.symbol)}</button>` : ''}<div data-out-wait></div>`;
+    if (box.dataset.frame !== frame) { box.dataset.frame = frame; box.innerHTML = frame; }
+    const lineEl = box.querySelector('[data-out-line]'); if (lineEl && lineEl.textContent !== line) lineEl.textContent = line;
+    const waitEl = box.querySelector('[data-out-wait]'); if (waitEl && waitEl.innerHTML !== waiting) waitEl.innerHTML = waiting;
+    priceOut();
+  }
+  async function goOut() {
+    const c = outCoin(), b = binding();
+    if (!c || !b) return say('Connect and open your Tacit V2 account first.');
+    const n = typed(), to = String(st.recipient || '').trim();
+    if (!n) return say('Enter an amount.');
+    if (classifyRecipient(to).kind !== 'ethereum') return say('Enter the Ethereum address (0x…) that should receive the coin.');
+    st.busy = true; ctx.paint();
+    try {
+      const confirm = async (info) => {
+        if (info.kind === 'exit-and-call' && info.swap) {
+          const f = (raw) => (Number(raw) / 10 ** c.decimals).toLocaleString('en-US', { maximumFractionDigits: c.decimals > 6 ? 6 : 4 }), ws = wsym();
+          return review({ title: `Review withdrawal as ${c.symbol}`, ok: 'Withdraw', rows: [
+            ['Withdraw', `${formatValue(BigInt(info.amount))} ${ws}`],
+            ['Fee', `${feeLine() || '…'}, from your private balance on top`],
+            ['Swapped', `about ${formatValue(BigInt(info.exitProceeds))} ${ws}, after the 0.1% withdrawal fee`],
+            ['You get', `at least ${f(info.swap.floor)} ${c.symbol} (quote ${f(info.swap.quoted)})`],
+            ['To', String(info.to)],
+          ], note: `Once the block lands, press Finish swap in Settings → Swaps. That is a public Ethereum transaction from your connected wallet, and it links your wallet to this withdrawal: to keep them apart, finish it from another wallet. ${ws} the swap does not use goes to the same address${c.key === 'bold' ? ', with any USDC left from the first swap' : ''}. If the swap is not finished within 6 hours, you can refund the ${ws} to that address instead.` });
+        }
+        return review({ title: 'Review withdrawal', ok: 'Withdraw', rows: [['Withdraw', `${formatValue(BigInt(info.amount))} ${wsym()}`], ['Fee', `${formatValue(BigInt(info.fee))} ${wsym()}`]] });
+      };
+      const r = await b.exitToStable(n, c.key, to, { kind: 'exit-and-call', confirm, publishIntent, onStage: (s) => { if (s === 'sending') say('Making the proof on this device…'); else if (s === 'accepted') say('Sent to the leader. Waiting for it to take the withdrawal into a block…'); } });
+      if (r && r.published === false) b.exportIntents().then(saveSwapsFile).catch(() => {});   // kept here only: the backup file is the other copy
+      say(r?.id ? 'Accepted. When its block lands, finish the swap in Settings → Swaps.' : 'Done.');
+      W.swapsAt = 0;
+    } catch (e) { say(String(e?.message || e)); } finally { st.busy = false; ctx.paint(); W.swapsAt = 0; W.swaps = []; loadSwaps(); renderOut(); }
+  }
+  const DAI_ADDR = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
+  async function loadSwaps() {
+    const b = binding(); if (!b || typeof b.intents !== 'function' || Date.now() - (W.swapsAt || 0) < 15000) return;
+    W.swapsAt = Date.now();
+    if (!W.swaps?.length) { W.swapsReading = true; renderSwaps(); }
+    try {
+      const out = [];
+      // every kept swap is read, all at once (one marked done whose escrow still holds funds shows again); the ones that need a press come first, oldest first
+      const rows = await b.intents();
+      const states = await Promise.all(rows.map((r) => b.intentStatus(r).catch(() => null)));
+      rows.forEach((r, i) => {
+        const s = states[i];
+        if (s?.state === 'done') return;
+        out.push({ escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, sym: BigInt(r.intent.asset) === 4n ? 'wstETH' : 'DAI', state: s?.state || 'waiting', at: Number(r.createdAt || 0) });
+      });
+      const rank = (x) => (x.state === 'refundable' ? 0 : x.state === 'ready' ? 1 : 2);
+      W.swaps = out.sort((a, b2) => rank(a) - rank(b2) || a.at - b2.at);
+    } catch { /* none */ }
+    W.swapsReading = false;
+    renderSwaps();
+  }
+  function renderSwaps() {
+    const el = $('p-swaps'); if (!el) return;
+    el.innerHTML = `<div class="swap-tools"><button type="button" class="link" data-swap-tool="recover">Recover swaps</button><button type="button" class="link" data-swap-tool="backup">Back up swaps</button><button type="button" class="link" data-swap-tool="restore">Restore a backup</button></div>` + (W.toolNote ? `<p class="hint swap-note" role="status">${esc(W.toolNote)}</p>` : '') + (W.swaps.length ? `<p class="k">Swaps to finish</p>${W.swaps.map((r) => `<div class="swap-row"><span>${esc(r.note)}, ${esc(formatValue(r.dai))} ${r.sym}: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? `time ran out, take the ${r.sym} back` : r.state === 'short' ? 'the escrow holds less than the swap needs' : 'waiting for its block'}</span>${r.state === 'ready' || r.state === 'refundable' ? `<button type="button" class="pill" data-swap="${esc(r.escrow)}" data-act="${r.state === 'ready' ? 'run' : 'refund'}">${r.state === 'ready' ? 'Finish swap' : 'Refund'}</button>` : ''}</div>`).join('')}` : W.swapsReading ? '<p class="hint" role="status">Reading your swaps…</p>' : `<p class="hint">${binding() ? 'No swaps to finish.' : 'Sign in to see your swaps.'} A withdrawal received as another coin waits here for its last step.</p>`);
+  }
+  function saveSwapsFile(text) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = `tacit-v2-swaps-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  // what a swap tool found stays in the swaps panel: the page's status line is shared and the next status would hide it
+  const tell = (t) => { W.toolNote = String(t || ''); say(t); renderSwaps(); };
+  async function swapTool(act) {
+    const b = binding(); if (!b) return tell('Connect and open your Tacit V2 account first.');
+    if (st.busy) return tell('Another step is still running. Try again when it is done.');
+    try {
+      if (act === 'backup') { saveSwapsFile(await b.exportIntents()); return tell('Backup saved. Keep the file: it lets you finish or refund a swap if this browser loses it.'); }
+      if (act === 'restore') {
+        const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'application/json,.json';
+        pick.onchange = async () => { try { const n = await b.importIntents(await pick.files[0].text()); tell(n ? `Restored ${n} swap${n === 1 ? '' : 's'}.` : 'Those swaps are already here.'); W.swapsAt = 0; loadSwaps(); } catch (e) { tell(String(e?.message || e)); } };
+        return pick.click();
+      }
+      tell('Looking for your swaps on Ethereum…');
+      const to = String(st.recipient || '').trim();
+      const found = await b.recoverIntents({ addresses: /^0x[0-9a-f]{40}$/i.test(to) ? [to] : [] });
+      tell(found.length ? `Found ${found.length} swap${found.length === 1 ? '' : 's'}. Finish or refund ${found.length === 1 ? 'it' : 'them'} below.` : 'No published swaps for this account. To look for swaps paid to another address, type it as the recipient first.');
+      W.swapsAt = 0; loadSwaps();
+    } catch (e) { tell(String(e?.message || e)); }
+  }
+  // the swap's details on Ethereum let it be finished or refunded from any browser; publishing is a transaction from the connected account, so it is asked
+  const publishIntent = async ({ to }) => review({ title: 'Keep a copy of this swap on Ethereum?', ok: 'Publish', cancel: 'Keep in this browser',
+    note: `With its details on Ethereum you can finish or refund this swap from any browser with your wallet alone. It costs one small transaction from your connected account, and that links your account to ${to} in public. Keep in this browser instead saves the details here and in a backup file.` });
+  async function runSwap(escrow, act) {
+    const b = binding(); if (!b || st.busy) return;
+    st.busy = true;
+    try {
+      const row = (await b.intents()).find((x) => x.escrow === escrow);
+      if (!row) throw new Error('This swap is not kept in this browser. Nothing was sent.');
+      say(act === 'refund' ? 'Confirm the refund in your wallet.' : 'Confirm the swap in your wallet.');
+      const sent = () => say(act === 'refund' ? 'Refund sent. Waiting for Ethereum to confirm it…' : 'Swap sent. Waiting for Ethereum to confirm it…');
+      const r = act === 'refund' ? await b.refundIntent(row.intent, BigInt(row.intent.asset) === 4n ? WSTETH_ADDR : DAI_ADDR, sent) : await b.executeIntent(row.intent, sent);
+      // done only once Ethereum has run it; a swap still out is read again from its escrow's balance
+      if (r?.outcome === 'mined') await b.intentMark(escrow, 'done');
+      say(r?.outcome === 'mined' ? (act === 'refund' ? 'Refunded.' : 'Swapped. Your coin is at the address you named.') : (act === 'refund' ? 'Refund sent. It completes once it confirms.' : 'Swap sent. Your coin arrives once it confirms.'));
+      W.swapsAt = 0;
+    } catch (e) { say(String(e?.message || e)); } finally { st.busy = false; loadSwaps(); }
+  }
+  OUT.addEventListener('click', (e) => {
+    const o = e.target.closest('[data-out]'); if (o && !o.disabled) { W.out = o.dataset.out; W.quote = null; renderOut(); return; }
+    if (e.target.closest('[data-out-go]')) return goOut();
+    if (e.target.closest('[data-open-swaps]')) return setTab('settings', { open: 'd-swaps' });
+    const s = e.target.closest('[data-swap]'); if (s) runSwap(s.dataset.swap, s.dataset.act);
+    const t = e.target.closest('[data-swap-tool]'); if (t) swapTool(t.dataset.swapTool);
+  });
+  $('p-swaps').addEventListener('click', (e) => {
+    const s = e.target.closest('[data-swap]'); if (s) runSwap(s.dataset.swap, s.dataset.act);
+    const t = e.target.closest('[data-swap-tool]'); if (t) swapTool(t.dataset.swapTool);
+  });
+  // the wallet's own input handler stores the amount after this one runs: read it on the next tick, so the price line follows the last keystroke
+  $('card').addEventListener('input', () => { if (tab === 'withdraw') setTimeout(renderOut, 0); });
+  $('card').addEventListener('click', (e) => { if (tab === 'withdraw' && e.target.closest('[data-v2-asset]')) setTimeout(renderOut, 0); });
+
+  // ---- leaders -------------------------------------------------------------------------------------------------------------------------------
+  const feeText = (f) => {
+    if (!f?.assets) return '';
+    return ['ETH', 'DAI'].map((n) => { const a = f.assets.find((x) => x.name === n); return a ? `${n} ${formatValue(BigInt(a.fee), 5)} send · ${formatValue(BigInt(a.depositFee), 5)} deposit` : ''; }).filter(Boolean).join(' · ');
+  };
+  let seatsRead = null;
+  const loadSeats = () => (seatsRead ||= readSeats());
+  // Every leader this page knows, on or off (yours, the seats' announced ones, the registry's, the house): an emergency exit may take the
+  // frozen state and the witnesses from any of them, since each answer is checked against Ethereum before it is used.
+  (globalThis.__tacitV2 ||= {}).exodusSources = async () => {
+    await Promise.race([loadSeats(), new Promise((ok) => setTimeout(ok, 8000))]);
+    return [...settings.leaders.map((l) => l.url), ...(L.seats?.list || []).map((x) => x.url), ...(L.reg?.leaders || []).filter(publicLeader), HOUSE.url].filter(goodLeader);
+  };
+  async function readSeats() {
+    if (L.seats) return;
+    L.seats = { list: [], leader: null, house: null, err: '' };
+    try {
+      const [ld, hs] = await Promise.all([read(SEATS, SEL.leader), read(SEATS, SEL.house)]);
+      L.seats.leader = '0x' + ld.slice(-40); L.seats.house = '0x' + hs.slice(-40);
+      const logs = await chain.logs({ address: SEATS, topics: [SEL.endpoint] }, SEATS_BORN);
+      const latest = new Map();
+      for (const l of logs || []) {
+        const d = String(l.data).replace(/^0x/, ''), len = Number(BigInt('0x' + d.slice(64, 128)));
+        const url = new TextDecoder().decode(Uint8Array.from(d.slice(128, 128 + len * 2).match(/../g) || [], (x) => parseInt(x, 16)));
+        latest.set('0x' + l.topics[1].slice(-40), url);
+      }
+      for (const [who, url] of latest) { if (!goodLeader(url)) continue; let n = 0n; try { n = num(await read(SEATS, SEL.seatsOf + word(BigInt(who)))); } catch { /* unread */ } if (n > 0n || who === L.seats.house) L.seats.list.push({ who, url: url.replace(/\/+$/, ''), seats: n }); }
+    } catch (e) { L.seats.err = String(e?.message || e).slice(0, 80); }
+    L.seats.done = true;
+    renderLeaders();
+  }
+  async function check(url) { L.busy[url] = true; renderLeaders(); L.stat[url] = { ...(await probe(url)), at: Date.now() }; L.busy[url] = false; renderLeaders(); renderLline(); }
+  // ---- Walkaway: the ways out if Tacit goes away, each with where it is and how it stands now
+  const WK = { frozen: null };
+  async function readFrozen() { try { WK.frozen = num(await read(landing, SEL.frozen)) !== 0n; } catch { WK.frozen = null; } try { renderWalkaway(); } catch { /* drawn when the panel is */ } }
+  function renderWalkaway() {
+    const el = $('p-walkaway'); if (!el) return;
+    const on = settings.leaders.filter((l) => l.on), house = on.some((l) => l.url === HOUSE.url), others = on.length - (house ? 1 : 0);
+    const own = settings.own && settings.rpcs.length > 0;
+    const row = (title, stat, ok, text, act, label) => `<li class="lrow wk"><div class="wk-h"><div><b>${esc(title)}</b><p class="lstat"${ok ? ' data-ok="1"' : ''}>${esc(stat)}</p></div><button type="button" class="pill" data-wk="${act}">${esc(label)}</button></div><details class="wk-more"><summary>How it works</summary><p class="hint wk-t">${esc(text)}</p></details></li>`;
+    paint(el, `<p class="hint">Tacit's servers are never needed to keep your money, or to get it out. Four ways, lightest first.</p><ul class="llist">`
+      + row('Send to a different node', `${on.length ? `${on.length} leader${on.length === 1 ? '' : 's'} on` : 'No leader on'} · the house leader is ${house ? 'on' : 'off'}${others > 0 ? ' · you can send without it' : ''}`, others > 0, "Add any leader's address, one on this computer included. A spend goes to every leader you switch on.", 'leaders', 'Leaders')
+      + row('Post a spend yourself if leaders are down or won\'t take it', 'Posted straight to Ethereum', true, 'Press Send or Withdraw as usual. The page proves the spend on your device. If a leader refuses it, it offers to post the spend to Ethereum yourself at once. If no leader answers for about five minutes, it offers the same; so it does an hour after a leader took it and no block did. Block builders must then take it, in order.', 'force', 'Open')
+      + row('Emergency exit', WK.frozen == null ? 'Reading the chain…' : WK.frozen ? 'The chain is frozen: the exit is open' : 'The chain is running', WK.frozen === true, 'If a posted spend stays untaken for 30 days, anyone can freeze the chain. Then you commit a payout address, bind it after an hour and take your balance out after a day. The page asks the leaders for the frozen state and checks every answer against Ethereum. If none answers, it rebuilds that state on your device from the chain\'s own block records on Ethereum: slower, and it needs no leader at all.', 'exit', 'Open')
+      + row('Your own Ethereum node', own ? 'Yours is first in the list' : "The page's own list is used", own, 'Put your node first and tick "Trust only my own node": the page then reads the chain from nothing else.', 'endpoints', 'Endpoints')
+      + '</ul><p class="fine">With no leader, the exit reads every block of the chain from Ethereum (the first read takes a while) and needs your Ethereum endpoints to serve its logs. Anyone can run a leader: <a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md" target="_blank" rel="noopener noreferrer">the guide</a>.</p>');
+  }
+  $('p-walkaway').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wk]'); if (!b) return;
+    const act = b.dataset.wk, soon = (f) => setTimeout(f, 60);
+    if (act === 'leaders') { $('d-leaders').open = true; renderLeaders(); soon(() => { const i = $('l-url'); i?.scrollIntoView({ block: 'center', behavior: 'smooth' }); i?.focus({ preventScroll: true }); }); }
+    else if (act === 'endpoints') { $('d-endpoints').open = true; soon(() => { const i = $('s-rpcs'); i?.scrollIntoView({ block: 'center', behavior: 'smooth' }); i?.focus({ preventScroll: true }); }); }
+    else if (act === 'force') { $('d-force').open = true; loadForce(); soon(() => $('d-force').scrollIntoView({ block: 'start', behavior: 'smooth' })); }
+    else if (act === 'exit') {
+      // the account, with its emergency exit, is shown with the main tabs: sign in first, go there and open it
+      if (!S.key?.v2Root) return void say('Sign in first: the emergency exit is opened from your account.');
+      setTab(lastMain); st.recoverOpen = true; ctx.paint();
+      soon(() => $('acct').querySelector('details.v2-recover')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    }
+  });
+  function loadLeaders() { loadSeats(); for (const l of settings.leaders) if (l.on && !L.stat[l.url] && !L.busy[l.url]) check(l.url); renderLeaders(); }
+  function renderLeaders() {
+    const el = $('p-leaders'); if (tab !== 'settings' && el.dataset.drawn) return;
+    el.dataset.drawn = '1';
+    const known = new Set(settings.leaders.map((l) => l.url));
+    const sugg = [{ url: HOUSE.url, name: HOUSE.name, from: 'Tacit' }, ...(L.reg?.leaders || []).filter(publicLeader).map((url) => ({ url, name: new URL(url).host, from: 'registry' })), ...(L.seats?.list || []).filter((x) => publicLeader(x.url)).map((x) => ({ url: x.url, name: `Seat ${short(x.who)}`, from: x.who === L.seats.house ? 'house seat' : 'seat holder' }))].filter((x, i, a) => !known.has(x.url) && a.findIndex((y) => y.url === x.url) === i);
+    const row = (l) => {
+      const s = L.stat[l.url];
+      const n = (x) => (Number.isSafeInteger(x) ? String(x) : '?');
+      const status = L.busy[l.url] ? 'Checking…' : !s ? (l.on ? 'Not checked yet' : 'Off. Not contacted.') : s.online ? `Online · block ${n(s.height)} · ${n(s.pending)} waiting · ${n(s.ms)} ms` : s.error.startsWith('not a Starfish') ? 'Not a Tacit V2 leader' : `No answer (${esc(s.error)})`;
+      return `<li class="lrow"><div class="lmain"><label class="sw"><input type="checkbox" data-l-toggle="${esc(l.url)}"${l.on ? ' checked' : ''}><span></span></label><div><b>${esc(l.name)}</b><small class="mono">${esc(l.url)}</small></div></div><p class="lstat" data-ok="${s?.online ? '1' : ''}">${status}</p>${s?.fee ? `<p class="lfee">${esc(feeText(s.fee))}</p>` : ''}<div class="lact"><button type="button" class="link" data-l-check="${esc(l.url)}">Check</button><button type="button" class="link" data-l-del="${esc(l.url)}">Remove</button></div></li>`;
+    };
+    const lead = !L.seats?.done ? 'Reading who leads…' : L.seats.leader ? `Leading now: ${esc(short(L.seats.leader))}${L.seats.leader.toLowerCase() === L.seats.house?.toLowerCase() ? ' (the house)' : ''}.` : '';
+    paint(el, `<h2 class="ph">Leaders</h2><p class="hint">${settings.leaders.some((l) => l.on && l.url === HOUSE.url) ? 'The house leader is on, so you can send right away. ' : 'The house leader is off. '}A spend goes to every leader you switch on, and any of them can put it in a block.</p><ul class="llist">${settings.leaders.map(row).join('') || '<li class="lrow"><p class="hint">No leader is set.</p></li>'}</ul><form id="l-add" class="ladd"><input id="l-url" type="text" placeholder="https://leader.example/v2-beta" spellcheck="false" autocomplete="off"><button class="pill" type="submit">Add leader</button></form>${L.addErr ? `<p class="err" role="alert" id="l-err">${esc(L.addErr)}</p>` : ''}${sugg.length ? `<p class="k">Suggestions</p><ul class="llist">${sugg.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.name)}</b><small class="mono">${esc(x.url)}</small></div></div><p class="lstat">${esc(x.from)}</p><div class="lact"><button type="button" class="pill" data-l-add="${esc(x.url)}" data-l-name="${esc(x.name)}">Add</button></div></li>`).join('')}</ul>` : ''}<p class="fine">${lead} ${L.seats?.err ? `The seats' announcements could not be read (${esc(L.seats.err)}).` : ''}</p><details class="inner"><summary>How leaders and seats work</summary><p>The seats contract (<span class="mono">${SEATS}</span>) says whose turn it is to land the next block. A seat is 1,000 TAC locked there; the house holds standing seats, and a seat holder can announce the address its node takes spends at, which appears under Suggestions. A spend is posted to a leader's node, and this page posts the same signed spend to each leader you have switched on. Between themselves, leaders can be set up to pass spends on to each other. If no leader takes a spend, Settings (Force a spend) posts it to Ethereum.</p></details>`);
+  }
+  const saveLeaders = () => { saveSettings(settings); settingsShown(); st.readAt = 0; ui.refresh(); try { renderLline(); } catch { /* drawn once the app is up */ } try { renderWalkaway(); } catch { /* drawn with the panel */ } };
+  $('p-leaders').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-l-toggle]');
+    if (t) { const l = settings.leaders.find((x) => x.url === t.dataset.lToggle); if (l) { l.on = t.checked; saveLeaders(); if (l.on) check(l.url); else renderLeaders(); } return; }
+    const c = e.target.closest('[data-l-check]'); if (c) return void check(c.dataset.lCheck);
+    const d = e.target.closest('[data-l-del]'); if (d) { settings.leaders = settings.leaders.filter((x) => x.url !== d.dataset.lDel); saveLeaders(); return renderLeaders(); }
+    const a = e.target.closest('[data-l-add]'); if (a) { settings.leaders = cleanLeaders([...settings.leaders, { url: a.dataset.lAdd, name: a.dataset.lName, on: true }]); saveLeaders(); renderLeaders(); check(a.dataset.lAdd); say(`Added and switched on: ${new URL(a.dataset.lAdd).host}.`); }
+  });
+  $('p-leaders').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const u = $('l-url').value.trim().replace(/\/+$/, '');
+    const why = leaderRefusal(u, settings.leaders.map((l) => l.url));
+    L.addErr = why;
+    if (why) { renderLeaders(); $('l-url').value = u; $('l-url').focus(); return; }
+    settings.leaders = cleanLeaders([...settings.leaders, { url: u, name: '', on: true }]); saveLeaders(); renderLeaders(); check(u);
+    say(`Added and switched on: ${new URL(u).host}. Your spends now go to it as well.`);
+  });
+
+  // ---- force ---------------------------------------------------------------------------------------------------------------------------------
+  const F = { r: null, at: 0 };
+  async function loadForce() {
+    if (Date.now() - F.at < 8000) return renderForce();
+    F.at = Date.now();
+    try {
+      const rd = async (sig) => num(await read(landing, SEL[sig]));
+      const [height, lastLanded, queued, queueDone, frozen, back, fee] = await Promise.all([rd('height'), rd('lastLanded'), rd('queued'), rd('queueDone'), rd('frozen'), rd('backlogged').catch(() => 0n), rd('forceFeeNow').catch(() => null)]);
+      let lead = null; try { lead = '0x' + (await read(SEATS, SEL.leader)).slice(-40); } catch { /* unread */ }
+      F.r = { height: Number(height), lastLanded: Number(lastLanded), queued: Number(queued), queueDone: Number(queueDone), frozen: frozen !== 0n, back: back !== 0n, fee, lead, at: Date.now() };
+    } catch (e) { F.r = { err: String(e?.message || e).slice(0, 80) }; }
+    renderForce();
+  }
+  function renderForce() {
+    const el = $('p-force'); if (tab !== 'settings') return;
+    const r = F.r, now = Math.floor(Date.now() / 1000);
+    const pend = (st.pending || []).filter((p) => p.status !== 'landed');
+    let status = 'Reading the chain…';
+    if (r?.err) status = `Ethereum did not answer (${esc(r.err)}). Check your endpoints.`;
+    else if (r) {
+      const idle = now - r.lastLanded;
+      status = r.frozen ? 'The chain is frozen. Use the emergency exit under your private balances.' : idle > LAND_WINDOW ? `No block for ${ago(idle)}. The leader's 20 minutes are up, so anyone may land a block now.` : `Last block ${ago(idle)} ago (block ${r.height}). The leader has ${ago(LAND_WINDOW - idle)} left before anyone may land.`;
+    }
+    const rows = pend.length ? pend.map((p) => {
+      const at = Number(p.acceptedAt || p.createdAt || 0) / (Number(p.acceptedAt || p.createdAt || 0) > 1e12 ? 1000 : 1);
+      const a = assetOf(p.asset);
+      // a spend no leader took (one refused it, or the page asked for about five minutes and none answered) can be posted now: the card offers it at once.
+      // One the page is still asking its leaders about (kept as "unsent", with no error yet) is not ready, and not waiting for a block either.
+      const untaken = p.status === 'refused' || (p.status === 'unsent' && !!p.error), trying = p.status === 'unsent' && !p.error;
+      const left = untaken ? 0 : at ? at + FORCE_DELAY - now : null;
+      const where = untaken ? 'no leader took it' : trying ? 'asking your leaders' : 'waiting for a block';
+      const stat = trying ? 'The page is asking your leaders. If none answers in about five minutes, you can post it yourself.' : left == null ? 'Waiting' : left > 0 ? `You can post it yourself in ${clock(left)}` : 'Ready to post yourself';
+      return `<li class="lrow"><div class="lmain"><div><b>${esc(a.symbol)} ${esc(formatValue(BigInt(p.amount || 0)))}</b><small>${esc(p.kind || 'spend')} · ${where}</small></div></div><p class="lstat">${stat}</p><div class="lact"><button type="button" class="pill" data-go-send>${!trying && left != null && left <= 0 ? 'Post it yourself' : 'Open it'}</button></div></li>`;
+    }).join('') : '<li class="lrow"><p class="hint">No spend of yours is waiting for a block.</p></li>';
+    paint($('p-force'), `<p class="hint">You can post a spend to Ethereum yourself when leaders are down, or when they are up but refuse or ignore it: at once after a refusal, or after one hour if a leader took it and no block did. Blocks must then take it, in order.</p><div class="fstat"><p>${status}</p>${r && !r.err ? `<p class="fine">Spends posted to Ethereum and waiting: ${r.queued - r.queueDone}${r.back ? ' · one has waited over 1 h 20 min, so anyone may land' : ''}${r.lead ? ` · leading now: ${esc(short(r.lead))}` : ''}</p>` : ''}</div><p class="k">Your spends</p><ul class="llist">${rows}</ul><div class="fgrid"><div><b>1 hour</b><small>then you can post a spend yourself</small></div><div><b>${r?.fee ? fmtEth(r.fee) : '0.001'} ETH</b><small>to post one now (plus gas)</small></div><div><b>20 min</b><small>with no block, then anyone may land</small></div><div><b>30 days</b><small>a posted spend overdue this long can freeze the chain, at the earliest</small></div></div><p class="fine">The emergency exit is the last way out. Once the chain is frozen, each holder's balance is paid out by the contract itself. It starts from "Emergency exit" under your private balances.</p><details class="inner"><summary>How posting a spend works</summary><p>Your wallet makes the proof on this device and posts the spend to Ethereum in one transaction (at least ${MIN_FORCED_LEN.toLocaleString('en-US')} bytes, which a real spend always is). The ETH you pay with it goes to whoever lands the block that takes it; if the chain is ever frozen, it comes back to you. Once a posted spend has waited one hour, blocks must take it. If it has waited 1 hour 20 minutes, anyone may land a block that does. It is public and linked to the Ethereum address that posted it.</p></details>`);
+  }
+  $('p-force').addEventListener('click', (e) => { if (e.target.closest('[data-go-send]')) setTab('send'); });
+
+  // ---- receive and inbox ---------------------------------------------------------------------------------------------------------------------
+  async function loadReceive() {
+    const b = binding();
+    if (!b || R.whole) return renderReceive();
+    try {
+      R.whole = await b.address(); R.short = await b.shortAddress();
+      try { R.qr = qrSvg(R.whole, 220, 'QR code of your Tacit V2 address'); } catch { R.qr = qrSvg(R.short, 220, 'QR code of your short Tacit V2 address'); R.qrShort = true; }
+    } catch (e) { R.err = String(e?.message || e).slice(0, 100); }
+    renderReceive();
+  }
+  const inbox = () => (st.incoming || []).map((x) => ({ id: `${x.id || x.asset}:${x.value}`, a: assetOf(x.asset), v: BigInt(x.value || 0), when: x.acceptedAt || x.createdAt })).filter((x) => x.v > 0n);
+  function renderReceive() {
+    const el = $('p-receive'); if (tab !== 'receive') return;
+    const rows = inbox();
+    R.fresh ||= new Set(); for (const x of rows) if (!R.seen.has(x.id)) R.fresh.add(x.id);
+    const mine = R.whole ? `<p class="k">Your Tacit V2 address</p><div class="abox"><code id="r-whole">${esc(R.whole)}</code></div><div class="btns"><button type="button" class="pill primary" data-copy="whole">Copy address</button>${R.short ? '<button type="button" class="link" data-copy="short">Copy short address</button>' : ''}</div><div class="qr">${R.qr}</div>${R.qrShort ? '<p class="fine">The QR code holds the short address; the full one is too long for a QR code.</p>' : ''}<p class="fine mono">${esc(R.short || '')}</p>` : `<p class="hint">${S.key?.v2Root ? (R.err ? esc(R.err) : 'Reading your address…') : 'Connect and open your Tacit V2 account to see your address.'}</p>`;
+    paint(el, `<p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to your leaders, which record it in the ERC-6538 registry on Ethereum, so anyone can read it back and check it.</p><div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div></details>${S.key?.v2Root ? `<h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}` : ''}`);
+    for (const x of rows) R.seen.add(x.id);   // "New" stays on what arrived since the last visit for as long as this page is open (R.fresh)
+    try { globalThis.localStorage?.setItem('tacit-v2-dapp-seen', JSON.stringify([...R.seen].slice(-100))); } catch { /* not kept */ }
+  }
+  $('p-receive').addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-copy]');
+    if (c) { try { await navigator.clipboard.writeText(c.dataset.copy === 'whole' ? R.whole : R.short); say('Copied.'); } catch { say('Select the address and copy it.'); } return; }
+    if (e.target.closest('[data-publish]')) {
+      const b = binding(); if (!b?.register) return say('Open your Tacit V2 account first.');
+      if (!(await review({ title: 'Publish your address?', ok: 'Publish', note: 'Your whole address goes to the leaders you have switched on, which keep a public address book. Then anyone with your short form can send to you. It holds your public keys only: no balance and no Ethereum account.' }))) return;
+      R.publishing = true; renderReceive();
+      try { await b.register(); say('Your address was sent to your leaders to publish.'); } catch (x) { say(String(x?.message || x)); } finally { R.publishing = false; renderReceive(); }
+    }
+  });
+
+  // ---- keep the screens in step with the wallet ----------------------------------------------------------------------------------------------
+  function renderAll() { renderOut(); if (tab === 'settings') for (const f of [renderSwaps, renderLeaders, renderForce]) { try { f(); } catch (e) { console.warn('settings panel', e); } } if (tab === 'receive') renderReceive(); }
+  setInterval(() => { if (document.hidden) return; renderLline(); if (tab === 'settings') { F.at = 0; loadForce(); } if (tab === 'withdraw' || tab === 'settings') loadSwaps(); if (tab === 'settings') for (const l of settings.leaders) if (l.on) check(l.url); }, 30000);
+  setInterval(() => { if (!document.hidden && tab === 'settings' && $('d-force').open) renderForce(); }, 1000);
+  setInterval(() => { if (!document.hidden) verify(); }, 300000);
+  let lastKey = null;
+  const sync = () => { const k = S.key?.v2Root ? 'open' : 'closed'; $('p-activity')?.classList.toggle('closed', k === 'closed'); document.body.dataset.open = k === 'open' ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = null; W.swapsAt = 0; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
+  // Fees and spends come from a leader. With none switched on the card would blame "the node": say what is true, and give a one-click way to switch the house leader on.
+  const NEUTRAL = 'Fees come from a leader. Turn one on.';
+  const leaderOn = () => settings.leaders.find((l) => l.on);
+  function renderLline() {
+    const el = $('lline'); if (!el) return;
+    // green only when the leader answered in the last two minutes; grey while it is being asked; red when it did not answer
+    const ons = settings.leaders.filter((l) => l.on), on = ons[0], s = on && L.stat[on.url];
+    if (on && !L.busy[on.url] && (!s || Date.now() - (s.at || 0) > 120000)) check(on.url);
+    const ok = !s ? 2 : s.online ? 1 : 0;
+    const name = on ? (on.url === HOUSE.url ? 'House' : on.name || new URL(on.url).host) : '';
+    const html = on
+      ? `<button type="button" class="lbtn" data-lline="tab" title="${esc(new URL(on.url).host)}: ${ok === 1 ? 'answering' : ok === 2 ? 'checking' : 'not answering'}. Open the leader settings."><i class="dot" data-ok="${ok}"></i><span>${name === 'House' ? 'House leader' : `Leader: ${esc(name)}`}${ons.length > 1 ? ` +${ons.length - 1}` : ''}${ok === 0 ? ' · not answering' : ''}</span></button>`
+      : `<i class="dot" data-ok="off" title="No leader switched on"></i><span>No leader on</span><span class="sep" aria-hidden="true">·</span><button type="button" class="link" data-lline="house">Use the house leader</button><span class="sep" aria-hidden="true">·</span><button type="button" class="link" data-lline="tab">Change</button>`;
+    if (el.dataset.k !== html) { el.dataset.k = html; el.innerHTML = html; }
+  }
+
+  $('lline').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lline]'); if (!b) return;
+    if (b.dataset.lline === 'house') {
+      let h = settings.leaders.find((l) => l.url === HOUSE.url);
+      if (!h) { settings.leaders = cleanLeaders([...settings.leaders, { url: HOUSE.url, name: HOUSE.name, on: true }]); h = settings.leaders.find((l) => l.url === HOUSE.url); }
+      h.on = true; saveLeaders(); check(h.url);
+    } else if (b.dataset.lline === 'tab') { setTab('settings', { open: 'd-leaders' }); return; }
+    else { for (const l of settings.leaders) l.on = false; saveLeaders(); }
+    renderLline();
+  });
+  // ---- what the pool holds of each asset (the same reads as the main Starfish page's tracker: inChain(asset) and caps()) and what that is worth, asked of the
+  // endpoints at the block the badge pinned and used only when they agree. Each coin tile shows the amount, its dollar value, and only once deposits pass 80%
+  // of the cap a thin bar with the room left (the caps are read live, so the tile follows any change the multisig makes).
+  // Prices, all on chain: ETH from Chainlink ETH/USD, wstETH as ETH times stEthPerToken(), DAI at $1, TAC from the Precision pool's spot as the main site reads it.
+  const TVL = { at: 0, rows: null, busy: false, usd: null };
+  const U64_MAX = (1n << 64n) - 1n;
+  const PRICE = { chainlink: '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', wsteth: '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', precision: '0x0155358241411dB868BA714aE7c83A27087e3D6E' };
+  // 9,999 then 10k .. 999.9k, then 1M (never "1,000k") .. 999.9M, then 1B: a unit is taken as soon as the number would round up into it
+  const shortNum = (t, dollar = false) => {
+    const f = (x, d) => x.toLocaleString('en-US', { maximumFractionDigits: d });
+    const s = t >= 999.95e6 ? `${f(t / 1e9, 1)}B` : t >= 999.95e3 ? `${f(t / 1e6, 1)}M` : t >= 9999.5 ? `${f(t / 1e3, 1)}k` : f(t, dollar ? 0 : t >= 100 ? 1 : t >= 1 ? 2 : 4);
+    return dollar ? `$${s}` : s;
+  };
+  const units = (u) => Number(u) / 1e8;
+  const wordAt = (hex, i) => BigInt('0x' + (String(hex).slice(2 + 64 * i, 2 + 64 * (i + 1)) || '0'));
+  async function loadPrices(tag) {
+    const ask = (to, data) => crossRead(endpoints(), 'eth_call', [{ to, data }, tag]);
+    const [cl, st, pp] = await Promise.all([ask(PRICE.chainlink, '0xfeaf968c'), ask(PRICE.wsteth, '0x035faf82'), ask(PRICE.precision, '0x2af1f249')]);
+    const q = chain.status().quorum || 2, ok = (g) => g?.result && g.result.length > 2 && g.agree >= q;
+    // a Chainlink answer older than six hours is not used
+    const eth = ok(cl) && wordAt(cl.result, 1) > 0n && Number(wordAt(cl.result, 3)) > Date.now() / 1000 - 6 * 3600 ? Number(wordAt(cl.result, 1)) / 1e8 : null;
+    const perWst = ok(st) ? Number(wordAt(st.result, 0)) / 1e18 : null;
+    const root = ok(pp) ? Number(wordAt(pp.result, 0)) / 1e18 : 0;
+    return [eth, eth && root > 0 ? eth / (root * root) : null, 1, eth && perWst ? eth * perWst : null];
+  }
+  async function loadTvl() {
+    const c = chain.status();
+    if (TVL.busy || !c.pinned || Date.now() - TVL.at < 120000) return;
+    TVL.busy = true;
+    try {
+      const tag = '0x' + c.pinned.toString(16), core = V2_CONTRACTS.chain, ask = (data) => crossRead(endpoints(), 'eth_call', [{ to: core, data }, tag]);
+      const [got, usd] = await Promise.all([Promise.all([ask(callData(SIG.caps)), ...[1, 2, 3, 4].map((a) => ask(callData(SIG.inChain, a)))]), loadPrices(tag).catch(() => [null, null, 1, null])]);
+      if (got.some((g) => !g.result || g.agree < (c.quorum || 2))) return;
+      const caps = capsFrom(got[0].result);
+      TVL.rows = [0, 1, 2, 3].map((i) => ({ held: BigInt(got[i + 1].result), cap: caps[i], usd: usd[i] == null ? null : units(BigInt(got[i + 1].result)) * usd[i] }));
+      TVL.at = Date.now(); TVL.pinned = c.pinned; drawTvl();
+    } catch { /* shown again at the next read */ } finally { TVL.busy = false; }
+  }
+  const child = (b, tag, cls) => { let el = b.querySelector(`${tag}.${cls}`); if (!el) { el = document.createElement(tag); el.className = cls; b.append(el); } return el; };
+  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const totalLine = (grid) => { let t = grid.previousElementSibling?.classList?.contains('tvl-total') ? grid.previousElementSibling : null; if (!t) { t = document.createElement('p'); t.className = 'tvl-total'; grid.before(t); } return t; };
+  function drawTvl() {
+    const g = $('card').querySelector('.v2-assets'); if (g) totalLine(g);
+    if (!TVL.rows) return;
+    const grid = $('card').querySelector('.v2-assets');
+    for (const b of $('card').querySelectorAll('[data-v2-asset]')) {
+      const i = ['eth', 'tac', 'dai', 'wsteth'].indexOf(b.dataset.v2Asset); if (i < 0) continue;
+      const { held, cap, usd } = TVL.rows[i], sym = V2_ASSETS[i]?.symbol || '', capped = cap !== U64_MAX && cap > 0n;
+      const near = capped && held * 5n >= cap * 4n, room = capped && cap > held ? cap - held : 0n;
+      b.classList.add('has-tvl');
+      setText(child(b, 'small', 'tvl'), shortNum(units(held)));
+      const u = child(b, 'small', 'tvl-usd'); setText(u, usd == null ? '' : shortNum(usd, true)); u.hidden = usd == null;
+      const bar = child(b, 'span', 'tvl-bar'), fill = bar.firstElementChild || bar.appendChild(document.createElement('i'));
+      bar.hidden = !near; bar.setAttribute('aria-hidden', 'true');
+      if (near) { const w = `${Math.min(100, Number((held * 1000n) / cap) / 10)}%`; if (fill.style.width !== w) fill.style.width = w; }
+      const r = child(b, 'small', 'tvl-room'); setText(r, near ? (room ? `Room left: ${shortNum(units(room))}` : 'Full') : ''); r.hidden = !near;
+      const title = `In the pool: ${fmtUnits(held, 4)} ${sym}${usd == null ? '' : ` (about ${shortNum(usd, true)})`}${capped ? `, cap ${fmtUnits(cap, 4)} ${sym}` : ''}, read from Ethereum at block ${TVL.pinned.toLocaleString('en-US')}.`;
+      if (b.title !== title) b.title = title;
+    }
+    // one line above the tiles: the whole pool in dollars, only when every asset has a price
+    if (grid) {
+      const all = TVL.rows.every((x) => x.usd != null), sum = TVL.rows.reduce((a, x) => a + (x.usd || 0), 0);
+      setText(totalLine(grid), all ? `Total in Tacit V2: ${shortNum(sum, true)}` : '');
+    }
+  }
+  // signed out, a second way in under the sign-in button: a 24-word recovery phrase instead of a wallet signature
+  const phraseLink = () => {
+    const card = $('card'), go = card.querySelector('[data-v2-go]'), open = globalThis.__tacitV2?.isOpen?.();
+    let a = card.querySelector('.phrase-alt');
+    if (open || !go || !globalThis.__tacitV2?.openPhrase) { a?.remove(); return; }
+    if (a && a.previousElementSibling === go) return;
+    if (!a) {
+      a = document.createElement('button'); a.type = 'button'; a.className = 'link phrase-alt'; a.textContent = 'Use a recovery phrase instead';
+      a.addEventListener('click', () => globalThis.__tacitV2.openPhrase());
+    }
+    go.after(a);
+  };
+  const after = () => {
+    phraseLink();
+    { const fee = $('card').querySelector('.v2-fee'); if (fee && OUT.nextElementSibling !== fee) fee.before(OUT); }
+    drawTvl();
+    renderLline();
+    if (leaderOn()) return;
+    const w = document.createTreeWalker($('card'), NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) if (/The (node|leader) did not answer|No leader is on/.test(n.nodeValue)) n.nodeValue = '';   // the line above the card says it once
+  };
+  // the card draws itself again on its own timers: keep the line true whenever it does
+  { const card = $('card'); let busy = false; const mo = new MutationObserver(() => { if (busy) return; busy = true; try { after(); } finally { busy = false; } }); mo.observe(card, { childList: true, subtree: true, characterData: true }); }
+  settingsShown();
+  setTab(location.hash.slice(1) || 'deposit', { push: false });
+  setTimeout(verify, 800);
+  loadRegistry();
+  return { sync, after, setScriptHash: (h) => { $("s-hash").textContent = h; }, verify, setTab, reorg, busy: () => !!st.busy };
+}

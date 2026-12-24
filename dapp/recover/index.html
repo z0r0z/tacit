@@ -28,8 +28,9 @@ header.top{display:flex;align-items:center}.tk{width:28px;height:28px;display:bl
 </style></head>
 <body><div class="shell">
 <!-- chrome:head:begin -->
-<link rel="stylesheet" href="/chrome.css?cb=06f3ea2d">
-<script src="/chrome.js?cb=b7142ce6" defer></script>
+<link rel="stylesheet" href="/chrome.css?cb=c0a2b2cf">
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=627be9f0">
+<script type="module" src="/chrome.js?cb=338a6f04"></script>
 <!-- chrome:head:end -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol></defs></svg>
 <header class="top"><a class="brand" href="/" aria-label="tacit recover"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>recover</i></a><div class="top-r">
@@ -59,6 +60,7 @@ header.top{display:flex;align-items:center}.tk{width:28px;height:28px;display:bl
       <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
       <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
       <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+      <a href="/taxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 3.5) scale(.62)" vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M1 16 C10 -23, 28 58, 37 18"/><path vector-effect="non-scaling-stroke" d="M1 16.5 C10 -17, 28 52, 37 17.5"/><path vector-effect="non-scaling-stroke" d="M1 17 C10 -11, 28 46, 37 17"/><path vector-effect="non-scaling-stroke" d="M1 17.5 C10 -5, 28 40, 37 16.5"/><path vector-effect="non-scaling-stroke" d="M1 18 C10 1, 28 34, 37 16"/><path vector-effect="non-scaling-stroke" d="M1 18.5 C10 7, 28 28, 37 15.5"/><path vector-effect="non-scaling-stroke" d="M1 19 C10 13, 28 22, 37 15"/></g></svg>Taxis</a>
       <p class="smg">Help build</p>
       <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
       <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
@@ -71,7 +73,7 @@ header.top{display:flex;align-items:center}.tk{width:28px;height:28px;display:bl
   </nav>
 <!-- chrome:nav:end -->
 </div></header>
-<main><div class="hero"><h1>Find your Tacit wallet</h1><p>Start with the key saved on this device. If it is not the wallet you remember, you can try an older wallet connection.</p></div><div id="recover" aria-live="polite"></div></main>
+<main><div class="hero"><h1>Find your Tacit wallet</h1><p>Some older Tacit wallets used a separate key saved in your browser. If you cleared site data or changed devices, reconnecting the same Bitcoin wallet may show a different Tacit address. Check the original browser and device first.</p></div><div id="recover" aria-live="polite"></div></main>
 <!-- chrome:foot:begin label="tacit.finance · mainnet" -->
 <footer class="sf">
   <span>tacit.finance · mainnet</span>

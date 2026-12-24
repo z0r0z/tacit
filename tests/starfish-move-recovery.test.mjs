@@ -81,9 +81,13 @@ test('reload during the relay POST preserves the deposit proof even after a land
   });
   status = 'landed';
   // A leader receipt alone cannot replace the wallet's own scan.
-  const retained = [{ ...rows[0], status: 'landed', receipt: { status: 'landed' } }];
-  assert.deepEqual(await fresh.reconcilePending(wallet), retained);
-  assert.deepEqual(fresh.pendingRead(short), retained);
+  // Frozen is read from the chain each time, never stored with the proof.
+  const { frozen, ...saved } = rows[0];
+  assert.equal(frozen, false);
+  const retained = { ...saved, status: 'landed', receipt: { status: 'landed' } };
+  fresh.configure({ read: async (_, data) => '0x' + (data === '0x054f7d9c' ? '1' : '0').padStart(64, '0') });
+  assert.deepEqual(await fresh.reconcilePending(wallet), [{ ...retained, frozen: true }]);
+  assert.deepEqual(fresh.pendingRead(short), [retained]);
   assert.deepEqual(calls, ['/v2-beta/fee', '/v2-beta/spend', '/starfish-move/complete',
     '/v2-beta/receipt/abcd', '/v2-beta/receipt/abcd']);
 });

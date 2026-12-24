@@ -29,6 +29,7 @@ const mocks = {
     import { addRow, readRows, settleRows, commitRows, totalsOf } from '/starfish/wallet/activity.js';
     export function configureV2Wallet() {}
     const short = 'test-wallet', leaf = '12'.repeat(32);
+    let scannedId;
     const wallet = {
       async send(asset, amount, recipient, { confirm, onStage }) {
         const exit = recipient.startsWith('0x');
@@ -44,12 +45,17 @@ const mocks = {
         onStage('accepted', pending);
         return new Promise(resolve => {
           window.finish = status => {
-            window.result = status;
+            // A leader receipt and the wallet's scan are separate events.
+            if (status === 'landed') window.scan = () => { scannedId = pending.id; };
             resolve({ id: pending.id, pending, receipt: { id: pending.id, status } });
           };
         });
       },
-      async balances() { return { 1: window.result === 'landed' ? '59900100' : '100000000' }; },
+      async pending({ onStage }) {
+        if (scannedId) onStage('landed', { id: scannedId, seen: true });
+        return [];
+      },
+      async balances() { return { 1: scannedId || window.result === 'landed' ? '59900100' : '100000000' }; },
       async view() {
         const before = readRows(localStorage, short);
         const seen = { leaves: new Set(window.result === 'landed' ? [leaf] : []) };
@@ -93,7 +99,7 @@ async function journey(browser, width, full, withdraw, outcome) {
     await amount.fill('0.4');
     await recipient.fill('invalid');
     await go.click();
-    await status.filter({ hasText: /Enter a Starfish/ }).waitFor();
+    await status.filter({ hasText: /Enter a tacit2: address.*Ethereum \(0x\) address/ }).waitFor();
     await recipient.fill(to);
     assert.equal(await go.innerText(), withdraw ? 'Withdraw' : 'Send privately');
     assert.match(await page.innerText('#v2-recipient-note'), withdraw ? /public/ : /privately/);
@@ -147,8 +153,11 @@ async function journey(browser, width, full, withdraw, outcome) {
     await progress.filter({ hasText: /^Accepted/ }).waitFor();
     assert.equal(await balance.innerText(), '1');
     await page.evaluate(status => window.finish(status), outcome);
-    await progress.filter({ hasText: outcome === 'landed' ? /^Landed/ : /refused/ }).waitFor();
+    await progress.filter({ hasText: outcome === 'landed' ? /^Landing$/ : /^Not accepted$/ }).waitFor();
+    assert.equal(await balance.innerText(), '1');
+    if (outcome === 'landed') await page.evaluate(() => window.scan());
     await page.click('[data-v2-refresh]');
+    await progress.filter({ hasText: outcome === 'landed' ? /^Landed$/ : /^Not accepted$/ }).waitFor();
   } else {
     const row = page.locator('#sfc-acts li');
     const wait = state => page.locator(`#sfc-acts li[data-state="${state}"]`).waitFor();

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The front page's Earn tab, paid in ETH: a token's own farm (the tETH / SPX stream) is offered on every page, not only /spx/. The zap buys the token's leg where it is cheaper
-// (xtAddPlan: the pool's price or the open market, whichever gives the deposit more) and puts the share in the farm. Browser, no wallet; the pool and farm program are read live.
+// The front page's Earn tab offers one farm, the TAC/ETH Precision pool (ETH only zap, or TAC). The private token farms are not offered there; the code that starts and
+// funds them is still checked below. Browser, no wallet; the pool is read live.
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/earn-token-farm.mjs
 import { createRequire } from 'node:module';
 import http from 'node:http';
@@ -34,20 +34,12 @@ const waitFor = async (re, ms = 40000) => { const t0 = Date.now(); let t = ''; w
 await p.evaluate(() => [...document.querySelectorAll('#hx button')].find((e) => e.innerText.trim() === 'Earn')?.click());
 await p.waitForTimeout(2000);
 await p.fill('#hx-amt, #amt', '0.05');
-const t = await waitFor(/tETH \/ SPX/);
-ok(/tETH \/ SPX\s+private/.test(t), 'the front page offers the tETH / SPX farm to an ETH source');
-ok(/Zap into the farm/.test(t) && /on the open market, then both go in|swapped in the pool, then both go in/.test(t), 'it is a zap into the farm, and says where the token leg comes from');
-ok(/You hold private tETH \/ SPX liquidity, in the farm/.test(t) && /TAC streams to it/.test(t), 'the share goes in the farm and its stream is shown');
+const t = await waitFor(/Precision pool/);
+ok(/Where it farms/.test(t) && /Precision pool\s+public/.test(t), 'the front page Earn card offers the Precision pool');
+ok(!/tETH \/ SPX|tETH \/ TAC|Change \(/.test(t) && !/provide liquidity/.test(t) && !/LP only/.test(t), 'and only that: no private farms, no Change list, no private LP switch, no fast-bridge link');
+ok(/half swapped to TAC, the shares come to your wallet/.test(t) && /Farm with ETH/.test(t), 'it is the ETH-only zap, and says the shares come to the wallet');
 ok(!(await p.evaluate(() => document.documentElement.dataset.page)), 'on the front page itself, not the SPX page');
-// a token with no pool, asked for by its address (the link the buy card offers): the start card says what goes in, and a token the pool has never held is added with it
-const link = (addr) => p.evaluate((x) => { const l = document.createElement('a'); l.href = '#'; l.dataset.hx = `earn:ether:${x}`; l.dataset.amt = '0.01'; document.body.append(l); l.click(); l.remove(); }, addr);
-await link('0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9');      // AAVE
-const u = await waitFor(/tETH \/ AAVE/);
-const started = /Start the tETH \/ AAVE pool/.test(await waitFor(/Start the tETH \/ AAVE pool|Add as private LP/));
-const card = await tile();
-ok(/tETH \/ AAVE/.test(card) && /Puts in [\d.]+ ETH and [\d.]+ AAVE/.test(card), 'a token linked by address shows its tETH row and what goes in');
-ok(!started || (/no pool yet/.test(card) && /Pool new: it holds only your deposit/.test(card)), 'when it has no pool, the card offers to start it and warns that a new pool holds only the deposit');
-// deep links with custom inputs (a farm by its number, LP only, a token by its address) and the TAC farm's zap sourcing TAC from the public pool when that is better
+// links to the old private farms (a number, a token by its address, LP only) land on the same single pool
 {
   const open = async (hash, wait) => {
     const pg = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
@@ -60,16 +52,10 @@ ok(!started || (/no pool yet/.test(card) && /Pool new: it holds only your deposi
     await pg.close();
     return { t, amt };
   };
-  let r = await open('#card=earn:ether:p0&amt=0.05', /tETH \/ TAC/);
-  ok(/Earn/.test(r.t) && /tETH \/ TAC/.test(r.t) && r.amt === '0.05' && /Zap into the farm/.test(r.t), 'a link to the TAC farm (earn:ether:p0) with an amount opens the Earn tab on it, amount filled, as a zap into the farm');
-  r = await open('#card=earn:ether:p0&amt=0.05&lp=1', /Add as private LP/);
-  ok(/tETH \/ TAC/.test(r.t) && /Add as private LP/.test(r.t) && !/Zap into the farm/.test(r.t), 'with &lp=1 it opens as liquidity alone');
-  r = await open('#card=earn:ether:0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9&amt=0.01', /tETH \/ AAVE/);
-  ok(/tETH \/ AAVE/.test(r.t) && r.amt === '0.01', 'a link naming a token by its address opens that token\'s row with the amount');
-  r = await open('#card=earn:ether:p0&amt=3', /Where \d+% in this pool/);
-  ok(/Where \d+% in this pool, the rest in the Precision pool/.test(r.t), 'a large TAC zap (3 ETH) is split: part of the TAC is bought in the public Precision pool, the rest in this one, still one transaction');
-  r = await open('#card=earn:ether:p0&amt=0.05', /Zap into the farm/);
-  ok(!/Where \d+% in this pool/.test(r.t), 'a small one is not split: the pool\'s own price is better than the cost of a second venue');
+  for (const [hash, what] of [['#card=earn:ether:p0&amt=0.05', 'a private farm by its number'], ['#card=earn:ether:p0&amt=0.05&lp=1', 'a private farm as LP only'], ['#card=earn:ether:0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9&amt=0.01', 'a token by its address']]) {
+    const r = await open(hash, /Precision pool/);
+    ok(/Earn/.test(r.t) && /Precision pool/.test(r.t) && !/tETH \//.test(r.t) && !/Add as private LP|Zap into the farm/.test(r.t), `a link to ${what} opens the Earn tab on the Precision pool` + (/Precision pool/.test(r.t) && !/tETH \//.test(r.t) ? '' : ' :: ' + r.t.slice(0, 400)));
+  }
 }
 // a payer who holds the token starts the pool from both sides, with no swap (the contracts' composition is proved on a fork: tests/pool-start-both-fork.mjs)
 {

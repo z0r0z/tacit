@@ -1,8 +1,8 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
-import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
+import { tabKeyRead, onTabKey } from '/tab-key.js?cb=a92db6f2';
 
-const BTC_MODULE = '/trade/btc.js?cb=cfab08ab';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=2c161ac7';
+const BTC_MODULE = '/trade/btc.js?cb=5c5e65c8';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=101fa6d4';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
@@ -24,6 +24,10 @@ const E2B_STEPS = ['They send BTC', 'You send ETH', 'They confirm', 'You get BTC
 const PRESS_SECS = 60, E2B_SECS = 1710, B2E_SECS = 1050;
 const B2E_STEPS = ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'];
 const BTC_BOOK = '/trade/tac/?lane=btc', WALLET_SHEET = '/#wallet';
+// New BTC and ETH swaps wait for Tacit V2: the house provider is off until then. A swap already under way still finishes or refunds, and its record stays.
+// (a test of the live lane sets globalThis.__TACIT_PAIR_SWAPS__ = 'on' before the page loads)
+export const PAUSED = globalThis.__TACIT_PAIR_SWAPS__ !== 'on';
+const PAUSED_NOTE = 'New BTC ⇄ ETH swaps return with Tacit V2. A swap already under way still finishes, or refunds, as usual.';
 export function addUnits(amount, available) { const a = BigInt(amount), have = available == null ? 0n : BigInt(available); return a <= 0n || have >= a ? 0n : have > 0n ? a - have : a; }
 
 const tidy = (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
@@ -360,6 +364,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (C && C.phase === 'paused') return { label: C.why === 'fee' ? 'Accept the fee' : 'Accept the new price', act: 'chainGo' };
     if (C) return { label: C.phase === 'adding' && !C.mined ? 'Adding ETH…' : 'Starting the swap…', off: true };
     if (L.busy) return { label: 'Swapping…', off: true };
+    if (PAUSED) return D.unlocked ? { label: 'Back with Tacit V2', off: true, act: 'paused' } : { label: 'Sign in to see your swaps', act: 'unlock' };
     if (!L.loaded) return { label: 'Loading…', off: true };
     if (!D.unlocked) {
       const t0 = termsFor(L.dir), a0 = amountBase(), sym = COINS[SIDES[L.dir][0]].sym;
@@ -615,7 +620,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const wal = pk === 'eth' && shield && L.pub > WALLET_KEEP ? L.pub - WALLET_KEEP : 0n;
     const max = wlt ? wal : bp != null && (bp > 0n || wal > 0n) ? (pk === 'btc' ? bp - BigInt(L.q?.networkFeeSats ?? LOCK_GUESS_SATS) : bp + wal) : 0n;
     const tq = termsFor(L.dir), cap = tq && tq.max >= tq.min ? mostOf(tq.max) : null, top = cap != null && max > cap ? cap : max;
-    $('a-quick').innerHTML = top > 0n ? [25, 50, 100].map((n) => [n, n === 100 ? top : (top * BigInt(n)) / 100n]).filter(([, v]) => !tq || v >= tq.min).map(([n, v]) => `<button type="button" data-quick="${tidy(plain(v, DEC))}">${n === 100 ? 'Max' : `${n}%`}</button>`).join('') : '';
+    $('a-quick').innerHTML = !PAUSED && top > 0n ? [25, 50, 100].map((n) => [n, n === 100 ? top : (top * BigInt(n)) / 100n]).filter(([, v]) => !tq || v >= tq.min).map(([n, v]) => `<button type="button" data-quick="${tidy(plain(v, DEC))}">${n === 100 ? 'Max' : `${n}%`}</button>`).join('') : '';
     const out = $('a-out'), q = L.q;
     const arrives = q && L.dir === 'e2b' && Number(q.takeFeeSats) > 0 && q.get > BigInt(q.takeFeeSats) ? q.get - BigInt(q.takeFeeSats) : q && q.get;
     const est = !q && L.mk?.estimate && amountBase() ? L.mk.estimate(L.dir, amountBase()) : null;
@@ -625,12 +630,14 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paintRcpt(); paintRecs();
     const gt = gate(), go = $('a-go');
     go.textContent = gt.label; go.disabled = !!gt.off; go.dataset.act = gt.act || ''; if (gt.quick) go.dataset.quick = gt.quick; else delete go.dataset.quick; fundAsk = gt.fund || null; addAsk = gt.add || null;
-    if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'qnote');
+    if (PAUSED && !L.chain) { if (!L.line || L.cls === 'qnote') say(esc(PAUSED_NOTE), 'qnote'); }
+    else if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'bpress' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${ONE_PRESS_BTC}<small>${esc(BTC_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'unlock' && !L.line && !L.chain) say(HOW, 'qnote');
     else if (gt.act !== 'unlock' && gt.act !== 'oneclick' && gt.act !== 'bpress' && L.cls === 'qnote') say('');
     paintPayTo();
-    $('a-amt').disabled = !!L.chain;
+    $('a-amt').disabled = !!L.chain || PAUSED; $('a-flip').disabled = PAUSED;
+    for (const id of ['a-pay', 'a-get']) $(id).style.opacity = PAUSED && !L.chain ? '0.5' : '';
     if (L.awaitIn && (L.dir !== 'b2e' || amountBase() !== L.awaitIn.amount)) L.awaitIn = null;
     else if (L.awaitIn && gt.act === 'swap' && !L.busy) { L.awaitIn = null; L.sticky = false; setTimeout(() => swap(), 0); }
     if (L.chain) { }

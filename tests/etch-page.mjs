@@ -191,10 +191,8 @@ console.log('\nThe wallet and the etch:');
   ok(rows.some((r) => /^Network feeabout [\d,]+ sats$/.test(r)), 'the fee reads once the library is in');
   ok(rows.some((r) => r === 'In your wallet1,200 sats add'), 'and the sats the key holds');
   ok(/^Add sats$/.test(await text(page, '#go')), 'a key short of sats is offered Add sats');
-  await page.click('[data-chain="eth"]');
-  await page.click('[data-chain="btc"]');
-  await page.waitForFunction(() => /about [\d,]+ sats/.test(document.querySelector('#rcpt').textContent), null, { timeout: 5000 }).catch(() => {});
-  ok(/Network feeabout [\d,]+ sats/.test((await text(page, '#rcpt')).replace(/\s+/g, ' ')), 'to Ethereum and back, the Bitcoin fee is asked again (not left at …)');
+  ok(await page.$eval('[data-chain="eth"]', (e) => e.disabled && e.getAttribute('aria-disabled') === 'true' && /V2/.test(e.textContent)), 'Ethereum is greyed on Create, marked V2, and cannot be picked');
+  ok(await page.$eval('[data-chain="btc"]', (e) => e.getAttribute('aria-checked') === 'true'), 'and Bitcoin stays the chain');
   await page.waitForFunction(() => /^Add sats$/.test(document.querySelector('#go').textContent), null, { timeout: 5000 }).catch(() => {});
   ok(/Needs about 4,000 sats at your wallet’s address\. It holds 1,200\./.test(await text(page, '#q')), 'and the line says how much');
   ok(await page.$eval('#rcpt dd.warn', (e) => /1,200 sats/.test(e.textContent)), 'the balance is marked in the receipt');
@@ -396,26 +394,18 @@ console.log('\nFound again after the page is left:');
   await page.waitForSelector('#list .as');
   const first = await page.$eval('#list .as', (e) => ({ id: e.dataset.id, t: e.textContent.replace(/\s+/g, ' ') }));
   ok(first.id === 'a7'.repeat(32) && /AGAIN/.test(first.t) && /Yours/.test(first.t), 'after the page is left and opened again, it is first in Discover, as yours, before the registry lists it');
-  // an Ethereum etch kept here shows on that side with no node to read
-  await page.evaluate(() => localStorage.setItem('tacit-etch-mine-v1', JSON.stringify([{ id: '0x' + '9a'.repeat(20), chain: 'eth', ticker: 'KEPT', decimals: 18, etchTxid: 'ab'.repeat(32), at: 1780000000, supply: '5000000000000000000', name: '', logo: null }])));
+  // an Ethereum etch kept here is not listed while Ethereum waits for V2, and its radio is greyed
+  await page.evaluate(() => localStorage.setItem('tacit-etch-mine-v1', JSON.stringify([{ id: '0x' + '9a'.repeat(20), chain: 'eth', ticker: 'KEPT', decimals: 18, etchTxid: 'ab'.repeat(32), at: 1780000000, supply: '5000000000000000000', name: '' }])));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.click('#t-find');
-  await page.click('[data-fchain="eth"]');
+  ok(await page.$eval('[data-fchain="eth"]', (e) => e.disabled && /V2/.test(e.textContent)), 'Ethereum is greyed on Discover, marked V2');
   await page.waitForSelector('#list .as');
-  const eth = await text(page, '#list .as');
-  ok(/KEPT/.test(eth) && /5/.test(eth) && /Yours/.test(eth), 'an Ethereum etch kept here is listed on the Ethereum side');
-  await page.close();
-}
-{
-  const { page } = await fresh('/etch/#discover:eth');
-  await page.waitForFunction(() => /Could not load the Ethereum assets/.test(document.querySelector('#find-q')?.textContent || ''), null, { timeout: 40000 });
-  ok(await page.$eval('#fchain [aria-checked="true"]', (e) => e.dataset.fchain) === 'eth', '#discover:eth opens the Ethereum side, and a node that cannot be read says so with a way to try again');
+  ok(!/KEPT/.test(await text(page, '#list')), 'an Ethereum etch kept here is not listed on the Bitcoin side');
   await page.close();
 }
 {
   const { page } = await fresh('/etch/#discover:eth=zed');
-  ok(await page.$eval('#fchain [aria-checked="true"]', (e) => e.dataset.fchain) === 'eth' && (await page.inputValue('#find')) === 'zed', '#discover:eth=zed opens a search on the Ethereum side');
-  ok((await page.evaluate(() => location.hash)) === '#discover:eth=zed', 'and the address keeps both');
+  ok(await page.$eval('#fchain [aria-checked="true"]', (e) => e.dataset.fchain) === 'btc' && (await page.inputValue('#find')) === 'zed', '#discover:eth=zed opens the search on Bitcoin while Ethereum waits for V2');
   await page.close();
 }
 

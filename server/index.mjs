@@ -82,7 +82,13 @@ if (v2Beta) console.log('[tacit-api] the Starfish beta node is served under /v2-
 // The relay that completes Starfish beta TAC deposit boxes, under /starfish-move/ (server/starfish-move.mjs), off until STARFISH_MOVE_RELAY_KEY is set.
 const move = (await import('./starfish-move.mjs')).makeStarfishMove({ env: process.env });
 if (move) console.log(`[tacit-api] the Starfish move relay is served under /starfish-move/ from ${move.relay}`);
-const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta, move });
+// The relay that completes Tide Pool deposit boxes (the SPX page's move), under /tide-move/ (server/tide-move.mjs), off until TIDE_MOVE_RELAY_KEY and TIDE_MOVE_BOXES are set.
+const tide = (await import('./tide-move.mjs')).makeTideMove({ env: process.env });
+if (tide) console.log(`[tacit-api] the Tide Pool move relay is served under /tide-move/ from ${tide.relay} for ${tide.boxes}${tide.sweep ? ', turning its tips into ETH' : ''}`);
+// The Tide Pool's node, under /tide/, off until TIDE_NODE_URL names it (same proxy secret and client header; peers: TIDE_PEER_NODES).
+const tideNode = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.TIDE_NODE_URL, prefix: '/tide', env: { ...env, V2_PEER_NODES: process.env.TIDE_PEER_NODES || '' } });
+if (tideNode) console.log('[tacit-api] the Tide Pool node is served under /tide/');
+const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta, move, tide, tideNode });
 // The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
 if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
   const relays = process.env.RELAY_API_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));

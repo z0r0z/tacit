@@ -2,19 +2,23 @@ import { secp, keccak_256 } from '/vendor/tacit-deps.min.js';
 import { makeConfidentialNames, makeMainnetCall, MAINNET_RPCS, NameError } from '/confidential-names.js?cb=5a3ba07b';
 import { bodyType } from '/rpc-body.js';
 import { makeTacAirdrop } from '/tac-airdrop.js';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=19feee56';
 import { rpc as readRpc } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
-import { rememberOwed } from '/trade/rewards-dot.js?cb=31450ff3';
+import { rememberOwed } from '/trade/rewards-dot.js?cb=f63f88ea';
 import { readTasks, readBtcHold, readBtcPool, readStarfish } from '/rewards/earn.js?cb=85eb2477';
+import { POINTS_S2, readSfPoints, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
-import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
-import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 
-const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
+const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1', PENDING = 'tacit-rewards-pending-v1';
+// Two seasons, each paid by its own distributor (fixed here: a claim is sent to it and to nothing a service names) and read from its own points service. Season 1's is
+// the service at the root of the API, as it always was; season 2's is a second one behind /s2/. Their numbers are never mixed.
+const SEASON1 = { n: 1, distributor: DISTRIBUTOR, path: '' }, SEASON2 = { n: 2, distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', path: 's2/', named: true };   // (named: its service must name that distributor, or its numbers are not used)
+const START2 = Date.UTC(2026, 11, 22), DAYS2 = 90, POT2_DAY = 1232n * 10n ** 18n;   // season 2: first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days. Up to 1,232 TAC a day in all: Starfish 666, TAC/ETH pool liquidity 333, proof mining 133.33, .wei names 100 (this is only what shows before the service answers: the live pots are read, see pot2())
+const SOON2 = 'Season 2 starts December 22', COUNTING2 = 'Points are still being counted.';   // the lines shown while season 2 has no reward to show yet
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -106,7 +110,7 @@ function identify(raw) {
   throw new Error('Enter a 0x address, or a name ending in .eth, .wei or .gwei.');
 }
 
-const claimedOn = (address) => call({ to: DISTRIBUTOR, data: `0xc884ef83${address.slice(2).padStart(64, '0')}` }).then(BigInt);
+const claimedOn = (address, distributor = DISTRIBUTOR) => call({ to: distributor, data: `0xc884ef83${address.slice(2).padStart(64, '0')}` }).then(BigInt);
 const capNow = () => keep('cap', () => get('leaderboard?day=today&limit=1').then((d) => {
   const c = (d?.program?.rateCap || []).filter((x) => x.fromDay <= d.day).sort((a, b) => b.fromDay - a.fromDay)[0];
   return d?.program ? { program: d.program, day: d.day, cap: c && c.maxWeiPerPoint != null ? BigInt(c.maxWeiPerPoint) : null, programDay: d.programDay, programDays: d.programDays, settleAt: ((d.day + 1) * 86400 + (Number(d.program.settleGraceSecs) || 0)) * 1000 } : null;
@@ -128,6 +132,97 @@ function readPoints(address, signal) {
   }, signal);
 }
 const readAirdrop = (address) => keep(`airdrop:${address}`, () => air.status(address));
+
+// ── Season 2 ── (read on its own: nothing below waits for it, and whatever it does leaves season 1's reading and row as they were)
+const within2 = (s) => (s && AbortSignal.any ? AbortSignal.any([s, AbortSignal.timeout(8e3)]) : AbortSignal.timeout(8e3));
+// a plain GET, no cookies and no custom headers; an object or null, whatever goes wrong
+const get2 = (path, signal) => fetch(`${API}/${SEASON2.path}${path}`, { credentials: 'omit', signal: within2(signal) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const big = (v) => (/^\d{1,78}$/.test(String(v ?? '')) ? BigInt(v) : 0n);
+const proofOk = (p) => Array.isArray(p) && p.length > 0 && p.length <= 64 && p.every((h) => /^0x[0-9a-fA-F]{64}$/.test(String(h)));
+// What season 2's service says of an address, kept a minute like the others: null when it did not answer (asked again at the next look), 'off' when it answered
+// with nothing usable or names no distributor yet, 'wrong' when it names another contract's, else its own numbers, with what the chain says of its distributor.
+function readSeason2(address, signal) {
+  return keep(`points2:${address}`, async () => {
+    try {
+      const c = await get2(`claim/${address}`, signal);
+      if (c == null) return null;
+      if (typeof c !== 'object' || Array.isArray(c) || !c.distributor) return { state: 'off' };
+      if (String(c.distributor).toLowerCase() !== SEASON2.distributor.toLowerCase()) return { state: 'wrong' };
+      const earned = big(c.cumulativeAmount), paid = earned > 0n ? await claimedOn(address, SEASON2.distributor).catch(() => null) : null, claimed = paid ?? big(c.claimedWei);
+      const extra = await readExtras2(address, signal).catch(() => null);
+      return { state: 'live', earned, claimed, owed: proofOk(c.proof) && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n, extra };
+    } catch { return null; }
+  }, signal);
+}
+// The day's pots as season 2's service has them now, added up: Starfish, the TAC/ETH pool, proof mining and the base pot (.wei names). Null until all four have answered.
+// (the pots carry no address, so they are read from the service as the landing page reads them; the one that does, an address's points, goes through the API like the rest of this page)
+const getPot = (path) => fetch(`${POINTS_S2}/${path}`, { credentials: 'omit', signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const pot2 = () => keep('pot2', async () => {
+  const [sf, lp, mine, lb] = await Promise.all(['sfbucket', 'lp', 'mine', 'leaderboard?day=today&limit=1'].map(getPot));
+  const day = (x) => (x?.enabled && x.terms?.dailyWei ? big(x.terms.dailyWei) : 0n);
+  if (!sf || !lp || !mine || !lb?.program) return null;
+  const parts = { starfish: day(sf), lp: day(lp), mine: day(mine), wei: big(lb.program.dayBudgetWei) };
+  return { total: parts.starfish + parts.lp + parts.mine + parts.wei, parts };
+});
+// Season 2's days settle 30 minutes after midnight UTC (the service's grace): when today's points become claimable.
+const settle2 = (now = Date.now()) => START2 + (Math.floor((now - START2) / 86400e3) + 1) * 86400e3 + 30 * 60e3;
+let timer2 = 0, earned2 = null;
+// Once today settles, season 2's row is read again (its figures give way to the day's TAC and a Claim button): up to five tries two minutes apart, as the service publishes the
+// root a little after the settle; then the next day's settle is waited for.
+function afterSettle2(address, seen) {
+  clearTimeout(timer2);
+  const at = settle2(), was = seen ?? earned2;
+  const tries = (n) => {
+    kept.delete(`points2:${address}`);
+    readSeason2(address).then((s2) => {
+      if (!s2 || out.dataset.address !== address) return;
+      paint('#c-pts2', season2Row(s2, address)); tot.pts2 = owed2(s2); paintTotal();
+      const now = s2.state === 'live' ? s2.earned : null;
+      if (n < 5 && was != null && now === was) timer2 = setTimeout(() => tries(n + 1), 120e3); else { earned2 = now; afterSettle2(address, now); }
+    }).catch(() => {});
+  };
+  if (at - Date.now() < 36 * 3600e3) timer2 = setTimeout(() => tries(0), at - Date.now() + 90e3);
+}
+const POOL_LP = '0x0155358241411dB868BA714aE7c83A27087e3D6E', FARM_OLD = '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0';
+// What this wallet is doing in season 2 today, from the service's own answers and the chain: what its Starfish points pay a day, the TAC/ETH pool shares it holds (in the
+// wallet or staked in the old farm: both count) with the days already credited, and what its .wei names have earned so far today. Each is left out when it has nothing to say.
+async function readExtras2(address, signal) {
+  const word = address.slice(2).padStart(64, '0'), sel = (to, data) => call({ to, data }).then(BigInt).catch(() => null);
+  const [v, pts, held, staked] = await Promise.all([readSfPoints(), get2(`points/${address}`, signal), sel(POOL_LP, `0x70a08231${word}`), sel(FARM_OLD, `0x98807d84${word}`)]);
+  const a = v?.ledger?.accounts?.find((x) => String(x.address).toLowerCase() === address.toLowerCase()), perDay = a ? sfWalletPerDay(v, a.unlocking) : null;
+  const wei = pts?.today?.tacWei && big(pts.today.tacWei) > 0n ? big(pts.today.tacWei) : 0n;
+  return { sf: a && a.unlocking > 0 ? { points: a.points, unlocking: a.unlocking, perDay } : null, lp: { shares: (held ?? 0n) + (staked ?? 0n), staked: staked ?? 0n }, wei };
+}
+const owed2 = (s) => (s?.state === 'live' ? s.owed : 0n);
+const claimed2 = (s) => (s?.state === 'live' && s.claimed > 0n ? s.claimed : 0n);
+// Before season 2's first day the row says when it starts; from then on, with nothing to show yet (its service has said nothing, or has nothing for this address
+// in a published list yet), it says points are still being counted, with a total of 0 when the service answered: a quiet line, never an error.
+const num2 = (x) => (x >= 100 ? Math.round(x).toLocaleString('en-US') : x >= 1 ? x.toFixed(1) : x.toFixed(2));
+// "Today" for season 2: a line for each thing this wallet is doing that earns, then when the day settles and becomes claimable.
+function todayKv2(x) {
+  if (!x) return '';
+  const rows = [];
+  if (x.sf) rows.push(`<div><dt>Starfish, a day</dt><dd class="num" title="${esc(num2(x.sf.unlocking))} points still unlocking, at today’s pot and deposits">${x.sf.perDay != null ? `≈ ${num2(x.sf.perDay)} TAC` : `${esc(num2(x.sf.unlocking))} points unlocking`}</dd></div>`);
+  if (x.lp.shares > 0n) rows.push(`<div><dt>TAC/ETH pool</dt><dd class="num" title="Shares in your wallet or staked in the old farm both count. A day pays what you held for all of it. Days paid are on the farm page.">${tac(x.lp.shares, 4)} shares${x.lp.staked > 0n ? ' (staked counts)' : ''}</dd></div>`);
+  if (x.wei > 0n) rows.push(`<div><dt>.wei names, today so far</dt><dd class="num">≈ ${tac(x.wei)} TAC</dd></div>`);
+  return rows.join('');
+}
+const inTime2 = (ms) => { const m = Math.max(1, Math.round(ms / 60e3)); return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`; };
+function clock2(now = Date.now()) {
+  const day = Math.floor((now - START2) / 86400e3) + 1, left = settle2(now) - now, at = new Date(settle2(now)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+  return `Day ${Math.min(day, DAYS2)} of ${DAYS2} · today’s points are claimable in ${inTime2(left)} (${at} UTC)`;
+}
+function season2Row(s, address, now = Date.now()) {
+  const started = now >= START2;
+  if (!s || s.state === 'off') return lone('Points, season 2', started ? `Season 2 has started. ${COUNTING2}` : SOON2);
+  if (s.state === 'wrong') return lone('Points, season 2', 'Claiming is not available right now.');
+  if (!(s.earned > 0n)) return started ? `<div class="rw"><h3>Points, season 2</h3>${figure(0, '0', 'TAC')}${todayKv2(s.extra) ? `<div class="x"><dl class="kv">${todayKv2(s.extra)}</dl></div>` : ''}<p class="st mute">${clock2(now)}</p></div>` : lone('Points, season 2', SOON2);
+  // (the same words as season 1's row: earned from finished days, claimed, to claim)
+  const kv = `<div class="x"><dl class="kv"><div><dt>Earned from finished days</dt><dd class="num">${tac(s.earned)} TAC</dd></div><div><dt>Claimed</dt><dd class="num">${tac(s.claimed)} TAC</dd></div><div><dt>To claim</dt><dd class="num">${s.unread ? 'unavailable' : `${tac(s.owed)} TAC`}</dd></div></dl></div>`;
+  const act = s.owed <= 0n ? '' : s.unread ? '<button class="act" type="button" data-again="2">Check again</button>' : wallet.available().length ? claimUi('points2', `Claim ${tac(s.owed)} TAC`, address, '/#points', tac(s.owed), s.owed) : '';
+  return `<div class="rw"><h3>Points, season 2</h3>${figure(Number(s.owed > 0n ? s.owed : s.earned) / 1e18, tac(s.owed > 0n ? s.owed : s.earned), 'TAC')}${kv}${todayKv2(s.extra) ? `<div class="x"><dl class="kv">${todayKv2(s.extra)}</dl></div>` : ''}<p class="st mute">${clock2(now)}</p>${act}</div>`;
+}
+// ── end Season 2 ──
 
 let primedAt = 0;
 function prime() {
@@ -181,16 +276,21 @@ function clockLine(c) {
   const left = c.settleAt - Date.now(), at = new Date(c.settleAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
   return `Day ${c.day} of ${c.days}${left > 0 ? ` · today’s points are claimable in ${inTime(left)} (${at} UTC)` : ''}`;
 }
+// Season 1 ended with UTC day 20808 (2026-12-21), its tETH pockets with it; season 2 began at once. What was earned stays claimable with no deadline.
+const S1_NOTE = 'Season 1 ended on 21 Dec, and its tETH programs with it. Everything you earned is yours to claim, with no deadline. Season 2 is below and starts from zero: it rewards Starfish, proving, liquidity and .wei names.';
+const s1Over = (now = Date.now()) => now >= START2;
 function pointsRow(p, address) {
   if (p.error) return lone('Points', `Could not read points${p.why ? ` (${p.why})` : ''}. Try again in a moment.`, 'warn');
   const t = p.today, pct = t ? (t.pct < 0.01 ? t.pct.toFixed(4) : t.pct < 1 ? t.pct.toFixed(3) : t.pct.toFixed(2)) : '', pts = Math.round(p.points).toLocaleString('en-US');
   const fig = p.owed > 0n ? figure(Number(p.owed) / 1e18, tac(p.owed), 'TAC') : figure(Math.round(p.points), pts, 'points');
   const kv = p.earned > 0n ? `<dl class="kv"><div><dt>Earned from finished days</dt><dd class="num">${tac(p.earned)} TAC</dd></div><div><dt>Claimed</dt><dd class="num">${tac(p.claimed)} TAC</dd></div><div><dt>To claim</dt><dd class="num">${p.unread ? 'unavailable' : `${tac(p.owed)} TAC`}</dd></div></dl>` : '';
+  const over = s1Over();
   return `<div class="rw"><h3>Points</h3>${fig}<p class="st mute"><span>${p.points > 0 ? `${pts} points` : 'No points yet. <a href="#earn" data-earn>How to earn</a>'}</span><span id="rank"></span></p>`
-    + (t ? `<p class="st mute">Today ${Math.round(t.points).toLocaleString('en-US')} points · ${pct}% of the day${t.tac != null ? ` · about ${tac(t.tac)} TAC` : ''}</p>` : '')
+    + (t && !over ? `<p class="st mute">Today ${Math.round(t.points).toLocaleString('en-US')} points · ${pct}% of the day${t.tac != null ? ` · about ${tac(t.tac)} TAC` : ''}</p>` : '')
     + (p.claimed > 0n && p.owed <= 0n ? `<p class="st mute">${tac(p.claimed)} TAC claimed so far</p>` : '')
     + (p.points > 0 && p.clock ? `<p class="st mute clock">${clockLine(p.clock)}</p>` : '')
     // an amount the chain did not confirm is not offered: the row says unavailable, and the button reads again
+    + (over && (p.points > 0 || p.earned > 0n || p.owed > 0n) ? `<p class="st mute s1note">${S1_NOTE}</p>` : '')
     + (p.owed > 0n ? (p.unread ? '<button class="act" type="button" data-again>Check again</button>' : claimUi('points', `Claim ${tac(p.owed)} TAC`, address, '/#points', tac(p.owed), p.owed)) : '')
     + (p.points > 0 ? `<details class="fold x" data-days="${address}"><summary>Points by day</summary><div class="fold-b">${kv}<div class="days"></div><p class="more"><a href="/#points">Holding proof and more in the app →</a></p></div></details>` : '')
     + '</div>';
@@ -220,11 +320,12 @@ function farmRow(address) {
   return `<div class="rw"><h3>Farm</h3>${figure(Number(m.earned) / 1e18, tac(m.earned, 4), 'TAC')}<p class="st mute">${esc(worth)}${f?.apr != null ? ` · ${aprText(f.apr)} APR` : ''}</p>`
     + `<button class="act" type="button" data-open-farm>${mine && m.earned > 0n ? 'Claim in the farm' : 'Open the farm'}</button></div>`;
 }
-let tot = { address: null, air: null, pts: null, farm: null, bad: false };
+let tot = { address: null, air: null, pts: null, pts2: 0n, farm: null, bad: false };
 function paintTotal() {
+  paintBoth();
   if (!$('#tot') || tot.address !== out.dataset.address || [tot.air, tot.pts, tot.farm].some((v) => v == null)) return;
-  const sum = tot.air + tot.pts + tot.farm;
-  if (!tot.bad && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts >= 10n ** 16n);
+  const sum = tot.air + tot.pts + tot.pts2 + tot.farm;
+  if (!tot.bad && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts + tot.pts2 >= 10n ** 16n);
   paint('#tot', sum > 0n ? `<b class="num">${esc(tac(sum))}</b>TAC to claim` : tot.bad ? '' : 'Nothing to claim yet');
   paintNext(sum === 0n && !tot.bad);
 }
@@ -241,7 +342,7 @@ const whoLine = (who, q) => `<p class="who"><b>${who.name ? esc(who.name) : addr
   <p class="wl" id="wl"></p>
   <div id="done" aria-live="polite"></div>`;
 const SKEL = (t) => `<div class="rw ld"><h3>${t}</h3><p class="fig"><span class="sk"></span></p></div>`;
-const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-farm"></div><div id="c-next"></div></section>`;
+const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-pts2"></div><div id="c-both"></div><div id="c-farm"></div><div id="c-next"></div></section>`;
 const SKELETON = `<p class="who"><b><span class="sk"></span></b></p>${YOURS}`;
 
 function countUp(el) {
@@ -274,7 +375,7 @@ async function settledDay(address, was) {
     kept.delete('cap'); kept.delete(`points:${address}`);
     const p = await readPoints(address);
     if (out.dataset.address !== address) return;
-    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); claimedNow(address, null, p0(p)); return; }
+    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); return; }
     await sleep(60e3);   // the day's TAC is counted a little after its clock
   }
 }
@@ -341,27 +442,30 @@ async function gasCheck(address) {
   try { bal = BigInt(await readRpc('eth_getBalance', [address, 'latest'], undefined, { health })); } catch { return; }   // unreadable: let the wallet decide
   if (bal === 0n) throw new Error('This wallet has no ETH to pay the network fee. Send it a little ETH (about 0.003) on Ethereum, then claim.');
 }
-async function pointsTx(address) {
+async function pointsTx(address, season = SEASON1) {
   const attempt = async (c) => {
     if (!c) throw new Error('Could not read your claim just now. Nothing was sent: try again in a moment.');
+    // this season's claim goes to this season's own distributor, whatever the answer says; and for a season that has to be named, an answer that names another contract is not used
+    if (season.named && String(c.distributor || '').toLowerCase() !== season.distributor.toLowerCase()) throw new Error('Claiming is not available right now. Nothing was sent.');
     const proof = c?.proof;
-    if (!proof?.length || !c.cumulativeAmount) throw new Error('Nothing left to claim here.');
+    if (!proofOk(proof) || !(big(c.cumulativeAmount) > 0n)) throw new Error('Nothing left to claim here.');
     const data = `0x2f52ebb7${word(c.cumulativeAmount)}${word(64)}${word(proof.length)}${proof.map((h) => h.replace(/^0x/, '').padStart(64, '0')).join('')}`;
-    try { await call({ to: DISTRIBUTOR, data, from: address }); } catch (e) {
+    try { await call({ to: season.distributor, data, from: address }); } catch (e) {
       const sel = String(e?.data || '').slice(2, 10);
       if (e?.code !== 3) throw new Error('Could not check the claim before sending it. Nothing was sent.');
       throw Object.assign(new Error(sel === '797dba54' ? 'Nothing left to claim here.' : 'The contract would refuse this claim. Nothing was sent.'), { stale: sel === '7ca55c77' });
     }
-    return wallet.sendTx({ to: DISTRIBUTOR, data, from: address });
+    return wallet.sendTx({ to: season.distributor, data, from: address });
   };
-  try { return await attempt(await get(`claim/${address}`)); } catch (e) {
+  const read = () => get(`${season.path}claim/${address}`);
+  try { return await attempt(await read()); } catch (e) {
     if (!e.stale) throw e;
-    try { return await attempt(await get(`claim/${address}`)); } catch (e2) { throw e2.stale ? new Error('The reward list just updated. Try again in a minute.') : e2; }
+    try { return await attempt(await read()); } catch (e2) { throw e2.stale ? new Error('The reward list just updated. Try again in a minute.') : e2; }
   }
 }
 let claiming = false;
 async function claim(kind, address, btn, to = '') {
-  if (claiming) return;
+  if (claiming) return false;
   claiming = true;
   const label = btn.textContent, amt = btn.dataset.amt;
   let dest = null;
@@ -378,7 +482,7 @@ async function claim(kind, address, btn, to = '') {
         const before = btn.dataset.confirmed?.startsWith(`${to.trim().toLowerCase()}>`);
         btn.dataset.confirmed = seen; btn.textContent = label;
         say(`<p class="note-claim st ${before ? 'warn' : 'mute'}">${esc(to.trim())} ${before ? 'now points at' : 'is'} <b>${esc(dest)}</b>. Check it, then press again.</p>`);
-        return;
+        return false;
       }
     }
     await signedIn(address);
@@ -390,7 +494,7 @@ async function claim(kind, address, btn, to = '') {
     if (earlier) pendingSet(key, null);
     // an earlier claim that went through is this press's own only for the same amount (an airdrop is claimed once): points that have accrued since are sent for
     const went = state === 'confirmed' && (kind === 'airdrop' || earlier.wei === btn.dataset.wei);
-    hash = went ? was0.hash : kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address);
+    hash = went ? was0.hash : kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address, kind === 'points2' ? SEASON2 : SEASON1);
     btn.textContent = 'Claiming…'; say(`<p class="note-claim st mute">Claiming ${esc(amt)} TAC · ${txLink(hash)}</p>`);
     const rc = await wallet.receipt(hash).catch((e) => { pendingSet(key, { hash, at: Date.now(), seen: e?.seen || null, wei: btn.dataset.wei }); throw e; });   // not confirmed when the wait ran out: kept, so a press does not send it twice
     if (rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was claimed.`);
@@ -400,6 +504,18 @@ async function claim(kind, address, btn, to = '') {
     said(`Claimed ${amt} TAC`); react('up', 4200); confetti();
     if (!dest) farmClaimed(BigInt(btn.dataset.wei || 0));
     const was = BigInt(btn.dataset.wei || 0);
+    if (kind === 'points2') {
+      // season 2's claim is read back on its own: season 1's row and the airdrop's are left as they are
+      let s2;
+      for (let i = 0; i < 5; i++) {
+        kept.delete(`points2:${address}`);
+        await sleep(i ? 2500 : 1500);
+        s2 = await readSeason2(address);
+        if (!(s2?.state === 'live' && s2.owed >= was)) break;
+      }
+      if (s2 && out.dataset.address === address) { paint('#c-pts2', season2Row(s2, address)); tot.pts2 = owed2(s2); paintTotal(); }
+      return true;
+    }
     let a, p;
     for (let i = 0; i < 5; i++) {
       kept.delete(`airdrop:${address}`); kept.delete(`points:${address}`);
@@ -408,50 +524,43 @@ async function claim(kind, address, btn, to = '') {
       if (!(kind === 'airdrop' ? a.claimable : !p.error && p.owed >= was)) break;
     }
     if (out.dataset.address === address) {
-      paint('#c-air', airdropRow(a, address)); paintPoints(address, p); claimedNow(address, a0(a), p0(p));
+      paint('#c-air', airdropRow(a, address)); paintPoints(address, p);
       tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || !!p.error || tot.bad; paintTotal();
     }
+    return true;
   } catch (e) {
     const soft = e instanceof UserStopped || e.still;
     react(soft ? 'idle' : 'shake');
     say(`<p class="note-claim st ${soft ? 'mute' : 'warn'}">${esc(e.message || 'The claim did not go through.')}${hash ? ` · ${txLink(hash)}` : ''}</p>`);
     btn.textContent = label;
+    return false;
   } finally { claiming = false; if (btn.isConnected) btn.disabled = false; }
 }
 
-let got = { address: null, air: 0n, pts: 0n }, bwMod = null, bwSeq = 0;
-const bwQuotes = new Map();
-const a0 = (s) => (s && s.claimed && s.amountWei ? BigInt(s.amountWei) : 0n);
-const p0 = (v) => (v && !v.error && v.claimed > 0n ? v.claimed : 0n);
-const rpcOf = (method, params) => (method === 'eth_call' ? call(params[0]) : Promise.reject(new Error(`${method} is not read here`)));
-function quoteFor(wei) {
-  return keepFor(bwQuotes, String(wei), () => (bwMod ||= import('/vault/quote.js?cb=81d2ae32').catch((e) => { bwMod = null; throw e; })).then((m) => m.quoteBorrow({ tac: wei, rpc: rpcOf })));
+// both seasons in one press: two separate distributors, so two transactions, one after the other. The second is sent only once the first has confirmed.
+const bothBtns = (address) => {
+  const a = $('#c-pts [data-claim="points"]'), b = $('#c-pts2 [data-claim="points2"]');
+  return a && b && a.dataset.addr === address && b.dataset.addr === address ? [a, b] : null;
+};
+function paintBoth() {
+  const el = $('#c-both'); if (!el) return;
+  const address = out.dataset.address, pair = address && bothBtns(address);
+  if (!pair) { if (!claiming) el.innerHTML = ''; return; }
+  const sum = pair.reduce((n, b) => n + BigInt(b.dataset.wei || 0), 0n);
+  el.innerHTML = `<p class="both"><button class="act" type="button" data-both data-addr="${esc(address)}">Claim both seasons · ${esc(tac(sum))} TAC</button><span class="mute">Two transactions, one after the other.</span></p>`;
 }
-function keepFor(map, key, make) {
-  const hit = map.get(key);
-  if (hit && Date.now() - hit.at < KEEP) return hit.p;
-  const p = make(); map.set(key, { at: Date.now(), p }); p.catch(() => map.delete(key));
-  return p;
-}
-const BW_DP = { usd: 2, eth: 4 };
-function borrowLine(q) {
-  const open = ['usd', 'eth'].map((k) => q?.[k]).filter((v) => v?.state === 'open'), fig = (v) => `${esc(tac(v.amount, BW_DP[v.key]))} ${v.sym}`;
-  if (!open.length) {
-    if (q && ['usd', 'eth'].every((k) => q[k]?.state === 'closed')) return '<p class="bw-l">Borrowing against TAC is not open right now. <a class="bw-alt" href="/vault/">See the vaults →</a></p>';
-    return '<p class="bw-l"><a class="bw-go" href="/vault/">Borrow TACD or TACE against the TAC you claimed →</a></p>';
-  }
-  const [a, b] = open;
-  return `<p class="bw-l"><a class="bw-go" href="${esc(a.href)}">Borrow up to <b>${fig(a)}</b> against the TAC you claimed →</a>${b ? `<a class="bw-alt" href="${esc(b.href)}">or ${fig(b)}</a>` : ''}</p>`;
-}
-function claimedNow(address, air, pts) {
-  if (got.address !== address) return;
-  if (air != null) got.air = air;
-  if (pts != null) got.pts = pts;
-  const el = $('#c-bw'), total = got.air + got.pts, my = ++bwSeq;
-  if (!el || out.dataset.address !== address) return;
-  if (total <= 0n) { el.innerHTML = ''; return; }
-  if (!$('#bw')) el.innerHTML = `<section class="card slim bw" id="bw">${borrowLine(null)}</section>`;
-  quoteFor(total).then((q) => q, () => null).then((q) => { const box = $('#bw'); if (my === bwSeq && box && out.dataset.address === address) { const h = borrowLine(q); if (box.__h !== h) { box.__h = h; box.innerHTML = h; } } });
+async function claimBoth(address, btn) {
+  if (claiming) return;
+  const pair = bothBtns(address); if (!pair) return;
+  const label = btn.textContent, say = (html) => { const d = $('#done'); if (!d || out.dataset.address !== address) return; d.querySelector('.note-claim')?.remove(); d.insertAdjacentHTML('afterbegin', html); };
+  btn.disabled = true; btn.textContent = 'Season 1…';
+  try {
+    if (!(await claim('points', address, pair[0]))) return;   // its own message says why; season 2 is left for another press
+    const second = bothBtns(address)?.[1] ?? $('#c-pts2 [data-claim="points2"]');
+    if (!second || second.dataset.addr !== address) return;
+    btn.textContent = 'Season 2…';
+    if (!(await claim('points2', address, second))) say('<p class="note-claim st warn">Season 1 went through. Season 2 did not: press its Claim button to try it again.</p>');
+  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } paintBoth(); }
 }
 
 const json = (url) => fetch(url, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -471,14 +580,13 @@ function paintPrivate(list) {
   if (host.__priv === h) return;
   host.__priv = h;
   $$('#farms [data-priv]').forEach((e) => e.remove());
-  const at = $('#lp-usd');
-  if (at) at.insertAdjacentHTML('beforebegin', h); else host.insertAdjacentHTML('beforeend', h);
+  host.insertAdjacentHTML('beforeend', h);
 }
 // The holder's own private positions (rewards/farms.js): loaded on the first press, so the page reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
-const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=62b8c1b9').then((m) => m.pickWalletSheet(list)); };
+const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=98e2e1c2').then((m) => m.pickWalletSheet(list)); };
 let farmsP = null;
-const openFarms = () => (farmsP ||= import('/rewards/farms.js?cb=4d9ab9cb').then((m) => { const f = m.mountFarms($('#pf-mine'), { pick: pickProvider, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
+const openFarms = () => (farmsP ||= import('/rewards/farms.js?cb=0430c010').then((m) => { const f = m.mountFarms($('#pf-mine'), { pick: pickProvider, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
   .catch((err) => { farmsP = null; console.warn('your positions:', err?.message || err); }));
 $('#pf-mine').addEventListener('click', (e) => {
   if (farmsP || !e.target.closest('[data-pf="open"]')) return;
@@ -497,17 +605,16 @@ $('#farms').addEventListener('click', (e) => {
 function notePoints(c) {
   if (!c?.program) return;
   const over = c.programDay > c.programDays;
+  // season 1's program is over while season 2's runs: from its first day to its last the row speaks of season 2's days (90, a 100,000 TAC base pot, the same scoring), by the clock
+  const day2 = Math.floor((Date.now() - START2) / 86400e3) + 1;
+  if (over && day2 >= 1 && day2 <= DAYS2) {
+    $('#pts-f').textContent = tac(POT2_DAY, 0);
+    pot2().then((p) => { if (p && $('#pts-f')) $('#pts-f').textContent = tac(p.total, 0); });
+    $('#pts-s').innerHTML = `${dot(true)}Season 2 · Day ${day2} of ${DAYS2} · Starfish, proving, liquidity and .wei names`;
+    return;
+  }
   $('#pts-f').textContent = over ? '' : tac(BigInt(c.program.dayBudgetWei || 0), 0);
   $('#pts-s').innerHTML = over ? `${dot(false)}The program has ended` : `${dot(true)}Day ${c.programDay} of ${c.programDays} · split by points`;
-}
-// TACD's and TACE's pools: shown while the liquidity campaign pays for them and one of them trades, each with the most a dollar in one of them earns a year
-function noteLiquidity(c, tacUsd = 0) {
-  for (const [key, id] of [['usd', 'lp-usd'], ['eth', 'lp-eth']]) {
-    const row = $(`#${id}`), apr = c ? bestApr(c, key, tacUsd) : null;
-    row.hidden = !c || notTrading(c, key);
-    row.classList.remove('wait');
-    row.querySelector('.apr').textContent = apr == null ? '' : aprText(apr);
-  }
 }
 const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
@@ -552,8 +659,6 @@ function readEarn() {
   facts.then(noteFarm);
   Promise.all([get('farm/program?network=mainnet'), spot, facts]).then(([prog, px, f]) => { PROG = prog; paintPrivate(privateFarms(prog, f?.tacEth || 0, px)); }, () => paintPrivate([]));
   capNow().then(notePoints, () => {});
-  const synths = Object.fromEntries(DEPLOYMENTS.vaults.map((v) => [v.key, v.hint?.synth]).filter(([, a]) => a));
-  Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }), spot, facts]).then(([c, px, f]) => noteLiquidity(c, (px.ethUsd || 0) * (f?.tacEth || 0)), () => noteLiquidity(null));
   readTasks(json).then(noteTasks, () => noteTasks(null));
   readBtcHold(json).then(noteBtcHold, () => {});
   readBtcPool(json).then(noteBtcPool, () => {});
@@ -566,7 +671,7 @@ let farmUi = null, farmFor = null, farmSeq = 0, ethUsd = 0, hasStake = false;
 const eth4 = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumSignificantDigits: 3 });
 const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=a9799094'), import('/trade/util.js?cb=9c8b4133'), import('/evm-trade-venues.js?cb=e517972e'),
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=24f0dba5'), import('/trade/util.js?cb=9c8b4133'), import('/evm-trade-venues.js?cb=e517972e'),
     call({ to: ETH_USD, data: '0xfeaf968c' }).then((r) => { ethUsd = Number(BigInt(`0x${r.slice(66, 130)}`)) / 1e8; }, () => {})])
     .then(([{ mountFarm }, U, E]) => {
       const ethCall = (to, data, block = 'latest', o = {}) => U.rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
@@ -593,7 +698,7 @@ async function openFarm() {
     if (!W.account) return;
     const r = await f.pairWith(want, { settle: want != null });
     if (!r) farmNote.textContent = want != null ? 'Your TAC has not arrived yet. Close this and open it again in a moment.' : '';
-    else if (r.mode === 'tac') farmNote.textContent = 'This wallet has no spare ETH, so the TAC is added alone. The pool first swaps half of it to ETH.';
+    else if (r.mode === 'tac') farmNote.textContent = 'This wallet has no spare ETH to pair with the TAC. Liquidity takes both, so add ETH first.';
     else if (r.left > 0n) farmNote.textContent = `Your ETH covers ${tac(r.tac)} of the ${tac(r.all)} TAC. All of it needs ${eth4(r.need)} ETH.`;
   } catch { $('#farm-host').innerHTML = '<p class="note err">Could not load the farm. <a href="/#farm/public">Open it on the front page</a>.</p>'; }
 }
@@ -633,6 +738,7 @@ async function paintBoard() {
   el.innerHTML = `<ol class="board">${b.slice(0, 10).map((e, k) => row(e, k + 1)).join('')}${i >= 10 ? `<li class="gap" aria-hidden="true">⋯</li>${row(b[i], i + 1)}` : ''}</ol>`;
   el.dataset.done = '1';
 }
+const seasonTwoLive = () => { const d = Math.floor((Date.now() - START2) / 86400e3) + 1; return d >= 1 && d <= DAYS2; };
 const inForce = (list, day) => (list || []).filter((e) => e.fromDay <= day).sort((a, b) => b.fromDay - a.fromDay)[0];
 async function paintEarn() {
   const el = $('#earn-b');
@@ -662,6 +768,19 @@ async function paintEarn() {
   const entry = live?.groups?.length ? live : upcoming?.groups?.length ? upcoming : null;
   const perPoint = (w) => `${(Number(BigInt(w) / 10n ** 12n) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 4 })} TAC a point`;
   const reserved = [live, upcoming].filter((e) => e?.groups?.length).map((entry) => `<p class="st mute">${entry.fromDay > day ? `From ${dayName(entry.fromDay)}, part` : 'Part'} of each day’s ${pot} TAC is set aside: ${entry.groups.map((g) => `${Math.round(g.share * 100)}%${g.capped ? ' at most' : ''} for ${andList(g.activities.map((a) => WORDS[a] || a))}${g.maxWeiPerPoint ? ` (up to ${perPoint(g.maxWeiPerPoint)}${g.topWeiPerPoint && BigInt(g.topWeiPerPoint) > BigInt(g.maxWeiPerPoint) ? `, and ${perPoint(g.topWeiPerPoint).replace(' TAC a point', '')} when the day has TAC left over` : ''})` : ''}`).join(' and ')}. ${entry.groups.some((g) => g.capped) ? 'A share that is not used is not paid out.' : 'A share that is not used goes back to everyone else.'}</p>`).join('');
+  if (seasonTwoLive()) {
+    // season 2 pays four pockets and the .wei names' pot, not a points race on a base pot: what each pays for and where to do it
+    const row = (to, lead, label, what) => `<li><a href="${to}">${lead}${esc(label)}</a><span class="m">${esc(what)}</span></li>`;
+    el.innerHTML = `<ul class="rows ways">`
+      + row('/starfish/', mark('eth'), 'Deposit in Starfish (V2 beta)', 'TAC every day for the Starfish points your deposit unlocks, the longer the lock the more')
+      + row('/prove/', mark('tac'), 'Run a prover or mine salts', 'TAC for Bitcoin block proofs, mining proofs and salts, and keeping a machine attached')
+      + row('/farm/', mark('tac'), 'Add liquidity to the TAC/ETH pool', 'TAC every day by the value you hold in the pool: nothing to stake')
+      + row('/ceremony/', mark('tac'), 'Join the setup ceremony', 'TAC for contributions to the proving-key ceremony')
+      + row('https://wei.is/', mark('eth'), 'Register a .wei name', 'TAC for each .wei name registered, the earlier the more: a name is an ID that points at your Tacit ID')
+      + `</ul><p class="st mute">Each is paid daily from its own fixed pot for 90 days from 22 Dec 2026. Season 1 points, and everything already earned in it, stay claimable.</p>`;
+    el.dataset.done = '1';
+    return;
+  }
   const tiers = P.holder?.tiers || [];
   el.innerHTML = `<ul class="rows ways">${ways.map(([k, label, to, f, lead, tail = '']) => `<li><a href="${to}">${lead}${esc(label)}${tail}</a><span class="m">${f(P.rates[k] * (wts[k] ?? 1))}${esc(note(k))}</span></li>`).join('')}</ul>`
     + reserved
@@ -750,9 +869,8 @@ async function run(raw) {
     if (my !== seq) return;
     remember(q);
     out.dataset.address = who.address;
-    out.innerHTML = `${whoLine(who, q)}${YOURS}<div id="c-bw"></div>`;
-    got = { address: who.address, air: 0n, pts: 0n };
-    tot = { address: who.address, air: null, pts: null, farm: null, bad: false }; stakeOf = null;
+    out.innerHTML = `${whoLine(who, q)}${YOURS}`;
+    tot = { address: who.address, air: null, pts: null, pts2: 0n, farm: null, bad: false }; stakeOf = null;
     paintWallet();
     try { history.replaceState(null, '', `?q=${encodeURIComponent(q)}`); } catch { }
     const a = readAirdrop(who.address), p = readPoints(who.address, ctl.signal);
@@ -764,8 +882,15 @@ async function run(raw) {
       else if (can.air === false && can.pts === false) { given = true; react('down'); said('Nothing to claim'); }
       else if (can.air !== null && can.pts !== null) { given = true; react('idle'); }
     };
-    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); claimedNow(who.address, a0(s), null); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
-    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); claimedNow(who.address, null, p0(v)); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
+    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    // season 2: asked beside the others and waited for by nothing (the lookup ends without it); its row is drawn when it answers, quietly, whatever it says
+    readSeason2(who.address, ctl.signal).then((s2) => {
+      if (my !== seq) return;
+      paint('#c-pts2', season2Row(s2, who.address)); tot.pts2 = owed2(s2); paintTotal();
+      earned2 = s2?.state === 'live' ? s2.earned : null; afterSettle2(who.address, earned2);
+      if (owed2(s2) > 0n && !(can.air === true || can.pts === true)) { given = true; react('up'); said('Something to claim'); }
+    }, () => {});
     const fm = readFarmFor(who.address);
     fm.then((r) => { if (my === seq) showStake(who.address, r); });
     await Promise.allSettled([a, p, fm]);
@@ -798,11 +923,18 @@ document.addEventListener('input', (e) => { if (e.target.id === 'to-q') { const 
 document.addEventListener('click', async (e) => {
   const chip = e.target.closest('[data-q]'), cp = e.target.closest('[data-copy]'), cl = e.target.closest('[data-claim]');
   if (chip) { input.value = chip.dataset.q; run(chip.dataset.q); return; }
+  const both = e.target.closest('[data-both]');
+  if (both) { claimBoth(both.dataset.addr, both); return; }
   if (e.target.closest('[data-own]')) { connect.connect(); return; }
   if (e.target.closest('[data-open-farm]')) { openTheFarm(); return; }
   if (e.target.closest('[data-earn]')) { e.preventDefault(); openEarn(); return; }
   if (e.target.closest('[data-clear]')) { store.set(RECENT, '[]'); showRecent(); return; }
-  if (e.target.closest('[data-again]')) { const a = out.dataset.address; if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; paintTotal(); } }); } return; }
+  if (e.target.closest('[data-again]')) {
+    const a = out.dataset.address;
+    if (a && e.target.closest('[data-again]').dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paint('#c-pts2', season2Row(s2, a)); tot.pts2 = owed2(s2); paintTotal(); } }); }
+    else if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; paintTotal(); } }); }
+    return;
+  }
   if (cl) { const toward = cl.dataset.claim === 'airdrop-to'; claim(toward ? 'airdrop' : cl.dataset.claim, cl.dataset.addr, cl, toward ? $('#to-q').value.trim() || ' ' : ''); return; }
   if (e.target.closest('[data-to-show]')) { const f = $('#to-f'); f.hidden = false; e.target.closest('.to').hidden = true; $('#to-q').focus(); return; }
   if (e.target.closest('[data-watch]')) { wallet.watchAsset({ address: TAC, symbol: 'TAC', decimals: 18 }).catch(() => {}); return; }

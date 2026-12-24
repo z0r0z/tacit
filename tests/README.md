@@ -33,11 +33,11 @@ from the test process.
 | --- | --- |
 | `starfish-ui-browser.mjs` | Signed-out navigation, layout, recipient hints and wallet chooser |
 | `starfish-deposit.browser.mjs` | Four assets, fee changes, reload and reconnect, mined versus landed, reversion |
-| `starfish-send.browser.mjs` | Private ETH sends and withdrawals on both interfaces, cancellation, retry and refusal |
+| `starfish-send.browser.mjs` | Private ETH sends and withdrawals, cancellation, retry, refusal and the wallet scan after a leader receipt |
 | `starfish-receive.browser.mjs` | Four assets, relay tips, wallet consent, refund destination and missing box indices |
 | `starfish-move-recovery.browser.mjs` | V1 Move across competing tabs, reopening and reconciliation without resubmission |
 | `starfish-eth-deposit.test.mjs` | ETH-funded deposits using shipped WASM terms before and after simulated proving |
-| `starfish-move-recovery.test.mjs` | Reload during relay submission and retention until landing |
+| `starfish-move-recovery.test.mjs` | Reload during relay submission, proof retention after a leader receipt and live freeze state across reads |
 | `starfish-move-relay.test.mjs` | Relay validation and concurrent submissions |
 | `starfish-box-persistence.test.mjs` | Real wallet WASM with simulated storage failures, interrupted writes and legacy records |
 

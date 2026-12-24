@@ -60,7 +60,7 @@ async function open(probe, storage = null) {
 }
 const see = (page) => page.evaluate(() => {
   const c = document.querySelector('#hx-swap'), lane = c?.querySelector('#atomic');
-  return { tab: document.querySelector('#hx [role=tab][aria-selected=true]')?.textContent.trim() || '', lane: !!lane && !lane.hidden, tile: !!c?.querySelector('#amt')?.offsetParent,
+  return { tab: document.querySelector('#hx [role=tab][aria-selected=true]')?.textContent.trim() || '', lane: !!lane && !lane.hidden, tile: !!(c?.querySelector('#amt')?.offsetParent || document.querySelector('#sf-amt')?.offsetParent), sf: !!document.querySelector('#sf-amt')?.offsetParent,
     sw: !!c?.querySelector('.mode [data-mode="atomic"]'), at: location.pathname + location.search + location.hash, lead: document.querySelector('#hx-lead')?.textContent || '',
     mem: localStorage.getItem('tacit-hx-card-v1'), off: localStorage.getItem('tacit-hx-promo-off-v1'), held: document.documentElement.dataset.hxFirst || '' };
 });
@@ -101,8 +101,8 @@ try {
     await s.page.waitForTimeout(800); v = await see(s.page);
     ok(v.tab === 'Swap' && !v.lane && v.tile && !/BTC/.test(JSON.parse(v.mem || '{}').swq || ''), `back on Swap it is the Ethereum swap, and the lane was never remembered (lane ${v.lane}, ${JSON.parse(v.mem || '{}').swq})`);
     await s.page.click('#hx [data-hxm="shield"]'); await settled(s.page, (x) => x.tab === 'Shield' && x.tile);
-    await s.page.reload({ waitUntil: 'load' }); v = await settled(s.page, (x) => x.tile && x.sw);
-    ok(v.tab === 'Shield' && !v.lane && v.sw, `the next visit opens where the visitor left the card, with the lane a switch away (${v.tab})`);
+    await s.page.reload({ waitUntil: 'load' }); v = await settled(s.page, (x) => x.sf);
+    ok(v.tab === 'Shield' && !v.lane && v.sf, `the next visit opens where the visitor left the card, Shield on Starfish beta, the lane a tab away (${v.tab})`);
     ok(!s.errors.length, `with no error in the page${s.errors.length ? ': ' + s.errors.slice(0, 2).join(' | ') : ''}`);
     await s.ctx.close();
   }
@@ -128,8 +128,8 @@ try {
     ok(v.off == null, 'and the promo is not used up');
     // the height held for the lane is let go once the usual card is drawn, so no empty space is left under it
     const freed = await settled(s.page, (x) => !x.held, 3000); await s.page.waitForTimeout(500);
-    const tall = await s.page.evaluate(() => Math.round(document.querySelector('#hx').getBoundingClientRect().height));
-    ok(!freed.held && tall < 640, `the card comes down to its own height (${tall} px)`);
+    const [tall, own] = await s.page.evaluate(() => [document.querySelector('#hx'), document.querySelector('#hx-body')].map((e) => Math.round(e.getBoundingClientRect().height)));
+    ok(!freed.held && tall - own < 24, `the card comes down to its own height (${tall} px, drawn ${own})`);
     ok(JSON.parse(v.mem || '{}').flow === 'shield', `what the card remembers is what it would have without the promo (${v.mem?.slice(0, 40)})`);
     ok(!s.errors.length, `with no error in the page${s.errors.length ? ': ' + s.errors.slice(0, 2).join(' | ') : ''}`);
     await s.ctx.close();
@@ -140,15 +140,15 @@ try {
     const s = await open('never'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
     await s.page.waitForSelector('#hx-body .hx-h'); await s.page.evaluate((y) => scrollTo(0, y), y);
     await settled(s.page, (x) => x.tile && !x.lane, 12000); await s.page.waitForTimeout(1200);
-    const high = () => s.page.evaluate(() => Math.round(document.querySelector('#hx').getBoundingClientRect().height));
+    const high = () => s.page.evaluate(() => Math.round(document.querySelector('#hx').getBoundingClientRect().height)), own = () => s.page.evaluate(() => Math.round(document.querySelector('#hx-body').getBoundingClientRect().height));
     if (past) {
       const v = await see(s.page), tall = await high();
       ok(v.held === 'lane' && tall >= 680, `scrolled past the card, it keeps the height it opened with while out of sight (${tall} px)`);
       await s.page.evaluate(() => scrollTo(0, 0));
     }
     const freed = await settled(s.page, (x) => !x.held, 3000); await s.page.waitForTimeout(500);
-    const tall = await high();
-    ok(!freed.held && tall < 640, `${past ? 'seen again' : 'scrolled a little'}, the card comes down to its own height (${tall} px)`);
+    const tall = await high(), body = await own();
+    ok(!freed.held && tall - body < 24, `${past ? 'seen again' : 'scrolled a little'}, the card comes down to its own height (${tall} px, drawn ${body})`);
     await s.ctx.close();
   }
   // 3b. a link followed before the boards answer is not undone when they do

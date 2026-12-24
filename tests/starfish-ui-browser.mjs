@@ -46,7 +46,7 @@ async function checkWallet(page) {
   const note = page.locator('#v2-recipient-note');
   for (const [value, guidance] of [
     ['tacit2:' + 'ab'.repeat(32), /privately/i],
-    ['invalid', /not recognised/i],
+    ['invalid', /not an address this page can pay/i],
     ['0x' + '12'.repeat(20), /public/i],
   ]) {
     await recipient.fill(value);
