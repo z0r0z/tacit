@@ -85,9 +85,13 @@ try {
     ok(went[2]?.pathname === '/bold/' && went[2].searchParams.get('enter') === '100' && !went[2].searchParams.has('with'), `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search})`);
     await page.goBack(); await dep(page, 'bold');
     const amount = page.locator('#sf-amt');
-    for (const value of ['1,234.56', '1.234,56', '1,000', '-1', '1e3', '0', '.', '1234567890123', '0.123456789']) {
+    for (const value of ['1,234.56', '1.234,56', '1,000', '1,234', '-1', '1e3', 'abc', '0', '.', '1234567890123', '0.123456789']) {
       await amount.fill(value);
       await amount.press('Enter');
+      const message = await amount.evaluate(i => i.validationMessage);
+      if (value === '1,234') ok(message.includes('1,2340') && message.includes('(1234)'), `${name}: explains both comma readings`);
+      if (['-1', '1e3', 'abc'].includes(value)) ok(message.includes('signs and letters'), `${name}: explains invalid characters in ${value}`);
+      if (value === '1,234.56') ok(message.includes('thousands separators'), `${name}: explains mixed separators`);
       ok(await amount.inputValue() === value && await amount.evaluate(i => i.validity.customError) && went.length === 3,
         `${name}: keeps ${value} for correction without opening the pool`);
     }
@@ -95,7 +99,7 @@ try {
     await page.selectOption('#sf-coin', 'usdc');
     await amount.fill('1.0000001'); await page.click('#sf-go');
     ok(await amount.evaluate(i => i.validationMessage.includes('6 decimal')), `${name}: USDC rejects excess precision`);
-    for (const [value, expected] of [['.5', '0.5'], ['1.', '1'], ['0,25', '0.25'], ['', null]]) {
+    for (const [value, expected] of [['.5', '0.5'], ['1.', '1'], ['0,25', '0.25'], ['1,2340', '1.2340'], ['', null]]) {
       await amount.fill(value);
       await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there');
       const target = went.at(-1);

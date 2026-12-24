@@ -11233,9 +11233,11 @@ function plSet(k, pay = '') {
 function sfAmount(raw, pool, pay) {
   const v = raw.trim();
   if (!v) return { amount: '' };
-  // A decimal keyboard can send a comma. Ask rather than guessing whether 1,234 means 1234.
-  if (!/^\d*[.,]?\d*$/.test(v) || /^[1-9]\d{0,2},\d{3}$/.test(v)) {
-    return { error: 'Use a decimal point and no thousands separators, for example 1234.56.' };
+  if (/[^0-9.,]/.test(v)) return { error: 'Enter a positive number using digits and an optional decimal separator. Leave out signs and letters.' };
+  if (!/^\d*[.,]?\d*$/.test(v)) return { error: 'Use only one decimal point or comma. Leave out thousands separators.' };
+  // Comma-only keyboards can disambiguate three decimal places with a trailing zero.
+  if (/^[1-9]\d{0,2},\d{3}$/.test(v)) {
+    return { error: `For a decimal, add a trailing zero (${v}0). For a whole number, remove the comma (${v.replace(',', '')}).` };
   }
   const [whole, fraction = ''] = v.split(/[.,]/);
   if (!/[1-9]/.test(v)) return { error: 'Enter an amount greater than zero or leave it blank.' };
