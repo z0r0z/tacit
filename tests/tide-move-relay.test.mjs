@@ -3,7 +3,7 @@
 //   node tests/tide-move-relay.test.mjs
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { makeTideMove, readLpWei, planSweep, TIDE_CARRIED, SPX_PAIR, PEPE_PAIR, TAC_POOL, WETH, SCALE } from '../server/tide-move.mjs';
+import { makeTideMove, readLpWei, planSweep, TIDE_CARRIED, SPX_PAIR, PEPE_PAIR, TAC_POOL, WETH, SCALE, FEE_SLOTS, BOLD, V2_ROUTER, V3_ROUTER } from '../server/tide-move.mjs';
 import { SEL_COMPLETE, idOf } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -116,77 +116,107 @@ await check('the private route carries it, and only these', () => {
   assert.ok(TIDE_CARRIED[0][1].test('/tide-move/quote') && !TIDE_CARRIED[0][1].test('/tide-move/quote-eth'));
 });
 
-// the tip sweep: a zap and a wrapper of the slot's token (1e4), the relay holding HELD of it, and the zap quoting QUOTE wei for it in ETH
-const ZAP = '0x' + 'a1'.repeat(20), WRAP = '0x' + 'a2'.repeat(20);
-const HELD = 4n * E18 + 7n, AMOUNT = 4n * E18, WORTH = AMOUNT * LP_WEI / E18;
-function sweepSetup({ quote = WORTH * 995n / 1000n, held = HELD, env = {} } = {}) {
-  const asked = [];
+// the fee policy (z): SPX and TAC tips are kept (taken out of their pool: the token stays, the ETH pays gas), PEPE and BOLD tips are sold for ETH
+const at = (sym) => FEE_SLOTS.find((s) => s.sym === sym);
+const PEPE_ZAP = at('PEPE').zap, SPXW = at('SPX').wrapper, TACW = at('TAC').wrapper, FEED = '0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419';
+const HELD = 4n * E18 + 7n, WHOLE = 4n * E18, WORTH = WHOLE * LP_WEI / E18;                // SPX tips: about 0.021 ETH
+const PEPE_HELD = 100n * E18, PEPE_WORTH = PEPE_HELD * (2n * 3_000n * E18 * E18 / 10n ** 25n) / E18, BOLD_HELD = 100n * E18, BOLD_WORTH = BOLD_HELD * (10n ** 26n / (4_000n * 10n ** 8n)) / E18;
+function feeSetup({ held = {}, quote = PEPE_WORTH * 995n / 1000n, env = {} } = {}) {
+  const bal = (who) => (data) => (data.startsWith('0x70a08231') ? '0x' + w(held[who] || 0n) : data.startsWith('0x3644e515') ? '0x' + 'ab'.repeat(32) : data.startsWith('0x7ecebe00') ? '0x' + w(0) : null);
+  const token = (who, more = () => null) => (data) => { const r = bal(who)(data) ?? more(data); if (r) return r; throw new Error(`${who} read ${data}`); };
   const reads = {
-    [ZAP]: (data) => {
-      asked.push(data.slice(0, 10));
-      if (data === '0xe1eb13c1') return '0x' + w(WRAP);                // WRAPPER()
-      if (data === '0xace3a8a7') return '0x' + w(SPX_PAIR);            // PAIR()
-      if (data.startsWith('0xc5dbdcf7')) {                              // quoteOut(uint256,uint8)
-        assert.equal(BigInt('0x' + data.slice(10, 74)), AMOUNT, 'whole units only'); assert.equal(BigInt('0x' + data.slice(74)), 1n, 'out as ETH'); return '0x' + w(quote); }
+    [SPXW]: token('spx'),
+    [SPX_PAIR]: token('spxLp', (d) => PAIR_READS[d]),
+    [TACW]: token('tac'),
+    [TAC_POOL]: token('tacLp', (d) => '0x' + w(d === '0x443cb4bc' ? 10n * E18 : 1_000n * E18)),
+    [PEPE_PAIR]: token('pepe', (d) => ({ '0x0902f1ac': '0x' + w(9n * 10n ** 30n) + w(3_000n * E18) + w(1), '0x18160ddd': '0x' + w(10n ** 25n) })[d]),
+    [PEPE_ZAP]: (data) => {
+      if (data === '0xe1eb13c1' || data === '0xace3a8a7') return '0x' + w(PEPE_PAIR);      // WRAPPER(), PAIR()
+      if (data.startsWith('0xc5dbdcf7')) { assert.equal(BigInt('0x' + data.slice(74)), 1n, 'out as ETH'); return '0x' + w(quote); }
       throw new Error('zap read ' + data);
     },
-    [WRAP]: (data) => {
-      if (data.length === 2 + 8) return data.startsWith('0x3644e515') ? '0x' + 'ab'.repeat(32) : '0x' + w(SCALE); // DOMAIN_SEPARATOR(), MULT()
-      return '0x' + w(data.startsWith('0x70a08231') ? held : 0n);                                              // balanceOf, nonces
-    },
+    [BOLD]: token('bold'),
+    [FEED]: () => '0x' + w(1) + w(4_000n * 10n ** 8n) + w(SECS) + w(SECS - 60) + w(1),
   };
-  return setup({ env: { TIDE_MOVE_ZAP: ZAP, TIDE_MOVE_SWEEP_MS: '0', ...env }, estimate: 330_000n, reads });
+  return setup({ env: { TIDE_MOVE_ZAP: PEPE_ZAP, TIDE_MOVE_SWEEP_MS: '0', ...env }, estimate: 200_000n, reads });
 }
+// three reads of a pool before the first step
+const step = async (s) => { await s.h.sweep(); await s.h.sweep(); return s.h.sweep(); };
+const sentData = (s, r) => s.h.own.job(r.job.id).data;
+const wordsOf = (d) => (i) => BigInt('0x' + d.slice(10 + i * 64, 74 + i * 64));
+
 await check('with no zap named the tips stay as they are', () => {
   assert.equal(setup().h.sweep, undefined);
   assert.equal(setup({ env: { TIDE_MOVE_ZAP: 'nope' } }).h.sweep, undefined);
 });
-await check('the sweep waits for three reads of the pair, then sends one zapOutWithPermit of the whole tips to the zap, ETH to the relay', async () => {
-  const s = sweepSetup();
+await check('SPX tips are never sold: the wrapper is unwrapped in whole units, after three reads of the pair', async () => {
+  const s = feeSetup({ held: { spx: HELD } });
   assert.match((await s.h.sweep()).why, /not enough reads/);
   assert.match((await s.h.sweep()).why, /not enough reads/);
   const r = await s.h.sweep();
-  assert.equal(r.go, true, r.why);
+  assert.equal(r.go, true, r.why); assert.equal(r.step, 'unwrap');
+  assert.deepEqual(s.to, [SPXW]);
+  const d = sentData(s, r);
+  assert.equal(d.slice(0, 10), '0x7647691d', 'unwrap(uint256,address)');
+  assert.equal(wordsOf(d)(0), WHOLE); assert.equal(wordsOf(d)(1), BigInt(relay));
+});
+await check('the unwrapped SPX/WETH LP is taken out of Uniswap: SPX and ETH to the relay, nothing swapped', async () => {
+  const lp = WHOLE / SCALE, s = feeSetup({ held: { spxLp: lp } }), r = await step(s);
+  assert.equal(r.step, 'withdraw', r.why);
+  assert.deepEqual(s.to, [V2_ROUTER]);
+  const d = sentData(s, r), a = wordsOf(d);
+  assert.equal(d.slice(0, 10), '0xded9382a', 'removeLiquidityETHWithPermit');
+  assert.equal(a(0), BigInt('0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c'), 'SPX');
+  assert.deepEqual([a(1), a(2), a(3), a(4), a(6)], [lp, 0n, 0n, BigInt(relay), 0n]);
+  assert.equal(a(5), BigInt(SECS + 900));
+});
+await check('TAC tips are kept the same way: unwrap, then the pool gives back both sides', async () => {
+  const one = feeSetup({ held: { tac: E18 / 10n } }), r = await step(one);
+  assert.equal(r.step, 'unwrap', r.why); assert.deepEqual(one.to, [TACW]);
+  assert.equal(wordsOf(sentData(one, r))(0), E18 / 10n);
+  const two = feeSetup({ held: { tacLp: E18 } }), x = await step(two);
+  assert.equal(x.step, 'withdraw', x.why); assert.deepEqual(two.to, [TAC_POOL]);
+  const d = sentData(two, x), a = wordsOf(d);
+  assert.equal(d.slice(0, 10), '0xe39b0eb5', 'removeLiquidity(uint256,uint256,uint256,address)');
+  assert.deepEqual([a(0), a(1), a(2), a(3)], [E18, 0n, 0n, BigInt(relay)]);
+});
+await check('PEPE tips are sold for ETH through the PEPE zap, never under what the pair has been worth', async () => {
+  const s = feeSetup({ held: { pepe: PEPE_HELD } }), r = await step(s);
+  assert.equal(r.step, 'sell', r.why); assert.deepEqual(s.to, [PEPE_ZAP]);
+  const d = sentData(s, r), a = wordsOf(d);
+  assert.equal(d.slice(0, 10), '0xaf2f487e', 'zapOutWithPermit');
+  assert.deepEqual([a(0), a(1), a(2)], [PEPE_HELD, 1n, BigInt(relay)]);
+  assert.ok(a(3) >= PEPE_WORTH * 9900n / 10000n && a(3) <= PEPE_WORTH, `${a(3)}`);
+  const pushed = feeSetup({ held: { pepe: PEPE_HELD }, quote: PEPE_WORTH * 96n / 100n });
+  assert.equal((await step(pushed)).go, false); assert.equal(pushed.sent.length, 0);
+});
+await check('BOLD tips are sold for ETH through Uniswap, at no less than 98% of Chainlink\'s price', async () => {
+  const s = feeSetup({ held: { bold: BOLD_HELD } }), r = await step(s);
+  assert.equal(r.step, 'sell', r.why); assert.deepEqual(s.to, [V3_ROUTER]);
+  const d = sentData(s, r);
+  assert.equal(d.slice(0, 10), '0x5ae401dc', 'multicall(uint256,bytes[])');
+  for (const sel of ['f3995c67', 'b858183f', '49404b7c']) assert.ok(d.includes(sel), sel);   // selfPermit, exactInput, unwrapWETH9
+  assert.ok(d.includes(BOLD.slice(2) + '0001f4' + 'a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' + '0001f4' + WETH.slice(2)), 'BOLD, USDC, WETH');
+  assert.ok(d.includes(w(BOLD_WORTH * 9800n / 10000n)), 'the least it takes');
+});
+await check('one step a pass, a half-done pull first, and none while a completion is in flight', async () => {
+  const s = feeSetup({ held: { spx: HELD, tacLp: E18, pepe: PEPE_HELD, bold: BOLD_HELD } });
+  const r = await step(s);
+  assert.equal(`${r.sym} ${r.step}`, 'TAC withdraw');
   assert.equal(s.sent.length, 1);
-  assert.deepEqual(s.to, [ZAP]);
-  const d = s.h.own.job(r.job.id).data;
-  assert.equal(d.slice(2, 10), 'af2f487e', 'zapOutWithPermit(uint256,uint8,address,uint256,uint256,uint8,bytes32,bytes32)');
-  const word = (i) => BigInt('0x' + d.slice(10 + i * 64, 74 + i * 64));
-  assert.equal(word(0), AMOUNT, 'the tips, in whole units');
-  assert.equal(word(1), 1n, 'out as ETH');
-  assert.equal(word(2), BigInt(relay), 'to the relay itself');
-  assert.equal(word(3), r.minOut);
-  assert.ok(r.minOut >= WORTH * 9700n / 10000n && r.minOut <= r.quote, `${r.minOut}`);
-  assert.equal(word(4), BigInt(SECS + 900), 'a permit good for fifteen minutes');
-  assert.ok(word(5) === 27n || word(5) === 28n);
-  // a completion after it takes the next nonce: the sweep sat in the same order
-  const tip = BigInt((await s.ask('GET', '/tide-move/quote')).body.tip) * 2n;
-  const c = await s.post(call({ tip }));
-  assert.equal(c.body.state, 'sent');
-  assert.equal(s.h.own.job(c.body.id).nonce, s.h.own.job(r.job.id).nonce + 1n);
+  assert.match((await s.h.sweep()).why, /in flight/);
+  const busy = feeSetup({ held: { spx: HELD } });
+  assert.equal((await busy.post(call({ tip: BigInt((await busy.ask('GET', '/tide-move/quote')).body.tip) * 2n }))).body.state, 'sent');
+  assert.match((await step(busy)).why, /in flight/);
+  assert.equal(busy.sent.length, 1, 'only the completion was sent');
 });
-await check('it never sweeps while a completion is in flight, nor tips worth less than the floor or the gas, nor into a pushed pair', async () => {
-  const s = sweepSetup();
-  const tip = BigInt((await s.ask('GET', '/tide-move/quote')).body.tip) * 2n;
-  assert.equal((await s.post(call({ tip }))).body.state, 'sent');
-  await s.h.sweep(); await s.h.sweep();
-  const r = await s.h.sweep();
-  assert.equal(r.go, false); assert.match(r.why, /in flight/);
-  assert.equal(s.sent.length, 1, 'only the completion was sent');
-  for (const [opts, re] of [[{ quote: 10n ** 15n }, /under/], [{ quote: WORTH * 96n / 100n }, /pushed/], [{ held: 9_999n }, /no tips/]]) {
-    const t = sweepSetup(opts);
-    await t.h.sweep(); await t.h.sweep();
-    const x = await t.h.sweep();
-    assert.equal(x.go, false); assert.match(x.why, re);
-    assert.equal(t.sent.length, 0);
-  }
-  const high = sweepSetup({ env: { TIDE_MOVE_SWEEP_MIN_WEI: String(WORTH * 2n) } });
-  await high.h.sweep(); await high.h.sweep();
-  assert.match((await high.h.sweep()).why, /under/);
-});
-await check('a plan counts the gas against what the tips bring', async () => {
-  const plan = await planSweep({ call: (to, data) => sweepSetup().rpc('eth_call', [{ to, data }]),
-    relay: '0x' + '11'.repeat(20), zap: ZAP, fair: async () => LP_WEI, gas: async () => ({ base: 200n * GWEI, prio: GWEI }) });
+await check('nothing moves for tips under the floor, or worth less than twenty times the gas', async () => {
+  const low = feeSetup({ held: { spx: HELD, bold: BOLD_HELD }, env: { TIDE_MOVE_SWEEP_MIN_WEI: String(BOLD_WORTH * 2n) } });
+  const r = await step(low);
+  assert.equal(r.go, false); assert.match(r.why, /SPX: the tips are worth \d+ wei, under/); assert.match(r.why, /BOLD: the tips are worth/);
+  assert.equal(low.sent.length, 0);
+  const plan = await planSweep({ call: (to, data) => feeSetup({ held: { pepe: PEPE_HELD } }).rpc('eth_call', [{ to, data }]),
+    relay: '0x' + '11'.repeat(20), zap: PEPE_ZAP, fair: async () => 6n * 10n ** 14n, gas: async () => ({ base: 20_000n * GWEI, prio: GWEI }) });
   assert.equal(plan.go, false); assert.match(plan.why, /twentieth/);
 });
 console.log(`\n${n} checks passed`);

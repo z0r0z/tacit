@@ -19,16 +19,17 @@
 // 0 turns it off), at most TIDE_MOVE_RECLAIMS_PER_DAY (48) a day: nobody has to notice, or hold ETH, to have their own deposit back. It finds the deposits
 // in the chain's `Deposited` events, read from TIDE_MOVE_LOG_URLS.
 //
-// The tips are the slot's token, and they pile up in the relay's account (those of slots 2 to 4 are left there, for the operator to take). With TIDE_MOVE_ZAP set, the relay turns them back into the ETH its gas is
-// paid in: every TIDE_MOVE_SWEEP_MS (default 20 minutes) it reads the pair, and when no completion is in flight and the tips would bring at least
-// TIDE_MOVE_SWEEP_MIN_WEI (default 0.01 ETH) for at most a twentieth of that in gas, it signs an EIP-2612 permit of exactly those tips to the zap and
-// sends `LpZap.zapOutWithPermit(tips, ETH, relay, minOut, ...)` itself, in the same nonce order as completions and privately as they are. What the
-// tips are worth is the median of its own reads of the pair over the last six hours (at least three of them), so one block someone has pushed the
-// pair in moves nothing: it refuses when the zap's quote is more than TIDE_MOVE_SWEEP_MAX_DEV_BPS (default 100) under that, and the call itself
-// reverts below it. tools/tide-tips.mjs shows the same plan without sending.
+// The tips are the slot's token (the pool's LP, or BOLD) and they pile up in the relay's account. With TIDE_MOVE_ZAP set, the relay applies the fee
+// policy to them (FEE_SLOTS): SPX and TAC are kept, PEPE and BOLD are sold for ETH. An SPX or TAC tip is taken out of its pool in two sends, unwrap then
+// withdraw: the token stays with the relay and the ETH side pays gas. Every TIDE_MOVE_SWEEP_MS (default 20 minutes) it sends at most one step, when no
+// completion is in flight, the holding is worth at least TIDE_MOVE_SWEEP_MIN_WEI (default 0.01 ETH) and the gas at most a twentieth of it, in the same
+// nonce order as completions and privately as they are. What a tip is worth is the median of its own reads of that pool over the last six hours (at
+// least three), so one block someone has pushed a pool in moves nothing. A sale never takes under that: PEPE by no more than
+// TIDE_MOVE_SWEEP_MAX_DEV_BPS (default 100), BOLD by 200 against Chainlink's ETH/USD. A withdrawal names no minimum: a proportional share of a pool
+// is never worth less, at the fair price, for the pool having been pushed. tools/tide-tips.mjs shows the same plan without sending.
 //
-//   TIDE_MOVE_ZAP              the LpZap of the slot (its WRAPPER must be the token the tips are paid in)
-//   TIDE_MOVE_SWEEP_MS, TIDE_MOVE_SWEEP_MIN_WEI, TIDE_MOVE_SWEEP_MAX_DEV_BPS, TIDE_MOVE_SWEEP_SLIP_BPS (minOut under the quote, default 50)
+//   TIDE_MOVE_ZAP              any address: switches the fee policy on (the pools it uses are the constants below)
+//   TIDE_MOVE_SWEEP_MS, TIDE_MOVE_SWEEP_MIN_WEI, TIDE_MOVE_SWEEP_MAX_DEV_BPS, TIDE_MOVE_SWEEP_SLIP_BPS (PEPE's minOut under the quote, default 50)
 import { makeBoxRelay, Refusal } from './starfish-move.mjs';
 import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 
@@ -182,14 +183,19 @@ export async function planSweep({ call, relay, zap, fair, gas, minWei = SWEEP_MI
   return { ...plan, go: true, why: 'worth turning into ETH' };
 }
 
+/// An EIP-2612 permit of exactly `value` of `token` from `owner` to `spender`, signed by `sign(digest)`.
+async function permit({ call, sign, token, owner, spender, value, deadline }) {
+  const domain = String(await call(token, '0x' + sel('DOMAIN_SEPARATOR()'))).replace(/^0x/, '').slice(0, 64);
+  const nonce = num(await call(token, '0x' + sel('nonces(address)') + addrWord(owner)));
+  const structHash = hex(keccak_256(bytesOfHex(PERMIT_TYPEHASH + addrWord(owner) + addrWord(spender) + word(value) + word(nonce) + word(deadline))));
+  const digest = hex(keccak_256(bytesOfHex('1901' + domain + structHash)));
+  return { ...sign(digest), digest };
+}
+
 /// `zapOutWithPermit` calldata for a plan, with an EIP-2612 permit of exactly `amount` from the relay to the zap, signed by `sign(digest)`.
 export async function sweepCall({ call, plan, sign, deadline, slipBps = SWEEP_SLIP_BPS }) {
   const { relay, zap, wrapper, amount, quote, floor = 0n } = plan;
-  const domain = String(await call(wrapper, '0x' + sel('DOMAIN_SEPARATOR()'))).replace(/^0x/, '').slice(0, 64);
-  const nonce = num(await call(wrapper, '0x' + sel('nonces(address)') + addrWord(relay)));
-  const structHash = hex(keccak_256(bytesOfHex(PERMIT_TYPEHASH + addrWord(relay) + addrWord(zap) + word(amount) + word(nonce) + word(deadline))));
-  const digest = hex(keccak_256(bytesOfHex('1901' + domain + structHash)));
-  const { v, r, s } = sign(digest);
+  const { v, r, s, digest } = await permit({ call, sign, token: wrapper, owner: relay, spender: zap, value: amount, deadline });
   // never under what the pair has been worth: a pair pushed between the plan and the block makes the call revert, not sell low
   let minOut = quote * (10_000n - slipBps) / 10_000n;
   if (minOut < floor) minOut = floor;
@@ -230,6 +236,88 @@ export async function readBoldWei(call, now = Date.now()) {
 }
 const otherOf = (pair) => PAIR_OTHER[pair.toLowerCase()] || (() => { throw new Error('unknown pair'); })();
 
+const SPX_TOKEN = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c';
+export const BOLD = '0x6440f144b7e50d6a8439336510312d2f54beb01d';
+const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+export const V2_ROUTER = '0x7a250d5630b4cf539739df2c5dacb4c659f2488d';   // Uniswap V2 Router02
+export const V3_ROUTER = '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45';   // Uniswap SwapRouter02
+const ADDRESS_THIS = '0x0000000000000000000000000000000000000002';        // SwapRouter02's name for itself
+const BOLD_DEV_BPS = 200n;   // two 0.05% pools, and BOLD trades within about a percent of a dollar
+
+/// z's fee policy, slot by slot. `keep` slots are taken out of their pool, the token side staying here: the slot's tip token (`wrapper`) unwraps in whole
+/// multiples of `whole` to the pool's LP (`lp`), and `units` turns LP base units back into the slot's base units, which is what a price is per.
+/// The others are sold for ETH: through the slot's LpZap, or for BOLD through Uniswap (BOLD to USDC to WETH).
+export const FEE_SLOTS = [
+  { asset: 1n, sym: 'SPX', keep: true, wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5', lp: SPX_PAIR, whole: 10_000n, units: (lp) => lp * 10_000n },
+  { asset: 4n, sym: 'TAC', keep: true, wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', lp: TAC_POOL, whole: 1n, units: (lp) => lp / TAC_DIV },
+  { asset: 2n, sym: 'PEPE', zap: '0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1' },
+  { asset: 3n, sym: 'BOLD', token: BOLD },
+];
+
+/// What the policy would do with each slot's tips now: [{ asset, sym, step, amount, worth, go, why }]. `fair(asset)` is the fair wei of 1e18 base units
+/// of that slot's token, or null. Reads only.
+export async function planFees({ call, relay, gas, fair, minWei = SWEEP_MIN_WEI, maxDevBps = SWEEP_MAX_DEV_BPS }) {
+  const bal = async (token) => num(await call(token, '0x' + sel('balanceOf(address)') + addrWord(relay)));
+  const plans = [];
+  for (const s of FEE_SLOTS) {
+    const plan = { asset: s.asset, sym: s.sym, step: '', amount: 0n, worth: 0n, go: false, why: 'no tips' };
+    plans.push(plan);
+    try {
+      if (s.zap) {
+        const p = await planSweep({ call, relay, zap: s.zap, fair: () => fair(s.asset), gas, minWei, maxDevBps });
+        Object.assign(plan, { step: 'sell', amount: p.amount, worth: p.worth, go: p.go, why: p.why, sweep: p });
+        continue;
+      }
+      const lp = s.keep ? await bal(s.lp) : 0n;
+      const held = await bal(s.keep ? s.wrapper : s.token);
+      const amount = s.keep ? held - held % s.whole : held;
+      if (!lp && !amount) continue;
+      const w = await fair(s.asset);
+      if (!w) { plan.why = 'not enough reads of the pool yet to say what the tips are worth'; continue; }
+      const g = await gas();
+      const gasWei = SWEEP_GAS * (g.base * 3n / 2n + g.prio);
+      // a pull that is half done is finished first: the LP is already out of its wrapper
+      if (lp && gasWei * 20n <= s.units(lp) * w / 10n ** 18n) { Object.assign(plan, { step: 'withdraw', amount: lp, worth: s.units(lp) * w / 10n ** 18n, go: true, why: 'the LP is unwrapped: take both sides out' }); continue; }
+      Object.assign(plan, { step: s.keep ? 'unwrap' : 'sell', amount, worth: amount * w / 10n ** 18n });
+      if (plan.worth < minWei) plan.why = `the tips are worth ${plan.worth} wei, under ${minWei}`;
+      else if (gasWei * 20n > plan.worth) plan.why = 'the gas would be more than a twentieth of what the tips are worth';
+      else Object.assign(plan, { go: true, why: s.keep ? 'worth taking out of the pool' : 'worth turning into ETH' });
+    } catch (e) { plan.why = String(e?.message || e).slice(0, 160); }
+  }
+  return plans;
+}
+
+// abi encoding of a `bytes` value: its length, then its bytes padded to a word
+const bytesArg = (h) => word(h.length / 2) + h.padEnd(Math.ceil(h.length / 64) * 64, '0');
+
+/// The send a plan asks for: { to, data }. `deadline` is in seconds.
+export async function feeCall({ call, relay, plan, sign, deadline, slipBps = SWEEP_SLIP_BPS }) {
+  const s = FEE_SLOTS.find((x) => x.asset === plan.asset);
+  if (s.zap) return { to: s.zap, data: (await sweepCall({ call, plan: plan.sweep, sign, deadline, slipBps })).data };
+  if (plan.step === 'unwrap') return { to: s.wrapper, data: '0x' + sel('unwrap(uint256,address)') + word(plan.amount) + addrWord(relay) };
+  if (plan.step === 'withdraw' && s.lp === TAC_POOL) {
+    return { to: TAC_POOL, data: '0x' + sel('removeLiquidity(uint256,uint256,uint256,address)') + word(plan.amount) + word(0) + word(0) + addrWord(relay) };
+  }
+  if (plan.step === 'withdraw') {
+    const { v, r, s: sig } = await permit({ call, sign, token: s.lp, owner: relay, spender: V2_ROUTER, value: plan.amount, deadline });
+    const data = '0x' + sel('removeLiquidityETHWithPermit(address,uint256,uint256,uint256,address,uint256,bool,uint8,bytes32,bytes32)')
+      + addrWord(SPX_TOKEN) + word(plan.amount) + word(0) + word(0) + addrWord(relay) + word(deadline) + word(0) + word(v) + word(r) + word(sig);
+    return { to: V2_ROUTER, data };
+  }
+  // BOLD: one call of the router that takes its own permit, swaps to WETH and pays this account in ETH
+  const { v, r, s: sig } = await permit({ call, sign, token: s.token, owner: relay, spender: V3_ROUTER, value: plan.amount, deadline });
+  const minOut = plan.worth * (10_000n - BOLD_DEV_BPS) / 10_000n;
+  const path = s.token.slice(2) + '0001f4' + USDC.slice(2) + '0001f4' + WETH.slice(2);
+  const calls = [
+    sel('selfPermit(address,uint256,uint256,uint8,bytes32,bytes32)') + addrWord(s.token) + word(plan.amount) + word(deadline) + word(v) + word(r) + word(sig),
+    sel('exactInput((bytes,address,uint256,uint256))') + word(32) + word(128) + addrWord(ADDRESS_THIS) + word(plan.amount) + word(minOut) + bytesArg(path),
+    sel('unwrapWETH9(uint256,address)') + word(minOut) + addrWord(relay),
+  ];
+  let offsets = '', body = '';
+  for (const c of calls) { offsets += word(calls.length * 32 + body.length / 2); body += bytesArg(c); }
+  return { to: V3_ROUTER, data: '0x' + sel('multicall(uint256,bytes[])') + word(deadline) + word(64) + word(calls.length) + offsets + body };
+}
+
 export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[tide-move] ${m}`), send = null, lpPrice = null, logs = null } = {}) {
   const boxes = String(env.TIDE_MOVE_BOXES || '').trim().toLowerCase();
   if (!env.TIDE_MOVE_RELAY_KEY) return null;
@@ -263,34 +351,36 @@ export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pol
     const t = setInterval(() => { handler.reclaim(); }, again); t.unref?.(); handler.stopReclaim = () => clearInterval(t);
   }
   const zap = String(env.TIDE_MOVE_ZAP || '').trim().toLowerCase();
-  if (zap && !/^0x[0-9a-f]{40}$/.test(zap)) log('TIDE_MOVE_ZAP is not an address: tips stay as they are');
+  if (zap && !/^0x[0-9a-f]{40}$/.test(zap)) log('TIDE_MOVE_ZAP is not an address: the fee policy stays off');
   if (/^0x[0-9a-f]{40}$/.test(zap)) {
     const { own } = handler;
     const big = (k, d) => (env[k] ? BigInt(env[k]) : d);
     const opts = { minWei: big('TIDE_MOVE_SWEEP_MIN_WEI', SWEEP_MIN_WEI), maxDevBps: big('TIDE_MOVE_SWEEP_MAX_DEV_BPS', SWEEP_MAX_DEV_BPS) };
     const slipBps = big('TIDE_MOVE_SWEEP_SLIP_BPS', SWEEP_SLIP_BPS);
     let busy = false;
-    const reads = [];
-    // wei per 1e18 of the slot's token: the median of this sweep's own reads of the pair over the last six hours, none before there are three
-    const fair = async () => {
-      const v = await readLpWei(own.call).catch(() => null);
-      if (v) { reads.push({ at: now(), v }); while (reads.length > 24) reads.shift(); }
-      const recent = reads.filter((x) => now() - x.at < FAIR_KEEP_MS).map((x) => x.v).sort((a, b) => (a < b ? -1 : 1));
+    const reads = { 1: [], 2: [], 3: [], 4: [] };
+    // fair wei per 1e18 of a slot's token: the median of the policy's own reads of its pool over the last six hours, none before there are three
+    const fair = async (asset) => {
+      const v = await readWei[asset](own.call).catch(() => null);
+      const seen = reads[asset];
+      if (v) { seen.push({ at: now(), v }); while (seen.length > 24) seen.shift(); }
+      const recent = seen.filter((x) => now() - x.at < FAIR_KEEP_MS).map((x) => x.v).sort((a, b) => (a < b ? -1 : 1));
       return recent.length >= FAIR_LEAST ? recent[recent.length >> 1] : null;
     };
-    // one pass: read the pair (which also feeds the tip's price), plan, and send only when nothing else of the relay's is in flight
+    // one pass: plan every slot, then send at most one step, and only when nothing else of the relay's is in flight
     handler.sweep = async () => {
       if (busy) return { go: false, why: 'a sweep is already running' };
       busy = true;
       try {
-        const plan = await planSweep({ call: own.call, relay: handler.relay, zap, fair, gas: own.gas, ...opts });
-        if (!plan.go) return plan;
+        const plans = await planFees({ call: own.call, relay: handler.relay, gas: own.gas, fair, ...opts });
+        const plan = plans.find((p) => p.go && p.step === 'withdraw') || plans.find((p) => p.go);
+        if (!plan) return { go: false, why: plans.map((p) => `${p.sym}: ${p.why}`).join('; '), plans };
         if (own.open()) return { ...plan, go: false, why: 'completions are in flight' };
         const deadline = BigInt(Math.floor(now() / 1000) + PERMIT_SECS);
-        const { data, minOut } = await sweepCall({ call: own.call, plan, sign: own.sign, deadline, slipBps });
-        const job = await own.send({ to: zap, data, until: deadline, label: 'tips' });
-        log(`turning ${plan.amount} of the slot's token into at least ${minOut} wei: ${job.txHash}`);
-        return { ...plan, minOut, job };
+        const { to, data } = await feeCall({ call: own.call, relay: handler.relay, plan, sign: own.sign, deadline, slipBps });
+        const job = await own.send({ to, data, until: deadline, label: 'tips' });
+        log(`fees: ${plan.sym} ${plan.step} of ${plan.amount}: ${job.txHash}`);
+        return { ...plan, job };
       } catch (e) {
         const why = e instanceof Refusal ? e.message : String(e?.message || e).slice(0, 160);
         log(`sweep: ${why}`);
