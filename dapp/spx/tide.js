@@ -491,11 +491,11 @@ export async function boxesHeld(w, c = chainOf(), skip = []) {
   return out;
 }
 /// The reader's deposits into the slot that no block has taken in yet, from the wallet's own records: how much (value units), the box they go back
-/// to, and from when they may be sent back (`now`: now).
+/// to, and from when they may be sent back (`now`: now). `asset`: the slot (the move's, SPX/ETH, unless a page names another).
 const RECLAIM_AFTER = 7 * 24 * 3600;   // the chain's wait before a deposit no block took in may be sent back (the wallet's RECLAIM_AFTER_SECONDS)
-export async function refundsOf(w, nowSecs = Math.floor(Date.now() / 1000)) {
+export async function refundsOf(w, nowSecs = Math.floor(Date.now() / 1000), asset = TIDE.asset) {
   const rows = await w.pending().catch(() => []);
-  return (rows || []).filter((r) => r?.kind === 'deposit' && Number(r.asset) === Number(TIDE.asset) && r.reclaim && r.onChain !== false).map((r) => {
+  return (rows || []).filter((r) => r?.kind === 'deposit' && Number(r.asset) === Number(asset) && r.reclaim && r.onChain !== false).map((r) => {
     const at = Number(r.reclaimAt || 0);
     return { id: String(r.id), units: BigInt(r.reclaim.amount || r.amount || 0), refund: lc(r.reclaim.refund), at, madeAt: at ? at - RECLAIM_AFTER : 0, now: !!r.reclaimNow || (r.onChain === true && at > 0 && nowSecs >= at) };
   });
@@ -635,12 +635,13 @@ const clock = (ms) => { try { return new Date(Number(ms)).toLocaleTimeString([],
 /// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads gently: every 15 s while the page is in view, slower after
 /// a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
 /// stage is handed to `globalThis.lunaWait?.show?.(stage)` (the animation, made apart). `kinds`: which spends this view follows ('join', 'move', 'exit', 'send'; null: all).
-export function mountWait(box, { kinds = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
+/// `slot`: only the spends of that slot (a spend kept before slots were named is slot 1's); null: every slot.
+export function mountWait(box, { kinds = null, slot = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
   if (box.__wait) return box.__wait;
   box.classList.add('td-wait');
   box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); box.setAttribute('data-tide-wait', '');
   let pub = null, items = [], timer = null, fails = 0, running = false, dead = false, shown = false, had = false;
-  const mine = (x) => !kinds || kinds.includes(x.kind);
+  const mine = (x) => (!kinds || kinds.includes(x.kind)) && (slot == null || Number(x.slot ?? 1) === Number(slot));
   const load = () => { items = pub ? liveWaits(readWaits(pub, storage), now()).filter(mine) : []; };
   function paint() {
     box.hidden = !items.length;

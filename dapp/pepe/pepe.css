@@ -1,0 +1,374 @@
+/* /pepe/, the PEPE Tide Pool page: the front page's header and sheets with this page's look (pepe/hero.html and pepe/below.html are its parts, the front page's
+   module draws the Tide Pool's PEPE/ETH slot into #pepe-hold). The look is a comic pond: frog green, lily-pad green, lip red and yolk yellow, chunky type with a
+   black outline, stickers with hard shadows. The V1 tile is hidden: the Tide Pool is the page's one action.
+   Every rule starts at html[data-page="pepe"], which npm run build puts on the page and nowhere else. */
+@font-face { font-family: 'Pepe Chunk'; src: url('/fonts/schibsted-grotesk-latin.woff2') format('woff2'); font-weight: 400 900; font-style: normal; font-display: swap; }
+
+html[data-page="pepe"] {
+  --frog: #5db443; --frog-dk: #2e7d32; --frog-lt: #cdefa8; --lip: #e2492f; --yolk: #ffd43b; --water: #3fb6a8;
+  /* the community page kit's tokens (see spx/spx.css): what fills, what rings, what is text on the light ground, what a link tile turns on hover, every edge */
+  --lime: #a6e85c; --magenta: #e2492f; --magenta-ink: #1f6b26; --cyan: #ffd43b; --black: #0d1f0f;
+  --shadow: 4px 4px 0 var(--black); --lift: 6px 6px 0 var(--black); --float: 6px 6px 0 var(--black);
+  --paper: #eefbe3; --card: #fff; --field: #fff; --soft: #eefbe6;
+  --ink: #0d1f0f; --mute: #33473a; --faint: #4c5f50; --hair: rgba(13,31,15,.16); --hair-2: rgba(13,31,15,.4);
+  --orange: #e2492f; --ok: #1d6b2a; --warn: #8a4300; --err: #c4143f;
+  --off: #e2e9de; --off-ink: #4d5a50; --veil: rgba(13,31,15,.42);
+  --scrim: rgba(13,31,15,.5);
+  --skel: rgba(13,31,15,.08); --skel-hi: rgba(13,31,15,.02); --bar: #7f9a83;
+  --chunk: 'Pepe Chunk', 'Schibsted Grotesk', 'Arial Black', system-ui, sans-serif;
+  --sans: var(--chunk); --mono: var(--chunk); --serif: var(--chunk); --disp: var(--chunk);
+  --code: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+/* the ground: frog green with a halftone, lighter at the top (on the page itself, not a fixed layer, so it runs the page's whole length) */
+html[data-page="pepe"] { background: radial-gradient(circle, rgba(13, 31, 15, .1) 1.6px, transparent 1.8px) 0 0 / 16px 16px, radial-gradient(1600px 1000px at 50% 0, #8fdc5e, #5db443 70%) 0 0 / 100% 1000px no-repeat, #5db443; }
+html[data-page="pepe"] body { background: transparent; }
+/* the front page's own parts that this page does not carry: the V1 tile, its quick starts and notes, the explainer and the sections under it */
+html[data-page="pepe"] :is(#how, #tac, .pg, .sx.pi, #dash) { display: none; }
+html[data-page="pepe"] .hero :is(.hx, #hx-fback, .starts, .says, .tape, .pxs) { display: none; }
+html[data-page="pepe"] ::selection { background: var(--yolk); color: var(--black); }
+html[data-page="pepe"] :focus-visible { outline: 3px solid var(--magenta); outline-offset: 2px; }
+html[data-page="pepe"] header.top .chip { line-height: 1.4; }
+
+/* the hero: the masthead, the pond and the pool's card on the left, the Tide Pool on the right */
+html[data-page="pepe"] .hero {
+  display: grid; position: relative; gap: 22px 36px; padding: 0 0 8px; align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
+  grid-template-areas: 'tick tick' 'mast tile' 'art tile' 'do tile' 'proof tile';
+}
+html[data-page="pepe"] .pp-top { display: contents; }
+html[data-page="pepe"] .pp-tick { grid-area: tick; display: flex; gap: 0 26px; margin: 0; padding: 9px 14px; overflow: hidden; white-space: nowrap; background: var(--black); color: var(--lime);
+  border: 3px solid var(--black); font: 800 11px/1 var(--chunk); letter-spacing: .14em; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+html[data-page="pepe"] .pp-tick span:nth-child(even) { color: var(--yolk); }
+html[data-page="pepe"] .pp-tag { margin: 0 0 8px; font: 800 11px/1.2 var(--chunk); letter-spacing: .18em; color: var(--magenta-ink); }
+
+/* the masthead: the ticker as stickers, each letter at its own tilt, outlined, with a hard shadow */
+html[data-page="pepe"] .pp-mast { grid-area: mast; min-width: 0; position: relative; padding: 16px 18px 18px; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); }
+html[data-page="pepe"] .hero h1 { margin: 0; font: inherit; letter-spacing: 0; }
+html[data-page="pepe"] .pp-wm { display: flex; align-items: flex-end; gap: .02em; font: 900 clamp(64px, 9vw, 116px)/.92 var(--chunk); letter-spacing: -.01em; }
+html[data-page="pepe"] .pp-wm i { display: inline-block; font-style: normal; color: var(--frog); -webkit-text-stroke: .085em var(--black); paint-order: stroke fill; text-shadow: .06em .06em 0 var(--black); transform: rotate(-6deg); }
+html[data-page="pepe"] .pp-wm i:nth-child(1) { color: var(--yolk); transform: rotate(-10deg) translateY(-.04em); font-size: .82em; }
+html[data-page="pepe"] .pp-wm i:nth-child(2) { transform: rotate(5deg) translateY(.03em); }
+html[data-page="pepe"] .pp-wm i:nth-child(3) { transform: rotate(-4deg) translateY(-.05em); color: #7fd357; }
+html[data-page="pepe"] .pp-wm i:nth-child(4) { transform: rotate(7deg); }
+html[data-page="pepe"] .pp-wm i:nth-child(5) { transform: rotate(-3deg) translateY(-.02em); color: #7fd357; }
+html[data-page="pepe"] .pp-flip { display: inline-block; margin: 16px 0 0; padding: 7px 14px; background: var(--lip); color: #fff; border: 3px solid var(--black); box-shadow: var(--shadow);
+  font: 900 clamp(14px, 2.2vw, 20px)/1.1 var(--chunk); letter-spacing: .05em; transform: rotate(-2deg); }
+
+/* the pond: an original cartoon frog, drawn in the page, in a sticker frame */
+html[data-page="pepe"] .pp-art { grid-area: art; position: relative; margin: 0; min-width: 0; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); }
+html[data-page="pepe"] .pp-pond { display: block; width: 100%; height: auto; }
+html[data-page="pepe"] .pp-pond text { font: 900 30px/1 var(--chunk); fill: var(--black); letter-spacing: .02em; }
+html[data-page="pepe"] .pp-art figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 9px 12px; background: var(--black); color: var(--lime); font: 800 11px/1.2 var(--chunk); letter-spacing: .14em; }
+html[data-page="pepe"] .pp-art figcaption small { color: #fff; font-weight: 600; letter-spacing: .04em; font-size: 12px; }
+html[data-page="pepe"] .pp-art::before { content: 'TIDE POOL'; position: absolute; z-index: 2; left: -10px; top: 18px; padding: 6px 10px; background: var(--yolk); color: var(--black); border: 3px solid var(--black); box-shadow: var(--shadow);
+  font: 900 13px/1 var(--chunk); letter-spacing: .1em; transform: rotate(-8deg); }
+html[data-page="pepe"] .pp-pond :is(.pp-lids path, .pp-fly .w, .pp-pop, .pp-spark path, .pp-bubs circle, .pp-rip ellipse) { transform-box: fill-box; transform-origin: center; }
+html[data-page="pepe"] .pp-pond .pp-frog { transform-box: view-box; transform-origin: 0 0; }
+html[data-page="pepe"] .pp-pond .pp-rays { transform-box: view-box; transform-origin: 240px 220px; }
+html[data-page="pepe"] .pp-pond .pp-orb { transform-box: view-box; transform-origin: 240px 230px; }
+html[data-page="pepe"] .pp-pond .pp-fly { transform: translate(400px, 150px); }
+html[data-page="pepe"] .pp-pond .pp-lids path { transform-origin: center top; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-page="pepe"] .pp-pond .pp-rays { animation: pp-spin 40s linear infinite; }
+  html[data-page="pepe"] .pp-pond .pp-frog { animation: pp-breathe 3.2s ease-in-out infinite; }
+  html[data-page="pepe"] .pp-pond .pp-lids path { animation: pp-blink 5s steps(1, end) infinite; }
+  html[data-page="pepe"] .pp-pond .pp-orb { animation: pp-spin 7s linear infinite reverse; }
+  html[data-page="pepe"] .pp-pond .pp-fly .w { animation: pp-flap .12s steps(2, jump-none) infinite; }
+  html[data-page="pepe"] .pp-pond .pp-pop { animation: pp-pop 4.6s ease-in-out infinite; }
+  html[data-page="pepe"] .pp-pond .pp-spark path { animation: pp-twinkle 1.8s ease-in-out infinite; }
+  html[data-page="pepe"] .pp-pond .pp-spark .s2 { animation-delay: .6s; }
+  html[data-page="pepe"] .pp-pond .pp-spark .s3 { animation-delay: 1.2s; }
+  html[data-page="pepe"] .pp-pond .pp-bubs circle { animation: pp-rise 4s ease-in infinite; }
+  html[data-page="pepe"] .pp-pond .pp-bubs .b2 { animation-delay: 1.4s; }
+  html[data-page="pepe"] .pp-pond .pp-bubs .b3 { animation-delay: 2.6s; }
+  html[data-page="pepe"] .pp-pond .pp-rip ellipse { animation: pp-ripple 3.6s ease-out infinite; }
+  html[data-page="pepe"] .pp-pond .pp-rip .r2 { animation-delay: 1.8s; }
+  html[data-page="pepe"] .pp-flip { animation: pp-wobble 2.8s ease-in-out infinite; }
+  @media (hover: hover) { html[data-page="pepe"] .pp-wm i:hover { animation: pp-boing .5s ease-out; } }
+}
+@keyframes pp-spin { to { transform: rotate(360deg); } }
+@keyframes pp-breathe { 0%, 100% { transform: translate(112px, 152px) scale(1.28); } 50% { transform: translate(110px, 146px) scale(1.3, 1.31); } }
+@keyframes pp-blink { 0%, 92%, 100% { transform: scaleY(1); } 94%, 97% { transform: scaleY(2.05); } }
+@keyframes pp-flap { 50% { transform: scaleY(.35); } }
+@keyframes pp-pop { 0%, 8%, 62%, 100% { transform: scale(0) rotate(-8deg); opacity: 0; } 16% { transform: scale(1.12) rotate(3deg); opacity: 1; } 22%, 54% { transform: scale(1) rotate(0); opacity: 1; } }
+@keyframes pp-twinkle { 50% { transform: scale(.55) rotate(25deg); opacity: .5; } }
+@keyframes pp-rise { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(-120px); opacity: 0; } }
+@keyframes pp-ripple { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(1.25); opacity: 0; } }
+@keyframes pp-wobble { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(1.5deg) scale(1.03); } }
+@keyframes pp-boing { 30% { transform: translateY(-.14em) rotate(-10deg) scale(1.08); } 60% { transform: translateY(.03em) rotate(6deg); } }
+
+/* the pool's card: its yield, big, as a sticker; the line under it */
+html[data-page="pepe"] .pp-do { grid-area: do; min-width: 0; }
+html[data-page="pepe"] .pp-item { position: relative; margin: 0; padding: 14px 16px 14px; background: var(--frog); color: var(--black); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); }
+html[data-page="pepe"] .pp-item h2 { margin: 0; text-align: center; font: 900 16px/1.2 var(--chunk); letter-spacing: .1em; }
+html[data-page="pepe"] .pp-apr { display: grid; justify-items: center; gap: 2px; margin: 10px 0 8px; padding: 10px 0; background: var(--card); border: 3px solid var(--black); }
+html[data-page="pepe"] .pp-apr b { font: 900 clamp(40px, 7vw, 60px)/1 var(--chunk); color: var(--yolk); -webkit-text-stroke: 5px var(--black); paint-order: stroke fill; text-shadow: 4px 4px 0 var(--black); letter-spacing: .01em; }
+html[data-page="pepe"] .pp-apr small { font: 800 11px/1.2 var(--chunk); letter-spacing: .16em; color: var(--mute); }
+html[data-page="pepe"] .pp-item > p:last-child { margin: 0; text-align: center; font: 700 14px/1.45 var(--chunk); }
+html[data-page="pepe"] .hero .sub { max-width: 40em; margin: 18px 0 0; padding: 12px 14px; text-align: left; background: var(--card); border: 3px solid var(--black); box-shadow: var(--shadow); font: 500 15px/1.55 var(--chunk); letter-spacing: 0; color: var(--ink); text-wrap: pretty; }
+html[data-page="pepe"] .hero .sub b { font: 800 1em var(--chunk); background: var(--lime); padding: 0 .25em; }
+html[data-page="pepe"] .hero .proof-row { grid-area: proof; margin: 0; padding: 12px 16px; background: var(--black); border: 3px solid var(--black); box-shadow: 6px 6px 0 rgba(13, 31, 15, .45); }
+html[data-page="pepe"] .hero .proof-row :is(a, span, b, .trust) { color: #f2fbe9; }
+html[data-page="pepe"] .hero .proof-row .num { color: var(--lime); font-family: var(--chunk); font-weight: 900; letter-spacing: 0; }
+html[data-page="pepe"] .hero .proof-row .proof span[data-nums] { font-family: var(--chunk); font-style: normal; font-weight: 800; letter-spacing: .02em; }
+
+/* where the Tide Pool goes, until it is drawn: a sticker that says so, as tall as the panel will be */
+html[data-page="pepe"] .pp-hold { grid-area: tile; display: grid; align-content: start; gap: 8px; min-height: 520px; padding: 22px 18px; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); font: 600 14px/1.5 var(--chunk); }
+html[data-page="pepe"] .pp-hold b { font: 900 22px/1.1 var(--chunk); letter-spacing: .05em; }
+html[data-page="pepe"] .pp-hold i { display: block; height: 14px; margin-top: 8px; background: linear-gradient(90deg, var(--frog-lt), var(--frog) 50%, var(--frog-lt)) 0 0 / 200% 100%; border: 3px solid var(--black); }
+@media (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .pp-hold i { animation: pp-slide 1.4s linear infinite; } }
+@keyframes pp-slide { to { background-position: -200% 0; } }
+
+/* the Tide Pool panel (spx/tide.js and spx/tide-lp-ui.js draw it; their own styles carry the parts, these the frame and this page's skin) */
+html[data-page="pepe"] .pp-top > #tide { grid-area: tile; display: flex; flex-direction: column; min-width: 0; margin: 0; }
+html[data-page="pepe"] .tide { position: relative; margin: 0; padding: 0; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); overflow: hidden; font: 500 14px/1.55 var(--chunk); color: var(--ink); }
+html[data-page="pepe"] .tide[hidden] { display: none; }
+html[data-page="pepe"] .tide .td-sea { background: linear-gradient(180deg, #8fdc5e, #c3f29a 70%, #e9fdd8); border-bottom: 3px solid var(--black); }
+html[data-page="pepe"] .tide .td-sea h2 { font: 900 clamp(22px, 3.6vw, 32px)/1.05 var(--chunk); letter-spacing: .01em; }
+html[data-page="pepe"] .tide .td-sea h2 span { font: 800 11px/1.2 var(--chunk); letter-spacing: .16em; color: var(--magenta-ink); }
+html[data-page="pepe"] .tide .td-sea h2 .td-nb { color: #fff; -webkit-text-stroke: 6px var(--black); paint-order: stroke fill; }
+html[data-page="pepe"] .tide .tl-lead { font: 800 16px/1.35 var(--chunk); color: var(--black); }
+html[data-page="pepe"] .tide .td-chip { font: 800 11px/1.3 var(--chunk); color: var(--frog-dk); }
+html[data-page="pepe"] .tide .tl-stat { display: grid; gap: 2px; margin: 0 0 10px; }
+html[data-page="pepe"] .tide .tl-stat > * { display: block; }
+html[data-page="pepe"] .tide .tl-stat small { font: 800 10.5px/1.2 var(--chunk); letter-spacing: .14em; color: var(--mute); }
+html[data-page="pepe"] .tide .tl-apr { padding: 10px 12px; background: var(--frog-lt); border: 3px solid var(--black); box-shadow: var(--shadow); }
+html[data-page="pepe"] .tide .tl-apr strong { font: 900 clamp(26px, 3.6vw, 34px)/1.1 var(--chunk); letter-spacing: .01em; }
+html[data-page="pepe"] .tide .tl-total strong { font: 800 16px/1.3 var(--chunk); }
+html[data-page="pepe"] .tide :is(.tl-stat em, .td-small, p) { font-family: var(--chunk); }
+html[data-page="pepe"] .tide .tl-tabs button { font: 900 14px/1.1 var(--chunk); letter-spacing: .08em; border-width: 3px; }
+html[data-page="pepe"] .tide .tl-tabs button[aria-pressed="true"] { color: var(--black); background: var(--yolk); box-shadow: 4px 4px 0 var(--black); }
+html[data-page="pepe"] .tide .td-go { color: var(--black); background: var(--frog); border-width: 3px; box-shadow: 5px 5px 0 var(--black); font: 900 17px/1.1 var(--chunk); letter-spacing: .06em; }
+@media (hover: hover) { html[data-page="pepe"] .tide .td-go:hover:not(:disabled) { background: var(--yolk); box-shadow: 7px 7px 0 var(--black); } }
+html[data-page="pepe"] .tide .td-btn { font: 800 12px/1 var(--chunk); box-shadow: 3px 3px 0 var(--black); }
+html[data-page="pepe"] .tide input[type="text"] { font: 700 17px/1.2 var(--chunk); border-width: 3px; }
+html[data-page="pepe"] .tide .td-side { border-width: 3px; }
+html[data-page="pepe"] .tide .td-side strong { font: 900 18px/1.2 var(--chunk); }
+html[data-page="pepe"] .tide .tl-pos { background: var(--yolk); border-width: 3px; box-shadow: var(--shadow); }
+html[data-page="pepe"] .tide .tl-warn { color: #3a2a00; }
+html[data-page="pepe"] .tide .tl-addr { font-family: var(--code); }
+html[data-page="pepe"] .tl-luna:empty { display: none; }
+html[data-page="pepe"] .tl-luna { margin: 4px 0; }
+
+/* below the hero: a band of stickers, how the pond works, the facts, the links */
+html[data-page="pepe"] .pp-below { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 36px; margin: 56px 0 24px; }
+html[data-page="pepe"] .pp-stickers { grid-column: 1 / -1; display: flex; gap: 14px; margin: 0 0 4px; padding: 14px 0; overflow: hidden; white-space: nowrap; border-block: 3px solid var(--black); background: var(--yolk);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+html[data-page="pepe"] .pp-stickers span { flex: none; padding: 6px 12px; background: var(--card); border: 3px solid var(--black); box-shadow: 3px 3px 0 var(--black); font: 900 14px/1 var(--chunk); letter-spacing: .06em; transform: rotate(-3deg); }
+html[data-page="pepe"] .pp-stickers span:nth-child(3n + 2) { background: var(--frog); transform: rotate(2deg); }
+html[data-page="pepe"] .pp-stickers span:nth-child(3n) { background: var(--lip); color: #fff; transform: rotate(-1deg); }
+@media (prefers-reduced-motion: no-preference) { html[data-page="pepe"] .pp-stickers span { animation: pp-drift 22s linear infinite; } }
+@keyframes pp-drift { to { translate: -50% 0; } }
+html[data-page="pepe"] .pp-sec { position: relative; min-width: 0; padding: 16px 16px 18px; background: var(--card); border: 3px solid var(--black); box-shadow: 8px 8px 0 var(--black); }
+html[data-page="pepe"] #pp-how { grid-column: 1 / -1; }
+html[data-page="pepe"] .pp-sec header { margin: 0 0 16px; }
+html[data-page="pepe"] .pp-sec h2 { margin: 0; font: 900 clamp(26px, 4vw, 40px)/1.02 var(--chunk); letter-spacing: .01em; color: var(--frog); -webkit-text-stroke: 5px var(--black); paint-order: stroke fill; text-shadow: 3px 3px 0 var(--black); letter-spacing: .03em; }
+html[data-page="pepe"] .pp-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+html[data-page="pepe"] .pp-steps li { display: grid; align-content: start; gap: 6px; padding: 14px; background: var(--soft); border: 3px solid var(--black); box-shadow: var(--shadow); }
+html[data-page="pepe"] .pp-steps li:nth-child(2) { background: var(--frog-lt); transform: rotate(.6deg); }
+html[data-page="pepe"] .pp-steps li:nth-child(3) { background: #fff6cc; transform: rotate(-.6deg); }
+html[data-page="pepe"] .pp-steps b { justify-self: start; padding: 4px 8px; background: var(--black); color: var(--lime); font: 900 14px/1 var(--chunk); }
+html[data-page="pepe"] .pp-steps strong { font: 900 20px/1.1 var(--chunk); letter-spacing: .03em; }
+html[data-page="pepe"] .pp-steps span { font: 500 14px/1.5 var(--chunk); color: var(--mute); }
+html[data-page="pepe"] .pp-facts { display: grid; gap: 0; margin: 0; }
+html[data-page="pepe"] .pp-facts div { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 4px 12px; padding: 9px 0; border-bottom: 2px dashed var(--hair-2); }
+html[data-page="pepe"] .pp-facts dt { font: 800 11px/1.5 var(--chunk); letter-spacing: .12em; color: var(--magenta-ink); }
+html[data-page="pepe"] .pp-facts dd { margin: 0; font: 600 14px/1.45 var(--chunk); }
+html[data-page="pepe"] .pp-ca { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 14px 0 0; }
+html[data-page="pepe"] .pp-ca span { font: 800 10.5px/1.2 var(--chunk); letter-spacing: .14em; color: var(--magenta-ink); }
+html[data-page="pepe"] .pp-ca code { font: 400 12px/1.5 var(--code); overflow-wrap: anywhere; color: var(--ink); }
+html[data-page="pepe"] .pp-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+html[data-page="pepe"] .pp-links a { display: block; padding: 12px 14px; text-decoration: none; color: var(--ink); background: var(--card); border: 3px solid var(--black); box-shadow: var(--shadow); transition: transform .12s, box-shadow .12s, background .12s; }
+html[data-page="pepe"] .pp-links b { display: block; font: 900 16px/1.2 var(--chunk); letter-spacing: .05em; }
+html[data-page="pepe"] .pp-links small { display: block; margin-top: 3px; font: 500 12px/1.3 var(--chunk); color: var(--mute); }
+@media (hover: hover) { html[data-page="pepe"] .pp-links a:hover { background: var(--yolk); transform: translate(-2px, -2px) rotate(-1deg); box-shadow: 6px 6px 0 var(--black); } }
+html[data-page="pepe"] .pp-fine { grid-column: 1 / -1; max-width: 62ch; margin: 0; padding: 10px 12px; background: rgba(255, 255, 255, .85); border: 2px solid var(--black); font: 500 12px/1.6 var(--chunk); color: var(--ink); }
+html[data-page="pepe"] footer.sf, html[data-page="pepe"] footer.sf :is(a, span) { color: var(--black); }
+
+/* a tablet keeps the two columns, narrower */
+@media (max-width: 899px) {
+  html[data-page="pepe"] .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 400px); gap: 20px 24px; }
+  html[data-page="pepe"] .pp-wm { font-size: clamp(56px, 8.4vw, 84px); }
+  html[data-page="pepe"] .pp-steps { grid-template-columns: minmax(0, 1fr); }
+}
+/* a phone: the masthead, then the Tide Pool so its button is on the first screen, then the pond and the card */
+@media (max-width: 719px) {
+  html[data-page="pepe"] .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'tick' 'mast' 'tile' 'art' 'do' 'proof'; gap: 18px; }
+  html[data-page="pepe"] .pp-mast { padding: 12px 14px 14px; }
+  html[data-page="pepe"] .pp-wm { font-size: clamp(54px, 17vw, 84px); }
+  html[data-page="pepe"] .pp-art { width: min(100%, 440px); justify-self: center; }
+  html[data-page="pepe"] .pp-hold { min-height: 420px; }
+  html[data-page="pepe"] .pp-below { grid-template-columns: minmax(0, 1fr); margin-top: 44px; gap: 32px; }
+  html[data-page="pepe"] .pp-art::before { left: -6px; }
+}
+@media (max-width: 420px) {
+  html[data-page="pepe"] .pp-facts div { grid-template-columns: minmax(0, 1fr); }
+  html[data-page="pepe"] .pp-tick { font-size: 10px; }
+}
+
+/* ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   COMMUNITY PAGE KIT, copied from spx/spx.css with data-page="pepe" in every selector (the frame, the controls, what is under way, the sheets, the Bitcoin
+   market). The tile it styles is hidden here; the sign-in, wallet and Activity sheets and the header's chips are this page's too. Its tokens are set above.
+   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+/* the frame */
+html[data-page="pepe"] .hx-h button[data-off] { opacity: .35; cursor: not-allowed; }
+html[data-page="pepe"] .hx-h button[data-off]:hover { color: var(--mute); }
+html[data-page="pepe"] .rows button:disabled { opacity: .42; cursor: not-allowed; filter: grayscale(1); }
+html[data-page="pepe"] .hx { border: 2px solid var(--black); border-radius: 0; box-shadow: 8px 8px 0 var(--black); }
+html[data-page="pepe"] .hx-h { border-bottom: 2px solid var(--black); }
+html[data-page="pepe"] .hx-h::after { height: 4px; border-radius: 0; background: var(--magenta); bottom: -2px; }
+html[data-page="pepe"] .hx-h button { min-height: 46px; padding: 0; align-content: center; font: 900 11px/1 var(--disp); font-style: normal; letter-spacing: .1em; text-transform: uppercase; }
+html[data-page="pepe"] .hx-h button .w { font: inherit; }
+html[data-page="pepe"] :is(.hx, .swc) :is(.go, #hx-go) { color: var(--black); background: var(--lime); border: 2px solid var(--black); border-radius: 0; box-shadow: var(--shadow); font: 900 13px/1.2 var(--disp); letter-spacing: .08em; text-transform: uppercase; transition: transform .12s, box-shadow .12s; }
+@media (hover: hover) { html[data-page="pepe"] :is(.hx, .swc) :is(.go, #hx-go):not(:disabled):hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--black); } }
+html[data-page="pepe"] :is(.hx, .swc) :is(.go, #hx-go):disabled { background: var(--off); color: var(--off-ink); box-shadow: none; }
+html[data-page="pepe"] :is(.hx, .swc) :is(.f, .rows, .rcpt, input, select) { border-radius: 0; }
+html[data-page="pepe"] :is(.hx, .swc) .f { border: 2px solid var(--black); background: var(--card); }
+html[data-page="pepe"] .swc .f:focus-within { border-color: var(--black); outline: 3px solid var(--magenta); outline-offset: 2px; }
+html[data-page="pepe"] .hx-mode, html[data-page="pepe"] .hx-mode button { border-radius: 0; }
+html[data-page="pepe"] .hx-mode button { font-weight: 700; }
+html[data-page="pepe"] .hx-mode button[aria-checked="true"], html[data-page="pepe"] .hx-more button[aria-selected="true"] { background: var(--lime); color: var(--black); box-shadow: none; }
+/* a value that needs two lines reads as a block that starts at one edge, not as ragged lines hugging the right */
+html[data-page="pepe"] .swc .rcpt dd { margin-left: auto; text-align: left; }
+/* a note that is not ready yet (a bridge back takes hours) keeps its reason readable: only its amount is dimmed */
+html[data-page="pepe"] .brn.off { opacity: 1; }
+html[data-page="pepe"] .brn.off b { color: var(--faint); }
+html[data-page="pepe"] .brn.off small { color: var(--mute); }
+
+/* the controls: a coin you can change is a button (square, black, a hard shadow), one that is fixed is only a label */
+html[data-page="pepe"] .swc .coin { border: 2px solid var(--black); border-radius: 0; background: var(--card); box-shadow: 2px 2px 0 var(--black); font-weight: 700; transition: transform .12s, box-shadow .12s, background .12s; }
+@media (hover: hover) { html[data-page="pepe"] .swc .coin:not(.one):hover { background: var(--lime); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--black); } }
+html[data-page="pepe"] .swc .coin:not(.one):active { transform: translate(2px, 2px); box-shadow: none; }
+html[data-page="pepe"] .swc .coin.one { background: transparent; border-color: var(--hair-2); box-shadow: none; }
+html[data-page="pepe"] .swc .coin:focus-visible { outline: 3px solid var(--magenta); outline-offset: 2px; }
+html[data-page="pepe"] .swc .flip { border: 2px solid var(--black); border-radius: 0; background: var(--lime); color: var(--black); }
+html[data-page="pepe"] .swc .flip:disabled { background: var(--soft); opacity: 1; color: var(--faint); border-color: var(--hair-2); }
+html[data-page="pepe"] .swc .mid .arr { border: 2px solid var(--black); border-radius: 0; color: var(--black); }
+html[data-page="pepe"] .swc .ff #max .mx { border: 2px solid var(--black); border-radius: 0; background: var(--card); font-weight: 700; line-height: 16px; }
+html[data-page="pepe"] .swc .slip button { border: 2px solid transparent; border-radius: 0; color: var(--ink); font-weight: 700; }
+html[data-page="pepe"] .swc .slip button[aria-pressed="true"] { background: var(--lime); border-color: var(--black); }
+html[data-page="pepe"] .swc .quick button { border: 2px solid var(--black); border-radius: 0; color: var(--ink); font-weight: 700; background: var(--card); }
+@media (hover: hover) { html[data-page="pepe"] .swc .quick button:hover { background: var(--lime); color: var(--black); border-color: var(--black); } }
+/* a finger: the switches, the swap arrow and the small chips are sized for it, and the place label over a field ("Wallet ▾", "DeFi pool ▾") is a 44px target that
+   takes no more room than its line (it reaches 11px above and below it, 8px to each side) */
+@media (pointer: coarse), (max-width: 640px) {
+  html[data-page="pepe"] .hx-mode button { min-height: 40px; }
+  html[data-page="pepe"] .swc .flip { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+  html[data-page="pepe"] .swc .quick button { min-height: 36px; }
+  html[data-page="pepe"] .swc .fh :is(button.where, .where.go-pick) { position: relative; z-index: 1; min-height: 44px; margin: -11px -8px; padding: 0 8px; }
+}
+
+/* the line that says what is held where, and the link that goes with it ("... is waiting for its confirmation", "Move it first"): on a phone the words get the width and the link its own line */
+@media (max-width: 640px) {
+  html[data-page="pepe"] .hx-pl { flex-wrap: wrap; align-items: flex-start; gap: 2px 8px; }
+  html[data-page="pepe"] .hx-pl > span { flex: 1 1 0; min-width: 0; font-size: 13px; line-height: 1.5; }
+  html[data-page="pepe"] .hx-pl .link { flex: 1 0 100%; margin: 0 0 0 26px; padding: 6px 0 8px; text-align: left; font-size: 13px; font-weight: 700; }
+}
+
+/* what is under way: the strip over the tile (it opens Activity), the header's chips, and the Activity sheet. A running item has the accent bar, a failed one the red, a
+   finished one is quiet with its mark */
+html[data-page="pepe"] .hx-live { width: 100%; min-height: 44px; margin: 0; padding: 10px 14px; color: #fff; background: var(--black); border: 0; border-bottom: 2px solid var(--black); border-radius: 0; font: 700 12px/1.3 var(--mono); }
+html[data-page="pepe"] .hx-live .s, html[data-page="pepe"] .hx-live .go { color: var(--lime); }
+html[data-page="pepe"] .hx-live .dot.live { width: 8px; height: 8px; border-radius: 0; background: var(--lime); }
+@media (hover: hover) { html[data-page="pepe"] .hx-live:hover .t { text-decoration: underline; text-underline-offset: 3px; } }
+html[data-page="pepe"] .hx-live:focus-visible { outline: 3px solid var(--magenta); outline-offset: -3px; }
+html[data-page="pepe"] header.top .chip { border: 2px solid var(--black); border-radius: 0; background: var(--card); box-shadow: 2px 2px 0 var(--black); font-weight: 700; }
+@media (hover: hover) { html[data-page="pepe"] header.top .chip:hover { background: var(--lime); border-color: var(--black); } }
+html[data-page="pepe"] header.top .chip:active { transform: translate(2px, 2px); box-shadow: none; }
+html[data-page="pepe"] header.top .chip:focus-visible { outline: 3px solid var(--magenta); outline-offset: 2px; }
+html[data-page="pepe"] header.top .chip.act { color: var(--ink); }
+html[data-page="pepe"] header.top .chip.act.busy { background: var(--lime); }
+html[data-page="pepe"] header.top .chip.act #act-n { border-radius: 0; background: var(--black); color: var(--lime); }
+@media (max-width: 640px) { html[data-page="pepe"] header.top { padding: 12px 0; } }
+html[data-page="pepe"] .acts { border-top: 2px solid var(--black); }
+html[data-page="pepe"] .actr { gap: 8px; padding: 14px 0 14px 14px; border-bottom: 2px solid var(--black); border-left: 6px solid var(--lime); }
+html[data-page="pepe"] .actr.fin { gap: 4px; padding: 11px 0 11px 14px; border-bottom: 1px solid var(--hair-2); border-left-color: transparent; }
+html[data-page="pepe"] .actr.fin:has(.actr-m.ok) { border-left-color: var(--ok); }
+html[data-page="pepe"] .actr.fin:has(.actr-m.err) { border-left-color: var(--err); }
+html[data-page="pepe"] .actr-h b { font-weight: 700; }
+html[data-page="pepe"] .actr.fin .actr-h b { font-weight: 400; }
+html[data-page="pepe"] .actr-h .dot.live { width: 8px; height: 8px; border-radius: 0; background: var(--magenta); }
+html[data-page="pepe"] .actr-m { font-weight: 900; }
+html[data-page="pepe"] .actr-m.ok { color: var(--ok); }
+html[data-page="pepe"] .actr-m.err { color: var(--err); }
+html[data-page="pepe"] .actr-f.err { font-weight: 700; }
+html[data-page="pepe"] .acts-h { font: 900 11px/1 var(--disp); letter-spacing: .1em; color: var(--ink); }
+html[data-page="pepe"] .acts-h .num { border-radius: 0; background: var(--black); color: var(--lime); }
+html[data-page="pepe"] .stp { font-weight: 700; }
+html[data-page="pepe"] .stp i { width: 9px; height: 9px; border: 2px solid var(--black); border-radius: 0; }
+html[data-page="pepe"] .stp li + li::before { height: 2px; background: var(--black); }
+html[data-page="pepe"] .stp .done i { background: var(--black); }
+html[data-page="pepe"] .stp .now i { background: var(--lime); border-color: var(--black); }
+html[data-page="pepe"] .stp .bad i { background: var(--err); border-color: var(--err); }
+html[data-page="pepe"] .actr-bar { height: 10px; border: 2px solid var(--black); border-radius: 0; background: var(--card); }
+html[data-page="pepe"] .actr-bar i { border-radius: 0; background: var(--lime); box-shadow: inset -2px 0 0 var(--black); }
+html[data-page="pepe"] #sheet-act input[type="checkbox"] { accent-color: var(--black); }
+
+/* the sheets that rise over the page (the wallet, Activity, Bitcoin), the coin picker inside the tile, the help launcher: square and bordered like the tile, a bottom
+   sheet on a phone (a 3px rule on top, no shadow, as wide as the screen) */
+html[data-page="pepe"] dialog.sheet { border: 2px solid var(--black); border-radius: 0; box-shadow: var(--lift); }
+html[data-page="pepe"] :is(.sheet-head, .bsheet-head) h2 { font: 900 20px/1.15 var(--disp); letter-spacing: .05em; text-transform: uppercase; overflow-wrap: anywhere; }
+html[data-page="pepe"] :is(.sheet-head .x, .bsheet .x, .swc .pk-x) { border: 2px solid var(--black); border-radius: 0; background: var(--card); color: var(--ink); box-shadow: 2px 2px 0 var(--black); }
+@media (hover: hover) { html[data-page="pepe"] :is(.sheet-head .x, .bsheet .x, .swc .pk-x):hover { background: var(--lime); color: var(--black); } }
+html[data-page="pepe"] :is(.sheet-head .x, .bsheet .x):active { transform: translate(2px, 2px); box-shadow: none; }
+html[data-page="pepe"] .swc .pk { border-radius: 0; background: var(--veil); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-page="pepe"] .swc .pk-s { border-radius: 0; border-top: 2px solid var(--black); box-shadow: none; }
+html[data-page="pepe"] .swc .pk-s:has(.pk-kind) { height: min(94%, 400px); }
+html[data-page="pepe"] .swc .pk-h b { font: 900 15px/1.1 var(--disp); font-style: normal; letter-spacing: .08em; text-transform: uppercase; }
+html[data-page="pepe"] .swc .pk-x { width: 40px; height: 40px; font-size: 22px; line-height: 1; }
+html[data-page="pepe"] .swc .pk-kind { border-radius: 0; background: var(--soft); }
+html[data-page="pepe"] .swc .pk-kind button { border-radius: 0; font-weight: 700; }
+html[data-page="pepe"] .swc .pk-kind button[aria-checked="true"] { background: var(--lime); color: var(--black); box-shadow: none; }
+html[data-page="pepe"] .swc .pk-r { border-radius: 0; border: 2px solid transparent; }
+html[data-page="pepe"] .swc .pk-r[aria-current="true"] { background: var(--card); border-color: var(--black); box-shadow: none; }
+@media (hover: hover) { html[data-page="pepe"] .swc .pk-r:hover { background: var(--lime); } }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .btn { color: var(--black); background: var(--lime); border: 2px solid var(--black); border-radius: 0; box-shadow: var(--shadow); font: 900 13px/1.2 var(--disp); letter-spacing: .06em; text-transform: uppercase; transition: transform .12s, box-shadow .12s, background .12s; }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .btn.ghost { background: var(--card); }
+@media (hover: hover) { html[data-page="pepe"] :is(dialog.sheet, .bsheet) .btn:not(:disabled):hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--black); } }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .btn:not(:disabled):active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--black); }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .btn:disabled { background: var(--off); color: var(--off-ink); border-color: var(--hair-2); box-shadow: none; }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .opt { border: 2px solid var(--black); border-radius: 0; background: var(--card); box-shadow: var(--shadow); }
+@media (hover: hover) { html[data-page="pepe"] :is(dialog.sheet, .bsheet) .opt:not(:disabled):hover { background: var(--lime); border-color: var(--black); } }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="file"]) { border: 2px solid var(--black); border-radius: 0; background: var(--card); }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .seg { border-radius: 0; background: var(--soft); }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .seg button { border-radius: 0; font-weight: 700; }
+html[data-page="pepe"] :is(dialog.sheet, .bsheet) .seg button:is([aria-selected="true"], [aria-checked="true"]) { background: var(--lime); color: var(--black); box-shadow: none; }
+html[data-page="pepe"] .bsheet-in { border: 2px solid var(--black); border-radius: 0; box-shadow: var(--lift); }
+html[data-page="pepe"] .bsheet-head { border-radius: 0; }
+html[data-page="pepe"] .bsheet-head .who { display: flex; flex-wrap: nowrap; white-space: nowrap; align-items: center; gap: 0 8px; margin: 0; padding: 5px 9px; background: var(--card); border: 2px solid var(--black); border-radius: 0; font: 11.5px/1.35 var(--mono); }
+html[data-page="pepe"] .hw-b { border: 2px solid var(--black); border-radius: 0; box-shadow: 3px 3px 0 var(--black); }
+@media (hover: hover) { html[data-page="pepe"] .hw-b:hover { transform: translate(-1px, -1px); color: var(--black); background: var(--lime); box-shadow: 4px 4px 0 var(--black); } }
+html[data-page="pepe"] .hw-p { border: 2px solid var(--black); border-radius: 0; box-shadow: var(--lift); }
+@media (max-width: 640px) {
+  html[data-page="pepe"] :is(dialog.sheet, .bsheet-in, .hw-p) { border-width: 3px 0 0; box-shadow: none; }
+  /* the help launcher steps in after the first scroll, so it is never over the tile's first screen */
+  @supports (animation-timeline: scroll()) {
+    html[data-page="pepe"] .hw { animation: pp-fab linear both; animation-timeline: scroll(root block); animation-range: 0 140px; }
+    @keyframes pp-fab { from { translate: 0 calc(100% + 24px); } to { translate: 0 0; } }
+  }
+}
+
+/* the Bitcoin market (trade/bound.js draws plain lists and inputs): a bid is a framed row, its words on one line and its state a tag on the next, its fields and buttons full width */
+html[data-page="pepe"] .bound-mkt section + section { margin-top: 22px; padding-top: 20px; border-top: 2px solid var(--black); }
+html[data-page="pepe"] .bound-mkt h3 { margin: 0 0 12px; font: 900 13px/1.2 var(--disp); letter-spacing: .08em; text-transform: uppercase; }
+html[data-page="pepe"] .bound-mkt .rows { display: grid; gap: 10px; margin: 0 0 14px; padding: 0; list-style: none; }
+html[data-page="pepe"] .bound-mkt .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 12px; background: var(--card); border: 2px solid var(--black); }
+html[data-page="pepe"] .bound-mkt .row .num { font: 700 14px/1.3 var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+html[data-page="pepe"] .bound-mkt .row .num.mute { justify-self: end; text-align: right; color: var(--mute); font-weight: 400; }
+html[data-page="pepe"] .bound-mkt .row > .mute:not(.num) { grid-column: 1 / -1; justify-self: start; padding: 2px 8px; color: var(--ink); background: var(--soft); border: 2px solid var(--black); font: 700 11.5px/1.4 var(--mono); }
+html[data-page="pepe"] .bound-mkt .row :is(.part, .btn, .rows, .ok, .err) { grid-column: 1 / -1; }
+html[data-page="pepe"] .bound-mkt .row .btn { margin-top: 2px; }
+html[data-page="pepe"] .bound-mkt .row .ok { color: var(--ok); font-weight: 700; }
+html[data-page="pepe"] .bound-mkt .rows .rows { margin: 4px 0 0; }
+html[data-page="pepe"] .bound-mkt :is(.form, .bb-form) { display: grid; gap: 10px; margin-bottom: 16px; }
+html[data-page="pepe"] .bound-mkt :is(.form, .bb-form) .btn { margin-top: 4px; }
+html[data-page="pepe"] .bound-mkt .bb-f { display: grid; gap: 4px; font: 700 12px/1.3 var(--mono); }
+html[data-page="pepe"] .bound-mkt .bb-f em { font-style: normal; font-weight: 400; color: var(--mute); }
+html[data-page="pepe"] .bound-mkt .bb-opt { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; }
+html[data-page="pepe"] .bound-mkt .bb-opt b { display: block; }
+html[data-page="pepe"] .bsheet :is(input, select, textarea):not([type="checkbox"], [type="radio"]) { font: 16px/1.3 var(--mono); min-height: 48px; padding: 8px 12px; }
+html[data-page="pepe"] .bsheet label.note { display: flex; align-items: flex-start; gap: 10px; }
+@media (max-width: 640px) { html[data-page="pepe"] .bsheet-head .who { flex-direction: column; align-items: flex-start; gap: 0; padding: 4px 8px; font-size: 11px; } }
+html[data-page="pepe"] .bsheet input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--black); }
+html[data-page="pepe"] .bsheet .note.err, html[data-page="pepe"] .bound-mkt .err { color: var(--err); font-weight: 700; }
