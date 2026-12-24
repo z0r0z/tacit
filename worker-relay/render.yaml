@@ -379,6 +379,11 @@ services:
     schedule: "*/5 * * * *"
     dockerCommand: node src/leader-watch.js
     autoDeploy: false
+    envVars:
+      # The page: a deposit that waited 55 min (the warning stays at 35). Over the 5 days to 12-24 every wait past 50 min was a real outage
+      # (the prover box offline, a leader out of gas, the key lockout), and normal waits reached 49.
+      - key: LEADER_STALL_CRIT_SECS
+        value: "3300"
 
   # Always-on web service: ETH-wrap points program (src/points-indexer.js). Reads the pool's existing
   # Wrap event + each wrap's tx sender — no contract change, nothing on the settle/reflection path. Serves
