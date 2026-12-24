@@ -6,6 +6,7 @@ import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.j
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
+import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -33,7 +34,7 @@ const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=003f0b68'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=eb36aab0'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -989,6 +990,11 @@ function paintGift() {
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
 }
+// Receive, with the wallet open: the wallet's own tacit2 address (tacit2-id.js), worked out in this tab from the wallet the card configured (chain 1, the
+// beta's landing contract), with nothing sent or stored; and the line for the deposit box, which takes the asset from any wallet or exchange.
+const HERE = V2_ALPHA ? null : { name: 'Starfish beta', chainId: 1, chain: V2_CONTRACTS.chain };
+const TACIT2_NOTE = 'For people already on Starfish or Tacit. They pay it privately, with no public Ethereum address in the payment.';
+const inboxLine = (symbol) => `For ${symbol} from any wallet or exchange: press Show my address.`;
 function paint() {
   const t = S.tab;
   card.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
@@ -1013,6 +1019,9 @@ function paint() {
   }
   $('sfc-v1').hidden = !(t === 'receive' && moveOpen());
   $('sfc-wei').hidden = !(t === 'receive' && S.root);
+  $('sfc-inbox').hidden = !(t === 'receive' && S.root && !b);
+  $('sfc-inbox').textContent = inboxLine(S.asset.symbol);
+  paintTacit2($('sfc-id'), t === 'receive' && S.root ? wallet() : null, HERE, { note: TACIT2_NOTE });
   paintEarn();
   $('sfc-to-label').textContent = t === 'withdraw' ? 'To Ethereum address' : 'To';
   $('sfc-to').placeholder = t === 'withdraw' ? '0x…' : 'name.wei or tacit2:…';

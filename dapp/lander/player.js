@@ -2,13 +2,13 @@
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and as smoothly as it
 // moves, at half the frames once it has been left alone for a while, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
 import { createStage } from "/starfish/glyph/engine.js?cb=ab298180";
-import { lander } from "/lander/scene.js?cb=e923e344";
-import { STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/clock.js?cb=7cd1833f";
+import { lander } from "/lander/scene.js?cb=f4ed14cd";
+import { STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/clock.js?cb=223362fc";
 
-const ACCENT = "155,208,176", MOST = 3000;           // MOST: the most device pixels across that are drawn
-const FINE = [0.5, 2 / 3, 0.8], SLOW = [24, 45], CELL = 4;              // the glyph cell, finest first, against the one Starfish's clips use; and the fewest device pixels across one may have, or its glyph is a smudge
-const EASE = 11;                                     // how quickly the picture catches up with the scroll, per second: in two steps, so it starts and stops softly too
-const IDLE = 20;                                     // seconds of stillness after which the drift is drawn at half the frames
+const ACCENT = "155,208,176", MOST = 2400;           // MOST: the most device pixels across that are drawn
+const FINE = [0.8, 0.9, 1], PHONE = 2 / 3, SLOW = [24, 36], CELL = 4;              // the glyph cell, finest first, against the one Starfish's clips use (a phone's picture is small, and starts finer); and the fewest device pixels across one may have, or its glyph is a smudge
+const EASE = 17;                                     // how quickly the picture catches up with the scroll, per second: in two steps, so it starts and stops softly too
+const IDLE = 4;                                      // seconds of stillness after which the drift is drawn at half the frames
 const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : (fn) => setTimeout(() => fn(performance.now()), 16);
 
 let canvas = null, width = 0, height = 0, ratio = 1, narrow = false, top = 0, right = 0, still = false, near = false, drift = false;
@@ -33,7 +33,7 @@ function build() {
   // the part of the stage's 960 x 540 that has the canvas's shape, so it fills the screen whatever that is
   const a = width / height, w = Math.min(960, 540 * a), h = Math.min(540, 960 / a);
   const dots = Math.min(2, ratio, MOST / width), was = scene?.live;
-  stage = createStage(canvas, { crop: [(960 - w) / 2, (540 - h) / 2, w, h], clear: true, weave: true, grid: Math.min(1, Math.max(FINE[level], (CELL * w) / (3 * width * dots))) });
+  stage = createStage(canvas, { crop: [(960 - w) / 2, (540 - h) / 2, w, h], clear: true, weave: true, grid: Math.min(1, Math.max(level || width > 900 ? FINE[level] : PHONE, (CELL * w) / (3 * width * dots))) });
   scene = lander({ inkId: (rgb) => stage.inkId(rgb) }, ACCENT, { narrow, wide: w, high: h, top: (540 - h) / 2 + (top * h) / height, right: (960 - w) / 2 + (right * w) / width, bar: (84 * h) / height });
   if (was) Object.assign(scene.live, was);
   stage.fit(width, dots);
@@ -61,11 +61,12 @@ function frame(ms) {
   const turning = away !== (open ? 1 : 0);
   if (turning) away = open ? Math.min(1, away + dt / 0.42) : Math.max(0, away - dt / 0.55);
   scene.live.away = away;
-  const moving = phase !== end || turning, drifts = drift && cost < 24;
+  // behind the open card there is nothing of it to see but the dark going by: that holds still
+  const moving = phase !== end || turning, drifts = drift && cost < 24 && !(open && away === 1 && phase < -0.25);
   scene.live.v += ((phase - was) / dt - scene.live.v) * 0.25;
   if (drifts) scene.live.s += dt;
   rested = moving ? 0 : rested + dt;
-  if (moving ? ms - drawn > beat : shown !== phase || (drifts && ms - drawn > (rested > IDLE ? 30 : Math.max(12, beat)))) draw(ms);
+  if (moving ? ms - drawn > beat : shown !== phase || (drifts && ms - drawn > (rested > IDLE || cost > 9 ? 30 : Math.max(12, beat)))) draw(ms);
   if (moving || drifts) wake(); else last = 0;
 }
 function wake() { if (!pending) { pending = true; later(frame); } }

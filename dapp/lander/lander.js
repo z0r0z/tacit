@@ -1,8 +1,8 @@
 // lander.js: the story under the front page's card. The scroll is its clock (scene.js draws it, player.js plays it),
 // and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
-import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=7cd1833f';
+import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=223362fc';
 
-const WORKER_URL = '/lander/worker.js?cb=351221f6', PLAYER = '/lander/player.js?cb=4365d30b';
+const WORKER_URL = '/lander/worker.js?cb=6ee734e1', PLAYER = '/lander/player.js?cb=bdcb9985';
 const band = document.getElementById('how'), canvas = document.getElementById('ld-c');
 const steps = band ? [...band.querySelectorAll('.ld-step')] : [];
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
@@ -79,7 +79,7 @@ function glide(path, ms, pace = soft) {
 }
 
 /* ---- the up and down keys: a part at a time, played as the story's own clock runs ---- */
-const PACE = 1.3, BACK = 0.75, HURRY = 0.45;             // seconds on the page for one on the clock: going down, going back up, and when a key is pressed again on the way
+const PACE = 0.62, BACK = 0.42, HURRY = 0.28;             // seconds on the page for one on the clock: going down, going back up, and when a key is pressed again on the way
 /** The v whose clock reads c: clockAt the other way round. */
 const placeOf = (c) => { let a = 0, b = 1; for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (clockAt(m) < c) a = m; else b = m; } return b; };
 const OWN_KEYS = 'details[open],#tacit-sidebar,input,textarea,select,[contenteditable],dialog,#hx,[role="dialog"],[role="menu"],[role="listbox"],[role="tab"],[role="tabpanel"],[role="radio"],[role="slider"]';
@@ -101,7 +101,7 @@ function onArrow(e) {
   const from = when(scrollY), to = next < 0 ? -LEAD : next === n ? T + LEAD : STILLS[next];
   const rate = halt ? HURRY : way > 0 ? PACE : BACK;
   aim = next;
-  glide((u) => where(from + (to - from) * u), Math.max(1200, Math.abs(to - from) * rate * 1000), even);
+  glide((u) => where(from + (to - from) * u), Math.max(650, Math.abs(to - from) * rate * 1000), even);
 }
 
 if (band && canvas && steps.length) {
@@ -123,7 +123,7 @@ if (band && canvas && steps.length) {
     const lead = Math.max(0, -parseFloat(getComputedStyle(band).marginTop) || 0);
     aim = 0;
     const from = scrollY, top = band.getBoundingClientRect().top + scrollY + lead + 1;
-    glide((u) => from + (top - from) * u, 2000);
+    glide((u) => from + (top - from) * u, 1100);
   });
   const shut = () => {
     root.classList.remove('hx-on');
@@ -132,7 +132,7 @@ if (band && canvas && steps.length) {
   };
   // Go private is a step of its own in the history, so the browser's Back shuts the card and does not leave the site (and front-route.js opens it again on a reload)
   let mine = !!history.state?.hx;                        // the step the page is on is that one: only leaving it shuts the card, which a link may have opened as well
-  hero?.querySelector('.hero-go [data-hx]')?.addEventListener('click', () => { if (!history.state?.hx) history.pushState({ hx: 1 }, ''); mine = true; });
+  for (const b of hero?.querySelectorAll('.hero-go [data-hx]') || []) b.addEventListener('click', () => { if (!history.state?.hx) history.pushState({ hx: 1 }, ''); mine = true; });
   const back = () => (history.state?.hx ? history.back() : shut());
   addEventListener('popstate', () => {
     const top = location.pathname === '/' && !location.hash, now = !!history.state?.hx;
