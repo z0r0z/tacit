@@ -26,8 +26,8 @@ const STAGE = {
   done:     { step: 4, scene: 'done', say: 'Landed on Ethereum.' },
 };
 const ALIAS = { queue: 'waiting', queued: 'waiting', pending: 'waiting', leader: 'waiting', wait: 'waiting', prove: 'proving', land: 'landing', submitting: 'landing', landed: 'done', complete: 'done' };
-const ETA = 'Usually 5 to 40 minutes.';
-const LONG = 45 * 60e3, LONGER = 'Longer than usual. Your funds stay yours the whole time.';
+const ETA = 'Usually 5 to 20 minutes.';
+const LONG = 30 * 60e3, LONGER = 'Longer than usual. Your funds stay yours the whole time.';
 // the glyph field: light to dense, as the page's glyph art ramps; how much of it stirs and how dense it runs, by scene
 const RAMP = ' .:-=+*#%@';
 const STIR = { prep: [0.04, 3], sent: [0.08, 4], wait: [0.06, 4], prove: [0.22, 9], land: [0.1, 6], done: [0, 2] };
