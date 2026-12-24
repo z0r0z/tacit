@@ -271,11 +271,13 @@ export function mountApp(ctx) {
     // the chips and the button are drawn once per choice; the price line and the swaps line change in place, so a press on a chip is never lost to a redraw
     const frame = `<span class="k-small">Receive as</span><div class="out-chips" role="group" aria-label="Receive as">${outOpts().map((x) => `<button type="button" data-out="${x.key}" aria-pressed="${x.key === W.out}"${x.live ? '' : ' disabled title="Coming with its zap"'}>${x.logo ? `<svg aria-hidden="true"><use href="#${x.logo}"/></svg>` : ''}${esc(x.symbol)}</button>`).join('')}</div>${c ? `<p class="hint" data-out-line></p><button type="button" class="v2-go out-go" data-out-go>Withdraw as ${esc(c.symbol)}</button>` : ''}<div data-out-wait></div>`;
     if (box.dataset.frame !== frame) { box.dataset.frame = frame; box.innerHTML = frame; }
+    const goOutBtn = box.querySelector('[data-out-go]'); if (goOutBtn) goOutBtn.disabled = !!st.busy;
     const lineEl = box.querySelector('[data-out-line]'); if (lineEl && lineEl.textContent !== line) lineEl.textContent = line;
     const waitEl = box.querySelector('[data-out-wait]'); if (waitEl && waitEl.innerHTML !== waiting) waitEl.innerHTML = waiting;
     priceOut();
   }
   async function goOut() {
+    if (st.busy) return;   // a second press while the first is being made would be a second withdrawal
     const c = outCoin(), b = binding();
     if (!c || !b) return say('Connect and open your Tacit V2 account first.');
     const n = typed(), to = String(st.recipient || '').trim();
@@ -510,11 +512,11 @@ export function mountApp(ctx) {
       const left = untaken ? 0 : at ? at + FORCE_DELAY - now : null;
       const where = untaken ? 'no leader took it' : trying ? 'asking your leaders' : 'waiting for a block';
       const stat = trying ? 'The page is asking your leaders. If none answers in about five minutes, you can post it yourself.' : left == null ? 'Waiting' : left > 0 ? `You can post it yourself in ${clock(left)}` : 'Ready to post yourself';
-      return `<li class="lrow"><div class="lmain"><div><b>${esc(a.symbol)} ${esc(formatValue(BigInt(p.amount || 0)))}</b><small>${esc(p.kind || 'spend')} · ${where}</small></div></div><p class="lstat">${stat}</p><div class="lact"><button type="button" class="pill" data-go-send>${!trying && left != null && left <= 0 ? 'Post it yourself' : 'Open it'}</button></div></li>`;
+      return `<li class="lrow"><div class="lmain"><div><b>${esc(a.symbol)} ${esc(formatValue(BigInt(p.amount || 0)))}</b><small>${esc(p.kind || 'spend')} · ${where}</small></div></div><p class="lstat">${stat}</p><div class="lact"><button type="button" class="pill" data-go-send="${esc(p.id)}">${!trying && left != null && left <= 0 ? 'Post it yourself' : 'Open it'}</button></div></li>`;
     }).join('') : '<li class="lrow"><p class="hint">No spend of yours is waiting for a block.</p></li>';
     paint($('p-force'), `<p class="hint">You can post a spend to Ethereum yourself when leaders are down, or when they are up but refuse or ignore it: at once after a refusal, or after one hour if a leader took it and no block did. Blocks must then take it, in order.</p><div class="fstat"><p>${status}</p>${r && !r.err ? `<p class="fine">Spends posted to Ethereum and waiting: ${r.queued - r.queueDone}${r.back ? ' · one has waited over 1 h 20 min, so anyone may land' : ''}${r.lead ? ` · leading now: ${esc(short(r.lead))}` : ''}</p>` : ''}</div><p class="k">Your spends</p><ul class="llist">${rows}</ul><div class="fgrid"><div><b>1 hour</b><small>then you can post a spend yourself</small></div><div><b>${r?.fee ? fmtEth(r.fee) : '0.001'} ETH</b><small>to post one now (plus gas)</small></div><div><b>20 min</b><small>with no block, then anyone may land</small></div><div><b>30 days</b><small>a posted spend overdue this long can freeze the chain, at the earliest</small></div></div><p class="fine">The emergency exit is the last way out. Once the chain is frozen, each holder's balance is paid out by the contract itself. It starts from "Emergency exit" under your private balances.</p><details class="inner"><summary>How posting a spend works</summary><p>Your wallet makes the proof on this device and posts the spend to Ethereum in one transaction (at least ${MIN_FORCED_LEN.toLocaleString('en-US')} bytes, which a real spend always is). The ETH you pay with it goes to whoever lands the block that takes it; if the chain is ever frozen, it comes back to you. Once a posted spend has waited one hour, blocks must take it. If it has waited 1 hour 20 minutes, anyone may land a block that does. It is public and linked to the Ethereum address that posted it.</p></details>`);
   }
-  $('p-force').addEventListener('click', (e) => { if (e.target.closest('[data-go-send]')) setTab('send'); });
+  $('p-force').addEventListener('click', (e) => { const b = e.target.closest('[data-go-send]'); if (b) { setTab('send'); ui.show?.(b.dataset.goSend); } });
 
   // ---- receive and inbox ---------------------------------------------------------------------------------------------------------------------
   async function loadReceive() {
@@ -522,17 +524,20 @@ export function mountApp(ctx) {
     if (!b || R.whole) return renderReceive();
     try {
       R.whole = await b.address(); R.short = await b.shortAddress();
-      try { R.qr = qrSvg(R.whole, 220, 'QR code of your Tacit V2 address'); } catch { R.qr = qrSvg(R.short, 220, 'QR code of your short Tacit V2 address'); R.qrShort = true; }
+      R.qr = qrSvg(R.short, 220, 'QR code of your short Tacit V2 address');
     } catch (e) { R.err = String(e?.message || e).slice(0, 100); }
     renderReceive();
   }
   const inbox = () => (st.incoming || []).map((x) => ({ id: `${x.id || x.asset}:${x.value}`, a: assetOf(x.asset), v: BigInt(x.value || 0), when: x.acceptedAt || x.createdAt })).filter((x) => x.v > 0n);
+  // published from this browser: the short address (and its QR code) can be looked up by a payer only then
+  const publishedKey = () => `tacit-v2-dapp-published:${R.short}`;
+  const published = () => { if (R.publishedNow === R.short) return true; try { return globalThis.localStorage?.getItem(publishedKey()) === '1'; } catch { return false; } };
   function renderReceive() {
     const el = $('p-receive'); if (tab !== 'receive') return;
     const rows = inbox();
     R.fresh ||= new Set(); for (const x of rows) if (!R.seen.has(x.id)) R.fresh.add(x.id);
-    const mine = R.whole ? `<p class="k">Your Tacit V2 address</p><div class="abox"><code id="r-whole">${esc(R.whole)}</code></div><div class="btns"><button type="button" class="pill primary" data-copy="whole">Copy address</button>${R.short ? '<button type="button" class="link" data-copy="short">Copy short address</button>' : ''}</div><div class="qr">${R.qr}</div>${R.qrShort ? '<p class="fine">The QR code holds the short address; the full one is too long for a QR code.</p>' : ''}<p class="fine mono">${esc(R.short || '')}</p>` : `<p class="hint">${S.key?.v2Root ? (R.err ? esc(R.err) : 'Reading your address…') : 'Connect and open your Tacit V2 account to see your address.'}</p>`;
-    paint(el, `<p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to your leaders, which record it in the ERC-6538 registry on Ethereum, so anyone can read it back and check it.</p><div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div></details>${S.key?.v2Root ? `<h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}` : ''}`);
+    const mine = R.whole ? `<p class="k">Your Tacit V2 address</p><div class="abox"><code id="r-whole">${esc(R.whole)}</code></div><div class="btns"><button type="button" class="pill primary" data-copy="whole">Copy address</button>${R.short && published() ? '<button type="button" class="link" data-copy="short">Copy short address</button>' : ''}</div>${R.short && published() ? `<div class="qr">${R.qr}</div><p class="fine">The QR code holds the short address; the full one is too long for a QR code.</p><p class="fine mono">${esc(R.short)}</p>` : '<p class="fine">A short address and its QR code work once your address is published, under How people pay you.</p>'}` : `<p class="hint">${S.key?.v2Root ? (R.err ? esc(R.err) : 'Reading your address…') : 'Connect and open your Tacit V2 account to see your address.'}</p>`;
+    paint(el, `<p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to the leaders you have switched on, which keep it in their address books: the short address can be paid by a wallet that asks one of them.</p><div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div></details>${S.key?.v2Root ? `<h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}` : ''}`);
     for (const x of rows) R.seen.add(x.id);   // "New" stays on what arrived since the last visit for as long as this page is open (R.fresh)
     try { globalThis.localStorage?.setItem('tacit-v2-dapp-seen', JSON.stringify([...R.seen].slice(-100))); } catch { /* not kept */ }
   }
@@ -541,9 +546,13 @@ export function mountApp(ctx) {
     if (c) { try { await navigator.clipboard.writeText(c.dataset.copy === 'whole' ? R.whole : R.short); say('Copied.'); } catch { say('Select the address and copy it.'); } return; }
     if (e.target.closest('[data-publish]')) {
       const b = binding(); if (!b?.register) return say('Open your Tacit V2 account first.');
-      if (!(await review({ title: 'Publish your address?', ok: 'Publish', note: 'Your whole address goes to the leaders you have switched on, which keep a public address book. Then anyone with your short form can send to you. It holds your public keys only: no balance and no Ethereum account.' }))) return;
+      if (!(await review({ title: 'Publish your address?', ok: 'Publish', note: 'Your whole address goes to the leaders you have switched on, which keep a public address book. Then a wallet that asks one of them can pay your short address. It holds your public keys only: no balance and no Ethereum account.' }))) return;
       R.publishing = true; renderReceive();
-      try { await b.register(); say('Your address was sent to your leaders to publish.'); } catch (x) { say(String(x?.message || x)); } finally { R.publishing = false; renderReceive(); }
+      try {
+        await b.register();
+        R.publishedNow = R.short; try { globalThis.localStorage?.setItem(publishedKey(), '1'); } catch { /* said for this visit */ }
+        say('Your address is published. Your short address can be paid now.');
+      } catch (x) { say(String(x?.message || x)); } finally { R.publishing = false; renderReceive(); }
     }
   });
 

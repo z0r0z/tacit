@@ -198,7 +198,9 @@ document.addEventListener('click', (e) => {
   const go = e.target.closest?.('[data-v2-go],[data-out-go],[data-swap]');
   if (!go || !S.address || S.chainId == null || S.chainId === 1 || go.__onMainnet) return;
   e.preventDefault(); e.stopPropagation();
-  ensureMainnet().then((ok) => { if (!ok) return say(WRONG_NETWORK); say(''); go.__onMainnet = true; go.click(); go.__onMainnet = false; });
+  // the card can draw itself again while the wallet asks: the press goes on through the button that is on the page then
+  const again = go.hasAttribute('data-swap') ? `[data-swap="${go.getAttribute('data-swap')}"]` : go.hasAttribute('data-out-go') ? '[data-out-go]' : '#card [data-v2-go]';
+  ensureMainnet().then((ok) => { if (!ok) return say(WRONG_NETWORK); say(''); const b = go.isConnected ? go : document.querySelector(again); if (!b) return; b.__onMainnet = true; b.click(); b.__onMainnet = false; });
 }, true);
 // A recovery-phrase account has no wallet until something is paid from one: the wallet is asked for then (it pays, the account stays the words').
 async function fundingWallet() {
@@ -210,12 +212,16 @@ async function fundingWallet() {
   S.provider = evm.provider();
   paint();
 }
-async function sendTx({ to, data, value = 0n }) {
+// Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
+async function onEthereum() {
   await fundingWallet();
   const p = provider();
   if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
   if (!(await ensureMainnet())) throw new Error(WRONG_NETWORK);
-  return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+  return p;
+}
+async function sendTx({ to, data, value = 0n }) {
+  return (await onEthereum()).request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
 }
 // A receipt asked of every endpoint: mined if any shows it mined; refused only when two show it refused and none mined (one endpoint alone is not believed).
 async function receiptVote(hash) {
@@ -251,8 +257,8 @@ configureV2Wallet({
   getLogs,
   sendTx,
   waitTx,
-  signErc2612: async (p) => { await fundingWallet(); const { v, r, s } = await evm.signErc2612({ ...p, owner: p.owner || S.address, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-  signTypedData: async (typed, who) => { await fundingWallet(); return provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }); },
+  signErc2612: async (p) => { const w = await onEthereum(); const { v, r, s } = await evm.signErc2612({ ...p, owner: p.owner || S.address, provider: w }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+  signTypedData: async (typed, who) => (await onEthereum()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
 });
 
 async function open({ signal, onStep } = {}) {

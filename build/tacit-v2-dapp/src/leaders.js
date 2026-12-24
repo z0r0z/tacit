@@ -62,6 +62,13 @@ export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = 
     // a JSON body is sent as text/plain, as the main site sends it: a content type a browser does not preflight, since leaders answer no
     // OPTIONS request (a preflighted POST fails before it is sent). The leader reads the body as JSON either way.
     if (post) init = { ...init, headers: { ...Object.fromEntries(new Headers(init.headers || {})), 'content-type': 'text/plain;charset=UTF-8' } };
+    // an address published goes to every leader that is on: a payer's wallet asks its own leader for it
+    if (post && path === '/address' && on.length > 1) {
+      const all = (await Promise.all(on.map((l) => call(l, rel, init).catch(() => null)))).filter(Boolean);
+      const good = all.find((r) => r.ok) || all[0];
+      if (good) return good;
+      throw new Error('No leader answered.');
+    }
     if (post && (path === '/spend' || path === '/forced') && on.length > 1) {
       // every leader is asked at once with the same bytes, and the first to take the spend is the wallet's answer at once: a slow leader does not hold it up (it is given up
       // on at the timeout, and its answer is still counted). `tacit:v2-post` then says how many took it, for the card.
