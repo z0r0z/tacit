@@ -59,7 +59,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   const slots = slotsOf(dep), main = slot != null ? slots[slot] || null : slotShown(slots);
   // the slot's token in value units: its decimals (22 for SPX/ETH's tSPXLP, 18 for a pair's own LP), so an amount reads as LP
   const vDec = TIDE_ASSETS.find((a) => a.id === main?.id)?.decimals ?? 22, lpText = (units) => sigText(BigInt(units) * UNIT, vDec);
-  const S = { tab: 'join', pay: 'eth', amount: '', pct: 100, kind: 'eth', to: '', quote: null, qErr: '', plan: null, pErr: '', pos: null, exits: [], busy: false, msg: '', max: 0n, sel: null, d: null, chip: '', lpLive: null, hold: null, sendTo: '', addr: '', unmatched: [], findTo: '', refunds: [], refundsAt: 0, yld: null, rule: null, yAt: 0, total: null, uw: null, sendPct: null, sendAmt: '', sq: null, sErr: '', tokMax: null, exitLink: '', inbox: null, inboxAt: 0, inErr: '' };
+  const S = { tab: 'join', pay: 'eth', amount: '', pct: 100, kind: 'eth', to: '', quote: null, qErr: '', plan: null, pErr: '', pos: null, exits: [], busy: false, msg: '', max: 0n, sel: null, d: null, chip: '', lpLive: null, hold: null, sendTo: '', addr: '', unmatched: [], findTo: '', refunds: [], refundsAt: 0, yld: null, rule: null, yAt: 0, total: null, uw: null, sendPct: null, sendAmt: '', sq: null, sErr: '', tokPos: null, exitLink: '', inbox: null, inboxAt: 0, inErr: '' };
   const m = { host, refresh: () => look(), state: S };
   root.__tlp = m;
   const h = () => m.host;
@@ -135,11 +135,13 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
         S.pos = await positions({ c: chainOf(), dep, slots: slot != null && main ? { [main.id]: main } : slots, balances: b, sel: S.sel });   // a page for one slot shows that slot's position
         S.posAt = posStart;
         S.max = main ? BigInt((await w.sendable(main.id).catch(() => ({ send: 0n }))).send || 0n) : 0n;
-        if (canSize) S.tokMax = S.max > 0n ? await refBlock(chainOf()).then(({ ref }) => quoteAt(chainOf(), main, S.max * UNIT, KIND.token, ref, S.sel)).catch(() => null) : null;
+        // the whole position as the slot's token alone: what the zap would pay for it, its ETH side swapped too
+        const held = main ? S.pos.find((p) => p.slot.id === main.id)?.units || 0n : 0n;
+        S.tokPos = held > 0n ? await refBlock(chainOf()).then(({ ref }) => quoteAt(chainOf(), main, held * UNIT, KIND.token, ref, S.sel)).catch(() => null) : null;
         // what has been paid to the reader's receiving addresses: each look while RECEIVE is open, every five minutes otherwise
         if (canReceive && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) { S.inboxAt = Date.now(); await readInbox(w, chainOf(), main.id).then((x) => { S.inbox = x; S.inErr = ''; }).catch(() => { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }); }
         if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await refundsOf(w, undefined, main?.id ?? TIDE.asset).then((rows) => rows.filter(ownRefund)).catch(() => S.refunds); }
-      } else { S.pos = null; S.refunds = []; S.inbox = null; S.inboxAt = 0; S.tokMax = null; }
+      } else { S.pos = null; S.refunds = []; S.inbox = null; S.inboxAt = 0; S.tokPos = null; }
       S.readFail = false;
     } catch { S.readFail = true; }   // the pool (Ethereum or its node) did not answer: said under the state line, and gone once it does
     paint();
@@ -416,15 +418,20 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const inTok = inbound > 0n && S.uw ? inbound * S.uw.token / SAMPLE : 0n, inEth = inbound > 0n && S.uw ? inbound * S.uw.eth / SAMPLE : 0n;
     const arrivingLine = () => el('p', { class: 'tl-arr' }, el('i', { 'aria-hidden': 'true' }), `${S.uw ? `≈ ${tokenText(inTok, main)} ${main.tokenSymbol} + ${sigText(inEth, 18, 3)} ETH` : valText(inbound)} arriving with the next block.`);
     const mainPos = S.pos?.find((p) => p.slot.id === main?.id) || null;
+    // the position's headline is one figure in the token, as if its ETH side were swapped to it too; the two sides it is really held as stand under it
+    const cardOf = (sl, { tok, eth, all, lp = null, add }) => el('div', { class: `tl-pos${add ? ' tl-pos-in' : ''}` }, el('small', {}, all > 0n ? `YOUR PRIVATE ${sl.tokenSymbol}` : `YOUR ${sl.name.toUpperCase()} POSITION`),
+      el('strong', {}, all > 0n ? `≈ ${tokenText(all, sl)} ${sl.tokenSymbol}` : tok == null ? (lp == null ? valText(inbound) : `≈ ${sigText(lp, 18)} LP`) : `≈ ${tokenText(tok, sl)} ${sl.tokenSymbol} + ${sigText(eth, 18, 3)} ETH`),
+      all > 0n ? el('em', {}, `If you took it all out as ${sl.tokenSymbol}, before exit fees.`) : null,
+      all > 0n && tok != null ? el('em', {}, `Held as ≈ ${tokenText(tok, sl)} ${sl.tokenSymbol} + ${sigText(eth, 18, 3)} ETH.`) : null,
+      add ? arrivingLine() : null,
+      lp == null ? null : el('em', {}, `${tok != null ? `≈ ${sigText(lp, 18)} LP underneath${add ? ' now' : ''}. ` : ''}Moves with the price.`));
     const posCard = (p) => {
-      const add = p.slot.id === main?.id && inbound > 0n, tok = (p.worth?.token || 0n) + (add ? inTok : 0n), eth = (p.worth?.eth || 0n) + (add ? inEth : 0n);
-      return el('div', { class: `tl-pos${add ? ' tl-pos-in' : ''}` }, el('small', {}, `YOUR ${p.slot.name.toUpperCase()} POSITION`),
-        el('strong', {}, p.worth ? `≈ ${tokenText(tok, p.slot)} ${p.slot.tokenSymbol} + ${sigText(eth, 18, 3)} ETH` : `≈ ${sigText(p.lp, 18)} LP`),
-        add ? arrivingLine() : null,
-        el('em', {}, `${p.worth ? `≈ ${sigText(p.lp, 18)} LP underneath${add ? ' now' : ''}. ` : ''}Moves with the price.${p.slot.id === main?.id && S.tokMax > 0n ? ` ≈ ${tokenText(S.tokMax, main)} ${main.tokenSymbol} if you exit it all to ${main.tokenSymbol}.` : ''}`));
+      const mine = p.slot.id === main?.id, add = mine && inbound > 0n;
+      // a deposit on its way is priced at the position's own rate
+      const all = mine && S.tokPos > 0n && p.units > 0n ? S.tokPos + (add ? S.tokPos * inbound / p.units : 0n) : 0n;
+      return cardOf(p.slot, { tok: p.worth ? p.worth.token + (add ? inTok : 0n) : null, eth: (p.worth?.eth || 0n) + (add ? inEth : 0n), all, lp: p.lp, add });
     };
-    const arrivingCard = () => el('div', { class: 'tl-pos tl-pos-in' }, el('small', {}, `YOUR ${main.name.toUpperCase()} POSITION`),
-      el('strong', {}, S.uw ? `≈ ${tokenText(inTok, main)} ${main.tokenSymbol} + ${sigText(inEth, 18, 3)} ETH` : valText(inbound)), arrivingLine());
+    const arrivingCard = () => cardOf(main, { tok: S.uw ? inTok : null, eth: inEth, all: 0n, add: true });
     posBox.replaceChildren(...(!signed ? []
       : S.pos == null ? [inbound > 0n ? arrivingCard() : null, el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(async () => { await walletNow(); }) }, 'SHOW MY POSITION')].filter(Boolean)
       : S.pos.length || inbound > 0n ? [...S.pos.map(posCard), ...(inbound > 0n && !mainPos ? [arrivingCard()] : [])]

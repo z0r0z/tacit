@@ -180,7 +180,7 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
 await check('signed in: the slot-4 position only, its LP at 18 decimals and worth in TAC (2 places) and ETH at the Precision pool\'s reserves', async () => {
   signed = true; m.refresh(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR TAC\/ETH POSITION/); assert.match(t, /≈ 3 LP underneath\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
+  assert.match(t, /YOUR PRIVATE TAC/); assert.match(t, /≈ 3 LP underneath\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
   assert.match(t, /≈ 115\.\d\d TAC \+ 0\.09\d+ ETH/, '3 / 1,420.09 of 54,697 TAC and 46.27 ETH, TAC to 2 places, ETH to 3 figures');
   assert.match(t, /LP underneath\. Moves with the price/); assert.ok(noOther(t));
 });

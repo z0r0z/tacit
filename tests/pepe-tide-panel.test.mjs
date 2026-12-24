@@ -130,7 +130,7 @@ await check('signed out: the PEPE heading and lead, sign-in buttons, PEPE as the
 await check('signed in: the slot-2 position only, its LP at 18 decimals and worth in PEPE and ETH at the pair\'s reserves', async () => {
   signed = true; m.refresh(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR PEPE\/ETH POSITION/); assert.match(t, /0\.3 LP/, '30,000,000 units x 1e10 = 0.3 LP (18 decimals), not SPX\'s 22');
+  assert.match(t, /YOUR PRIVATE PEPE/); assert.match(t, /0\.3 LP/, '30,000,000 units x 1e10 = 0.3 LP (18 decimals), not SPX\'s 22');
   assert.match(t, /32,142 PEPE|32,143 PEPE/, '0.3 / 28,000,000 of 3e12 PEPE'); assert.ok(noSpx(t));
 });
 await check('ETH in: the zap quote is read from the PEPE zap with WETH and the wei typed; ENTER hands slot 2 and that quote to the wallet', async () => {
