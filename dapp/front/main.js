@@ -17099,7 +17099,7 @@ async function startTide(m) {
   let shownFor;
   // Join and Leave (any holder, not only V1): drawn once the pool is on chain
   let lpMount = null;
-  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=8f391be0')).mountTideLp; lpMount(lpPanel, host); };
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=2acfab51')).mountTideLp; lpMount(lpPanel, host); };
   TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
   // the small "Move from V1" button by the headline: opens the move panel (or says there is nothing to move)
   const mvBtn = document.getElementById('spx-move');
@@ -17115,7 +17115,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=2a
   const start = async () => {
     if (started) return;
     started = true;
-    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=8f391be0')]);
+    const [r, cr, ui] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=2acfab51')]);
     const sec = document.createElement('section'), panel = document.createElement('div');
     sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool, PEPE'); sec.append(panel);
     const hold = document.getElementById('pepe-hold');
