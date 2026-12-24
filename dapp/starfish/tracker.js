@@ -35,7 +35,7 @@ function mark(size) {          // the punk starfish, inline
   s.append(p, c); return s;
 }
 
-// One row per asset: what the pool holds against its cap, what blocks have taken in and paid out (including tips), what waits to land, and what a share has earned. Every figure is read from the chain (the pool and caps at the pinned block, the flows
+// One row per asset: what the pool holds, what blocks have taken in and paid out (including tips), what waits to land, and what a share has earned. Every figure is read from the chain (the pool at the pinned block, the flows
 // from the blocks read, the share price from the pool and share counts the last block left).
 function assetTable(d, wait) {
   const s = statsOf(wait ? [] : d.rows), assets = d.assets;
@@ -48,10 +48,8 @@ function assetTable(d, wait) {
   assets.forEach((a, i) => {
     const row = el('div', 'sft-arow'); row.setAttribute('role', 'row'); row.dataset.asset = a.name;
     const name = el('b', 'sft-aname', a.name); name.setAttribute('role', 'rowheader');
-    const pct = wait ? 0 : capPct(a.inChain, a.cap), cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
     const pool = el('span', 'sft-apool'); pool.setAttribute('role', 'cell');
-    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', cap === 'no cap' ? `${a.name} has no cap` : `${a.name} ${pct.toFixed(1)} percent of its cap`);
-    pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)), el('span', 'cap', 'of ' + cap), bar);
+    pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)));
     row.append(name, pool);
     const f = flows[i], e = earn[i];
     [['deposited', f.dep], ['exited', f.out], ['to lander', f.fee], ['waiting', f.wait]].forEach(([k, v]) => { const c = el('span', 'num' + (v === '0' || v === '--' ? ' zero' : ''), v); c.dataset.k = k; c.setAttribute('role', 'cell'); row.append(c); });

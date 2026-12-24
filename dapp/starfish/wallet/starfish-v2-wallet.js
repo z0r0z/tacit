@@ -10,8 +10,8 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=dec05be3';
-import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=57c5f654';
+} from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
+import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=def36020';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
@@ -48,7 +48,9 @@ const concat = (...xs) => {
   return out;
 };
 const assetWord = (id) => word(id);
-const tokenName = (id) => V2_ASSETS.find((x) => x.id === id)?.symbol || `asset ${id}`;
+// a deployment that names its own assets (the Tide Pool's four slots) reads and shows those, not Starfish's
+const assetList = () => cfg.assets || V2_ASSETS;
+const tokenName = (id) => (cfg.assets || V2_ASSETS).find((x) => x.id === id)?.symbol || `asset ${id}`;
 const now = () => Math.floor(Date.now() / 1000);
 const json = (x) => { try { return JSON.parse(x); } catch { return []; } };
 
@@ -132,6 +134,16 @@ async function readBytes32(to, selector, fallback = null) {
 }
 async function chainInfo() {
   const c = configuredContracts();
+  // TidePool (four ERC-20 slots, no TAC switch): its tokens are read by tokenOf and fill the wallet's four never-pay-this fields
+  if (Array.isArray(c.tokens)) {
+    const [t1, t2, t3, t4] = await Promise.all([1, 2, 3, 4].map(async (i) => {
+      const a = `0x${(await readWordQuorum(c.chain, `${SEL.tokenOf}${assetWord(i)}`)).slice(24)}`;
+      if (String(c.tokens[i - 1] || '').toLowerCase() !== a) throw new Error(`The chain names ${a} for asset ${i} where this page was configured with ${c.tokens[i - 1]}. Nothing was prepared.`);
+      return a;
+    }));
+    const boxHash = await readBytes32(c.boxes, SEL.boxHash, c.boxHash || null);
+    return { chain: c.chain, zap: c.zap, boxes: c.boxes, registry: c.registry, tac: t2, switchedTac: t1, dai: t3, wsteth: t4, boxHash };
+  }
   const fallback = {
     chain: c.chain,
     zap: c.zap,
@@ -155,10 +167,19 @@ async function initWallet() {
   const [, info] = await Promise.all([wasmReady, chainInfo()]);
   return info;
 }
-function storageGet(k) { try { return globalThis.localStorage?.getItem(k) || null; } catch { return null; } }
+// A second deployment on this site (the SPX page's TidePool) keeps its records apart: `cfg.storeTag` prefixes every key this wallet writes,
+// so its pending deposits, counters, boxes and activity never show in Starfish beta's wallet, which shares the origin's storage. Unset: the keys as ever.
+function tagged(s) {
+  const t = cfg.storeTag;
+  if (!t || !s) return s;
+  const k = (x) => `${t}|${x}`;
+  return { getItem: (x) => s.getItem(k(x)), setItem: (x, v) => s.setItem(k(x), v), removeItem: (x) => s.removeItem(k(x)) };
+}
+const store = () => { try { return tagged(globalThis.localStorage || null); } catch { return null; } };
+function storageGet(k) { try { return store()?.getItem(k) || null; } catch { return null; } }
 let storageFailed = false;
-const activityStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
-function storageSet(k, v) { try { globalThis.localStorage?.setItem(k, v); return true; } catch { storageFailed = true; return false; } }
+const activityStore = store;
+function storageSet(k, v) { try { store()?.setItem(k, v); return true; } catch { storageFailed = true; return false; } }
 function countersKey(short) { return `tacit-v2-counters:${short}`; }
 function restoreCounters(wallet, short) {
   try {
@@ -215,6 +236,7 @@ const POOL_AGREE_BPS = 50n;
 const poolWorth = (asset, r) => { const t = new AssetTerms(Number(asset), readWord(r), readWord(r, 1)); try { return BigInt(t.paidOut(1_000_000_000n)); } finally { t.free?.(); } };
 async function readChainPool(asset, direction = 'deposit', withCap = true) {
   const c = configuredContracts(), key = assetWord(asset), data = `0x${SEL.pools}${key}`;
+  withCap &&= !c.noCaps;   // a deployment with no caps (TidePool) has no capOf to read
   const capAsk = withCap ? read(c.chain, `0x${SEL.capOf}${key}`) : null;
   capAsk?.catch(() => {});   // awaited below; a pool read that fails first is the error that shows
   let poolResult;
@@ -1542,7 +1564,7 @@ function scanFromEthereum(wallet, core, chainId, options = {}) {
 }
 async function pendingIncoming(wallet) {
   const { incoming } = await scanWallet(wallet);
-  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend', false)));
+  const pools = await Promise.all(assetList().map((a) => chainPool(a.id, 'spend', false)));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));
 }
@@ -1602,16 +1624,44 @@ async function confirmSpend(options, info) {
 function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) === Number(asset)) || {}; }
 // An error whose words are already plain: the page shows its message as it is (`said`).
 const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
+// What each refusal of the slot's LpDepositZap (contracts/starfish/src/LpDepositZap.sol) means to the person who pressed the button, by the error's selector (`cast sig`) or its name.
+// The zap takes exactly `amount * LP_PER_UNIT` of the LP token and swallows a permit that does not fit (a different value, a used nonce, a deadline gone), so the pull then reverts
+// with TransferFromFailed: that one error is what a permit, a Permit2 transfer or an approval that does not match the cost looks like.
+const LP_ZAP_REFUSALS = [
+  { sel: '7939f424', name: 'TransferFromFailed', text: 'The zap could not take your liquidity tokens: what you signed or approved does not match what this deposit costs, or it ran out. Nothing was sent. Press again and sign exactly the amount shown.' },
+  { sel: 'f7242ea2', name: 'BadRefund', text: 'This account cannot receive a refund from the pool, so the zap refused the deposit. Use another account. Nothing was sent.' },
+  { sel: 'ce846e1f', name: 'ShortArrival', text: 'Fewer liquidity tokens reached the zap than this deposit costs (a token that takes a fee on every transfer does this), so it refused. Nothing was sent.' },
+  { sel: '749b5939', name: 'BadAmount', text: 'That deposit is empty, so the zap refused it. Nothing was sent.' },
+  { sel: '1b5580b2', name: 'BadAsset', text: 'This zap does not take that slot\'s deposits. Nothing was sent.' },
+  { sel: '1aef8a01', name: 'BadWrap', text: 'The pool\'s token did not take the deposit as expected, so the zap refused it. Nothing was sent.' },
+];
+/// The 4-byte selector of the revert data a wallet's error carries, wherever the wallet or its library put it (`data`, a nested `error`, `cause` or `info`, or the message's own text): '' if none.
+/// An address or a hash is not one: a selector is 8 hex digits followed by whole 32-byte words or nothing.
+function revertSelector(e, depth = 0) {
+  if (e == null || depth > 5) return '';
+  if (typeof e === 'string') { const m = /0x([0-9a-f]{8})(?:[0-9a-f]{64})*(?![0-9a-f])/i.exec(e); return m ? m[1].toLowerCase() : ''; }
+  if (typeof e !== 'object') return '';
+  for (const k of ['data', 'error', 'cause', 'info', 'originalError', 'shortMessage', 'message']) { const found = revertSelector(e[k], depth + 1); if (found) return found; }
+  return '';
+}
+function lpRefusalText(e, message) {
+  const sel = revertSelector(e);
+  const hit = LP_ZAP_REFUSALS.find((x) => x.sel === sel || new RegExp(`\\b${x.name}\\b`).test(message));
+  return hit ? hit.text : '';
+}
 // What a failed Ethereum send says, in plain words and never the wallet's own raw text (a JSON-RPC body, a node's URL, a storage slot).
 // `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
-function sendFailureText(e, asset) {
+function sendFailureText(e, asset, kind = '') {
   const m = String(e?.shortMessage || e?.message || e || '');
   if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. No funds moved.';
-  if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
+  // a sentence the caller's own hook made for the reader (a wallet on the wrong network, no wallet connected) is theirs to say, not ours to replace
+  if (e?.said && m.length <= 240 && /^[A-Z0-9][^{}<>[\]]*[.!?]$/.test(m) && !/0x[0-9a-f]{8,}|https?:/i.test(m)) return m;
+  if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 && kind !== 'lp' ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
   let known = ''; try { known = typeof cfg.revertText === 'function' ? cfg.revertText(e) || '' : ''; } catch {}
   if (known) return `${String(known).replace(/\s+$/, '')} Nothing was sent.`;
-  if (/allowance|TRANSFER_FROM_FAILED|AllowanceExpired|InsufficientAllowance|transfer amount exceeds allowance/i.test(m)) return 'Permit2 is not allowed to move enough of that coin from your account, so nothing moved. Press Deposit again to approve the amount.';
-  if (/revert|out of gas|intrinsic gas|unpredictable_gas_limit|always failing/i.test(m)) return 'Ethereum refused this deposit when your wallet checked it, so nothing moved. The pool rate or the cap may have just changed. Press again for a fresh quote.';
+  if (kind === 'lp') { const refusal = lpRefusalText(e, m); if (refusal) return refusal; }
+  if (/allowance|TRANSFER_FROM_FAILED|AllowanceExpired|InsufficientAllowance|transfer amount exceeds allowance/i.test(m)) return kind === 'lp' ? 'The zap is not allowed to take that much of your liquidity tokens, so nothing moved. Press again to give it exactly that much.' : 'Permit2 is not allowed to move enough of that coin from your account, so nothing moved. Press Deposit again to approve the amount.';
+  if (/revert|out of gas|intrinsic gas|unpredictable_gas_limit|always failing/i.test(m)) return kind === 'lp' ? 'Ethereum refused this deposit when your wallet checked it, so nothing moved. Your liquidity tokens are still in your wallet. Press again.' : 'Ethereum refused this deposit when your wallet checked it, so nothing moved. The pool rate or the cap may have just changed. Press again for a fresh quote.';
   if (/failed to fetch|network|load failed|timed? ?out|timeout|rate.?limit|too many requests|\b[45]\d\d\b|rpc|archive|storage|estimate ?gas|gas required|econn|offline/i.test(m)) return 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.';
   return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
 }
@@ -1626,7 +1676,9 @@ function assertOpenForDeposits() {
 // (the switched TAC included, before it has any code). Read from the chain, and checked before anything is proven.
 async function assertPayable(to) {
   const c = configuredContracts(), dest = strip(to).toLowerCase();
-  const held = await Promise.all(['TAC()', 'tacToken()', 'SWITCHED_TAC()', 'DAI()', 'WSTETH()'].map((sig) => readAddress(c.chain, strip(cfg.keccak(new TextEncoder().encode(sig))).slice(0, 8))));
+  // a chain with no caps and a list of tokens (the Tide Pool) names its slots' tokens in the deployment: it has none of Starfish's TAC, DAI or wstETH getters
+  const held = c.noCaps && Array.isArray(c.tokens) ? [...c.tokens, ...(c.deadEnds || [])].filter(Boolean)
+    : await Promise.all(['TAC()', 'tacToken()', 'SWITCHED_TAC()', 'DAI()', 'WSTETH()'].map((sig) => readAddress(c.chain, strip(cfg.keccak(new TextEncoder().encode(sig))).slice(0, 8))));
   if ([bytes(c.chain, 20), ...held].some((a) => strip(a).toLowerCase() === dest)) throw said('That address is one of Starfish\'s own contracts or tokens: money paid to it can never be taken out. Nothing was sent.');
 }
 async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
@@ -1794,6 +1846,182 @@ async function deposit(wallet, asset, amount, options = {}) {
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
+}
+// ───────────── Tide Pool: a deposit paid from ETH or from the pair's other token, through the slot's LP zap ─────────────
+// The slot's token is an LP share, so one zap call swaps, adds liquidity, wraps and deposits (contracts/starfish/src/LpZap.sol, PrecisionLpZap.sol). `units` is the deposit's
+// amount: the page sets it from the zap's own quote less a tight bound, so the call reverts, costing only gas, unless what is paid buys at least that much LP.
+// The refund address is the connected account (never a box, as every deposit here), and is refused when it is a place a payout is lost.
+const zapSel = (sig) => strip(cfg.keccak(new TextEncoder().encode(sig))).slice(0, 8);
+const ZAP_TUPLE = '(bytes32,uint256,uint256,bytes32,address)';
+const lcAddr = (a) => `0x${strip(a).toLowerCase().padStart(40, '0')}`;
+/// The calldata of each zap-in path for a built deposit. `pay`: { kind: 'eth' } (the amount is the call's value), { kind: 'token', amount, via: 'allowance' } or
+/// { kind: 'token', amount, via: 'permit2', nonce, deadline, signature }.
+function zapInData(asset, spent, refund, pay) {
+  const d = depositTuple(asset, spent, refund);
+  if (pay.kind === 'eth') return `0x${zapSel(`zapInEth(${ZAP_TUPLE})`)}${d}`;
+  if (pay.via === 'permit2') return `0x${zapSel(`zapInTokenPermit2(${ZAP_TUPLE},uint256,uint256,uint256,bytes)`)}${d}${word(pay.amount)}${word(pay.nonce)}${word(pay.deadline)}${word(288)}${dynamicBytes(strip(pay.signature))}`;
+  return `0x${zapSel(`zapInToken(${ZAP_TUPLE},uint256)`)}${d}${word(pay.amount)}`;
+}
+// Lets `spender` move exactly `needed` of `token` from `who` (never more), waited for on Ethereum. Permit2 is the usual spender: one approval of it serves every Permit2 signature after.
+async function approveExact(token, who, spender, needed, options) {
+  needed = BigInt(needed);
+  if (await daiAllowance(token, who, spender).catch(() => 0n) >= needed) return;
+  options.onStage?.('approve', { step: 'wallet', amount: String(needed), spender, token });
+  let hash;
+  try { hash = sentHash(await sendTx({ to: token, data: staticCall(SEL.approve, [addr(spender), word(needed)]), value: 0n, label: 'Approve this amount' })); }
+  catch (e) { const text = sendFailureText(e, 1); throw said(/cancelled/.test(text) ? 'You cancelled the approval in your wallet. Nothing was sent.' : 'Your wallet could not send the approval. Nothing was deposited.', { cause: e }); }
+  options.onStage?.('approve', { step: 'mining', txHash: hash });
+  for (const until = Date.now() + DAI_APPROVAL_WAIT_MS; ; await pause(Number(cfg.pollMs ?? 3000))) {
+    if (await daiAllowance(token, who, spender).catch(() => 0n) >= needed) return;
+    const status = hash && cfg.txStatus ? await Promise.resolve(cfg.txStatus(hash)).catch(() => null) : null;
+    if (status === 'reverted') throw said('The approval failed on Ethereum, so nothing was deposited. Press again to try once more.');
+    if (Date.now() >= until) throw said('The approval has not confirmed yet, so nothing was deposited. Once it confirms, press again.');
+  }
+}
+// ───────────── Tide Pool: a deposit of liquidity tokens the holder already has, through the slot's LpDepositZap ─────────────
+// No swap, no price and nothing to sandwich: a deposit of `units` takes exactly `units * LP_PER_UNIT` of the slot's LP token from its caller (contracts/starfish/src/LpDepositZap.sol), paid by
+// the token's own EIP-2612 permit, by a Permit2 signature or by an allowance. The wallet reads LP_PER_UNIT from the zap and signs and approves for that amount and no other.
+const PERMIT_TYPEHASH = '6e71edae12b1b97f4d1f60370fef10105fa2faae0126114a169c64845d6126c9';   // keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)")
+const EIP712_DOMAIN = 'EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)';
+const hashText = (text) => strip(cfg.keccak(new TextEncoder().encode(text)));
+/// The domain separator a token with this name and version computes: keccak(typehash, keccak(name), keccak(version), chainId, token). A permit is checked against it.
+function domainSeparatorOf({ name, version = '1', chainId, token }) {
+  return strip(cfg.keccak(bytes(`${hashText(EIP712_DOMAIN)}${hashText(name)}${hashText(version)}${word(chainId)}${addr(token)}`)));
+}
+/// The typed data of an EIP-2612 permit that lets `spender` take `value` of `token` from `owner` (once, by `nonce`, until `deadline`).
+function permitTyped({ name, version = '1', chainId, token, owner: who, spender, value, nonce, deadline }) {
+  return {
+    types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] },
+    primaryType: 'Permit', domain: { name, version, chainId: Number(chainId), verifyingContract: token },
+    message: { owner: who, spender, value: String(value), nonce: String(nonce), deadline: String(deadline) },
+  };
+}
+function permit2Typed({ token, amount, spender, nonce, deadline }) {
+  return {
+    types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }], TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }] },
+    primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId: Number(cfg.chainId || 1), verifyingContract: PERMIT2 },
+    message: { permitted: { token, amount: String(amount) }, spender, nonce: String(nonce), deadline: String(deadline) },
+  };
+}
+/// The calldata of each way to pay a deposit of LP: `via` 'held' (the zap's allowance already covers it), 'allowance' (the same, once approved), 'permit' { deadline, signature }, 'permit2' { nonce, deadline, signature }.
+function lpDepositData(asset, spent, refund, pay) {
+  const d = depositTuple(asset, spent, refund);
+  if (pay.via === 'permit') { const s = splitSig(pay.signature); return `0x${zapSel(`depositLpPermit(${ZAP_TUPLE},uint256,uint8,bytes32,bytes32)`)}${d}${word(pay.deadline)}${word(s.v)}${wordBytes(s.r)}${wordBytes(s.s)}`; }
+  if (pay.via === 'permit2') return `0x${zapSel(`depositLpPermit2(${ZAP_TUPLE},uint256,uint256,bytes)`)}${d}${word(pay.nonce)}${word(pay.deadline)}${word(256)}${dynamicBytes(strip(pay.signature))}`;
+  return `0x${zapSel(`depositLp(${ZAP_TUPLE})`)}${d}`;
+}
+/// Whether a signature of this token's permit would be taken: it names the standard Permit typehash, and the domain separator it names is the one computed here from its name
+/// (version "1", this chain, the token). → { name } or null. A token that fails either is paid another way, never by a permit that would fail on Ethereum.
+async function tokenPermits(token) {
+  try {
+    const [typehash, meta] = await Promise.all([read(token, `0x${zapSel('PERMIT_TYPEHASH()')}`), tokenMeta(token, null)]);
+    if (strip(typehash).slice(-64).toLowerCase() !== PERMIT_TYPEHASH || !meta.name || !meta.domain) return null;
+    return domainSeparatorOf({ name: meta.name, chainId: cfg.chainId || 1, token }) === strip(meta.domain).toLowerCase() ? { name: meta.name } : null;
+  } catch { return null; }
+}
+/// How the zap is paid in LP, from what Ethereum says now, in this order: 'held' (its allowance already covers it: nothing to sign), 'permit' (the token's own signature: no approval
+/// transaction), 'permit2' (Permit2 already has the allowance: a signature only), else 'allowance' (one exact approval of the zap).
+async function lpVia(token, zap, who, need, permit) {
+  if (await daiAllowance(token, who, zap).catch(() => 0n) >= need) return 'held';
+  if (permit) return 'permit';
+  if (await daiAllowance(token, who, PERMIT2).catch(() => 0n) >= need) return 'permit2';
+  return 'allowance';
+}
+async function lpAuthorize({ asset, spent, refund, token, zap, who, payAmount, via, permit, options }) {
+  if (via === 'held') return lpDepositData(asset, spent, refund, { via });
+  if (via === 'allowance') { await approveExact(token, who, zap, payAmount, options); return lpDepositData(asset, spent, refund, { via }); }
+  const deadline = BigInt(now() + 1800);
+  if (via === 'permit') {
+    const nonce = readWord(await read(token, `0x${SEL.nonces}${addr(who)}`));
+    options.onStage?.('sign', { amount: String(payAmount), via, spender: zap, token });
+    const signature = await signTypedData(permitTyped({ name: permit.name, chainId: cfg.chainId || 1, token, owner: who, spender: zap, value: payAmount, nonce, deadline }), who);
+    return lpDepositData(asset, spent, refund, { via, deadline, signature });
+  }
+  await approveExact(token, who, PERMIT2, payAmount, options);
+  const nonce = randomNonce();   // Permit2's signature-transfer nonces are unordered, each good once
+  options.onStage?.('sign', { amount: String(payAmount), via, spender: zap, token });
+  const signature = await signTypedData(permit2Typed({ token, amount: payAmount, spender: zap, nonce, deadline }), who);
+  return lpDepositData(asset, spent, refund, { via, nonce, deadline, signature });
+}
+async function zapDeposit(wallet, asset, units, options = {}) {
+  assertOpenForDeposits();
+  const c = configuredContracts(), pay = options.pay || {}, lp = pay.kind === 'lp';
+  const zap = lp ? c.lpZaps?.[Number(asset)] : c.zaps?.[Number(asset)];
+  if (!/^0x[0-9a-f]{40}$/i.test(String(zap || ''))) throw said(lp ? 'This slot takes no liquidity tokens here. Nothing was sent.' : 'This slot has no zap here. Nothing was sent.');
+  if (pay.kind !== 'eth' && pay.kind !== 'token' && !lp) throw said('Pick ETH or the token to pay with. Nothing was sent.');
+  const payAmount = BigInt(pay.amount || 0);
+  if (payAmount <= 0n) throw said('Enter an amount to pay. Nothing was sent.');
+  const token = lp ? c.lpTokens?.[Number(asset)] : pay.kind === 'token' ? c.payTokens?.[Number(asset)] : null;
+  if ((lp || pay.kind === 'token') && !/^0x[0-9a-f]{40}$/i.test(String(token || ''))) throw said(lp ? 'That liquidity token is not set for this slot. Nothing was sent.' : 'That token is not set for this slot. Nothing was sent.');
+  const who = owner(), refund = refundAddress();
+  if ([zap, c.chain, token, ...(c.deadEnds || [])].filter(Boolean).some((a) => lcAddr(a) === lcAddr(refund)) || /^0x0{40}$/.test(lcAddr(refund))) throw said(lp ? 'This account cannot receive a refund from the pool, so the deposit was not started. Use another account. Nothing was sent.' : 'The connected account cannot take the change from this deposit. Nothing was sent.');
+  let value = BigInt(units);
+  if (value <= 0n) throw said(lp ? 'That is less than one unit of the pool. Nothing was sent.' : 'What you pay buys too little to deposit. Nothing was sent.');
+  if (value >= 1n << 64n) throw said('That amount is too large. Nothing was sent.');
+  const [feeQuote, state, chain] = await Promise.all([readV2Fee(), readV2State(), chainPool(asset, 'deposit')]);
+  void state;
+  const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
+  const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
+  const shares = terms.bought(value, depositRoomBps());
+  if (shares <= fee) throw said(`The amount is too small for the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee. Nothing was sent.`);
+  const feeUnits = checkFee(terms, asset, fee, value, options);
+  let via = null, permit = null;
+  if (lp) {
+    // the zap takes exactly `units * LP_PER_UNIT`: what is signed or approved is that, read from the zap itself, and never an amount the page names alone
+    const per = readWord(await read(zap, `0x${zapSel('LP_PER_UNIT()')}`));
+    if (per <= 0n || payAmount !== value * per) throw said('What you pay does not match what this slot takes for that deposit. Nothing was sent.');
+    if (readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`)) < payAmount) throw said('Your Ethereum wallet holds less of that liquidity token than this. Nothing was sent.');
+    permit = await tokenPermits(token);
+    via = pay.via && pay.via !== 'auto' ? pay.via : await lpVia(token, zap, who, payAmount, permit);
+    if (!['held', 'allowance', 'permit', 'permit2'].includes(via) || (via === 'permit' && !permit)) throw said('That liquidity token cannot be paid that way. Nothing was sent.');
+  } else if (pay.kind === 'eth') {
+    const have = readWord(await readWordQuorum(MULTICALL3, `4d2301cc${addr(who)}`).catch(() => '0'.repeat(64)));
+    if (have && have < payAmount) throw said('Your Ethereum wallet has less ETH than this. Nothing was sent.');
+  } else {
+    const have = readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`).catch(() => '0x'));
+    if (have < payAmount) throw said('Your Ethereum wallet holds less of that token than this. Nothing was sent.');
+  }
+  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: options.note, lands: String(terms.paidOut(shares - fee)), pay: options.payText, more: options.more, places: 6, exact: false, ...(lp ? { via, payAmount: String(payAmount), spender: zap, token } : {}) });
+  options.onStage?.('sending', { asset, amount: String(value), kind: 'deposit' });
+  const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
+  saveCounters(wallet, wallet.shortAddress());
+  const body = spent.body();
+  if (lp && BigInt(spent.depositAmount()) !== value) throw said('The proof does not match what you pay. Nothing was sent.');
+  let data, ethValue = 0n;
+  if (pay.kind === 'eth') { data = zapInData(asset, spent, refund, pay); ethValue = payAmount; }
+  else if (lp) data = await lpAuthorize({ asset, spent, refund, token, zap, who, payAmount, via, permit, options });
+  else if (pay.via === 'allowance') {
+    await approveExact(token, who, zap, payAmount, options);
+    data = zapInData(asset, spent, refund, { ...pay, amount: payAmount });
+  } else {
+    await approveExact(token, who, PERMIT2, payAmount, options);
+    const nonce = randomNonce(), deadline = BigInt(now() + 1800);
+    options.onStage?.('sign', { amount: String(payAmount) });
+    const signature = await signTypedData({
+      types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }], TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }] },
+      primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId: Number(cfg.chainId || 1), verifyingContract: PERMIT2 },
+      message: { permitted: { token, amount: String(payAmount) }, spender: zap, nonce: String(nonce), deadline: String(deadline) },
+    }, who);
+    data = zapInData(asset, spent, refund, { kind: 'token', via: 'permit2', amount: payAmount, nonce, deadline, signature });
+  }
+  const short = wallet.shortAddress();
+  const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
+  const posted = await announce(spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(value), kind: 'deposit', reclaim: { asset: assetWord(asset), shares: String(spent_shares(spent)), amount: String(spent.depositAmount()), body: hex(body), refund: hex(refund) } } }, false);
+  options.onStage?.('wallet', { ...posted.pending });
+  let txHash;
+  try { txHash = await sendTx({ to: zap, data, value: ethValue, label: lp ? 'Deposit your liquidity tokens into the Tide Pool' : `Join the Tide Pool with ${pay.kind === 'eth' ? 'ETH' : 'your token'}` }); }
+  catch (e) { pendingDrop(short, posted.pending.id); throw said(sendFailureText(e, 1, lp ? 'lp' : ''), { dropped: true, droppedId: posted.pending.id, cause: e }); }
+  options.onStage?.('sent', { ...posted.pending, txHash: sentHash(txHash) });
+  pendingPut(short, { id: posted.pending.id, txHash: sentHash(txHash) });
+  addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: Number(asset), units: String(terms.paidOut(shares - fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(spent.payload()) });
+  if (await txOutcome(sentHash(txHash)) === 'reverted') {
+    pendingDrop(short, posted.pending.id);
+    try { dropRow(activityStore(), short, posted.pending.id); } catch { /* the row stays, the scan shows no deposit */ }
+    throw said(lp ? 'Ethereum ran the deposit and refused it, so nothing moved (only its network fee was paid). Your liquidity tokens are still in your wallet. Try again.' : 'Ethereum ran the deposit and refused it, so nothing moved (only its network fee was paid). The price may have moved past your limit: try again for a fresh quote.', { dropped: true, droppedId: posted.pending.id, reverted: true });
+  }
+  options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
+  const receipt = await waitReceipt(posted.pending, { ...options, short });
+  return { ...posted, receipt, txHash, body: hex(body), refund: hex(refund), value, proof: spent };
 }
 // the route and the node carry a path's `:` as it is (an encoded %3A is not a carried path)
 const pathPart = (x) => encodeURIComponent(x).replace(/%3A/gi, ':');
@@ -2044,7 +2272,7 @@ async function force(wallet, payload, { confirmAnyway, confirmPost, refusal, dir
 async function balances(wallet) {
   await scanWallet(wallet);
   // (a balance shows no cap, so none is read: the same four reads `view` makes)
-  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend', false))), out = {};
+  const pools = await Promise.all(assetList().map((a) => chainPool(a.id, 'spend', false))), out = {};
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
@@ -2096,13 +2324,13 @@ const reconciledAt = new WeakMap();
 // the wallet's notes and the rows' standing is taken in one synchronous step after the last read// the wallet's notes and the rows' standing is taken in one synchronous step after the last read, so an amount is never both in a balance and arriving.
 async function view(wallet) {
   // the pool rates do not depend on the scan, so both are read at once; a balance shows no cap, so none is read
-  const [{ incoming }, pools] = await Promise.all([scanWallet(wallet), Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend', false)))]);
+  const [{ incoming }, pools] = await Promise.all([scanWallet(wallet), Promise.all(assetList().map((a) => chainPool(a.id, 'spend', false)))]);
   // kept spends a leader lost or could not take are sent again here, on each row's own backoff (reconcilePending), at most every 15 s
   if (Date.now() - (reconciledAt.get(wallet) || 0) >= 15_000) { reconciledAt.set(wallet, Date.now()); reconcilePending(wallet).catch(() => {}); }   // not awaited: the balance does not wait on a leader
   const short = wallet.shortAddress(), store = activityStore(), mine = scanOf(wallet);
   const before = store ? readRows(store, short) : [];
   const height = Number(wallet.height()), notes = json(wallet.notes());
-  const balance = Object.fromEntries(V2_ASSETS.map((a) => [a.id, BigInt(wallet.balance(a.id))]));
+  const balance = Object.fromEntries(assetList().map((a) => [a.id, BigInt(wallet.balance(a.id))]));
   const seen = { leaves: new Set(mine.leaves), nullifiers: new Set(), deposits: new Set() };
   for (const x of scannedInputs.get(wallet) || []) { if (x.startsWith('deposit:')) seen.deposits.add(strip(x.slice(8))); else seen.nullifiers.add(strip(x)); }
   const settled = await settleRows(before, seen, {
@@ -2112,7 +2340,7 @@ async function view(wallet) {
   const kept = new Map(pendingRead(short).map((p) => [String(p.id), p]));
   const rows = (store ? commitRows(store, short, before, settled) : []).map((r) => standing(r, kept.get(String(r.id))));
   const worth = (id) => (pool, shares, held) => { const t = termsFor(id, pool, shares); try { return BigInt(t.paidOut(BigInt(held))); } finally { t.free?.(); } };
-  const out = { height, balances: {}, earned: {}, rows, totals: {}, noteSplit: Object.fromEntries(pools.map((p) => [p.asset, notes.filter((n) => Number(n.asset) === p.asset && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).map((v) => String(worth(p.asset)(p.pool, p.shares, v)))])), noteCounts: Object.fromEntries(V2_ASSETS.map((a) => [a.id, notes.filter((n) => Number(n.asset) === a.id && n.spent == null && BigInt(n.value) > 0n).length])) };
+  const out = { height, balances: {}, earned: {}, rows, totals: {}, noteSplit: Object.fromEntries(pools.map((p) => [p.asset, notes.filter((n) => Number(n.asset) === p.asset && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).map((v) => String(worth(p.asset)(p.pool, p.shares, v)))])), noteCounts: Object.fromEntries(assetList().map((a) => [a.id, notes.filter((n) => Number(n.asset) === a.id && n.spent == null && BigInt(n.value) > 0n).length])) };
   for (const p of pools) {
     out.balances[p.asset] = String(worth(p.asset)(p.pool, p.shares, balance[p.asset]));
     let earned = null;
@@ -2719,12 +2947,12 @@ function adapter(root) {
       const unavailable = () => new Error('This browser could not save the migration address. No new address was provided. Enable browser storage and try again.');
       const put = (k, value) => { storage.setItem(k, value); if (storage.getItem(k) !== value) throw unavailable(); };
       try {
-        storage = globalThis.localStorage;
+        storage = store();
         if (!storage?.getItem || !storage?.setItem) throw unavailable();
         // Recover the shared box counter from every asset record, including a prior interrupted write.
         const cached = new Map();
         let nextBox = Number(w.counters()[1]);
-        for (const a of V2_ASSETS) {
+        for (const a of assetList()) {
           const raw = storage.getItem(`tacit-v2-box:${short}:${a.id}`);
           cached.set(a.id, raw);
           if (!raw || /^0x[0-9a-f]{40}$/i.test(raw)) continue;
@@ -2761,9 +2989,13 @@ function adapter(root) {
     // what the connected Ethereum wallet holds of what a deposit pays with: { symbol, decimals, have } (token units)
     held: (asset, kind, payToken) => publicHeld(Number(asset), kind || null, payToken || null),
     sendable: async (asset) => sendable(await use(), asset),
+    // what an exit of `value` units of an asset pays out (the wallet's own arithmetic at the pool's rate now), for a page that fixes a payout's floor before it asks for the exit
+    exitPays: async (asset, value) => { const { terms } = await poolTerms(await use(), Number(asset)); try { return BigInt(terms.paidOut(terms.bought(BigInt(value), 0n))); } finally { terms.free?.(); } },
     notes: async () => json((await use()).notes()),
     view: async () => view(await use()),
     dismiss: async (id) => dropRow(activityStore(), (await use()).shortAddress(), id),
+    // the Tide Pool's zap-in: ETH or the pair's token buys LP and deposits it, in one transaction (zapDeposit above)
+    zapDeposit: async (asset, units, o = {}) => { const w = await use(); const r = await zapDeposit(w, Number(asset), BigInt(units), o); saveCounters(w, w.shortAddress()); return r; },
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
     pending: async ({ onStage } = {}) => { const w = await use(); return reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress())); },
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
@@ -2817,7 +3049,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, tokenPermits, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another
