@@ -21,9 +21,10 @@ import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOf
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
 
-export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=98e2e1c2'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
+export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=22dfa8d5'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
   loadRoute = () => import('/private-route.js?cb=37412e3f'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000) }) {
+  let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, boxChecked = false, routeP = null;
   const used = [];                                          // recipients this session has sent a card to
   const ethText = (wei, dp = 6) => amountText(wei, dp);
@@ -59,7 +60,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // the Tacit key: opened once and kept for the tab, by the same sheet the other pages use
   async function openKey(say) {
     keyMod ||= await loadKey();
-    session ||= keyMod.makeKeySession({ moved: (why) => say(esc(why), true), busy: () => true });
+    session ||= keyMod.makeKeySession({ moved: (why) => { session.lock(); say(esc(why), true); }, busy: () => buying > 0 });
     await session.ready?.();
     if (!session.unlocked) {
       say('Open your Tacit wallet in the sheet: the tETH that pays is in it.');
@@ -96,7 +97,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // -> { recipient, box, order, arrived } once the box is paid (`arrived` resolves true when the card is at the recipient, false at the order's deadline, when the
   // relay pays the price back); throws with words for the page otherwise. `say(html, bad)` speaks to the buyer.
   // `check(read)`: the listing still able to sell, read through the route's chain reader (true or false)
-  async function buy({ x, shop, to, say, check = null }) {
+  async function buy(o) { buying++; try { return await buyNow(o); } finally { buying--; } }
+  async function buyNow({ x, shop, to, say, check = null }) {
     const L = x.listing, price = BigInt(L.priceEth);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
