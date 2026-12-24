@@ -367,15 +367,16 @@ function tacPage(write) {
 // work as they do there), with the page's own parts (spx/hero.html in the place of the title, spx/below.html above the explainer) and its own styles and fonts (spx/spx.css) added. spx/index.html is
 // made from index.html here, differing only in the head's name for it, those additions and a mark on <html> that lets the styles lay it out as this page.
 // It is made after the tokens and pin of index.html are final, and `--verify-only` fails when it is not what this makes.
-// Its head is its own in one more way: the V1 tile is never built there (hxShut in front/main.js), so the swap card's modules and sheet are not preloaded, and what the first screen is
-// made of is: the page's sheet and the piece beside the panel (named near the end of a long document otherwise), and the Tide Pool's modules, which the page's module would only name once it runs.
-const SPX_TIDE = ['/spx/tide-open.js', '/spx/tide-lp-ui.js', '/pool-v2/root.js', '/sealed-request.js'];
+// The head of a Tide Pool page (/spx/, /pepe/, /tac/tide/, /bold/) is its own in one more way: the V1 tile is never built there (hxShut in front/main.js), so the swap card's modules and
+// sheet are not preloaded, and what the first screen is made of is: the page's sheet (`css`) and first picture (`art`, when it opens on one), named near the end of a long document
+// otherwise, and the Tide Pool's modules (`mods`), which the page's module would only name once it runs.
+const TIDE_MODS = ['/spx/tide-open.js', '/spx/tide-lp-ui.js', '/pool-v2/root.js', '/sealed-request.js'], BOLD_MODS = ['/bold/bold.js', '/pool-v2/root.js', '/sealed-request.js'];
 const SPX_ART = /<img src="(\/spx\/aeon-\d+\.webp)"/;
-function spxPreloads(text, hero) {
+function tidePreloads(text, { page, hero, css, art = null, mods = TIDE_MODS }) {
   const card = (text.match(TAC_PAGE_UNPRELOAD) || []).length, sheet = /<link rel="preload" href="\/swap\/card\.css\?cb=[0-9a-f]{8}" as="style">\n/;
-  if (card !== 10 || !sheet.test(text)) throw new Error(`index.html preloads ${card} of the swap card's 10 modules, or not its sheet: update spxPreloads in build/build.mjs`);
-  const art = SPX_ART.exec(hero)?.[1];
-  if (!art || text.split('<!-- preload:end -->').length !== 2) throw new Error('spx/hero.html should open on a piece, and index.html have one <!-- preload:end -->: update spxPreloads in build/build.mjs');
+  if (card !== 10 || !sheet.test(text)) throw new Error(`index.html preloads ${card} of the swap card's 10 modules, or not its sheet: update tidePreloads in build/build.mjs`);
+  const pic = art && art.exec(hero)?.[1];
+  if ((art && !pic) || text.split('<!-- preload:end -->').length !== 2) throw new Error(`${page}/hero.html should open on a piece, and index.html have one <!-- preload:end -->: update tidePreloads in build/build.mjs`);
   // every module those reach by static imports, under the URL its importer writes (a module already preloaded under that URL is left where it is)
   const main = readFileSync(MAIN_JS, 'utf8'), route = readFileSync(join(DAPP_DIR, 'private-route.js'), 'utf8'), seen = new Set();
   const walk = (url) => {
@@ -384,14 +385,14 @@ function spxPreloads(text, hero) {
     const path = url.split('?')[0];
     for (const m of readFileSync(join(DAPP_DIR, path), 'utf8').matchAll(STATIC_IMPORT)) if (/^[./]/.test(m[2])) { const u = new URL(m[2], `https://x${path}`); walk(u.pathname + u.search); }
   };
-  for (const path of SPX_TIDE) {
+  for (const path of mods) {
     const url = new RegExp(`['"](${path.replace(/[.]/g, '\\.')}(?:\\?cb=[0-9a-f]{8})?)['"]`).exec(`${hero}\n${main}\n${route}`)?.[1];
-    if (!url) throw new Error(`${path} is not named by the SPX page: update SPX_TIDE in build/build.mjs`);
+    if (!url) throw new Error(`${path} is not named by the ${page} page: update TIDE_MODS or BOLD_MODS in build/build.mjs`);
     walk(url);
   }
   const add = [...seen].filter((u) => !text.includes(`rel="modulepreload" href="${u}"`)).map((u) => `<link rel="modulepreload" href="${u}">`);
   return text.replace(TAC_PAGE_UNPRELOAD, '').replace('<!-- preload:end -->', () => `${add.join('\n')}\n<!-- preload:end -->`)
-    .replace(sheet, () => `<link rel="preload" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}" as="style">\n<link rel="preload" href="${art}" as="image" media="(min-width: 760px)" fetchpriority="high">\n`);
+    .replace(sheet, () => `<link rel="preload" href="/${css}?cb=${fileToken(css)}" as="style">\n${pic ? `<link rel="preload" href="${pic}" as="image" media="(min-width: 760px)" fetchpriority="high">\n` : ''}`);
 }
 const SPX_PAGE_DESC = 'SPX6900, privately: enter the Tide Pool with ETH or $SPX, earn while it sits there, and exit to either.';
 const SPX_PAGE_SWAPS = [
@@ -420,7 +421,7 @@ function spxPageOf(text) {
   const held = dash.exec(text)[0];
   text = text.replace(held, '').replace(below, () => held + below);
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
-  text = spxPreloads(text, part('hero.html'));
+  text = tidePreloads(text, { page: 'spx', hero: part('hero.html'), css: 'spx/spx.css', art: SPX_ART });
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);
   const desc = /(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g;
@@ -449,6 +450,7 @@ function tidePartBodyOf(text, slug, dir = slug, css = `${slug}.css`) {
   const held = dash.exec(text)[0];
   text = text.replace(held, '').replace(below, () => held + below);
   const part = (name) => readFileSync(join(DAPP_DIR, dir, name), 'utf8').trimEnd();
+  text = tidePreloads(text, { page: slug, hero: part('hero.html'), css: `${dir}/${css}`, mods: slug === 'bold' ? BOLD_MODS : TIDE_MODS });
   return text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="stylesheet" href="/${dir}/${css}?cb=${fileToken(`${dir}/${css}`)}">`);
 }

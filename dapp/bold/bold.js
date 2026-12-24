@@ -191,6 +191,7 @@ export function mountBold(root, host) {
   const m = { host, look: () => look(), state: S };
   root.__bold = m;
   const h = () => m.host;
+  const seen = () => `${h().pub() || ''}|${h().address() || ''}`;
   const ask = (text) => Promise.resolve(globalThis.confirm(`${text}\n\nContinue?`));
   const say = (t) => { S.msg = t || ''; sayP.textContent = S.msg; };
 
@@ -208,26 +209,62 @@ export function mountBold(root, host) {
   };
 
   // ---- reads ----
+  // One look at the pool: its parts are read side by side, and each is drawn as it lands, so what the pool holds and what the reader holds never wait on the yield's week of history.
+  // what is on the panel belongs to one sign-in and account: when either changes, nothing of the last one is left on it
+  function switched() {
+    const k = seen();
+    if (k === S.seen) return false;
+    if (S.seen) Object.assign(S, { addr: '', held: null, mine: null, max: 0n, refunds: [], refundsAt: 0, inbox: null, inboxAt: 0, inErr: '' });
+    S.seen = k;
+    return true;
+  }
   async function look() {
     if (S.busy) return paint();
+    switched();
     try {
       S.sel ||= await selectors();
-      const c = chainOf();
-      const [state, pool] = await Promise.all([readPoolState({ sel: S.sel }).catch(() => ({})), poolOf(c, S.sel)]);
-      S.height = state.height ?? null; S.deposits = state.deposits ?? null; S.pool = pool;
-      if (Date.now() - S.ruleAt > 600e3) { S.ruleAt = Date.now(); S.rule = await ruleApr({ c, dep: TIDE, slot: { id: SLOT }, sel: S.sel }).catch(() => null); }
-      S.held = h().address() ? await boldHeld(c, h().address()).catch(() => null) : null;
-      if (h().pub() && h().root()) {
-        const w = await wallet();
-        const [b, s] = await Promise.all([w.balances(), w.sendable(SLOT).catch(() => ({ send: 0n }))]);
-        S.mine = BigInt(b?.[SLOT] || 0); S.max = BigInt(s?.send || 0n);
-        // what has been paid to the reader's receiving addresses: each look while Receive is open, every five minutes otherwise
-        if (TIDE.boxes && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) { S.inboxAt = Date.now(); await readInbox(w, c, SLOT).then((x) => { S.inbox = x; S.inErr = ''; }).catch(() => { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }); }
-        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await w.pending().then((rows) => refundRows(rows).filter((r) => isInbox(r.refund) || (!!h().address() && r.refund === lc(h().address())))).catch(() => S.refunds); }
-      } else { S.mine = null; S.max = 0n; S.refunds = []; S.inbox = null; S.inboxAt = 0; }
-      S.readFail = false;
+      const c = chainOf(), parts = await Promise.allSettled([lookPool(c), lookYield(c), lookHeld(c), lookMine(c)]);
+      S.readFail = parts.some((x) => x.status === 'rejected');
     } catch { S.readFail = true; }
     paint();
+  }
+  async function lookPool(c) {
+    const [state, pool] = await Promise.all([readPoolState({ sel: S.sel }).catch(() => ({})), poolOf(c, S.sel)]);
+    S.height = state.height ?? null; S.deposits = state.deposits ?? null; S.pool = pool;
+    paint();
+  }
+  async function lookYield(c) {
+    if (Date.now() - S.ruleAt <= 600e3) return;
+    S.ruleAt = Date.now();
+    S.rule = await ruleApr({ c, dep: TIDE, slot: { id: SLOT }, sel: S.sel }).catch(() => null);
+    paint();
+  }
+  // a look's answers belong to the sign-in and account that asked: one that was locked or changed meanwhile gets nothing of them, whichever part of the look is drawn next
+  const stillHere = () => { const who = seen(); return () => seen() === who; };
+  async function lookHeld(c) {
+    const same = stillHere(), held = h().address() ? await boldHeld(c, h().address()).catch(() => null) : null;
+    if (!same()) return;
+    S.held = held; paint();
+  }
+  async function lookMine(c) {
+    const same = stillHere();
+    if (!(h().pub() && h().root())) { S.mine = null; S.max = 0n; S.refunds = []; S.inbox = null; S.inboxAt = 0; return; }
+    const w = await wallet();
+    const [b, s] = await Promise.all([w.balances(), w.sendable(SLOT).catch(() => ({ send: 0n }))]);
+    if (!same()) return;
+    S.mine = BigInt(b?.[SLOT] || 0); S.max = BigInt(s?.send || 0n); paint();
+    // what has been paid to the reader's receiving addresses: each look while Receive is open, every five minutes otherwise
+    if (TIDE.boxes && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) {
+      S.inboxAt = Date.now();
+      const inbox = await readInbox(w, c, SLOT).catch(() => null);
+      if (!same()) return;
+      if (inbox) { S.inbox = inbox; S.inErr = ''; } else { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }
+    }
+    if (Date.now() - S.refundsAt > 60e3) {
+      S.refundsAt = Date.now();
+      const refunds = await w.pending().then((rows) => refundRows(rows).filter((r) => isInbox(r.refund) || (!!h().address() && r.refund === lc(h().address())))).catch(() => S.refunds);
+      if (same()) S.refunds = refunds;
+    }
   }
 
   // ---- what is in flight ----
@@ -442,11 +479,10 @@ export function mountBold(root, host) {
       globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
     }
   } catch { /* an address that cannot be read: the form opens empty */ }
+  S.seen = seen();
   paint(); look(); tickWaits();
   // the sign-in and the connected account are the page's: a change of either is drawn without waiting for the next read
-  const seen = () => `${h().pub() || ''}|${h().address() || ''}`;
-  S.seen = seen();
-  setInterval(() => { if (document.hidden) return; const k = seen(); if (k !== S.seen) { S.seen = k; S.addr = ''; look(); tickWaits(); } }, 1500);
+  setInterval(() => { if (document.hidden) return; if (switched()) { look(); tickWaits(); } }, 1500);
   setInterval(() => { if (!document.hidden && !S.busy) look(); }, READ_EVERY);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { look(); tickWaits(); } });
   return m;
