@@ -402,6 +402,8 @@ function paintEarn() {
 // force (terms.boost): the extra above 1x is e0 at c0 ETH counted, halves every halfEth counted after that, and stops at floor. It never
 // rises, so sooner earns more; shown here is where it stands and how far the next round step down is.
 const STEPS = [4, 3, 2.5, 2, 1.75, 1.5, 1.25, 1.1];
+// A round's room worth drawing: more than nothing and below 1e8 ETH (about all the ETH there is). Beyond that the caps are effectively off.
+const roundHasRoom = (room) => Number.isFinite(room) && room > 0 && room < 1e8;
 const ethN = (n) => (n < 100 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US'));
 function paintBoost() {
   const el = $('sfc-boost'), t = pts?.terms;
@@ -414,6 +416,8 @@ function paintBoost() {
   // Cap rounds: each deposit cap raise opens a round; the boost slides down as the room in today's caps fills, then holds until the next raise.
   if (b?.round) {
     const r = b.round, m = Number(b.now), room = Number(r.roomEth), done = Math.min(room, Number(r.filledEth));
+    // No room to fill (the caps are gone, or are so high no room is worth a bar): the rate and the plain promise, no bar.
+    if (!roundHasRoom(room)) { el.innerHTML = lead(m) + fair; paintCapNote(null); return; }
     const fill = room > 0 ? (done / room) * 100 : 100, flat = Math.abs(r.start - r.end) < 1e-6;
     el.innerHTML = lead(m)
       + `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of this round's room filled"><i style="width:${fill.toFixed(1)}%"></i></span>`
@@ -1102,10 +1106,13 @@ async function combineNotes(id) {
   } finally { free(); }
 }
 // How much each pool holds against its cap, from the same public state read as the yield rows.
+// The core's own "no cap" value is the u64 maximum; a pool with it shows no row. Compared as BigInt: Number cannot hold 2^64-1 exactly.
+const NO_CAP = (1n << 64n) - 1n;
+const hasCap = (cap) => /^\d+$/.test(String(cap)) && BigInt(cap) > 0n && BigInt(cap) < NO_CAP;
 function paintCaps() {
   const el = $('sfc-caps');
   const n = (x) => (x >= 1e4 ? `${+(x / 1e3).toFixed(1)}k` : x >= 100 ? String(Math.round(x)) : String(+x.toPrecision(x < 1 ? 2 : 3)));
-  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8, cap: Number(p.cap) / 1e8 })).filter((r) => r.a && r.cap > 0 && Number.isFinite(r.have));
+  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8, cap: Number(p.cap) / 1e8, capRaw: p.cap })).filter((r) => r.a && hasCap(r.capRaw) && Number.isFinite(r.have));
   el.hidden = !rows.length;
   const html = rows.map((r) => `<li class="a-${r.a.key}"><svg aria-hidden="true"><use href="#tk-${r.a.key}"/></svg><span><b>${n(r.have)}</b> / ${n(r.cap)} ${r.a.symbol}<i style="--p:${Math.min(100, (r.have / r.cap) * 100).toFixed(1)}%"></i></span></li>`).join('');
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
@@ -1392,4 +1399,4 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   card.hidden = true;
 }
 
-export { actsHtml };
+export { actsHtml, hasCap, roundHasRoom };
