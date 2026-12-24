@@ -1,0 +1,178 @@
+/* /tac/tide/, the TAC Tide Pool page: the front page's header and sheets in Tacit's own look (the front page's Graphite ground and cards, the serif for words, the mono for
+   figures, TAC's orange for what is TAC's), with tac/tide/hero.html and tac/tide/below.html as its parts. The front page's module draws the Tide Pool's TAC/ETH slot
+   (slot 4: liquidity of Tacit's Precision pool) into #tac-tide-hold. The V1 tile, the explainer and the sections under it are hidden: the Tide Pool is the page's one action.
+   Every rule starts at html[data-page="tac-tide"], which npm run build puts on the page and nowhere else. */
+html[data-page="tac-tide"] {
+  /* TAC's orange as a fill (--orange), as text on the light ground (--tt-ink: the fill is too light to read there), and as a wash behind what is yours */
+  --tt-ink: #b35c00; --tt-tint: color-mix(in srgb, var(--orange) 13%, var(--card)); --tt-edge: color-mix(in srgb, var(--orange) 46%, transparent);
+  --tt-band: #121316; --tt-band-ink: #f1f1ef; --tt-band-mute: #9a9ba1;
+}
+@media (prefers-color-scheme: dark) { html[data-page="tac-tide"] { --tt-ink: #f7a443; --tt-tint: color-mix(in srgb, var(--orange) 14%, var(--card)); --tt-band: #0d0e10; } }
+/* the front page's own parts that this page does not carry: the V1 tile and its notes, the live rows of the other pools, the explainer and the sections under it */
+html[data-page="tac-tide"] :is(#how, #tac, .pg, .sx.pi, #dash) { display: none; }
+html[data-page="tac-tide"] .hero :is(.hx, #hx-fback, .starts, .says, .tape, .pxs, .lv-y) { display: none; }
+html[data-page="tac-tide"] ::selection { background: color-mix(in srgb, var(--orange) 36%, transparent); }
+html[data-page="tac-tide"] :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+
+/* the hero: the masthead, the coin and the three lines on the left, the Tide Pool on the right */
+html[data-page="tac-tide"] .hero {
+  display: grid; position: relative; gap: 30px 44px; padding: 40px 0 12px; align-items: start;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) minmax(0, 468px);
+  grid-template-areas: 'mast mast tile' 'art pts tile' 'proof proof tile' '. . tile';
+}
+html[data-page="tac-tide"] .tt-top { display: contents; }
+html[data-page="tac-tide"] .tt-mast { grid-area: mast; min-width: 0; }
+html[data-page="tac-tide"] .tt-tag { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; padding: 0; font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="tac-tide"] .tt-tag span { padding: 6px 11px; border: 1px solid var(--hair-2); border-radius: 999px; }
+html[data-page="tac-tide"] .tt-tag span:first-child { color: var(--tt-band-ink); background: var(--tt-band); border-color: var(--tt-band); }
+html[data-page="tac-tide"] .hero h1 { margin: 0; font: 400 clamp(48px, 5.4vw, 78px)/.98 var(--serif); letter-spacing: -.032em; text-align: left; text-wrap: balance; color: var(--ink); }
+html[data-page="tac-tide"] .hero h1 .tt-w2 { display: block; font-style: italic; color: var(--tt-ink); }
+html[data-page="tac-tide"] .hero .tt-mast > .sub { max-width: 30em; margin: 22px 0 0; text-align: left; font: 400 clamp(18px, 1.7vw, 21px)/1.38 var(--serif); letter-spacing: -.005em; color: color-mix(in srgb, var(--ink) 74%, var(--mute)); text-wrap: pretty; }
+/* the yield: the panel writes the figure (#tac-tide-apr) once it has read it */
+html[data-page="tac-tide"] .tt-apr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; max-width: 34em; margin: 28px 0 0; padding: 16px 0 0; border-top: 1px solid var(--hair-2); }
+html[data-page="tac-tide"] .tt-apr b { font: 500 clamp(40px, 4.2vw, 56px)/1 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--tt-ink); }
+html[data-page="tac-tide"] .tt-apr span { font: 500 13px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
+html[data-page="tac-tide"] .tt-apr small { flex-basis: 100%; font: 400 13.5px/1.45 var(--sans); color: var(--mute); }
+
+/* the coin: TAC's own mark, drawn in glyphs as the front page draws its coins (front/coins.js, which turns it as it comes on screen and under the pointer) */
+html[data-page="tac-tide"] .tt-art { grid-area: art; display: grid; place-items: center; margin: 0; padding: 0; list-style: none; }
+html[data-page="tac-tide"] .tt-art li { width: 100%; }
+html[data-page="tac-tide"] .tt-c { display: block; width: min(100%, 200px); aspect-ratio: 1; margin: 0 auto; }
+@media (prefers-color-scheme: light) { html[data-page="tac-tide"] .tt-c { filter: invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72); } }
+html[data-page="tac-tide"] .tt-pts { grid-area: pts; align-self: center; display: grid; margin: 0; padding: 0; list-style: none; }
+html[data-page="tac-tide"] .tt-pts li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 13px 0; border-top: 1px solid var(--hair-2); }
+html[data-page="tac-tide"] .tt-pts li:last-child { border-bottom: 1px solid var(--hair-2); }
+html[data-page="tac-tide"] .tt-pts b { font: 500 11.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--tt-ink); }
+html[data-page="tac-tide"] .tt-pts span { font: 400 16px/1.45 var(--sans); color: var(--ink); }
+/* the front page's count of private transactions, one line under the rest, smaller than the yield */
+html[data-page="tac-tide"] .hero .proof-row { grid-area: proof; justify-items: start; gap: 6px; margin: 0; text-align: left; }
+html[data-page="tac-tide"] .hero .proof-row .proof-f { display: none; }
+html[data-page="tac-tide"] .hero .proof { justify-content: flex-start; }
+html[data-page="tac-tide"] .hero .proof [data-nums] { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 0 10px; font: italic 400 19px/1.1 var(--serif); color: var(--mute); }
+html[data-page="tac-tide"] .hero .proof b { font: normal 400 clamp(34px, 3.2vw, 42px)/1 var(--serif); letter-spacing: -.02em; font-variant-numeric: lining-nums tabular-nums; color: var(--ink); }
+
+/* where the Tide Pool goes, until it is drawn: a card that says so, as tall as the panel will be */
+html[data-page="tac-tide"] .tt-hold { grid-area: tile; display: grid; align-content: start; gap: 8px; min-height: 560px; padding: 26px 24px; background: var(--card); border: 1px solid var(--hair); border-radius: 22px; box-shadow: var(--float); font: 400 14px/1.5 var(--sans); color: var(--mute); }
+html[data-page="tac-tide"] .tt-hold b { font: 400 26px/1.15 var(--serif); letter-spacing: -.015em; color: var(--ink); }
+html[data-page="tac-tide"] .tt-hold i { display: block; height: 6px; margin-top: 10px; border-radius: 3px; background: linear-gradient(90deg, var(--field), var(--orange) 50%, var(--field)) 0 0 / 200% 100%; }
+@media (prefers-reduced-motion: no-preference) { html[data-page="tac-tide"] .tt-hold i { animation: tt-slide 1.6s linear infinite; } }
+@keyframes tt-slide { to { background-position: -200% 0; } }
+
+/* the Tide Pool panel (spx/tide.js and spx/tide-lp-ui.js draw it; their own styles carry the parts, these the frame and this page's skin: hairlines and round corners
+   where theirs are black rules and hard shadows, the panel's accent in TAC's orange) */
+html[data-page="tac-tide"] .tt-top > #tide { grid-area: tile; display: flex; flex-direction: column; min-width: 0; margin: 0; }
+html[data-page="tac-tide"] .tide {
+  --black: var(--ink); --magenta: var(--orange); --lime: var(--tt-tint); --cyan: var(--orange); --soft: var(--field); --disp: var(--sans);
+  position: relative; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--hair); border-radius: 22px; box-shadow: var(--float); overflow: hidden; font: 400 14px/1.55 var(--sans); color: var(--ink);
+}
+html[data-page="tac-tide"] .tide[hidden] { display: none; }
+html[data-page="tac-tide"] .tide .td-sea { min-height: 0; background: var(--tt-band); border-bottom: 0; }
+html[data-page="tac-tide"] .tide .td-sea .td-wave { display: none; }
+html[data-page="tac-tide"] .tide .td-sea h2 { padding: 20px 22px 22px; font: 400 clamp(23px, 2.3vw, 29px)/1.14 var(--serif); letter-spacing: -.015em; color: var(--tt-band-ink); }
+html[data-page="tac-tide"] .tide .td-sea h2 span { margin-bottom: 10px; font: 500 10.5px/1.2 var(--mono); letter-spacing: .16em; color: var(--tt-band-mute); }
+html[data-page="tac-tide"] .tide .td-sea h2 .td-nb { font-weight: 400; font-style: italic; color: var(--orange); }
+html[data-page="tac-tide"] .tide .td-in { gap: 14px; padding: 20px 22px 22px; }
+html[data-page="tac-tide"] .tide p { color: var(--mute); }
+html[data-page="tac-tide"] .tide b { font-weight: 600; }
+html[data-page="tac-tide"] .tide .tl-lead { font: 400 19px/1.35 var(--serif); letter-spacing: -.01em; color: var(--ink); }
+html[data-page="tac-tide"] .tide .td-chip { font: 500 11px/1.4 var(--mono); letter-spacing: .1em; color: var(--mute); }
+html[data-page="tac-tide"] .tide .tl-stats { display: grid; gap: 10px; }
+html[data-page="tac-tide"] .tide .tl-stat { display: grid; gap: 3px; margin: 0; }
+html[data-page="tac-tide"] .tide .tl-stat > * { display: block; }
+html[data-page="tac-tide"] .tide .tl-stat small { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
+html[data-page="tac-tide"] .tide .tl-stat em { font-style: normal; font-size: 12.5px; line-height: 1.45; color: var(--mute); }
+html[data-page="tac-tide"] .tide .tl-apr { padding: 13px 15px; background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 16px; }
+html[data-page="tac-tide"] .tide .tl-apr strong { font: 500 clamp(26px, 2.8vw, 32px)/1.1 var(--mono); letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: var(--ink); }
+html[data-page="tac-tide"] .tide .tl-total { padding: 0 2px; }
+html[data-page="tac-tide"] .tide .tl-total strong { font: 500 15px/1.35 var(--mono); letter-spacing: -.02em; overflow-wrap: anywhere; }
+/* the tabs: one segmented control, the chosen one raised */
+html[data-page="tac-tide"] .tide .tl-tabs { gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+html[data-page="tac-tide"] .tide .tl-tabs button { min-height: 40px; font: 600 12px/1.1 var(--sans); letter-spacing: .12em; color: var(--mute); background: transparent; border: 0; border-radius: 10px; box-shadow: none; }
+html[data-page="tac-tide"] .tide .tl-tabs button[aria-pressed="true"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px rgba(23, 24, 27, .1), 0 0 0 1px var(--hair); }
+@media (hover: hover) { html[data-page="tac-tide"] .tide .tl-tabs button:not([aria-pressed="true"]):hover { color: var(--ink); } }
+html[data-page="tac-tide"] .tide fieldset legend, html[data-page="tac-tide"] .tide .td-small { letter-spacing: .1em; }
+html[data-page="tac-tide"] .tide fieldset legend { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; }
+html[data-page="tac-tide"] .tide input[type="text"] { min-height: 50px; padding: 11px 14px; font: 500 17px/1.2 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; }
+html[data-page="tac-tide"] .tide input[type="text"]:focus { outline: 2px solid var(--orange); outline-offset: 1px; border-color: transparent; }
+html[data-page="tac-tide"] .tide .td-small { font-size: 12px; line-height: 1.5; letter-spacing: 0; color: var(--mute); }
+/* what goes in and what comes out; what is yours is in TAC's wash */
+html[data-page="tac-tide"] .tide .td-side { padding: 12px 14px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; }
+html[data-page="tac-tide"] .tide .td-side.to { background: var(--tt-tint); border-color: var(--tt-edge); }
+html[data-page="tac-tide"] .tide .td-side.to small { color: var(--ink); }
+html[data-page="tac-tide"] .tide .td-side small { font: 500 10px/1.2 var(--mono); letter-spacing: .14em; }
+html[data-page="tac-tide"] .tide .td-side strong { font: 500 17px/1.25 var(--mono); letter-spacing: -.02em; }
+html[data-page="tac-tide"] .tide .td-arrow { font: 400 20px/1 var(--sans); color: var(--tt-ink); }
+html[data-page="tac-tide"] .tide .tl-pos { padding: 13px 15px; background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 16px; }
+html[data-page="tac-tide"] .tide .tl-pos small { font: 500 10.5px/1.2 var(--mono); }
+html[data-page="tac-tide"] .tide .tl-pos strong { font: 500 18px/1.25 var(--mono); letter-spacing: -.02em; }
+html[data-page="tac-tide"] .tide .tl-pos em { font-style: normal; font-size: 12.5px; color: var(--mute); }
+html[data-page="tac-tide"] .tide .tl-addr { font: 400 12px/1.45 var(--mono); background: var(--field); border: 1px solid var(--hair-2); border-radius: 10px; }
+/* the buttons: ink, TAC's orange under the pointer; the small ones quiet until then */
+html[data-page="tac-tide"] .tide .td-go { min-height: 52px; font: 600 13.5px/1.2 var(--sans); letter-spacing: .12em; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; box-shadow: none; transition: background .15s, color .15s, border-color .15s, transform .1s; }
+@media (hover: hover) { html[data-page="tac-tide"] .tide .td-go:hover:not(:disabled) { color: #17181b; background: var(--orange); border-color: var(--orange); transform: none; box-shadow: none; } }
+html[data-page="tac-tide"] .tide .td-go:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+html[data-page="tac-tide"] .tide .td-btn { padding: 9px 13px; font: 600 11.5px/1 var(--sans); letter-spacing: .1em; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 10px; box-shadow: none; }
+html[data-page="tac-tide"] .tide .td-btn.alt { color: var(--ink); background: var(--card); border-color: var(--hair-2); box-shadow: none; }
+@media (hover: hover) { html[data-page="tac-tide"] .tide .td-btn:hover:not(:disabled) { border-color: var(--orange); } html[data-page="tac-tide"] .tide .td-btn.alt:hover:not(:disabled) { background: var(--tt-tint); } }
+html[data-page="tac-tide"] .tide .td-btn:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+/* what the panel says, warns and waits on */
+html[data-page="tac-tide"] .tide .td-say { color: var(--ink); background: var(--field); border-left: 3px solid var(--orange); border-radius: 0 10px 10px 0; }
+html[data-page="tac-tide"] .tide .tl-warn { color: var(--ink); background: color-mix(in srgb, #e0a800 15%, var(--card)); border-left: 3px solid #d09a00; border-radius: 0 10px 10px 0; }
+html[data-page="tac-tide"] .tide .td-done { background: var(--tt-tint); border: 1px solid var(--tt-edge); border-radius: 14px; font-weight: 600; }
+html[data-page="tac-tide"] .tide .td-wait { background: var(--field); border: 1px solid var(--hair-2); border-radius: 14px; }
+html[data-page="tac-tide"] .tide .td-wait-row { border-left-width: 3px; }
+html[data-page="tac-tide"] .tide .td-boxes { background: var(--field); border: 1px dashed var(--hair-2); border-radius: 14px; }
+html[data-page="tac-tide"] .tide .td-boxes li { border: 1px solid var(--hair-2); border-radius: 10px; }
+html[data-page="tac-tide"] .tide ol.td-steps li::before { border: 1px solid var(--hair-2); border-radius: 50%; }
+html[data-page="tac-tide"] .tide ol.td-steps li[data-s="now"]::before { color: #17181b; background: var(--orange); border-color: var(--orange); }
+html[data-page="tac-tide"] .tide ol.td-steps li[data-s="done"]::before { color: var(--card); background: var(--ink); border-color: var(--ink); }
+html[data-page="tac-tide"] .tl-luna:empty { display: none; }
+html[data-page="tac-tide"] .tl-luna { margin: 4px 0; }
+
+/* below the hero: how it works and what it holds, as lines and type */
+html[data-page="tac-tide"] .tt-below { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 48px 64px; margin: 88px 0 32px; padding-top: 44px; border-top: 1px solid var(--hair-2); }
+html[data-page="tac-tide"] .tt-sec { min-width: 0; }
+html[data-page="tac-tide"] .tt-sec header { margin: 0 0 22px; }
+html[data-page="tac-tide"] .tt-sec .tt-tag { margin-bottom: 16px; }
+html[data-page="tac-tide"] .tt-sec h2 { margin: 0; font: 400 clamp(32px, 3.4vw, 46px)/1.04 var(--serif); letter-spacing: -.025em; color: var(--ink); text-wrap: balance; }
+html[data-page="tac-tide"] .tt-steps { display: grid; margin: 0; padding: 0; list-style: none; }
+html[data-page="tac-tide"] .tt-steps li { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 4px 16px; padding: 18px 0; border-top: 1px solid var(--hair-2); }
+html[data-page="tac-tide"] .tt-steps b { grid-row: 1 / 3; font: 500 13px/1.9 var(--mono); letter-spacing: .06em; color: var(--tt-ink); }
+html[data-page="tac-tide"] .tt-steps strong { font: 400 24px/1.15 var(--serif); letter-spacing: -.015em; color: var(--ink); }
+html[data-page="tac-tide"] .tt-steps span { font: 400 15px/1.55 var(--sans); color: var(--mute); text-wrap: pretty; }
+html[data-page="tac-tide"] .tt-facts { display: grid; margin: 0; }
+html[data-page="tac-tide"] .tt-facts div { display: grid; grid-template-columns: minmax(0, 8.6em) minmax(0, 1fr); gap: 4px 14px; padding: 11px 0; border-top: 1px solid var(--hair-2); }
+html[data-page="tac-tide"] .tt-facts dt { font: 500 10.5px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="tac-tide"] .tt-facts dd { margin: 0; font: 400 14.5px/1.45 var(--sans); color: var(--ink); }
+html[data-page="tac-tide"] .tt-ca { display: grid; gap: 3px; margin: 16px 0 0; }
+html[data-page="tac-tide"] .tt-ca span { font: 500 10.5px/1.2 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+html[data-page="tac-tide"] .tt-ca a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 3px; }
+html[data-page="tac-tide"] .tt-ca code { font: 400 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+html[data-page="tac-tide"] .tt-more { margin: 22px 0 0; }
+html[data-page="tac-tide"] .tt-more a { font: 500 15px/1.3 var(--sans); color: var(--ink); text-decoration: underline; text-decoration-color: var(--tt-edge); text-underline-offset: 4px; }
+@media (hover: hover) { html[data-page="tac-tide"] :is(.tt-ca, .tt-more) a:hover { text-decoration-color: currentColor; } }
+
+/* a narrower screen keeps the two columns: the coin goes over the three lines */
+@media (max-width: 1079px) {
+  html[data-page="tac-tide"] .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 420px); grid-template-areas: 'mast tile' 'art tile' 'pts tile' 'proof tile' '. tile'; gap: 26px 32px; }
+  html[data-page="tac-tide"] .tt-c { width: min(100%, 170px); margin: 0; }
+  html[data-page="tac-tide"] .tt-art { place-items: start; }
+}
+/* a phone: the masthead, then the Tide Pool so its button is on the first screens, then the coin and the three lines */
+@media (max-width: 759px) {
+  html[data-page="tac-tide"] .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'mast' 'tile' 'art' 'pts' 'proof'; gap: 24px; padding-top: 20px; }
+  html[data-page="tac-tide"] .hero h1 { font-size: clamp(42px, 11.5vw, 60px); }
+  html[data-page="tac-tide"] .tt-tag { margin-bottom: 16px; }
+  html[data-page="tac-tide"] .tt-apr { margin-top: 20px; }
+  html[data-page="tac-tide"] .tt-art { place-items: center; }
+  html[data-page="tac-tide"] .tt-c { width: min(64%, 200px); margin: 0 auto; }
+  html[data-page="tac-tide"] .tt-hold { min-height: 440px; }
+  html[data-page="tac-tide"] .tide { border-radius: 18px; }
+  html[data-page="tac-tide"] .tide .td-in { padding: 18px 16px 20px; }
+  html[data-page="tac-tide"] .tide .td-sea h2 { padding: 18px 16px 20px; }
+  html[data-page="tac-tide"] .tt-below { grid-template-columns: minmax(0, 1fr); margin-top: 40px; padding-top: 32px; gap: 40px; }
+}
+@media (max-width: 420px) {
+  html[data-page="tac-tide"] .tt-facts div { grid-template-columns: minmax(0, 1fr); }
+  html[data-page="tac-tide"] .tt-pts li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

@@ -112,11 +112,24 @@ await check('typed amounts parse exactly, and refuse more places than the token 
 });
 
 // ---- a chain that answers what the zaps and boxes are asked ----------------------------------------------------------------------------------
-function fakeChain({ code = '0x6001', quoteIn = 5_000_000_000n, per = 1_000_000n, quoteOut = 10n ** 18n, boxCodeHash = '0x' + '11'.repeat(32), boxLie = false, height = 7n } = {}) {
+// the head is past reference block 8 * (3 * REF_MOD + 5), whose residue is 5; its block time is `ts`
+const HEAD = 8n * (3n * L.REF_MOD + 5n) + 3n, REF = HEAD / 8n * 8n;
+function fakeChain({ code = '0x6001', quoteIn = 5_000_000_000n, per = 1_000_000n, quoteOut = 10n ** 18n, boxCodeHash = '0x' + '11'.repeat(32), boxLie = false, height = 7n, head = HEAD, ts = BigInt(Math.floor(Date.now() / 1000)), quoteErr = null, credit = null } = {}) {
   const calls = [];
   const c = {
     calls,
-    rpc: async (m, p) => { calls.push([m, p]); if (m === 'eth_getCode') return code; if (m === 'eth_call') return '0x' + word(1); throw new Error('unexpected ' + m); },
+    rpc: async (m, p) => {
+      calls.push([m, p]);
+      if (m === 'eth_getCode') return code;
+      if (m === 'eth_blockNumber') return '0x' + head.toString(16);
+      if (m === 'eth_getBlockByNumber') { c.timeAsk = BigInt(p[0]); return { number: p[0], timestamp: '0x' + ts.toString(16) }; }
+      if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) {
+        if (quoteErr) throw new Error(quoteErr);
+        c.lastOutAsk = [BigInt('0x' + p[0].data.slice(10, 74)), BigInt('0x' + p[0].data.slice(74, 138))]; c.lastOutTag = BigInt(p[1]); return '0x' + word(quoteOut);
+      }
+      if (m === 'eth_call') return '0x' + word(1);
+      throw new Error('unexpected ' + m);
+    },
     read: async (to, data) => {
       calls.push(['read', to, data]);
       const s = data.slice(2, 10);
@@ -125,6 +138,8 @@ function fakeChain({ code = '0x6001', quoteIn = 5_000_000_000n, per = 1_000_000n
       if (s === sel.lpPerUnit) return '0x' + word(per);
       if (s === sel.quoteOut) { c.lastOutAsk = [BigInt('0x' + data.slice(10, 74)), BigInt('0x' + data.slice(74, 138))]; return '0x' + word(quoteOut); }
       if (s === sel.boxCodeHash) return boxCodeHash;
+      if (credit && s === sel.balanceOf) return '0x' + word(credit('0x' + data.slice(34)));
+      if (credit && s === sel.owed) return '0x' + word(0);
       if (s === sel.boxOf) {
         const t = { kind: Number(BigInt('0x' + data.slice(10, 74))), recipient: '0x' + data.slice(10 + 64 + 24, 10 + 128), minOut: BigInt('0x' + data.slice(10 + 128, 10 + 192)), deadline: BigInt('0x' + data.slice(10 + 192, 10 + 256)), salt: '0x' + data.slice(10 + 256, 10 + 320), tip: BigInt('0x' + data.slice(10 + 320, 10 + 384)), settler: '0x' + data.slice(10 + 384 + 24, 10 + 448) };
         return '0x' + (boxLie ? word(1) : word(BigInt(L.boxOfLocal(t, { exitBoxes: to, codeHash: boxCodeHash, keccak: keccak_256 }))));
@@ -135,6 +150,9 @@ function fakeChain({ code = '0x6001', quoteIn = 5_000_000_000n, per = 1_000_000n
   return c;
 }
 const slot = slots[1], ME = '0x' + '5a'.repeat(20);
+// the wallet's `exitTrim`, at a rate of one unit a share less one unit of exit fee: the most shares, down from all of `u`, whose payout has the residue
+const trim = (u, mod, r) => { for (let s = u; s > 1n; s--) if ((s - 1n) % mod === r) return { shares: s, paid: s - 1n, heldShares: u - s, heldUnits: u - s }; return null; };
+const saltOf = (k) => '0x' + (BigInt(k) + 1n).toString(16).padStart(64, '0');
 
 await check('a join is quoted by the zap, bounded 30 bps under it, and buys whole units; too small, or nothing, is refused', async () => {
   const c = fakeChain({ quoteIn: 5_000_000_000n, per: 1_000_000n });
@@ -333,36 +351,51 @@ await check('what is in flight is kept per sign-in: once per receipt, only real 
   for (const bad of [{}, { height: null }, { height: -1 }, { height: 1.5 }, { height: 'x' }]) assert.equal(L.stateText(bad), '', JSON.stringify(bad));
 });
 
-await check('a leave: the exit\'s own quote, 30 bps under it as the least, the reader\'s own account settling, an LP payout open to anyone', async () => {
-  const c = fakeChain({ quoteOut: 10n ** 18n });
-  const rand = (k) => Uint8Array.from({ length: k }, (_, i) => i + 1);
-  const plan = await L.planLeave({ c, dep, slot, units: 100n, paid: 99n, kind: 'eth', recipient: ME, settler: ME, now: 1_800_000_000, keccak: keccak_256, sel, rand });
-  assert.deepEqual(c.lastOutAsk, [99n * L.UNIT, 1n], 'asked what 99 paid units pay in ETH');
+await check('a leave: a reference block, the payout kept to its residue, the exit\'s own quote at that block, 30 bps under it, the key\'s salt, the reader settling, LP open to anyone', async () => {
+  const c = fakeChain({ quoteOut: 10n ** 18n, ts: 1_800_000_000n });
+  const plan = await L.planLeave({ c, dep, slot, units: 1_000_000n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, k: 3, keccak: keccak_256, sel });
+  assert.equal(plan.ref, REF); assert.equal(c.timeAsk, REF, 'the deadline counts from the reference block\'s own time');
+  // 999 999 is 1307 past residue 5 (mod 4093): 1302 fewer shares pay 998 697, which has it
+  assert.equal(L.REF_MOD, 4093n); assert.equal(L.refResidue(REF), 5n);
+  assert.equal(plan.paid, 998_697n); assert.equal(plan.paid % L.REF_MOD, 5n); assert.equal(plan.shares, 998_698n);
+  assert.deepEqual(plan.held, { shares: 1302n, units: 1302n }, 'what is held back is said'); assert.ok(plan.held.units < L.REF_MOD);
+  assert.deepEqual(c.lastOutAsk, [998_697n * L.UNIT, 1n], 'asked what the kept payout pays in ETH'); assert.equal(c.lastOutTag, REF, 'at the reference block');
+  assert.equal(L.refOf(plan.paid, REF + 7n), REF, 'the payout and the block it lands in name the reference block again');
   assert.equal(plan.minOut, 997_000_000_000_000_000n); assert.equal(plan.terms.minOut, plan.minOut);
   assert.equal(plan.terms.settler, ME); assert.equal(plan.terms.recipient, ME); assert.equal(plan.terms.tip, 0n); assert.equal(plan.terms.deadline, 1_800_000_000n + 7200n);
-  assert.equal(plan.terms.kind, L.KIND.eth); assert.equal(plan.bps, 30n);
+  assert.equal(plan.terms.kind, L.KIND.eth); assert.equal(plan.bps, 30n); assert.equal(plan.k, 3); assert.equal(plan.terms.salt, saltOf(3));
   assert.equal(plan.box, L.boxOfLocal(plan.terms, { exitBoxes: slot.exitBoxes, codeHash: '0x' + '11'.repeat(32), keccak: keccak_256 }));
-  const lp = await L.planLeave({ c, dep, slot, units: 100n, paid: 99n, kind: 'lp', recipient: ME, settler: ME, now: 1_800_000_000, keccak: keccak_256, sel, rand });
+  const rec = L.exitRecord(slot, plan); assert.equal(rec.k, 3); assert.equal(rec.ref, String(REF)); assert.ok(L.fromKey(rec));
+  assert.ok(!L.fromKey({ ...rec, k: undefined }), 'a record with a random salt is only in this browser');
+  const lp = await L.planLeave({ c, dep, slot, units: 100_000n, kind: 'lp', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel });
   assert.equal(lp.terms.settler, '0x' + '0'.repeat(40), 'an LP payout swaps nothing: anyone may settle it'); assert.ok(lp.minOut > 0n && lp.minOut < 10n ** 18n);
-  const tac = await L.planLeave({ c, dep, slot: slots[4], units: 100n, paid: 99n, kind: 'token', recipient: ME, settler: ME, now: 1_800_000_000, keccak: keccak_256, sel, rand });
+  const tac = await L.planLeave({ c, dep, slot: slots[4], units: 100_000n, kind: 'token', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel });
   assert.equal(tac.minOut, 999_000_000_000_000_000n, 'the thin pool keeps 10 bps');
 });
+await check('reference blocks: a payout names the latest reference block at or before its landing with its residue, for every residue and landing in a window', () => {
+  for (const ref of [0n, 8n, 8n * (L.REF_MOD - 1n), 8n * L.REF_MOD, 8n * 123_457n, 8n * 3_000_017n]) {
+    const r = L.refResidue(ref);
+    for (const paid of [r, r + L.REF_MOD, r + 77n * L.REF_MOD]) for (const late of [0n, 1n, 7n, 8n, 8n * (L.REF_MOD - 1n) + 7n]) assert.equal(L.refOf(paid, ref + late), ref, `ref ${ref} paid ${paid} +${late}`);
+  }
+  assert.deepEqual(L.bpsTried({ ...slot, bpsPast: [50, 30] }), [30n, 50n], 'the bounds an exit may have been planned with: today\'s first, a past one too, none twice');
+});
 await check('a leave refuses a dead-end recipient or settler, a box the node names differently, nothing to take, and an exit that pays nothing', async () => {
-  const rand = (k) => new Uint8Array(k);
-  const base = { dep, slot, units: 10n, paid: 9n, kind: 'eth', recipient: ME, settler: ME, now: 1, keccak: keccak_256, sel, rand };
+  const base = { dep, slot, units: 10n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel };
   for (const bad of [slot.zap, slot.pair, slot.token, slot.wrapper, slot.exitBoxes, dep.weth, dep.chain, '0x' + '0'.repeat(40)]) {
     await assert.rejects(L.planLeave({ ...base, c: fakeChain(), recipient: bad }), /lost/, 'recipient ' + bad);
     await assert.rejects(L.planLeave({ ...base, c: fakeChain(), settler: bad }), /lost/, 'settler ' + bad);
   }
   await assert.rejects(L.planLeave({ ...base, c: fakeChain({ boxLie: true }) }), /another box address/);
-  await assert.rejects(L.planLeave({ ...base, c: fakeChain(), paid: 0n }), /nothing to take/);
+  await assert.rejects(L.planLeave({ ...base, c: fakeChain(), units: 0n }), /nothing to take/);
+  await assert.rejects(L.planLeave({ ...base, c: fakeChain(), units: 5n }), /too small for your key to find again/, 'no payout under 5 units has residue 5');
+  await assert.rejects(L.planLeave({ ...base, c: fakeChain(), trim: undefined }), /cannot make an exit your key can find again/);
   await assert.rejects(L.planLeave({ ...base, c: fakeChain({ quoteOut: 0n }) }), /pay nothing/);
   await assert.rejects(L.planLeave({ ...base, c: fakeChain(), kind: 'gold' }), /what to be paid in/);
   await assert.rejects(L.planLeave({ ...base, c: fakeChain(), slot: slots[3] }), /not set up/);
 });
 await check('an exit is recorded before it is sent, kept once sent, and forgotten when nothing was sent', async () => {
   const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
-  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'eth', recipient: ME, settler: ME, now: 1, keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });
+  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel });
   const seen = [];
   const wallet = { send: async (id, units, to) => { seen.push([id, units, to, L.readExits('pub', store).length]); return {}; } };
   await L.leave({ wallet, slot, plan, pub: 'pub', storage: store });
@@ -382,6 +415,64 @@ await check('an exit is recorded before it is sent, kept once sent, and forgotte
   await assert.rejects(L.leave({ wallet: afterProof, slot, plan: { ...plan, box: box7 }, pub: 'pub', storage: store }), /did not take/);
   assert.deepEqual(L.readExits('pub', store).map((x) => x.box), [plan.box, box7], 'a proved exit keeps its record');
 });
+// a Published log as TidePool emits it: abi.encode(bytes publicValues, Lists), with only the exits list (member 5: asset, paid, to) filled
+const publishedLog = (height, landedAt, exits) => {
+  const body = exits.map((e) => word(e.asset) + word(e.paid) + word(BigInt(e.to))).join('');
+  const tails = [0, 1, 2, 3, 4].map(() => word(0)).concat([word(BigInt(body.length / 2)) + body], [6, 7, 8].map(() => word(0)));
+  let at = 9 * 32; const heads = tails.map((t) => { const h = word(at); at += t.length / 2; return h; });
+  return { topics: [L.PUBLISHED_TOPIC, '0x' + word(height)], blockNumber: '0x' + BigInt(landedAt).toString(16), data: '0x' + word(0x40) + word(0x60) + word(0) + heads.join('') + tails.join('') };
+};
+await check('exits are found again from the key and Ethereum alone: the salt index, the reference block in the payout, the bound, who was paid; others\' exits are not taken', async () => {
+  const OTHER = '0x' + '6b'.repeat(20), STRANGER = '0x' + '7c'.repeat(20);
+  const paidOut = new Set(); const credit = (box) => (paidOut.has(box) ? 0n : 5n);
+  const c = fakeChain({ credit }), landed = REF + 13n;
+  const mine = await L.planLeave({ c, dep, slot, units: 1_000_000n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, k: 2, keccak: keccak_256, sel });
+  const typed = await L.planLeave({ c, dep, slot, units: 2_000_000n, kind: 'token', recipient: OTHER, settler: ME, trim, saltOf, k: 3, keccak: keccak_256, sel });
+  const asLp = await L.planLeave({ c, dep, slot: slots[2], units: 3_000_000n, kind: 'lp', recipient: ME, settler: ME, trim, saltOf, k: 4, keccak: keccak_256, sel });
+  const logs = [publishedLog(5, landed, [{ asset: 1, paid: mine.paid, to: mine.box }, { asset: 1, paid: 777n, to: STRANGER }]), publishedLog(6, landed + 2n, [{ asset: 1, paid: typed.paid, to: typed.box }, { asset: 2, paid: asLp.paid, to: asLp.box }]), publishedLog(9, landed, [{ asset: 1, paid: 4n, to: OTHER }])];
+  const asked = [];
+  const getLogs = async (f) => { asked.push(f); const want = f.topics[1].map((x) => Number(BigInt(x))); return logs.filter((l) => want.includes(Number(BigInt(l.topics[1])))); };
+  const base = { c, dep, slots, saltOf, heights: [6, 5, 5], getLogs, keccak: keccak_256, sel };
+  const r = await L.recoverExits({ ...base, accounts: [ME] });
+  assert.equal(asked[0].address, dep.chain); assert.equal(asked[0].topics[0], L.PUBLISHED_TOPIC); assert.deepEqual(asked[0].topics[1].map((x) => Number(BigInt(x))), [5, 6], 'only the blocks the key spent in');
+  assert.deepEqual(r.found.map((x) => [x.box, x.k]).sort(), [[mine.box, 2], [asLp.box, 4]].sort(), 'the exits to the connected account are found, with their salt index');
+  const got = r.found.find((x) => x.box === mine.box);
+  assert.deepEqual(L.exitTerms(got), mine.terms, 'the whole terms come back: a settle can be sent from them'); assert.equal(got.ref, String(REF)); assert.ok(L.fromKey(got) && got.recovered);
+  assert.deepEqual(r.unmatched.map((x) => x.box).sort(), [typed.box, STRANGER].sort(), 'an exit paid to a typed address waits for that address; a stranger\'s exit is never taken as ours');
+  const r2 = await L.recoverExits({ ...base, accounts: [ME, OTHER] });
+  assert.deepEqual(r2.found.map((x) => x.box).sort(), [mine.box, typed.box, asLp.box].sort(), 'typing the address it paid finds it');
+  assert.deepEqual(L.exitTerms(r2.found.find((x) => x.box === typed.box)), typed.terms);
+  assert.deepEqual((await L.recoverExits({ ...base, accounts: [ME, OTHER], known: [mine.box, { box: typed.box, k: 3 }] })).found.map((x) => x.box), [asLp.box], 'what this browser keeps is not found twice');
+  // another key, or another deployment's boxes, finds nothing
+  const otherKey = (k) => '0x' + (BigInt(k) + 9000n).toString(16).padStart(64, '0');
+  assert.equal((await L.recoverExits({ ...base, accounts: [ME, OTHER], saltOf: otherKey })).found.length, 0, 'another key\'s salts match none');
+  const moved = { ...slots, 1: { ...slot, exitBoxes: '0x' + '3d'.repeat(20) } };
+  assert.ok(!(await L.recoverExits({ ...base, slots: moved, accounts: [ME] })).found.some((x) => x.slot === 1), 'another deployment\'s exit boxes match none');
+  // a box already settled is counted, not listed
+  paidOut.add(mine.box);
+  const r3 = await L.recoverExits({ ...base, accounts: [ME] }); assert.equal(r3.paid, 1); assert.ok(!r3.found.some((x) => x.box === mine.box)); paidOut.clear();
+  // the bound the exit was planned under: a slot whose bound changed still finds an exit made under the old one, when the page lists it
+  const was50 = await L.planLeave({ c, dep, slot: { ...slot, bps: 50n }, units: 5_000_000n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, k: 5, keccak: keccak_256, sel });
+  logs.push(publishedLog(11, landed, [{ asset: 1, paid: was50.paid, to: was50.box }]));
+  assert.equal((await L.recoverExits({ ...base, heights: [11], accounts: [ME] })).found.length, 0, 'unlisted, an old bound is not guessed');
+  assert.deepEqual((await L.recoverExits({ ...base, slots: { ...slots, 1: { ...slot, bpsPast: [50] } }, heights: [11], accounts: [ME] })).found.map((x) => x.box), [was50.box]);
+  // a salt index past the search: found once a kept record widens it
+  const far = await L.planLeave({ c, dep, slot, units: 6_000_000n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, k: 40, keccak: keccak_256, sel });
+  logs.push(publishedLog(12, landed, [{ asset: 1, paid: far.paid, to: far.box }]));
+  assert.equal((await L.recoverExits({ ...base, heights: [12], accounts: [ME] })).found.length, 0);
+  assert.deepEqual((await L.recoverExits({ ...base, heights: [12], accounts: [ME], known: [{ box: '0x' + '44'.repeat(20), k: 30 }] })).found.map((x) => x.k), [40]);
+  // a node that cannot read the price at the reference block is said, never taken as "not yours"
+  const blind = await L.recoverExits({ ...base, c: fakeChain({ credit, quoteErr: 'missing trie node' }), accounts: [ME] });
+  assert.equal(blind.found.length, 0); assert.ok(blind.unread.length >= 3 && /missing trie node/.test(blind.unread[0].error), JSON.stringify(blind.unread[0])); assert.equal(blind.unread[0].ref, String(REF));
+  await assert.rejects(L.recoverExits({ ...base, accounts: [] }), /Connect the Ethereum account/);
+});
+await check('nextSaltIndex: past every index this browser used, 0 on a fresh one', () => {
+  const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
+  assert.equal(L.nextSaltIndex('pubK', store), 0);
+  const ok = '0x' + '9'.repeat(40), t = { kind: 1, recipient: ok, minOut: '5', deadline: '9', salt: '0x' + '1'.repeat(64), tip: '0', settler: ok };
+  L.writeExits('pubK', [{ v: 1, slot: 1, box: ok, terms: t, units: '5', paid: '4', quote: '1', at: 1, state: 'sent', k: 4 }, { v: 1, slot: 1, box: '0x' + '8'.repeat(40), terms: t, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' }], store);
+  assert.equal(L.nextSaltIndex('pubK', store), 5, 'a random-salt record does not count');
+});
 await check('a stale or damaged exit record never reaches the panel: only a record whose terms still read is kept', () => {
   const store = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })();
   const ok = '0x' + '9'.repeat(40), good = { v: 1, slot: 1, box: ok, terms: { kind: 1, recipient: ok, minOut: '5', deadline: '9', salt: '0x' + '1'.repeat(64), tip: '0', settler: ok }, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' };
@@ -392,7 +483,7 @@ await check('a stale or damaged exit record never reaches the panel: only a reco
 });
 await check('a settle Ethereum refuses says why from what waits for the box: nothing yet, a never-confirmed exit, or a price past its limit', async () => {
   const now = Math.floor(Date.now() / 1000);
-  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'token', recipient: ME, settler: ME, now, keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });
+  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, kind: 'token', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel });
   const rec = { ...L.exitRecord(slot, plan), state: 'sent' };
   // Ethereum refuses the settle; the box holds `held`, the chain owes it `owed`, and the zap quotes `quote` for what is there
   const box = ({ held = 0n, owed = 0n, quote = 0n } = {}) => {
@@ -416,7 +507,7 @@ await check('a settle Ethereum refuses says why from what waits for the box: not
   assert.match((await L.canSettle({ c: box({ held: 9n * L.UNIT, quote: plan.minOut }), dep, slot, rec, from: ME, now, sel })).why, /would not run this settle just now/);
 });
 await check('settling asks Ethereum first, from the reader\'s account, and only the settler or recipient is let send a swapping payout early', async () => {
-  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'eth', recipient: ME, settler: ME, now: Math.floor(Date.now() / 1000), keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });
+  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel });
   const rec = L.exitRecord(slot, plan);
   const ok = fakeChain();
   const r = await L.canSettle({ c: ok, slot, rec, from: ME, now: Math.floor(Date.now() / 1000), sel });
@@ -431,7 +522,7 @@ await check('settling asks Ethereum first, from the reader\'s account, and only 
   assert.equal(await L.settle({ c: ok, slot, rec, host: host(ME), sel }), '0xhash');
   assert.equal(sent.at(-1).params[0].to, slot.exitBoxes);
   await assert.rejects(L.settle({ c: ok, slot, rec, host: host('0x' + '77'.repeat(20)), sel }), /only by its settler or recipient/);
-  const lpRec = L.exitRecord(slot, await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'lp', recipient: ME, settler: ME, now: Math.floor(Date.now() / 1000), keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) }));
+  const lpRec = L.exitRecord(slot, await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, kind: 'lp', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel }));
   assert.equal(await L.settle({ c: ok, slot, rec: lpRec, host: host('0x' + '77'.repeat(20)), sel }), '0xhash', 'anyone may settle an LP payout');
 });
 await check('a wallet on another network is switched before anything is signed or sent, and a refusal is told in plain words', async () => {
@@ -449,7 +540,7 @@ await check('a wallet on another network is switched before anything is signed o
     [wallet('0x1', { chainErr: true }), /^Your wallet did not say which network it is on\. Nothing was sent\.$/]];
   for (const [w, want] of asks) { const e = await L.ensureMainnet(w).catch((x) => x); assert.ok(e?.said && want.test(e.message), `${w.log}: ${e?.message}`); assert.ok(!w.log.includes('eth_sendTransaction')); }
   // settle goes through it: a wrong-chain wallet sends nothing
-  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, paid: 9n, kind: 'eth', recipient: ME, settler: ME, now: Math.floor(Date.now() / 1000), keccak: keccak_256, sel, rand: (k) => new Uint8Array(k) });
+  const plan = await L.planLeave({ c: fakeChain(), dep, slot, units: 10n, kind: 'eth', recipient: ME, settler: ME, trim, saltOf, keccak: keccak_256, sel });
   const bad = wallet('0x5', { fail: Object.assign(new Error('nope'), { code: 4902 }) });
   const e = await L.settle({ c: fakeChain(), slot, rec: L.exitRecord(slot, plan), host: { address: () => ME, provider: () => bad }, sel }).catch((x) => x);
   assert.match(e.message, /^Switch your wallet to Ethereum Mainnet/); assert.ok(!bad.log.includes('eth_sendTransaction'));
@@ -554,7 +645,7 @@ await check('yield is read from Ethereum: the pair\'s value per LP token over a 
   const day = await L.swapFeeApr({ c: mk({ depth: 7200 }), slot: slots[1], sel }); assert.equal(day.days, 1);
   const two = await L.swapFeeApr({ c: mk({ depth: 600 }), slot: slots[1], sel }); assert.ok(Math.abs(two.days - 2 / 24) < 1e-9);
   assert.equal(await L.swapFeeApr({ c: mk({ depth: 10 }), slot: slots[1], sel }), null, 'no history at all: nothing is shown');
-  assert.equal(await L.swapFeeApr({ c: mk(), slot: slots[4], sel }), null, 'a Precision pool is not a V2 pair: no rate is made up for it');
+  assert.equal(await L.swapFeeApr({ c: mk(), slot: slots[4], sel }), null, 'a Precision pool this node cannot read (its band and reserves, not a pair\'s getReserves) gets no rate made up for it (tests/tac-tide-apr.test.mjs reads one)');
   // the pool\'s own rule yield: only once the pool had shares at the start of the window
   // the pool had no shares a week ago, so the week is no window; a day back it had them: the rate is the growth of value per share over that day
   const rate = (n) => (10n ** 9n * (1_000_000n + BigInt(n - (HEAD - 50400))) / 1_000_000n) * 10n ** 18n / 10n ** 9n;

@@ -19,7 +19,7 @@ test('pasting an address is all it takes: label, way in and tile turn live, and 
   for (const k of ['txbtc', 'bridge', 'pool']) all[k].address = address;
   all.bridge.page = '/bridge/';
   const live = livePage(page, all), how = live.slice(live.indexOf('id="how"'), live.indexOf('<!-- front-live:end -->')), tile = live.match(/<li data-tile="txbtc">.*/)[0];
-  assert.ok(!/<i>Soon<\/i>/.test(how)); assert.equal(how.match(/class="ld-to"/g).length, 5);
+  assert.ok(!/<i>Soon<\/i>/.test(how)); assert.equal(how.match(/class="ld-to"/g).length, 6);
   assert.match(how, /data-part="bridge" href="\/bridge\/"/); assert.match(how, new RegExp(`data-part="pool" href="https://etherscan.io/address/${address}" target="_blank"`));
   assert.ok(!/Soon|demo/.test(tile) && /Open txBTC/.test(tile), tile);
   assert.equal(livePage(live, all), live); assert.equal(livePage(live), page);

@@ -10,7 +10,8 @@ const bright = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i
 const painter = (id) => (ctx, size) => {
   ctx.translate(size / 2, size / 2); ctx.scale(6.4, 6.4); ctx.translate(-16, -16);
   ctx.lineCap = ctx.lineJoin = 'round';
-  for (const p of document.querySelectorAll(`#tk-${id} path`)) {
+  // a coin whose icon is its own logo (an image, or filled shapes) keeps its drawn mark for the glyphs under #gm-
+  for (const p of (document.getElementById(`gm-${id}`) || document.getElementById(`tk-${id}`))?.querySelectorAll('path') || []) {
     const of = (name) => p.getAttribute(name) ?? p.closest(`g[${name}]`)?.getAttribute(name);
     ctx.strokeStyle = bright(of('stroke')); ctx.lineWidth = Number(of('stroke-width')) * 1.12;
     ctx.stroke(new Path2D(p.getAttribute('d')));

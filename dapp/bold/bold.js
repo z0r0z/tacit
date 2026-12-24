@@ -11,8 +11,8 @@
 // Why the approval is given inside the wallet's confirmation: the shared wallet pays an asset-3 deposit from an allowance the chain already holds when there is one (its
 // first choice), and the Tide Pool takes deposits only that way. So the allowance is made exact and waited for before the wallet proves, and the wallet then sends the deposit
 // to the chain itself. A Permit2 or zap allowance the account has elsewhere is never used.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=e12e0ce9';
-import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=0c97ccc3';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=f5e780bb';
+import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=6211c69f';
 
 export const SLOT = 3;
 export const BOLD = String(TIDE.slots?.[SLOT]?.token || '').toLowerCase();
@@ -385,6 +385,17 @@ export function mountBold(root, host) {
       r.now ? el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doReclaim(r) }, 'Send it back to my wallet') : null)))] : []));
     sayP.textContent = S.msg;
   }
+  // an amount handed over by the front page's Deposit card (`?enter=<amount>`): the Enter form opens with it typed. Nothing is signed or sent by it; it is
+  // read once, then taken off the address so a reload starts empty.
+  try {
+    const loc = globalThis.location, q = new URLSearchParams(loc?.search || ''), a = q.get('enter') || '';
+    if (q.has('enter')) {
+      if (/^\d{1,12}(\.\d{1,8})?$/.test(a) && Number(a) > 0) { S.amt.enter = a; inEnter.value = a; }
+      q.delete('enter'); q.delete('with');
+      const rest = q.toString();
+      globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
+    }
+  } catch { /* an address that cannot be read: the form opens empty */ }
   paint(); look(); tickWaits();
   // the sign-in and the connected account are the page's: a change of either is drawn without waiting for the next read
   const seen = () => `${h().pub() || ''}|${h().address() || ''}`;
