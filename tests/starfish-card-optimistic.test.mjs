@@ -1,0 +1,334 @@
+// A deposit on the Starfish card (dapp/starfish/card.js) has one row from the press to "Done": it says the step in hand by what the wallet reports, it counts
+// into the balance as arriving from the moment its Ethereum transaction is out, and the wallet's own row takes its place in the same element, so its bar is
+// never started again and the figure does not jump when the block lands. Nothing counts before the transaction is out, and one that is cancelled or refused
+// leaves no row and no figure behind. What the card asks the wallet to deposit (asset, amount, kind, pay coin) is checked for each way of paying.
+// Real card.js and card markup in jsdom, opened through the real connect with a test key; the wallet behind it is a stub the test steps through its stages.
+//   node --test tests/starfish-card-optimistic.test.mjs
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { JSDOM } from './_jsdom.mjs';
+
+const DAPP = new URL('../dapp/', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  if (s.startsWith('/') && s.endsWith('.js')) return { url: new URL('.' + s, ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  const r = await next(s, c);
+  return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
+}`));
+
+const dom = new JSDOM(readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8'), { url: 'https://tacit.finance/starfish/', pretendToBeVisual: true });
+const { window } = dom;
+for (const k of ['document', 'location', 'history', 'localStorage', 'sessionStorage', 'Event', 'CustomEvent', 'HTMLElement', 'URL']) {
+  try { Object.defineProperty(globalThis, k, { value: window[k] ?? globalThis[k], configurable: true, writable: true }); } catch { /* already there */ }
+}
+globalThis.window = window;
+globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
+globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
+globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+globalThis.confirm = () => true;
+globalThis.indexedDB = { open() { const r = { error: new Error('no IndexedDB in this test') }; setTimeout(() => r.onerror?.(), 0); return r; } };
+globalThis.WebSocket = class { constructor() { throw new Error('no sockets in this test'); } };
+Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'node', language: 'en', clipboard: { writeText: async () => {} } }, configurable: true, writable: true });
+
+// Ethereum and the node: a quiet beta, a wallet that holds plenty of every coin, 1 wstETH = 1.2 ETH, a stablecoin at par less 0.014%
+const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
+const feeOf = (id) => ({ asset: id, pool: '250000000000', shares: '250000000000', depositFee: '10010011', least: '1000', tip: '10000000', fee: '10000000', cap: '1000000000000000', depositRoom: '1' });
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url);
+  const json = (v, status = 200) => ({ ok: status < 300, status, headers: new Map(), json: async () => v, text: async () => JSON.stringify(v) });
+  if (u.endsWith('/fee')) return json({ assets: [1, 2, 3, 4].map(feeOf), height: 7, feeTo: '0x' + '11'.repeat(20), estimateSeconds: 300 });
+  if (u.endsWith('/state')) return json({ height: 7, pending: 2, pools: [1, 2, 3, 4].map((a) => ({ asset: a, cap: '1000000000000000', pool: '250000000000', shares: '250000000000' })) });
+  if (u.includes('tacit-points.onrender.com')) return json({ enabled: true, accounts: [], totals: { eth: 0 }, terms: {} });
+  if (init.body) {
+    let b; try { b = JSON.parse(init.body); } catch { return json({}, 404); }
+    const one = (c) => {
+      if (c.method === 'eth_getBalance') return word(100n * 10n ** 18n);
+      if (c.method === 'eth_getLogs') return [];
+      if (c.method === 'eth_getBlockByNumber') return { number: '0x1', timestamp: '0x1' };
+      if (c.method !== 'eth_call') return '0x1';
+      const d = String(c.params[0].data);
+      if (d.startsWith('0x20a67ade')) return word(BigInt('0x' + d.slice(-64)) * 12n * 10n ** 9n);                       // what that much wstETH costs, in wei
+      if (d.startsWith('0x8f79306e')) return word(BigInt('0x' + d.slice(-64)) * 10n ** 12n * 99_986n / 100_000n);      // the DAI a 6-decimal coin buys
+      if (d.startsWith('0x70a08231')) return word(10n ** 24n);                                                         // balanceOf
+      return word(0);
+    };
+    const calls = Array.isArray(b) ? b : [b], out = calls.map((c) => ({ jsonrpc: '2.0', id: c.id, result: one(c) }));
+    return json(Array.isArray(b) ? out : out[0]);
+  }
+  return json({}, 404);
+};
+(globalThis.__tacitV2 ||= {}).routeFetch = globalThis.fetch;
+
+const wasmJs = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+wasmJs.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+const deps = await import('../dapp/vendor/tacit-deps.min.js');
+await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+
+const KEY = new Uint8Array(32).fill(0x42);
+const ACCOUNT = '0x' + deps.bytesToHex(deps.keccak_256(deps.secp.getPublicKey(KEY, false).slice(1)).slice(12));
+window.ethereum = {
+  on() {}, removeListener() {},
+  async request({ method, params }) {
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [ACCOUNT];
+    if (method === 'eth_chainId') return '0x1';
+    if (method === 'personal_sign') {
+      const m = deps.hexToBytes(params[0].slice(2)), pre = new TextEncoder().encode(`\x19Ethereum Signed Message:\n${m.length}`);
+      const s = await deps.secp.signAsync(deps.keccak_256(new Uint8Array([...pre, ...m])), KEY);
+      return '0x' + s.toCompactHex() + (27 + s.recovery).toString(16);
+    }
+    if (method === 'eth_getCode') return '0x';
+    throw Object.assign(new Error(`${method} is not in this test`), { code: 4200 });
+  },
+};
+
+// ---- the wallet behind the card: what it holds is `held`; a deposit waits for the test to step it ----
+const held = { height: 7, balances: { 1: '50000000', 2: '0', 3: '0', 4: '0' }, earned: {}, rows: [], totals: {}, noteSplit: {}, noteCounts: {} };
+const asked = [];   // every deposit the card asked the wallet for
+let cur = null, views = 0;
+const stub = {
+  view: async () => { views++; return { ...held, balances: { ...held.balances }, rows: held.rows.map((r) => ({ ...r })), totals: { ...held.totals } }; },
+  pending: async () => [],
+  dismiss: async () => {},
+  address: () => 'tacit2:long', shortAddress: () => 'tacit2:short',
+  deposit: (id, amount, options) => new Promise((done, fail) => {
+    asked.push({ id, amount: String(amount), kind: options.kind ?? null, payToken: options.payToken ?? null, payExact: options.payExact != null ? String(options.payExact) : null, direct: options.direct === true });
+    cur = { options, done, fail, stage: (name, info) => options.onStage(name, info) };
+  }),
+};
+
+const $ = (x) => document.getElementById(x);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const eventually = async (check, ms = 15000) => {
+  const end = Date.now() + ms;
+  for (;;) { try { return await check(); } catch (e) { if (Date.now() >= end) throw e; await sleep(30); } }
+};
+const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const type = (v) => { const el = $('sfc-amt'); el.value = v; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
+const press = () => $('sfc-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+const rows = () => [...$('sfc-acts').children];
+const figure = (id) => document.querySelector(`#sfc-bal [data-bal="${id}"] b`).textContent;
+const under = (id) => [...document.querySelectorAll(`#sfc-bal [data-bal="${id}"] small`)].map((x) => x.textContent);
+const steps = (li) => [...li.querySelectorAll('ol li')].map((x) => `${x.hasAttribute('data-done') ? '+' : x.hasAttribute('aria-current') ? '>' : ' '}${x.textContent}`).join(' ');
+// one press of Deposit, up to the wallet being asked: → the deposit to step
+const start = async (amount) => {
+  cur = null; type(amount); await sleep(20); press();
+  return eventually(() => { assert.ok(cur, `the wallet was not asked: ${$('sfc-say').textContent}`); return cur; });
+};
+const read = async () => { const n = views; cur.stage('landed', {}); await eventually(() => assert.ok(views > n)); await sleep(30); };
+
+await import('../dapp/starfish/card.js');
+await sleep(1200);   // the card's first reads
+after(() => { setTimeout(() => process.exit(process.exitCode ?? 0), 50).unref?.(); });
+
+test('open: the card holds 0.5 ETH, nothing is under way', async () => {
+  globalThis.__tacitV2Wallet.forRoot = () => stub;   // the card asks the wallet module for its wallet each time it uses it
+  press();
+  await eventually(() => assert.equal($('sfc-go').textContent, 'Deposit', `the card says: ${$('sfc-say').textContent}`));
+  await eventually(() => assert.equal(figure(1), '0.5'));
+  assert.equal($('sfc-acts').hidden, true);
+  assert.deepEqual(under(1), []);
+});
+
+test('ETH: one row from the press to Done, counted as arriving once sent, the same element and the same bar throughout', async (t) => {
+  const d = await start('0.3');
+  // the press: a row at once, with the figure the form showed, the first step in hand and a bar that is busy (no time is promised yet)
+  await eventually(() => assert.equal(rows().length, 1));
+  const li = rows()[0];
+  assert.equal(li.dataset.state, 'flight');
+  assert.match(li.textContent, /^Deposit\+0\.19895 ETH/, 'what the line under the form said lands: 0.3 less the 0.1 fee, the reserve and the exit fee');
+  assert.equal(steps(li), '>Proof  Wallet  Ethereum  Block');
+  assert.ok(li.querySelector('.sfc-prog[data-busy]') && !li.querySelector('[data-t0]'), 'a busy bar, with no clock');
+  assert.equal(li.querySelector('.sfc-prog span').textContent, 'Proving on this device');
+  assert.equal($('sfc-go').textContent, 'Proving…');
+  assert.equal($('sfc-go').disabled, true);
+  assert.equal(figure(1), '0.5', 'nothing counts before anything is sent');
+  assert.deepEqual(under(1), []);
+
+  // the wallet's own figure, before it proves
+  assert.equal(await d.options.confirm({ kind: 'deposit', asset: 'ETH', amount: '30000000', fee: '10010011', lands: '29870000' }), true);
+  assert.match(li.textContent, /^Deposit\+0\.2987 ETH/);
+
+  d.stage('proof', { attempt: 1, of: 3, fits: true });
+  assert.equal(steps(li), '+Proof >Wallet  Ethereum  Block');
+  d.stage('wallet', { id: 'n1' });
+  assert.equal(li.querySelector('.sfc-prog span').textContent, 'Confirm in your wallet');
+  assert.equal($('sfc-go').textContent, 'Confirm in your wallet…');
+  assert.equal(rows()[0], li, 'the same element');
+  assert.equal(li.dataset.key, 'n1', 'it carries the node\'s id from here: the wallet\'s own row will be this one');
+  assert.equal(figure(1), '0.5', 'still nothing counted: the wallet has not sent it');
+
+  // the transaction is out
+  const before = Date.now();
+  d.stage('sent', { id: 'n1', txHash: '0x' + 'ab'.repeat(32) });
+  assert.equal(rows()[0], li);
+  assert.equal(li.dataset.state, 'sent');
+  assert.equal(steps(li), '+Proof +Wallet >Ethereum  Block');
+  const bar = li.querySelector('.sfc-prog'), t0 = Number(bar.dataset.t0);
+  assert.ok(!bar.hasAttribute('data-busy') && bar.hasAttribute('data-sent') && t0 >= before && t0 <= Date.now(), 'the bar runs from when it was sent');
+  assert.equal(bar.querySelector('span').textContent, 'Waiting for Ethereum to confirm');
+  assert.equal(figure(1), '0.7987', 'counted into the balance at once');
+  assert.deepEqual(under(1), ['0.2987 arriving']);
+  assert.equal($('sfc-amt').value, '', 'the amount is done with');
+  assert.equal($('sfc-say').textContent, 'Deposit sent. Waiting for Ethereum to confirm it.');
+  assert.equal($('sfc-go').textContent, 'Confirming on Ethereum…');
+  assert.equal($('sfc-go').disabled, true, 'no second deposit before Ethereum has run this one');
+  assert.match(li.querySelector('.sfc-more a').href, /etherscan\.io\/tx\/0xabab/);
+
+  // Ethereum ran it; the wallet reads it back as its own row, with what it counts as arriving
+  held.rows = [{ id: 'n1', kind: 'deposit', asset: 1, units: '29870000', state: 'waiting', at: Date.now(), mined: true, txHash: '0x' + 'ab'.repeat(32) }];
+  held.totals = { 1: { arriving: 29870000n, leaving: 0n } };
+  const n = views;
+  d.stage('accepted', { id: 'n1' });
+  assert.equal($('sfc-say').textContent, 'Deposit sent. You can close this page.');
+  assert.equal($('sfc-go').textContent, 'Deposit');
+  assert.equal($('sfc-go').disabled, false);
+  await eventually(() => assert.ok(views > n));
+  await sleep(30);
+  assert.deepEqual(rows(), [li], 'one row, the same element');
+  assert.equal(li.querySelector('.sfc-prog'), bar, 'the same bar');
+  assert.equal(Number(bar.dataset.t0), t0, 'going on from when it was sent, not started again');
+  assert.equal(li.dataset.state, 'waiting');
+  assert.equal(steps(li), '+Proof +Wallet +Ethereum >Block');
+  assert.equal(bar.querySelector('span').textContent, 'In the queue for a block (block 8 · 2 waiting)');
+  assert.equal(figure(1), '0.7987', 'counted once: in the wallet\'s own count now, not twice');
+  assert.deepEqual(under(1), ['0.2987 arriving']);
+
+  // Send and Withdraw say what can be spent now
+  click(document.querySelector('#sf-card [data-tab="send"]'));
+  assert.equal($('sfc-avail').textContent, 'Spendable now 0.5 ETH · 0.2987 still arriving');
+  type('0.6');
+  assert.equal($('sfc-line').textContent, 'That is more than you can spend yet\n0.5 ETH is spendable now, 0.2987 is still arriving');
+  type('');
+  click(document.querySelector('#sf-card [data-tab="deposit"]'));
+
+  // its block lands: the figure stays where it is, and the row is done
+  held.balances = { ...held.balances, 1: '79870000' };
+  held.rows = [{ ...held.rows[0], state: 'landed', landedAt: Date.now() }];
+  held.totals = {};
+  await read();
+  assert.deepEqual(rows(), [li]);
+  assert.equal(li.dataset.state, 'landed');
+  assert.equal(li.querySelector('.sfc-prog'), bar);
+  assert.ok(bar.hasAttribute('data-done') && !bar.hasAttribute('data-t0'));
+  assert.equal(bar.querySelector('span').textContent, 'Done');
+  assert.equal(bar.querySelector('i').style.transform, '', 'the bar is full by its style, with no width left on it');
+  assert.equal(li.querySelector('ol'), null);
+  assert.equal(figure(1), '0.7987', 'no jump when it lands');
+  assert.equal(document.querySelector('#sfc-bal [data-bal="1"] b').hasAttribute('data-moved'), false);
+  assert.deepEqual(under(1), []);
+  assert.ok(li.querySelector('[data-dismiss]'), 'done, so it can be dismissed');
+  d.done({ receipt: { status: 'landed' } });
+  await sleep(30);
+  assert.deepEqual(asked, [{ id: 1, amount: '30000000', kind: null, payToken: null, payExact: null, direct: false }]);
+});
+
+test('TAC, cancelled in the wallet: the row goes, nothing was counted, the amount stays typed', async () => {
+  asked.length = 0; held.rows = []; held.totals = {};
+  click(document.querySelector('#sf-card [data-asset="tac"]'));
+  const d = await start('250');
+  await eventually(() => assert.equal(rows().length, 2));
+  const li = rows()[1];
+  assert.match(li.textContent, /^Deposit\+249\.\d+ TAC/);
+  d.stage('proof', { attempt: 1, of: 3, fits: true });
+  assert.equal(li.querySelector('.sfc-prog span').textContent, 'Sign the TAC permit in your wallet');
+  assert.equal($('sfc-go').textContent, 'Sign in your wallet…');
+  d.fail(Object.assign(new Error('User rejected the request.'), { code: 4001 }));
+  await eventually(() => assert.equal($('sfc-say').textContent, 'Cancelled. Nothing was sent.'));
+  assert.equal(rows().length, 1);
+  assert.equal(li.isConnected, false);
+  assert.equal(figure(2), '0');
+  assert.deepEqual(under(2), []);
+  assert.equal($('sfc-amt').value, '250');
+  assert.equal($('sfc-go').textContent, 'Deposit');
+  assert.deepEqual(asked, [{ id: 2, amount: '25000000000', kind: null, payToken: null, payExact: null, direct: false }]);
+});
+
+test('DAI paid in USDC, sent and then refused by Ethereum: the row and its figure go, and the amount comes back to the form', async () => {
+  asked.length = 0;
+  click(document.querySelector('#sf-card [data-asset="usdc"]'));
+  type('100');
+  await eventually(() => assert.match($('sfc-line').textContent, /You pay at most 100\.\d+ USDC/), 20000);
+  const d = await start('100');
+  await eventually(() => assert.equal(rows().length, 2));
+  const li = rows()[1];
+  assert.match(li.textContent, /^Deposit\+100 DAI/, 'the DAI that lands, not the USDC paid');
+  d.stage('proof', { attempt: 1, of: 3, fits: true });
+  d.stage('approve', { step: 'wallet', amount: '100000000' });
+  assert.equal(li.querySelector('.sfc-prog span').textContent, 'Approve in your wallet, once');
+  d.stage('approve', { step: 'mining' });
+  assert.equal(li.querySelector('.sfc-prog span').textContent, 'Waiting for the approval to confirm');
+  d.stage('sign', { amount: '100600000' });
+  assert.equal(li.querySelector('.sfc-prog span').textContent, 'Sign in your wallet');
+  assert.equal(steps(li), '+Proof >Wallet  Ethereum  Block');
+  d.stage('wallet', { id: 'n3' });
+  d.stage('sent', { id: 'n3', txHash: '0x' + 'cd'.repeat(32) });
+  assert.equal(figure(3), '100');
+  assert.deepEqual(under(3), ['100 arriving']);
+  assert.equal($('sfc-amt').value, '');
+  d.fail(new Error('Ethereum ran the deposit transaction and refused it, so nothing moved (only its network fee was paid). Try again with a fresh quote.'));
+  await eventually(() => assert.match($('sfc-say').textContent, /refused it, so nothing moved/));
+  assert.equal(rows().length, 1);
+  assert.equal(figure(3), '0');
+  assert.deepEqual(under(3), []);
+  assert.equal($('sfc-amt').value, '100');
+  assert.deepEqual(asked, [{ id: 3, amount: '10000000000', kind: 'stable-swap', payToken: 'usdc', payExact: null, direct: false }]);
+});
+
+test('each way of paying asks the wallet for the same deposit as before, and its row is in the coin that lands', async () => {
+  const run = async (set, amount, shown) => {
+    asked.length = 0;
+    await set();
+    const d = await start(amount);
+    await eventually(() => assert.equal(rows().length, 2));
+    assert.match(rows()[1].textContent, shown);
+    d.fail(Object.assign(new Error('x'), { code: 4001 }));
+    await eventually(() => assert.equal(rows().length, 1));
+    return asked[0];
+  };
+  const asset = (k) => () => click(document.querySelector(`#sf-card [data-asset="${k}"]`));
+  const pay = (how) => click(document.querySelector(`#sf-card [data-pay="${how}"]`));
+  assert.deepEqual(await run(asset('dai'), '40', /^Deposit\+39\.\d+ DAI/), { id: 3, amount: '4000000000', kind: null, payToken: null, payExact: null, direct: false });
+  assert.deepEqual(await run(asset('wsteth'), '2', /^Deposit\+1\.\d+ wstETH/), { id: 4, amount: '200000000', kind: null, payToken: null, payExact: null, direct: false });
+  // DAI bought with ETH: the typed DAI is what lands
+  assert.deepEqual(await run(() => { asset('dai')(); pay('eth'); }, '40', /^Deposit\+40 DAI/), { id: 3, amount: '4000000000', kind: 'eth-swap', payToken: null, payExact: null, direct: false });
+  pay('token');
+  // exactly 50 USDT paid: the DAI that lands follows from the swap, less its cushion and the fee
+  const exact = await run(async () => { asset('usdt')(); click(document.querySelector('#sf-card [data-smode="in"]')); type('50'); await eventually(() => assert.match($('sfc-line').textContent, /You pay exactly 50 USDT/), 20000); }, '50', /^Deposit\+49\.\d+ DAI/);
+  assert.deepEqual(exact, { id: 3, amount: '5000000000', kind: 'stable-swap', payToken: 'usdt', payExact: '50000000', direct: false });
+  click(document.querySelector('#sf-card [data-smode="out"]'));
+  // ETH staked on the way in: the wallet is asked for wstETH, and the row is a wstETH row
+  const staked = await run(async () => { asset('eth')(); click(document.querySelector('#sf-card [data-how="wsteth"]')); await sleep(300); }, '1.2', /^Deposit\+0\.9\d* wstETH/);
+  assert.deepEqual(staked, { id: 4, amount: String(100000000n - 10000000n), kind: 'eth-swap', payToken: null, payExact: null, direct: false });
+  click(document.querySelector('#sf-card [data-how="eth"]'));
+});
+
+test('two deposits, the second pressed before the wallet has read the first back: both rows stay, each counted once', async () => {
+  asked.length = 0; held.rows = []; held.totals = {}; held.balances = { 1: '79870000', 2: '0', 3: '0', 4: '0' };
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  const a = await start('0.5');
+  await a.options.confirm({ kind: 'deposit', asset: 'ETH', amount: '50000000', fee: '10010011', lands: '9000000' });
+  a.stage('wallet', { id: 'p1' }); a.stage('sent', { id: 'p1', txHash: '0x' + '11'.repeat(32) });
+  // (the read the card makes when the first is accepted is held back until the second is out)
+  let release; const gate = new Promise((ok) => { release = ok; }), view = stub.view;
+  stub.view = async () => { await gate; return view(); };
+  a.stage('accepted', { id: 'p1' });
+  const b = await start('0.6');
+  await b.options.confirm({ kind: 'deposit', asset: 'ETH', amount: '60000000', fee: '10010011', lands: '19000000' });
+  b.stage('wallet', { id: 'p2' }); b.stage('sent', { id: 'p2', txHash: '0x' + '22'.repeat(32) });
+  assert.deepEqual(rows().map((li) => li.dataset.key).slice(-2), ['p1', 'p2']);
+  assert.equal(figure(1), '1.0787', '0.7987 held, 0.09 and 0.19 on their way');
+  assert.deepEqual(under(1), ['0.28 arriving']);
+  // the wallet now has the first as its own row and counts it; the second is still the card's
+  held.rows = [{ id: 'p1', kind: 'deposit', asset: 1, units: '9000000', state: 'waiting', at: Date.now(), mined: true }];
+  held.totals = { 1: { arriving: 9000000n, leaving: 0n } };
+  stub.view = view; release();
+  await sleep(80);
+  assert.deepEqual(rows().map((li) => li.dataset.key).slice(-2), ['p1', 'p2']);
+  assert.equal(figure(1), '1.0787');
+  assert.deepEqual(under(1), ['0.28 arriving']);
+  b.fail(Object.assign(new Error('Ethereum ran the deposit transaction and refused it, so nothing moved.'), {}));
+  await eventually(() => assert.equal(figure(1), '0.8887'));
+  assert.deepEqual(under(1), ['0.09 arriving']);
+});

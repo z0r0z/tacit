@@ -367,6 +367,24 @@ services:
       - key: CROSSOUT_FOLD_GAP_BASELINE
         value: "3"
 
+  # Cron: the Starfish leaders' watch (src/leader-watch.js), for the beta's leader and the Tide Pool's. Its own job, so its failure email
+  # means one thing: a leader is stuck (a deposit waited 50 min with spends ready and no block landed: its prover box dropped its key, the
+  # box is down, or it is out of gas), does not answer, or its node is behind its contract. Public reads only: it holds no key.
+  - type: cron
+    name: tacit-leader-watch
+    runtime: docker
+    rootDir: worker-relay
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    schedule: "*/5 * * * *"
+    dockerCommand: node src/leader-watch.js
+    autoDeploy: false
+    envVars:
+      # The page: a deposit that waited 55 min (the warning stays at 35). Over the 5 days to 12-24 every wait past 50 min was a real outage
+      # (the prover box offline, a leader out of gas, the key lockout), and normal waits reached 49.
+      - key: LEADER_STALL_CRIT_SECS
+        value: "3300"
+
   # Always-on web service: ETH-wrap points program (src/points-indexer.js). Reads the pool's existing
   # Wrap event + each wrap's tx sender — no contract change, nothing on the settle/reflection path. Serves
   # /leaderboard, /points/:address and /claim/:address over HTTP for the dapp. See lib/config.js's "Points
