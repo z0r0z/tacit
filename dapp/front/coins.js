@@ -8,6 +8,7 @@ const ease = (v) => (v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2);
 const bright = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), k = 255 / Math.max(...c); return `rgb(${c.map((v) => Math.round(v * k)).join()})`; };
 /** The mark's strokes, off the symbol, on the coin's face: the symbol's ring is the coin's own rim, so it is left out. */
 const hex6 = (h) => (h.length === 4 ? `#${[...h.slice(1)].map((c) => c + c).join('')}` : h);
+const NAMED = { black: '#000000', white: '#ffffff' };
 /* On a light page a coin's canvas is shown through the sheets' filter (invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72): the hue kept, light and dark swapped), so a
    mark in one colour reads as ink on paper. A logo has lights and darks of its own, which that would swap: there each of its colours is painted as the colour the filter
    turns into it (`before`), deepened a little because glyphs cover only part of a cell. The numbers are that filter's: change them together. */
@@ -41,15 +42,18 @@ const painter = (id, logo) => (ctx, size) => {
   // What the logo draws in black is cut out of the rest, so its lines read as the coin's dark ground. On a light page the ground is the paper: there what the logo
   // draws in white is cut out, and its black lines are struck (in the white the page's filter turns to black)
   const own = logo && document.getElementById(`tk-${id}`);
-  if (own && own.querySelector('path[fill]')) {
-    const paper = LIGHT.matches;
-    ctx.scale(4.95, 4.95); ctx.translate(-16, -16);
-    for (const p of own.querySelectorAll('path[fill]')) {
-      const fill = p.getAttribute('fill'), d = new Path2D(p.getAttribute('d')), dark = /^(black|#000|#000000)$/i.test(fill), white = /^(white|#fff|#ffffff)$/i.test(fill), cut = paper ? white : dark;
+  if (own && own.querySelector('path[fill], circle[fill]')) {
+    // the symbol's own box (32 wide, or 24) is laid across the face; a disc counts as a shape; a near-black fill (BOLD's navy) is a dark as black is
+    const paper = LIGHT.matches, vb = Number((own.getAttribute('viewBox') || '').split(/\s+/)[2]) || 32, k = 158.4 / vb;
+    ctx.scale(k, k); ctx.translate(-vb / 2, -vb / 2);
+    for (const p of own.querySelectorAll('path[fill], circle[fill]')) {
+      const fill = hex6(NAMED[p.getAttribute('fill').toLowerCase()] || p.getAttribute('fill')).toLowerCase(), d = new Path2D();
+      if (p.tagName === 'circle') d.arc(Number(p.getAttribute('cx')), Number(p.getAttribute('cy')), Number(p.getAttribute('r')), 0, TAU); else d.addPath(new Path2D(p.getAttribute('d')));
+      const dark = Math.max(...[1, 3, 5].map((i) => parseInt(fill.slice(i, i + 2), 16))) < 96, white = fill === '#ffffff', cut = paper ? white : dark;
       ctx.globalCompositeOperation = cut ? 'destination-out' : 'source-over';
-      ctx.fillStyle = ctx.strokeStyle = cut ? '#000' : paper ? (dark ? '#fff' : before(hex6(fill))) : bright(hex6(fill));
-      ctx.fill(d);
-      if (dark) { ctx.lineWidth = 0.42; ctx.stroke(d); }
+      ctx.fillStyle = ctx.strokeStyle = cut ? '#000' : paper ? (dark ? '#fff' : before(fill)) : bright(fill);
+      ctx.fill(d, p.getAttribute('fill-rule') === 'evenodd' ? 'evenodd' : 'nonzero');
+      if (dark) { ctx.lineWidth = 0.42 * vb / 32; ctx.stroke(d); }
     }
     ctx.globalCompositeOperation = 'source-over';
     return;
