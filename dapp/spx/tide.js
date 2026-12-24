@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=fd7e5053';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=0c97ccc3';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -41,16 +41,16 @@ const MAINNET = {
   // the slot's token is the pair's LP held at 10^4 (ScaledToken): one LP base unit is SCALE of it
   scale: 10_000n,
   // the zaps, exit boxes and tokens of each slot. SPX/ETH (1) is the launch; PEPE (2) and TAC (4) are built the same way and not shown; BOLD (3) is supported, never shown.
-  // `lpZap`: the slot's LpDepositZap (contracts/starfish/src/LpDepositZap.sol), which deposits LP tokens a holder already has. null until it is deployed: the page shows that way in
+  // `lpZap`: the slot's LpDepositZap (contracts/starfish/src/LpDepositZap.sol), which deposits LP tokens a holder already has. deployed 12-24 (verified on Etherscan and Sourcify); the page shows that way in
   // only for an address set here that Ethereum then confirms (code, and its chain, asset, LP token and wrapper are this slot's: `lpZapLive` in tide-lp.js).
   slots: {
     1: { key: 'spxlp', name: 'SPX/ETH', advertised: true, tokenSymbol: 'SPX', tokenDecimals: 8, token: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', pair: '0x52c77b0cb827afbad022e6d6caf2c44452edbc39',
-      zap: '0x000000cedfcb50ffff83c49061a90233f0f18128', wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5', exitBoxes: '0x00000021b7aab53dd3f32950aadc6079bf681a53', lpZap: null },
+      zap: '0x000000cedfcb50ffff83c49061a90233f0f18128', wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5', exitBoxes: '0x00000021b7aab53dd3f32950aadc6079bf681a53', lpZap: '0x3cf1ed7efb6813bac6f95775019405d2216fffa4' },
     2: { key: 'pepelp', name: 'PEPE/ETH', advertised: false, tokenSymbol: 'PEPE', tokenDecimals: 18, token: '0x6982508145454ce325ddbe47a25d4ec3d2311933', pair: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f',
-      zap: '0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1', wrapper: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f', exitBoxes: '0x00000061df62aa831bc4371bb4ff63fe21f72f1c', lpZap: null },
+      zap: '0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1', wrapper: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f', exitBoxes: '0x00000061df62aa831bc4371bb4ff63fe21f72f1c', lpZap: '0x85d9358307227013db13384490f60463238aad5c' },
     3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d' },
     4: { key: 'taclp', name: 'TAC/ETH', advertised: false, tokenSymbol: 'TAC', tokenDecimals: 18, token: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', pool: '0x0155358241411db868ba714ae7c83a27087e3d6e',
-      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpZap: null },
+      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5' },
   },
 };
 export const TIDE = Object.freeze({ ...MAINNET, ...(globalThis.__tacitTide?.deployment || {}) });
@@ -297,7 +297,7 @@ export async function readPoolState({ c = chainOf(), sel = null } = {}) {
 const LUNA_STAGES = new Set(['fee', 'sending', 'approve', 'sign', 'proof', 'wallet', 'sent', 'accepted', 'waiting', 'proving', 'landing', 'done']);
 const LUNA_END = new Set(['refused', 'reverted', 'error']);
 /// `since` (ms): when this wait began, so a reload shows the time since the deposit, not since the page opened.
-export function lunaShow(stage, { since = null } = {}) { try { if (LUNA_STAGES.has(stage)) globalThis.lunaWait?.show?.(stage, since ? { since: Number(since) } : {}); else if (LUNA_END.has(stage)) globalThis.lunaWait?.stop?.(); } catch { /* the animation is not the flow */ } }
+export function lunaShow(stage, { since = null, kind = null } = {}) { try { if (LUNA_STAGES.has(stage)) globalThis.lunaWait?.show?.(stage, { ...(since ? { since: Number(since) } : {}), ...(kind ? { kind } : {}) }); else if (LUNA_END.has(stage)) globalThis.lunaWait?.stop?.(); } catch { /* the animation is not the flow */ } }
 /// Ends the animation (a refused wallet, an error): nothing in flight is left showing as if it were.
 export function lunaStop() { try { globalThis.lunaWait?.stop?.(); } catch { /* the animation is not the flow */ } }
 async function relayQuote() {
@@ -334,7 +334,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=baf27b29')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=003f0b68')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -468,7 +468,7 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   await wallet.completeBox(MOVE_BASE + n, TIDE.asset, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
     refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1,
-    onStage: (stage, info = {}) => { lunaShow(stage); if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } else if (stage === 'accepted') { try { onAccepted(info); } catch { /* following it is not the move */ } } },
+    onStage: (stage, info = {}) => { lunaShow(stage, { kind: 'move' }); if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } else if (stage === 'accepted') { try { onAccepted(info); } catch { /* following it is not the move */ } } },
     ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
   });
   return units;
@@ -491,11 +491,11 @@ export async function boxesHeld(w, c = chainOf(), skip = []) {
   return out;
 }
 /// The reader's deposits into the slot that no block has taken in yet, from the wallet's own records: how much (value units), the box they go back
-/// to, and from when they may be sent back (`now`: now).
+/// to, and from when they may be sent back (`now`: now). `asset`: the slot (the move's, SPX/ETH, unless a page names another).
 const RECLAIM_AFTER = 7 * 24 * 3600;   // the chain's wait before a deposit no block took in may be sent back (the wallet's RECLAIM_AFTER_SECONDS)
-export async function refundsOf(w, nowSecs = Math.floor(Date.now() / 1000)) {
+export async function refundsOf(w, nowSecs = Math.floor(Date.now() / 1000), asset = TIDE.asset) {
   const rows = await w.pending().catch(() => []);
-  return (rows || []).filter((r) => r?.kind === 'deposit' && Number(r.asset) === Number(TIDE.asset) && r.reclaim && r.onChain !== false).map((r) => {
+  return (rows || []).filter((r) => r?.kind === 'deposit' && Number(r.asset) === Number(asset) && r.reclaim && r.onChain !== false).map((r) => {
     const at = Number(r.reclaimAt || 0);
     return { id: String(r.id), units: BigInt(r.reclaim.amount || r.amount || 0), refund: lc(r.reclaim.refund), at, madeAt: at ? at - RECLAIM_AFTER : 0, now: !!r.reclaimNow || (r.onChain === true && at > 0 && nowSecs >= at) };
   });
@@ -635,18 +635,19 @@ const clock = (ms) => { try { return new Date(Number(ms)).toLocaleTimeString([],
 /// receipt of the spend, Ethereum's `height()` and the deposit's transaction (`readWaitState`, the model in tide-lp.js). It reads gently: every 15 s while the page is in view, slower after
 /// a failure (up to 2 minutes), not at all while hidden, and not once everything followed has ended. What it follows is kept in this browser, so a reload finds it again. A change of
 /// stage is handed to `globalThis.lunaWait?.show?.(stage)` (the animation, made apart). `kinds`: which spends this view follows ('join', 'move', 'exit', 'send'; null: all).
-export function mountWait(box, { kinds = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
+/// `slot`: only the spends of that slot (a spend kept before slots were named is slot 1's); null: every slot.
+export function mountWait(box, { kinds = null, slot = null, sel = null, c = null, now = () => Date.now(), every = 15e3, maxEvery = 120e3, storage = globalThis.localStorage } = {}) {
   if (box.__wait) return box.__wait;
   box.classList.add('td-wait');
   box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); box.setAttribute('data-tide-wait', '');
   let pub = null, items = [], timer = null, fails = 0, running = false, dead = false, shown = false, had = false;
-  const mine = (x) => !kinds || kinds.includes(x.kind);
+  const mine = (x) => (!kinds || kinds.includes(x.kind)) && (slot == null || Number(x.slot ?? 1) === Number(slot));
   const load = () => { items = pub ? liveWaits(readWaits(pub, storage), now()).filter(mine) : []; };
   function paint() {
     box.hidden = !items.length;
     // a wait found again after a reload is shown from where it is; when no box of the page has anything left, the animation ends
     const live = items.find((x) => !x.endedAt);
-    if (live && !shown) { shown = true; lunaShow(live.stage || (live.tx ? 'sent' : 'waiting'), { since: live.at }); }
+    if (live && !shown) { shown = true; lunaShow(live.stage || (live.tx ? 'sent' : 'waiting'), { since: live.at, kind: live.kind }); }
     if (had && !items.length && ![...(globalThis.document?.querySelectorAll?.('[data-tide-wait]') || [])].some((b) => !b.hidden && b !== box)) lunaStop();
     had = items.length > 0;
     box.dataset.stage = (items.find((x) => !x.endedAt) || items.at(-1) || {}).stage || (items.length ? 'sent' : '');
@@ -671,7 +672,7 @@ export function mountWait(box, { kinds = null, sel = null, c = null, now = () =>
         const next = stepWait(it, read, now());
         if (next.stage !== it.stage || !!next.stale !== !!it.stale || !!next.missing !== !!it.missing || (next.endedAt ?? null) !== (it.endedAt ?? null)) {
           patchWait(pub, it.id, { stage: next.stage, stale: next.stale, missing: next.missing, endedAt: next.endedAt ?? null, height: next.height, error: next.error }, storage);
-          if (next.stage !== it.stage) lunaShow(next.stage, { since: it.at });
+          if (next.stage !== it.stage) lunaShow(next.stage, { since: it.at, kind: it.kind });
         }
       }
       fails = down ? Math.min(fails + 1, 4) : 0;

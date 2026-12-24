@@ -132,7 +132,7 @@ if (band && canvas && steps.length) {
   };
   // Go private is a step of its own in the history, so the browser's Back shuts the card and does not leave the site (and front-route.js opens it again on a reload)
   let mine = !!history.state?.hx;                        // the step the page is on is that one: only leaving it shuts the card, which a link may have opened as well
-  hero?.querySelector('.hero-go [data-hx]')?.addEventListener('click', () => { if (!history.state?.hx) history.pushState({ hx: 1 }, ''); mine = true; });
+  for (const b of hero?.querySelectorAll('.hero-go [data-hx]') || []) b.addEventListener('click', () => { if (!history.state?.hx) history.pushState({ hx: 1 }, ''); mine = true; });
   const back = () => (history.state?.hx ? history.back() : shut());
   addEventListener('popstate', () => {
     const top = location.pathname === '/' && !location.hash, now = !!history.state?.hx;

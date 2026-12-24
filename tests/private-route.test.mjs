@@ -144,7 +144,7 @@ await check('what the page pins is what the keeper serves', () => {
 });
 
 await check('every host the route can use is in the CSP of every page that can carry it', () => {
-  const pages = ['index.html', 'spx/index.html', 'tac/index.html', 'sats/index.html', 'pay/eth/index.html'];
+  const pages = ['index.html', 'spx/index.html', 'pepe/index.html', 'tac/index.html', 'sats/index.html', 'pay/eth/index.html'];
   for (const pg of pages) {
     const html = frontPage(new URL(`../dapp/${pg}`, import.meta.url));
     const connect = (/http-equiv="Content-Security-Policy"[^>]*?connect-src([^;]*)/s.exec(html)?.[1] || '').split(/\s+/);

@@ -196,8 +196,8 @@ function picture(canvas, paint) {
 const root = document.documentElement;
 export function start() {
   const page = root.dataset.page;
-  // a page with a ground of its own (the SPX page, FACE) is left alone, as the shared palette leaves it
-  const own = page === 'spx' || !!document.querySelector('.sm-p a[href="/face/"][aria-current="page"]');
+  // a page with a ground of its own (the SPX, PEPE and BOLD pages, FACE) is left alone, as the shared palette leaves it
+  const own = page === 'spx' || page === 'pepe' || page === 'bold' || !!document.querySelector('.sm-p a[href="/face/"][aria-current="page"]');
   const front = !own && (!page || page === 'tac') && !!document.querySelector('#hx');
   const pieces = [];   // each piece is made again when the colour scheme changes, since its ink is the page's
   const ends = [];     // and taken away when the skin changes

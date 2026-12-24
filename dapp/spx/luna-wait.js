@@ -23,6 +23,17 @@ const STAGE = {
   landing:  { scene: 'land',  say: 'Your block is landing on Ethereum.' },
   done:     { scene: 'done',  say: 'Done. Your note is in the pool.' },
 };
+// what is in flight says its own words: an exit and a send are spends inside the pool (no Ethereum transaction of the reader's, no deposit),
+// so only their own lines replace the deposit's; a move ends as a deposit and keeps the deposit's words
+const WORDS = {
+  exit: { sending: 'Preparing your exit on this device…', proof: 'Exit proved here. Handing it to the leader…', sent: 'The leader has your exit.', accepted: 'The leader has your exit.',
+    waiting: 'Waiting for the leader to take your exit into a block.', done: 'Done. Your exit is in its payout box: press SETTLE to be paid.' },
+  send: { sending: 'Preparing your send on this device…', proof: 'Send proved here. Handing it to the leader…', sent: 'The leader has your send.', accepted: 'The leader has your send.',
+    waiting: 'Waiting for the leader to take your send into a block.', done: 'Done. It has reached that address inside the pool.' },
+};
+const TAGS = { exit: ['EXIT.SENT>>OK', 'EXIT.IN.BOX>>OK'], send: ['SEND.SENT>>OK', 'NOTE.SENT>>OK'], move: ['MOVE.SENT>>OK', 'NOTE.IN.POOL>>OK'] };
+const NOTES = { exit: 'Your exit is in its payout box.', send: 'It is at that address inside the pool.' };
+const sayOf = (inst, key) => (WORDS[inst.kind] && WORDS[inst.kind][key]) || STAGE[key].say;
 const ALIAS = { queue: 'waiting', queued: 'waiting', pending: 'waiting', leader: 'waiting', wait: 'waiting', prove: 'proving', land: 'landing', submitting: 'landing', landed: 'done', complete: 'done' };
 const SCENE = { send: { panels: ['send'] }, wait: { panels: ['wait'] }, prove: { panels: ['cook', 'stat', 'stk'], loop: true }, land: { panels: ['land'] }, done: { panels: ['done'] } };
 const ORDER = ['send', 'wait', 'cook', 'stat', 'stk', 'land', 'done'];
@@ -250,8 +261,9 @@ function go(inst, id, cut) {
   const sc = SCENE[inst.scene], first = !inst.panel;
   inst.panel = id; inst.idx = Math.max(0, (sc ? sc.panels : []).indexOf(id));
   const meta = PANEL[id], n = (inst.seen[id] = (inst.seen[id] ?? -1) + 1);
-  inst.tag.textContent = meta.tag;
-  inst.line.textContent = id === 'send' ? STAGE[inst.stage].say : meta.lines[n % meta.lines.length];
+  const tags = TAGS[inst.kind];
+  inst.tag.textContent = tags && id === 'send' ? tags[0] : tags && id === 'done' ? tags[1] : meta.tag;
+  inst.line.textContent = id === 'send' ? sayOf(inst, inst.stage) : id === 'done' && NOTES[inst.kind] ? NOTES[inst.kind] : meta.lines[n % meta.lines.length];
   inst.file.textContent = meta.file;
   inst.num.textContent = `${meta.n}/${ORDER.length}`;
   inst.screen.dataset.scene = inst.scene;
@@ -270,12 +282,12 @@ function render(inst) {
   const stepIdx = inst.steps.findIndex(([, ...scenes]) => scenes.includes(sc)), total = inst.steps.length;
   inst.root.querySelectorAll('.lw-steps li').forEach((li, i) => { li.dataset.s = i < stepIdx ? 'done' : i === stepIdx ? 'now' : 'todo'; li.querySelector('.lw-sr').textContent = i < stepIdx ? ', done' : i === stepIdx ? ', current step' : ', not yet'; if (i === stepIdx) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
   const waiting = sc === 'wait' || sc === 'prove' || sc === 'land';
-  const say = basic && waiting ? 'Waiting for your block to be proved and land on Ethereum.' : st.say;
+  const say = basic && waiting ? 'Waiting for your block to be proved and land on Ethereum.' : sayOf(inst, inst.stage);
   const eta = (basic ? waiting : (sc === 'wait' || sc === 'prove')) ? ETA : '';
   const paintStatus = () => { inst.status.innerHTML = `<b>STEP ${stepIdx + 1} OF ${total}</b><span class="lw-say"></span><span class="lw-eta"></span>`; inst.status.querySelector('.lw-say').textContent = say; inst.status.querySelector('.lw-eta').textContent = eta; };
   clearTimeout(inst.sayTm);
   if (inst.justShown) { inst.justShown = false; inst.sayTm = setTimeout(paintStatus, 120); } else paintStatus();
-  inst.note.textContent = sc === 'done' ? 'Your note is in the pool.' : 'It lands with the next block, proven and settled on Ethereum.';
+  inst.note.textContent = sc === 'done' ? (NOTES[inst.kind] || 'Your note is in the pool.') : 'It lands with the next block, proven and settled on Ethereum.';
   const panel = inst.forcePanel || (inst.rm ? RM_PANEL[sc] : SCENE[sc].panels[0]);
   go(inst, panel, inst.panel !== panel);
 }
@@ -355,13 +367,15 @@ const api = {
     if (!S) api.mount();
     if (!S) return false;
     const inst = S, st = STAGE[key], prevScene = inst.stage ? STAGE[inst.stage].scene : null;
-    const same = inst.stage === key && !opts.panel && !inst.forcePanel;
+    const same = inst.stage === key && !opts.panel && !inst.forcePanel && (!opts.kind || opts.kind === inst.kind);
     if (same) return true;
     if (!inst.t0 || prevScene === 'done' || !prevScene) {   // a new wait starts: a new random piece (unless the page fixed one)
       inst.t0 = opts.since > 0 && opts.since < Date.now() ? Number(opts.since) : Date.now(); inst.end = 0; inst.seen = {};   // `since`: when the wait really began (a reload)
       if (inst.started && !inst.fixed) { const id = randToken(inst, inst.piece); if (id) pick(inst, id); }
       inst.started = true;
+      inst.kind = opts.kind || 'join';   // a new wait is what the caller says it is (a deposit when it does not say)
     }
+    if (opts.kind) inst.kind = opts.kind;
     if (inst.root.hidden) {
       inst.justShown = true; inst.offscreen = false; inst.paused = !!document.hidden; if (inst.paused) inst.root.dataset.paused = '1'; else delete inst.root.dataset.paused;
       if (inst.io) { inst.io.unobserve(inst.root); inst.io.observe(inst.root); }

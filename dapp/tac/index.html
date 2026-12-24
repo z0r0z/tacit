@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=aa5e2069"></script>
+<script src="/front-route.js?cb=47ade52c"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=2301e27a">
+<link rel="modulepreload" href="/front/main.js?cb=2756a9fd">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -391,7 +391,7 @@ main:focus { outline: none; }
 /* the front page under the card: the farms and their APR, and of the pills only the airdrop's;
    the card's pool line waits for an amount, and its Bitcoin and Ethereum switch is the Swap tab's (Shield's From lists Bitcoin's coins) */
 :root:not([data-page]) #hx .swc:has(#amt:placeholder-shown) #homes:has(> .one) { display: none; }
-:root:not([data-page]) #hx:has([data-hxm="shield"][aria-selected="true"]) .swc:not(.atom):not(.btc) .mode { display: none; }
+:root:not([data-page]) #hx:has([data-hxm="shield"][aria-selected="true"]) .swc:not(.atom):not(.btc) .mode, html:not([data-page], [data-view], [data-sec]) #hx .swc:not(.atom):not(.btc) .mode { display: none; }
 /* the DeFi section's Swap: Bitcoin and ETH are swapped under Bridge (its BTC ⇄ ETH swap tab), so the card's chain switch is not shown here */
 html[data-sec="defi/swap"] #hx .swc:not(.atom):not(.btc) .mode { display: none; }
 /* Pay's Claim links tab: making the link is the one thing to do there, so its button is the solid one (TAC's page keeps it quiet, the second way under Send) */
@@ -618,11 +618,11 @@ html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom
    and fills in. The mark is taken off <html> at the visitor's first press in the card. The heights are the lane's own with its three rows (Market, Limits, Providers) at
    each width, signed out: measure them again when the lane changes (tests/front-promo.mjs holds them to it). */
 /* Shield on Starfish beta, the card past the promo: its drawn height, held from the first paint (front-route.js) until the card is drawn (front/main.js paintHx) */
-html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 703px; }
-@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 704px; } }
-@media (max-width: 483px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 721px; } }
-@media (max-width: 379px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 740px; } }
-@media (max-width: 322px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 777px; } }
+html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 643px; }
+@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 619px; } }
+@media (max-width: 483px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 637px; } }
+@media (max-width: 440px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 699px; } }
+@media (max-width: 322px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 771px; } }
 html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 696px; }
 @media (max-width: 640px) { html[data-hx-first="earn"] .hx:has(#hx-body) { min-height: min(900px, calc(100vh - 100px)); } }
 @media (max-width: 640px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 690px; } }
@@ -750,7 +750,24 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .hx #hx-alt .link, .hx .q a[data-link="farm"], .hx #hx-brl a, .hx #hx-lpl a { font-size: 12px; color: var(--mute); text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); transition: color .15s, text-decoration-color .15s; }
 .hx #hx-alt .link + .link { margin-left: 14px; }
 @media (hover: hover) { .hx #hx-alt .link:hover, .hx .q a[data-link="farm"]:hover, .hx #hx-brl a:hover, .hx #hx-lpl a:hover { color: var(--ink); text-decoration-color: currentColor; } }
-/* Shield on Starfish beta: the card's own From (the coin picker, six coins) and Into, and under the button what the V1 pool holds */
+/* Deposit, the front page's card: a title with the pools' total, the pools as chips (each with what it has paid), one amount, and under the button what the V1 pool holds */
+.hxd-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 17px 18px 13px; border-bottom: 1px solid var(--hair); }
+.hxd-h h2 { margin: 0; font: italic 400 22px/1 var(--serif); letter-spacing: -.01em; color: var(--ink); }
+.hxd-h p { min-height: 14px; margin: 0; font: 12px/14px var(--mono); color: var(--mute); text-align: right; }
+.hxd-b .hx-lead { display: none; }
+.hxd { margin: 0 0 12px; }
+.hxd-cs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.hxd-c { display: grid; grid-template: "ic sym" 17px "ic fig" 14px / 24px minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: center; min-width: 0; padding: 9px 10px; text-align: left; font: inherit; color: var(--ink); background: var(--field); border: 1px solid transparent; border-radius: 12px; cursor: pointer; transition: border-color .15s, background .15s; }
+.hxd-c .tk { grid-area: ic; width: 24px; height: 24px; }
+.hxd-c b { grid-area: sym; font: 500 14px/17px var(--sans); white-space: nowrap; }
+.hxd-c b i { margin-left: 5px; font: 500 9.5px/1 var(--mono); letter-spacing: .06em; font-style: normal; color: var(--mute); vertical-align: 1px; }
+.hxd-c small { grid-area: fig; font: 11.5px/14px var(--mono); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hxd-c[aria-checked="true"] { background: var(--card); border-color: var(--ink); }
+@media (hover: hover) { .hxd-c:hover { border-color: var(--hair-2); } .hxd-c[aria-checked="true"]:hover { border-color: var(--ink); } }
+.hxd-c:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+@media (max-width: 440px) { .hxd-c { grid-template: "ic" 24px "sym" 17px "fig" 14px / minmax(0, 1fr); row-gap: 4px; padding: 10px 8px 9px; } .hxd-c b { font-size: 13px; } .hxd-c small { font-size: 11px; } }
+@media (max-width: 340px) { .hxd-c { padding: 10px 6px 9px; } .hxd-c small { font-size: 10px; } .hxd-c b i { margin-left: 3px; } }
+.hx-sf1.has { color: var(--ink); }
 .hx-sf1 { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); color: var(--mute); font-size: 12.5px; line-height: 1.5; }
 .hx-sf1 p { margin: 2px 0; }
 .hx-sf1 b { color: var(--ink); font-weight: 500; }
@@ -1213,6 +1230,10 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
   & .as-l li { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   & .as-c { display: block; width: 150px; max-width: 100%; aspect-ratio: 1; margin-left: -8px; }
   & .as-l h3 { margin: 14px 0 0; font: 400 28px/1.1 var(--serif); letter-spacing: -.02em; }
+  & .as-th { margin: 72px 0 0; font: 500 13px/1.4 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); } & .as-th em { font-style: normal; text-transform: none; letter-spacing: 0; margin-left: 8px; }
+  & .as-l2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 56px; margin-top: 20px; }
+  & .as-l2 li { display: grid; grid-template-columns: 150px minmax(0, 1fr); column-gap: 24px; align-items: center; } & .as-l2 .as-c { grid-row: 1 / 4; margin: 0; } & .as-l2 h3 { margin: 0; }
+  & .as-apr { color: var(--ink); font-weight: 600; white-space: nowrap; }
   & .as-l h3 a { color: inherit; text-decoration: none; }
   & .as-l p { flex: 1; margin: 8px 0 12px; font: 400 14px/1.5 var(--sans); color: var(--mute); text-wrap: pretty; }
   & .as-l li > :is(a, button) { min-height: 36px; padding: 0; font: 500 14px/36px var(--sans); color: var(--ink); text-decoration: none; background: none; border: 0; cursor: pointer; }
@@ -1226,6 +1247,7 @@ html:not([data-page], [data-view], [data-sec], .mobile-home) {
     & .as-l li { display: grid; grid-template-columns: 92px minmax(0, 1fr); column-gap: 18px; padding: 16px 0; border-top: 1px solid var(--hair-2); }
     & .as-c { grid-row: 1 / 4; width: 92px; margin: 0; align-self: center; } & .as-l h3 { margin: 0; font-size: 25px; } & .as-l p { margin: 4px 0 2px; }
     & .as-l li > :is(a, button) { justify-self: start; min-height: 44px; }
+    & .as-th { margin-top: 40px; } & .as-th em { display: block; margin: 4px 0 0; } & .as-l2 li { grid-template-columns: 92px minmax(0, 1fr); }
   }
 }
 @media (prefers-color-scheme: light) { .as-c { filter: invert(1) hue-rotate(180deg) saturate(1.5) brightness(.72); } }
@@ -1267,22 +1289,31 @@ html:not([data-page], [data-view], [data-sec], .mobile-home, #_) {
   & .hero-due::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
   & .hero-due:hover { color: var(--ink); }
   & .hero > #hx:focus { outline: none; }
-  & .hero > #hx { grid-area: card; justify-self: end; align-self: start; margin-top: clamp(12px, 9svh, 96px); }      /* held by its top: a tab of another height must not move the tabs */
+  & .hero > #hx { grid-area: card; justify-self: end; align-self: start; margin-top: max(clamp(12px, 9svh, 96px), calc(50svh - 430px)); }      /* held by its top: a tab of another height must not move the tabs */
   & .hero > #hx-fback { grid-area: card; align-self: end; }
   &:not(.hx-on) .hero > :is(#hx, #hx-fback) { display: none; }
-  &.hx-on .hero-go .btn { display: none; } &.hx-on .hero-x { display: block; }
+  &.hx-on .hero-go .btn { display: none; } &.hx-on .hero-x { display: block; } &.hx-on .hero-pl { display: none; }
+  /* under the buttons: the pools open for deposits, each coin opening the card on it, and the two figures (front/main.js plHero) */
+  & .hero-pl { flex-basis: 100%; display: grid; gap: 4px; margin-top: 26px; font: 500 14px/1 var(--sans); }
+  & .hero-pl p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; margin: 0; }
+  & .hero-pl p > b { width: 74px; font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+  & .hero-pl button { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0; font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer; }
+  & .hero-pl button .tk { width: 18px; height: 18px; }
+  @media (hover: hover) { & .hero-pl button:hover { text-decoration: underline; text-underline-offset: 4px; } }
+  & .hero-pl-n { min-height: 16px; margin-top: 8px; font: 400 12px/16px var(--mono); color: var(--mute); }
   &.hx-turn .hero > #hx { animation: hx-turn .62s var(--ease) .38s backwards; }
   & .ld { height: calc(844vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
   @media (max-width: 820px) {
-    & .hero { grid-template: "words" auto "go" auto / minmax(0, 1fr); align-content: end; min-height: calc(100svh - 84px); padding-bottom: 152px; }
+    & .hero { grid-template: "words" auto "go" auto / minmax(0, 1fr); align-content: end; min-height: calc(100svh - 84px); padding-bottom: 74px; }
     & .hero h1 { font-size: clamp(46px, 13.4vw, 68px); } & .hero-t > .sub { margin-top: 12px; font-size: 16px; }
     & .hero-go { margin-top: 20px; } & .hero-go .btn { flex: 1; }
+    & .hero-pl { margin-top: 10px; gap: 0; } & .hero-pl p > b, & .hero-pl .hero-pl-n { display: none; } & .hero-pl p { gap: 0 14px; } & .hero-pl button { min-height: 34px; }
     &.hx-on .hero { grid-template: "go" auto "card" auto / minmax(0, 1fr); align-content: start; }
     &.hx-on .hero-t { display: none; } &.hx-on .hero-go { margin: 0 0 6px; } & .hero > #hx { justify-self: center; margin-top: 0; }
     & .ld { height: calc(748vh + var(--hero-h, 100svh - 84px)); margin-top: calc(-1 * var(--hero-h, 100svh - 84px)); }
   }
   @media (max-width: 820px) and (max-height: 760px) {
-    & .hero { padding-bottom: 134px; } & .hero h1 { font-size: 38px; } & .hero-t > .sub { margin-top: 8px; font-size: 15px; line-height: 1.4; } & .hero-go { margin-top: 14px; }
+    & .hero { padding-bottom: 68px; } & .hero-pl { margin-top: 4px; } & .hero h1 { font-size: 38px; } & .hero-t > .sub { margin-top: 8px; font-size: 15px; line-height: 1.4; } & .hero-go { margin-top: 14px; }
   }
 }
 @keyframes hx-turn { from { opacity: 0; transform: perspective(1400px) rotateY(-86deg) scale(.94); } 30% { opacity: 1; } to { opacity: 1; transform: perspective(1400px); } }
@@ -2961,6 +2992,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-spx" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="none" stroke="#56e3d0" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21.5L13.5 16.5L16.8 19.3L22.5 12" stroke-width="2.6"/><path d="M18.6 12H22.5V15.9" stroke-width="2.4"/></g></symbol>
+    <symbol id="tk-pepe" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 14.2a3.3 3.3 0 1 0 6.6 0a3.3 3.3 0 1 0 -6.6 0M16.2 14.2a3.3 3.3 0 1 0 6.6 0a3.3 3.3 0 1 0 -6.6 0" stroke="#5db443" stroke-width="2.2"/><path d="M13.2 14.6h.01M20.2 14.6h.01" stroke="#f4efe6" stroke-width="2.4"/><path d="M10.8 20.4Q16 23.6 21.2 20.4" stroke="#e0453a" stroke-width="2.4"/></g></symbol>
     <symbol id="tk-txbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M7 10.4 C 11.5 10.4, 12.5 16, 16 16 C 19.5 16, 20.5 21.6, 25 21.6" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 16.0 C 11.5 16.0, 12.5 16, 16 16 C 19.5 16, 20.5 16.0, 25 16.0" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/><path d="M7 21.6 C 11.5 21.6, 12.5 16, 16 16 C 19.5 16, 20.5 10.4, 25 10.4" fill="none" stroke="#f7931a" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="tk-teth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#627eea" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#627eea" stroke-width="2.4" stroke-linecap="round"/><path d="M14.8 17L19 17" stroke="#627eea" stroke-width="2.2" stroke-linecap="round"/></symbol>
     <symbol id="tk-cbtc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5" stroke-dasharray="2.4 1.4"/><g fill="none" stroke="#f7931a" stroke-linecap="round" stroke-linejoin="round"><path d="M16.4 8 L12.9 23 C 18.6 24 21 21.5 21 18.7 C 21 16 17.6 15.2 14.7 15.6" stroke-width="2.8"/><path d="M11.9 13.2 L18.4 11.5" stroke-width="2.4"/></g></symbol>
@@ -2978,6 +3011,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="tk-peth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5" stroke-dasharray="2.4 1.4"/><g fill="#8ea2f0"><path fill-opacity=".7" d="M16.3 7v6.6l5.6 2.5z"/><path d="M16.3 7L10.7 16.1l5.6-2.5z"/><path fill-opacity=".7" d="M16.3 20.4v4.5l5.6-7.8z"/><path d="M16.3 24.9v-4.5l-5.6-3.3z"/><path fill-opacity=".35" d="M16.3 19.4l5.6-3.3-5.6-2.5z"/><path fill-opacity=".7" d="M10.7 16.1l5.6 3.3v-5.8z"/></g></symbol>
     <symbol id="tk-dai" viewBox="0 0 32 32"><g fill="none" fill-rule="evenodd"><circle fill="#F4B731" fill-rule="nonzero" cx="16" cy="16" r="16"/><path d="M9.277 8h6.552c3.985 0 7.006 2.116 8.13 5.194H26v1.861h-1.611c.031.294.047.594.047.898v.046c0 .342-.02.68-.06 1.01H26v1.86h-2.08C22.767 21.905 19.77 24 15.83 24H9.277v-5.131H7v-1.86h2.277v-1.954H7v-1.86h2.277V8zm1.831 10.869v3.462h4.72c2.914 0 5.078-1.387 6.085-3.462H11.108zm11.366-1.86H11.108v-1.954h11.37c.041.307.063.622.063.944v.045c0 .329-.023.65-.067.964zM15.83 9.665c2.926 0 5.097 1.424 6.098 3.528h-10.82V9.666h4.72z" fill="#FFF"/></g></symbol><symbol id="tk-wsteth" viewBox="0 0 32 32"><g fill="none"><circle fill="#00A3FF" cx="16" cy="16" r="16"/><path d="M9.4 14.9l-.2.3c-2 3.1-1.6 7.3 1 9.8 1.6 1.5 3.6 2.4 5.7 2.4 0 0 0 0-6.5-12.5z" fill="#FFF"/><path opacity=".6" d="M16 18.6l-6.6-3.7c6.6 12.5 6.6 12.5 6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".6" d="M22.6 14.9l.2.3c2 3.1 1.6 7.3-1 9.8-1.6 1.5-3.6 2.4-5.7 2.4 0 0 0 0 6.5-12.5z" fill="#FFF"/><path opacity=".2" d="M16 18.6l6.6-3.7c-6.6 12.5-6.6 12.5-6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".2" d="M16 10.2v6.5l5.7-3.2-5.7-3.2z" fill="#FFF"/><path opacity=".6" d="M16 10.2l-5.7 3.2 5.7 3.2v-6.5z" fill="#FFF"/><path d="M16 4.8l-5.7 8.7 5.7-3.2V4.8z" fill="#FFF"/><path opacity=".6" d="M16 10.2l5.7 3.2-5.7-8.7v5.4z" fill="#FFF"/></g></symbol><symbol id="tk-usdc" viewBox="0 0 32 32"><g fill="none"><circle fill="#2775CA" cx="16" cy="16" r="16"/><g fill="#FFF"><path d="M20.022 18.124c0-2.124-1.28-2.852-3.84-3.156-1.828-.243-2.193-.728-2.193-1.578 0-.85.61-1.396 1.828-1.396 1.097 0 1.707.364 2.011 1.275a.458.458 0 00.427.303h.975a.416.416 0 00.427-.425v-.06a3.04 3.04 0 00-2.743-2.489V9.142c0-.243-.183-.425-.487-.486h-.915c-.243 0-.426.182-.487.486v1.396c-1.829.242-2.986 1.456-2.986 2.974 0 2.002 1.218 2.791 3.778 3.095 1.707.303 2.255.668 2.255 1.639 0 .97-.853 1.638-2.011 1.638-1.585 0-2.133-.667-2.316-1.578-.06-.242-.244-.364-.427-.364h-1.036a.416.416 0 00-.426.425v.06c.243 1.518 1.219 2.61 3.23 2.914v1.457c0 .242.183.425.487.485h.915c.243 0 .426-.182.487-.485V21.34c1.829-.303 3.047-1.578 3.047-3.217z"/><path d="M12.892 24.497c-4.754-1.7-7.192-6.98-5.424-11.653.914-2.55 2.925-4.491 5.424-5.402.244-.121.365-.303.365-.607v-.85c0-.242-.121-.424-.365-.485-.061 0-.183 0-.244.06a10.895 10.895 0 00-7.13 13.717c1.096 3.4 3.717 6.01 7.13 7.102.244.121.488 0 .548-.243.061-.06.061-.122.061-.243v-.85c0-.182-.182-.424-.365-.546zm6.46-18.936c-.244-.122-.488 0-.548.242-.061.061-.061.122-.061.243v.85c0 .243.182.485.365.607 4.754 1.7 7.192 6.98 5.424 11.653-.914 2.55-2.925 4.491-5.424 5.402-.244.121-.365.303-.365.607v.85c0 .242.121.424.365.485.061 0 .183 0 .244-.06a10.895 10.895 0 007.13-13.717c-1.096-3.46-3.778-6.07-7.13-7.162z"/></g></g></symbol>
     <symbol id="tk-usdt" viewBox="0 0 32 32"><g fill="none" fill-rule="evenodd"><circle cx="16" cy="16" r="16" fill="#26A17B"/><path fill="#FFF" d="M17.922 17.383v-.002c-.11.008-.677.042-1.942.042-1.01 0-1.721-.03-1.971-.042v.003c-3.888-.171-6.79-.848-6.79-1.658 0-.809 2.902-1.486 6.79-1.66v2.644c.254.018.982.061 1.988.061 1.207 0 1.812-.05 1.925-.06v-2.643c3.88.173 6.775.85 6.775 1.658 0 .81-2.895 1.485-6.775 1.657m0-3.59v-2.366h5.414V7.819H8.595v3.608h5.414v2.365c-4.4.202-7.709 1.074-7.709 2.118 0 1.044 3.309 1.915 7.709 2.118v7.582h3.913v-7.584c4.393-.202 7.694-1.073 7.694-2.116 0-1.043-3.301-1.914-7.694-2.117"/></g></symbol>
+    <symbol id="tk-bold" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M12 9.5v13M12 9.5h4.6a3.1 3.1 0 0 1 0 6.2H12M12 15.7h5.4a3.4 3.4 0 0 1 0 6.8H12" fill="none" stroke="#7aa7ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="c-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path transform="translate(16 16) scale(.74) translate(-16.3 -16.6)" fill="#f7931a" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
     <symbol id="c-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="#8ea2f0" transform="translate(16 16) scale(1.05) translate(-16.3 -16)"><path fill-opacity=".7" d="M16.3 7v6.6l5.6 2.5z"/><path d="M16.3 7L10.7 16.1l5.6-2.5z"/><path fill-opacity=".7" d="M16.3 20.4v4.5l5.6-7.8z"/><path d="M16.3 24.9v-4.5l-5.6-3.3z"/><path fill-opacity=".35" d="M16.3 19.4l5.6-3.3-5.6-2.5z"/><path fill-opacity=".7" d="M10.7 16.1l5.6 3.3v-5.8z"/></g></symbol>
     <symbol id="c-base" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><circle cx="16" cy="16" r="6.6" fill="#3c78ff"/></symbol>
@@ -3196,8 +3230,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <button type="button" class="btn" data-hx="shield">Go private</button><button type="button" class="btn ghost" id="hero-how">How it works</button>
       <button type="button" class="hero-x" id="hero-x">← Back</button>
       <button type="button" class="hero-due" id="hero-due" hidden></button>
+      <div class="hero-pl" id="hero-pl" role="group" aria-label="Pools open for deposits">
+        <p data-plr="sf"><b>Starfish</b><button type="button" data-hx="pool:eth"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</button><button type="button" data-hx="pool:tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button><button type="button" data-hx="pool:dai"><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg>DAI</button><button type="button" data-hx="pool:wsteth"><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg>wstETH</button></p>
+        <p data-plr="tide"><b>Tide Pool</b><button type="button" data-hx="pool:spx"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg>SPX</button><button type="button" data-hx="pool:pepe"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg>PEPE</button><button type="button" data-hx="pool:bold"><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg>BOLD</button></p>
+        <p class="hero-pl-n num" id="hero-pl-n"></p>
+      </div>
     </div>
-    <section class="hx" id="hx" aria-label="Shield, swap, send, earn, withdraw, bridge or borrow"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
+    <section class="hx" id="hx" aria-label="Deposit into Starfish or the Tide Pool"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
     <p class="fback" id="hx-fback" hidden></p>
   </section>
 
@@ -3247,6 +3286,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <li><canvas class="as-c" data-coin="cbtc" aria-hidden="true"></canvas><h3>cBTC</h3><p>Your bitcoin, private on Ethereum. You keep the only key.</p><button type="button" data-hx="borrow:cbtc">Lock BTC <span aria-hidden="true">→</span></button></li>
       <li><canvas class="as-c" data-coin="cusd" aria-hidden="true"></canvas><h3>cUSD</h3><p>A dollar borrowed against your bitcoin.</p><button type="button" data-hx="borrow:cusd">Borrow cUSD <span aria-hidden="true">→</span></button></li>
       <li data-tile="txbtc"><canvas class="as-c" data-coin="txbtc" aria-hidden="true"></canvas><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
+    </ul>
+    <h3 class="as-th">In the Tide Pool <em>the quantum-resistant privacy pool for liquidity</em></h3>
+    <ul class="as-l as-l2">
+      <li><canvas class="as-c" data-coin="spx" aria-hidden="true"></canvas><h3><a href="/spx/" title="The SPX privacy pool">SPX</a></h3><p>SPX/ETH liquidity in the Tide Pool: private, and paid on every spend and exit. <b class="as-apr" data-tide-apr="1"></b></p><a href="/spx/">Enter the SPX pool <span aria-hidden="true">→</span></a></li>
+      <li><canvas class="as-c" data-coin="pepe" aria-hidden="true"></canvas><h3><a href="/pepe/" title="The PEPE privacy pool">PEPE</a></h3><p>PEPE/ETH liquidity in the Tide Pool: private, and paid on every spend and exit. <b class="as-apr" data-tide-apr="2"></b></p><a href="/pepe/">Enter the PEPE pool <span aria-hidden="true">→</span></a></li>
     </ul>
   </section>
 
@@ -3465,8 +3509,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=2301e27a"></script>
-<script type="module" src="/lander/lander.js?cb=8375b342"></script>
+<script type="module" src="/front/main.js?cb=2756a9fd"></script>
+<script type="module" src="/lander/lander.js?cb=632be910"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
 <script type="module" src="/front/coins.js?cb=c154378e"></script>
