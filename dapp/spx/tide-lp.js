@@ -233,6 +233,22 @@ export function refOf(paid, landedAt) {
 export async function quoteAt(c, slot, amount, kind, ref, sel) {
   return asWord(await c.rpc('eth_call', [{ to: slot.zap, data: `0x${sel.quoteOut}${word(amount)}${word(kind)}` }, tagOf(ref)]));
 }
+/// The units whose exit to the slot's token pays about `want` (its base units) now, out of at most `max`: rounded up, so the figure is met at the price read. The quote bends down as the
+/// amount grows (the swap's own price move), so a straight line from nothing always lands at or over `want`, and each pass closes in on it. -> { units (null: `max` pays less), gets, most }
+export async function unitsForToken({ c, slot, want, max, sel }) {
+  const { ref } = await refBlock(c), w = BigInt(want), quote = (u) => quoteAt(c, slot, u * UNIT, KIND.token, ref, sel);
+  const most = max > 0n ? await quote(BigInt(max)) : 0n;
+  if (w <= 0n || most < w) return { units: null, gets: 0n, most };
+  let units = BigInt(max), gets = most;
+  for (let i = 0; i < 5; i++) {
+    const u = (units * w + gets - 1n) / gets;
+    if (u >= units || u <= 0n) break;
+    const g = await quote(u);
+    if (g < w) break;
+    units = u; gets = g;
+  }
+  return { units, gets, most };
+}
 async function boxCodeHashOf(c, slot, sel) { return '0x' + asWord(await c.read(slot.exitBoxes, `0x${sel.boxCodeHash}`)).toString(16).padStart(64, '0'); }
 
 /// What a leave will do, from reads only: the reference block, the payout the wallet keeps it in (`trim(units, REF_MOD, residue)`, the wallet's `exitTrim` for the slot), the
@@ -587,7 +603,7 @@ export async function positions({ c, dep, slots, balances, sel }) {
 
 // ---- where a deposit or an exit is: the stage model --------------------------------------------------------------------------------------------
 // From real state only: the node's receipt of the spend (queued, building, landed, refused), Ethereum's `height()`, and the deposit's own transaction. It promises no time: the one
-// range said ("usually 5 to 40 minutes") is of proving. A page hands each stage change to `globalThis.lunaWait?.show(stage)` (the animation, made apart), and keeps the stage text
+// range said ("usually 5 to 20 minutes", the leaders' built-to-landed times of 12-23/24) is of proving. A page hands each stage change to `globalThis.lunaWait?.show(stage)` (the animation, made apart), and keeps the stage text
 // in an element with role="status" aria-live="polite".
 export const STAGES = Object.freeze(['sent', 'waiting', 'proving', 'landing', 'done']);
 const ENDED = new Set(['done', 'refused', 'reverted']);
@@ -603,6 +619,9 @@ export function waitStage(item, read = {}, last = null) {
   if (r?.status === 'building') return { stage: Number.isFinite(h) && Number(r.expectedHeight) > 0 && h >= Number(r.expectedHeight) ? 'landing' : 'proving' };
   // a deposit's spend is with the node before its transaction is out: until Ethereum has mined that, the deposit is still being sent
   if (item.tx && read.tx !== 'mined') return { stage: 'sent' };
+  // the node lists it (and its deposit is mined): the leader builds its next block as soon as its prover is free, and the node names no build
+  // apart from a landing, so from here it is the block being proved
+  if (r?.status === 'queued') return { stage: 'proving' };
   return { stage: 'waiting', ...(r?.status === 'missing' ? { missing: true } : {}) };
 }
 /// The item as it stands after `read`: its stage, whether the reading is stale, and when it ended (kept for WAIT_SHOW_MS). Never mutates.
@@ -654,7 +673,7 @@ export function waitText(stage, { kind = 'join', error = '', stale = false, miss
   const base = {
     sent: 'Sent. Waiting for Ethereum to confirm it.',
     waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : 'If no block takes your deposit in, it can be sent back to your wallet after 7 days.'}` : 'Confirmed. Waiting for the leader to pick it up.',
-    proving: 'The leader is proving the block that takes it in. This usually takes 5 to 40 minutes.',
+    proving: 'The leader has it and is proving the block that takes it in. This usually takes 5 to 20 minutes.',
     landing: 'Proved. The block is landing on Ethereum.',
     done: kind === 'exit' ? 'Landed on Ethereum. Settle it below to be paid.' : kind === 'send' ? 'Landed on Ethereum. It has reached that address inside the pool.' : 'Landed on Ethereum. It is in the pool and shows in your balance.',
     reverted: 'Ethereum refused the transaction, so nothing moved. Only the network fee was spent.',

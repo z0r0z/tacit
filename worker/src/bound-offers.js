@@ -96,6 +96,9 @@ export function makeBoundOffers(deps) {
     // the seller asks no more per unit than the buyer bid: priceSats / amount <= bid_price_sats / bid_amount_base
     if (BigInt(o.priceSats) * BigInt(wt.bid_amount_base) > BigInt(wt.bid_price_sats) * amount) return jsonResponse({ error: 'the offer asks more per unit than the bid pays' }, 409, cors);
     const id = bytesToHex(msg);
+    // the same signed offer sent again answers with it as it stands: a cancelled or filled one stays that way
+    const had = await env.REGISTRY_KV.get(boundOfferKey(network, asset, id), 'json');
+    if (had) return had.status === 'open' ? jsonResponse({ ok: true, id, offer: had }, 200, cors) : jsonResponse({ error: `the offer is ${had.status}` }, 409, cors);
     const rec = { id, ...o, bid_id: bidId, owner_pubkey: ownerPub, expiry, sig, status: 'open', created_at: t };
     await env.REGISTRY_KV.put(boundOfferKey(network, asset, id), JSON.stringify(rec), { expirationTtl: Math.max(60, expiry - t + 86400) });
     return jsonResponse({ ok: true, id, offer: rec }, 200, cors);
@@ -129,7 +132,7 @@ export function makeBoundOffers(deps) {
     const sig = String(body.sig ?? '').toLowerCase();
     if (!H(128).test(sig) || !verifySchnorr(hexToBytes(sig), boundOfferCancelMsg(network, asset, id), hexToBytes(rec.sellerXonly))) return jsonResponse({ error: 'invalid cancel signature' }, 403, cors);
     if (rec.status !== 'open') return jsonResponse({ error: `the offer is ${rec.status}` }, 409, cors);
-    await env.REGISTRY_KV.put(boundOfferKey(network, asset, id), JSON.stringify({ ...rec, status: 'cancelled', cancelled_at: now() }), { expirationTtl: 86400 });
+    await env.REGISTRY_KV.put(boundOfferKey(network, asset, id), JSON.stringify({ ...rec, status: 'cancelled', cancelled_at: now() }), { expirationTtl: Math.max(60, Number(rec.expiry || 0) - now() + 86400) });
     return jsonResponse({ ok: true }, 200, cors);
   }
 

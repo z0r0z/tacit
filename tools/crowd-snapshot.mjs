@@ -540,6 +540,7 @@ const FRONT = join(ROOT, 'dapp', 'index.html');
 // pages made from the front page and its app views leave it out as they do the rest
 const cwTile = (key, art, n, words) => `    <li><a href="/crowd/#${key}"><span class="cw-art" aria-hidden="true">${art}</span><b>${n}</b><span class="cw-w">${words}</span></a></li>`;
 const logos = ['src-co.svg', 'dnzn-labs.png'].map((f) => ({ src: asset(`/crowd/logos/${f}`) }));
+const keys = [282, 281, 280, 279, 278].map((i) => ({ src: asset(`/crowd/art/key-${i}.svg`) }));      // a mark each for five contributions to the Praxis ceremony, drawn once from the contribution's hash
 const front = `<section class="sx pi cw" aria-labelledby="cw-h">
   <div class="cw-h"><h2 id="cw-h">Community</h2><a href="/crowd/">${num(crowd)} in the crowd →</a></div>
   <ul class="cw-l">
@@ -547,6 +548,7 @@ ${[
     cwTile('code', pics(avatars.slice(0, 5), 36), num(attr('people')), 'GitHub contributors'),
     cwTile('nodes', pics(logos, 36), num(logos.length), 'nodes: SRC CO and DNZN LABS'),
     cwTile('swarm', pics(zorgs, 36), num(attr('swarm')), 'in the prover swarm'),
+    cwTile('ceremonies', pics(keys, 36), num(attr('praxis') + attr('closed')), 'ceremony contributions'),
     cwTile('nfts', pics(zombis, 36), num(attr('nfts')), 'NFT wearers'),
   ].join('\n')}
   </ul>

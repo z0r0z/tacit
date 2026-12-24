@@ -37,6 +37,7 @@ export const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
 export const MILADY = '0x5Af0D9827E0c53E4799BB226655A1de152A425a5';        // Milady Maker: 10,000 cards, ids 0 to 9999, pictures on its own web server
 export const AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c';          // Project AEON: 3,333 cards, ids 1 to 3333, pictures pinned to IPFS
 export const FACE = '0x000000EfFDC3c95de4385781007BB89467182050';          // FACE Contributors: the vanity-address sale's own cards (VanityTacSale), one for each address that bought, ids 1 up, pictures on chain
+export const HABIT = '0xcbd7eee922ae52f536ac0589e0f8d768975e5649';        // Bad Habits: 1,000 nuns, ids 1 to 1000 (only the minted ones exist), pictures on chain
 export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
 export const HYBRID_OFFSET = 1000000n;            // a Zorgified Zombi's id is this plus the id of the zOrg it wears
 export const UNIT = 10n ** 10n;                   // the pool's grain for TAC and ETH: every price is a whole number of these
@@ -53,6 +54,7 @@ export const COLLECTIONS = [
   { address: MILADY, key: 'milady', name: 'Milady Maker', first: 0, last: 9999 },
   { address: AEON, key: 'aeon', name: 'Project AEON', first: 1, last: 3333 },
   { address: FACE, key: 'face', name: 'FACE Contributors', first: 1, last: 1000 },   // (a scan for a holder's cards reads ids up to `last`; the holdings API reads the logs, so it finds any id)
+  { address: HABIT, key: 'habit', name: 'Bad Habits', first: 1, last: 1000 },
 ];
 // Collections that are never scanned by id (a holder's tokens come from Blockscout, each checked against the contract's own ownerOf): the vanity-address market (VanityMarket,
 // philogy's CREATE3 address tokens: a token is the right to deploy any contract to one address, its picture drawn from the address itself), the two name services whose ids are
@@ -392,12 +394,13 @@ export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['normies', 'Normies'], ['wns', '.wei'], ['gns', '.gwei'], ['vanity', 'Addresses']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['habit', 'Bad Habits'], ['normies', 'Normies'], ['wns', '.wei'], ['gns', '.gwei'], ['vanity', 'Addresses']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
   if (sameAddress(collection, MILADY)) return 'milady';
   if (sameAddress(collection, AEON)) return 'aeon';
   if (sameAddress(collection, FACE)) return 'face';
+  if (sameAddress(collection, HABIT)) return 'habit';
   if (sameAddress(collection, VANITY_MARKET)) return 'vanity';
   if (sameAddress(collection, NORMIES)) return 'normies';
   if (sameAddress(collection, WNS)) return 'wns';
@@ -416,6 +419,7 @@ export function cardName(collection, tokenId) {
   if (k === 'milady') return `Milady #${id}`;
   if (k === 'aeon') return `AEON #${id}`;
   if (k === 'face') return `FACE #${id}`;
+  if (k === 'habit') return `Bad Habits #${id}`;
   if (k === 'vanity') return 'Vanity address';
   if (k === 'normies') return `Normie #${id}`;
   if (k === 'wns') return '.wei name';
