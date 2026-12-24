@@ -12,12 +12,14 @@
 //   open     true for a part that is no contract of ours and is in use already: its label is always the link
 //   tile     its line under "What you can hold": what it says, and the link it has until it is live
 export const PARTS = {
+  // Starfish IS V2's pool for ETH, TAC, DAI and wstETH, and is live; `pool` is the one txBTC and Tacit's own assets go into (contracts/poolv2), which is not
+  starfish: { name: 'Starfish', address: '0x000000000000001a8f86d612db457d7c0252a282', page: '/starfish/', word: 'Live' },
+  // the Tide Pool is Starfish's design holding liquidity (dapp/spx/tide.js has its addresses); its way in from here is TAC's own slot
+  tide: { name: 'Tide Pool', address: '0x0000000042f1e6b752c846853c337fa0d767004d', page: '/tac/tide/', word: 'Live' },
   txbtc: { name: 'txBTC', address: null, page: null, word: 'Live',
     tile: { text: 'Bitcoin that Ethereum programs can hold.', until: ['Try the demo', '/praxis/signet/'] } },
   bridge: { name: 'V2 bridge', address: null, page: null, word: 'Live' },
   pool: { name: 'Bitcoin pool', address: null, page: null, word: 'Live' },
-  // Starfish IS V2's pool for ETH, TAC, DAI and wstETH, and is live; `pool` is the one txBTC and Tacit's own assets go into (contracts/poolv2), which is not
-  starfish: { name: 'Starfish', address: '0x000000000000001a8f86d612db457d7c0252a282', page: '/starfish/', word: 'Live' },
   taxis: { name: 'Taxis', address: null, page: '/taxis/', word: 'Demos', open: true },
 };
 

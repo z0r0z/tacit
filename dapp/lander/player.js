@@ -2,13 +2,13 @@
 // on the story's clock; the picture runs to that moment, eased. While the page is still it drifts, slowly and as smoothly as it
 // moves, at half the frames once it has been left alone for a while, and only where a frame is cheap. It runs in a worker where the browser lets a canvas be drawn off the page, and on the page where it cannot.
 import { createStage } from "/starfish/glyph/engine.js?cb=ab298180";
-import { lander } from "/lander/scene.js?cb=e923e344";
-import { STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/clock.js?cb=7cd1833f";
+import { lander } from "/lander/scene.js?cb=c78e9c28";
+import { STILLS, STEP, T, LEAD, TAIL, clockAt } from "/lander/clock.js?cb=223362fc";
 
-const ACCENT = "155,208,176", MOST = 3000;           // MOST: the most device pixels across that are drawn
-const FINE = [0.5, 2 / 3, 0.8], SLOW = [24, 45], CELL = 4;              // the glyph cell, finest first, against the one Starfish's clips use; and the fewest device pixels across one may have, or its glyph is a smudge
-const EASE = 11;                                     // how quickly the picture catches up with the scroll, per second: in two steps, so it starts and stops softly too
-const IDLE = 20;                                     // seconds of stillness after which the drift is drawn at half the frames
+const ACCENT = "155,208,176", MOST = 2400;           // MOST: the most device pixels across that are drawn
+const FINE = [2 / 3, 0.8, 1], SLOW = [24, 36], CELL = 4;              // the glyph cell, finest first, against the one Starfish's clips use; and the fewest device pixels across one may have, or its glyph is a smudge
+const EASE = 17;                                     // how quickly the picture catches up with the scroll, per second: in two steps, so it starts and stops softly too
+const IDLE = 4;                                      // seconds of stillness after which the drift is drawn at half the frames
 const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : (fn) => setTimeout(() => fn(performance.now()), 16);
 
 let canvas = null, width = 0, height = 0, ratio = 1, narrow = false, top = 0, right = 0, still = false, near = false, drift = false;
@@ -61,7 +61,8 @@ function frame(ms) {
   const turning = away !== (open ? 1 : 0);
   if (turning) away = open ? Math.min(1, away + dt / 0.42) : Math.max(0, away - dt / 0.55);
   scene.live.away = away;
-  const moving = phase !== end || turning, drifts = drift && cost < 24;
+  // behind the open card there is nothing of it to see but the dark going by: that holds still
+  const moving = phase !== end || turning, drifts = drift && cost < 24 && !(open && away === 1 && phase < -0.25);
   scene.live.v += ((phase - was) / dt - scene.live.v) * 0.25;
   if (drifts) scene.live.s += dt;
   rested = moving ? 0 : rested + dt;
