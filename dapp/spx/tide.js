@@ -48,7 +48,8 @@ const MAINNET = {
       zap: '0x000000cedfcb50ffff83c49061a90233f0f18128', wrapper: '0x0000004e95b6bd00d318551d91a879d0c0cd06e5', exitBoxes: '0x00000021b7aab53dd3f32950aadc6079bf681a53', lpZap: '0x3cf1ed7efb6813bac6f95775019405d2216fffa4' },
     2: { key: 'pepelp', name: 'PEPE/ETH', advertised: false, tokenSymbol: 'PEPE', tokenDecimals: 18, token: '0x6982508145454ce325ddbe47a25d4ec3d2311933', pair: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f',
       zap: '0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1', wrapper: '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f', exitBoxes: '0x00000061df62aa831bc4371bb4ff63fe21f72f1c', lpZap: '0x85d9358307227013db13384490f60463238aad5c' },
-    3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d' },
+    3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d',
+      lpZap: '0xf6d8865e00949fee287d2d2c5940cbd2363ed1eb' },   // slot 3's LpDepositZap (12-24, verified): BOLD by its own permit; the slot's token is BOLD itself
     4: { key: 'taclp', name: 'TAC/ETH', advertised: false, tokenSymbol: 'TAC', tokenDecimals: 18, tokenPlaces: 2, token: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', pool: '0x0155358241411db868ba714ae7c83a27087e3d6e',
       zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5' },
   },
@@ -334,7 +335,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=87594ca4')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=eb36aab0')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -349,7 +350,7 @@ export function loadWallet(host) {
         payTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap && x.token).map(([k, x]) => [k, x.token])),
         // the LpDepositZap of each slot that has one, and the LP token it takes (the pair, or the Precision pool)
         lpZaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.lpZap).map(([k, x]) => [k, x.lpZap])),
-        lpTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.lpZap && (x.pool || x.pair)).map(([k, x]) => [k, x.pool || x.pair])), deadEnds: deadEnds() },
+        lpTokens: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.lpZap && (x.pool || x.pair || x.token)).map(([k, x]) => [k, x.pool || x.pair || x.token])), deadEnds: deadEnds() },
       keccak: d.keccak_256,
       owner: () => host.address(),
       read: c.read,

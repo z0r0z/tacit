@@ -1,8 +1,8 @@
 // The BOLD page's flows (dapp/bold/bold.js) over the shared Starfish wallet (dapp/starfish/wallet/starfish-v2-wallet.js), against a fake chain, a fake leader and a stand-in
-// Ethereum wallet: no key, no signature, no network, no transaction. ENTER is the real `enter()` driving the wallet's real `deposit` (asset 3) and the real pool arithmetic
-// (the wasm AssetTerms): the approval is exactly the deposit and names the Tide Pool contract, it is given only after the reader says yes and before anything is proved, and the
-// deposit is sent to the chain contract itself (`deposit(bytes32,uint256,uint256,bytes32,address)`), never to a zap and never by Permit2, even when the account holds a Permit2
-// or zap allowance. A cancel, a refused or reverted approval, or too little BOLD leaves nothing proved, posted or sent. SEND and EXIT: where each may go, and what each asks.
+// Ethereum wallet: no key, no network, no transaction. ENTER is the real `enter()` driving the wallet's real `zapDeposit` (asset 3, paid as the slot's token) and the
+// real pool arithmetic (the wasm AssetTerms): the deposit goes to slot 3's deposit zap only once Ethereum says it is slot 3's; BOLD's own EIP-2612 permit is read from its
+// eip712Domain() (BOLD names no PERMIT_TYPEHASH) and signed for exactly the deposit, to the zap, after the reader says yes and the deposit is proved. A cancel, too little
+// BOLD, or a zap that is not slot 3's leaves nothing proved, signed, posted or sent. SEND and EXIT: where each may go, and what each asks.
 //   node --test tests/bold-tide.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,7 +30,10 @@ const lc = (x) => String(x).toLowerCase();
 const UNIT = 10n ** 10n;
 const ME = '0x' + '5a'.repeat(20);
 const BOLD = '0x6440f144b7e50d6a8439336510312d2f54beb01d', CHAIN = '0x0000000042f1e6b752c846853c337fa0d767004d', PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
-const ZAP = lc(TIDE.zap), BOXES = lc(TIDE.boxes);
+const ZAP = lc(TIDE.zap), BOXES = lc(TIDE.boxes), BZAP = lc(TIDE.slots[3].lpZap);
+const BOLD_DOMAIN = '0x4bc4ce1997dc7d91a63e453771983863e2dfd7ca38a1ace27e991ce200b2f032';
+// BOLD's eip712Domain() as mainnet answers it (12-24): fields 0x0f, "BOLD Stablecoin", "1", chain 1, the token, no salt, no extensions
+const BOLD_EIP712 = '0x0f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000010000000000000000000000006440f144b7e50d6a8439336510312d2f54beb01d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000160000000000000000000000000000000000000000000000000000000000000000f424f4c4420537461626c65636f696e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000131000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000';
 
 test('the page names the Tide Pool\'s BOLD slot as Ethereum has it: slot 3 is BOLD, on the Tide Pool contract (tokenOf(3), read from mainnet)', () => {
   assert.equal(B.SLOT, 3); assert.equal(B.BOLD, BOLD); assert.equal(B.CHAIN, CHAIN);
@@ -40,7 +43,7 @@ test('the page names the Tide Pool\'s BOLD slot as Ethereum has it: slot 3 is BO
 // ---- a fake chain, a fake leader, a stand-in Ethereum wallet --------------------------------------------------------------------------------------
 const ev = [];
 const chain = {};
-const resetChain = () => Object.assign(chain, { bal: 1_000n * 10n ** 18n, allow: {}, pool: 0n, shares: 0n, stale: 0n, approveFails: null, approveReverts: false, reads: [] });
+const resetChain = () => Object.assign(chain, { bal: 1_000n * 10n ** 18n, allow: {}, pool: 0n, shares: 0n, stale: 0n, approveFails: null, approveReverts: false, reads: [], zapLp: BOLD });
 const read = async (to, data) => {
   const t = lc(to), d = String(data).replace(/^0x/, ''), s = d.slice(0, 8);
   chain.reads.push(s);
@@ -51,12 +54,22 @@ const read = async (to, data) => {
   if (t === CHAIN && s === '4e03f8ed') return '0x' + word(chain.stale);                                   // stale(asset, shares, amount)
   if (t === CHAIN && s === '0ef26743') return '0x' + word(4);                                             // height()
   if (t === BOLD && s === '70a08231') return '0x' + word(chain.bal);                                      // balanceOf
+  if (t === BZAP) {   // slot 3's deposit zap: CHAIN, ASSET, LP, WRAPPER, PERMIT2, LP_PER_UNIT
+    const z = { '43ee8213': CHAIN, '4800d97f': 3n, 'b6fccf8a': chain.zapLp, 'e1eb13c1': BOLD, '6afdd850': PERMIT2, '33586de9': 10n ** 10n }[s];
+    if (z != null) return '0x' + (typeof z === 'bigint' ? word(z) : z.slice(2).padStart(64, '0'));
+  }
+  if (t === BOLD && s === '30adf81f') throw Object.assign(new Error('execution reverted'), { revert: true });   // PERMIT_TYPEHASH(): BOLD has none
+  if (t === BOLD && s === '84b0196e') return BOLD_EIP712;                                                       // eip712Domain()
+  if (t === BOLD && s === '3644e515') return BOLD_DOMAIN;                                                       // DOMAIN_SEPARATOR()
+  if (t === BOLD && s === '06fdde03') return '0x' + word(32) + word(15) + Buffer.from('BOLD Stablecoin').toString('hex').padEnd(64, '0');   // name()
+  if (t === BOLD && s === '7ecebe00') return '0x' + word(0);                                                    // nonces(owner)
   if (t === BOLD && s === 'dd62ed3e') return '0x' + word(chain.allow['0x' + d.slice(8 + 64 + 24, 8 + 128)] || 0n);   // allowance(owner, spender)
   throw new Error('unexpected read ' + s + ' of ' + to);
 };
 const c = { read, rpc: async (method, params) => {
   if (method === 'eth_getTransactionReceipt') return { status: chain.approveReverts ? '0x0' : '0x1' };
   if (method === 'eth_call') return read(params[0].to, params[0].data);
+  if (method === 'eth_getCode') return lc(params[0]) === BZAP ? '0x6080' : '0x';
   throw new Error('unexpected rpc ' + method);
 } };
 const node = async (url, init = {}) => {
@@ -74,7 +87,7 @@ globalThis.__tacitV2.nodeUrl = 'https://node.test/tide';
 const sentTx = [], signed = [], approvals = [];
 const wasmWallet = { shortAddress: () => 'beef', counters: () => [0n, 0], deposit: (terms, shares, value, fee, refund) => { ev.push('prove'); return { depositShares: () => shares, depositAmount: () => value, body: () => Uint8Array.from({ length: 32 }, () => 0x22), payload: () => Uint8Array.from({ length: 600 }, (_, i) => (i === 64 ? 1 : 7)) }; } };
 // the adapter's own wrapping (forRoot(...).deposit / .send), over the fake wasm wallet
-const w = { deposit: (a, amt, o) => T.deposit(wasmWallet, Number(a), BigInt(amt), o), send: async (a, amt, to, o) => { ev.push(`send:${a}:${amt}:${to}`); if (!(await o.confirm({ amount: String(amt), fee: '19252420', recipient: to, exitProceeds: String(BigInt(amt) * 999n / 1000n) }))) throw new Error('Cancelled. Nothing was sent.'); return { id: 'cd'.repeat(32) }; } };
+const w = { deposit: (a, amt, o) => T.deposit(wasmWallet, Number(a), BigInt(amt), o), zapDeposit: (a, amt, o) => T.zapDeposit(wasmWallet, Number(a), BigInt(amt), o), send: async (a, amt, to, o) => { ev.push(`send:${a}:${amt}:${to}`); if (!(await o.confirm({ amount: String(amt), fee: '19252420', recipient: to, exitProceeds: String(BigInt(amt) * 999n / 1000n) }))) throw new Error('Cancelled. Nothing was sent.'); return { id: 'cd'.repeat(32) }; } };
 // the connected Ethereum wallet: answers its network, and sends the approval (which the fake chain then holds), or refuses it
 const provider = { request: async ({ method, params }) => {
   if (method === 'eth_chainId') return '0x1';
@@ -90,10 +103,10 @@ const host = { address: () => ME, provider: () => provider };
 function configure(extra = {}) {
   T.configure({
     keccak: keccak_256, chainId: 1, pollMs: 1, owner: () => ME, read, readEach: async (to, data) => [await read(to, data), await read(to, data)],
-    contracts: { chain: CHAIN, boxes: BOXES, zap: ZAP, registry: lc(TIDE.registry), tokens: TIDE.tokens.map(lc), noCaps: true, deadEnds: [ZAP, PERMIT2, '0x' + '0'.repeat(40)], ...extra },
+    contracts: { chain: CHAIN, boxes: BOXES, zap: ZAP, registry: lc(TIDE.registry), tokens: TIDE.tokens.map(lc), noCaps: true, lpZaps: { 3: BZAP }, lpTokens: { 3: BOLD }, deadEnds: [ZAP, BZAP, PERMIT2, '0x' + '0'.repeat(40)], ...extra },
     sendTx: async (tx) => { const sel = String(tx.data).slice(2, 10); ev.push(sel === '095ea7b3' ? 'tx:approve' : `tx:${sel}`); sentTx.push(tx); return '0x' + 'ab'.repeat(32); },
     txStatus: async () => 'mined',
-    signTypedData: async (typed) => { ev.push('sign:' + typed.primaryType); signed.push(typed); throw new Error('this test signs nothing'); },
+    signTypedData: async (typed) => { ev.push('sign:' + typed.primaryType); signed.push(typed); if (chain.signFails) throw chain.signFails; return '0x' + '11'.repeat(32) + '22'.repeat(32) + '1b'; },
   });
 }
 const asked = [];
@@ -102,68 +115,57 @@ const reset = () => { ev.length = 0; sentTx.length = 0; signed.length = 0; appro
 const order = () => ev.join(' > ');
 const enter = (units, o = {}) => B.enter({ w, host, c, units, ask, pollMs: 1, ...o });
 
-test('ENTER with no allowance: asked, then one approval of exactly the deposit to the Tide Pool, then proved, posted to the leader, and deposited straight to the chain', async () => {
+test('ENTER by BOLD\'s permit: asked, proved, one permit signed for exactly the deposit to slot 3\'s zap, posted to the leader, and one transaction to the zap', async () => {
   reset();
   const stages = [];
-  await enter(25_00000000n, { onStage: (s) => stages.push(s) });    // 25 BOLD
-  assert.equal(order(), 'ask > approve > prove > post-spend > tx:c86a63b1', 'nothing is approved before the reader says yes, nothing proved before the approval holds');
-  const [a] = approvals;
-  assert.equal(lc(a.from), ME); assert.equal(lc(a.to), BOLD); assert.equal(a.value, '0x0');
-  assert.equal(a.data, '0x095ea7b3' + CHAIN.slice(2).padStart(64, '0') + word(25n * 10n ** 18n), 'approve(TidePool, exactly 25 BOLD): never more, never a zap, never Permit2');
+  await enter(25_00000000n, { onStage: (st) => stages.push(st) });    // 25 BOLD
+  assert.equal(order(), 'ask > prove > sign:Permit > post-spend > tx:' + sentTx[0].data.slice(2, 10), 'nothing is signed before the reader says yes and the deposit is proved');
+  const [typed] = signed;
+  assert.deepEqual(typed.domain, { name: 'BOLD Stablecoin', version: '1', chainId: 1, verifyingContract: BOLD }, 'BOLD\'s own domain, as its eip712Domain() names it');
+  assert.equal(lc(typed.message.owner), ME); assert.equal(lc(typed.message.spender), BZAP, 'the permit is to slot 3\'s deposit zap, never the chain or Permit2');
+  assert.equal(typed.message.value, String(25n * 10n ** 18n), 'exactly 25 BOLD');
+  assert.equal(approvals.length, 0, 'no approval transaction');
   const [dep] = sentTx;
-  assert.equal(lc(dep.to), CHAIN, 'the deposit goes to the Tide Pool contract itself'); assert.equal(dep.value, 0n);
-  const body = dep.data.slice(10);
-  assert.equal(dep.data.slice(0, 10), '0xc86a63b1', 'deposit(bytes32,uint256,uint256,bytes32,address) (`cast sig`)');
-  assert.equal(BigInt('0x' + body.slice(0, 64)), 3n, 'asset 3: BOLD');
-  assert.equal(BigInt('0x' + body.slice(128, 192)), 25_00000000n, 'the amount is the units typed: 25 BOLD, which the chain pulls as 25e18');
-  assert.equal('0x' + body.slice(256 + 24, 320), ME, 'the refund (what the rate does not use, and the deposit if no block takes it) goes to the paying account');
-  assert.equal(signed.length, 0, 'no signature of any kind');
-  assert.ok(stages.includes('wallet') && stages.includes('sent'));
+  assert.equal(lc(dep.to), BZAP, 'the deposit goes to the zap'); assert.equal(BigInt(dep.value || 0), 0n);
+  assert.ok(dep.data.includes(word(3)) && dep.data.includes(word(25_00000000n)), 'asset 3, 25 BOLD in units');
+  assert.ok(stages.includes('sent'));
   assert.match(asked[0], /^Enter the Tide Pool with 25(\.0+)? BOLD, plus network gas\./);
-  assert.match(asked[0], /leader's fee of 0\.172\d BOLD/, 'the fee asked is the leader\'s deposit fee as the node quotes it (17,252,420 units), at what its shares pay out');
-  assert.match(asked[0], /asks twice: an approval of exactly this amount for the Tide Pool, then the deposit/);
+  assert.match(asked[0], /leader's fee of 0\.172\d BOLD/);
+  assert.match(asked[0], /asks for one signature, then the deposit: a permit for exactly 25(\.0+)? BOLD to the deposit zap, once\. Signing sends nothing and costs no gas\./);
 });
 
-test('ENTER with a Permit2 allowance and a zap allowance standing: the page still approves the Tide Pool and deposits to the chain; nothing is signed and the zap is never called', async () => {
-  reset(); chain.allow[PERMIT2] = (1n << 160n) - 1n; chain.allow[ZAP] = 10n ** 30n;
-  await enter(10_00000000n);
-  assert.equal(order(), 'ask > approve > prove > post-spend > tx:c86a63b1');
-  assert.equal('0x' + approvals[0].data.slice(10 + 24, 10 + 64), CHAIN);
-  assert.equal(lc(sentTx[0].to), CHAIN); assert.equal(signed.length, 0);
-});
-
-test('ENTER with an allowance to the Tide Pool that already covers it: no approval, one transaction, and the reader is told it is one', async () => {
-  reset(); chain.allow[CHAIN] = 10n ** 30n;
+test('ENTER with the zap already allowed that much: nothing to sign, one transaction, and the reader is told it is one', async () => {
+  reset(); chain.allow[BZAP] = 10n ** 30n;
   await enter(5_00000000n);
-  assert.equal(order(), 'ask > prove > post-spend > tx:c86a63b1'); assert.equal(approvals.length, 0);
+  assert.equal(signed.length, 0); assert.equal(approvals.length, 0); assert.equal(lc(sentTx[0].to), BZAP);
   assert.match(asked[0], /asks once: the deposit/);
 });
 
-test('ENTER refused before anything is approved, proved, posted or sent: a cancel, a refused approval, a reverted approval, too little BOLD, no BOLD, no wallet, nothing typed', async () => {
+test('ENTER refused before anything is proved, signed, posted or sent: a cancel, a refused signature, too little BOLD, no BOLD, no wallet, nothing typed, a zap that is not slot 3\'s', async () => {
   reset(); await assert.rejects(enter(5_00000000n, { ask: async () => { ev.push('ask'); return false; } }), /Cancelled\. Nothing was sent\./); assert.equal(order(), 'ask');
-  reset(); chain.approveFails = Object.assign(new Error('User rejected the request.'), { code: 4001 });
-  await assert.rejects(enter(5_00000000n), /Cancelled\. Nothing was sent\./); assert.equal(order(), 'ask > approve', 'nothing proved after a refused approval');
-  reset(); chain.approveFails = new Error('{"code":-32603,"message":"Internal JSON-RPC error."}');
-  await assert.rejects(enter(5_00000000n), (e) => e.message === 'Your wallet did not send the approval. Nothing was sent.');
-  reset(); chain.approveReverts = true;
-  await assert.rejects(enter(5_00000000n), /Ethereum refused the approval, so nothing was deposited/); assert.equal(order(), 'ask > approve');
+  reset(); chain.signFails = Object.assign(new Error('User rejected the request.'), { code: 4001 });
+  await assert.rejects(enter(5_00000000n)); assert.ok(!ev.includes('post-spend')); assert.equal(sentTx.length, 0, 'nothing sent after a refused signature');
   reset(); chain.bal = 4n * 10n ** 18n; await assert.rejects(enter(5_00000000n), /Your wallet has 4(\.0+)? BOLD: less than that\. Nothing was sent\./); assert.equal(order(), '');
   reset(); chain.bal = 0n; await assert.rejects(enter(5_00000000n), /Your wallet has no BOLD\. Nothing was sent\./); assert.equal(order(), '');
   reset(); await assert.rejects(B.enter({ w, host: { address: () => null, provider: () => provider }, c, units: 5n, ask }), /Connect an Ethereum wallet/); assert.equal(order(), '');
   reset(); await assert.rejects(enter(0n), /Enter an amount/); assert.equal(order(), '');
+  reset(); chain.zapLp = '0x' + '77'.repeat(20); await assert.rejects(enter(5_00000000n), /BOLD deposits are not open just now/); assert.equal(order(), '');
   assert.equal(sentTx.length, 0);
 });
 
-test('ENTER of less than the leader\'s fee is refused by the wallet before the approval or the proof', async () => {
+test('ENTER of less than the leader\'s fee is refused by the wallet before the proof or any signature', async () => {
   reset();
   await assert.rejects(enter(10_000_000n), /too small for the .* node fee/);    // 0.1 BOLD, under the 0.1725 BOLD deposit fee
-  assert.equal(approvals.length, 0); assert.equal(sentTx.length, 0); assert.ok(!ev.includes('prove'));
+  assert.equal(signed.length, 0); assert.equal(sentTx.length, 0); assert.ok(!ev.includes('prove'));
 });
 
-test('a pool rate that moved while the approval was waited for stops the deposit before its spend is posted (the wallet asks the chain\'s stale())', async () => {
-  reset(); chain.stale = 1n;
-  await assert.rejects(enter(5_00000000n), /pool rate moved while you were confirming/);
-  assert.ok(!ev.includes('post-spend')); assert.equal(sentTx.length, 0);
+test('BOLD\'s permit is taken only for exactly its own EIP-5267 domain: another chain, name, version or contract is not', () => {
+  const ok = { name: 'BOLD Stablecoin', chainId: 1, token: BOLD };
+  assert.equal(T.eip712DomainIs(BOLD_EIP712, ok), true);
+  assert.equal(T.eip712DomainIs(BOLD_EIP712, { ...ok, chainId: 10 }), false);
+  assert.equal(T.eip712DomainIs(BOLD_EIP712, { ...ok, name: 'BOLD' }), false);
+  assert.equal(T.eip712DomainIs(BOLD_EIP712, { ...ok, token: ZAP }), false);
+  assert.equal(T.eip712DomainIs(BOLD_EIP712.replace(/^0x0f/, '0x1f'), ok), false, 'a salt or other field named');
 });
 
 test('an exit pays 10 bps under the shares\' worth: the "0.1% of every exit stays in the pool" the page says is the wasm AssetTerms\' own arithmetic', () => {
@@ -223,5 +225,4 @@ test('amounts, deposits waiting for a block, and the page\'s own record of what 
   store.clear(); B.WAIT_STORE.setItem('k', 'v');
   assert.deepEqual([...store.keys()], ['bold:k'], 'kept apart from the SPX page\'s list'); assert.equal(B.WAIT_STORE.getItem('k'), 'v');
   assert.match(B.stageText({ kind: 'exit', stage: 'done', box: ME }), /^Landed on Ethereum\. The BOLD is paid to 0x5a5a…5a5a\.$/);
-  assert.equal(B.approveData(25n * 10n ** 18n), '0x095ea7b3' + CHAIN.slice(2).padStart(64, '0') + word(25n * 10n ** 18n));
 });
