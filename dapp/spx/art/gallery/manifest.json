@@ -1,0 +1,307 @@
+{
+ "contract": "0xc374a204334d4edd4c6a62f0867c752d65e9579c",
+ "chain": "ethereum",
+ "collection": "Project AEON",
+ "supply": 3333,
+ "rpc": "https://node.tacit.finance/eth",
+ "note": "random sample, pulled at build time; image files are the collection art, converted to webp",
+ "tokens": [
+  {
+   "id": 254,
+   "name": "PROJECT AEON #254",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/254.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/254",
+   "w": 720,
+   "h": 981,
+   "bytes": 40802
+  },
+  {
+   "id": 473,
+   "name": "PROJECT AEON #473",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/473.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/473",
+   "w": 720,
+   "h": 981,
+   "bytes": 95248
+  },
+  {
+   "id": 576,
+   "name": "PROJECT AEON #576",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/576.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/576",
+   "w": 720,
+   "h": 981,
+   "bytes": 56024
+  },
+  {
+   "id": 703,
+   "name": "PROJECT AEON #703",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/703.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/703",
+   "w": 720,
+   "h": 981,
+   "bytes": 77050
+  },
+  {
+   "id": 706,
+   "name": "PROJECT AEON #706",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/706.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/706",
+   "w": 720,
+   "h": 981,
+   "bytes": 36990
+  },
+  {
+   "id": 829,
+   "name": "PROJECT AEON #829",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/829.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/829",
+   "w": 720,
+   "h": 981,
+   "bytes": 78552
+  },
+  {
+   "id": 833,
+   "name": "PROJECT AEON #833",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/833.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/833",
+   "w": 720,
+   "h": 981,
+   "bytes": 42612
+  },
+  {
+   "id": 839,
+   "name": "PROJECT AEON #839",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/839.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/839",
+   "w": 720,
+   "h": 981,
+   "bytes": 62172
+  },
+  {
+   "id": 1145,
+   "name": "PROJECT AEON #1145",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1145.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1145",
+   "w": 720,
+   "h": 981,
+   "bytes": 64908
+  },
+  {
+   "id": 1259,
+   "name": "PROJECT AEON #1259",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1259.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1259",
+   "w": 720,
+   "h": 981,
+   "bytes": 46656
+  },
+  {
+   "id": 1381,
+   "name": "PROJECT AEON #1381",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1381.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1381",
+   "w": 720,
+   "h": 981,
+   "bytes": 60896
+  },
+  {
+   "id": 1547,
+   "name": "PROJECT AEON #1547",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1547.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1547",
+   "w": 720,
+   "h": 981,
+   "bytes": 55330
+  },
+  {
+   "id": 1608,
+   "name": "PROJECT AEON #1608",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1608.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1608",
+   "w": 720,
+   "h": 981,
+   "bytes": 56344
+  },
+  {
+   "id": 1717,
+   "name": "PROJECT AEON #1717",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1717.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1717",
+   "w": 720,
+   "h": 981,
+   "bytes": 64748
+  },
+  {
+   "id": 1754,
+   "name": "PROJECT AEON #1754",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1754.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1754",
+   "w": 720,
+   "h": 981,
+   "bytes": 59786
+  },
+  {
+   "id": 1852,
+   "name": "PROJECT AEON #1852",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1852.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1852",
+   "w": 720,
+   "h": 981,
+   "bytes": 48262
+  },
+  {
+   "id": 1907,
+   "name": "PROJECT AEON #1907",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1907.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1907",
+   "w": 720,
+   "h": 981,
+   "bytes": 63750
+  },
+  {
+   "id": 1931,
+   "name": "PROJECT AEON #1931",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/1931.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/1931",
+   "w": 720,
+   "h": 981,
+   "bytes": 93814
+  },
+  {
+   "id": 2044,
+   "name": "PROJECT AEON #2044",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2044.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2044",
+   "w": 720,
+   "h": 981,
+   "bytes": 51644
+  },
+  {
+   "id": 2047,
+   "name": "PROJECT AEON #2047",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2047.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2047",
+   "w": 720,
+   "h": 981,
+   "bytes": 57626
+  },
+  {
+   "id": 2247,
+   "name": "PROJECT AEON #2247",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2247.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2247",
+   "w": 720,
+   "h": 981,
+   "bytes": 75312
+  },
+  {
+   "id": 2348,
+   "name": "PROJECT AEON #2348",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2348.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2348",
+   "w": 720,
+   "h": 981,
+   "bytes": 71536
+  },
+  {
+   "id": 2521,
+   "name": "PROJECT AEON #2521",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2521.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2521",
+   "w": 720,
+   "h": 981,
+   "bytes": 80726
+  },
+  {
+   "id": 2599,
+   "name": "PROJECT AEON #2599",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2599.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2599",
+   "w": 720,
+   "h": 981,
+   "bytes": 46752
+  },
+  {
+   "id": 2753,
+   "name": "PROJECT AEON #2753",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2753.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2753",
+   "w": 720,
+   "h": 981,
+   "bytes": 71220
+  },
+  {
+   "id": 2785,
+   "name": "PROJECT AEON #2785",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2785.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2785",
+   "w": 720,
+   "h": 981,
+   "bytes": 76720
+  },
+  {
+   "id": 2842,
+   "name": "PROJECT AEON #2842",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2842.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2842",
+   "w": 720,
+   "h": 981,
+   "bytes": 55618
+  },
+  {
+   "id": 2895,
+   "name": "PROJECT AEON #2895",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/2895.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/2895",
+   "w": 720,
+   "h": 981,
+   "bytes": 62402
+  },
+  {
+   "id": 3054,
+   "name": "PROJECT AEON #3054",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/3054.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/3054",
+   "w": 720,
+   "h": 981,
+   "bytes": 46268
+  },
+  {
+   "id": 3193,
+   "name": "PROJECT AEON #3193",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/3193.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/3193",
+   "w": 720,
+   "h": 981,
+   "bytes": 70792
+  },
+  {
+   "id": 3223,
+   "name": "PROJECT AEON #3223",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/3223.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/3223",
+   "w": 720,
+   "h": 981,
+   "bytes": 38850
+  },
+  {
+   "id": 3256,
+   "name": "PROJECT AEON #3256",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/3256.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/3256",
+   "w": 720,
+   "h": 981,
+   "bytes": 78864
+  },
+  {
+   "id": 3329,
+   "name": "PROJECT AEON #3329",
+   "src": "ipfs://bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/3329.png",
+   "tokenURI": "ipfs://bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/3329",
+   "w": 720,
+   "h": 981,
+   "bytes": 68662
+  }
+ ]
+}

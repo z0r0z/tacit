@@ -215,6 +215,7 @@ import { depositIdOf } from '../worker-relay/src/lib/spent-precheck.js';
 import { makeConfidentialPool as makePoolForStubs } from '../dapp/confidential-pool.js';
 import { btcAddressOf } from '../dapp/pub-address.js';
 import { sha256 } from '@noble/hashes/sha256';
+import { openCard } from '../tests/open-card.mjs';
 
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 const require = createRequire(import.meta.url);
@@ -348,6 +349,7 @@ const json = (route, body) => route.fulfill({ status: 200, contentType: 'applica
 async function openPage({ account, key = null, host = '127.0.0.1', init = null, viewport = { width: 1280, height: 900 }, colorScheme = 'light', locked = false }) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport, colorScheme });
+  await openCard(ctx);      // the checks are about the card; tests/front-open.mjs is about its being shut
   // A fork slow to fetch upstream state answers as an RPC that failed, which the page handles, instead of ending the run.
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
     const t0 = Date.now(), what = () => { try { const b = JSON.parse(route.request().postData() || '{}'); return (Array.isArray(b) ? b : [b]).map((x) => x.method).join(','); } catch { return '?'; } };
@@ -907,14 +909,13 @@ await step('flowpanel', async () => {
     await r.ctx.route(/^https:\/\/api\.tacit\.finance\/flow/, (route) => { reads++; return json(route, flowFeed()); });
     await r.ctx.route(/^https:\/\/(mempool\.space|blockstream\.info)\/api\/blocks\/tip\/height/, (route) => route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: '969200' }));
     try {
-      await r.page.goto(r.url);
-      await r.page.waitForSelector('#kept', { state: 'attached' });
+      // the front page no longer carries the picture; it is on the stats page (`#c-flow`), which mounts it as it loads
+      await r.page.goto(`${new URL(r.url).origin}/weld/stats/`);
+      await r.page.waitForSelector('#c-flow', { state: 'attached' });
+      await r.page.locator('#c-flow').scrollIntoViewIfNeeded();
+      await until(r.page, () => /proven to block/.test(document.querySelector('#c-flow .fl-foot')?.textContent || ''), null, 30000);
       await sleep(1500);
-      ok(reads === 0 && !(await r.page.$('#kept-v .fl')), `flowpanel (${tag}): nothing is read or drawn until the section is near (${reads} reads)`);
-      await r.page.locator('#kept').scrollIntoViewIfNeeded();
-      await until(r.page, () => /proven to block/.test(document.querySelector('#kept-v .fl-foot')?.textContent || ''), null, 30000);
-      await sleep(1500);
-      const fl = await flowLook(r.page, '#kept-v');
+      const fl = await flowLook(r.page, '#c-flow');
       ok(fl.has && fl.drawn > 200, `flowpanel (${tag}): the picture is drawn (${fl.drawn} pixels)`);
       ok(/proven to block 969,159/.test(fl.foot) && /41 blocks behind Bitcoin/.test(fl.foot) && /3 proofs · 2 private transactions/.test(fl.foot), `flowpanel (${tag}): its counters are the feed's (${fl.foot})`);
       ok(reads >= 1 && /3 proofs of Bitcoin landed on Ethereum/.test(fl.sr), `flowpanel (${tag}): one feed, and the words say what it shows (${reads} reads)`);
@@ -6474,8 +6475,8 @@ await step('rewardsto', async () => {
     const n = await openPage({ account: A0, viewport: { width: 1000, height: 900 } });
     try {
       await n.page.goto(n.url);
-      await n.page.waitForSelector('#air-news', { timeout: 60000 });
-      ok((await n.page.getAttribute('#air-news', 'href')) === '/rewards/', 'rewardsto: the lander\'s airdrop line is a link to the rewards page');
+      await n.page.waitForSelector('header.top .sn a[href="/rewards/"]', { state: 'attached', timeout: 60000 });
+      ok(true, 'rewardsto: the header menu links to the rewards page');
       await n.page.evaluate(() => { location.hash = '#airdrop'; });
       await n.page.waitForURL(/\/rewards\/$/, { timeout: 30000 });
       ok(true, 'rewardsto: and its #airdrop link opens the rewards page');
@@ -7510,10 +7511,9 @@ await step('dash', async () => {
       await r.page.click('#pts-connect');
       await until(r.page, () => !document.querySelector('#dash').hidden, null, 30000);
       if (tag === 'desk') {
-        await until(r.page, () => !!document.querySelector('#hints [data-hint="bal"]'), null, 30000);
-        await r.page.click('#hints [data-hint="bal"]');
+        await r.page.click('header.top .sn a[href="/#portfolio"]');
         await r.page.waitForSelector(PF_PAGE, { timeout: 15000 });
-        ok(true, 'dash: signed in, the chips under the tile are My balances (and Activity once there is some), and My balances opens the Portfolio');
+        ok(true, 'dash: signed in, the Portfolio link in the header menu opens the Portfolio');
         await r.page.click('header.top a.brand');      // the Portfolio is a page: the mark leaves it for the front page
         await r.page.waitForFunction(() => !document.documentElement.dataset.view, null, { timeout: 15000 });
       }
@@ -11367,12 +11367,12 @@ await step('tradelinks', async () => {
       const seen = await p.evaluate(() => {
         const vis = (s) => { const e = document.querySelector(s); if (!e) return false; const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= window.innerWidth + 1; };
         const list = (s) => [...document.querySelectorAll(s)].map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' ');
-        return { sections: vis('.sn > a[href="/#/defi"]') && vis('.sn > a[href="/rewards/"]'), bar: [...document.querySelectorAll('nav.bn a')].filter((a) => a.getBoundingClientRect().width > 0).map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' '), menu: vis('.sn .sm > summary'), order: list('.sn > a:not(.sa)'), more: list('.sm-p a:not(.pr)'), all: list('.sm-p a'), tile: !!document.querySelector('#tac a[href^="/trade/tac/"]'),
+        return { sections: vis('.sn > a[href="/#portfolio"]') && vis('.sn > a[href="/rewards/"]') && !document.querySelector('.sn > a[href="/#/defi"], .sn > a[href="/#/payments"]'), bar: [...document.querySelectorAll('nav.bn a')].filter((a) => a.getBoundingClientRect().width > 0).map((a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).join(' '), menu: vis('.sn .sm > summary'), order: list('.sn > a:not(.sa)'), more: list('.sm-p a:not(.pr)'), all: list('.sm-p a'), tile: !!document.querySelector('#tac a[href^="/trade/tac/"]'),
           chip: (() => { const l = document.getElementById('wallet-label'); return !!l && l.scrollWidth <= l.clientWidth + 1 && l.clientWidth >= 30; })(), foot: [...document.querySelectorAll('footer.sf nav a')].map((a) => a.getAttribute('aria-label')).join(', '),
           scroll: document.documentElement.scrollWidth > window.innerWidth + 1 };
       });
       ok(seen.menu, `tradelinks (${name}): the header has its menu in view`);
-      const SECTIONS = 'Portfolio:/#portfolio Pay:/#/payments DeFi:/#/defi Bridge:/#/chains Borrow:/vault/ Rewards:/rewards/';
+      const SECTIONS = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu Rewards:/rewards/ Starfish:/starfish/';
       if (name === 'desktop') ok(seen.sections && seen.order === SECTIONS, `tradelinks (${name}): and the six sections beside it (${seen.order})`);
       else ok(!seen.sections && seen.bar === 'Portfolio:/#portfolio Pay:/#/payments DeFi:/#/defi Bridge:/#/chains More:/#/menu' && seen.all.startsWith('Borrow:/vault/ Rewards:/rewards/ Assets:/assets/ '), `tradelinks (${name}): four sections and More are the bar at the foot, the other two first in the menu (${seen.bar} | ${seen.all})`);
       ok(seen.more === 'Assets:/assets/ TAC:/tac/ Trade:/trade/tac/?src=menu Pay pool:/pay/ Etch:/etch/ Shop:/shop/ FACE:/face/ Prove:/prove/ Tasks:/tasks/ Praxis:/praxis/', `tradelinks (${name}): and, under the menu, the pages no section is (${seen.more})`);
