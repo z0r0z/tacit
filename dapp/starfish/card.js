@@ -1089,6 +1089,8 @@ const giftEnv = () => ({
   leave: () => { S.gift = null; paint(); },
   // a spent link has no business staying in the address bar
   done: () => { try { history.replaceState(null, '', location.pathname + location.search); } catch { /* an address bar that cannot be changed keeps it */ } },
+  // the claim was refused after all: the link goes back, or a reload would lose it
+  undone: (hash) => { try { history.replaceState(null, '', location.pathname + location.search + hash); } catch { /* the panel still holds it */ } },
 });
 function paintGift() {
   const on = gifting(), panel = $('sfc-gift');

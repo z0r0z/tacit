@@ -4,7 +4,7 @@
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
 import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
-import { findGifts, giftAt, giftContents, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=d89674b9';
+import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=d89674b9';
 
 const CSS = `
 .sfg { display: grid; gap: 14px; margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink); }
@@ -341,10 +341,12 @@ export function mountMakeGift(root, env) {
     await sleep(30);
     try {
       const g = await giftAt(genv(), r.i, r.pinned), f = m.env.fee(a.id);
-      await sweepGift(g.adapter, { asset: a.id, to: await w.address(), feeUnits: f, hooks: {
+      const res = await sweepGift(g.adapter, { asset: a.id, to: await w.address(), feeUnits: f, hooks: {
         onStage: (stage) => { if (stage === 'accepted') { setDetail(r.i, { have: null, text: `Taken back. It returns to your private balance when its block lands (${WAIT}).` }); m.env.lock(false); } },
         confirm: (info) => f != null && BigInt(info.fee) <= f * 3n / 2n + 10n,
       } });
+      // taken and then refused: nothing moved, so it can be asked again
+      if (res?.receipt?.status === 'refused') setDetail(r.i, { have, text: 'The leader refused this, so nothing was taken back. The gift is still behind its link.' });
     } catch (e) { setDetail(r.i, { text: m.env.plain ? m.env.plain(e) : said(e) }); }
     S.busy = false; m.env.lock(false); m.env.refresh?.(); sync();
   }
@@ -512,7 +514,7 @@ export function mountClaimGift(root, env, hash) {
       const to = d.kind === 'mine' ? await m.env.wallet().address() : d.to;
       say('Proving on this device…');
       await sleep(30);
-      await sweepGift(S.adapter, { asset: a.id, to, feeUnits: f, hooks: {
+      const res = await sweepGift(S.adapter, { asset: a.id, to, feeUnits: f, hooks: {
         onStage: (stage, info) => {
           if (stage === 'fee') say('Checking the fee…');
           else if (stage === 'proof') say(info?.fits === false ? 'Proving again…' : 'Proved. Sending…');
@@ -526,6 +528,14 @@ export function mountClaimGift(root, env, hash) {
         },
         confirm: (info) => f != null && BigInt(info.fee) <= f * 3n / 2n + 10n && Boolean(info.exit) === (d.kind === 'ethereum'),
       } });
+      // the leader took the claim and then refused it: nothing moved, so the link goes back into the address bar and the claim is offered again
+      if (res?.receipt?.status === 'refused') {
+        S.done = '';
+        m.env.undone?.(giftHash(S.link));
+        say('The leader refused this claim, so the gift did not move. It is still behind this link: claim it again.', true);
+        S.busy = false;
+        look(true).catch(() => {});
+      }
     } catch (e) {
       say(m.env.plain ? m.env.plain(e) : said(e), true);
       S.busy = false;
