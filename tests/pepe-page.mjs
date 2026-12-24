@@ -35,7 +35,7 @@ const scriptOf = (t) => /<script type="module">([\s\S]*?)<\/script>/.exec(t)?.[1
 ok(!!scriptOf(page) && scriptOf(page) === scriptOf(front), 'and its code (/front/main.js) is the front page’s, byte for byte');
 const srcs = (t) => [...t.matchAll(/<script\b[^>]*\bsrc="([^"?]+)/g)].map((m) => m[1]);
 ok(JSON.stringify(srcs(raw).filter((s) => !s.startsWith('/pepe/'))) === JSON.stringify(srcs(read('index.html'))) && JSON.stringify(srcs(raw).filter((s) => s.startsWith('/pepe/'))) === '["/pepe/frog-wait.js"]', 'its scripts are the front page’s and its one own, the waiting animation');
-ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h"><span class="pp-wm" aria-hidden="true">[\s\S]*?<span class="sr">PEPE in the Tacit Tide Pool<\/span><\/h1>/.test(page), 'its hero h1 is the $PEPE wordmark, with its words for a screen reader, in the place of the front page’s title');
+ok((page.match(/<h1\b/g) || []).length === (front.match(/<h1\b/g) || []).length && /<h1 id="hero-h">PEPE, <span class="tt-w2">private and paid<\/span><\/h1>/.test(page), 'its hero h1 is its own, in the place of the front page’s title');
 const parts = read('pepe/hero.html') + read('pepe/below.html');
 const addrs = new Set((parts.match(/0x[0-9a-fA-F]{40}/g) || []).map((a) => a.toLowerCase()));
 ok([...addrs].sort().join() === [PAIR, PEPE].sort().join(), 'the page’s own parts name two addresses, $PEPE and the PEPE/WETH pair, and no other');
@@ -45,15 +45,13 @@ ok(new RegExp(`\\{"a":"${PEPE}","s":"PEPE","n":"Pepe","d":18`).test(read('swap/u
 ok(page.includes(`<code>${PEPE}</code>`) && page.includes(`https://etherscan.io/token/${PEPE}`), 'the contract address is shown whole, and links to the token on Etherscan');
 const out = [...parts.matchAll(/<a\b[^>]*href="(https?:\/\/[^"]+)"[^>]*>/g)];
 ok(out.length >= 4 && out.every((m) => /target="_blank"/.test(m[0]) && /rel="noopener[^"]*"/.test(m[0])), `the ${out.length} outside links in the page’s own parts open in a new tab without the opener`);
-// its art is the real Pepe, from the page's own files: every image its parts, its stylesheet and its animation name is a file under /pepe/art/, there and small
-const art = [...new Set([...(parts + read('pepe/pepe.css') + read('pepe/frog-wait.js')).matchAll(/(?:<img\b[^>]*\bsrc="|url\(\s*['"]?)([^"')?\s]+\.(?:webp|png|jpe?g|gif|svg|avif))/gi)].map((m) => m[1]))];
-ok(art.length >= 2 && art.every((f) => f.startsWith('/pepe/art/') && existsSync(join(DAPP, f)) && statSync(join(DAPP, f)).size < 150e3) && (parts.match(/<img\b[^>]*>/g) || []).every((t) => /\bsrc="\/pepe\/art\//.test(t) && /\balt="[^"]*"/.test(t) && /\bwidth="\d+" height="\d+"/.test(t)), `its art is the page's own image files under /pepe/art/, each there and under 150 KB, every <img> with its alt and size (${art.join(', ')})`);
+// its art is PEPE's own logo, drawn in the page: the page sprite's #tk-pepe, as the tag's small mark and struck in glyphs as the coin; no image file is named
+ok(!/<img\b|url\(/i.test(parts + read('pepe/pepe.css')) && /<symbol id="tk-pepe"/.test(page) && /<use href="#tk-pepe"\/>/.test(parts) && /<canvas class="tt-c" data-coin="pepe" data-logo data-grid="1"><\/canvas>/.test(parts) && /<use href="#tk-pepe"\/>/.test(read('pepe/frog-wait.js')), 'its art is PEPE’s logo from the page’s own sprite: the tag’s mark, the glyph coin and the waiting animation’s coin, with no image file named');
 ok(!/url\(\s*['"]?https?:|src="https?:/i.test(parts + read('pepe/pepe.css')) && !/https?:\/\//.test(read('pepe/frog-wait.js')), 'no outside URL for an image in its parts or its CSS, and none at all in its animation');
 const site = [...new Set([...page.matchAll(/(?:src|href)="(\/pepe\/[^"?]+|\/fonts\/[^"?]+)(?:\?[^"]*)?"/g)].map((m) => m[1]))];
 ok(site.length >= 2 && site.every((f) => existsSync(join(DAPP, f))), `every file the page names under /pepe/ and /fonts/ is there (${site.join(', ')})`);
 const css = read('pepe/pepe.css');
-const cssFiles = [...css.matchAll(/url\('(\/[^')?]+)'\)/g)].map((m) => m[1]);
-ok(cssFiles.length >= 1 && cssFiles.every((f) => existsSync(join(DAPP, f))), `and every file its stylesheet names (${cssFiles.length})`);
+ok(!/url\(|@font-face|@import/.test(css), 'and its stylesheet names no file: no image, no font of its own');
 ok(/<link rel="stylesheet" href="\/pepe\/pepe\.css\?cb=[0-9a-f]{8}">/.test(page) && /<script src="\/pepe\/frog-wait\.js\?cb=[0-9a-f]{8}" defer><\/script>/.test(page), 'the stylesheet and the animation are linked with their cache tokens');
 const preludes = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((x) => x && !x.startsWith('@') && !/^(?:[\d.]+%\s*,?\s*)+$|^(?:from|to)$/.test(x));
 const splitTop = (x) => { const o = []; let d = 0, c = ''; for (const ch of x) { if (ch === '(' || ch === '[') d++; if (ch === ')' || ch === ']') d--; if (ch === ',' && !d) { o.push(c); c = ''; } else c += ch; } return [...o, c]; };
@@ -114,10 +112,10 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   const { ctx, p, bad } = await open('/pepe/');
   let t = await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   ok(await p.evaluate(() => { const s = document.querySelector('#tide'); return !!s && !!s.closest('.hero') && !document.getElementById('pepe-hold') && getComputedStyle(s).gridArea.startsWith('tile'); }), 'the Tide Pool panel takes the placeholder’s place in the hero, in the grid’s tile column');
-  ok(/THE QUANTUM-RESISTANT PRIVACY POOL FOR \$PEPE\./i.test(t) && /Private PEPE liquidity that pays you on every spend and exit\./i.test(t), 'it is the PEPE panel: its heading and its lead');
-  t = await waitFor(p, /BLOCK \d+ :: LANDED[\s\S]*\d+(?:\.\d+)?% APR/i, 30000);
+  ok(/The quantum-resistant privacy pool for PEPE\./.test(t) && !/Private PEPE\/ETH liquidity that pays you/i.test(t), 'it is the PEPE panel: its heading, in the page’s own case, and no lead repeating the masthead');
+  t = await waitFor(p, /\d+(?:\.\d+)?% APR[\s\S]*IN THE POOL\s*(?:≈|Nothing yet)/i, 30000);
   const apr = /([\d.]+)% APR/.exec(t)?.[1], hero = await p.evaluate(() => document.getElementById('pepe-apr')?.textContent.trim());
-  ok(!!apr && /BLOCK \d+ :: LANDED/i.test(t), `it reads the pool live: block line and ${apr}% APR from the pair’s last 7 days of swap fees`);
+  ok(!!apr && /IN THE POOL\s*(?:≈|Nothing yet)/i.test(t), `it reads the pool live: what it holds, and ${apr}% APR from the pair’s last 7 days of swap fees`);
   ok(!!hero && hero === apr, `the hero’s yield figure is the panel’s (${hero})`);
   ok(/IN THE POOL (Nothing yet|≈ [\d,.]+ PEPE \+ [\d.]+ ETH)/i.test(t), `and the pool’s total for slot 2 (${/IN THE POOL (.{0,40})/i.exec(t)?.[1]})`);
   // the pair's price, read here through the page's own route (the reads are sealed on the wire, so they are checked by what they return): the quotes below must be at it
@@ -145,29 +143,31 @@ const waitFor = async (p, re, ms = 40000) => { const t0 = Date.now(); let t = ''
   t = await panel(p);
   ok(/SEND/i.test(t) && !t.includes('SPX'), 'SEND is this slot’s');
   ok(await p.evaluate(() => { const h = document.getElementById('hx'); return !h || !h.offsetParent; }) && !/Move in one click|from the V1 pool/i.test(await p.evaluate(() => document.body.innerText)), 'the V1 tile and the V1 move are not shown');
-  ok(await p.evaluate(() => !/proven private|formally verified|machine-checked|trustless/i.test(document.querySelector('.hero').innerText + (document.getElementById('pp-below')?.innerText || ''))), 'the words the copy rules forbid are nowhere on the page’s own parts');
-  const fonts = await p.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, '')); });
-  ok(fonts.includes('Pepe Chunk'), `its chunky type loads from /fonts/ (${[...new Set(fonts)].join(', ')})`);
+  ok(await p.evaluate(() => !/proven private|formally verified|machine-checked|trustless/i.test(document.querySelector('.hero').innerText + (document.getElementById('tt-below')?.innerText || ''))), 'the words the copy rules forbid are nowhere on the page’s own parts');
+  const fonts = await p.evaluate(async () => { await document.fonts.ready; const first = (el) => getComputedStyle(el).fontFamily.split(',')[0].replace(/["']/g, '').trim(); return { loaded: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, '')), h1: first(document.querySelector('.hero h1')), body: first(document.querySelector('.tt-pts span')), serif: getComputedStyle(document.documentElement).getPropertyValue('--serif').split(',')[0].replace(/["']/g, '').trim() }; });
+  ok(fonts.h1 === fonts.serif && fonts.loaded.includes(fonts.h1) && fonts.loaded.includes(fonts.body) && !fonts.loaded.includes('Pepe Chunk'), `the headline is in the front page’s serif and the words in its grotesk, both loaded, and no type of its own (${fonts.h1}, ${fonts.body})`);
+  const coin = await p.evaluate(() => { const c = document.querySelector('.tt-art canvas[data-coin="pepe"][data-logo]'); return c && { w: c.width, h: c.height, css: Math.round(c.getBoundingClientRect().width) }; });
+  ok(!!coin && coin.w > 0 && coin.h > 0 && coin.css >= 120, `the PEPE coin is its logo drawn in glyphs by the front page’s coins (${coin && `${coin.css}px, ${coin.w}x${coin.h}`})`);
   // the waiting animation: the panel's box, stepped through as the wallet and the pool's node would
   await p.click('#tide .tl-tabs button:nth-child(1)');
   const lw = await p.evaluate(() => ({ v: window.lunaWait?.version, st: window.lunaWait?.stages }));
-  ok(lw.v === '1.0-pepe' && JSON.stringify(lw.st) === JSON.stringify(['fee', 'sending', 'approve', 'sign', 'proof', 'wallet', 'sent', 'accepted', 'waiting', 'proving', 'landing', 'done']), 'the page’s own waiting animation is there, with every stage the panel hands it');
+  ok(lw.v === '2.0-pepe' && JSON.stringify(lw.st) === JSON.stringify(['fee', 'sending', 'approve', 'sign', 'proof', 'wallet', 'sent', 'accepted', 'waiting', 'proving', 'landing', 'done']), 'the page’s own waiting animation is there, with every stage the panel hands it');
   await p.evaluate(() => window.lunaWait.show('proving', { since: Date.now() - 150e3 }));
   await p.waitForTimeout(1200);
-  const w1 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .frw'); return r && { shown: !r.hidden && !!r.offsetParent, status: r.querySelector('.frw-status').textContent, cur: [...r.querySelectorAll('.frw-steps li')].findIndex((li) => li.getAttribute('aria-current') === 'step'), el: r.querySelector('.frw-el').textContent, scene: r.querySelector('.frw-pond').dataset.scene, frog: r.querySelector('.frw-frog').style.left }; });
-  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 40 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.frog === '50%', `while a block proves the frog sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
-  if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .frw'); await el.evaluate((e) => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); await small(await el.screenshot(), 440, 'waiting-proving.png'); }
+  const w1 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .ttw'); return r && { shown: !r.hidden && !!r.offsetParent, status: r.querySelector('.ttw-status').textContent, cur: [...r.querySelectorAll('.ttw-steps li')].findIndex((li) => li.getAttribute('aria-current') === 'step'), el: r.querySelector('.ttw-el').textContent, scene: r.querySelector('.ttw-stage').dataset.scene, coin: r.querySelector('.ttw-coin').style.left, mark: !!r.querySelector('.ttw-coin use[href="#tk-pepe"]') }; });
+  ok(!!w1 && w1.shown && /STEP 3 OF 5/.test(w1.status) && /proving the block/.test(w1.status) && /Usually 5 to 20 minutes\./.test(w1.status) && w1.cur === 2 && /^2:\d\d so far$/.test(w1.el) && w1.scene === 'prove' && w1.coin === '50%' && w1.mark, `while a block proves the PEPE coin sits on PROOF, step 3 of 5, with the time so far (${w1 && w1.status} · ${w1 && w1.el})`);
+  if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .ttw'); await el.evaluate((e) => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); await small(await el.screenshot(), 440, 'waiting-proving.png'); }
   await p.evaluate(() => window.lunaWait.show('done'));
   await p.waitForTimeout(900);
-  const w2 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .frw'); return { status: r.querySelector('.frw-status').textContent, el: r.querySelector('.frw-el').textContent, scene: r.querySelector('.frw-pond').dataset.scene }; });
+  const w2 = await p.evaluate(() => { const r = document.querySelector('#tide [data-luna-wait] .ttw'); return { status: r.querySelector('.ttw-status').textContent, el: r.querySelector('.ttw-el').textContent, scene: r.querySelector('.ttw-stage').dataset.scene }; });
   ok(/STEP 5 OF 5/.test(w2.status) && /Landed on Ethereum\./.test(w2.status) && /^took 2:\d\d$/.test(w2.el) && w2.scene === 'done', `once it lands it says so, with the time it took (${w2.el})`);
-  if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .frw'); await small(await el.screenshot(), 440, 'waiting-done.png'); }
+  if (SHOTS) { const el = await p.$('#tide [data-luna-wait] .ttw'); await small(await el.screenshot(), 440, 'waiting-done.png'); }
   await p.evaluate(() => { window.lunaWait.stop(); window.lunaWait.show('waiting', { since: Date.now() - 50 * 60e3 }); });
   await p.waitForTimeout(1300);
-  const w3 = await p.evaluate(() => document.querySelector('#tide [data-luna-wait] .frw .frw-status').textContent);
+  const w3 = await p.evaluate(() => document.querySelector('#tide [data-luna-wait] .ttw .ttw-status').textContent);
   ok(/STEP 2 OF 5/.test(w3) && /Longer than usual\. Your funds stay yours the whole time\./.test(w3), 'a wait past 45 minutes says it is longer than usual, and that the funds stay the reader’s');
   await p.evaluate(() => window.lunaWait.stop());
-  ok(await p.evaluate(() => document.querySelector('#tide [data-luna-wait] .frw').hidden), 'and it goes away when stopped');
+  ok(await p.evaluate(() => document.querySelector('#tide [data-luna-wait] .ttw').hidden), 'and it goes away when stopped');
   const asked = await p.evaluate(() => window.__asked);
   ok(!asked.some((m) => /send|sign/i.test(m)), `the stand-in wallet was never asked to send or sign (${asked.join(', ') || 'nothing asked'})`);
   ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'at 1280 nothing scrolls sideways');
@@ -179,7 +179,7 @@ for (const w of [820, 390]) {
   await waitFor(p, /IN THE POOL[\s\S]*SIGN IN TO ENTER/i);
   await p.waitForTimeout(1500);
   ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `at ${w} nothing scrolls sideways`);
-  ok(await p.evaluate((w) => { const r = (s) => document.querySelector(s)?.getBoundingClientRect(), t = r('#tide'), m = r('.pp-mast'), a = r('.pp-art'); if (!t || !m || !a) return false; const fits = t.left >= 0 && t.right <= innerWidth + 1; return w >= 720 ? fits && t.left >= m.right - 1 && t.top < innerHeight / 2 : fits && t.top >= m.bottom - 1 && a.top >= t.bottom - 1; }, w), `at ${w} ${w >= 720 ? 'the panel is beside the masthead, in the first screen' : 'the panel follows the masthead, the pond after it'}, and fits the screen`);
+  ok(await p.evaluate((w) => { const r = (s) => document.querySelector(s)?.getBoundingClientRect(), t = r('#tide'), m = r('.tt-mast'), a = r('.tt-art'); if (!t || !m || !a) return false; const fits = t.left >= 0 && t.right <= innerWidth + 1; return w >= 760 ? fits && t.left >= m.right - 1 && t.top < innerHeight / 2 : fits && t.top >= m.bottom - 1 && a.top >= t.bottom - 1; }, w), `at ${w} ${w >= 760 ? 'the panel is beside the masthead, in the first screen' : 'the panel follows the masthead, the coin after it'}, and fits the screen`);
   if (SHOTS && w === 390) { await small(await p.screenshot(), 390, 'phone-390.png'); await small(await p.screenshot({ fullPage: true }), 390, 'phone-390-full.png'); }
   if (SHOTS && w === 820) await small(await p.screenshot(), 820, 'tablet-820.png');
   ok(bad.length === 0, `at ${w}: no script error and no CSP violation${bad.length ? ': ' + bad.join(' | ') : ''}`);
@@ -197,9 +197,9 @@ for (const w of [820, 390]) {
 }
 {
   const { ctx, p, bad } = await open('/spx/', 1280, 'other');
-  const t = await waitFor(p, /PRIVACY POOL FOR LPs\.[\s\S]*IN THE POOL/i);
-  ok(/THE QUANTUM-RESISTANT PRIVACY POOL FOR LPs\./i.test(t) && /\/\/ FILE\.007 :: TIDE POOL/i.test(t) && /Private liquidity that pays you on every spend and exit\./i.test(t) && /SPX/.test(t) && !/PEPE/.test(t), '/spx/ keeps its own panel: SPX/ETH, its heading and lead, no PEPE');
-  ok(await p.evaluate(() => !document.querySelector('.pp-top, #pp-below, #frw-css') && document.documentElement.dataset.page === 'spx'), 'and has none of this page’s parts');
+  const t = await waitFor(p, /IN THE POOL/i);
+  ok(/SPX/.test(t) && !/PEPE/.test(t), '/spx/ keeps its own panel: SPX/ETH, no PEPE');
+  ok(await p.evaluate(() => !document.querySelector('#pepe-apr, .tt-art canvas[data-coin="pepe"]') && document.documentElement.dataset.page === 'spx'), 'and has none of this page’s parts');
   ok(bad.length === 0, `no script error and no CSP violation on /spx/${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }
@@ -207,7 +207,7 @@ for (const w of [820, 390]) {
   const { ctx, p, bad } = await open('/', 1280, 'other');
   await p.waitForSelector('#hx .go', { timeout: 40000 }).catch(() => {});
   await p.waitForTimeout(4000);
-  ok(await p.evaluate(() => !document.querySelector('.pp-top, #pp-below, #tide') && !document.documentElement.dataset.page), 'the front page is still the front page: none of this page’s parts and no Tide panel');
+  ok(await p.evaluate(() => !document.querySelector('.tt-top, #tt-below, #tide') && !document.documentElement.dataset.page), 'the front page is still the front page: none of this page’s parts and no Tide panel');
   ok(bad.length === 0, `no script error and no CSP violation on the front page${bad.length ? ': ' + bad.join(' | ') : ''}`);
   await ctx.close();
 }

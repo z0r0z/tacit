@@ -1918,10 +1918,23 @@ function lpDepositData(asset, spent, refund, pay) {
 /// (version "1", this chain, the token). → { name } or null. A token that fails either is paid another way, never by a permit that would fail on Ethereum.
 async function tokenPermits(token) {
   try {
-    const [typehash, meta] = await Promise.all([read(token, `0x${zapSel('PERMIT_TYPEHASH()')}`), tokenMeta(token, null)]);
-    if (strip(typehash).slice(-64).toLowerCase() !== PERMIT_TYPEHASH || !meta.name || !meta.domain) return null;
+    const [typehash, meta] = await Promise.all([read(token, `0x${zapSel('PERMIT_TYPEHASH()')}`).catch(() => null), tokenMeta(token, null)]);
+    if (!meta.name || !meta.domain) return null;
+    if (typehash == null) {
+      // a token that keeps its typehash private (OpenZeppelin's ERC20Permit from v5 on, BOLD among them) says what it signs over with EIP-5267's eip712Domain(): taken only
+      // when that names exactly the four fields, its own name, version "1", this chain and itself, with no salt or extensions. A token that names its typehash must name the standard one.
+      if (!eip712DomainIs(await read(token, `0x${zapSel('eip712Domain()')}`), { name: meta.name, chainId: cfg.chainId || 1, token })) return null;
+    } else if (strip(typehash).slice(-64).toLowerCase() !== PERMIT_TYPEHASH) return null;
     return domainSeparatorOf({ name: meta.name, chainId: cfg.chainId || 1, token }) === strip(meta.domain).toLowerCase() ? { name: meta.name } : null;
   } catch { return null; }
+}
+/// Whether an eip712Domain() answer (fields, name, version, chainId, verifyingContract, salt, extensions) is exactly { name, version "1", chainId, token } and nothing else.
+function eip712DomainIs(data, { name, chainId, token }) {
+  const s = strip(data), w = (i) => BigInt(`0x${s.slice(i * 64, i * 64 + 64) || '0'}`);
+  const str = (i) => { const off = Number(w(i)) * 2, len = Number(BigInt(`0x${s.slice(off, off + 64) || '0'}`)); return new TextDecoder().decode(bytes(`0x${s.slice(off + 64, off + 64 + len * 2)}`)); };
+  const extensions = Number(BigInt(`0x${s.slice(Number(w(6)) * 2, Number(w(6)) * 2 + 64) || '0'}`));
+  return s.length >= 64 * 7 && s.slice(0, 2) === '0f' && /^0+$/.test(s.slice(2, 64)) && str(1) === name && str(2) === '1' && w(3) === BigInt(chainId)
+    && w(4) === BigInt(token) && w(5) === 0n && extensions === 0;
 }
 /// How the zap is paid in LP, from what Ethereum says now, in this order: 'held' (its allowance already covers it: nothing to sign), 'permit' (the token's own signature: no approval
 /// transaction), 'permit2' (Permit2 already has the allowance: a signature only), else 'allowance' (one exact approval of the zap).
@@ -2117,7 +2130,14 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const fee = BigInt(f.fee ?? terms.leastFee());
   const value = BigInt(amount);
   if (value <= 0n || value >= 1n << 64n) throw new Error('Enter an amount between zero and the largest this wallet can send.');
-  const shares = terms.bought(value, 0n);
+  // An exact exit (`exitShares`, `exitPaid`: the SPX page's key-recoverable exit box, whose payout names the exit's own plan): the page fixed the shares and what they
+  // pay out. At the rate the spend is built on they must pay out exactly that, or nothing is sent (the page plans again on `rateMoved`).
+  const exact = options.exitShares != null;
+  const shares = exact ? BigInt(options.exitShares) : terms.bought(value, 0n);
+  if (exact) {
+    if (!/^0x[0-9a-f]{40}$/i.test(String(recipient || '').trim())) throw said('An exact exit goes to an Ethereum address. Nothing was sent.');
+    if (shares <= 0n || shares >= 1n << 64n || BigInt(terms.paidOut(shares)) !== BigInt(options.exitPaid ?? -1)) throw said('The pool\u2019s rate moved since this exit was planned. Plan it again. Nothing was sent.', { rateMoved: true });
+  }
   const held = BigInt(wallet.balance(Number(asset)));
   if (held === 0n) throw said(`You have 0 ${tokenName(asset)} privately. Nothing was sent.`);
   if (shares + fee > held) throw said(`That is more than your private ${tokenName(asset)} with the fee. You have ${assetValue(asset, terms.paidOut(held), 6)}. Nothing was sent.`);
@@ -2822,6 +2842,13 @@ function boxIndexOf(index) {
 /// Completes box `index` of `asset` into a deposit of `amount` (value units). The spend goes to the node first and the signed `complete` call to Ethereum after it, as `deposit` does.
 /// `options`: refund (default the connected account), tip (base units of the asset's token, default 0), tipTo (default whoever sends the call), submit (sends the signed call in place
 /// of the connected wallet and answers its transaction hash; an error it marks `ambiguous` may still have been sent, so the spend's record is kept).
+/// A price mark as a completion carries it: a 16-bit mantissa, then an 8-bit shift. Zero for none.
+function packMark(mark) {
+  const m = BigInt(mark || 0);
+  let shift = 0n;
+  while (m >> shift > 0xffffn) shift++;
+  return ((m >> shift) << 8n) | shift;
+}
 async function completeBox(wallet, index, asset, amount, options = {}) {
   assertOpenForDeposits();
   const i = boxIndexOf(index), id = Number(asset), value = BigInt(amount);
@@ -2836,7 +2863,8 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const feeUnits = checkFee(terms, id, fee, value, options);
   await confirmSpend(options, { kind: 'complete-box', asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
   const epoch = await boxEpoch(wallet, i, id, options.read);
-  const validUntil = BigInt(now() + 1800);
+  // boxes that trade to complete take the pool price the owner saw, packed above the time (`options.priceMark`: the contract's `priceMark`)
+  const validUntil = BigInt(now() + 1800) | (packMark(options.priceMark) << 40n);
   let call = null;
   const { spent } = await proveFitting(() => {
     call = wallet.completeBox(i, terms, shares, value, fee, refund, tip, tipTo, validUntil, epoch);
@@ -2925,10 +2953,43 @@ async function freezeChain(options = {}) {
   }
   throw new Error(alpha || options.entry == null ? 'The chain cannot be frozen yet: no posted spend has waited long enough, or the chain just changed. Nothing was sent.' : 'The Starfish chain cannot be frozen on that entry now. Nothing was sent.');
 }
+// The SPX page's key-recoverable exit (dapp/spx/tide-lp.js): the most shares, up to what `value` units buy, whose payout at `terms` is `r` modulo `mod` (the payout carries the exit's
+// reference block, so a device with nothing kept can rebuild the exit box's terms). -> { shares, paid, heldShares, heldUnits }: what is held back stays in the change note. Null when no
+// payout that small has the residue. The payout only falls as the shares do, so the first match going down is the largest.
+// The exit an SPX-page exit box takes from `value` units (the key-recoverable exit, dapp/spx/tide-lp.js planLeave): the largest payout P under what the whole of `value` pays out
+// with P = r (mod `mod`), paid by the fewest shares that pay exactly P (the shares that would pay no more stay in the change note). The payout only grows with the shares
+// (block/src/lib.rs paid_out: worth less a rounded-up 10 bps), so the fewest shares paying at least P are found by halving. A rate of q units a share reaches only every q-th
+// payout: with `mod` prime, some P of the residue is reached within q laps, and `laps` caps the search. -> { shares, paid, heldShares, heldUnits } or null (too small)
+function trimExit(terms, value, mod, r, laps = 64n) {
+  if (mod <= 0n || r < 0n || r >= mod) throw new Error('A residue is below its modulus.');
+  const pay = (x) => BigInt(terms.paidOut(x));
+  const full = BigInt(terms.bought(value, 0n)), fullPaid = full > 0n ? pay(full) : 0n;
+  for (let P = fullPaid - (((fullPaid - r) % mod) + mod) % mod, i = 0n; P > 0n && i < laps; P -= mod, i++) {
+    let lo = 1n, hi = full;
+    while (lo < hi) { const mid = (lo + hi) / 2n; if (pay(mid) >= P) hi = mid; else lo = mid + 1n; }
+    if (pay(lo) === P) return { shares: lo, paid: P, heldShares: full - lo, heldUnits: fullPaid - P };
+  }
+  return null;
+}
+const EXIT_SALT_LABEL = 'tacit-v2-lp-exit-salt';
+async function exitSaltOf(rootB, chainId, lander, k) {
+  const n = Number(k);
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new Error('An exit salt index is a whole number below 2^32.');
+  const te = new TextEncoder(), subtle = (globalThis.crypto || cfg.crypto).subtle;
+  const binding = new Uint8Array(await subtle.digest('SHA-256', concat(te.encode('tacit-v2-chain'), bytes(word(chainId), 32), bytes(lander, 20))));
+  const seed = seedFromRoot(rootB);
+  try {
+    const key = await subtle.importKey('raw', seed, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const k4 = new Uint8Array(4); new DataView(k4.buffer).setUint32(0, n);
+    return hex(new Uint8Array(await subtle.sign('HMAC', key, concat(te.encode(EXIT_SALT_LABEL), binding, k4))));
+  } finally { seed.fill?.(0); }
+}
 function adapter(root) {
   const rootKey = keyOf(root);
+  let lander = null;
   let wallet = null;
   const ready = initWallet().then(async (info) => {
+    lander = info.chain;
     wallet = new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash);
     const short = wallet.shortAddress();
     restoreCounters(wallet, short);
@@ -2996,6 +3057,9 @@ function adapter(root) {
     // what an exit of `value` units of an asset pays out (the wallet's own arithmetic at the pool's rate now), for a page that fixes a payout's floor before it asks for the exit
     exitPays: async (asset, value) => { const { terms } = await poolTerms(await use(), Number(asset)); try { return BigInt(terms.paidOut(terms.bought(BigInt(value), 0n))); } finally { terms.free?.(); } },
     notes: async () => json((await use()).notes()),
+    // the SPX page's key-recoverable exit (`trimExit`, `exitSaltOf` above): the shares an exit of `value` units keeps so its payout is `r` modulo `mod`, and the exit box salt `k`
+    exitTrim: async (asset, value, mod, r) => { const { terms } = await poolTerms(await use(), Number(asset)); try { return trimExit(terms, BigInt(value), BigInt(mod), BigInt(r)); } finally { terms.free?.(); } },
+    exitSalt: async (k) => { await use(); return exitSaltOf(rootBytes(root), Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), lander, k); },
     view: async () => view(await use()),
     dismiss: async (id) => dropRow(activityStore(), (await use()).shortAddress(), id),
     // the Tide Pool's zap-in: ETH or the pair's token buys LP and deposits it, in one transaction (zapDeposit above)
@@ -3039,6 +3103,11 @@ function adapter(root) {
     exodusPayoutTo: () => { try { return owner(); } catch { return null; } },
     // a box by its index alone, with nothing kept: the Tacit V1 move finds its boxes this way (move.js)
     boxAt: async (index, asset) => hex((await use()).boxAt(boxIndexOf(index), Number(asset))),
+    // what the points service takes as this box's own word for `to`: a reclaim signature good until second 1, which the boxes contract no longer takes
+    boxProof: async (index, asset, to) => {
+      const w = await use(), call = w.reclaimBox(boxIndexOf(index), Number(asset), ZERO20, bytes(to, 20), 1n, 0n);
+      return { asset: Number(asset), boxSignature: hex(call.signature()) };
+    },
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),
     reclaimBox: async (index, asset, to, options = {}) => reclaimBox(await use(), index, asset, to, options),
     freeze: async (options = {}) => { await use(); return freezeChain(options); },
@@ -3053,7 +3122,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, tokenPermits, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, tokenPermits, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

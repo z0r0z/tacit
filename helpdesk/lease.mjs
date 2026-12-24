@@ -125,7 +125,7 @@ export function makeLeases(opts = {}) {
     if ((o.check || o.scan) && kinds.includes('scan')) {
       c.scans = c.scans.filter((x) => t - x < 3600000);
       if (c.scans.length < o.scanPerHour) {
-        const ctx = { node: nodeKey(ck, addr), tier: tierOf(nd.hw), model: nd.model || null };
+        const ctx = { node: nodeKey(ck, addr), client: ck, tier: tierOf(nd.hw), model: nd.model || null };
         // checkShare of the asks try checking first and the rest scouting first, so a backlog of findings to check does not stop new ones being found (or the reverse)
         const order = o.check && o.scan && o.rand() >= o.checkShare ? [o.scan, o.check] : [o.check, o.scan];
         for (const feed of order) { if (!feed) continue; const sj = await feed.next({ miner: addr, ...ctx }); if (sj) { c.scans.push(t); return give(sj.id, { ...sj, scan: true, feed, ctx }, who); } }
@@ -272,9 +272,10 @@ const reviewed = (t) => { try { const m = String(t).match(/\{[\s\S]*\}/); if (m 
 // A link is read as a browser reads it (a name before an @ is not the host, a backslash is refused), its host has to be exactly one the docs
 // name, and where the docs link a host by full address the path has to lie under one of those; a host the docs only mention by name may carry
 // any path. Hosts are compared whole, so "acit.finance" is not "tacit.finance".
-const TLDS = 'com|net|org|io|xyz|app|finance|fi|co|dev|eth|wei|link|site|online|info|me|cc|ai|top|click|live|pro|cloud|tech|store|shop|vip|icu|gg|network|exchange|money|wallet|swap|trade|market|zone|world|today|digital|systems|capital|ventures|page|pages|space|fun|art|fund|bio|bid|win|loan|work|tools|run|wtf|lol|bot|ink|pw|tk|ml|ga|cf|gq|ru|cn|biz|us|uk|de|club|one|win|team|support|help|claim|airdrop';
+const TLDS = 'com|net|org|io|xyz|app|finance|fi|co|dev|eth|wei|link|site|online|info|me|cc|ai|top|click|live|pro|cloud|tech|store|shop|vip|icu|gg|network|exchange|money|wallet|swap|trade|market|zone|world|today|digital|systems|capital|ventures|page|pages|space|fun|art|fund|bio|bid|win|loan|work|tools|run|wtf|lol|bot|ink|pw|tk|ml|ga|cf|gq|ru|cn|biz|us|uk|de|club|one|win|team|support|help|claim|airdrop|to|mov|ly|gl|gd|sx|st|su|ws|tv|li|la|im|cx|nu|tf|cfd|sbs|rest|monster|quest|buzz|cam|lat|fyi|tel|mobi|asia|eu|fr|nl|ch|se|pl|br|ca|au|jp|kr|ua|ir|za|vg|ag|sc|mn|cm|om|eth|press|news|social|group|center|email|host|website|blog|services|solutions|agency';
 const URL_RE = /https?:\/\/[^\s)>\]"'`]+/g;
-const DOMAIN_RE = new RegExp(`\\b(?:[a-z0-9-]+\\.)+(?:${TLDS})\\b`, 'g');
+// .sh and .zip also end file names: they are read as a domain when a path follows or the name has ours in it
+const DOMAIN_RE = new RegExp(`\\b(?:[a-z0-9-]+\\.)+(?:${TLDS})\\b|\\b(?:[a-z0-9-]+\\.)+(?:sh|zip)(?=/)|\\b(?:[a-z0-9-]+\\.)*[a-z0-9-]*tacit[a-z0-9-]*\\.(?:sh|zip)\\b`, 'g');
 const isTacit = (h) => h === 'tacit.finance' || h.endsWith('.tacit.finance');
 const trimUrl = (u) => u.replace(/[.,;:!?]+$/, '');
 const parsed = (raw) => { try { const u = new URL(trimUrl(raw)); return u; } catch { return null; } };

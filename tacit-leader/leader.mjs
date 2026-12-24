@@ -8,7 +8,8 @@
 //   FROM_BLOCK      the block it was deployed in (where history is read from)
 //   LEADER_KEY      the key that lands blocks (a seat holder's, or any key once the window has passed); needs a little ETH
 //   NODE_BIN        tacit-block-node (default: ../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node)
-//   NODE_ADDR       where it serves wallets (default 127.0.0.1:8787); TACIT_NODE_ADMIN is the token its leader endpoints need
+//   NODE_ADDR       where it serves wallets (default 127.0.0.1:8787); TACIT_NODE_ADMIN is the token its leader endpoints need (default: one
+//                   made at start)
 //   PROVER          'board' (Tacit's prover board: BOARD_URL, default https://api.tacit.finance, BOARD_TOKEN, BOARD_WAIT_SECS, then
 //                   PROVER_FALLBACK, a command, if no proof that lands comes in time), 'stub' (a verifier that takes any proof, for
 //                   tests) or a command that proves a guest input file, e.g.
@@ -33,6 +34,7 @@
 // BEACON_URL, and checked against the block's own public values before the node is told of it.
 
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,7 +114,7 @@ const MAX_SPENDS = Number(env.MAX_SPENDS || 32);
 const SHIELD_CAP = BigInt(env.SHIELD_CAP ?? 100_000_000_000);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
 const ARCHIVE = env.ARCHIVE_DIR || join(HERE, 'archive');
-const ADMIN = env.TACIT_NODE_ADMIN || '';
+const ADMIN = env.TACIT_NODE_ADMIN || randomBytes(32).toString('hex');
 const MEMO_LEN = 1152;
 const MAX_FORCED = 16;
 const CHAIN_SEED = env.LEADER_CHAIN_SEED || '';
@@ -657,7 +659,7 @@ async function main() {
   log({ leader: me, blocks: BLOCKS, chainHeight: Number(chainHeight) });
   const [lander] = [BLOCKS];
   const [tacAsset] = await view('TAC_ASSET()', ['bytes32']);
-  const child = spawn(NODE_BIN, ['serve', String(num(await rpc.call('eth_chainId'))), `${lander}@${NODE_ADDR}`], { stdio: ['ignore', 'inherit', 'inherit'], env: nodeEnv(env, { TACIT_NODE_ASSET: tacAsset }) });
+  const child = spawn(NODE_BIN, ['serve', String(num(await rpc.call('eth_chainId'))), `${lander}@${NODE_ADDR}`], { stdio: ['ignore', 'inherit', 'inherit'], env: nodeEnv(env, { TACIT_NODE_ASSET: tacAsset, TACIT_NODE_ADMIN: ADMIN }) });
   child.on('exit', (c) => { log({ nodeExited: c }); process.exit(1); });
   const stopNode = () => child.kill();
   process.on('exit', stopNode);

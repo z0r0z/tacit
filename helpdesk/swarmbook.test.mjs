@@ -117,20 +117,25 @@ check('no weight below the minimum answers, then by how often it was right', wei
 }
 // --- pay
 {
-  const f = path.join(dir, 'e5.jsonl'), book = makeExamBook({ file: f, window: 20, scoutWindow: 30, scoutProbation: 20 });
-  check('a machine with nothing on record is paid, and so is one that names no machine', book.payable('check', 'fresh') && book.payable('scan', 'fresh') && book.payable('check', null) && book.payable('answer', 'x'));
+  const f = path.join(dir, 'e5.jsonl'), book = makeExamBook({ file: f, window: 20, scoutWindow: 30 });
+  check('review work is paid once there is a record; a row that names no machine, and other work, as before', !book.payable('check', 'fresh') && !book.payable('scan', 'fresh') && book.payable('check', null) && book.payable('answer', 'x'));
   for (let i = 0; i < 10; i++) { book.add(sk('coin', 'right')); book.add(sk('coin', 'wrong')); }
   check('a skeptic at chance is not paid for checking', book.payable('check', 'coin') === false);
+  for (let i = 0; i < 5; i++) book.add(sk('new', 'right'));
+  check('five graded answers are not yet a record', book.payable('check', 'new') === false);
+  book.add(sk('new', 'right'));
+  check('six are', book.payable('check', 'new') === true);
+  for (let i = 0; i < 16; i++) book.add(sk('new', 'unsure'));
+  check('a skeptic that has stopped picking a side is not paid', book.payable('check', 'new') === false);
+  for (let i = 0; i < 30; i++) book.add(sk('shy', 'unsure'));
+  check('nor one that never picked one', book.payable('check', 'shy') === false);
   for (let i = 0; i < 10; i++) { book.add(sk('ok', 'right')); book.add(sk('ok', 'right')); book.add(sk('ok', 'wrong')); }
   check('one above chance is', book.payable('check', 'ok') === true);
   for (let i = 0; i < 19; i++) book.add(sc('lazy', 'miss'));
-  check('a scout that has missed nineteen planted bugs is still on probation, and paid', book.payable('scan', 'lazy') === true);
-  book.add(sc('lazy', 'miss'));
-  check('at twenty misses and none found it is not paid for scanning', book.payable('scan', 'lazy') === false);
-  check('but still for checking, which is judged on its own', book.payable('check', 'lazy') === true);
+  check('a scout that has found none is not paid for scanning', book.payable('scan', 'lazy') === false);
   book.add(sc('lazy', 'near'));
-  check('one bug found and it is paid again', book.payable('scan', 'lazy') === true);
-  for (let i = 0; i < 30; i++) book.add(sc('lazy2', 'miss')); for (let i = 0; i < 1; i++) book.add(sc('lazy2', 'restored'));
+  check('one bug found and it is', book.payable('scan', 'lazy') === true);
+  book.add(sc('lazy2', 'restored'));
   for (let i = 0; i < 30; i++) book.add(sc('lazy2', 'miss'));
   check('a find that has dropped out of the recent window no longer counts', book.payable('scan', 'lazy2') === false);
 }

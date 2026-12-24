@@ -10,10 +10,11 @@
 //   TIDE_MOVE_MAX_WEI_PER_LP   most 1e18 base units of the slot's token are ever valued at, in wei, whatever the pair says (optional)
 //
 //   GET  /tide-move/quote        -> { relay, tip, ready }   tip: the least of the slot's token (base units) a completion should name now
+//   GET  /tide-move/quote-2, -3, -4   the same for the PEPE/ETH, BOLD and TAC/ETH slots, each in its own token
 //   POST /tide-move/complete     { data } -> { id, state }
 //   GET  /tide-move/status/<id>  -> { id, state, txHash?, error? }
 //
-// The tips are the slot's token, and they pile up in the relay's account. With TIDE_MOVE_ZAP set, the relay turns them back into the ETH its gas is
+// The tips are the slot's token, and they pile up in the relay's account (those of slots 2 to 4 are left there, for the operator to take). With TIDE_MOVE_ZAP set, the relay turns them back into the ETH its gas is
 // paid in: every TIDE_MOVE_SWEEP_MS (default 20 minutes) it reads the pair, and when no completion is in flight and the tips would bring at least
 // TIDE_MOVE_SWEEP_MIN_WEI (default 0.01 ETH) for at most a twentieth of that in gas, it signs an EIP-2612 permit of exactly those tips to the zap and
 // sends `LpZap.zapOutWithPermit(tips, ETH, relay, minOut, ...)` itself, in the same nonce order as completions and privately as they are. What the
@@ -27,7 +28,7 @@ import { makeBoxRelay, Refusal } from './starfish-move.mjs';
 import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 
 export const TIDE_CARRIED = [
-  ['GET', /^\/tide-move\/(quote|status\/[0-9a-f]{64})$/],
+  ['GET', /^\/tide-move\/(quote(?:-[234])?|status\/[0-9a-f]{64})$/],
   ['POST', /^\/tide-move\/complete$/],
 ];
 export const SPX_PAIR = '0x52c77b0cb827afbad022e6d6caf2c44452edbc39';
@@ -109,7 +110,23 @@ export async function readLpWei(call, { pair = SPX_PAIR, weth = WETH, scale = SC
   return 2n * wethReserve * 10n ** 18n / (ts * scale);
 }
 // each pair's other token
-const PAIR_OTHER = { [SPX_PAIR]: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c' };
+export const PEPE_PAIR = '0xa43fe16908251ee70ef74718545e4fe6c5ccec9f';
+const PAIR_OTHER = { [SPX_PAIR]: '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', [PEPE_PAIR]: '0x6982508145454ce325ddbe47a25d4ec3d2311933' };
+/// Tacit's TAC/ETH Precision pool: its side 0 is ETH, and the slot's token holds ten LP base units each.
+export const TAC_POOL = '0x0155358241411db868ba714ae7c83a27087e3d6e';
+const TAC_DIV = 10n;
+export async function readTacLpWei(call) {
+  const [e, s] = (await Promise.all([call(TAC_POOL, '0x443cb4bc'), call(TAC_POOL, '0x18160ddd')])).map(num);   // reserve0(), totalSupply()
+  return e && s ? 2n * e * 10n ** 18n * TAC_DIV / s : null;
+}
+/// Wei per BOLD, taking a BOLD to be a dollar, by Chainlink's ETH/USD; null when that is over three hours old.
+const ETH_USD = '0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419';
+export async function readBoldWei(call, now = Date.now()) {
+  const r = String(await call(ETH_USD, '0xfeaf968c')).replace(/^0x/, '');
+  if (r.length < 320) return null;
+  const answer = BigInt.asIntN(256, BigInt('0x' + r.slice(64, 128))), updated = Number(BigInt('0x' + r.slice(192, 256)));
+  return answer > 0n && now / 1000 - updated < 10_800 ? 10n ** 26n / answer : null;
+}
 const otherOf = (pair) => PAIR_OTHER[pair.toLowerCase()] || (() => { throw new Error('unknown pair'); })();
 
 export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[tide-move] ${m}`), send = null, lpPrice = null } = {}) {
@@ -117,22 +134,24 @@ export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pol
   if (!env.TIDE_MOVE_RELAY_KEY) return null;
   if (!/^0x[0-9a-f]{40}$/.test(boxes)) { log('TIDE_MOVE_BOXES is not an address: the relay stays off'); return null; }
   const ceiling = env.TIDE_MOVE_MAX_WEI_PER_LP ? BigInt(env.TIDE_MOVE_MAX_WEI_PER_LP) : null;
-  const prices = [];
+  const pricesOf = { 1: [], 2: [], 3: [], 4: [] };
+  const readWei = { 1: (call) => readLpWei(call), 2: (call) => readLpWei(call, { pair: PEPE_PAIR, scale: 1n }), 3: (call) => readBoldWei(call, now()), 4: readTacLpWei };
   // the median of the last reads of the pair, never above the ceiling: one read of a pair someone has pushed for a block does not set the tip
   const weiPerOf = async (asset, { call }) => {
-    if (asset !== 1n) throw new Refusal(400, 'this relay completes SPX/ETH LP boxes only');
-    const v = lpPrice ? await lpPrice() : await readLpWei(call).catch(() => null);
+    const prices = pricesOf[asset];
+    if (!prices) throw new Refusal(400, 'this relay completes Tide Pool boxes only');
+    const v = asset === 1n && lpPrice ? await lpPrice() : await readWei[asset](call).catch(() => null);
     if (v) { prices.push({ at: now(), v }); while (prices.length > 5) prices.shift(); }
     const recent = prices.filter((x) => now() - x.at < PRICE_KEEP_MS).map((x) => x.v).sort((a, b) => (a < b ? -1 : 1));
     if (!recent.length) throw new Refusal(503, 'the relay cannot price the LP just now');
     let w = recent[(recent.length - 1) >> 1];
-    if (ceiling != null && w > ceiling) w = ceiling;
+    if (asset === 1n && ceiling != null && w > ceiling) w = ceiling;
     if (w <= 0n) throw new Refusal(503, 'the relay cannot price the LP just now');
     return w;
   };
   const handler = makeBoxRelay({
-    env, rpc, now, pollMs, log, send, envPrefix: 'TIDE_MOVE', prefix: '/tide-move', boxes, assets: [1n], weiPerOf,
-    quoteGas: QUOTE_GAS, maxGas: MAX_GAS, routes: TIDE_CARRIED, quotePaths: { quote: 1n }, assetWords: 'SPX/ETH LP',
+    env, rpc, now, pollMs, log, send, envPrefix: 'TIDE_MOVE', prefix: '/tide-move', boxes, assets: [1n, 2n, 3n, 4n], weiPerOf,
+    quoteGas: QUOTE_GAS, maxGas: MAX_GAS, routes: TIDE_CARRIED, quotePaths: { quote: 1n, 'quote-2': 2n, 'quote-3': 3n, 'quote-4': 4n }, assetWords: 'SPX/ETH LP, PEPE/ETH LP, BOLD and TAC/ETH LP',
     publicFallback: false,   // a stalled completion is re-sent privately or expires: it is never offered to the public mempool
   });
   if (!handler) return null;

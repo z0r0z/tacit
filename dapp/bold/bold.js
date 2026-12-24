@@ -1,24 +1,26 @@
 // The BOLD page (/bold/): BOLD held in the Tide Pool's BOLD slot (slot 3), which holds the token itself: no wrapper, no zap, no swap and no price in between.
-//   ENTER  the connected wallet approves the Tide Pool for exactly the deposit (unless an allowance already covers it), then the deposit goes straight to the
-//          chain contract (`deposit`), which pulls that much BOLD. A leader takes it into a block; until one does it is the depositor's, and goes back after 7 days.
+//   ENTER  the connected wallet pays the slot's deposit zap (LpDepositZap, deployed for slot 3 on 12-24, verified) exactly the deposit: by BOLD's own EIP-2612 permit (a
+//          signature, no approval transaction), or by Permit2 or one exact approval when the wallet must; the zap hands it to the chain's `deposit`. A leader takes it into
+//          a block; until one does it is the depositor's, and goes back after 7 days.
 //   SEND   a private spend to another Tide Pool address (tacit2:), inside the pool: nothing shows on Ethereum.
+//   RECEIVE  an Ethereum address of the reader's own keys (a TideBoxes box of slot 3) that anyone can send BOLD to; one press deposits what arrived, by the relay, paid from it.
 //   EXIT   a private spend to an Ethereum address: the block that takes it in pays that address in BOLD as it lands. No box, nothing to settle.
 //
 // The deployment, the chain reader, the node and the wallet are the SPX page's own (dapp/spx/tide.js, dapp/spx/tide-lp.js), used as they are: every read that names the
 // reader's account or amounts goes through the private route (tide.js `chainOf`), and the node is asked only through it. The yield shown is the pool's own: the growth of
 // the BOLD pool's worth per share on Ethereum (`ruleApr`), nothing assumed.
 //
-// Why the approval is given inside the wallet's confirmation: the shared wallet pays an asset-3 deposit from an allowance the chain already holds when there is one (its
-// first choice), and the Tide Pool takes deposits only that way. So the allowance is made exact and waited for before the wallet proves, and the wallet then sends the deposit
-// to the chain itself. A Permit2 or zap allowance the account has elsewhere is never used.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl } from '/spx/tide.js?cb=92321cbd';
-import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=c9dfdc8d';
+// The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
+// to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=bc12348b';
+import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=f77b4f5f';
 
 export const SLOT = 3;
 export const BOLD = String(TIDE.slots?.[SLOT]?.token || '').toLowerCase();
 export const CHAIN = String(TIDE.chain || '').toLowerCase();
-const SEL = Object.freeze({ balanceOf: '70a08231', allowance: 'dd62ed3e', approve: '095ea7b3' });
-const APPROVAL_WAIT_MS = 10 * 60e3;
+export const ZAP = String(TIDE.slots?.[SLOT]?.lpZap || '').toLowerCase();
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const SEL = Object.freeze({ balanceOf: '70a08231', zapChain: '43ee8213', zapAsset: '4800d97f', zapLp: 'b6fccf8a', zapWrapper: 'e1eb13c1', zapPermit2: '6afdd850', zapUnit: '33586de9' });
 const RECLAIM_AFTER = 7 * 24 * 3600;   // the chain's wait before a deposit no block took in may go back (TidePool RECLAIM_AFTER)
 
 const lc = (x) => String(x || '').toLowerCase();
@@ -64,7 +66,18 @@ export function screenExitTo(raw, fallback) {
 
 // ---- reads (all through the private route: `c` is tide.js chainOf()) -------------------------------------------------------------------
 export async function boldHeld(c, who) { return asWord(await c.read(BOLD, `0x${SEL.balanceOf}${addrWord(who)}`)); }
-export async function allowanceOf(c, who) { return asWord(await c.read(BOLD, `0x${SEL.allowance}${addrWord(who)}${addrWord(CHAIN)}`)); }
+/// Whether the deposit zap is slot 3's, as Ethereum has it now: code at the address, and it names this chain, asset 3, BOLD as both its token and the slot's, Permit2, and one
+/// unit of 1e10. Anything else and the page takes no deposit.
+export async function zapLive(c) {
+  try {
+    if (!isAddr(ZAP) || !CHAIN || !BOLD) return false;
+    const code = await c.rpc('eth_getCode', [ZAP, 'latest']);
+    if (!code || String(code).length < 4) return false;
+    const [chain, asset, lp, wrapper, permit2, unit] = await Promise.all(['zapChain', 'zapAsset', 'zapLp', 'zapWrapper', 'zapPermit2', 'zapUnit'].map((k) => c.read(ZAP, `0x${SEL[k]}`).then(asWord)));
+    const a = (x) => '0x' + x.toString(16).padStart(40, '0');
+    return a(chain) === CHAIN && asset === BigInt(SLOT) && a(lp) === BOLD && a(wrapper) === BOLD && a(permit2) === PERMIT2 && unit === UNIT;
+  } catch { return false; }
+}
 /// What the BOLD slot holds in all, in value units (the chain's `pools(3)`: the worth behind every note), and its shares.
 export async function poolOf(c, sel) {
   const r = String(await c.read(CHAIN, `0x${sel.pools}${word(SLOT)}`)).replace(/^0x/, '');
@@ -78,35 +91,14 @@ export function refundRows(rows, nowSecs = Math.floor(Date.now() / 1000)) {
   });
 }
 
-// ---- the approval (exactly the deposit, to the Tide Pool contract, never more) -------------------------------------------------------------
-export const approveData = (base) => `0x${SEL.approve}${addrWord(CHAIN)}${word(base)}`;
-/// Lets the Tide Pool take exactly `base` BOLD from the connected account, unless it already may; waited for on Ethereum. → the approval's hash, or null when none was needed.
-export async function approveExact({ host, c, base, say = () => {}, pollMs = 3000, waitMs = APPROVAL_WAIT_MS }) {
-  const p = host.provider(), from = host.address();
-  if (!p || !from) throw said('Connect an Ethereum wallet to pay from.');
-  if (await allowanceOf(c, from) >= base) return null;
-  await ensureMainnet(p);
-  say(`Approve exactly ${baseText(base, 8)} BOLD for the Tide Pool in your wallet.`);
-  let hash;
-  try { hash = await p.request({ method: 'eth_sendTransaction', params: [{ from, to: BOLD, data: approveData(base), value: '0x0' }] }); }
-  catch (e) { throw said(plainError(e) === 'Cancelled. Nothing was sent.' ? 'Cancelled. Nothing was sent.' : 'Your wallet did not send the approval. Nothing was sent.'); }
-  say('Waiting for Ethereum to confirm the approval…');
-  for (const until = Date.now() + waitMs; ; await pause(pollMs)) {
-    if (await allowanceOf(c, from).catch(() => 0n) >= base) return hash;
-    const r = await c.rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
-    if (r?.status === '0x0') throw said('Ethereum refused the approval, so nothing was deposited. Only its network fee was spent.');
-    if (Date.now() >= until) throw said('The approval has not confirmed yet, so nothing was deposited. Once it confirms, press Enter again.');
-  }
-}
-
 // ---- the three flows (each takes the wallet `w` of the sign-in's Tide Pool keys) -------------------------------------------------------------
 /// What the reader is asked before anything is proved or sent, from the wallet's own figures (value units).
-export function confirmText(kind, info = {}, { approve = false, to = '' } = {}) {
+export function confirmText(kind, info = {}, { to = '' } = {}) {
   const fee = info.fee != null ? boldText(info.fee, 4) : null;
   if (kind === 'enter') return [
     `Enter the Tide Pool with ${boldText(info.amount, 8)} BOLD, plus network gas.`,
     info.lands != null ? `In the pool: ${boldText(info.lands, 4)} BOLD${fee ? ` (the leader's fee of ${fee} BOLD comes out of it)` : ''}. What the pool's rate does not use comes back to your wallet when the block lands.` : '',
-    approve ? 'Your wallet asks twice: an approval of exactly this amount for the Tide Pool, then the deposit. Both are Ethereum transactions.' : 'Your wallet asks once: the deposit, an Ethereum transaction.',
+    payText(info),
     'The deposit shows on Ethereum. Who you pay inside the pool after it, and how much, does not.',
   ].filter(Boolean).join('\n\n');
   if (kind === 'send') return [
@@ -121,8 +113,16 @@ export function confirmText(kind, info = {}, { approve = false, to = '' } = {}) 
     'The payout shows on Ethereum as a transfer from the Tide Pool to that address.',
   ].filter(Boolean).join('\n\n');
 }
-/// ENTER: `units` (value units) of BOLD from the connected account. The approval is made exact inside the confirmation; the wallet then proves the deposit, gives the
-/// leader its spend, and sends `deposit` to the chain. `ask(text)` answers the confirmation (the browser's confirm).
+/// How the wallet pays the zap, as it will ask: from the confirmation's `via` (the wallet's reading of Ethereum) and the exact amount.
+function payText(info = {}) {
+  const amt = `${baseText(info.payAmount ?? BigInt(info.amount || 0) * UNIT, 8)} BOLD`;
+  if (info.via === 'permit') return `Your wallet asks for one signature, then the deposit: a permit for exactly ${amt} to the deposit zap, once. Signing sends nothing and costs no gas. The deposit is one Ethereum transaction.`;
+  if (info.via === 'permit2') return `Your wallet asks for one signature, then the deposit: a Permit2 transfer of exactly ${amt} to the deposit zap, once. Signing sends nothing and costs no gas. The deposit is one Ethereum transaction.`;
+  if (info.via === 'allowance') return `Your wallet asks twice: an approval of exactly ${amt} for the deposit zap, then the deposit. Both are Ethereum transactions.`;
+  return 'Your wallet asks once: the deposit, an Ethereum transaction.';
+}
+/// ENTER: `units` (value units) of BOLD from the connected account, through the slot's deposit zap (`zapLive` first). The wallet proves the deposit, then signs or approves
+/// exactly it for the zap and sends the zap's deposit. `ask(text)` answers the confirmation (the browser's confirm).
 export async function enter({ w, host, c, units, ask, say = () => {}, onStage = () => {} }) {
   const from = host.address(), p = host.provider();
   if (!from || !p) throw said('Connect an Ethereum wallet to pay from.');
@@ -132,15 +132,16 @@ export async function enter({ w, host, c, units, ask, say = () => {}, onStage = 
   await ensureMainnet(p);
   const held = await boldHeld(c, from);
   if (held < base) throw said(held === 0n ? 'Your wallet has no BOLD. Nothing was sent.' : `Your wallet has ${baseText(held, 4)} BOLD: less than that. Nothing was sent.`);
+  if (!(await zapLive(c))) throw said('BOLD deposits are not open just now. Nothing was sent.');
   const confirm = async (info) => {
-    if (String(info?.amount) !== String(u)) throw said('The deposit the wallet built is not the amount you typed. Nothing was sent.');
-    const needs = await allowanceOf(c, from) < base;
-    if (!(await ask(confirmText('enter', info, { approve: needs })))) return false;
-    await approveExact({ host, c, base, say });
+    if (String(info?.amount) !== String(u) || String(info?.payAmount) !== String(base)) throw said('The deposit the wallet built is not the amount you typed. Nothing was sent.');
+    if (lc(info?.spender) !== ZAP || lc(info?.token) !== BOLD) throw said('The wallet built a deposit to another contract than the BOLD zap. Nothing was sent.');
+    if (!(await ask(confirmText('enter', info)))) return false;
     say('Proving your deposit on this device…');
     return true;
   };
-  return w.deposit(SLOT, u, { confirm, onStage, timeoutMs: 1 });
+  const stage = (st, info = {}) => { if (st === 'sign' || st === 'approve') say(payText({ ...info, payAmount: base })); onStage(st, info); };
+  return w.zapDeposit(SLOT, u, { pay: { kind: 'lp', amount: base, via: 'auto' }, payText: 'BOLD, plus network gas', confirm, onStage: stage, timeoutMs: 1 });
 }
 /// SEND: `units` of the private balance to a Tide Pool address.
 export async function send({ w, to, units, ask, say = () => {}, onStage = () => {} }) {
@@ -186,7 +187,7 @@ const READ_EVERY = 60e3, WAIT_EVERY = 15e3;
 export function mountBold(root, host) {
   if (root.__bold) { root.__bold.host = host; root.__bold.look(); return root.__bold; }
   const S = { tab: 'enter', amt: { enter: '', send: '', exit: '' }, to: '', sendTo: '', busy: false, msg: '', sel: null, live: null, height: null, deposits: null, pool: null, rule: null, ruleAt: 0,
-    held: null, mine: null, max: 0n, refunds: [], refundsAt: 0, addr: '', readFail: false, waits: [], seen: '' };
+    held: null, mine: null, max: 0n, refunds: [], refundsAt: 0, addr: '', readFail: false, waits: [], seen: '', inbox: null, inboxAt: 0, inErr: '' };
   const m = { host, look: () => look(), state: S };
   root.__bold = m;
   const h = () => m.host;
@@ -220,8 +221,10 @@ export function mountBold(root, host) {
         const w = await wallet();
         const [b, s] = await Promise.all([w.balances(), w.sendable(SLOT).catch(() => ({ send: 0n }))]);
         S.mine = BigInt(b?.[SLOT] || 0); S.max = BigInt(s?.send || 0n);
-        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await w.pending().then((rows) => refundRows(rows).filter((r) => !!h().address() && r.refund === lc(h().address()))).catch(() => S.refunds); }
-      } else { S.mine = null; S.max = 0n; S.refunds = []; }
+        // what has been paid to the reader's receiving addresses: each look while Receive is open, every five minutes otherwise
+        if (TIDE.boxes && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) { S.inboxAt = Date.now(); await readInbox(w, c, SLOT).then((x) => { S.inbox = x; S.inErr = ''; }).catch(() => { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }); }
+        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await w.pending().then((rows) => refundRows(rows).filter((r) => isInbox(r.refund) || (!!h().address() && r.refund === lc(h().address())))).catch(() => S.refunds); }
+      } else { S.mine = null; S.max = 0n; S.refunds = []; S.inbox = null; S.inboxAt = 0; }
       S.readFail = false;
     } catch { S.readFail = true; }
     paint();
@@ -287,14 +290,39 @@ export function mountBold(root, host) {
     S.amt.exit = ''; inExit.value = '';
     say(`Exit sent. The BOLD is paid to ${short(dest)} when its block lands.`);
   });
+  const holdsText = (b) => [b.wrapped > 0n ? `${baseText(b.wrapped, 2)} BOLD` : '', b.eth > 0n ? `${baseText(b.eth, 6)} ETH` : ''].filter(Boolean).join(' + ');
+  const freshBox = async (w, b) => { const x = (await readInbox(w, chainOf(), SLOT)).arrived.find((y) => y.address === b.address); if (!x) throw said('That address holds nothing now. Nothing was sent.'); return x; };
+  const askSweep = (x) => ask(x.kind === 'tip' ? `The relay's fee is ${(Number(x.tip * 10_000n / (x.made || 1n)) / 100).toFixed(2)}% of what arrived, more than a twentieth of it.`
+    : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the sweep and pay its gas.\n\nThat transaction is public: it ties ${x.from || 'your account'} to this address (${x.box}). To keep them apart, cancel and try again once the relay answers.`);
+  const doSweep = (b) => act(async () => {
+    const w = await wallet();
+    say('Reading what arrived…');
+    const x = await freshBox(w, b);
+    await nodePreflight();
+    try {
+      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm: askSweep, c: chainOf(), slot: SLOT, onAccepted: (info) => follow('join', info, { units: String(unitsFor(x.made, S.inbox?.tip ?? 0n)) }) });
+    } finally { S.inboxAt = 0; }
+    say('Swept into the pool. It is yours privately once the next block takes it in.');
+  });
+  const doTakeOut = (b) => act(async () => {
+    const to = h().address();
+    if (!to) throw said('Connect an Ethereum wallet to take it out.');
+    await ensureMainnet(h().provider());
+    if (!(await ask(`Take out ${holdsText(b)} to ${to}?\n\nThis is public: it ties your account to this address. Your wallet sends the transaction and pays the gas.`))) throw said('Cancelled. Nothing was sent.');
+    const w = await wallet();
+    try { await takeOutBox({ wallet: w, b: await freshBox(w, b), to, say, c: chainOf(), slot: SLOT }); } finally { S.inboxAt = 0; }
+    say('Taken out to your wallet.');
+  });
+  const copyIt = (text) => async (e) => { const b = e.currentTarget; try { await globalThis.navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Select it above to copy'; } };
   const showAddress = () => act(async () => { const w = await wallet(); const r = await w.register(); S.addr = String(r?.short || await w.shortAddress()); });
   const doReclaim = (r) => act(async () => {
     if (!h().address()) throw said('Connect an Ethereum wallet to send it back.');
     await ensureMainnet(h().provider());
-    if (!(await ask('Your connected wallet sends this deposit back to your account and pays the gas. That transaction is public: it shows your account with this deposit.'))) throw said('Cancelled. Nothing was sent.');
+    if (!(await ask('Your connected wallet sends this deposit back to ' + (isInbox(r.refund) ? 'the receiving address it came from, where you can sweep it again,' : 'your account') + ' and pays the gas. That transaction is public: it shows your account with this deposit.'))) throw said('Cancelled. Nothing was sent.');
     const out = await (await wallet()).reclaim(r.id);
-    S.refundsAt = 0;
-    say(out?.outcome === 'mined' ? 'Back in your wallet.' : 'Sent. It is in your wallet once Ethereum confirms it.');
+    S.refundsAt = 0; S.inboxAt = 0;
+    const at = isInbox(r.refund) ? 'at your receiving address' : 'in your wallet';
+    say(out?.outcome === 'mined' ? `Back ${at}.` : `Sent. It is ${at} once Ethereum confirms it.`);
   });
   const fillMax = (tab) => {
     const v = tab === 'enter' ? (S.held != null ? S.held / UNIT : 0n) : S.max;
@@ -328,39 +356,57 @@ export function mountBold(root, host) {
   const addrBox = el('div'), addrBtn = el('button', { type: 'button', class: 'bd-link', onclick: () => (h().pub() ? showAddress() : h().signIn()) }, 'Show my Tide Pool address');
   const panes = {
     enter: el('div', { class: 'bd-pane', role: 'tabpanel' }, amountRow('enter', inEnter), heldP, goEnter,
-      el('p', { class: 'bd-fine' }, 'One approval of exactly this amount, then the deposit. A leader takes it into a block.')),
+      el('p', { class: 'bd-fine' }, 'One signature for exactly this amount, then the deposit. A leader takes it into a block.')),
     send: el('div', { class: 'bd-pane', role: 'tabpanel' }, el('label', { class: 'bd-amt' }, el('span', { class: 'bd-lab' }, 'To'), el('span', { class: 'bd-field' }, toSend)), amountRow('send', inSend), sendHint, goSend,
       el('p', { class: 'bd-fine' }, 'Stays inside the pool: who sent what to whom does not show on Ethereum.'), addrBox, addrBtn),
     exit: el('div', { class: 'bd-pane', role: 'tabpanel' }, amountRow('exit', inExit), el('label', { class: 'bd-amt' }, el('span', { class: 'bd-lab' }, 'Pay out to'), el('span', { class: 'bd-field' }, toExit)), exitHint, goExit,
       el('p', { class: 'bd-fine' }, 'Paid in BOLD to that address as the block lands. Nothing to claim.')),
+    receive: el('div', { class: 'bd-pane', role: 'tabpanel' }),
   };
-  const tabBtn = (id, label) => { const b = el('button', { type: 'button', role: 'tab', id: `bd-tab-${id}` }, label); b.addEventListener('click', () => { S.tab = id; paint(); }); return b; };
-  const tabBtns = { enter: tabBtn('enter', 'Enter'), send: tabBtn('send', 'Send'), exit: tabBtn('exit', 'Exit') };
-  tabs.append(tabBtns.enter, tabBtns.send, tabBtns.exit);
+  const tabBtn = (id, label) => { const b = el('button', { type: 'button', role: 'tab', id: `bd-tab-${id}` }, label); b.addEventListener('click', () => { S.tab = id; if (id === 'receive') { S.inboxAt = 0; look(); } paint(); }); return b; };
+  const tabBtns = { enter: tabBtn('enter', 'Enter'), send: tabBtn('send', 'Send'), exit: tabBtn('exit', 'Exit'), receive: tabBtn('receive', 'Receive') };
+  tabs.append(tabBtns.enter, tabBtns.exit, tabBtns.send, ...(TIDE.boxes ? [tabBtns.receive] : []));
   root.replaceChildren(
     el('div', { class: 'bd-head' }, el('h2', { id: 'bd-h' }, 'BOLD in the Tide Pool'), stateP),
     el('dl', { class: 'bd-stats' },
       el('div', {}, el('dt', {}, 'In the pool'), el('dd', {}, statPool)),
-      el('div', {}, el('dt', {}, 'Yield, a year'), el('dd', {}, statYield, yieldNote))),
-    readP, mineBox, tabs, panes.enter, panes.send, panes.exit, waitBox, refundBox, sayP);
+      el('div', {}, el('dt', {}, 'Yield'), el('dd', {}, statYield, yieldNote))),
+    readP, mineBox, tabs, panes.enter, panes.exit, panes.send, panes.receive, waitBox, refundBox, sayP);
   root.setAttribute('aria-labelledby', 'bd-h');
 
+  function paintReceive(signed) {
+    const got = S.inbox?.arrived || [], big = got.filter((b) => !b.small), small = got.filter((b) => b.small), addr = S.inbox?.next.address, open = signed && S.mine != null;
+    if (big.length) { tabBtns.receive.dataset.new = big.length; tabBtns.receive.setAttribute('aria-label', `Receive, ${big.length} arrived`); } else { delete tabBtns.receive.dataset.new; tabBtns.receive.removeAttribute('aria-label'); }
+    if (S.tab !== 'receive') return;
+    const row = (b) => el('div', { class: 'bd-refund' }, el('span', {}, el('b', {}, holdsText(b)), ` at ${short(b.address)}. `, b.small ? (b.wrapped > 0n ? 'Too little to cover a sweep. More BOLD sent to the same address adds to it.' : 'This address turns only BOLD into a deposit.') : S.inbox.tip != null ? `The relay's fee: ${baseText(S.inbox.tip, 4)} BOLD.` : ''),
+      b.small ? null : el('button', { type: 'button', class: 'bd-go', disabled: S.busy, onclick: () => doSweep(b) }, S.busy ? 'Working…' : 'Sweep into the pool'), el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doTakeOut(b) }, 'Take out'));
+    panes.receive.replaceChildren(...(!open ? [
+      el('p', { class: 'bd-hint' }, 'Get an Ethereum address anyone can send BOLD to. You sweep what arrives into the pool.'),
+      el('button', { type: 'button', class: 'bd-go', disabled: S.busy, onclick: () => (signed ? act(async () => { await wallet(); }) : h().signIn()) }, S.busy ? 'Working…' : signed ? 'Show my address' : 'Sign in to receive')]
+      : [big.length ? el('div', { class: 'bd-refunds' }, el('p', { class: 'bd-lab' }, 'Arrived'), ...big.map(row)) : null,
+        addr ? el('div', {}, el('p', { class: 'bd-lab' }, 'Your receiving address'), el('code', { class: 'bd-addr bd-inbox' }, addr), el('button', { type: 'button', class: 'bd-link', onclick: copyIt(addr) }, 'Copy the address')) : el('p', { class: 'bd-hint' }, S.inErr || 'Reading your address…'),
+        addr ? el('p', { class: 'bd-hint' }, 'Send BOLD to it, and only BOLD, on Ethereum. One press then puts what arrived into the pool, in one transaction.') : null,
+        addr ? el('p', { class: 'bd-fine' }, 'Payments to it are public, and so is the sweep. What you do in the pool afterwards does not show on Ethereum. A new address shows here after each one is used, so give each payer their own. Old ones keep working.') : null,
+        addr && S.inErr ? el('p', { class: 'bd-warn' }, S.inErr) : null,
+        small.length ? el('div', { class: 'bd-refunds' }, el('p', { class: 'bd-lab' }, 'Small change in used addresses'), ...small.map(row)) : null]).filter(Boolean));
+  }
   function paint() {
     const signed = !!h().pub();
     stateP.textContent = S.height == null ? '' : `Block ${S.height} landed${S.deposits ? ` · ${S.deposits} deposit${S.deposits === 1 ? '' : 's'} waiting` : ''}`;
     readP.textContent = S.readFail ? 'The pool could not be reached just now. This page keeps trying.' : ''; readP.hidden = !S.readFail;
     statPool.textContent = S.pool == null ? '…' : `${boldText(S.pool.units, 2)} BOLD`;
-    statYield.textContent = S.rule ? pctText(S.rule.apr) : '—';
+    statYield.textContent = S.rule ? `${pctText(S.rule.apr)} APR` : '—';
     yieldNote.textContent = S.rule ? `From the pool's own fees, over the last ${S.rule.days >= 1.5 ? `${Math.round(S.rule.days)} days` : 'day'}.` : 'From the pool\'s own fees, once it has held BOLD a day.';
     mineBox.replaceChildren(...(!signed ? []
       : S.mine == null ? [el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => act(async () => { await wallet(); }) }, 'Show my BOLD in the pool')]
       : [el('span', {}, 'Yours, privately'), el('strong', {}, `${boldText(S.mine, 2)} BOLD`)]));
     for (const [id, b] of Object.entries(tabBtns)) { b.setAttribute('aria-selected', String(S.tab === id)); b.tabIndex = S.tab === id ? 0 : -1; panes[id].hidden = S.tab !== id; panes[id].setAttribute('aria-labelledby', b.id); }
-    const typed = S.amt[S.tab].trim(), u = typed ? unitsOf(typed) : null;
+    const typed = (S.amt[S.tab] || '').trim(), u = typed ? unitsOf(typed) : null;
     const bad = typed && u == null ? 'Enter an amount like 100 or 12.5, with at most 8 decimals.' : '';
     const over = !bad && u != null && (S.tab === 'enter' ? S.held != null && u * UNIT > S.held : signed && S.mine != null && u > S.max) ? (S.tab === 'enter' ? 'That is more BOLD than your wallet holds.' : `One spend can move up to ${boldText(S.max, 2)} BOLD now.`) : '';
     amtWarn.textContent = bad || over; amtWarn.hidden = !(bad || over);
-    panes[S.tab].insertBefore(amtWarn, panes[S.tab].querySelector('.bd-go'));
+    if (S.tab !== 'receive') panes[S.tab].insertBefore(amtWarn, panes[S.tab].querySelector('.bd-go'));
+    paintReceive(signed);
     heldP.textContent = !h().address() ? 'Connect an Ethereum wallet to pay from.' : S.held == null ? '' : `In your wallet: ${baseText(S.held, 2)} BOLD`;
     sendHint.textContent = signed && S.mine != null ? `You can send up to ${boldText(S.max, 2)} BOLD in one spend. A small fee in BOLD comes from your private balance.` : '';
     exitHint.textContent = signed && S.mine != null ? `You can take out up to ${boldText(S.max, 2)} BOLD in one spend. A small fee in BOLD comes from your private balance.` : '';
@@ -381,8 +427,8 @@ export function mountBold(root, host) {
     // deposits no block has taken in: shown after an hour, with a way back once the chain allows it
     const nowSecs = Math.floor(Date.now() / 1000), waiting = S.refunds.filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
     refundBox.replaceChildren(...(waiting.length ? [el('div', { class: 'bd-refunds' }, el('p', { class: 'bd-lab' }, 'Deposits waiting for a block'), ...waiting.map((r) => el('div', { class: 'bd-refund' },
-      el('span', {}, `${boldText(r.units, 2)} BOLD ${r.now ? 'was not taken in by a block. It can go back to your wallet.' : `is waiting for a block. If none takes it, it can go back to your wallet from ${new Date(r.at * 1000).toLocaleDateString()}.`}`),
-      r.now ? el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doReclaim(r) }, 'Send it back to my wallet') : null)))] : []));
+      el('span', {}, `${boldText(r.units, 2)} BOLD ${r.now ? `was not taken in by a block. It can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'}.` : `is waiting for a block. If none takes it, it can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'} from ${new Date(r.at * 1000).toLocaleDateString()}.`}`),
+      r.now ? el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doReclaim(r) }, isInbox(r.refund) ? 'Send it back' : 'Send it back to my wallet') : null)))] : []));
     sayP.textContent = S.msg;
   }
   // an amount handed over by the front page's Deposit card (`?enter=<amount>`): the Enter form opens with it typed. Nothing is signed or sent by it; it is

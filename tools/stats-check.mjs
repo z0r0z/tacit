@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the Cross-chain card on the stats page (dapp/weld/stats) in a real browser with every service stubbed: the pool and relay
+// Checks the Cross-chain card on the stats page (dapp/stats) in a real browser with every service stubbed: the pool and relay
 // answer fixed counters, the reflection's status carries what it recorded, and the explorers list nothing. Nothing reaches a live
 // service, and no fork is needed.
 //   to Bitcoin       the pool's attested cross-out count, with the reflection's folded count beside it
@@ -70,7 +70,7 @@ async function card(status) {
   for (const host of ['mempool.space', 'blockstream.info']) await ctx.route(`https://${host}/**`, (route) => route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: '970124' }));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('     page error:', e.message));
-  await page.goto(`http://127.0.0.1:${WEB}/weld/stats/`);
+  await page.goto(`http://127.0.0.1:${WEB}/stats/`);
   await page.waitForFunction(() => [...document.querySelectorAll('.card')].some((c) => /^Cross-chain/.test(c.querySelector('.k')?.textContent.trim() || '') && c.querySelector('.v .sk') == null), null, { timeout: 30000 });
   const text = await page.$$eval('.card', (cs) => cs.map((c) => ['.k', '.v', '.m'].map((x) => c.querySelector(x).textContent.replace(/\s+/g, ' ').trim()).join(' | ')).find((t) => t.startsWith('Cross-chain |')));
   const gloss = await page.evaluate(() => [...document.querySelectorAll('dt')].find((d) => /^Cross-chain/.test(d.textContent))?.nextElementSibling?.textContent || '');
@@ -106,7 +106,7 @@ async function activity(buckets) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${WEB}/weld/stats/`);
+  await page.goto(`http://127.0.0.1:${WEB}/stats/`);
   await page.waitForFunction(() => !/Reading the chains/.test(document.querySelector('#asof')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
   const out = await page.evaluate(() => ({
     asof: document.querySelector('#asof')?.textContent.trim() || '',

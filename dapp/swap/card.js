@@ -2,7 +2,7 @@ import { mountMobilePicker } from '/sheet.js?cb=243e0ad1';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { DEPOSITS_PAUSED } from '/deposit-pause.js';
 import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=e517972e';
-import { UserStopped } from '/trade/wallet.js?cb=497e124b';
+import { UserStopped } from '/trade/wallet.js?cb=91ef0c11';
 import { declinedWords } from '/wallet-prompts.js';
 import * as WP from '/wallet-prompts.js';
 import { rpc, API, api, esc, fmtUnits, parseUnits, plain, usd, sig, E10, E18, ago } from '/trade/util.js?cb=9c8b4133';
@@ -16,7 +16,7 @@ import { routeLine } from '/swap/route-name.js?cb=2a0317f3';
 import { calmText } from '/relay-outcome.js?cb=ad7c898d';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { checkSnwapCall, SNWAP_EXECUTORS, SAFE_EXECUTOR } from '/zrouter-guard.js';
-import { rewardPop } from '/reward-pop.js?cb=88973dac';
+import { rewardPop } from '/reward-pop.js?cb=a0245442';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
 import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
 import { SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
@@ -199,6 +199,11 @@ const linkIdOf = (k) => {
 };
 const isEth = (k) => k === lc(R.ZERO);
 const tacitKey = (k) => R.tacitToken(k);
+// Tokens outside the list are named by address. One that a link put on the card is confirmed once before it can be swapped.
+const LINKED = new Set(), CONFIRMED = new Set();
+const unlisted = (k) => k !== 'teth' && !!listedAt(k)?.custom;
+const linkedUnlisted = () => [...new Set([S.pay, S.get])].filter((k) => unlisted(k) && (LINKED.has(k) || LINKED.has(lc(listedAt(k).sym))));
+const unconfirmed = () => linkedUnlisted().some((k) => !CONFIRMED.has(k));
 const POOLID = (k) => (k === 'teth' ? CETH_ID : R.POOL_ID[Object.keys(R.POOL_ID).find((a) => lc(a) === k)]);
 
 const LT_POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', LT_ROUTER = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5', LT_ZAP = '0x0000008EbBF2323f95c4fBc18254f3D65C53998c';
@@ -216,6 +221,7 @@ function recipientOf(text) {
   return { addr: lc(t), bad: '' };
 }
 const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const tokenAddrShort = (a) => { const c = checksum(a); return `${c.slice(0, 8)}…${c.slice(-6)}`; };
 const who = (a) => (a && S.toName && S.toName.addr === lc(a) ? S.toName.name : shortAddr(a));
 const shortAddrH = (a) => addrView(a, 4, 6);
 const whoH = (a) => (a && S.toName && S.toName.addr === lc(a) ? esc(S.toName.name) : shortAddrH(a));
@@ -444,10 +450,10 @@ const SPRITE = new Set(['tac', 'teth', 'cbtc', 'cusd', 'btc', 'eth', 'peth']);
 function coin(t, cls = '', later = false) {
   if (!t) return '';
   if (t.pvt) cls += ' pvt';
-  return SPRITE.has(t.icon) ? `<svg class="tk ${cls}" aria-hidden="true"><use href="#tk-${t.icon}"/></svg>` : LOGO[t.addr] ? `<img class="tk ${cls}" ${later && LOGO[t.addr][0] === '/' ? 'data-src' : 'src'}="${LOGO[t.addr]}" alt="" aria-hidden="true" decoding="async">` : letter(t, cls);
+  return SPRITE.has(t.icon) ? `<svg class="tk ${cls}" aria-hidden="true"><use href="#tk-${t.icon}"/></svg>` : !t.custom && LOGO[t.addr] ? `<img class="tk ${cls}" ${later && LOGO[t.addr][0] === '/' ? 'data-src' : 'src'}="${LOGO[t.addr]}" alt="" aria-hidden="true" decoding="async">` : letter(t, cls);
 }
 const TINT = { USDC: '#2775CA', USDT: '#26A17B', DAI: '#F5AC37', wstETH: '#00A3FF', WETH: '#627EEA' };
-function letter(t, cls) { return `<span class="tk letter ${cls}" style="--c:${TINT[t.sym] || '#8F8979'}" aria-hidden="true">${esc((t.sym || '?').replace(/^w(?=[A-Z])/, '').slice(0, 1).toUpperCase())}</span>`; }
+function letter(t, cls) { return `<span class="tk letter ${cls}" style="--c:${(!t.custom && TINT[t.sym]) || '#8F8979'}" aria-hidden="true">${t.custom ? '?' : esc((t.sym || '?').replace(/^w(?=[A-Z])/, '').slice(0, 1).toUpperCase())}</span>`; }
 function amtFmt(v, dec) {
   const n = Number(v) / 10 ** dec;
   const dp = n >= 1000 ? 2 : n >= 1 ? 4 : n >= 0.01 ? 6 : 8;
@@ -863,6 +869,11 @@ function paintSides() {
   $('#pay-coin').setAttribute('aria-label', `Pay with ${pay.sym}. Choose another`);
   setHtml($('#get-coin'), `${coin(get)}${esc(get.sym)}<span class="car" aria-hidden="true">▾</span>`);
   $('#get-coin').setAttribute('aria-label', `Get ${get.sym}. Choose another`);
+  for (const s of ['pay', 'get']) {
+    const el = $(`#${s}-unl`), k = S[s], on = unlisted(k);
+    el.hidden = !on;
+    setHtml(el, on ? `Unlisted token · <a href="https://etherscan.io/token/${esc(k)}" target="_blank" rel="noopener noreferrer">${esc(tokenAddrShort(k))}↗</a>` : '');
+  }
   const payPriv = S.inP, out = (!moveOf() && kindOf(S.pay, S.get) === 'pout') || exiting(), inPriv = S.outP;
   if (out && !S.toAsked && ((exiting() && !intoPool()) || (!S.to && !S.toBad && !W.account && !intoPool()))) { S.toOpen = true; S.toAsked = true; }
   if (!out) S.toAsked = false;
@@ -956,7 +967,15 @@ const shareSync = () => {
     if (want !== at) history.replaceState(null, '', want);
   } catch { }
 };
-function paintQuote() { quotePaint(); flowGo(); }
+function paintQuote() { quotePaint(); flowGo(); confirmGo(); }
+function confirmGo() {
+  const box = $('#unlbox'), keys = linkedUnlisted();
+  setHtml(box, keys.length ? `<label class="ack"><input type="checkbox" id="unl-ok"><span>Unlisted token: ${keys.map((k) => `<b>${esc(listedAt(k).sym)}</b> at ${esc(tokenAddrShort(k))}`).join(' and ')}. Anyone can make a token with any name. I have checked the address.</span></label>` : '');
+  if (!keys.length) return;
+  box.querySelector('input').checked = !unconfirmed();
+  const go = $('#go');
+  if (unconfirmed() && !go.disabled && !go.dataset.ask && go.textContent !== 'Connect wallet') { go.textContent = 'Confirm the token above'; go.disabled = true; }
+}
 function flowGo() {
   const tip = $('#flow-tip');
   if (tip) { tip.hidden = !(FLOW === 'withdraw' && S.amt && !S.busy); if (!tip.hidden) tip.textContent = exiting() ? 'For more privacy, use a new address, wait a while after shielding and take out a different amount.' : 'For more privacy, wait a while after shielding and take out a different amount.'; }
@@ -1211,6 +1230,7 @@ async function pendingHolds() {
 }
 async function go() {
   if ($('#go').dataset.ask) { $('#amt').focus(); return; }
+  if (unconfirmed()) { if ($('#go').textContent === 'Connect wallet') await H.connect(); return; }
   const mk = moveOf();
   if (mk) { if (!S.busy && !S.mq?.busy) H.moves.go(mk, S.amt); return; }
   if (exiting()) { if (S.q?.err) requote(true); else await exitGo(); return; }
@@ -2285,7 +2305,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=eccc717e').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=d87d5e7a').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -3005,6 +3025,7 @@ function load(p, { fresh = true } = {}) {
   if (S.busy) return false;
   if (S.atomic && !atomicAsk(p)) setAtomic(false);
   if (fresh) { S.inP = false; S.outP = false; S.at = { pay: null, get: null }; S.mq = null; S.pay = lc(R.ZERO); S.get = lc(R.TAC); S.amt = ''; LATER.on = false; clearTo(); }
+  for (const v of [p.get('from'), p.get('to')]) if (v) LINKED.add(linkName(v));
   S.note = ''; applyParams(p);
   if (FLOW && !flowFit()) { S.inP = false; S.outP = false; S.at = { pay: null, get: null }; S.amt = ''; applyParams(new URLSearchParams(FLOW_PAIR[FLOW])); flowFit(); }
   ASKED = { p, pair: `${S.pay}>${S.get}` };
@@ -3077,7 +3098,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=25816512').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=b9265bf1').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3111,7 +3132,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=fc91d907'), import('/btc/add-eth.js?cb=f47cef4d'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=c21a5547'), import('/btc/add-eth.js?cb=ab33e17a'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3175,6 +3196,7 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
     <div class="fh"><span>${o.moves ? 'From' : 'You pay'}</span>${side('pay')}</div>
     <div class="fm"><input class="amt" id="amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="Amount to pay"><button class="coin" id="pay-coin" type="button" aria-haspopup="dialog" aria-label="Pay with ETH"></button></div>
     <div class="ff"><span id="pay-usd" class="num"></span><span id="pay-side"></span></div>
+    <p class="unl" id="pay-unl" hidden></p>
   </div>
   <div class="mid"><button class="flip" id="flip" type="button" aria-label="Swap the two sides"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v17m0 0-4-4m4 4 4-4M16 21V4m0 0-4 4m4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div class="f" id="f-get">
@@ -3182,6 +3204,7 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
     <div class="fm"><output class="big ph num" id="out" for="amt">0</output><button class="coin" id="get-coin" type="button" aria-haspopup="dialog" aria-label="Get TAC"></button></div>
     <div class="ff"><span id="get-usd" class="num"></span><span class="ffr"><span id="get-side"></span><button class="where" id="get-where" type="button" aria-expanded="false" aria-controls="to">to your wallet</button></span></div>
     <div class="to" id="to" hidden><input id="to-in" type="text" inputmode="text" spellcheck="false" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" aria-label="Send to another address" placeholder="Send to another address, 0x…"><small id="to-note" role="status"></small></div>
+    <p class="unl" id="get-unl" hidden></p>
   </div>
   ${o.moves ? '<div class="rows" id="homes" role="radiogroup" aria-label="Private in" hidden></div><label class="hx-chain" id="chain" hidden></label>' : ''}
   <div class="rows" id="rows" role="radiogroup" aria-label="Route" hidden></div>
@@ -3189,6 +3212,7 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
   ${o.moves ? '<div class="hx-pts" id="hx-pts" hidden></div><div class="hx-have" id="hx-have" hidden></div>' : ''}
   <div class="later" id="later" hidden></div>
   <div class="act">
+    <div id="unlbox"></div>
     <div id="ackbox"></div>
     <button class="go" id="go" type="button" disabled>Enter an amount</button>
     <p class="q" id="q" role="status"></p>
@@ -3322,6 +3346,7 @@ function wire() {
     const pd = e.target.closest('[data-payout-drop]');
     if (pd) { dropPayout(pd.dataset.payoutDrop); S.note = ''; say(''); }
   });
+  $('#unlbox').addEventListener('change', (e) => { if (e.target.id !== 'unl-ok') return; for (const k of linkedUnlisted()) CONFIRMED[e.target.checked ? 'add' : 'delete'](k); paintQuote(); });
   $('#ackbox').addEventListener('change', (e) => { if (e.target.id === 'ack') { S.ack = e.target.checked; S.ackGap = S.gapNow; paintQuote(); } });
   $('.mode')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-mode]'); if (!b) return;

@@ -20,7 +20,7 @@ const ME = '0x' + '5a'.repeat(20), PUB = 'pubkey0123456789abcdef';
 // the Precision pool as read on mainnet (ETH is reserve0, TAC reserve1), and a week of swap fees on top of it for the yield
 const LIVE = { r0: 46068546709388110595n, r1: 54397193198170472858695n, S: 1420086873780743416206n, lo: 3779257685557097674n, hi: 3779257685557097674402n };
 const NOW = { ...LIVE, r0: LIVE.r0 + 2n * 10n ** 17n, r1: LIVE.r1 + 300n * 10n ** 18n };   // the week's fees kept in the reserves (the price about where it was), the supply unchanged
-const HEAD = 24_100_000, PER = 10n ** 11n, HELD = 25n * 10n ** 17n + 5n * 10n ** 10n;   // 2.5 LP and 5e10 wei under one unit
+const T0 = Math.floor(Date.now() / 1000), HEAD = 24_100_000, PER = 10n ** 11n, HELD = 25n * 10n ** 17n + 5n * 10n ** 10n;   // 2.5 LP and 5e10 wei under one unit
 let S4, OTHER, CHAIN;
 const reads = [], quotes = [], archive = [];
 let poolHeight = 0n;
@@ -31,7 +31,7 @@ const chain = {
     if (m === 'eth_call' && OTHER.has(lc(p?.[0]?.to))) throw new Error('read of another slot\'s contract');
     if (m === 'eth_getCode') return lc(p[0]) === S4.lpZap ? '0x6001' : '0x';
     if (m === 'eth_blockNumber') return '0x' + HEAD.toString(16);
-    if (m === 'eth_getBlockByNumber') { const b = p[0] === 'latest' ? HEAD : parseInt(p[0], 16); return { timestamp: '0x' + (b * 12).toString(16) }; }
+    if (m === 'eth_getBlockByNumber') { const b = p[0] === 'latest' ? HEAD : parseInt(p[0], 16); return { timestamp: '0x' + (T0 - (HEAD - b) * 12).toString(16) }; }   // 12 s a block, the head now
     if (m === 'eth_call') {
       const to = lc(p[0].to), s = p[0].data.slice(2, 10), st = atTag(p[1]);
       archive.push([to, s, p[1]]);
@@ -39,6 +39,10 @@ const chain = {
       if (to === S4.pool && s === sel.reserve1) return '0x' + word(st.r1);
       if (to === S4.pool && s === sel.totalSupply) return '0x' + word(st.S);
       if (to === CHAIN && s === sel.pools) return '0x' + word(0) + word(0);   // the chain's pool for slot 4: no shares yet, so no rule yield to read
+      if (to === S4.zap && s === sel.quoteOut) {   // an exit's quote is read at its reference block, a multiple of 8 at or under the head
+        reads.push(['read', to, s, p[1]]); assert.match(p[1], /^0x[0-9a-f]+$/); assert.equal(BigInt(p[1]) % 8n, 0n); assert.ok(BigInt(p[1]) <= BigInt(HEAD));
+        return '0x' + word(BigInt('0x' + p[0].data.slice(74, 138)) === 1n ? 9n * 10n ** 15n : 11n * 10n ** 18n);
+      }
       if (to === S4.exitBoxes) return '0x';
     }
     if (m === 'eth_getTransactionReceipt') return { status: '0x1' };
@@ -81,6 +85,9 @@ const calls = { deposit: [], send: [], asked: [] };
 const wallet = {
   balances: async () => ({ 1: '300000000000', 2: '30000000', 3: '0', 4: '30000000' }),
   sendable: async (id) => ({ send: id === 4 ? 1000n : 0n }),
+  // the real wallet's exitTrim at one unit a share less one of exit fee, and its key's salts
+  exitTrim: async (id, u, mod, r) => { for (let x = BigInt(u); x > 1n; x--) if ((x - 1n) % BigInt(mod) === BigInt(r)) return { shares: x, paid: x - 1n, heldShares: BigInt(u) - x, heldUnits: BigInt(u) - x }; return null; },
+  exitSalt: async (k) => '0x' + (BigInt(k) + 0x5a17n).toString(16).padStart(64, '0'),
   pending: async () => pendingRows, reclaim: async (id) => { calls.reclaim = id; return { outcome: 'mined' }; },
   register: async () => ({ short: 'tacit2:' + 'ab'.repeat(32) }), shortAddress: async () => 'tacit2:' + 'ab'.repeat(32),
   exitPays: async (id, v) => v - 1n,
@@ -142,7 +149,7 @@ await check('the page\'s config names the TAC slot as deployed on chain: the Pre
 let signed = false;
 const host = { pub: () => (signed ? PUB : null), root: () => (signed ? new Uint8Array(32) : null), canResign: () => false, resign: async () => {}, address: () => (signed ? ME : null), provider: () => null, signIn: () => { signed = true; } };
 const root = document.getElementById('root');
-const HEAD_TEXT = { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC liquidity.' };
+const HEAD_TEXT = { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC.' };
 let yields = 0;
 document.addEventListener('tide-yield', () => { yields++; });
 const m = UI.mountTideLp(root, host, { slot: 4, aprId: 'tac-tide-apr', head: HEAD_TEXT, lead: 'Private TAC/ETH liquidity that pays you on every spend and exit.' });
@@ -150,11 +157,11 @@ const m = UI.mountTideLp(root, host, { slot: 4, aprId: 'tac-tide-apr', head: HEA
 await check('signed out: the TAC heading and lead, sign-in buttons, TAC as the token, the Precision pool named, and no SPX or PEPE anywhere', async () => {
   await tick(); await tick();
   const t = text(root);
-  assert.match(t, /\/\/ TIDE POOL :: TAC\/ETH/); assert.match(t, /The quantum-resistant privacy pool for TAC liquidity\./); assert.match(t, /Private TAC\/ETH liquidity that pays you on every spend and exit\./);
+  assert.match(t, /\/\/ TIDE POOL :: TAC\/ETH/); assert.match(t, /The quantum-resistant privacy pool for TAC\./); assert.match(t, /Private TAC\/ETH liquidity that pays you on every spend and exit\./);
   assert.ok(btn(root, 'SIGN IN TO ENTER')); assert.ok(btn(root, 'SIGN IN TO EXIT'));
   assert.ok(root.querySelector('input[name="tl-pay"][value="token"]').closest('label').textContent.includes('TAC'), 'pay with TAC');
   assert.ok(root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').textContent.includes('I already have TAC/ETH LP'));
-  assert.match(t, /at the Precision pool's reserves now/); assert.doesNotMatch(t, /the pair's/);
+  assert.match(t, /The Precision pool's swap fees/); assert.doesNotMatch(t, /the pair's/);
   assert.match(t, /IN THE POOL\s*≈ [\d,.]+ TAC \+ [\d.]+ ETH/, 'what the slot holds, as TAC and ETH');
   assert.ok(noOther(t), 'no SPX or PEPE on the TAC panel');
   const mig = root.querySelector('.tl-mig'); assert.ok(!mig || mig.hidden, 'no V1 move button');
@@ -164,7 +171,7 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
   assert.ok(want > 0.05 && want < 0.5, `the fixture's rate (${want})`);
   const t = text(root);
   const pct = (want * 100).toFixed(want < 0.1 ? 1 : 0);
-  assert.match(t, new RegExp(`YIELD, A YEAR\\s*≈ ${pct}% APR`)); assert.match(t, new RegExp(`${pct}% from the Precision pool's swap fees over the last 7 days\\. The pool's own rules add to it once blocks have landed\\.`));
+  assert.match(t, new RegExp(`YIELD\\s*≈ ${pct}% APR`)); assert.match(t, /The Precision pool's swap fees over the last 7 days\./);
   assert.equal(document.getElementById('tac-tide-apr').textContent, pct);
   assert.equal(document.getElementById('spx-apr').textContent, '—'); assert.equal(document.getElementById('pepe-apr').textContent, '—');
   assert.ok(yields > 0 && Math.abs(globalThis.__tideYield.swapApr - want) < 1e-12);
@@ -173,9 +180,9 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
 await check('signed in: the slot-4 position only, its LP at 18 decimals and worth in TAC (2 places) and ETH at the Precision pool\'s reserves', async () => {
   signed = true; m.refresh(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR TAC\/ETH POSITION/); assert.match(t, /≈ 3 LP\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
+  assert.match(t, /YOUR PRIVATE TAC/); assert.match(t, /≈ 3 LP underneath\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
   assert.match(t, /≈ 115\.\d\d TAC \+ 0\.09\d+ ETH/, '3 / 1,420.09 of 54,697 TAC and 46.27 ETH, TAC to 2 places, ETH to 3 figures');
-  assert.match(t, /Your share of the Precision pool's reserves now/); assert.ok(noOther(t));
+  assert.match(t, /LP underneath\. Moves with the price/); assert.ok(noOther(t));
 });
 await check('ETH in: the Precision zap is asked quoteIn(true, wei); ENTER hands slot 4 and that quote, 0.1% under, to the wallet', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');

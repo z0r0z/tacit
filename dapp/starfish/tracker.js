@@ -392,6 +392,19 @@ async function fromKept(state) {
   return { ...state, now, rows, totals: totals(rows), syncing: true, live: liveness({ now, lastLanded: state.lastLanded, window: state.window || 3600, height: state.height }) };
 }
 
+// A first visit has nothing kept, and the reads wait until the tracker is near the screen: until then the page's "live" mark and its live strip (glyphs.js), which take
+// their figures from this element, said "soon" and "--" of a chain that is running. So the two figures they show first, the chain's height and when it last landed, are
+// read at once: one small eth_call through the same route, not the history. The first whole read replaces them.
+async function headline() {
+  const r = await reader();
+  const res = await readAll(r, [SIG.height, SIG.lastLanded].map((sig) => ({ to: TRACKER.chain, data: callData(sig) })), 'latest');
+  if (drawn || !res[0].ok || !res[1].ok) return;
+  const height = asNumber(BigInt(res[0].data)), landed = asNumber(BigInt(res[1].data));
+  if (!height) return;
+  Object.assign(root.dataset, { height, landed: landed || '' });
+  root.dispatchEvent(new Event('sf-view'));
+}
+
 let timer = null, last = null, armed = false;
 const CATCH_UP_MS = 2000;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(go, document.hidden ? Math.max(ms * 5, 60000) : ms); }
@@ -415,8 +428,12 @@ if (root) {
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
     // the reads start when the tracker is near the screen (a visitor who never scrolls to it costs the private route nothing, and the wallet card above gets its
-    // forwarders first); a browser without IntersectionObserver reads at once
-    const near = new Promise((ok) => { if (typeof IntersectionObserver !== 'function') return ok(); const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '600px 0px' }); io.observe(root); });
-    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).then(() => near).finally(() => { armed = true; go(); });      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
+    // forwarders first); a browser without IntersectionObserver reads at once. The element is marked then: the placeholder's shimmer runs from there (tracker.css),
+    // and the page's live strip shows the note count's place (glyphs.js)
+    const near = new Promise((ok) => { if (typeof IntersectionObserver !== 'function') return ok(); const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '600px 0px' }); io.observe(root); })
+      .then(() => root.classList.add('sft-near'));
+    // kept as the last picture, so a first read that fails redraws it with a note, not an empty page; with nothing kept, the headline figures are read (a moment later: a
+    // tracker that is already near reads everything, and needs no headline)
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } else if (!d) setTimeout(() => { if (!armed && !drawn) headline().catch(() => {}); }, 80); }, () => {}).then(() => near).finally(() => { armed = true; go(); });
   }
 }

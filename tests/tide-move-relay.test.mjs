@@ -3,7 +3,7 @@
 //   node tests/tide-move-relay.test.mjs
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { makeTideMove, readLpWei, planSweep, TIDE_CARRIED, SPX_PAIR, WETH, SCALE } from '../server/tide-move.mjs';
+import { makeTideMove, readLpWei, planSweep, TIDE_CARRIED, SPX_PAIR, PEPE_PAIR, TAC_POOL, WETH, SCALE } from '../server/tide-move.mjs';
 import { SEL_COMPLETE, idOf } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -67,6 +67,20 @@ await check('a quote names the relay and a tip in the slot\'s token worth the co
   assert.ok(worth >= gasWei && worth < gasWei + LP_WEI, `${worth} for ${gasWei}`);
   for (const p of ['/tide-move/quote-eth', '/tide-move/quote-dai', '/starfish-move/quote']) assert.equal((await s.ask('GET', p)).status, 404, p);
 });
+await check('PEPE/ETH, BOLD and TAC/ETH boxes are quoted in their own token, each priced from its own pool or feed', async () => {
+  const PEPE_WETH1 = { '0x0902f1ac': '0x' + w(9n * 10n ** 30n) + w(3_000n * E18) + w(1), '0x18160ddd': '0x' + w(10n ** 25n) };   // PEPE is token0 there, WETH token1
+  const reads = {
+    [PEPE_PAIR]: (d) => PEPE_WETH1[d],
+    '0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419': () => '0x' + w(1) + w(4_000n * 10n ** 8n) + w(SECS) + w(SECS - 60) + w(1),
+    [TAC_POOL]: (d) => '0x' + w(d === '0x443cb4bc' ? 10n * E18 : 1_000n * E18),
+  };
+  const s = setup({ reads }), gasWei = 1_000_000n * (GWEI / 2n * 3n / 2n + GWEI / 10n);
+  for (const [id, wei] of [[2, 2n * 3_000n * E18 * E18 / 10n ** 25n], [3, E18 / 4_000n], [4, 2n * 10n * E18 * 10n * E18 / (1_000n * E18)]]) {
+    const r = await s.ask('GET', `/tide-move/quote-${id}`); assert.equal(r.status, 200, `quote-${id}`);
+    const worth = BigInt(r.body.tip) * wei / E18; assert.ok(worth >= gasWei && worth < gasWei + wei, `${id}: ${worth} for ${gasWei}`);
+  }
+  assert.equal((await s.ask('GET', '/tide-move/quote-5')).status, 404);
+});
 await check('a completion paying this relay enough is simulated against the Tide Pool\'s boxes contract and sent once', async () => {
   const s = setup(), tip = BigInt((await s.ask('GET', '/tide-move/quote')).body.tip) * 2n, data = call({ tip });
   const r = await s.post(data);
@@ -79,7 +93,7 @@ await check('a completion paying this relay enough is simulated against the Tide
 });
 await check('it refuses another slot, a tip to someone else, and a tip that no longer covers the gas', async () => {
   const s = setup(), tip = BigInt((await s.ask('GET', '/tide-move/quote')).body.tip);
-  assert.match((await s.post(call({ asset: 2, tip }))).body.error, /SPX\/ETH LP boxes only/);
+  assert.match((await s.post(call({ asset: 5, tip }))).body.error, /BOLD and TAC\/ETH LP boxes only/);
   assert.match((await s.post(call({ tip, tipTo: '0x' + '44'.repeat(20) }))).body.error, /does not pay this relay/);
   const r = await s.post(call({ tip: 10n ** 10n }));
   assert.equal(r.status, 402);

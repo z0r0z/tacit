@@ -1,14 +1,15 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
-import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
+import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=531b4c28';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
+import { makeEvmWallet } from '/evm-wallet.js?cb=c0fab6e3';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=003f0b68';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=4cbbd153';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
+import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
@@ -26,7 +27,7 @@ const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHe
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=976621ef').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 async function sendTx({ to, data, value = 0n }) {
@@ -93,13 +94,18 @@ const ui = createV2Ui({
   canResign: () => !!S.address,
 });
 let moveMod = null;
+// This page has no Receive view: the wallet's own tacit2 address (tacit2-id.js) shows under the balances once the wallet is open, worked out in this tab from
+// the wallet configured above (chain 1, the beta's landing contract), with nothing sent or stored. Not on the alpha, which takes no new payments.
+const HERE = V2_ALPHA ? null : { name: 'Starfish beta', chainId: 1, chain: V2_CONTRACTS.chain };
+const TACIT2_NOTE = 'For people already on Starfish or Tacit. They pay it privately, with no public Ethereum address in the payment. From any wallet or exchange:';
 function paint() {
   $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
   $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
+  paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=89684372')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=e4781dba')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
@@ -118,13 +124,15 @@ $('connect').addEventListener('click', () => {
 window.addEventListener('tacit:evm-accounts', (e) => {
   const a = e.detail?.accounts?.[0];
   if (a && String(a).toLowerCase() === S.address) return;
-  if (S.key) { forget(); location.reload(); }
+  if (S.key) { if (a || !stillConnected()) forget(); location.reload(); }
 });
 paint();
-recall(async () => evm).then((got) => {
+const resume = () => recall(async () => evm).then((got) => {
   if (!got || S.key) return;
   S.address = got.address;
   S.provider = evm.provider();
   S.key = { mode: 'eth', v2Root: got.root };
   paint();
 }, () => {});
+resume();
+evm.onLate(resume);

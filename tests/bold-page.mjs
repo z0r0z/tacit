@@ -100,7 +100,7 @@ try {
     ok(s.path === '/bold/' && s.title === 'tacit BOLD', `${width}: it stays at /bold/, called “${s.title}”`);
     ok(s.sw <= s.cw, `${width}: nothing scrolls sideways (${s.sw} ≤ ${s.cw})`);
     ok(s.shown === 0 && s.h1 === 1, `${width}: the front page’s own tile, story and lists are hidden, one h1 shown`);
-    ok(s.ground === 'rgb(250, 249, 247)', `${width}: the page’s own ground (${s.ground}), not the header sheet’s grey`);
+    ok(s.ground === 'rgb(230, 230, 228)', `${width}: it sits on the site’s own ground (${s.ground}), as the other Tide Pool pages do`);
     if (width === 1280) {
       for (const [tab, field] of [['send', 'Tide Pool address to send to'], ['exit', 'Ethereum address to pay out to'], ['enter', 'BOLD to deposit']]) {
         await p.click(`#bd-tab-${tab}`);
@@ -123,6 +123,9 @@ try {
       balances: async () => ({ 1: '0', 2: '0', 3: '1234500000000', 4: '0' }),
       sendable: async () => ({ send: 1234000000000n }),
       pending: async () => [{ kind: 'deposit', asset: 3, id: 'dd'.repeat(32), reclaim: { amount: '2500000000', refund: '0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a' }, reclaimAt: now - 60, onChain: true }],
+      // the reader's receiving addresses: the first is an account that holds BOLD on mainnet (read live), the rest were never used
+      boxAt: async (i, asset) => { calls.push(['boxAt', String(i), String(asset)]); const k = i - 0x54500000 - 0x30000; return k === 0 ? '0xefc6516323fbd28e80b85a497b65a86243a54b3e' : '0x' + (0xb0c5d1e2f3a4n * 2n ** 100n + BigInt(k)).toString(16).padStart(40, '0'); },
+      completeBox: async (i, asset, units, o) => { calls.push(['completeBox', String(i - 0x54500000 - 0x30000), String(asset), String(units), o.tipTo, String(o.tip)]); throw new Error('the stand-in wallet completes nothing'); },
       register: async () => ({ short: 'tacit2:' + 'ab'.repeat(40) }),
       deposit: async (...a) => { calls.push(['deposit', ...a.slice(0, 2).map(String)]); throw new Error('the stand-in wallet deposits nothing'); },
       send: async (asset, units, to, o) => { calls.push(['send', String(asset), String(units), to]); if (!(await o.confirm({ amount: String(units), fee: '19252420', recipient: to, exitProceeds: String(BigInt(units) * 999n / 1000n) }))) throw new Error('Cancelled. Nothing was sent.'); throw new Error('the stand-in wallet sends nothing'); },
@@ -176,6 +179,15 @@ try {
   // a deposit going back: asked first, and nothing is sent when dismissed
   await p.click('#bold-tide .bd-refunds .bd-link'); await idle();
   ok(dialogs.length === 3 && /sends this deposit back to your account/.test(dialogs[2]) && !(await calls()).some((x) => x.startsWith('reclaim')), 'sending a waiting deposit back asks first, and dismissed nothing is sent');
+  // RECEIVE: what an address holds is read live; one press sweeps that address, slot 3, for the relay
+  await p.evaluate(() => { const ok2 = (b) => ({ ok: true, status: 200, json: async () => b }); window.__tacitTide.nodeFetch = async () => ok2({}); window.__tacitTide.relayFetch = async (u) => { window.__boldCalls.push(['relay', new URL(u).pathname]); return ok2({ ready: true, relay: '0x0d48f69393164031edf0d4f4bfcc812405cc2d64', tip: '270000000000000000' }); }; });
+  await p.click('#bd-tab-receive');
+  await p.waitForFunction(() => document.querySelector('#bold-tide .bd-inbox') && /Arrived/.test(document.querySelector('#bold-tide .bd-pane:not([hidden])').textContent), null, { timeout: 30000 }).catch(() => {});
+  const rc = await p.evaluate(() => { const q = document.querySelector('#bold-tide .bd-pane:not([hidden])'); return { t: q.textContent, a: q.querySelector('.bd-inbox')?.textContent }; });
+  ok(/Arrived[\d,.]+ BOLD/.test(rc.t) && rc.a === '0x' + (0xb0c5d1e2f3a4n * 2n ** 100n + 1n).toString(16).padStart(40, '0') && /only BOLD, on Ethereum/.test(rc.t), 'Receive shows what arrived, and the next unused address to be paid at');
+  await p.click('#bold-tide .bd-pane:not([hidden]) .bd-go'); await idle();
+  const cb = (await calls()).filter((x) => x.startsWith('completeBox'));
+  ok(cb.length === 1 && /^completeBox:0:3:\d+:0x0d48f69393164031edf0d4f4bfcc812405cc2d64:270000000000000000$/.test(cb[0]) && (await calls()).includes('relay:/tide-move/quote-3'), 'one press sweeps that address into slot 3, tipping the relay what it quoted in BOLD');
   // the Tide Pool address
   await p.click('#bd-tab-send');
   await p.click('#bold-tide .bd-pane:not([hidden]) .bd-link'); await idle();
