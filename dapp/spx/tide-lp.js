@@ -138,7 +138,8 @@ export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2',
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
   const q = await quoteJoin({ c, dep, slot, pay, amount, sel });
-  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.lp(q.change + q.receive * BigInt(room) / 10_000n)} LP) comes back to your wallet.`;
+  const back = q.change + q.receive * BigInt(room) / 10_000n;
+  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.change ? fmt.change(back, q) : `${fmt.lp(back)} LP`}) comes back to your wallet.`;
   const what = slot.tokenSymbol, amt = fmt.token(amount);
   const more = pay === 'token' ? askText(via === 'permit2' ? 'approve-permit2' : 'allowance', amt, what) : '';
   const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : what}, plus network gas`, confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });

@@ -16,7 +16,7 @@
 <script async src="/front-guard.js?cb=6924ffa7"></script>
 <script src="/front-route.js?cb=eb5d131e"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
-<link rel="preload" href="/spx/spx.css?cb=e5d0eabd" as="style">
+<link rel="preload" href="/spx/spx.css?cb=642eb28a" as="style">
 <link rel="preload" href="/spx/aeon-380.webp" as="image" media="(min-width: 760px)" fetchpriority="high">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -40,7 +40,7 @@
 <!-- preload:begin -->
 <link rel="modulepreload" href="/lander/lander.js?cb=8cfae66e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/main.js?cb=f0d99fe8">
+<link rel="modulepreload" href="/front/main.js?cb=62f4eb17">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -107,12 +107,12 @@
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/spx/tide-open.js?cb=90333816">
-<link rel="modulepreload" href="/spx/tide.js?cb=7173321b">
+<link rel="modulepreload" href="/spx/tide-open.js?cb=663af60e">
+<link rel="modulepreload" href="/spx/tide.js?cb=9aee82ea">
 <link rel="modulepreload" href="/private-route.js?cb=10220310">
 <link rel="modulepreload" href="/json-rpc.js?cb=03f17406">
-<link rel="modulepreload" href="/spx/tide-lp.js?cb=f73aedcc">
-<link rel="modulepreload" href="/spx/tide-lp-ui.js?cb=e38b60d0">
+<link rel="modulepreload" href="/spx/tide-lp.js?cb=f47d1c89">
+<link rel="modulepreload" href="/spx/tide-lp-ui.js?cb=f86e53aa">
 <link rel="modulepreload" href="/pool-v2/root.js">
 <link rel="modulepreload" href="/sealed-request.js?cb=9e380991">
 <!-- preload:end -->
@@ -3038,7 +3038,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <script type="module" src="/chrome.js?cb=c5f679d5"></script>
 <!-- chrome:head:end -->
 <link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
-<link rel="stylesheet" href="/spx/spx.css?cb=e5d0eabd">
+<link rel="stylesheet" href="/spx/spx.css?cb=642eb28a">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -3286,6 +3286,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </figure>
       <div class="spx-side">
         <p class="tt-apr"><b id="spx-apr">&#8212;</b><span>% APR</span><small>Swap fees plus the pool&#8217;s own fees, read from Ethereum</small></p>
+        <p class="tt-apr tt-held"><b id="spx-held">&#8212;</b><span>SPX</span><small>In the private pool now, its ETH side counted too</small></p>
         <ul class="tt-pts">
           <li><b>Enter</b><span>with ETH or SPX, one transaction</span></li>
           <li><b>Earn</b><span>a share of every private spend and exit</span></li>
@@ -3295,7 +3296,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="tt-ca"><span>SPX/ETH pool on Uniswap</span><a href="https://app.uniswap.org/explore/pools/ethereum/0x52c77b0cb827afbad022e6d6caf2c44452edbc39" target="_blank" rel="noopener"><code>0x52c77b0cb827afbad022e6d6caf2c44452edbc39</code></a></p>
       </div>
       <div class="tt-hold" id="tide-hold" role="status"><b>Opening the pool</b><span>Reading the Tide Pool from Ethereum…</span><i aria-hidden="true"></i></div>
-      <script type="module" async src="/spx/tide-open.js?cb=90333816"></script>
+      <script type="module" async src="/spx/tide-open.js?cb=663af60e"></script>
       <script type="module" src="/spx/aeon-pick.js?cb=0d11b02c"></script>
       <script src="/spx/luna-wait.js?cb=db2571ed" defer></script>
     </div>
@@ -3599,7 +3600,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=8cfae66e"></script>
-<script type="module" src="/front/main.js?cb=f0d99fe8"></script>
+<script type="module" src="/front/main.js?cb=62f4eb17"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>
 <script type="module" src="/front/coins.js?cb=75022b6a"></script>

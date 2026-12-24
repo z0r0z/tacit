@@ -42,6 +42,9 @@ html[data-page="spx"] .tt-apr::before { content: "Yield"; flex: 0 0 4.6em; margi
 html[data-page="spx"] .tt-apr b { font: 500 30px/1 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--ink); }
 html[data-page="spx"] .tt-apr span { font: 500 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
 html[data-page="spx"] .tt-apr small { flex-basis: 100%; padding-left: calc(4.6em + 14px); font: 400 13px/1.45 var(--sans); color: var(--mute); }
+/* under the yield: what the whole pool holds, in its token */
+html[data-page="spx"] .tt-apr.tt-held::before { content: "Pooled"; }
+html[data-page="spx"] .tt-apr.tt-held { margin-top: 0; }
 
 html[data-page="spx"] .tt-pts { display: grid; margin: 0; padding: 0; list-style: none; }
 html[data-page="spx"] .tt-pts li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 13px 0; border-top: 1px solid var(--hair-2); }

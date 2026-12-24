@@ -42,6 +42,10 @@ html[data-page="pepe"] .tt-apr::before { content: "Yield"; flex: 0 0 4.6em; marg
 html[data-page="pepe"] .tt-apr b { font: 500 30px/1 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--ink); }
 html[data-page="pepe"] .tt-apr span { font: 500 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
 html[data-page="pepe"] .tt-apr small { flex-basis: 100%; padding-left: calc(4.6em + 14px); font: 400 13px/1.45 var(--sans); color: var(--mute); }
+/* under the yield: what the whole pool holds, in its token */
+html[data-page="pepe"] .tt-apr.tt-held::before { content: "Pooled"; }
+html[data-page="pepe"] .tt-apr.tt-held { margin-top: 0; }
+html[data-page="pepe"] .tt-figs { grid-area: apr; min-width: 0; }
 
 /* the coin: the asset's own mark, drawn in glyphs as the front page draws its coins (front/coins.js, which turns it as it comes on screen and under the pointer) */
 html[data-page="pepe"] .tt-art { grid-area: art; align-self: center; display: grid; place-items: center; margin: 0; padding: 0; list-style: none; }
