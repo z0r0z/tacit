@@ -2584,7 +2584,7 @@ async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   const capacity = spendCapacity(wallet, asset, terms, fee);
   // A host callback can set a different ceiling for every amount. Don't call it
   // speculatively or recommend a different amount under that policy.
-  const note = dynamic ? 'One spend can use up to two notes.' : `Maximum amount for one spend after the node fee: ${formatValue(capacity.send)} ${tokenName(asset)}.`;
+  const note = dynamic ? 'One spend can use up to two notes.' : `Maximum amount for one spend after the node fee: ${assetValue(asset, capacity.send)} ${tokenName(asset)}.`;
   // The default cap only increases with the amount. If even the largest spend
   // fails the fee check, no smaller amount can help at this quote.
   if (!dynamic && useDefault && capacity.send > 0n && feeUnits > defaultFeeCap(asset, capacity.send)) {

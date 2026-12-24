@@ -63,6 +63,20 @@ function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
   return { wallet, calls, notes };
 }
 
+test('a wrapped LP maximum uses the deployment decimals on both refusal and confirmation', async () => {
+  const { wallet, notes } = fixture(100000000n, 2000000n, 1);
+  notes.pop(); // Remove the unrelated asset before moving the three live notes to the LP slot.
+  for (const n of notes) n.asset = 1;
+  W.configure({ assets: [{ id: 1, symbol: 'SPX/ETH LP', decimals: 22 }] });
+  try {
+    await assert.rejects(W.send(wallet, 1, 1098000001n, priv), /two notes.*0\.001098 SPX\/ETH LP/);
+    await assert.rejects(W.send(wallet, 1, 1098000000n, priv, { confirm(info) {
+      assert.match(info.note, /0\.001098 SPX\/ETH LP/);
+      return false;
+    } }), /Cancelled/);
+  } finally { W.configure({ assets: undefined }); }
+});
+
 test('Max uses two notes after fees while the private balance shows all three', async () => {
   const { createV2Ui, assetOf } = await import('../dapp/starfish/wallet/starfish-v2.js');
   const { wallet, calls } = fixture();
