@@ -65,7 +65,7 @@ export function medianBaseFee(history, live) {
 /// What POST /fee takes at a base fee and the tip the leader offers (wei): { feeTo, tips, floors, weights }, numbers as strings.
 export function quote(terms, { baseFee, tipWei, feeTo }) {
   const gas = terms.spendGas + ceilDiv(terms.blockGas, terms.batch);
-  const eth = ceilDiv(ceilDiv(gas * (BigInt(baseFee) + BigInt(tipWei)), ETH_UNIT_WEI) * (10_000n + terms.marginBps), 10_000n);
+  const eth = ceilDiv(ceilDiv(gas * (BigInt(baseFee) + BigInt(tipWei)) + ceilDiv(terms.proofWei ?? 0n, terms.batch), ETH_UNIT_WEI) * (10_000n + terms.marginBps), 10_000n);
   // what a spend of asset `i` is asked to tip: the ETH tip at the asset's price, TAC at its discount
   const tip = (i, p) => (i === 1 ? ceilDiv(eth * p * (10_000n - terms.tacDiscountBps), SCALE * 10_000n) : ceilDiv(eth * p, SCALE));
   return {
@@ -115,7 +115,7 @@ export function payoutGas(est, { floor, cap }) {
 /// What landing a block costs the leader (wei): the terms' block gas, and the gas each of its `spends` adds (`spendGas`, the allowance the quote asks
 /// every spend to pay for), at the base fee and the tip it pays.
 export function blockCostWei(terms, { baseFee, tipWei, spends = 0 }) {
-  return (terms.blockGas + terms.spendGas * BigInt(spends)) * (BigInt(baseFee) + BigInt(tipWei));
+  return (terms.blockGas + terms.spendGas * BigInt(spends)) * (BigInt(baseFee) + BigInt(tipWei)) + (terms.proofWei ?? 0n);
 }
 
 /// What the leader has paid out of its own pocket for blocks that did not pay for themselves, over a sliding window (default one day): `record`

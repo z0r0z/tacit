@@ -25,6 +25,9 @@ test('preview shows both paths and cannot withdraw, approve or deposit', () => {
     assert.match(root.textContent, /Deposit existing LP/);
     assert.match(root.textContent, /Move from confidential V1/);
     assert.match(root.textContent, /become public/);
+    assert.match(root.textContent, /Send LP privately/);
+    assert.match(root.textContent, /recipient gets LP shares/);
+    assert.match(root.textContent, /Retry unpaid exit with my ETH/);
     assert.equal(root.querySelectorAll('button:enabled').length, 0);
   } finally { delete globalThis.document; dom.window.close(); }
 });

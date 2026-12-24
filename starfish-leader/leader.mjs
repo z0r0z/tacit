@@ -104,6 +104,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keccak_256, sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
+import * as tacSpx from './tac-spx.mjs';
 import { refillPass } from './refill.mjs';
 import { makeRpc, send as sendTx, addressOf, num, suggestedTip } from '../tacit-leader/rpc.mjs';
 import { makeSeedKeeper, sendTurnCall, readyTurnCall } from '../tacit-leader/seed.mjs';
@@ -194,7 +195,24 @@ const PAUSE_FILE = env.PAUSE_FILE || join(ARCHIVE, 'PAUSE');
 const isPaused = () => env.LEADER_PAUSED === '1' || existsSync(PAUSE_FILE);
 const FEE_REFRESH = Number(env.FEE_REFRESH_SECS || 60) * 1000;
 const DEPOSIT_READS = 32;                    // deposits whose events have come confirmed, read in one step at most (the rest on the next)
+const lpMode = env.TAC_SPX_TIDE === '1' ? tacSpx.config(env) : null;
 const terms = feeTerms(env);
+if (lpMode) {
+  if (FEE_TO !== me || USE_CHECK || env.PAY_OUT_EXITS === '0' || env.SOFT_LIMITS === '1' || SUBSIDY_BUDGET == null || SUBSIDY_BUDGET < 0n)
+    throw Error('TAC/SPX requires leader-owned fees, exit retries, hard limits and an explicit subsidy budget, without the beta lens');
+  // Quote a lone send at launch. Larger batches require measured traffic or an operator subsidy.
+  terms.batch = BigInt(env.FEE_BATCH || 1);
+  if (terms.batch < 1n || terms.batch > BigInt(MAX_SPENDS) || terms.spendGas < 0n || terms.blockGas <= 0n ||
+      !Number.isFinite(FEE_REFRESH) || FEE_REFRESH < 5000 || FEE_REFRESH > 180000) throw Error('invalid TAC/SPX fee settings');
+  terms.proofWei = lpMode.proof;
+  terms.spendGas += lpMode.retryGas;
+  terms.tacDiscountBps = 0n;
+  terms.floorBps = 10000n;
+  terms.floors = [0n, BigInt(env.MIN_TIP_LP || 0), 0n, 0n];
+  terms.prices = [null, null, null, null];
+}
+const noCaps = '0x' + 'f'.repeat(64);
+let pricedAt = 0, lpBusy = false, reserveWarned = 0;
 const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
 const said = (e) => { const s = String(e?.message || e); const name = errorName(e?.rpc?.data); return (name ? `${name}: ` : '') + s.slice(0, 240); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -535,7 +553,7 @@ const owedOf = async (key) => {
   if (deadEnd(to)) return 0n;
   const owed = BigInt(await one('owed', [asset, to], { via: owedRpc }));
   const worth = worthWei(terms, Number(BigInt(asset)), owed);
-  if (owed > 0n && to !== FEE_TO && worth != null && worth < DUST_GAS * gasPrice) {
+  if (!lpMode && owed > 0n && to !== FEE_TO && worth != null && worth < DUST_GAS * gasPrice) {
     if (dustSaid.size > 10_000) dustSaid.clear();
     if (!dustSaid.has(key)) { dustSaid.add(key); log({ exitLeft: key, owed: String(owed), why: 'worth less than its payout\'s gas: left to its holder' }); }
     return 0n;
@@ -582,13 +600,16 @@ function announceLanded() {
 }
 /// The token an exit in `asset` is paid in now ('eth' for ETH): TAC's changes once, on the switch.
 const tokenOf = async (asset) => {
+  if (lpMode) return TOKENS[Number(BigInt(asset)) - 1];
   if (asset === ETH_ASSET) return 'eth';
   const n = Number(BigInt(asset));
   return n === 2 ? String(await one('tacToken')).toLowerCase() : TOKENS[n - 2];
 };
 const payExits = async () => {
   // (TAC's token changes once, on the switch: the one the contract pays in now is a dead end too)
-  try { const t = String(await one('tacToken')).toLowerCase(); if (!TOKENS.includes(t)) TOKENS.push(t); } catch { /* read again on the next pass */ }
+  if (!lpMode) {
+    try { const t = String(await one('tacToken')).toLowerCase(); if (!TOKENS.includes(t)) TOKENS.push(t); } catch { /* read again on the next pass */ }
+  }
   announceLanded();
   if (PAY_OUT) await payExitsPass({ ledger: exitLedger, log, owed: owedOf, pay: payOut }).catch((e) => log({ payExitsFailed: said(e) }));
 };
@@ -617,7 +638,7 @@ async function maybeRefill() {
 let feeAt = 0;
 const FEE_WINDOW = Math.min(1024, Math.max(0, Math.floor(Number(env.FEE_GAS_WINDOW_BLOCKS || 0))));
 async function refreshFee(force = false) {
-  await maybeRefill();
+  if (!lpMode) await maybeRefill();
   if (!force && Date.now() - feeAt < FEE_REFRESH) return;
   feeAt = Date.now();
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
@@ -625,6 +646,27 @@ async function refreshFee(force = false) {
   gasPrice = BigInt(blk.baseFeePerGas || 0) + tipWei;
   let baseFee = BigInt(blk.baseFeePerGas || 0);
   if (FEE_WINDOW) try { baseFee = medianBaseFee(await rpc.call('eth_feeHistory', ['0x' + FEE_WINDOW.toString(16), 'latest', []]), baseFee); } catch { /* the latest block's */ }
+  if (lpMode) {
+    const balance = BigInt(await rpc.call('eth_getBalance', [me, 'latest']));
+    const warning = balance <= lpMode.reserve ? 2 : balance < lpMode.below ? 1 : 0;
+    if (warning && warning !== reserveWarned) log({ alert: 'TAC_SPX_LOW_ETH', leader: me, balance: String(balance), critical: balance <= lpMode.reserve });
+    if (reserveWarned && balance >= lpMode.below) log({ reserveRestored: me });
+    reserveWarned = warning;
+    pricedAt = 0;
+    if (Math.abs(Date.now() / 1000 - Number(blk.timestamp)) > 180) throw Error('stale TAC/SPX block');
+    const market = await tacSpx.market(rpc, lpMode, blk.number);
+    terms.prices[1] = market.perEth;
+    await node('POST', '/fee', quote(terms, { baseFee: gasPrice - tipWei, tipWei, feeTo: FEE_TO }));
+    pricedAt = Date.now();
+    if (reserveWarned && !lpBusy && !isPaused() && Date.now() - refillAt >= 300e3) {
+      lpBusy = true;
+      refillAt = Date.now();
+      tacSpx.refill({ rpc, cfg: lpMode, m: market, me, balance, gasPrice, send, now: () => Math.floor(Date.now() / 1000) })
+        .then(sale => log({ lpRefill: sale })).catch(e => log({ alert: 'TAC_SPX_REFILL_FAILED', error: said(e) }))
+        .finally(() => { lpBusy = false; });
+    }
+    return;
+  }
   await node('POST', '/fee', quote(terms, { baseFee, tipWei, feeTo: FEE_TO }));
 }
 
@@ -670,7 +712,7 @@ async function refusal(pv, ahead = 0) {
   const done = Number(BigInt(wordOf(pv, 10))), skip = Number(BigInt(wordOf(pv, 12)) >> 224n);
   const posted = new Map(await Promise.all([...new Set([queueDone, done, queueDone + skip - 1])].filter((i) => i >= queueDone && i < queued).map(async (i) => [i, Number(await one('queuedAt', [i]))])));
   const lead = await one('turn', [], { contract: 'ITurns', to: TURNS });
-  const caps = await one('capsAt', [BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn]);
+  const caps = lpMode ? noCaps : await one('capsAt', [BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn]);
   const c = { frozen, lastLanded, lastTime, queueDone, queued, queuedAt: (i) => posted.get(i), lead, window: WINDOW, forceDelay: FORCE_DELAY, maxForced: MAX_FORCED, overdueSlack: OVERDUE_SLACK, timeWindow: TIME_WINDOW, skipAfter: Number(await one('skipWait')), openUntil: await openUntil(), caps };
   // (a landing is mined after the Ethereum block the block's time was read from, so never before that time, whatever an endpoint behind says)
   const at = Math.max(await latestTime(), Number(BigInt(wordOf(pv, 12)) & 0xffffffffffffffffn));
@@ -744,7 +786,7 @@ async function step() {
   const now = Math.max(num(blk.timestamp), lastTime), baseFee = BigInt(blk.baseFeePerGas || 0);
   for (const i of [...forced.keys()]) if (i < done) forced.delete(i);
   // the caps the contract holds in force at the block's time (its governance sets them): spends are judged by them, and the block names them
-  const caps = capsOf(await one('capsAt', [now]));
+  const caps = capsOf(lpMode ? noCaps : await one('capsAt', [now]));
   if (caps.join() !== capsGiven) { await node('POST', '/caps', { caps }); capsGiven = caps.join(); log({ caps }); }
   const { ready, readyWorth } = await node('GET', `/mempool?safeUntil=${now + RECLAIM_MARGIN}&max=${MAX_SPENDS}`);
   // the queue's entries this block takes: oldest first, every one read up to MAX_FORCED (or FORCED_PER_BLOCK a block as they come), and always
@@ -807,6 +849,11 @@ async function step() {
   waitingSaid = '';
   const have = await rpc.call('eth_getBalance', [me, 'latest']), tipWei = await suggestedTip(rpc);
   // a block that does not pay for itself is the leader's own money: it is built within the daily budget, never while paused or below the minimum balance
+  if (lpMode && !due && (!pricedAt || Date.now() - pricedAt > 2 * FEE_REFRESH ||
+      BigInt(have) < lpMode.reserve + blockCostWei(terms, { baseFee, tipWei, spends: ready }))) {
+    if (Date.now() - gateAt > 60000) { gateAt = Date.now(); log({ alert: 'TAC_SPX_WAITING_FOR_PRICE_OR_RESERVE', waiting: ready }); }
+    return;
+  }
   const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei, spends: Number(ready) || 0 }), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused(), soft: env.SOFT_LIMITS === '1' });
   if (verdict.warn && Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ softLimit: verdict.warn, shortfall: String(verdict.shortfall), waiting: ready }); }
   if (!verdict.ok) {
@@ -1010,10 +1057,11 @@ async function main() {
   LAND_MARGIN ??= TIME_WINDOW;
   TURNS = await one('TURNS');
   // (SWITCHED_TAC is where `switchTac` puts TAC's successor: the contract pays nothing out to it before the switch either)
-  TOKENS = (await Promise.all(['TAC', 'DAI', 'WSTETH', 'tacToken', 'SWITCHED_TAC'].map((n) => one(n)))).map((a) => String(a).toLowerCase());
+  if (lpMode && chainId !== 1) throw Error('TAC/SPX requires Ethereum mainnet');
+  TOKENS = lpMode ? await tacSpx.tideTokens(rpc, BLOCKS) : (await Promise.all(['TAC', 'DAI', 'WSTETH', 'tacToken', 'SWITCHED_TAC'].map((n) => one(n)))).map((a) => String(a).toLowerCase());
   if (deadEnd(FEE_TO)) throw new Error(`FEE_TO ${FEE_TO} is the contract or a token it holds: a landing that names it is refused`);
   // the caps the contract holds now, in value units, which the node judges spends by until the first step gives it those of a block's time
-  const caps = capsOf(await one('caps'));
+  const caps = capsOf(lpMode ? noCaps : await one('caps'));
   const spendVk = await one('SPEND_VK');
   // the hash leg reads what its entry (SHRINK, whose code hash it holds) recorded, so its settlement is made there and nowhere else
   let shrinkCodehash = null;
@@ -1035,7 +1083,8 @@ async function main() {
   const [height, state] = [Number(await one('height')), await one('state')];
   if (height === 0 && st.state !== state) throw new Error('the node\'s genesis is not the contract\'s (another chain id or contract address?)');
   log({ leader: me, blocks: BLOCKS, feeTo: FEE_TO, caps, chainHeight: height, zirenLand: ZIREN_LAND ? (ZIREN_LAND === 'builtin' ? 'builtin' : 'command') : null, zirenVerifier: zirenVerifier || null, shrinkCodehash });
-  await refreshFee(true);
+  if (lpMode) await refreshFee(true).catch(e => log({ alert: 'TAC_SPX_UNPRICED', error: said(e) }));
+  else await refreshFee(true);
   // the quote follows the gas of the moment while a block is being proved too (a step awaits the whole proving): its own timer, throttled by refreshFee
   setInterval(() => refreshFee().catch((e) => log({ feeNotQuoted: said(e) })), Math.max(FEE_REFRESH, 5000));
   await replayArchive().catch((e) => log({ archiveReplayFailed: said(e) }));

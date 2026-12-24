@@ -60,11 +60,16 @@ export function mountTacSpx(panel, host, tide) {
       </fieldset>
       <fieldset disabled><legend>Private LP</legend>
         <button data-do="balance">Check balance</button>
+        <button data-do="address">Show my private receive address</button>
+        <label>Recipient on this TAC/SPX chain<input name="recipient" placeholder="tacit2:…" autocomplete="off"></label>
+        <label>TAC/SPX LP to send<input name="send" inputmode="decimal"></label>
+        <button data-do="send">Send LP privately</button>
+        <p>The recipient gets LP shares. The leader pays Ethereum gas. Your fee comes from your LP balance.</p>
         <label>Pending deposit<select name="pending"></select></label>
         <button data-do="reclaim">Reclaim eligible deposit</button>
         <label>LP to exit<input name="exit" inputmode="decimal"></label>
         <button data-do="exit">Exit to connected account</button>
-        <button data-do="claim">Collect settled LP</button>
+        <button data-do="claim">Retry unpaid exit with my ETH</button>
       </fieldset>
     </div>`;
   const status = s => { panel.querySelector('output').textContent = s; };
@@ -131,6 +136,7 @@ export function mountTacSpx(panel, host, tide) {
     if (!host.root()) throw Error('Sign in to open your private wallet.');
     const w = (await tide.loadWallet(host, config)).forRoot(host.root());
     check();
+    if (action === 'address') return status(await w.address());
     if (action === 'balance') {
       const view = await w.view(), pending = (await w.pending()).filter(r => r.reclaim && Number(r.asset) === 2);
       input('pending').replaceChildren(new Option('Select a deposit', ''), ...pending.map(r => new Option(fmt(r.amount) + ' LP · ' + r.id.slice(-8), r.id)));
@@ -143,6 +149,8 @@ export function mountTacSpx(panel, host, tide) {
       return status('Reclaim submitted. Check the refund account after confirmation.');
     }
     if (action === 'claim') {
+      const owed = await c.read(d.chain, '0x' + sel('owed(bytes32,address)') + word(2) + word(who));
+      if (!BigInt(owed)) return status('No unpaid LP. Check whether your exit has settled.');
       const provider = host.provider();
       if (BigInt(await provider.request({ method: 'eth_chainId' })) !== 1n) throw Error('Select Ethereum mainnet.');
       check();
@@ -153,11 +161,19 @@ export function mountTacSpx(panel, host, tide) {
       check();
       return confirm([x.pay, x.note, 'Fee in LP: ' + fmt(x.fee || 0), 'Account: ' + who, 'Continue?'].filter(Boolean).join('\n'));
     } };
+    if (action === 'send') {
+      const { sendPrivate } = await import('/spx/tide-lp.js');
+      const units = parse(input('send').value, 8), to = input('recipient').value.trim();
+      check();
+      if (!confirm('Send ' + fmt(units) + ' TAC/SPX LP privately to ' + to + '?')) return;
+      await sendPrivate({ wallet: w, slot: { id: 2 }, units, to, ...opts });
+      return status('Private LP send submitted. Check your balance after settlement.');
+    }
     if (action === 'exit') {
       const units = parse(input('exit').value, 8);
       if (!confirm('Exit ' + fmt(units) + ' LP to ' + who + '?')) return;
       await w.send(2, units, who, opts);
-      return status('Exit requested. Collect the LP after settlement.');
+      return status('Exit submitted. LP is paid at settlement. The leader retries unpaid exits.');
     }
     let units, pay, payText;
     if (action === 'direct') {
