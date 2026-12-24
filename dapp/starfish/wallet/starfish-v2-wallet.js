@@ -12,7 +12,7 @@ import {
   postV2Forced,
 } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=def36020';
-import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
+import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
 const UNIT = 10n ** 10n;
@@ -61,7 +61,7 @@ const json = (x) => { try { return JSON.parse(x); } catch { return []; } };
 const SEL = Object.freeze({
   tokenOf: 'bae667bc', tac: '60a0d00d', switchedTac: 'e6fa71d8', dai: 'e0bab4c4', wsteth: 'd9fb643a',
   boxHash: '34ec6c91', pools: 'b5217bb4', capOf: '6cc6a48c', wstethCost: '20a67ade',
-  commits: '47885781', frozen: '054f7d9c', noteRoot: 'aec543b9', height: '0ef26743',
+  queueHash: '22281024', commits: '47885781', frozen: '054f7d9c', noteRoot: 'aec543b9', height: '0ef26743',
   nonces: '7ecebe00', name: '06fdde03', domain: '3644e515', allowance: 'dd62ed3e',
   registryNonce: 'ed2a2d64', registryDomain: '3644e515', registryMeta: '7aa8b5ad',
   permit2Nonce: '927da105', registryTypeHash: 'fe04b106', approve: '095ea7b3', balanceOf: '70a08231', stale: '4e03f8ed',
@@ -1398,23 +1398,48 @@ function publishedValues(log) {
   if (len < 32 * 17 || off + 32 + len > d.length) throw new Error('A Published log with malformed public values.');
   return d.subarray(off + 32, off + 32 + len);
 }
+const logsFrom = () => cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0';
+const toHex = (n) => `0x${BigInt(n).toString(16)}`;
+// The `Published` logs of these heights: from the Ethereum blocks `span` names ([first, last]), or from all of them since the deployment.
+async function publishedLogs(heights, span = null) {
+  if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read the landing contract\'s block records, so it cannot check the node\'s blocks.');
+  return cfg.getLogs({ address: configuredContracts().chain, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: span ? toHex(span[0]) : logsFrom(), toBlock: span ? toHex(span[1]) : 'latest' });
+}
+// Where the record of each height `from`..`to` is: the contract's `Landed(height indexed, state, noteRoot, by indexed, words)`, a few hundred bytes for a block where
+// `Published` is tens of thousands. `words` is the SHA-256 of the block's public values. The same read gives every caps the contract has set (`CapsSet(caps, from)`), which
+// is what a block's last public value holds. -> { at: height -> { l1, words }, caps }
+// `since`: the Ethereum block of the last height known, as heights land in order; a height not found from there (a reorg moved it) is looked for since the deployment.
+// Asked only of a host whose `getLogs` reads the range it is given (`logSpans`).
+const LANDED_TOPIC = '0x6b81a6ace4698ebd504b19c51c29db008487debb3ffbbd02be075388d6289742';
+const CAPS_TOPIC = '0x671ccc26759fa8657325ee311832bf149522d2584958b96aca587e0a313db5d2';
+const REORG_ROOM = 64;
+async function landings(from, to, since = null) {
+  const found = new Map(), caps = new Set();
+  const ask = async (at) => {
+    for (const l of await cfg.getLogs({ address: configuredContracts().chain, topics: [[LANDED_TOPIC, CAPS_TOPIC]], fromBlock: at, toBlock: 'latest' }) || []) {
+      if (l.topics[0].toLowerCase() === CAPS_TOPIC) { caps.add(hex(bytes(l.data).subarray(0, 32)).toLowerCase()); continue; }
+      const h = Number(BigInt(l.topics[1]));
+      if (h >= from && h <= to) found.set(h, { l1: Number(BigInt(l.blockNumber)), words: hex(bytes(l.data).subarray(64, 96)).toLowerCase() });
+    }
+  };
+  if (since != null) await ask(toHex(Math.max(0, since - REORG_ROOM)));
+  if (found.size < to - from + 1) await ask(logsFrom());
+  for (let h = from; h <= to; h++) if (!found.has(h)) throw new Error(`The chain has no record of block ${h}: the node's blocks are not checked.`);
+  return { at: found, caps };
+}
 // Holds node-served blocks to the chain's own record of each height: the note root, and the outputs, nullifiers and deposits it published.
 // A node that marks a note spent, hides one or invents one cannot make its lists hash to what the contract recorded.
 async function verifyBlocks(blocks, given = null) {
   const pools = new Map();
   if (!blocks.length) return pools;
-  // `given`: the logs of these heights, when the caller has them already (the blocks were made from them)
-  let logs = given;
-  if (!logs) {
-    if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read the landing contract\'s block records, so it cannot check the node\'s blocks.');
-    const c = configuredContracts(), heights = blocks.map((b) => Number(b.height));
-    logs = await cfg.getLogs({ address: c.chain, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', toBlock: 'latest' });
-  }
+  // `given`: the logs of these heights, when the caller has them already
+  const logs = given || await publishedLogs(blocks.map((b) => Number(b.height)));
   const byHeight = new Map();
-  for (const l of logs || []) byHeight.set(Number(BigInt(l.topics[1])), publishedValues(l));
+  for (const l of logs || []) byHeight.set(Number(BigInt(l.topics[1])), l);
   for (const b of blocks) {
-    const h = Number(b.height), pv = byHeight.get(h);
-    if (!pv) throw new Error(`The chain has no record of block ${h}: the node's blocks are not checked.`);
+    const h = Number(b.height), log = byHeight.get(h);
+    if (!log) throw new Error(`The chain has no record of block ${h}: the node's blocks are not checked.`);
+    const pv = publishedValues(log);
     const fail = (what) => { throw new Error(`The node's block ${h} does not match the landing contract's record (${what}).`); };
     if (pvWord(pv, 3) !== hex(bytes(b.noteRoot, 32)).toLowerCase()) fail('note root');
     const leaves = (b.leaves || []).map((x) => bytes(x, 32)), memos = (b.memos || []).map((x) => bytes(x));
@@ -1426,6 +1451,9 @@ async function verifyBlocks(blocks, given = null) {
     const deps = (b.deposits || []).map((x) => bytes(x));
     if (deps.some((x) => x.length !== 128) || await listHash(4, deps.length, concat(new Uint8Array(0), ...deps)) !== pvWord(pv, 7)) fail('deposits');
     pools.set(h, poolsOf(pv));
+    // kept with the block for a return visit: its record's public values, and the Ethereum block that holds it
+    b.pv = hex(pv);
+    if (log.blockNumber != null) b.l1 = Number(BigInt(log.blockNumber));
   }
   return pools;
 }
@@ -1450,7 +1478,7 @@ function scannedSpend(wallet, p) {
 // and the one scan that may run at a time.
 const scans = new WeakMap();
 function scanOf(wallet) {
-  if (!scans.has(wallet)) scans.set(wallet, { leaves: new Set(), pools: new Map(), blocks: [], cache: null, resumed: false, turn: Promise.resolve() });
+  if (!scans.has(wallet)) scans.set(wallet, { leaves: new Set(), pools: new Map(), blocks: [], last: null, cache: null, resumed: false, turn: Promise.resolve() });
   return scans.get(wallet);
 }
 function takeBlocks(wallet, fetched, pools) {
@@ -1469,24 +1497,110 @@ function takeBlocks(wallet, fetched, pools) {
     for (let i = 0; i < leaves.length; i += 32) mine.leaves.add(strip(leaves.subarray(i, i + 32)));
     mine.pools.set(Number(b.height), pools.get(Number(b.height)));
     mine.blocks.push(b);
+    mine.last = b.pv && b.l1 ? b : null;   // where the next scan goes on from
   }
 }
-// A return visit: the kept blocks are held to the chain's records like the node's, all of them before the wallet takes any. Blocks the chain
-// contradicts are thrown away; a read that fails leaves them for another visit, and this scan goes to the node.
-async function resumeWallet(wallet, mine, to) {
-  mine.resumed = true;
-  if (!mine.cache || Number(wallet.height()) !== 0) return;
-  const kept = await mine.cache.load();
-  if (!kept.length) return;
-  if (kept.length > to) { mine.resumed = false; return; }   // the node names a lower height than was verified here: not this scan's to judge
-  const pools = new Map();
-  try {
-    for (let i = 0; i < kept.length; i += 100) for (const [h, p] of await verifyBlocks(kept.slice(i, i + 100))) pools.set(h, p);
-  } catch (e) {
-    if (/does not match the landing contract|malformed|hexadecimal|bytes/.test(String(e?.message))) await mine.cache.clear();
-    return;
+// Kept blocks the chain contradicts, or that do not fit together.
+const KEPT_WRONG = /does not match the landing contract|malformed|hexadecimal|bytes/;
+// A return visit. Each kept block carries the record it was held to when it was read, and is held to it again; each record starts from the state and the note root
+// the one before it ended with, which the contract demands of every block it lands; and the last record is the chain's own, by the hash in its `Landed` log. A chain
+// that holds that last block holds every block before it, so no other record is read again.
+async function verifyKept(kept, landed) {
+  const pools = await verifyBlocks(kept, kept.map((b) => recordLog(b.height, b.pv, b.l1)));
+  const wrong = (h) => { throw new Error(`The kept block ${h} does not match the landing contract's record.`); };
+  for (let i = 1; i < kept.length; i++) {
+    const was = bytes(kept[i - 1].pv), is = bytes(kept[i].pv);
+    if (pvWord(is, 0) !== pvWord(was, 1) || pvWord(is, 2) !== pvWord(was, 3)) wrong(kept[i].height);
   }
-  takeBlocks(wallet, kept, pools);
+  const tip = kept[kept.length - 1];
+  if (hex(await sha256(bytes(tip.pv))).toLowerCase() !== landed.at.get(Number(tip.height))?.words) wrong(tip.height);
+  return pools;
+}
+// The blocks this browser kept, for a wallet that has taken none yet; [] when there are none to use.
+async function keptBlocks(wallet, mine, to) {
+  if (mine.resumed) return [];
+  mine.resumed = true;
+  if (!mine.cache || Number(wallet.height()) !== 0) return [];
+  const kept = await mine.cache.load();
+  if (kept.length > to) { mine.resumed = false; return []; }   // the node names a lower height than was verified here: not this scan's to judge
+  return kept;
+}
+// The node's blocks `from`..`to`, up to the first it does not have.
+async function nodeBlocks(from, to) {
+  const got = [];
+  while (from + got.length <= to) {
+    const at = from + got.length, page = await v2Fetch(`/blocks?from=${at}&limit=${Math.min(100, to - at + 1)}`), blocks = page?.blocks || [];
+    if (!blocks.length) break;
+    for (const [i, b] of blocks.entries()) {
+      if (Number(b.height) !== at + i) throw new Error(`The leader skipped block ${at + i}.`);
+      if (at + i <= to) got.push(b);
+    }
+  }
+  return got;
+}
+const recordLog = (height, pv, l1) => ({ topics: [PUBLISHED_TOPIC, `0x${word(height)}`], data: `0x${word(32)}${word(strip(pv).length / 2)}${strip(pv)}`, blockNumber: l1 });
+// Runs `job` over `items`, `lanes` at a time. -> the answers in order.
+async function inLanes(items, lanes, job) {
+  const out = []; let next = 0;
+  await Promise.all(Array.from({ length: Math.min(lanes, items.length) }, async () => { while (next < items.length) { const i = next++; out[i] = await job(items[i]); } }));
+  return out;
+}
+const spansOf = (from, to, size) => { const out = []; for (let a = from; a <= to; a += size) out.push([a, Math.min(to, a + size - 1)]); return out; };
+// Blocks `from`..`to` on a host that reads no named range: a hundred at a time, each hundred's records asked for since the deployment. -> { blocks, pools }, up to the first
+// block the node does not have.
+async function blocksByHundreds(from, to, blocksOf) {
+  const blocks = [], pools = new Map();
+  for (const [a, b] of spansOf(from, to, 100)) {
+    const got = await blocksOf(a, b);
+    for (const [h, p] of await verifyBlocks(got)) pools.set(h, p);
+    blocks.push(...got);
+    if (got.length < b - a + 1) break;
+  }
+  return { blocks, pools };
+}
+// The public values of a block, made again from the block as the node serves it (TacitBlocksV2 `land` and block/src `BlockOut`: eighteen words). `state` and `noteRoot`:
+// what the block before it ended with. What no block carries is given: the spend relation (word 9), the queue's hash at the block's count (word 11) and the caps in force
+// (word 17). Whether they are right is for the chain's hash of the values to say.
+async function valuesAgain(b, { state, noteRoot }, relation, queueHash, caps) {
+  const list = async (tag, items) => bytes(await listHash(tag, (items || []).length, concat(new Uint8Array(0), ...(items || []).map((x) => bytes(x)))), 32);
+  const outs = await Promise.all(b.leaves.map(async (l, i) => concat(bytes(l, 32), await sha256(concat(te.encode('tacit-v2-memo'), bytes(b.memos[i]))))));
+  const pools = (a) => concat(...[a, a + 1].flatMap((i) => [u64be(b.pools[i].pool), u64be(b.pools[i].shares)]));
+  const pv = concat(state, bytes(b.state, 32), noteRoot, bytes(b.noteRoot, 32), await list(1, outs), await list(2, b.nullifiers), await list(3, b.anchors), await list(4, b.deposits), await list(5, b.exits),
+    relation, bytes(word(b.queue), 32), queueHash, concat(new Uint8Array(4), bytes(b.feeTo, 20), u64be(b.time)), pools(0), pools(2), await list(6, b.migrations), await list(7, b.migrationTotals), caps);
+  return pv.length === 32 * 18 ? pv : null;
+}
+// The records of `blocks` (heights in a row; `was`: the public values of the block before the first, null at the start of the chain). `Published` repeats what the node
+// has served already, tens of thousands of bytes a block, so a record is made again from the node's block and is the chain's when it hashes to what `Landed` holds. Only
+// the chain's first record is read, for what every block shares; the contract gives the queue's hash at each count. A record that is not made that way (a node whose
+// blocks lack a part of it) is read, fifty heights at a time. -> the logs, for verifyBlocks.
+async function recordsFor(blocks, was, landed) {
+  const found = new Map(), start = Number(blocks[0].height), part = (pv, i) => pv.subarray(32 * i, 32 * i + 32);
+  const records = async (hs) => { for (const l of await publishedLogs(hs, [landed.at.get(hs[0]).l1, landed.at.get(hs[hs.length - 1]).l1]) || []) found.set(Number(BigInt(l.topics[1])), publishedValues(l)); };
+  const counts = [...new Set(blocks.map((b) => b.queue).filter((n) => n != null).map(String))];
+  const [queues] = await Promise.all([
+    Promise.all(counts.map(async (n) => [n, await read(configuredContracts().chain, `${SEL.queueHash}${word(n)}`).then((r) => bytes(word(readWord(r)), 32)).catch(() => null)])).then((all) => new Map(all)),
+    was ? null : records([start]),
+  ]);
+  const like = was || found.get(start), caps = [...new Set([...(like ? [pvWord(like, 17)] : []), ...landed.caps])].map((c) => bytes(c, 32));
+  if (like) await Promise.all(blocks.map(async (b, i) => {
+    const h = Number(b.height), queueHash = queues.get(String(b.queue));
+    if (found.has(h) || !queueHash) return;
+    const before = i ? { state: bytes(blocks[i - 1].state, 32), noteRoot: bytes(blocks[i - 1].noteRoot, 32) } : { state: part(was, 1), noteRoot: part(was, 3) };
+    const pv = await valuesAgain(b, before, part(like, 9), queueHash, caps[0]);
+    for (const c of pv ? caps : []) { pv.set(c, 32 * 17); if (hex(await sha256(pv)).toLowerCase() === landed.at.get(h).words) { found.set(h, pv); return; } }
+  }).map((made) => made.catch(() => {})));
+  const left = blocks.map((b) => Number(b.height)).filter((h) => !found.has(h));
+  await inLanes(spansOf(0, left.length - 1, 50), 2, ([a, b]) => records(left.slice(a, b + 1)));
+  return [...found].map(([h, pv]) => recordLog(h, hex(pv), landed.at.get(h)?.l1));
+}
+// Blocks `from`..`to` on a host that reads a named range. `landed`: where each one's record is, and its hash. -> { blocks, pools }, as above.
+async function blocksAndRecords(from, to, was, landed) {
+  const blocks = [];
+  for (const [i, got] of (await inLanes(spansOf(from, to, 100), 4, ([a, b]) => nodeBlocks(a, b))).entries()) {
+    if (blocks.length < 100 * i) break;
+    blocks.push(...got);
+  }
+  return { blocks, pools: blocks.length ? await verifyBlocks(blocks, await recordsFor(blocks, was, await landed)) : new Map() };
 }
 // A host that reads the chain itself (the one-file page, which has every block from Ethereum logs) marks its /state `syncing` while that read is not done.
 // The scan waits for it to settle: a wallet scanned to the height of a read that had only begun would answer "0" for notes it has not been given yet.
@@ -1510,23 +1624,33 @@ async function scanOnce(wallet, live = null) {
   const mine = scanOf(wallet);
   const state = await stateWhenRead();
   if (live) live.stated = true;   // (the height this scan goes to is settled: a caller that asks from now on wants a chain read after it asked)
-  if (!mine.resumed) await resumeWallet(wallet, mine, Number(state?.height || 0));
-  const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
-  const fetched = [], pools = new Map();
-  let at = from;
-  while (at <= to) {
-    const page = await v2Fetch(`/blocks?from=${at}&limit=100`);
-    const blocks = page?.blocks || [];
-    if (!blocks.length) break;
-    for (const b of blocks) {
-      if (Number(b.height) !== at) throw new Error(`The leader skipped block ${at}.`);
-      fetched.push(b);
-      at++;
+  const to = Number(state?.height || 0), spans = cfg.logSpans === true && typeof cfg.getLogs === 'function';
+  let kept = await keptBlocks(wallet, mine, to);
+  if (spans && !kept.every((b) => b.pv && b.l1)) kept = [];   // kept before blocks carried their records: read again, with them
+  for (;;) {
+    const from = (kept.length || Number(wallet.height())) + 1, tip = kept[kept.length - 1] || null, last = tip || mine.last;
+    try {
+      const landed = !spans || (!tip && from > to) ? null : landings(tip ? from - 1 : from, to, last?.l1);
+      // the new blocks are read while the kept ones are checked; a kept block that is wrong is the answer whatever the new ones say
+      const fresh = from > to ? null : spans ? blocksAndRecords(from, to, last ? bytes(last.pv) : null, landed) : blocksByHundreds(from, to, nodeBlocks);
+      fresh?.catch(() => {}); landed?.catch(() => {});
+      if (tip) {
+        const pools = spans ? await verifyKept(kept, await landed) : (await blocksByHundreds(1, from - 1, async (a, b) => kept.slice(a - 1, b))).pools;
+        takeBlocks(wallet, kept, pools);
+        kept = [];
+      }
+      const { blocks, pools } = await fresh || { blocks: [] };
+      takeBlocks(wallet, blocks, pools);
+      if (blocks.length) await mine.cache?.save(mine.blocks);
+      break;
+    } catch (e) {
+      if (!kept.length) throw e;
+      // blocks the chain contradicts are thrown away and the node is asked for all of them; a read that failed leaves them for another scan
+      if (!KEPT_WRONG.test(String(e?.message))) { mine.resumed = false; throw e; }
+      await mine.cache.clear();
+      kept = [];
     }
-    for (const [h, p] of await verifyBlocks(blocks)) pools.set(h, p);
   }
-  takeBlocks(wallet, fetched, pools);
-  if (fetched.length) await mine.cache?.save(mine.blocks);
   const [pending, notes] = await Promise.all([v2Fetch('/deposits').catch(() => null), readV2PendingNotes().catch(() => null)]);
   for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
   let incoming = [];
@@ -1575,7 +1699,7 @@ function scanFromEthereum(wallet, core, chainId, options = {}) {
       checkAbort(options.signal);
       const to = Math.min(from + 99, head), heights = Array.from({ length: to - from + 1 }, (_, i) => from + i);
       options.onStage?.('scanning', { done: from - 1, of: head });
-      const logs = await cfg.getLogs({ address: core, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', toBlock: 'latest' });
+      const logs = await cfg.getLogs({ address: core, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: logsFrom(), toBlock: 'latest' });
       const by = new Map();
       for (const l of logs || []) {
         const h = Number(BigInt(l.topics[1])), old = by.get(h);
