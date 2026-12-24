@@ -6920,11 +6920,13 @@ function loadTacPrice(force = false, book = false) {
     TPX.v = {
       mid,
       ethBtc, usdBtc, mark,
+      wst: rate && wordAt(rate, 0) > 0n ? Number(wordAt(rate, 0)) / 1e18 : TPX.v?.wst ?? null,      // stETH for one wstETH: the Deposit card's dollars
       ask: book ? (Array.isArray(sales?.sales) ? bestAsk(sales.sales, mark) : null) : TPX.v?.ask ?? null,
       amm: amm?.amountOut > 0n ? (Number(amm.amountIn) * (1 - Number(amm.feeBps) / 1e4)) / Number(amm.amountOut) : null,
     };
     TPX.at = Date.now(); if (book) TPX.book = true;
     try { paintPxs(); } catch { }
+    try { sfPaint(); } catch { }
     if (TPX.v.usdBtc && TPX.v.mid) store.set(PXS_KEY, { at: TPX.at, v: { mid: TPX.v.mid, ethBtc: TPX.v.ethBtc, usdBtc: TPX.v.usdBtc } });
   })().catch((e) => { if (!TPX.v && !pxState.fresh) { try { paintPxs(null); } catch { } } throw e; }).finally(() => { TPX.p = null; TPX.pBook = false; }));
 }
@@ -8574,7 +8576,7 @@ const SFP = { v: null, at: 0 };
 function sfpRead() {
   if (Date.now() - SFP.at < 60e3) return;
   SFP.at = Date.now();
-  readSfPoints().then((v) => { if (v?.bucket) { SFP.v = v; fmsPaint(); } else SFP.at = 0; });
+  readSfPoints().then((v) => { if (v?.bucket) { SFP.v = v; fmsPaint(); try { sfPaint(); } catch { } } else SFP.at = 0; });
 }
 function sfpApr() {
   const x = FARM.precision;
@@ -11148,64 +11150,129 @@ function paintTape(d, rec, extra = []) {
 }
 const refreshTape = () => !$('#tape') ? Promise.resolve() : Promise.all([readStats().catch(() => null), readRecent(), readTapeExtra().catch(() => [])]).then(([d, rec, extra]) => paintTape(d, rec, extra)).catch(() => {});
 
-// Shield opens on Starfish beta, the new pool, for the coins it holds: ETH, TAC, wstETH and DAI, and dollars zapped into DAI in the same transaction.
-// The card here picks the coin and the amount; the Starfish page signs, proves and shows the node's fee. The V1 pool's shield stays a press away
-// ("Other ways in"), and anything held in the V1 pool is shown here with its way out, the Withdraw side, as before.
-const SF_COINS = [['eth', 'ETH', 'eth', 'ETH', 'eth'], ['tac', 'TAC', 'tac', 'TAC', 'tac'], ['wsteth', 'wstETH', 'wsteth', 'wstETH', 'wsteth'], ['dai', 'DAI', 'dai', 'DAI', 'dai'],
-  ['usdc', 'USDC', 'usdc', 'DAI', 'dai'], ['usdt', 'USDT', 'usdt', 'DAI', 'dai']];   // key, symbol, icon, what lands private, its Starfish asset
-const SF_KEYS = SF_COINS.map(([k]) => k), SF_FROM = { ether: 'eth', wtac: 'tac' }, SF_V1 = 'tacit-hx-v1', SF_ID = { eth: 1, tac: 2, dai: 3, wsteth: 4 };
-const sfCoin = () => SF_COINS.find(([k]) => k === HX.sfa) || SF_COINS[0];
+// The front page's card opens on Deposit: one amount, and the pools it can go into. Starfish, the V2 pool, takes ETH, TAC, DAI and wstETH (and dollars zapped into
+// DAI in the same transaction); the Tide Pool takes SPX/ETH and PEPE/ETH liquidity, each on its own page. The card picks the pool and the amount and says what each
+// pool holds and has paid; the pool's own page signs, proves and shows the fee. What a sign-in still holds in the V1 pool is one line under the button, with its ways
+// out; the V1 pool's own tools (swap, send, farm, bridge, borrow) are the DeFi and Pay sections of the menu, and a press away from that line.
+const PL_BOLD = false;   // BOLD, the Tide Pool's third slot (/bold/), is live and not shown on the front page: true shows it with the other two
+// key, symbol, icon, its pool ('sf' Starfish, 'tide' the Tide Pool), the pool's asset or slot, places shown, what it is paid with: [key, symbol, icon]
+const PL = [
+  { k: 'eth', sym: 'ETH', ic: 'eth', at: 'sf', id: 1, dp: 2, virt: 1e5, pay: [['eth', 'ETH', 'eth']] },
+  { k: 'tac', sym: 'TAC', ic: 'tac', at: 'sf', id: 2, dp: 0, virt: 1e8, pay: [['tac', 'TAC', 'tac']] },
+  { k: 'dai', sym: 'DAI', ic: 'dai', at: 'sf', id: 3, dp: 0, virt: 1e8, pay: [['dai', 'DAI', 'dai'], ['usdc', 'USDC', 'usdc'], ['usdt', 'USDT', 'usdt']] },
+  { k: 'wsteth', sym: 'wstETH', ic: 'wsteth', at: 'sf', id: 4, dp: 2, virt: 1e5, pay: [['wsteth', 'wstETH', 'wsteth']] },
+  { k: 'spx', sym: 'SPX', ic: 'spx', at: 'tide', id: 1, page: '/spx/', pay: [['eth', 'ETH', 'eth'], ['spx', 'SPX', 'spx']] },
+  { k: 'pepe', sym: 'PEPE', ic: 'pepe', at: 'tide', id: 2, page: '/pepe/', pay: [['eth', 'ETH', 'eth'], ['pepe', 'PEPE', 'pepe']] },
+  ...(PL_BOLD ? [{ k: 'bold', sym: 'BOLD', ic: 'bold', at: 'tide', id: 3, page: '/bold/', pay: [['bold', 'BOLD', 'bold']] }] : []),
+];
+const SF_FROM = { ether: 'eth', wtac: 'tac' }, SF_V1 = 'tacit-hx-v1';
+const plOf = (k = HX.sfa) => PL.find((x) => x.k === k) || PL[0];
+const plPay = (p = plOf()) => p.pay.find(([k]) => k === HX.sfp) || p.pay[0];
+// a card remembered on a stablecoin (the old picker's USDC and USDT) is DAI's pool, paid with it
+function plSet(k, pay = '') {
+  const old = { usdc: ['dai', 'usdc'], usdt: ['dai', 'usdt'] }[k];
+  if (old) [k, pay] = old;
+  if (!PL.some((x) => x.k === k)) return false;
+  HX.sfa = k; HX.sfp = plOf(k).pay.some(([x]) => x === pay) ? pay : '';
+  return true;
+}
 const sfAmtOk = (v) => /^\d{1,12}(\.\d{1,8})?$/.test(v) && Number(v) > 0;
+const usdK = (x) => (x >= 1e6 ? `$${(x / 1e6).toFixed(2)}M` : x >= 1e4 ? `$${Math.round(x / 1e3)}k` : x >= 1e3 ? `$${(x / 1e3).toFixed(1)}k` : `$${Math.round(x)}`);
 // "Other ways in" keeps the V1 pool's shield for this tab's visit; a new visit opens on Starfish again
 function hxSpxPage() { return document.documentElement.dataset.page === 'spx'; }   // SPXP, read before it is declared
 function hxV1Kept() { try { return sessionStorage.getItem('tacit-hx-v1') === '1'; } catch { return false; } }
 function hxV1Go() { HX.v1 = true; try { sessionStorage.setItem(SF_V1, '1'); } catch { } hxKeepAmt(() => { hxSetTab('shield'); HX.q = null; }); hxRemember(); paintHx(); }
 function hxV1Leave() { HX.v1 = false; try { sessionStorage.setItem(SF_V1, '0'); } catch { } hxSetTab('shield'); hxRemember(); paintHx(); }
+// where the button goes: the pool's own page, with the coin and the amount filled in (Starfish: `asset` or `pay` with `amt`; a Tide Pool page: `enter` and `with`)
 function sfLink() {
-  const [k, , , , a] = sfCoin(), q = new URLSearchParams(a === k ? { asset: a } : { pay: k });
-  if (sfAmtOk(HX.sfAmt)) q.set('amt', HX.sfAmt);
-  return `/starfish/?${q}`;
+  const p = plOf(), [pk] = plPay(p), q = new URLSearchParams(), ok = sfAmtOk(HX.sfAmt);
+  if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (ok) q.set('amt', HX.sfAmt); return `/starfish/?${q}`; }
+  if (ok) { q.set('enter', HX.sfAmt); q.set('with', pk === 'eth' ? 'eth' : 'token'); }
+  const qs = q.toString();
+  return qs ? `${p.page}?${qs}` : p.page;
 }
 // what the V1 pool holds for this sign-in, once its notes are read: shown so nobody wonders where it went
 function sfV1Held() {
   if (!S.key || !P.scan) return null;
   return [['eth', 'tETH'], ['tac', 'TAC'], ['cusd', 'cUSD'], ['cbtc', 'cBTC']].map(([k, u]) => { try { return [k, u, spendable(k)]; } catch { return [k, u, 0n]; } }).filter(([, , v]) => v > 0n);
 }
-function sfBody({ field, mid, coin }) {
-  const [k, sym, ic, lands, a] = sfCoin(), zap = a !== k;
-  const input = html`<input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${sym} to shield" value="${HX.sfAmt}">`;
-  return html`${field(zap ? 'You pay' : 'You shield', html`<span class="where">your wallet</span>`, input, coin('sf-coin', zap ? 'You pay' : 'You shield', [['Shield from your wallet', SF_COINS.map(([k2, s2, ic2]) => [k2, s2, ic2, 8, s2]), 'wallet']], k), false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
-    ${mid()}
-    ${field('Into', html`<span class="where priv">Starfish</span>`, html`<output class="big ph num" id="sf-out" for="sf-amt">0</output>`, html`<span class="coin one">${hxIco(lands === 'DAI' ? 'dai' : ic)}${lands}</span>`, false, true)}
+function sfBody({ field, coin }) {
+  const p = plOf(), [pk, psym] = plPay(p);
+  const chip = (x) => { const on = x.k === p.k; return html`<button type="button" role="radio" class="hxd-c" data-pl="${x.k}" aria-checked="${String(on)}" tabindex="${on ? 0 : -1}">${hxIco(x.ic)}<b>${x.sym}</b><small class="num" data-ply="${x.k}"></small></button>`; };
+  const grp = (at, name, says) => html`<div class="hxd-g"><p class="hxd-gh"><b>${name}</b><span>${says}</span></p><div class="hxd-cs">${PL.filter((x) => x.at === at).map(chip)}</div></div>`;
+  const input = html`<input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="${psym} to deposit" value="${HX.sfAmt}">`;
+  return html`<div class="hxd" id="hxd" role="radiogroup" aria-label="Pool to deposit into">${grp('sf', 'Starfish', 'gained since it opened')}${grp('tide', 'Tide Pool', 'yield a year')}</div>
+    ${field('You deposit', html`<span class="where">your wallet</span>`, input, coin('sf-coin', 'Pay with', [['Pay with, from your wallet', p.pay.map(([k2, s2, ic2]) => [k2, s2, ic2, 8, s2]), 'wallet']], pk), false, false, html`<div class="ff"><span class="num"></span><span id="sf-bal"></span></div>`)}
     <dl class="rcpt" id="sf-rc"></dl>
-    <div class="act"><button class="go" type="button" id="sf-go">Shield ${sym} in Starfish</button><p class="q" id="sf-q">Opens Starfish with this filled in. You sign there, after its fee is shown.</p></div>
+    <div class="act"><button class="go" type="button" id="sf-go">Deposit ${psym}</button><p class="q" id="sf-q"></p></div>
     <div class="hx-sf1" id="sf-v1"></div>`;
 }
+// What each pool holds and has paid, from what has been read so far. Starfish: its node's state (the pool, in 8 places) and what a share of it has gained since the pool
+// opened (sfGain: its fees stay in it). The Tide Pool: Ethereum (plTideLoad). Dollars at the page's own prices. A figure not read yet is left out, never guessed.
+function plStats() {
+  const px = pxUsd(TPX.v), usdOf = { eth: px.eth, tac: px.tac, dai: 1, wsteth: px.eth && TPX.v?.wst ? px.eth * TPX.v.wst : null }, by = {};
+  let usd = 0;
+  for (const p of PL) {
+    if (p.at === 'sf') {
+      const pool = SF.state?.pools?.find((x) => Number(x.asset) === p.id), held = pool ? Number(BigInt(pool.pool)) / 1e8 : null, g = sfGain(p.id, p.virt);
+      by[p.k] = { held, usd: held != null && usdOf[p.k] ? held * usdOf[p.k] : null, gain: g > 0 ? g : null };
+    } else {
+      const t = PLT.v?.[p.id], eth = t?.eth != null ? Number(BigInt(t.eth)) / 1e18 : null, units = t?.units != null ? Number(BigInt(t.units)) / 1e8 : null;
+      by[p.k] = { apr: t?.apr > 0 ? t.apr * 100 : null, usd: eth != null && px.eth ? eth * 2 * px.eth : p.k === 'bold' && units != null ? units : null };      // half of a pair's liquidity is ETH; a BOLD is a dollar
+    }
+    if (by[p.k].usd) usd += by[p.k].usd;
+  }
+  const spends = [SF.state?.nullifiers, PLT.v?.spends].reduce((a, n) => a + (Number.isSafeInteger(Number(n)) && Number(n) > 0 ? Number(n) : 0), 0);
+  return { by, usd, spends };
+}
+const plGain = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
+const plApr = (a) => (a < 0.1 ? '<0.1%' : a < 10 ? `${a.toFixed(1)}%` : `${Math.round(a).toLocaleString('en-US')}%`);
+const plChip = (p, s) => (p.at === 'sf' ? (s?.gain ? `+${plGain(s.gain)}` : '') : s?.apr ? plApr(s.apr) : '');
+const plSum = (st) => [st.usd >= 1000 ? `${usdK(st.usd)} in the pools` : '', st.spends > 0 ? `${st.spends.toLocaleString('en-US')} private transactions` : ''].filter(Boolean);
 function sfPaint() {
+  plHero();
   const el = $('#hx-panel');
   if (HX.tab !== 'starfish' || !el) return;
-  const [k, sym, , lands, a] = sfCoin(), ok = sfAmtOk(HX.sfAmt), out = $('#sf-out', el);
-  if (out) { out.textContent = ok ? (a === k ? HX.sfAmt : `≈ ${HX.sfAmt}`) : '0'; out.classList.toggle('ph', !ok); }
-  const st = SF.state, pool = st?.pools?.find((p) => Number(p.asset) === SF_ID[a]);
-  const capped = pool && BigInt(pool.cap) < (1n << 64n) - 1n;   // the core's u64 maximum is no cap: there is no room line to show
-  const room = capped ? (BigInt(pool.cap) > BigInt(pool.pool) ? BigInt(pool.cap) - BigInt(pool.pool) : 0n) : null;
-  const want = ok ? parseUnits(HX.sfAmt, 8) : 0n, over = room != null && a === k && want > room;
-  const rows = [['Arrives', a === k ? `private ${lands}` : `private DAI, zapped from ${sym}`],
-    room != null ? ['Room left', `${fmt(room, 8, a === 'eth' || a === 'wsteth' ? 2 : 0)} of ${fmt(BigInt(pool.cap), 8, 0)} ${lands}`] : null].filter(Boolean);
-  const rc = $('#sf-rc', el);
-  if (rc) mount(rc, html`${rows.map(([t, v]) => html`<div><dt>${t}</dt><dd>${v}</dd></div>`)}`);
-  const q = $('#sf-q', el);
-  if (q) { q.classList.toggle('warn', over); q.textContent = over ? `Starfish has room for ${fmt(room, 8, 4)} more ${lands} for now. Try less.` : 'Opens Starfish with this filled in. You sign there, after its fee is shown.'; }
-  const bal = $('#sf-bal', el), h = k === 'eth' ? hxHeldOf('ether') : k === 'tac' ? hxHeldOf('wtac') : null;
-  if (bal) bal.textContent = h && h[0] > 0n ? `${fmt(h[0], h[1], 6)} ${sym} in your wallet` : '';
+  const p = plOf(), [pk, psym] = plPay(p), sf = p.at === 'sf', st = plStats(), s = st.by[p.k];
+  for (const b of $$('[data-ply]', el)) { const x = PL.find((y) => y.k === b.dataset.ply), t = x ? plChip(x, st.by[x.k]) : ''; if (b.textContent !== t) b.textContent = t; }
+  const sum = $('#hxd-sum'), sumT = plSum(st)[0] || '';
+  if (sum && sum.textContent !== sumT) sum.textContent = sumT;
+  const pts = sf ? sfpApr() : null;
+  const rows = [
+    ['In the pool', sf ? (s.held != null ? `${fmt(BigInt(Math.round(s.held * 100)), 2, p.dp)} ${p.sym}${s.usd ? ` · ${usdK(s.usd)}` : ''}` : '–') : s.usd >= 1000 ? usdK(s.usd) : 'new, opened 23 Dec',
+      sf ? `What the Starfish ${p.sym} pool holds now` : `${p.sym}/ETH liquidity the Tide Pool holds now`],
+    sf ? ['Gained since it opened', s.gain ? `+${plGain(s.gain)}` : '–', `A share of the Starfish ${p.sym} pool is worth this much more than when the pool opened, from the fees that stay in it`]
+      : ['Yield a year', s.apr ? plApr(s.apr) : '–', `The ${p.sym}/ETH pair's swap fees over the last 7 days, plus what the pool's own rules add. What the pool paid, not a promise`],
+    ['Arrives', sf ? (pk === p.k ? `private ${p.sym}` : `private DAI, zapped from ${psym}`) : `private ${p.sym}/ETH liquidity`, sf ? 'A private note in Starfish, yours alone to spend' : 'A private note of the pair’s liquidity in the Tide Pool, yours alone to spend'],
+    pts ? ['Points', `≈ ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% back in TAC, over ${pts.days} days`, 'Starfish points: season 2 pays TAC for them each day, at today’s deposits and prices. The pool’s own gain is on top']
+      : ['Exit fee', '0.1%, kept by the pool', 'Each exit leaves 0.1% in the pool, for the notes that stay'],
+  ];
+  const rc = $('#sf-rc', el), rcv = html`${rows.map(([t, v, tip]) => html`<div title="${tip}"><dt>${t}</dt><dd>${v}</dd></div>`)}`;
+  if (rc && rc.__h !== rcv.s) { rc.__h = rcv.s; mount(rc, rcv); }
+  const go = $('#sf-go', el), goT = sf ? `Deposit ${psym} in Starfish` : `Deposit in the ${p.sym} pool`;
+  if (go && go.textContent !== goT) go.textContent = goT;
+  const q = $('#sf-q', el), qT = sf ? 'Opens Starfish with this filled in. You sign there, after its fee is shown.' : `Opens the ${p.sym} pool with this filled in. You sign there, after its quote is shown.`;
+  if (q && q.textContent !== qT) q.textContent = qT;
+  const bal = $('#sf-bal', el), h = pk === 'eth' ? hxHeldOf('ether') : pk === 'tac' ? hxHeldOf('wtac') : null;
+  if (bal) bal.textContent = h && h[0] > 0n ? `${fmt(h[0], h[1], 6)} ${psym} in your wallet` : '';
+  // the V1 pool: what this sign-in still holds there, with its ways out; for anyone else one quiet line that it is still there
   const v1 = $('#sf-v1', el), held = sfV1Held();
   if (v1) {
-    const list = held?.length ? held.map(([, u, v], i) => html`${i ? (i === held.length - 1 ? ' and ' : ', ') : ''}<b>${fmt(v, 8, 6)} ${u}</b>`) : null;
-    const tac = held?.some(([x]) => x === 'tac');
-    const v = html`${list ? html`<p>You hold ${list} in the V1 pool. It stays yours: <button type="button" class="link" data-sfw>Withdraw</button>${tac ? html` · <a href="/starfish/?move=tac">Move TAC to Starfish</a>` : ''}</p>`
-      : html`<p>Holding coins in the V1 pool? <button type="button" class="link" data-sfw>Withdraw any time</button></p>`}<p>Other ways in: <button type="button" class="link" data-sfv1>the V1 pool, Pay pool, Tacit chain or Bitcoin</button></p>`;
-    if (v1.__h !== v.s) { v1.__h = v.s; mount(v1, v); }
+    const list = held?.length ? held.map(([, u, v], i) => html`${i ? (i === held.length - 1 ? ' and ' : ', ') : ''}<b>${fmt(v, 8, 6)} ${u}</b>`) : null, tac = held?.some(([x]) => x === 'tac');
+    const v = html`<p>${list ? html`In the V1 pool you hold ${list}. <button type="button" class="link" data-sfw>Withdraw</button>${tac ? html` · <a href="/starfish/?move=tac">Move TAC to Starfish</a>` : ''}`
+      : html`Coins in the V1 pool? <button type="button" class="link" data-sfw>Withdraw them</button>`} · <button type="button" class="link" data-sfv1>Open the V1 pool</button></p>`;
+    if (v1.__h !== v.s) { v1.__h = v.s; v1.classList.toggle('has', !!list); mount(v1, v); }
   }
+}
+// The first screen's line under its buttons: the pools' coins, each opening the card on it, and the two figures. Its coins are in the page; the figures are written here.
+function plHero() {
+  const n = $('#hero-pl-n');
+  if (!n) return;
+  try {      // HX, SF, PLT and the icons are declared further down the module: a read that answers before they are waits for the next
+    if (!n.__all) { n.__all = true; for (const p of PL) { const row = $(`#hero-pl [data-plr="${p.at}"]`); if (row && !$(`[data-hx="pool:${p.k}"]`, row)) row.insertAdjacentHTML('beforeend', html`<button type="button" data-hx="pool:${p.k}">${hxIco(p.ic)}${p.sym}</button>`.s); } }
+    const t = plSum(plStats()).join(' · ');
+    if (t && n.textContent !== t) n.textContent = t;
+  } catch { n.__all = false; }
 }
 const SF = { state: null, at: 0 };
 function sfRead() {
@@ -11213,17 +11280,53 @@ function sfRead() {
   SF.at = Date.now();
   leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); fmsPaint(); } }, () => { SF.at = 0; });
 }
+// The Tide Pool's figures for each slot shown: its yield a year (the pair's swap fees over the last 7 days, plus what the pool's own rules add once blocks have landed: the
+// figure each pool's own page shows), what the slot holds (as ETH: half of a pair's liquidity; BOLD in its own units) and the pool's spends so far. Read once the page is idle,
+// through the private route (/spx/tide.js chainOf), kept three hours. What the pool paid, not a promise.
+const PLT = { key: 'tacit-pl-tide-v1', ttl: 3 * 3600e3, p: null, v: null };
+async function plTideLoad() {
+  const [t, l] = await Promise.all([import('/spx/tide.js?cb=e12e0ce9'), import('/spx/tide-lp.js?cb=0c97ccc3')]);
+  if (!(await t.tideLive().catch(() => false))) return null;
+  const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), v = { at: Date.now() };
+  const word = (x, i) => BigInt('0x' + (String(x || '').replace(/^0x/, '').slice(64 * i, 64 * i + 64) || '0'));
+  await Promise.all([...PL.filter((p) => p.at === 'tide').map(async (p) => {
+    const slot = slots[p.id];
+    if (!slot) return;
+    const [y, r, tot, raw] = await Promise.all([l.swapFeeApr({ c, slot, sel }).catch(() => null), l.ruleApr({ c, dep: t.TIDE, slot, sel }).catch(() => null),
+      slot.lp ? l.poolTotal({ c, dep: t.TIDE, slot, sel }).catch(() => null) : null,
+      slot.lp ? null : c.read(t.TIDE.chain, `0x${sel.pools}${BigInt(p.id).toString(16).padStart(64, '0')}`).catch(() => null)]);
+    const apr = (y?.apr || 0) + (r?.apr || 0);
+    v[p.id] = { apr, eth: tot ? String(tot.worth.eth) : null, units: raw ? String(word(raw, 0)) : null };
+  }), t.nodeGet('/state').then((s) => { const n = Number(s?.json?.nullifiers); if (Number.isSafeInteger(n) && n > 0) v.spends = n; }, () => {})]);
+  if (!PL.some((p) => p.at === 'tide' && v[p.id])) return null;
+  try { localStorage.setItem(PLT.key, JSON.stringify(v)); } catch { }
+  return v;
+}
+function plTideKick() {
+  if (PLT.p || PLT.v || SPXP || DEPOSITS_PAUSED || !$('#hx, #hero-pl-n')) return;
+  try { const hit = JSON.parse(localStorage.getItem(PLT.key) || 'null'); if (hit?.at && Date.now() - hit.at < PLT.ttl) { PLT.v = hit; sfPaint(); return; } } catch { }
+  if (navigator.connection?.saveData) return;
+  const go = () => { PLT.p = plTideLoad().then((v) => { if (v) { PLT.v = v; sfPaint(); } }, () => {}); };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500);
+}
 function sfWire(el) {
   const p = $('#hx-panel', el);
   for (const ev of ['pointerdown', 'keydown']) p.addEventListener(ev, () => { HX.sfTouched = true; }, { once: true });
-  const pick = (k) => { if (!SF_KEYS.includes(k) || k === HX.sfa) return; HX.sfa = k; hxRemember(); paintHx(); $('.coin[data-pk="sf-coin"]')?.focus(); };
-  $('#sf-coin', p)?.addEventListener('change', (e) => pick(e.target.value));
+  const pool = (k, focusIt) => { if (k === HX.sfa || !plSet(k)) return; hxRemember(); paintHx(); if (focusIt) $(`#hxd [data-pl="${k}"]`)?.focus(); };
+  const pl = $('#hxd', p);
+  pl.onclick = (e) => { const b = e.target.closest('[data-pl]'); if (b) pool(b.dataset.pl, e.detail === 0); };
+  pl.onkeydown = (e) => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault(); const i = PL.findIndex((x) => x.k === HX.sfa); pool(PL[(i + d + PL.length) % PL.length].k, true);
+  };
+  $('#sf-coin', p)?.addEventListener('change', (e) => { const k = e.target.value; if (k === plPay()[0] || !plOf().pay.some(([x]) => x === k)) return; HX.sfp = k; hxRemember(); paintHx(); $('.coin[data-pk="sf-coin"]')?.focus(); });
   const inp = $('#sf-amt', p);
   if (inp) inp.oninput = () => {
     let dot = false;
     const v = [...inp.value.replace(/,/g, '.')].filter((c) => (c === '.' ? !dot && (dot = true) : /\d/.test(c))).join('');
     if (v !== inp.value) inp.value = v;
-    HX.sfAmt = v; sfPaint();
+    HX.sfAmt = v;
   };
   if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#sf-go', p)?.click(); } };
   $('#sf-go', p).onclick = () => { location.assign(sfLink()); };
@@ -11231,9 +11334,9 @@ function sfWire(el) {
     if (e.target.closest('[data-sfw]')) { e.preventDefault(); hxPickTab('withdraw'); }
     else if (e.target.closest('[data-sfv1]')) { e.preventDefault(); hxV1Go(); }
   };
-  sfPaint(); sfRead();
+  sfPaint(); sfRead(); sfpRead(); plTideKick();
 }
-const HX = { tab: DEPOSITS_PAUSED || hxSpxPage() ? 'swap' : 'starfish', flow: DEPOSITS_PAUSED ? null : 'shield', v1: hxSpxPage() || hxV1Kept(), sfa: 'eth', sfAmt: '', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
+const HX = { tab: DEPOSITS_PAUSED || hxSpxPage() ? 'swap' : 'starfish', flow: DEPOSITS_PAUSED ? null : 'shield', v1: hxSpxPage() || hxV1Kept(), sfa: 'eth', sfp: '', sfAmt: '', mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
   sf: 'ether', sd: 'defi', chain: 1, bm: 'cusd', bsrc: 'btc', bwr: '200', swq: 'to=USDC&private=to', ern: 'ether', br: 'btc' };
 const HX_SWQ0 = HX.swq;
 const HXM = { key: null, cb: null, amt: '', all: '' };
@@ -11261,7 +11364,7 @@ const spxPooled = () => xtOf(`xp${SPX_A}`)?.pooled === true;
 const hxViaKey = () => (hxBrTo(HX.br) === 'private' ? 'shield' : HX_SH[HX.br]?.priv ? 'withdraw' : null);
 const hxHeadKey = () => (HX.tab === 'starfish' ? 'shield' : HX.tab === 'swap' ? HX.flow || 'swap' : HX.tab === 'bridge' && HX.via && hxViaKey() ? hxViaKey() : HX.tab === 'bridge' || HX.tab === 'borrow' ? 'more' : HX.tab);
 const hxTabKey = () => (hxHeadKey() === 'withdraw' ? 'shield' : hxHeadKey());
-const hxTabWord = (k, word) => (k === 'shield' && (DEPOSITS_PAUSED || hxHeadKey() === 'withdraw') ? 'Withdraw' : SPXP && k === 'more' ? 'Bridge' : word);
+const hxTabWord = (k, word) => (k === 'shield' && (DEPOSITS_PAUSED || hxHeadKey() === 'withdraw') ? 'Withdraw' : k === 'shield' && !HX.v1 && !SPXP ? 'Deposit' : SPXP && k === 'more' ? 'Bridge' : word);
 function hxSetTab(k) {
   if (DEPOSITS_PAUSED && k === 'shield') k = 'withdraw';
   HX.via = false;
@@ -12805,7 +12908,7 @@ function hxMoveAuto() {
     return;
   }
   const tac = hxHeldOf('wtac');
-  if (sf) { if (tac && tac[0] > 0n && HX.sfa === 'eth') { SWC.autoDone = true; HX.sfa = 'tac'; paintHx(); } return; }
+  if (sf) { if (tac && tac[0] > 0n && HX.sfa === 'eth') { SWC.autoDone = true; plSet('tac'); paintHx(); } return; }
   if (!S.key || !chainOn() || !tac || !(tac[0] > 0n) || !hxWays('wtac').includes('chain')) return;
   SWC.autoDone = true;
   hxPreset('shield:wtac:chain', undefined, true);
@@ -12872,14 +12975,17 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   route ||= r === 'private' || r === 'public' ? r : null;
   if (tab === 'swap' && (a === 'sats' || b === 'sats')) { location.href = a === 'sats' ? '/trade/tac/#btc=buy' : TAC_BOOK; return; }
   const bare = !a && [...HX_TABS, ...HX_HEAD, ['withdraw']].some(([k]) => k === tab), cross = tab === 'bridge' || (tab === 'shield' && HX_BR[a] === b);
-  if (!bare && !(cross ? Object.hasOwn(HX_BR, a) : tab === 'shield' ? !!HX_SH[a] || !!xtLinked(a) : tab === 'pay' ? !!HX_PAYC[a] && (!b || !!HX_PAYC[b]) : tab === 'swap' ? !!HX_SWAP[a] && !!HX_SWAP[b] && a !== b && !(a === 'eth' && b === 'ether') : tab === 'send' ? hxSendList().some(([k]) => k === a) : tab === 'earn' || tab === 'borrow')) return;
+  const pool = tab === 'pool' && !SPXP && !DEPOSITS_PAUSED && PL.some((x) => x.k === a);      // the Deposit card, on one pool
+  if (!bare && !pool && !(cross ? Object.hasOwn(HX_BR, a) : tab === 'shield' ? !!HX_SH[a] || !!xtLinked(a) : tab === 'pay' ? !!HX_PAYC[a] && (!b || !!HX_PAYC[b]) : tab === 'swap' ? !!HX_SWAP[a] && !!HX_SWAP[b] && a !== b && !(a === 'eth' && b === 'ether') : tab === 'send' ? hxSendList().some(([k]) => k === a) : tab === 'earn' || tab === 'borrow')) return;
   if (!inCard) for (const o of $$('dialog.sheet[open]')) o.close();
   if (TACP.on && !inCard) { tpgAct('tile', TACP.title); TACP.title = ''; }
   hxKeepAmt(() => {
     HX.q = null;
-    if (bare) hxSetTab(tab);
+    if (bare && tab === 'shield' && !inCard && !SPXP) { HX.v1 = false; try { sessionStorage.setItem(SF_V1, '0'); } catch { } }      // the page's own buttons open Deposit, wherever the card was left
+    if (pool) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; plSet(a); if (amt) HX.sfAmt = String(amt); }
+    else if (bare) hxSetTab(tab);
     else if (cross) { HX.tab = 'bridge'; HX.more = 'bridge'; HX.br = a; HX.placePick = true; HX.placeAuto = null; }
-    else if (tab === 'shield' && SF_FROM[a] && (!b || b === 'defi') && r !== 'v1' && !SPXP) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; HX.sfa = SF_FROM[a]; if (amt) HX.sfAmt = String(amt); }
+    else if (tab === 'shield' && SF_FROM[a] && (!b || b === 'defi') && r !== 'v1' && !SPXP) { HX.tab = 'starfish'; HX.flow = 'shield'; HX.v1 = false; plSet(SF_FROM[a]); if (amt) HX.sfAmt = String(amt); }
     else if (tab === 'shield') { HX.v1 = true; HX.tab = 'swap'; SWC.ask = a === 'ether' && /^0x[0-9a-fA-F]{40}$/.test(b || '') ? new URLSearchParams({ from: 'ETH', to: b.toLowerCase(), private: 'to', ...(amt ? { amt } : {}) }) : xtLinked(a) ? xtShieldAsk(a, amt, b === 'wallet') : hxMoveAsk(a, b, amt); HX.flow = hxFlowOf(SWC.ask); }
     else if (tab === 'pay') { HX.tab = 'swap'; HX.flow = a === b ? 'withdraw' : null; SWC.ask = hxPayAsk(a, b, amt); }
     else if (tab === 'swap') { HX.tab = 'swap'; HX.flow = null; SWC.ask = hxSwapAsk(a, b, route, amt); }
@@ -13635,7 +13741,7 @@ function hxBalPaint() {
   };
 }
 function hxSubOf(id, k) {
-  if (id === 'sf-coin') return { eth: 'private ETH', tac: 'private TAC', wsteth: 'private wstETH', dai: 'private DAI', usdc: 'zapped into private DAI', usdt: 'zapped into private DAI' }[k] || '';
+  if (id === 'sf-coin') return plOf().at === 'tide' ? (k === 'eth' ? 'half is swapped for the pair’s coin' : 'half is swapped for ETH') : { usdc: 'zapped into private DAI', usdt: 'zapped into private DAI' }[k] || `private ${plOf().sym}`;
   if (id === 'hx-from' && HX.tab === 'bridge' && HX.via && hxViaKey() === 'shield' && hxPlaceOf('bridge', k) === 'wallet') return 'shield it from your wallet';
   if (id === 'hx-to') return k === 'wallet' ? 'public, in your wallet' : 'at your Bitcoin address';
   if (id === 'hx-from' && HX.tab === 'bridge') return k === 'ether' ? 'to Bitcoin, as tETH' : HX_BR[k] === 'btc' ? 'to Bitcoin' : 'to Ethereum, private';
@@ -15592,7 +15698,7 @@ function hxPromoLeave() {
 function hxRemember() {
   if (!HX.recalled || SWC.promo === 'shown') return;
   const was = HX.placeAuto || HX;
-  try { localStorage.setItem(HX_MEM, JSON.stringify({ tab: HX.tab, flow: HX.flow, sfa: HX.sfa, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick })); } catch { }
+  try { localStorage.setItem(HX_MEM, JSON.stringify({ tab: HX.tab, flow: HX.flow, sfa: HX.sfa, sfp: HX.sfp, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick })); } catch { }
   hxUrl();
 }
 const HX_QK = ['from', 'to', 'amt', 'private', 'from-at', 'to-at', 'pool'];
@@ -15632,7 +15738,7 @@ function hxRecall() {
       if (HX_TABS.some(([k]) => k === m.tab) || (m.tab === 'starfish' && !DEPOSITS_PAUSED && !SPXP)) HX.tab = m.tab;
       HX.flow = HX.tab === 'starfish' ? 'shield' : HX.tab === 'swap' && ['shield', 'withdraw'].includes(m.flow) ? m.flow : null;
       if (HX.tab === 'swap' && HX.flow === 'shield' && !HX.v1 && !DEPOSITS_PAUSED) HX.tab = 'starfish';
-      if (SF_KEYS.includes(m.sfa)) HX.sfa = m.sfa;
+      if (typeof m.sfa === 'string') plSet(m.sfa, typeof m.sfp === 'string' ? m.sfp : '');
       if (HX.tab === 'bridge' || HX.tab === 'borrow') HX.more = HX.tab;
       if (typeof m.sf === 'string' && Object.hasOwn(HX_SH, m.sf)) HX.sf = m.sf;
       if (typeof m.sd === 'string' && /^[a-z]{1,8}$/.test(m.sd)) HX.sd = m.sd;
@@ -15767,7 +15873,7 @@ function hxLeadPaint() {
   if (!el) return;
   const hk = hxHeadKey(), br = HX.tab === 'bridge', mk = HX.tab === 'swap' && chainOn() ? HXM.key : null;
   let t;
-  if (HX.tab === 'starfish') t = 'Starfish: the new private pool.';
+  if (HX.tab === 'starfish') t = '';      // Deposit says it in its title
   else if (hk === 'shield' && mk === 'wtac>chain') t = 'Fast private TAC, from your wallet.';
   else if (hk === 'shield' && mk === 'tac>chain') t = 'Fast private TAC, from the pool.';
   else if (hk === 'withdraw' && mk === 'ctac>wallet') t = 'Off the Tacit chain to your wallet.';
@@ -15781,7 +15887,7 @@ function hxLeadPaint() {
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'wtac' ? 'TAC into the TAC/ETH pool. Earn TAC every day, in points.' : 'ETH into the TAC/ETH pool. Earn TAC every day, in points.';
   else t = HX.tab === 'borrow' ? 'Lock BTC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
-  const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Starfish is the new default →' : '';
+  const back = hk === 'shield' && HX.tab === 'swap' && !DEPOSITS_PAUSED && !SPXP ? 'Deposit into Starfish instead →' : '';
   const way = back || (hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '');
   if (el.textContent === (way ? `${t} ${way}` : t)) return;
   el.textContent = way ? `${t} ` : t;
@@ -16230,7 +16336,8 @@ function paintHx() {
   const dot = (k) => ((k === 'borrow' || k === 'more') && due ? html` data-due aria-description="A step of your lock waits for you"` : (k === 'bridge' || k === 'more') && brDue ? html` data-due aria-description="A bridge waits for you"` : '');
   const hk = hxHeadKey(), tk = hxTabKey();
   const tab = ([k, label]) => html`<button type="button" role="tab" id="hx-tab-${k}" aria-controls="hx-panel" data-hxm="${k}" aria-selected="${tk === k}" tabindex="${tk === k ? 0 : -1}"${dot(k)}${SPXP && k === 'swap' && !spxPooled() ? html` data-off aria-disabled="true" title="Opens once a tETH / SPX pool is live"` : ''}><span class="w">${hxTabWord(k, label)}</span></button>`;
-  const head = html`<div class="hx-h" role="tablist" aria-label="What to do" style="${hxHeadVars(HX_HEAD.findIndex(([k]) => k === tk)).map(([p, v]) => `${p}: ${v}`).join('; ')}; --n: ${HX_HEAD.length}; --cols: ${HX_HEAD_W.map((w) => `${w}fr`).join(' ')}">${HX_HEAD.map(tab)}</div>`;
+  const plain = HX.tab === 'starfish';      // Deposit: a title and the pools' total, no tabs
+  const head = plain ? html`<div class="hxd-h"><h2 id="hx-tab-shield">Deposit</h2><p class="num" id="hxd-sum"></p></div>` : html`<div class="hx-h" role="tablist" aria-label="What to do" style="${hxHeadVars(HX_HEAD.findIndex(([k]) => k === tk)).map(([p, v]) => `${p}: ${v}`).join('; ')}; --n: ${HX_HEAD.length}; --cols: ${HX_HEAD_W.map((w) => `${w}fr`).join(' ')}">${HX_HEAD.map(tab)}</div>`;
   const more = hk === 'more' && !SPXP ? html`<div class="hx-mode hx-more" role="tablist" aria-label="Bridge or borrow">${HX_MORE.map(([k, t]) => html`<button type="button" role="tab" id="hx-tab-${k}" aria-controls="hx-panel" data-hxm="${k}" aria-selected="${String(HX.tab === k)}" tabindex="${HX.tab === k ? 0 : -1}"${dot(k)}>${t}</button>`)}</div>` : '';
   const coin = (id, label, groups, cur) => {
     const all = groups.flatMap(([, l]) => l), [k0, u, ic] = all.find(([x]) => x === cur) || all[0];
@@ -16264,7 +16371,7 @@ function paintHx() {
     <p class="q" id="hx-alt" hidden></p>`;
   let body;
   if (m === 'starfish') {
-    body = sfBody({ field, mid, coin });
+    body = sfBody({ field, coin });
   } else if (m === 'swap') {
     body = html`${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}<div class="hx-swap" id="hx-swap"></div>`;
   } else if (m === 'bridge') {
@@ -16331,7 +16438,7 @@ function paintHx() {
       <p class="q" id="hx-ss-at" hidden></p>
       `;
   }
-  mount(el, html`${head}<div class="hx-b swc" id="hx-panel" role="tabpanel" aria-labelledby="hx-tab-${hk === 'more' ? HX.tab : tk}">${more}<p class="hx-lead" id="hx-lead"></p>${body}</div>`);
+  mount(el, html`${head}<div class="hx-b swc${plain ? ' hxd-b' : ''}" id="hx-panel" role="${plain ? 'group' : 'tabpanel'}" aria-labelledby="hx-tab-${hk === 'more' ? HX.tab : tk}">${more}<p class="hx-lead" id="hx-lead"></p>${body}</div>`);
   if (document.documentElement.dataset.hxFirst === 'starfish') delete document.documentElement.dataset.hxFirst;   // the card is drawn: its own height from here
   hxWhereSync(); hxLeadPaint();
   if (m === 'borrow' && HX.bsrc === 'btc') hxBwHold();
@@ -16345,7 +16452,7 @@ function paintHx() {
   for (const b of $$('[data-hxm="more"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, () => hxBwLoad(), { once: true });
   const mt = $('.hx-more', el);
   if (mt) mt.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = HX_MORE.findIndex(([x]) => x === HX.tab); hxPickTab(HX_MORE[(i + d + HX_MORE.length) % HX_MORE.length][0], true); };
-  $('.hx-h', el).onkeydown = (e) => {
+  if (!plain) $('.hx-h', el).onkeydown = (e) => {
     const i = HX_HEAD.findIndex(([k]) => k === hxTabKey()), j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: HX_HEAD.length - 1 }[e.key];
     if (j == null) return;
     e.preventDefault(); hxPickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
@@ -16815,6 +16922,8 @@ const hxActionIntent = (e) => {
 };
 // a button of the first screen pressed before this file was here (front-route.js opened the card and kept what was asked)
 if (window.__hxAsk) setTimeout(() => { if (window.__hxAsk) hxPreset(window.__hxAsk, ''); });
+// the first screen's pools line: its figures, read once the page is drawn (Starfish's state is the read the counters above already make)
+if ($('#hero-pl-n')) setTimeout(() => { try { sfRead(); plTideKick(); } catch { } });
 document.addEventListener('pointerover', hxActionIntent, { passive: true });
 document.addEventListener('pointerdown', hxActionIntent, { passive: true });
 document.addEventListener('focusin', hxActionIntent);
