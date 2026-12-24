@@ -260,7 +260,7 @@ function actParts(r) {
   const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
   if (!a) return null;
   const amount = r.units == null ? '' : `${r.kind === 'deposit' ? '+' : r.kind === 'combine' ? '' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
-  const x = KEPT_ROWS.includes(r.state) || r.state === 'flight' ? '' : `<button type="button" data-dismiss="${String(r.id).replace(/[^\w-]/g, '')}" aria-label="Dismiss">\u00d7</button>`;
+  const x = KEPT_ROWS.includes(r.state) || r.state === 'flight' ? '' : `<button type="button" data-dismiss="${rowId(r)}" aria-label="Dismiss">\u00d7</button>`;
   const prog = ENDED[r.state] || r.state === 'notmade' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: since(r), sent: r.state === 'sent' };
   const at = stepAt(r);
   const steps = r.kind === 'deposit' && prog && !prog.done ? ACT_STEPS.map((name, i) => `<li${i < at ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${name}</li>`).join('') : '';
@@ -1548,7 +1548,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     }
     if (S.lock && (tab || chip || how)) return;
     if (e.target.closest('#sfc-mine') && S.address && !S.lock) { $('sfc-to').value = S.address; say(''); }
-    if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
+    if (how) { S.yield = how.dataset.how === 'wsteth'; if (!S.busy) say(''); paint(); if (!S.rate) rate().then(paint, () => {}); }
     if (e.target.closest('#sfc-direct') && S.root && !S.busy && !S.lock) go(true);
     if (e.target.closest('#sfc-box-self') && box()?.units && !S.busy) { S.self = true; go().finally(() => { S.self = false; }); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
@@ -1568,7 +1568,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (toolBtn && !S.lock) swapTool(toolBtn.dataset.swapTool);
     const smode = e.target.closest('[data-smode]');
     if (smode) { S.stableIn = smode.dataset.smode === 'in'; S.stable = null; $('sfc-amt').value = ''; paint(); }
-    if (chip) { const sc = STABLE_PAY.find((p) => p.key === chip.dataset.asset); S.payStable = sc ? sc.key : null; if (sc) { S.payEth = false; S.swap = null; } S.stable = null; S.outStable = null; S.outQ = null; S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(sc ? 'dai' : S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
+    if (chip) { const sc = STABLE_PAY.find((p) => p.key === chip.dataset.asset); S.payStable = sc ? sc.key : null; if (sc) { S.payEth = false; S.swap = null; } S.stable = null; S.outStable = null; S.outQ = null; S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(sc ? 'dai' : S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; if (!S.busy) say(''); paint(); }
     if (e.target.closest('#sfc-v1')) { e.preventDefault(); if (S.lock) return; S.tab = 'deposit'; S.move = true; S.asset = assetOf('tac'); say(''); paint(); }
   });
   let t = null;

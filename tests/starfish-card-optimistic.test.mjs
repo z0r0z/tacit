@@ -321,6 +321,15 @@ test('a pasted figure keeps its size: thousands are not read as decimals, and wh
   type('');
 });
 
+test('another coin starts with a clean line: the last coin\'s message goes with it', async () => {
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  type(''); press();   // no amount: a message, and nothing asked of the wallet
+  await eventually(() => assert.match($('sfc-say').textContent, /\S/));
+  click(document.querySelector('#sf-card [data-asset="dai"]'));
+  assert.equal($('sfc-say').textContent, '');
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+});
+
 test('Max under "Earn as wstETH" leaves room for what the swap may pay over the typed ETH', async () => {
   const max = () => { click(document.querySelector('#sf-card [data-pct="100"]')); return $('sfc-amt').value; };
   click(document.querySelector('#sf-card [data-asset="eth"]'));
