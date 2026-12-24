@@ -655,7 +655,7 @@ export function writeWaits(pub, list, storage = globalThis.localStorage) {
   try { if (list.length) storage.setItem(waitKey(pub), JSON.stringify(list)); else storage.removeItem(waitKey(pub)); } catch { /* the page shows what it knows */ }
 }
 /// Starts following a spend: `id` is the node's receipt id (hex), `tx` the deposit's Ethereum transaction (a join or a move; none for an exit). Once only per id.
-export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null }, storage = globalThis.localStorage) {
+export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null, fee = null, before = null, back = null }, storage = globalThis.localStorage) {
   const key = String(id || '').replace(/^0x/, '');
   if (!pub || !RECEIPT_ID.test(key) || !['join', 'move', 'exit', 'send'].includes(kind)) return readWaits(pub, storage);
   const list = readWaits(pub, storage);
@@ -664,7 +664,8 @@ export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), u
     writeWaits(pub, same, storage);
     return same;
   }
-  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null }];
+  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null,
+    ...(fee != null ? { fee: String(fee) } : {}), ...(before != null ? { before: String(before) } : {}), ...(back ? { back: String(back) } : {}) }];
   writeWaits(pub, next, storage);
   return next;
 }
@@ -681,16 +682,16 @@ export function stateText({ height = null, deposits = null } = {}) {
 }
 const reasonText = (e) => { const m = String(e || '').replace(/\s+/g, ' ').trim(); return m && m.length <= 160 && !/[{}<>\[\]]|0x[0-9a-f]{8,}|https?:/i.test(m) ? m.replace(/[.!?]*$/, '') : ''; };
 /// The words for a stage, in plain terms. `kind`: what is in flight. Nothing is promised but what the stage is.
-export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false } = {}) {
+export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false, back = 'your wallet' } = {}) {
   const own = kind === 'exit' || kind === 'send';   // spends that leave the private balance: nothing sits in a deposit box to send back
   const base = {
     sent: 'Sent. Waiting for Ethereum to confirm it.',
-    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : 'If no block takes your deposit in, it can be sent back to your wallet after 7 days.'}` : 'Confirmed. Waiting for the leader to pick it up.',
+    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : `If no block takes your deposit in, it can be sent back to ${back} after 7 days.`}` : 'Confirmed. Waiting for the leader to pick it up.',
     proving: 'The leader has it and is proving the block that takes it in. This usually takes 5 to 20 minutes.',
     landing: 'Proved. The block is landing on Ethereum.',
     done: kind === 'exit' ? 'Landed on Ethereum. Settle it below to be paid.' : kind === 'send' ? 'Landed on Ethereum. It has reached that address inside the pool.' : 'Landed on Ethereum. It is in the pool and shows in your balance.',
     reverted: 'Ethereum refused the transaction, so nothing moved. Only the network fee was spent.',
-    refused: `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}. ${own ? 'Your balance is unchanged.' : 'Your deposit is still yours: it can be sent back to your wallet after 7 days.'}`,
+    refused: `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}. ${own ? 'Your balance is unchanged.' : `Your deposit is still yours: it can be sent back to ${back} after 7 days.`}`,
   }[stage] || 'Waiting.';
   return stale && !ENDED.has(stage) ? `${base} The node did not answer just now, so this is where it was last seen.` : base;
 }
