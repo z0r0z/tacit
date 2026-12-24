@@ -13,9 +13,9 @@
 // Every clip is drawn exactly as in the film, on the fine glyph cell it was made for, on every
 // machine: the glyphs are never widened to save work. A clip that takes too long for 60 frames a
 // second here is drawn 30 times a second instead.
-import { createStage } from "/starfish/glyph/engine.js?cb=e3684813";
-import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=36f92d66";
-import { story } from "/starfish/glyph/story.js?cb=265a4bdf";
+import { createStage } from "/starfish/glyph/engine.js?cb=ab298180";
+import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=12870cdd";
+import { story } from "/starfish/glyph/story.js?cb=917c9f2a";
 
 const ACCENT = "155,208,176";                 // the tracker's sage
 const CARD = [120, 0, 720, 540];              // the middle of the stage, 4 : 3: a clip on a narrow screen
@@ -81,10 +81,12 @@ function build(p) {
   if (p.snap) { p.phase = p.auto && !still ? 0 : goal(p); p.snap = false; }
 }
 // A clip that plays by itself loops, and is the same picture at the same moment each time round: its clock
-// is read in sixtieths of a second (at most 8 ms off), so each of those moments is traced once and kept
+// is read in thirtieths of a second (at most 17 ms off), so each of those moments is traced once and kept
 // by the stage (engine.js, memo) and every later time round only lays its glyphs. A moment already on the
-// canvas is not drawn again, however often the screen refreshes.
-const TICK = 60;
+// canvas is not drawn again, however often the screen refreshes. Thirty, not sixty: glyphs change a cell at
+// a time, so the finer clock showed nothing more, and it cost twice the tracing the first time round and
+// twice the drawing for as long as the picture is on the screen.
+const TICK = 30;
 function paint(p, fresh = false) {
   const from = now();
   if (p.auto && !still && !fresh) {
@@ -136,8 +138,9 @@ function frame(ms) {
     if (p.stale || !p.scene) { show(p, ms, false); more = true; continue; }
     if (p.snap) { p.snap = false; if (!p.auto) { p.phase = goal(p); show(p, ms, false); } }
     if (p.auto && !still) {
-      // it plays by itself, round and round
-      if (!known[p.name].timed) time(p);
+      // it plays by itself, round and round, on its clock's beat: its frames are not timed before it starts (nine
+      // tracings of one moment, with the picture held still), and what a frame costs is learned as it plays
+      known[p.name].timed = true;
       p.phase = (p.phase + dt) % p.T;
       show(p, ms, true);
       more = true;

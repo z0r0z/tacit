@@ -17,14 +17,14 @@
 //   evm   the user's pool side: lockOp, refundOp, refundKey, available, findClaim, lockPosition, submit, jobStatus, now, prepare
 //   store the swaps (el records, by swap id); quoteStore the quotes the user was given (by quote id): kept apart, since both are listed
 
-import { makeEthereumLocker } from './fastbridge-el.js';
+import { makeEthereumLocker, EL_ENDED } from './fastbridge-el.js';
 import { SATS_ASSET } from './adaptor-xswap.js';
 import { bytesToHex } from './vendor/tacit-deps.min.js';
 
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
 const big = (v, what) => { try { const b = BigInt(v); if (b < 0n) throw 0; return b; } catch { throw new Error(`the provider's ${what} is not a number`); } };
-const TERMINAL = new Set(['done', 'refunded', 'aborted', 'lost']);
+const TERMINAL = new Set(EL_ENDED);
 
 export const REVERSE_POLICY = {
   minCsv: 72, maxCsv: 288, maxTakeSats: 30000, quoteMarginSecs: 120, warnFeeBps: 500, maxFeeBps: 9000,

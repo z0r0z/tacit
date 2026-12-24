@@ -4,7 +4,7 @@
 //
 // Units: a 512 box, centred, y up, z towards the viewer.
 
-import { clamp01, mix, TAU, rotX, rotY, rotZ, mul, grain, project } from "/starfish/glyph/engine.js?cb=e3684813";
+import { clamp01, mix, TAU, rotX, rotY, rotZ, mul, grain, project } from "/starfish/glyph/engine.js?cb=ab298180";
 
 export const ARMS = 5;
 export const REACH = 208;        // centre to the tip of a full arm
