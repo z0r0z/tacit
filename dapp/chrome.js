@@ -278,8 +278,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
       ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."],
       ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
-    "defi": ["DeFi", "Swap and farm, privately when you want.", [
-      ["swap", "Swap", "/#/defi/swap", ""],
+    "defi": ["DeFi", "Farm, privately when you want.", [
+      ["swap", "Swap", "/#/defi/swap", "", "farm"],
       ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", ""],
