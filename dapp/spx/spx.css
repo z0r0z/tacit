@@ -6,7 +6,11 @@
 @font-face { font-family: 'Space Mono'; src: url('/fonts/space-mono-700-latin.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
 
 html[data-page="spx"] {
-  --lime: #e5ff1a; --magenta: #ff1a66; --magenta-ink: #d4004f; --cyan: #00e5ff; --black: #0a0a0a; --shadow: 4px 4px 0 var(--black);
+  /* the Aeon skin, taken from the pieces: glitch cyan, cheek-mark pink, sticker-frame green, speaker orange, night navy (see the AEON LAYER at the end) */
+  --lime: #8ff1ff; --magenta: #e0007a; --magenta-ink: #b8006a; --cyan: #7dffb0; --black: #0a0a0a; --shadow: 4px 4px 0 var(--black);
+  --navy: #0b1233; --glass: rgba(255, 255, 255, .9); --spk: #ff8a1f;
+  --aeon-pink: #ff4fa3; --aeon-green: #22e07a; --tip: #15161a; --tip-ink: #f1ede4; --tip-mute: #b9b2a3; --tip-gold: #c9b37e;
+  --ui: Tahoma, 'Segoe UI', Verdana, 'Space Mono', sans-serif;
   --paper: #f5f5f5; --card: #fff; --field: #fff; --soft: #f0f0f0;
   --ink: #0a0a0a; --mute: #3d3d3d; --faint: #6b6b6b; --hair: rgba(10,10,10,.16); --hair-2: rgba(10,10,10,.4);
   --orange: #ff1a66; --ok: #0a7234; --warn: #8a4300; --err: #c4143f;
@@ -21,7 +25,7 @@ html[data-page="spx"] {
 html[data-page="spx"] body { background: transparent; }
 html[data-page="spx"] body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: url('/spx/bg.webp') center / cover no-repeat; }
 html[data-page="spx"] :is(#how, #tac, .pg, .sx.pi) { display: none; }
-html[data-page="spx"] .hero :is(.starts, .says, .tape) { display: none; }
+html[data-page="spx"] .hero .lv-y { display: none; }
 html[data-page="spx"] ::selection { background: var(--lime); color: var(--black); }
 /* Space Mono's descenders are deeper than the header chips' one-em line box, which their label (overflow: hidden) cuts: a taller line, the chip's height unchanged */
 html[data-page="spx"] header.top .chip { line-height: 1.5; }
@@ -327,3 +331,144 @@ html[data-page="spx"] .bsheet .note.err, html[data-page="spx"] .bound-mkt .err {
   html[data-page="spx"] .hx .hx-b { max-height: calc(100vh - 88px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--black) transparent; }
   html[data-page="spx"] .hx:has(.hx-live) .hx-b { max-height: calc(100vh - 132px); }
 }
+
+/* ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   AEON LAYER: the page wears the Project Aeon pieces themselves. The hero is a real piece, drawn big and crisp (image-rendering: pixelated) in the
+   pink and green corner brackets the pieces put round their stickers; aeon-pick.js pulls it at random and lays the same piece, blurred, behind the
+   page, under a glitch-cyan mosaic and scanlines. What sits over it is quiet glass with the pieces' own motifs: corner brackets, the loading spinner,
+   a dark game-item card for what the pool pays and what you hold (ARMOR / WEIGHT / VALUE). Text stays AA; motion only without prefers-reduced-motion.
+   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+html[data-page="spx"] { --faint: #555; --black: #0b1233; --shadow: 4px 4px 0 var(--black); --lift: 6px 6px 0 var(--black); --float: 6px 6px 0 var(--black); }
+html[data-page="spx"] body::before {
+  background: linear-gradient(rgba(236, 250, 255, .72), rgba(244, 252, 255, .8)), var(--aeon-bg, url('/spx/aeon-380.webp')) center 20% / cover no-repeat, #dff4fb;
+  filter: blur(26px) saturate(1.35); inset: -60px; image-rendering: pixelated;
+}
+html[data-page="spx"] body::after {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgba(11, 18, 51, .05) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(0, 160, 230, .07) 0 6px, transparent 6px 18px, rgba(0, 90, 200, .05) 18px 22px, transparent 22px 40px),
+    repeating-linear-gradient(0deg, rgba(0, 180, 235, .06) 0 5px, transparent 5px 16px, rgba(0, 60, 160, .04) 16px 21px, transparent 21px 37px);
+}
+html[data-page="spx"] .spx-tick { background: var(--navy); color: var(--lime); }
+
+/* quiet glass for what you use: the hero's copy, the tile, the Tide Pool's panels and the sections, each with green sticker brackets on its corners */
+html[data-page="spx"] :is(.spx-copy, .spx-sec, .tide) { position: relative; background: var(--glass); border: 2px solid var(--black); box-shadow: var(--shadow); }
+html[data-page="spx"] .spx-copy { padding: 18px 18px 20px; }
+html[data-page="spx"] .spx-sec { padding: 16px 16px 18px; }
+html[data-page="spx"] :is(.spx-copy, .spx-sec, .hx, .tide, .spx-lumina, .spx-roster a)::after { content: ''; position: absolute; inset: -7px; z-index: 1; pointer-events: none; --k: 3px; --l: 18px; --c: var(--aeon-green);
+  background:
+    linear-gradient(var(--c), var(--c)) 0 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 0 / var(--k) var(--l),
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 0 / var(--k) var(--l),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 0 100% / var(--k) var(--l),
+    linear-gradient(var(--c), var(--c)) 100% 100% / var(--l) var(--k), linear-gradient(var(--c), var(--c)) 100% 100% / var(--k) var(--l);
+  background-repeat: no-repeat; }
+html[data-page="spx"] :is(.hx, .spx-lumina, .spx-roster li:nth-child(even) a)::after { --c: var(--aeon-pink); }
+html[data-page="spx"] .spx-lumina::after { inset: -9px; --l: 30px; --k: 4px; }
+html[data-page="spx"] .hx { background: var(--glass); }
+html[data-page="spx"] .spx-sec h2, html[data-page="spx"] .tide .tl-lead { color: var(--navy); }
+html[data-page="spx"] .spx-ops b { color: var(--magenta-ink); }
+
+/* the game-item card: what the pool pays and what you hold (the hero's card, the Tide Pool's position), the commandments and the figures under the tile */
+html[data-page="spx"] :is(.aeon-item, .spx-law, .proof-row, .tide .tl-pos) {
+  position: relative; color: var(--tip-ink); background: linear-gradient(180deg, rgba(30, 31, 36, .96), rgba(14, 15, 19, .96)); border: 1px solid var(--tip-gold);
+  box-shadow: inset 0 0 0 3px #101114, inset 0 0 0 4px rgba(201, 179, 126, .45), 4px 4px 0 rgba(11, 18, 51, .3);
+}
+html[data-page="spx"] :is(.aeon-item, .spx-law, .proof-row, .tide .tl-pos)::before {
+  content: ''; position: absolute; inset: -4px; pointer-events: none;
+  background:
+    linear-gradient(45deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 0 0 / 11px 11px,
+    linear-gradient(-45deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 100% 0 / 11px 11px,
+    linear-gradient(135deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 0 100% / 11px 11px,
+    linear-gradient(-135deg, transparent 4px, var(--tip-gold) 4px 7px, transparent 7px) 100% 100% / 11px 11px;
+  background-repeat: no-repeat;
+}
+html[data-page="spx"] .spx-law { padding: 10px 6px; }
+html[data-page="spx"] .spx-law li { margin: 0; padding: 9px 12px; color: var(--tip-ink); background: transparent; border: 0; border-bottom: 1px solid rgba(201, 179, 126, .22); font: 700 12.5px/1.35 var(--mono); letter-spacing: .06em; }
+html[data-page="spx"] .spx-law li:last-child { border-bottom: 0; }
+html[data-page="spx"] .spx-law b { color: var(--tip-gold); background: transparent; border: 1px solid rgba(201, 179, 126, .55); }
+@media (hover: hover) { html[data-page="spx"] .spx-law li:hover { background: rgba(143, 241, 255, .1); } }
+html[data-page="spx"] .proof-row { padding: 12px 16px; }
+html[data-page="spx"] .proof-row :is(a, span, b, .trust) { color: var(--tip-ink); }
+html[data-page="spx"] .proof-row .num { color: var(--lime); }
+html[data-page="spx"] .tide .tl-pos { gap: 8px; padding: 14px 16px; }
+html[data-page="spx"] .tide .tl-pos :is(small, .tl-hold) { color: var(--tip-mute); }
+html[data-page="spx"] .tide .tl-pos strong { color: var(--tip-ink); }
+html[data-page="spx"] .tide .tl-warn { color: #3a2a00; }
+/* hooks the Tide Pool may draw: its yield as the item's big stat, and the way over from the old pool as a small link */
+html[data-page="spx"] :is(.tide .tl-apr, .aeon-item .aeon-apr) { display: grid; gap: 2px; }
+html[data-page="spx"] :is(.tide .tl-apr, .aeon-item .aeon-apr) b { font: 900 clamp(30px, 6vw, 46px)/1 var(--disp); color: var(--lime); letter-spacing: .02em; text-shadow: 2px 2px 0 #06304a; }
+html[data-page="spx"] :is(.tide .tl-apr, .aeon-item .aeon-apr) small { font: 700 10.5px/1.2 var(--mono); letter-spacing: .16em; color: var(--tip-mute); }
+html[data-page="spx"] .tide .tl-migrate { justify-self: start; padding: 6px 10px; font: 700 12px/1.3 var(--mono); color: var(--navy); background: #fff; border: 1px dashed var(--navy); }
+html[data-page="spx"] .aeon-item { margin: 22px 0 0; padding: 14px 16px 12px; max-width: 520px; }
+html[data-page="spx"] .aeon-item h2 { margin: 0; font: 900 15px/1.2 var(--disp); letter-spacing: .08em; color: var(--tip-ink); text-align: center; }
+html[data-page="spx"] .aeon-item .aeon-apr { justify-items: center; margin: 10px 0 8px; padding: 8px 0; border-block: 1px solid rgba(201, 179, 126, .3); }
+html[data-page="spx"] .aeon-item p { margin: 0; text-align: center; font: 400 12.5px/1.5 var(--mono); color: var(--tip-ink); }
+html[data-page="spx"] .aeon-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 10px 0 0; padding: 0; list-style: none; font: 700 10.5px/1.3 var(--mono); letter-spacing: .14em; color: var(--tip-mute); }
+html[data-page="spx"] .aeon-stats b { color: var(--tip-ink); font-weight: 700; }
+html[data-page="spx"] .spx-sec .aeon-stats { justify-content: flex-start; margin-top: 12px; color: #3d3d3d; }
+html[data-page="spx"] .spx-sec .aeon-stats b { color: var(--navy); }
+
+/* the hero piece: big, crisp, in pink brackets; #aeon-stage is where the animated widget mounts over the still */
+html[data-page="spx"] :is(.spx-lumina img, .spx-roster img, .spx-wm) { image-rendering: pixelated; }
+html[data-page="spx"] .spx-lumina { overflow: visible; border: 2px solid var(--black); box-shadow: 6px 6px 0 var(--black); background: var(--navy); }
+html[data-page="spx"] .spx-lumina .spx-art-stage { position: relative; aspect-ratio: 480 / 655; overflow: hidden; background: var(--navy); }
+html[data-page="spx"] .spx-lumina .spx-art-stage > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+html[data-page="spx"] .spx-lumina figcaption { background: var(--navy); }
+html[data-page="spx"] .aeon-spin { position: absolute; top: 12px; right: 12px; z-index: 1; width: 34px; height: 34px; pointer-events: none;
+  background: conic-gradient(from 0deg, rgba(255, 255, 255, .1), #fff);
+  -webkit-mask: repeating-conic-gradient(#000 0 13deg, transparent 13deg 30deg), radial-gradient(circle, transparent 0 38%, #000 39% 69%, transparent 70%); -webkit-mask-composite: source-in;
+  mask: repeating-conic-gradient(#000 0 13deg, transparent 13deg 30deg) intersect, radial-gradient(circle, transparent 0 38%, #000 39% 69%, transparent 70%);
+  filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+
+/* the roster: the pieces as stickers */
+html[data-page="spx"] .spx-roster a { position: relative; border: 2px solid var(--black); box-shadow: var(--shadow); background: var(--navy); }
+html[data-page="spx"] .spx-roster a::after { inset: -6px; --l: 14px; transition: inset .15s steps(3); }
+html[data-page="spx"] .spx-roster span { color: #fff; background: var(--navy); border-top: 2px solid var(--black); }
+@media (hover: hover) { html[data-page="spx"] .spx-roster a:hover::after { inset: -10px; } html[data-page="spx"] .spx-roster a:hover span { color: var(--navy); background: var(--lime); } }
+html[data-page="spx"] .spx-roster a:focus-visible::after { inset: -10px; }
+
+@media (prefers-reduced-motion: no-preference) { html[data-page="spx"] .aeon-spin { animation: aeon-spin 1.2s steps(12) infinite; } }
+@media (prefers-reduced-motion: reduce) { html[data-page="spx"] .spx-roster a::after { transition: none; } }
+@keyframes aeon-spin { to { transform: rotate(360deg); } }
+
+/* the piece leads: beside the tile on a tablet or wider, the copy under it; on a phone under the masthead, then the tile */
+@media (min-width: 720px) {
+  html[data-page="spx"] .hero { grid-template-areas: 'tick tick' 'luma tile' 'copy tile' 'proof proof'; }
+  html[data-page="spx"] .spx-lumina { max-width: 560px; margin: 6px 0 0; }
+}
+@media (min-width: 1280px) and (min-height: 560px) {
+  html[data-page="spx"] .hero { grid-template-areas: 'tick tick' 'luma tile' 'copy tile' 'proof tile'; }
+}
+@media (max-width: 719px) {
+  html[data-page="spx"] .hero { grid-template-areas: 'tick' 'mast' 'luma' 'tile' 'do' 'proof'; }
+  html[data-page="spx"] .spx-copy { padding: 0; background: none; border: 0; box-shadow: none; }
+  html[data-page="spx"] .spx-copy::after { content: none; }
+  html[data-page="spx"] .spx-do { padding: 14px; background: var(--glass); border: 2px solid var(--black); box-shadow: var(--shadow); }
+  html[data-page="spx"] .spx-lumina { width: min(100%, 360px); }
+  html[data-page="spx"] .aeon-item { margin-top: 0; margin-bottom: 16px; }
+}
+html[data-page="spx"] .tide:empty::after { content: none; }
+
+/* the Tide Pool is the main action: the V1 ways in sit behind one line, and the move from V1 is one small button under the yield */
+html[data-page="spx"] .spx-other { margin: 18px 0 0; max-width: 520px; }
+html[data-page="spx"] .spx-other > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 10px 14px; cursor: pointer; font: 900 12px/1.2 var(--disp); letter-spacing: .1em; background: var(--soft, #f0f0f0); border: 2px solid var(--black); box-shadow: 3px 3px 0 var(--black); list-style: none; }
+html[data-page="spx"] .spx-other > summary::-webkit-details-marker { display: none; }
+html[data-page="spx"] .spx-other > summary::before { content: '+'; color: var(--magenta); font-size: 15px; }
+html[data-page="spx"] .spx-other[open] > summary::before { content: '\2212'; }
+html[data-page="spx"] .spx-other > summary small { font: 400 11px/1.3 var(--mono); letter-spacing: 0; color: var(--mute); }
+html[data-page="spx"] .spx-other .spx-ops { margin-top: 14px; }
+html[data-page="spx"] .spx-mv-row { margin: 8px 0 0; }
+html[data-page="spx"] .spx-mv-row[hidden], html[data-page="spx"] .spx-mv[hidden] { display: none; }
+html[data-page="spx"] .spx-mv { min-height: 36px; padding: 6px 12px; font: 900 11px/1.2 var(--disp); letter-spacing: .1em; color: var(--black); background: #fff; border: 2px solid var(--black); box-shadow: 3px 3px 0 var(--magenta); cursor: pointer; }
+@media (hover: hover) { html[data-page="spx"] .spx-mv:hover { background: var(--lime); } }
+html[data-page="spx"] .tl-luna:empty { display: none; }
+html[data-page="spx"] .tl-luna { margin: 4px 0; }
+html[data-page="spx"] .hero > #tide { grid-area: tile; min-width: 0; margin: 0; }
+html[data-page="spx"] .hero > #tide .tide { margin-top: 0; }
+html[data-page="spx"] .spx-other .hx { margin: 14px 0 0; }
+html[data-page="spx"] .spx-other:not([open]) .hx { display: none; }
+html[data-page="spx"] .tide .tl-stat { display: grid; gap: 2px; margin: 0 0 10px; }
+html[data-page="spx"] .tide .tl-stat > * { display: block; }
+html[data-page="spx"] .tide .tl-apr strong { font: 900 clamp(24px, 3.4vw, 32px)/1.1 var(--disp); letter-spacing: .02em; }
+@media (max-width: 719px) { html[data-page="spx"] .hero:has(> #tide) { grid-template-areas: 'tick' 'mast' 'tile' 'luma' 'do' 'proof'; } }
