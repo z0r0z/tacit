@@ -7,9 +7,26 @@ const ease = (v) => (v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2);
 /** A mark's colour at full strength: how dark a glyph is comes from the light on the coin. */
 const bright = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), k = 255 / Math.max(...c); return `rgb(${c.map((v) => Math.round(v * k)).join()})`; };
 /** The mark's strokes, off the symbol, on the coin's face: the symbol's ring is the coin's own rim, so it is left out. */
-const painter = (id) => (ctx, size) => {
-  ctx.translate(size / 2, size / 2); ctx.scale(6.4, 6.4); ctx.translate(-16, -16);
+const hex6 = (h) => (h.length === 4 ? `#${[...h.slice(1)].map((c) => c + c).join('')}` : h);
+const painter = (id, logo) => (ctx, size) => {
+  ctx.translate(size / 2, size / 2);
   ctx.lineCap = ctx.lineJoin = 'round';
+  // data-logo: the coin is struck with the asset's own logo, the filled shapes of its #tk- symbol, inside the rim and each in its own colour.
+  // What the logo draws in black is cut out of the rest, so its lines read as the coin's dark ground
+  const own = logo && document.getElementById(`tk-${id}`);
+  if (own && own.querySelector('path[fill]')) {
+    ctx.scale(4.95, 4.95); ctx.translate(-16, -16);
+    for (const p of own.querySelectorAll('path[fill]')) {
+      const fill = p.getAttribute('fill'), d = new Path2D(p.getAttribute('d')), dark = /^(black|#000|#000000)$/i.test(fill);
+      ctx.globalCompositeOperation = dark ? 'destination-out' : 'source-over';
+      ctx.fillStyle = dark ? '#000' : bright(hex6(fill));
+      ctx.fill(d);
+      if (dark) { ctx.lineWidth = 0.42; ctx.stroke(d); }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    return;
+  }
+  ctx.scale(6.4, 6.4); ctx.translate(-16, -16);
   // a coin whose icon is its own logo (an image, or filled shapes) keeps its drawn mark for the glyphs under #gm-
   for (const p of (document.getElementById(`gm-${id}`) || document.getElementById(`tk-${id}`))?.querySelectorAll('path') || []) {
     const of = (name) => p.getAttribute(name) ?? p.closest(`g[${name}]`)?.getAttribute(name);
@@ -21,7 +38,7 @@ const painter = (id) => (ctx, size) => {
 async function start() {
   const [{ createStage, mul, rotX, rotY }, { coinSolid }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/lander/coin-solid.js?cb=ac633d01')]);
   const coins = boxes.map((canvas, i) => {
-    const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid: 1.5 }), body = coinSolid(stage, painter(canvas.dataset.coin));
+    const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid: Number(canvas.dataset.grid) || 1.5 }), body = coinSolid(stage, painter(canvas.dataset.coin, 'logo' in canvas.dataset));
     const me = { canvas, stage, i, from: 0, seen: false, over: false, last: 0, width: 0 };
     me.scene = { T: 1, draw(F) {
       F.fieldLevel = 0;

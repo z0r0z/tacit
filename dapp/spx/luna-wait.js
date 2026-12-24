@@ -163,7 +163,6 @@ const CSS = `
 .lw[data-rm] .aw-bgw{transform:none}
 .lw[data-paused] *{animation-play-state:paused!important}
 `;
-const HERO_CSS = '.lw-hero{position:absolute;inset:0;z-index:0;display:block;max-width:none;margin:0;pointer-events:none}.lw-hero .lw-screen{position:absolute;inset:0;margin:0;border:0;aspect-ratio:auto;background:transparent}';
 const MQ_CSS = '@media (prefers-reduced-motion: reduce){.lw *,.lw *::before,.lw *::after{animation:none!important;transition:none!important}.lw .aw-sweep,.lw .aw-sl,.lw .aw-spark,.lw .aw-leak,.lw .aw-flick,.lw .aw-lines{display:none!important}.lw .aw-bgw{transform:none}}';
 
 /* ---------- gallery ---------------------------------------------------------------------------------------------------------- */
@@ -201,7 +200,7 @@ function pick(inst, id) {   // chooses the piece: sets the image, the title, the
   const im = new Image(); im.onload = im.onerror = () => { if (inst.piece === id) inst.root.dataset.ready = '1'; }; im.src = url;
   return true;
 }
-function css() { if (!document.getElementById('lw-css')) { const st = document.createElement('style'); st.id = 'lw-css'; st.textContent = CSS + MQ_CSS + HERO_CSS; document.head.append(st); } }
+function css() { if (!document.getElementById('lw-css')) { const st = document.createElement('style'); st.id = 'lw-css'; st.textContent = CSS + MQ_CSS; document.head.append(st); } }
 function build(host, opts = {}) {
   css();
   const base = typeof opts.art === 'string' ? (opts.art.endsWith('/') ? opts.art : opts.art + '/') : BASE;
@@ -304,39 +303,8 @@ function tickClock(inst) {
   inst.end = 0; inst.clock = setInterval(paint, 1000);
 }
 
-/* ---------- the hero: the same piece, moving, over its still (no window, no steps, no words) ---------------------------------------- */
-let HERO = null;
-function hero(host, { id, src } = {}) {
-  if (!host || !/^\d+$/.test(String(id)) || typeof src !== 'string' || !src.startsWith('/') || src.startsWith('//')) return null;
-  css();
-  if (HERO) { HERO.destroy(); HERO = null; }
-  const N = 12, strips = Array.from({ length: N }, (_, i) => `<div class="aw-ly aw-st" aria-hidden="true" style="clip-path:inset(${(i * 100 / N).toFixed(2)}% 0 ${(100 - (i + 1) * 100 / N).toFixed(2)}% 0)"></div>`).join('');
-  const root = el(`<div class="lw lw-hero" aria-hidden="true"><div class="lw-screen" data-scene="idle">
-    <div class="aw-world"><div class="aw-bgw"><div class="aw-ly base aw-art"></div>${strips}</div>
-    <div class="aw-ly aw-subj"><div class="aw-ly aw-head"></div></div><div class="aw-ly aw-sl s1"></div><div class="aw-ly aw-sl s2"></div><div class="aw-ly aw-sl s3"></div></div>
-    <div class="aw-lines"></div><div class="aw-sweep"></div><div class="aw-leak"></div><div class="aw-flick"></div></div></div>`);
-  root.style.setProperty('--art', `url("${src}")`);
-  const r = rng(Number(id) * 7919 + 13), L = [-.9, -.45, 0, .45, .9];
-  root.querySelectorAll('.aw-st').forEach((x) => { x.style.setProperty('--a', L[Math.floor(r() * 5)] + 'cqw'); x.style.setProperty('--b', L[Math.floor(r() * 5)] + 'cqw'); x.style.setProperty('--c', L[Math.floor(r() * 5)] + 'cqw'); });
-  const rm = () => { if (mq && mq.matches) root.dataset.rm = '1'; else delete root.dataset.rm; };
-  rm();
-  const pause = (p) => { if (p) root.dataset.paused = '1'; else delete root.dataset.paused; };
-  let off = false;
-  const onVis = () => pause(document.hidden || off);
-  document.addEventListener('visibilitychange', onVis);
-  if (mq && mq.addEventListener) mq.addEventListener('change', rm);
-  let io = null;
-  if ('IntersectionObserver' in window) { io = new IntersectionObserver((es) => { off = !es[es.length - 1].isIntersecting; onVis(); }); io.observe(root); }
-  host.append(root);
-  const im = new Image(); im.onload = () => { if (HERO && HERO.root === root) root.dataset.ready = '1'; }; im.src = src;   // until it has loaded the still shows alone
-  HERO = { host, root, id: String(id), destroy() { document.removeEventListener('visibilitychange', onVis); if (mq && mq.removeEventListener) mq.removeEventListener('change', rm); if (io) io.disconnect(); root.remove(); } };
-  return root;
-}
-
 const api = {
   version: VERSION,
-  /** Animates the still piece (`{ id, src }`, a same-origin path) inside `host`, a box the size of the art. A second call replaces the first. */
-  hero,
   stages: Object.keys(STAGE),
   panels: ORDER.slice(),
   get pieces() { return GAL && GAL.tokens ? GAL.tokens.length : 0; },
@@ -401,12 +369,4 @@ const api = {
 };
 window.lunaWait = api;
 window.waitScene = api;
-// the hero of /spx/: the piece aeon-pick.js chose is animated in place (it fires `aeon:pick` on #aeon-stage; one that fired before this loaded is read from the stage)
-const stage = document.getElementById('aeon-stage');
-if (stage) {
-  const on = (id, src) => hero(stage, { id, src });
-  stage.addEventListener('aeon:pick', (e) => on(e.detail?.id, e.detail?.src));
-  const img = stage.querySelector('img');
-  if (stage.dataset.aeonId && img) on(stage.dataset.aeonId, new URL(img.currentSrc || img.src, location.href).pathname);
-}
 })();

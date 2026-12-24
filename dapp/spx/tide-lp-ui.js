@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, refreshDeposits, reviewControls, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, openMove, moveState, lunaStop } from '/spx/tide.js?cb=af6f324d';
-import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=1f013c3c';
+import { TIDE, refreshDeposits, reviewControls, TIDE_ASSETS, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, openMove, moveState, lunaStop } from '/spx/tide.js?cb=717a28a7';
+import { slotsOf, shown, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, readExits, writeExits, saveFoundExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=d3858434';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -26,6 +26,12 @@ const EXTRA = `
 .tide.tide-lp .tl-pos strong { font: 900 18px/1.2 var(--disp); overflow-wrap: anywhere; }
 .tide.tide-lp .tl-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; font: 700 10px/1.4 var(--mono); letter-spacing: .08em; color: var(--ink); background: #fff3c4; border: 1px solid var(--black); }
 .tide.tide-lp .tl-held { margin: 0; padding: 8px 10px; font-size: 12px; line-height: 1.4; color: var(--ink); background: var(--card); border: 2px dashed var(--black); }
+.tide.tide-lp .tl-total { margin: 0; }
+.tide.tide-lp .tl-total small { font: 700 10px/1.2 var(--mono); letter-spacing: .14em; color: var(--mute); }
+.tide.tide-lp .tl-more > summary { cursor: pointer; font: 700 12px/1.4 var(--mono); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; list-style: none; }
+.tide.tide-lp .tl-more > summary::-webkit-details-marker { display: none; }
+.tide.tide-lp .tl-more[open] > summary { margin-bottom: 8px; }
+.tide.tide-lp details.td-boxes:not([open]) { padding: 0; background: none; border: 0; }
 `;
 
 const READ_EVERY = 60e3;
@@ -95,7 +101,6 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     try {
       S.sel ||= await selectors();
       S.d ||= await import('/vendor/tacit-deps.min.js');
-      S.chip = stateText(await readPoolState({ sel: S.sel }).catch(() => ({})));
       if (main) {
         // the yield is a week of the pair's own history (read from Ethereum, every ten minutes); what the pool holds is read each time
         if (Date.now() - S.yAt > 600e3) { S.yAt = Date.now(); [S.yld, S.rule] = await Promise.all([swapFeeApr({ c: chainOf(), slot: main, sel: S.sel }).catch(() => null), ruleApr({ c: chainOf(), dep, slot: main, sel: S.sel }).catch(() => null)]); }
@@ -225,6 +230,11 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   });
   // finds this key's exits again from Ethereum alone (tide-lp.js recoverExits): the blocks its notes were spent in, the connected account and any address typed
   const doFind = () => act(async () => {
+    const pub = h().pub();
+    const checkWallet = () => {
+      if (!pub || h().pub() !== pub || !h().root()) throw said('Wallet changed. Open the original wallet to search again.');
+    };
+    checkWallet();
     const typed = S.findTo.split(/[\s,]+/).filter(Boolean);
     for (const a of typed) if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw said(`${a.slice(0, 20)} is not an Ethereum address.`);
     if (!h().address() && !typed.length) throw said('Connect the Ethereum account your exits paid out to, or type the address they paid.');
@@ -236,10 +246,11 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const heights = [...new Set((await w.notes()).filter((n) => n.spent != null && ids.has(Number(n.asset))).map((n) => Number(n.spent)))];
     if (!heights.length) { S.unmatched = []; say('This key has made no exit yet.'); return; }
     say('Looking for your exits on Ethereum…');
-    const kept = readExits(h().pub());
+    checkWallet();
+    const kept = readExits(pub);
     const r = await recoverExits({ c: chainOf(), dep, slots, saltOf: (k) => w.exitSalt(k), accounts: [h().address(), ...typed].filter(Boolean), heights, getLogs: (f) => logsOf(chainOf(), dep, f), keccak: S.d.keccak_256, sel: S.sel, known: kept });
-    if (r.found.length) writeExits(h().pub(), [...kept, ...r.found]);
-    S.exits = readExits(h().pub()).filter((x) => !main || Number(x.slot) === main.id);
+    checkWallet();
+    S.exits = saveFoundExits(pub, r.found).filter((x) => !main || Number(x.slot) === main.id);
     S.unmatched = r.unmatched;
     if (r.unread.length && !r.found.length) throw said(`The node could not read the pool\u2019s price at block ${r.unread[0].ref}, which finding an exit needs: ${r.unread[0].error}. Nothing changed. Try again in a minute.`);
     say(r.unread.length ? `Found ${r.found.length}. ${r.unread.length} more could not be checked: the node could not read the pool\u2019s price at block ${r.unread[0].ref}. Search again in a minute.` : r.found.length ? `Found ${r.found.length === 1 ? 'one exit' : `${r.found.length} exits`} from your key. SETTLE pays ${r.found.length === 1 ? 'it' : 'each'} out.` : r.unmatched.length ? 'No unpaid exit matched your key with these addresses.' : r.paid ? 'Every exit of this key is already paid out.' : 'No unpaid exit of this key was found.');
@@ -286,7 +297,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   const body = el('div', { class: 'td-in' });
   root.replaceChildren(sea, body);
   const posBox = el('div'), tabs = el('div', { class: 'tl-tabs', role: 'tablist' }), joinPane = el('div', { class: 'tl-pane' }), leavePane = el('div', { class: 'tl-pane' }), exitsBox = el('div'), sayP = el('p', { class: 'td-say', role: 'status' });
-  const statsBox = el('div', { class: 'tl-stats' }), migBtn = el('button', { type: 'button', class: 'tl-mig td-btn alt' }, 'Coming from the V1 pool or farm? Move in one click'), chipP = el('p', { class: 'td-chip' }), readP = el('p', { class: 'tl-warn', role: 'status' }), lunaBox = el('div', { class: 'tl-luna', 'data-luna-wait': '' }), waitBox = el('div'), waits = mountWait(waitBox, { kinds: ['join', 'exit', 'send'], slot: main?.id ?? null });
+  const statsBox = el('div', { class: 'tl-stats' }), migBtn = el('button', { type: 'button', class: 'tl-mig td-btn alt' }, 'Coming from the V1 pool or farm? Move in one click'), readP = el('p', { class: 'tl-warn', role: 'status' }), lunaBox = el('div', { class: 'tl-luna', 'data-luna-wait': '' }), waitBox = el('div'), waits = mountWait(waitBox, { kinds: ['join', 'exit', 'send'], slot: main?.id ?? null });
   const amtIn = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Amount to pay', placeholder: '0.0' });
   amtIn.addEventListener('input', () => { S.amount = amtIn.value; requote(); });
   const amtLabel = el('small', { class: 'td-small' }, 'AMOUNT');
@@ -318,15 +329,14 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   sendPane.append(el('label', {}, el('small', { class: 'td-small' }, 'SEND TO'), toSend), el('div', {}, el('small', { class: 'td-small' }, 'HOW MUCH'), pctRow2), sendBox, sendBtn,
     el('p', { class: 'td-small' }, 'A send stays inside the pool: nothing in between shows on Ethereum. It needs the other person\'s Tide Pool address.'), addrBox, addrBtn);
   joinPane.append(payFs, el('label', {}, amtLabel, amtIn), holdP, quoteBox, joinBtn);
-  leavePane.append(kindFs, el('div', {}, el('small', { class: 'td-small' }, 'HOW MUCH'), pctRow), el('label', {}, el('small', { class: 'td-small' }, 'PAY OUT TO'), toIn), planBox, leaveBtn,
+  leavePane.append(kindFs, el('div', {}, el('small', { class: 'td-small' }, 'HOW MUCH'), pctRow), el('details', { class: 'tl-more' }, el('summary', {}, 'Pay out to another address'), el('label', {}, el('small', { class: 'td-small' }, 'PAY OUT TO'), toIn)), planBox, leaveBtn,
     el('p', { class: 'td-small' }, 'Two steps: a private exit, then one transaction to collect it.'));
-  body.append(el('p', { class: 'tl-lead' }, lead || 'Private liquidity that pays you on every spend and exit.'), migBtn, chipP, readP, statsBox, posBox, lunaBox, waitBox, tabs, joinPane, leavePane, sendPane, exitsBox, refundBox, sayP,
+  body.append(el('p', { class: 'tl-lead' }, lead || 'Private liquidity that pays you on every spend and exit.'), migBtn, readP, statsBox, posBox, lunaBox, waitBox, tabs, joinPane, leavePane, sendPane, exitsBox, refundBox, sayP,
     el('p', { class: 'td-small' }, 'Deposits and exits show on Ethereum between ordinary accounts. What happens in between is hidden on chain.'));
 
   function paint() {
     const signed = !!h().pub();
     waits.setPub(h().pub());
-    chipP.textContent = S.chip;
     readP.textContent = S.readFail ? 'The pool could not be reached just now. This page keeps trying.' : ''; readP.hidden = !S.readFail;
     posBox.replaceChildren(...(!signed ? []
       : S.pos == null ? [el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => act(async () => { await walletNow(); }) }, 'SHOW MY POSITION')]
@@ -339,7 +349,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     statsBox.replaceChildren(
       el('div', { class: 'tl-stat tl-apr' }, el('small', {}, 'YIELD, A YEAR'), el('strong', {}, S.yld ? `≈ ${pct(S.yld.apr + (S.rule?.apr || 0))} APR` : 'Reading the yield…'),
         S.yld ? el('em', {}, `${venue[0].toUpperCase()}${venue.slice(1)}'s swap fees over the last ${lastText(S.yld.days)}${S.rule ? `, plus ${pct(S.rule.apr)} from the pool's rules` : ''}.`) : ''),
-      el('div', { class: 'tl-stat tl-total' }, el('small', {}, 'IN THE POOL'), el('strong', {}, !main || !S.total ? '…' : S.total.units > 0n ? `≈ ${tokenText(S.total.worth.token, main)} ${main.tokenSymbol} + ${sigText(S.total.worth.eth, 18, 3)} ETH` : 'Nothing yet')));
+      el('p', { class: 'td-small tl-total' }, el('small', {}, 'IN THE POOL'), ' ', el('b', {}, !main || !S.total ? '…' : S.total.units > 0n ? `≈ ${tokenText(S.total.worth.token, main)} ${main.tokenSymbol} + ${sigText(S.total.worth.eth, 18, 3)} ETH` : 'Nothing yet')));
     const mv = moveState();
     migBtn.hidden = !(mv && (mv.sources > 0 || mv.left > 0 || mv.started));
     const canLeave = !!main?.exitBoxes, canZap = !!main?.zap;   // a flow whose contract is not set for the slot is not offered
@@ -418,7 +428,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       rows.length ? el('div', { class: 'td-boxes' }, el('small', {}, 'YOUR EXITS'), el('ul', {}, ...rows),
         el('p', { class: 'td-small' }, 'SETTLE pays an exit out once its block has landed.'),
         old ? el('p', { class: 'td-small' }, `${old === 1 ? 'One exit is' : `${old} exits are`} kept only in this browser: made before exits could be found from your key. Settle ${old === 1 ? 'it' : 'them'} from this browser.`) : null) : null,
-      signed && opened() ? el('div', { class: 'td-boxes' }, el('small', {}, 'ON ANOTHER DEVICE, OR CLEARED THIS BROWSER?'),
+      signed && opened() ? el('details', { class: 'td-boxes tl-more', open: !!(S.findOpen || S.unmatched.length), ontoggle: (e) => { S.findOpen = e.currentTarget.open; } }, el('summary', {}, 'Exits made on another device?'),
         el('p', { class: 'td-small' }, 'Your exits are found again from your key and Ethereum alone, with nothing kept here.'),
         S.unmatched.length ? el('p', { class: 'td-small' }, `${S.unmatched.length === 1 ? 'One unpaid exit' : `${S.unmatched.length} unpaid exits`} in the blocks you spent in did not match your connected account. If you paid an exit to an address you typed, enter it and search again. Other people's exits in the same blocks show up here too.`) : null,
         S.unmatched.length ? el('label', {}, el('small', { class: 'td-small' }, 'PAID OUT TO (ONE OR MORE ADDRESSES)'), findIn) : null,

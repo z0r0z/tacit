@@ -84,6 +84,23 @@ for (const [id, symbol, decimals, balance, max] of [
   } finally { W.configure({ assets: undefined }); }
 });
 
+test('an exact Tide exit proves the planned shares and rejects a changed payout before confirmation', async () => {
+  const { wallet, calls } = fixture(100000000n, 2000000n, 1);
+  const exitShares = 499000000n, exitPaid = 498501000n;
+  let confirmations = 0;
+  const confirm = info => {
+    confirmations++;
+    assert.equal(info.exitProceeds, String(exitPaid));
+    return true;
+  };
+  const send = paid => W.send(wallet, 1, 500000000n, eth, { exitShares, exitPaid: paid, confirm });
+  await assert.rejects(send(exitPaid + 1n), e => e.rateMoved === true);
+  assert.equal(confirmations, 0);
+  await assert.rejects(send(exitPaid), /stop at build/);
+  assert.equal(confirmations, 1);
+  assert.deepEqual(calls.filter(Array.isArray), [['exit', exitShares, 2000000n]]);
+});
+
 test('Max uses two notes after fees while the private balance shows all three', async () => {
   const { createV2Ui, assetOf } = await import('../dapp/starfish/wallet/starfish-v2.js');
   const { wallet, calls } = fixture();

@@ -279,6 +279,29 @@ function exitRows(pub, storage = globalThis.localStorage) {
 export function readExits(pub, storage = globalThis.localStorage) {
   try { return exitRows(pub, storage).filter(wholeExit); } catch { return []; }
 }
+// A search can outlive another tab's save. Keep the latest local terms for
+// each box, including older exits whose salts cannot be derived from the key.
+export function saveFoundExits(pub, found, storage = globalThis.localStorage) {
+  try {
+    const rows = exitRows(pub, storage);
+    if (!rows.every(wholeExit) || !found.every(wholeExit)) throw Error();
+    const seen = new Set(rows.map(x => lc(x.box)));
+    const merged = [...rows];
+    for (const row of found) {
+      if (seen.has(lc(row.box))) continue;
+      seen.add(lc(row.box));
+      merged.push(row);
+    }
+    if (merged.length !== rows.length) {
+      const data = JSON.stringify(merged);
+      storage.setItem(jobKey(pub), data);
+      if (storage.getItem(jobKey(pub)) !== data) throw Error();
+    }
+    return merged;
+  } catch {
+    throw said('Could not verify the saved exit list. Check browser storage before searching again.');
+  }
+}
 export function writeExits(pub, list, storage = globalThis.localStorage) {
   try { if (list.length) storage.setItem(jobKey(pub), JSON.stringify(list)); else storage.removeItem(jobKey(pub)); } catch { /* the page shows what it knows */ }
 }

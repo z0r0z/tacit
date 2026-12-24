@@ -429,7 +429,7 @@ function tidePartBodyOf(text, slug, dir = slug, css = `${slug}.css`) {
 // (pepe/pepe.css) and a mark on <html>. The front page's module draws the Tide Pool's PEPE/ETH slot in it (#pepe-hold) and its styles hide the V1 tile.
 // It is made after the tokens of index.html are final, and `--verify-only` fails when it is not what this makes.
 const PEPE_PAGE = {
-  slug: 'pepe', title: 'tacit PEPE', card: 'https://tacit.finance/pepe/card.jpg', theme: '#5DB443',
+  slug: 'pepe', title: 'tacit PEPE', card: 'https://tacit.finance/pepe/card.jpg', theme: '#E6E6E4',
   desc: 'PEPE, privately: enter the Tide Pool with ETH or $PEPE, earn while it sits there, and exit to either.',
 };
 function partPageOf(text, { slug, dir = slug, css = `${slug}.css`, title, card, theme, desc }) {

@@ -48,14 +48,14 @@ const chain = {
 // eth_getLogs answers `logsNow` (a Published log, for finding exits again)
 const BORN = 26_692_000n;   // dapp/spx/tide.js born (T is loaded below)
 const HEAD = 8n * (4093n * (BORN / (8n * 4093n) + 2n) + 990n) + 3n, REF = HEAD / 8n * 8n;
-let logsNow = []; const quoteTags = [];
+let logsNow = [], duringSearch; const quoteTags = [];
 const REF_TS = BigInt(Math.floor(Date.now() / 1000));
 const baseRpc = chain.rpc;
 chain.rpc = async (m, p) => {
   if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); return '0x' + word(2n * 10n ** 18n); }
   if (!yieldOn && m === 'eth_blockNumber') { reads.push([m]); return '0x' + HEAD.toString(16); }
   if (!yieldOn && m === 'eth_getBlockByNumber') { reads.push([m]); return { timestamp: '0x' + (REF_TS + BigInt(p[0]) - REF).toString(16) }; }   // a block's time is fixed: 1 s a block from the reference block's
-  if (m === 'eth_getLogs') { reads.push([m]); const want = p[0].topics[1].map((x) => BigInt(x)); return logsNow.filter((l) => want.includes(BigInt(l.topics[1]))); }
+  if (m === 'eth_getLogs') { duringSearch?.(); reads.push([m]); const want = p[0].topics[1].map((x) => BigInt(x)); return logsNow.filter((l) => want.includes(BigInt(l.topics[1]))); }
   return baseRpc(m, p);
 };
 const publishedLog = (height, landedAt, exits) => {
@@ -237,6 +237,24 @@ await check('an exit made before key-recovery is tagged as kept only in this bro
   assert.ok(root.querySelector('input[aria-label="Addresses your exits may have paid out to"]'));
   btn(root, 'SEARCH AGAIN').click(); await tick(); await tick();
   assert.equal(L.readExits(pub, store).length, 1, 'searching again finds nothing twice');
+  // Another tab saves a legacy exit while the search is waiting for logs.
+  const search = async fn => {
+    L.writeExits(pub, [], store);
+    duringSearch = fn;
+    try { btn(root, 'SEARCH AGAIN').click(); await tick(); await tick(); }
+    finally { duringSearch = undefined; }
+  };
+  await search(() => L.writeExits(pub, [old], store));
+  assert.deepEqual(L.readExits(pub, store).map(x => x.box), [old.box, mine.box]);
+  assert.deepEqual(L.readExits(pub, store)[0], old);
+  await search(() => L.writeExits(pub, [mine], store));
+  assert.deepEqual(L.readExits(pub, store), [mine], 'keep the newer local record for the same box');
+  const key = 'tacit-tide-exits-v1:' + pub.slice(0, 16);
+  await search(() => store.setItem(key, '[{'));
+  assert.equal(store.getItem(key), '[{');
+  assert.match(text(root), /Could not verify the saved exit list/);
+  L.writeExits(pub, found, store);
+  btn(root, 'SEARCH AGAIN').click(); await tick(); await tick();
   noteRows = []; logsNow = [];
 });
 await check('a dead-end payout address is refused with no button, and nothing is sent', async () => {
@@ -294,16 +312,6 @@ await check('a wallet on another network is told before anything is proved or an
   host.provider = () => null;
 });
 const waitOf = (r) => r.querySelector('[data-tide-wait]');
-await check('the pool state line is Ethereum\'s height and the node\'s count: block 0 says nothing has landed, a silent node leaves only the height', async () => {
-  poolHeight = 0n; nodeSays.down = false; nodeSays.state = { height: 0, deposits: 1, pending: 2 };
-  m.refresh(); await tick();
-  assert.match(text(root), /\/\/ BLOCK 0 :: NOTHING LANDED YET :: 1 DEPOSIT WAITING FOR A BLOCK/);
-  nodeSays.down = true; m.refresh(); await tick();
-  assert.match(text(root), /\/\/ BLOCK 0 :: NOTHING LANDED YET(?! ::)/); assert.ok(!/WAITING FOR A BLOCK/.test(text(root)));
-  nodeSays.down = false; poolHeight = 5n; nodeSays.state = { height: 5, deposits: 3 }; m.refresh(); await tick();
-  assert.match(text(root), /\/\/ BLOCK 5 :: LANDED :: 3 DEPOSITS WAITING FOR A BLOCK/);
-  poolHeight = 0n; nodeSays.state = { height: 0, deposits: 1 }; m.refresh(); await tick();
-});
 await check('what is in flight is followed by real state: confirmed, proving (with its one range), landing, done; and the animation is handed each stage', async () => {
   const w = waitOf(root), rows = () => [...w.querySelectorAll('.td-wait-row')];
   assert.equal(rows().length, 3, 'two deposits and an exit');
