@@ -84,7 +84,7 @@ html[data-page="bold"] .bd-mine:empty { display: none; }
 html[data-page="bold"] .bd-mine span { font: 500 11.5px/1.4 var(--mono); letter-spacing: .04em; color: var(--mute); }
 html[data-page="bold"] .bd-mine strong { font: 500 18px/1.25 var(--mono); letter-spacing: -.02em; }
 /* the tabs: one segmented control, the chosen one raised */
-html[data-page="bold"] .bd-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+html[data-page="bold"] .bd-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
 html[data-page="bold"] .bd-tabs button { min-height: 40px; padding: 8px 10px; cursor: pointer; font: 600 12px/1.1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); background: transparent; border: 0; border-radius: 10px; }
 html[data-page="bold"] .bd-tabs button[aria-selected="true"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px rgba(23, 24, 27, .1), 0 0 0 1px var(--hair); }
 @media (hover: hover) { html[data-page="bold"] .bd-tabs button:not([aria-selected="true"]):hover { color: var(--ink); } }

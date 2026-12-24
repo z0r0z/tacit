@@ -77,6 +77,7 @@ chain.read = async (to, data) => {
 let pendingRows = [], noteRows = [];
 const calls = { deposit: [], send: [] };
 const wallet = {
+  boxAt: async () => '0x' + 'b1'.repeat(20),
   balances: async () => ({ 1: '300000000000', 2: '0', 3: '0', 4: '0' }),
   sendable: async () => ({ send: 1000n }),
   pending: async () => pendingRows, reclaim: async (id) => { calls.reclaim = id; return { outcome: 'mined' }; }, register: async () => ({ short: 'tacit2:' + 'ab'.repeat(32) }), shortAddress: async () => 'tacit2:' + 'ab'.repeat(32),
@@ -112,7 +113,8 @@ globalThis.__tideStubs = { walletRpcFetch: () => 'routed', apiFetch: () => () =>
   stepWait: L.stepWait, liveWaits: L.liveWaits, waitText: L.waitText, readWaits: L.readWaits, patchWait: L.patchWait, addWait: L.addWait, stateText: L.stateText, ensureMainnet: L.ensureMainnet };
 const tideSrc = readFileSync(new URL('../dapp/spx/tide.js', import.meta.url), 'utf8').replace(/^import .*\n/gm, '').replaceAll("import('/vendor/tacit-deps.min.js')", 'Promise.resolve(globalThis.__ui.deps)');
 const T = await import('data:text/javascript;base64,' + Buffer.from(`const { ${Object.keys(globalThis.__tideStubs).join(', ')} } = globalThis.__tideStubs;\n` + tideSrc).toString('base64'));
-globalThis.__ui = { ...T, selectors: async () => sel, deps, L };
+const fake = { inbox: { next: { n: T.INBOX, address: '0x' + 'b1'.repeat(20) }, arrived: [], tip: null }, swept: [] };
+globalThis.__ui = { ...T, selectors: async () => sel, deps, L, readInbox: async () => fake.inbox, nodePreflight: async () => {}, completeInto: async (o) => { fake.swept.push(o); return 1n; } };
 const uiSrc = readFileSync(new URL('../dapp/spx/tide-lp-ui.js', import.meta.url), 'utf8')
   .replace(/^import \{ ([^}]*) \} from '\/spx\/tide\.js[^']*';\n/m, 'const { $1 } = globalThis.__ui;\n')
   .replace(/^import \{ ([^}]*) \} from '\/spx\/tide-lp\.js[^']*';\n/m, 'const { $1 } = globalThis.__ui.L;\n')
@@ -373,7 +375,7 @@ await check('the yield is the pair\'s own growth, read from Ethereum, with the w
   m.refresh(); await tick(); await tick();
   assert.ok(heard && heard.apr > 0 && heard.swapApr === heard.apr && heard.ruleApr === null && heard.days === 7 && heard.units === 2_000_000_000n, 'the page\'s headline is handed the same numbers'); assert.equal(globalThis.__tideYield.units, 2_000_000_000n);
   const t = text(root);
-  assert.match(t, /YIELD, A YEAR/); assert.match(t, /≈ \d+(\.\d)?% APR/); assert.match(t, /The pair's swap fees over the last 7 days\./);
+  assert.match(t, /YIELD ?≈/); assert.match(t, /≈ \d+(\.\d)?% APR/); assert.match(t, /The pair's swap fees over the last 7 days\./);
   assert.doesNotMatch(t, /from the pool's rules/, 'no pool-rule rate is shown while there is none to read');
   // 2e9 units of 1e6 LP base each, at the fake pair's reserves (2000 ETH and 1e15 SPX base per 0.3 LP)
   assert.match(t, /IN THE POOL.*≈ [\d,]+ SPX \+ [\d,.]+ ETH/);
@@ -382,12 +384,15 @@ await check('the yield is the pair\'s own growth, read from Ethereum, with the w
   assert.match(t, /YOUR SPX\/ETH POSITION.*arriving with the next block\./);
   yieldOn = false;
 });
+const sendPaneOf = () => root.querySelector('input[aria-label="Amount to send, in SPX"]').closest('.tl-pane');
 await check('SEND: a private send goes to a Tide Pool address only; an Ethereum account is turned to EXIT; it is confirmed, proved and posted with the amount and the fee said', async () => {
   signed = true; hasRoot = true; m.refresh(); await tick();
   btn(root, 'SEND').click(); await tick();
   const to = root.querySelector('input[aria-label="Tide Pool address to send to"]'), go = btn(root, 'SEND PRIVATELY');
   assert.ok(go.disabled, 'no address, no send');
   const before = calls.send.length;
+  type(to, 'tacit2:' + 'cd'.repeat(32)); await tick(); assert.ok(btn(root, 'SEND PRIVATELY').disabled, 'nothing is chosen for the reader: no amount, no send');
+  btn(sendPaneOf(), '100%').click(); await tick();
   type(to, '0x' + '11'.repeat(20)); await tick(); go.click(); await tick();
   assert.equal(calls.send.length, before); assert.match(text(root), /That is an Ethereum account\. To take liquidity out to one, use EXIT/);
   type(to, 'not an address'); await tick(); go.click(); await tick();
@@ -399,8 +404,34 @@ await check('SEND: a private send goes to a Tide Pool address only; an Ethereum 
   assert.match(text(root), /Sent inside the pool\. It reaches that address once a block takes it in\./);
   // my own address, for others to send to
   btn(root, 'SHOW MY POOL ADDRESS').click(); await tick();
-  assert.match(text(root), /YOUR POOL ADDRESS/); assert.ok(root.querySelector('.tl-addr').textContent.startsWith('tacit2:'));
+  assert.match(text(root), /YOUR POOL ADDRESS/); assert.ok([...root.querySelectorAll('.tl-addr')].some((x) => x.textContent.startsWith('tacit2:')));
   btn(root, 'ENTER').click(); await tick();
+});
+await check('SEND in SPX: an amount typed in SPX is sized, said as about that much SPX with the liquidity it is, and sent; the link for the other person is shown', async () => {
+  btn(root, 'SEND').click(); await tick();
+  const amt = root.querySelector('input[aria-label="Amount to send, in SPX"]'), addr = 'tacit2:' + 'cd'.repeat(32), before = calls.send.length;
+  type(root.querySelector('input[aria-label="Tide Pool address to send to"]'), addr);
+  type(amt, 'lots'); await tick(); assert.match(text(root), /Enter a number like 100, with at most 8 decimals\./);
+  type(amt, '99999999999'); await tick(); assert.match(text(root), /The most you can send is ≈ [\d,.]+ SPX\./); assert.ok(btn(root, 'SEND PRIVATELY').disabled);
+  type(amt, '0.0001'); await tick();
+  const go = [...root.querySelectorAll('button')].find((b) => /^SEND ≈ [\d,.]+ SPX$/.test(b.textContent)); assert.ok(go && !go.disabled, text(root).slice(0, 900));
+  calls.asked.length = 0; go.click(); await tick();
+  assert.equal(calls.send.length, before + 1); assert.ok(calls.send.at(-1)[1] > 0n && calls.send.at(-1)[1] <= 1000n);
+  assert.match(calls.asked.at(-1), /You send: ≈ [\d,.]+ SPX, as SPX\/ETH liquidity: ≈ /); assert.match(calls.asked.at(-1), /It moves with the price until they exit\./);
+  assert.match(text(root), /Give them this link: it opens the exit with SPX chosen\./); assert.match(text(root), /\?exit=token/);
+  btn(root, 'ENTER').click(); await tick();
+});
+await check('RECEIVE: an address to be paid at, what arrived, and one press that sweeps that address alone', async () => {
+  const a = (x) => '0x' + x.repeat(20), box = { n: T.INBOX, address: a('b1'), eth: 0n, spx: 100000000000n, lp: 0n, wrapped: 0n, made: 5n * 10n ** 12n, small: false };
+  fake.inbox = { next: { n: T.INBOX + 1, address: a('b2') }, arrived: [box, { ...box, n: T.INBOX + 2, address: a('b3'), spx: 1000000n, small: true }], tip: 10n ** 10n };
+  btn(root, 'RECEIVE').click(); await tick();
+  assert.equal(root.querySelector('.tl-inbox').textContent, a('b2')); assert.match(text(root), /on Ethereum only/); assert.match(text(root), /Payments to it are public, and so is the sweep\./);
+  assert.match(text(root), /1,000 SPX at 0xb1b1…b1b1/); assert.ok(btn(root, 'RECEIVE (1)'), 'what is too small to sweep is not counted');
+  assert.match(text(root), /Small change in used addresses/); assert.equal([...root.querySelectorAll('button')].filter((b) => b.textContent === 'SWEEP INTO THE POOL').length, 1);
+  btn(root, 'SWEEP INTO THE POOL').click(); await tick();
+  assert.equal(fake.swept.length, 1); assert.equal(fake.swept[0].n, T.INBOX); assert.equal(fake.swept[0].box, a('b1'));
+  assert.match(text(root), /Swept into the pool\./);
+  btn(root, 'ENTER').click(); await tick(); fake.inbox = { next: fake.inbox.next, arrived: [], tip: null };
 });
 await check('a deposit sent from this account that no block took in comes back to the account: shown once it is an hour old, sendable once it may go back', async () => {
   const hourAgo = Math.floor(Date.now() / 1000) - 7 * 86400 - 7200;
