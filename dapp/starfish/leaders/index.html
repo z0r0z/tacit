@@ -25,11 +25,11 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /starfish/leaders/page.js | /private-route.js /json-rpc.js /sealed-request.js /route-nostr.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/leaders/page.js?cb=5eb45a7a">
-<link rel="modulepreload" href="/starfish/leaders/chain.js?cb=3f57506c">
+<link rel="modulepreload" href="/starfish/leaders/page.js?cb=65621d1e">
+<link rel="modulepreload" href="/starfish/leaders/chain.js?cb=f4cc8b70">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=bdc6b28d">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
-<link rel="modulepreload" href="/starfish/leaders/stats.js?cb=43934296">
+<link rel="modulepreload" href="/starfish/leaders/stats.js?cb=98ef6cdc">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -473,7 +473,7 @@ table.tbl td, table.tbl th { vertical-align: middle; }
           <details>
             <summary>How this is worked out</summary>
             <div class="body">
-              <p>The seats contract picks slot <i>s</i>'s leader as <code>hash(seed, s) mod n</code>, where <i>n</i> is the house's standing seats plus the TAC seats. So <i>k</i> more seats against <i>n</i> hold <i>k</i> / (<i>n</i> + <i>k</i>) of the slots, if no one else joins or leaves. Slots per day is 86,400 s over 12 s times the slot length in blocks. The numbers say nothing about earnings.</p>
+              <p>The seats contract picks slot <i>s</i>'s leader as <code>hash(seed, s) mod n</code>, where <i>n</i> is the house's standing seats plus the TAC seats. So <i>k</i> more seats against <i>n</i> hold <i>k</i> / (<i>n</i> + <i>k</i>) of the slots, if no one else joins or leaves, in an epoch whose seed is kept. An epoch nobody keeps a seed for has the house lead every slot. Slots per day is 86,400 s over 12 s times the slot length in blocks. The numbers say nothing about earnings.</p>
             </div>
           </details>
         </section>
@@ -481,12 +481,12 @@ table.tbl td, table.tbl th { vertical-align: middle; }
         <section id="join" aria-labelledby="h-join">
           <p class="label">05 / Join</p>
           <h2 id="h-join">Join as a leader.</h2>
-          <p class="intro">Six steps. This page never connects to a wallet or sends anything: copy each call and run it yourself. Ticks are saved in this browser.</p>
+          <p class="intro">Seven steps. This page never connects to a wallet or sends anything: copy each call and run it yourself. Ticks are saved in this browser.</p>
           <div class="row two">
             <div><label for="j-n">Seats to take</label><input id="j-n" type="number" min="1" max="50" step="1" value="1" inputmode="numeric"></div>
             <div><label for="j-url">Your endpoint, for step 4 (optional)</label><input id="j-url" type="url" placeholder="https://your-leader.example/v2" autocomplete="off" spellcheck="false"></div>
           </div>
-          <div class="prog"><span id="j-prog">0 of 6 done</span><div class="bar"><i id="j-bar"></i></div><button type="button" id="j-reset">Reset</button></div>
+          <div class="prog"><span id="j-prog">0 of 7 done</span><div class="bar"><i id="j-bar"></i></div><button type="button" id="j-reset">Reset</button></div>
           <ol class="steps" id="steps">
             <li class="step" data-step="tac"><input type="checkbox" id="s-tac" aria-labelledby="t-tac"><h3 id="t-tac">Hold the TAC <span class="each">each seat</span></h3>
               <div class="body"><p id="p-tac">One seat locks <b class="num" id="j-seat">…</b> of the stake token. A holder may take as many seats as it locks TAC for.</p>
@@ -497,6 +497,8 @@ table.tbl td, table.tbl th { vertical-align: middle; }
               <div class="body"><p><code>join()</code> locks one seat. It counts in the draw from the <b>next</b> epoch, so it cannot change this epoch's turns.</p><div id="cp-join"></div></div></li>
             <li class="step" data-step="announce"><input type="checkbox" id="s-announce" aria-labelledby="t-announce"><h3 id="t-announce">Announce where you take spends <span class="once">one time, change any time</span></h3>
               <div class="body"><p><code>announce(url)</code> logs your endpoint so wallets can find your leader. Only a seat holder can call it, so it comes after <code>join()</code>.</p><div id="cp-announce"></div></div></li>
+            <li class="step" data-step="turn"><input type="checkbox" id="s-turn" aria-labelledby="t-turn"><h3 id="t-turn">Keep each epoch's seed <span class="each">first 4 blocks of every epoch</span></h3>
+              <div class="body"><p>Your turns count only in an epoch whose seed is kept. The seed is kept by the first <code>turn()</code> call in blocks 1 to 4 of the epoch (an epoch is 16 slots, about 2 h 40 min). In an epoch where nobody calls it, the house leads every slot. Call it yourself or run a keeper that does. Anyone can call it, it costs gas and it never reverts.</p><div id="cp-turn"></div></div></li>
             <li class="step" data-step="run"><input type="checkbox" id="s-run" aria-labelledby="t-run"><h3 id="t-run">Run the leader <span class="once">one time to set up</span></h3>
               <div class="body"><p>The leader, its node, a prover for each proof leg and a funded landing wallet. See <a href="#run">What to run</a> and the <a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md">self-host guide</a>.</p></div></li>
             <li class="step" data-step="leave"><input type="checkbox" id="s-leave" aria-labelledby="t-leave"><h3 id="t-leave">Leaving later <span class="each">only if you want to</span></h3>
@@ -650,6 +652,6 @@ table.tbl td, table.tbl th { vertical-align: middle; }
   <footer><a href="/starfish/">Back to Starfish</a><a href="/starfish/docs/">Docs</a><span>tacit V2 / leaders</span></footer>
 </div>
 
-<script type="module" src="/starfish/leaders/page.js?cb=5eb45a7a"></script>
+<script type="module" src="/starfish/leaders/page.js?cb=65621d1e"></script>
 </body>
 </html>

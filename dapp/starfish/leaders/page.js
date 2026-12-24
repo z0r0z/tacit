@@ -2,11 +2,11 @@
 // Everything a chain or a reader typed reaches the page as text (textContent), and a link is built only from a checked address, a transaction hash or an https URL.
 import {
   CFG, getReader, readState, readLogs, cached, landingGas, readAddress, ownNode, setOwnNode, localNode,
-} from '/starfish/leaders/chain.js?cb=3f57506c';
+} from '/starfish/leaders/chain.js?cb=f4cc8b70';
 import {
   landingRecord, dailyByLeader, slotClock, nextEpochChange, odds, seatsForAmount, fmtUnits, joinCalls, ageWords, countdown, latestEndpoints, safeUrl,
   isAddress, short, EPOCH_SLOTS, BLOCK_S, EXIT_DELAY_S,
-} from '/starfish/leaders/stats.js?cb=43934296';
+} from '/starfish/leaders/stats.js?cb=98ef6cdc';
 
 // preload-later:begin
 for (const u of ["/private-route.js?cb=37412e3f","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js","/route-nostr.js?cb=9e86a4e2","/bulletproofs.js","/bulletproofs-plus.js","/nostr-board.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
@@ -212,11 +212,11 @@ function renderOdds() {
   set('o-slots-s', `A slot is ${st.slotBlocks} blocks, ${Math.round(st.slotBlocks * BLOCK_S / 60)} minutes.`);
   set('o-exp', o.expectedSlotsPerDay.toFixed(o.expectedSlotsPerDay < 10 ? 1 : 0));
   set('o-exp-s', 'On average, if no one else joins or leaves. Real days vary.');
-  set('o-note', `Seats count from the next epoch (${st.slotBlocks * EPOCH_SLOTS} blocks, about ${Math.round(st.slotBlocks * EPOCH_SLOTS * BLOCK_S / 60)} minutes each). The draw has ${fmt(nx.draw)} seats next epoch (${fmt(st.draw)} now, the house's ${st.houseSeats} standing seats included). A turn is the right to land first: you still build and land the block. Odds only: no earnings are implied.`);
+  set('o-note', `Seats count from the next epoch (${st.slotBlocks * EPOCH_SLOTS} blocks, about ${Math.round(st.slotBlocks * EPOCH_SLOTS * BLOCK_S / 60)} minutes each). The draw has ${fmt(nx.draw)} seats next epoch (${fmt(st.draw)} now, the house's ${st.houseSeats} standing seats included). A turn is the right to land first: you still build and land the block. This share holds in an epoch whose seed is kept: in an epoch where nobody calls turn() in its first 4 blocks, the house leads every slot (step 5). Odds only: no earnings are implied.`);
 }
 
 // ---- the join steps
-const STEPS = ['tac', 'approve', 'join', 'announce', 'run', 'leave'];
+const STEPS = ['tac', 'approve', 'join', 'announce', 'turn', 'run', 'leave'];
 const stepKey = 'tacit.leaders.steps.v1';
 const stepsDone = () => { try { return JSON.parse(localStorage.getItem(stepKey) || '{}'); } catch { return {}; } };
 function renderProgress() {
@@ -245,6 +245,7 @@ function renderJoin() {
   fill('cp-approve', [[`Calldata, to ${short(st.stakeToken)}`, c.approve], ['cast', c.cast.approve]]);
   fill('cp-join', [[`Calldata, to ${short(CFG.seats)}`, c.join], [n > 1 ? `cast, ${n} times` : 'cast', n > 1 ? `for i in $(seq 1 ${n}); do ${c.cast.join}; done` : c.cast.join]]);
   fill('cp-announce', c.announce ? [[`Calldata, to ${short(CFG.seats)}`, c.announce], ['cast', c.cast.announce]] : [['cast', 'Enter your endpoint above to build this call.']]);
+  fill('cp-turn', [[`Calldata, to ${short(CFG.seats)}`, c.turn], ['cast', c.cast.turn]]);
   fill('cp-leave', [['cast, leave seat i', c.cast.leave('$SEAT_NUMBER')], ['cast, claim after 7 days', c.cast.claim]]);
 }
 

@@ -169,14 +169,16 @@ export function joinCalls({ seats, token, seat, url }) {
     announce = '0xea0a5237' + word(0x20) + word(b.length) + hex.padEnd(Math.ceil(hex.length / 64) * 64, '0');
   }
   const q = (s) => `"${String(s).replace(/(["\\$`])/g, '\\$1')}"`;
+  const turn = '0x8b299903';
   return {
-    approve, join, announce,
+    approve, join, announce, turn,
     cast: {
       approve: `cast send ${token} "approve(address,uint256)" ${seats} ${seat} --rpc-url $ETH_RPC --private-key $KEY`,
       join: `cast send ${seats} "join()" --rpc-url $ETH_RPC --private-key $KEY`,
       announce: url ? `cast send ${seats} "announce(string)" ${q(url)} --rpc-url $ETH_RPC --private-key $KEY` : null,
       leave: (i) => `cast send ${seats} "leave(uint256)" ${i} --rpc-url $ETH_RPC --private-key $KEY`,
       claim: `cast send ${seats} "claim()" --rpc-url $ETH_RPC --private-key $KEY`,
+      turn: `cast send ${seats} "turn()" --rpc-url $ETH_RPC --private-key $KEY`,
     },
   };
 }

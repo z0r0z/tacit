@@ -101,6 +101,8 @@ test('join calls: approve, join and announce calldata match what cast produces',
   // cast calldata "announce(string)" "https://x.example/v2"
   assert.equal(c.announce, '0xea0a52370000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000001468747470733a2f2f782e6578616d706c652f7632000000000000000000000000');
   assert.match(c.cast.approve, /^cast send 0xa1313eb9.* "approve\(address,uint256\)" 0x000000000001c301.* 1000000000000000000000 /);
+  assert.equal(c.turn, '0x8b299903');   // cast sig "turn()"
+  assert.match(c.cast.turn, /^cast send 0x000000000001c301.* "turn\(\)" --rpc-url/);
   assert.equal(S.joinCalls({ seats, token, seat: 1n, url: '' }).announce, null);
   assert.match(S.joinCalls({ seats, token, seat: 1n, url: 'a"b$c' }).cast.announce, /"a\\"b\\\$c"/);
 });
