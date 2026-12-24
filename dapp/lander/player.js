@@ -14,6 +14,8 @@ const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnima
 let canvas = null, width = 0, height = 0, ratio = 1, narrow = false, top = 0, right = 0, still = false, near = false, drift = false;
 let beat = 0, rested = 0;                            // the least time between two frames (ms), and how long the page has been still (s)
 let away = 0, open = false;                          // the first screen's coins: 0 there, 1 turned away for the card
+let arrive = 1;                                      // and on a page just opened at its first screen: 0 not yet there, 1 there. They come in over IN seconds, from the first frame drawn
+const IN = 1.05;
 let level = 0, slow = 0, quick = 0, raised = 0;      // a machine that cannot keep up is given the next coarser cell; one that was only busy (a page still loading) gets the finer one back, five times at most. It draws fewer frames before it draws coarser ones
 let stage = null, scene = null, phase = -LEAD, to = -LEAD, mid = -LEAD, shown = NaN, last = 0, cost = 0, drawn = 0, pending = false, snap = true;
 
@@ -25,6 +27,7 @@ export function handle(msg) {
   if ("near" in msg) { if (msg.near && !near) snap = true; near = !!msg.near; }
   if ("open" in msg) { open = !!msg.open; if (msg.type === "add" || still) away = open ? 1 : 0; shown = NaN; }
   if ("at" in msg) { const v = +msg.at || 0; to = v < 0 ? LEAD * Math.max(-1, v) : v > 1 ? T + TAIL * Math.min(1, v - 1) : clockAt(v); }
+  if (msg.type === "add") arrive = still || open || to > -LEAD / 2 ? 1 : 0;      // nothing comes in where nothing may move, behind the card, or further down the story
   wake();
 }
 /** Where nothing may move, the first screen is a frame of its own, and then each part is one. */
@@ -61,8 +64,11 @@ function frame(ms) {
   const turning = away !== (open ? 1 : 0);
   if (turning) away = open ? Math.min(1, away + dt / 0.42) : Math.max(0, away - dt / 0.55);
   scene.live.away = away;
+  const coming = arrive < 1;
+  if (coming) arrive = Math.min(1, arrive + dt / IN);
+  scene.live.in = arrive;
   // behind the open card there is nothing of it to see but the dark going by: that holds still
-  const moving = phase !== end || turning, drifts = drift && cost < 24 && !(open && away === 1 && phase < -0.25);
+  const moving = phase !== end || turning || coming, drifts = drift && cost < 24 && !(open && away === 1 && phase < -0.25);
   scene.live.v += ((phase - was) / dt - scene.live.v) * 0.25;
   if (drifts) scene.live.s += dt;
   rested = moving ? 0 : rested + dt;

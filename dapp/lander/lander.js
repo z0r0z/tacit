@@ -1,5 +1,6 @@
 // lander.js: the story under the front page's card. The scroll is its clock (scene.js draws it, player.js plays it),
-// and its parts' words change with it. Its picture is loaded only when it is near the screen and the page itself has loaded.
+// and its parts' words change with it. Its picture is loaded only when it is near the screen: at once where it is drawn off the page's own
+// thread (the first screen's coins are part of it, and the page is not held up), and after the page has loaded where it is not.
 import { LEAD, STILLS, T, clockAt } from '/lander/clock.js?cb=223362fc';
 
 const WORKER_URL = '/lander/worker.js?cb=6ee734e1', PLAYER = '/lander/player.js?cb=bdcb9985';
@@ -22,7 +23,7 @@ function start() {
   if (started) return;
   started = true;
   const go = (post, surface, moved) => { send = post; canvas.classList.remove('wait'); post({ type: 'add', open: opened(), canvas: surface, drift: !!moved, still: STILL.matches, near, at, ...size() }, moved); };
-  const here = () => import(PLAYER).then((m) => go((msg) => m.handle(msg), canvas)).catch(() => {});
+  const here = () => whenLoaded(() => import(PLAYER).then((m) => go((msg) => m.handle(msg), canvas)).catch(() => {}));
   if (typeof Worker !== 'function' || !canvas.transferControlToOffscreen) return here();
   let worker = null, over = false;
   const fail = () => { if (over) return; over = true; clearTimeout(timer); worker?.terminate(); here(); };
@@ -37,7 +38,7 @@ function start() {
   };
 }
 
-const whenLoaded = (f) => (document.readyState === 'complete' ? f() : addEventListener('load', f, { once: true }));
+function whenLoaded(f) { if (document.readyState === 'complete') f(); else addEventListener('load', f, { once: true }); }
 
 /* ---- the scroll ---- */
 let queued = false;
@@ -150,7 +151,9 @@ if (band && canvas && steps.length) {
   addEventListener('scroll', onScroll, { passive: true });
   addEventListener('keydown', onArrow);
   addEventListener('resize', onScroll);
-  new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); }).observe(canvas);
-  new IntersectionObserver((es) => { near = es.at(-1).isIntersecting; if (near) whenLoaded(start); send?.({ near }); onScroll(); }, { rootMargin: '400px 0px' }).observe(band);
+  // the words too: the picture is there before their fonts are, and they say where it may be
+  const fit = new ResizeObserver(() => { if (canvas.clientWidth) send?.({ type: 'size', ...size() }); onScroll(); });
+  fit.observe(canvas); fit.observe(words);
+  new IntersectionObserver((es) => { near = es.at(-1).isIntersecting; if (near) start(); send?.({ near }); onScroll(); }, { rootMargin: '400px 0px' }).observe(band);
   scrolled();
 }
