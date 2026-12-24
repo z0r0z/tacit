@@ -86,7 +86,7 @@ async function sendMainnet(p, tx, beforeSend) {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=c0fab6e3'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=cd9b7603'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=c0fab6e3'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=66f3bbbc'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -1636,7 +1636,7 @@ async function go(direct = false) {
     if (t === 'withdraw' && !to) throw new Error('Enter the Ethereum address to withdraw to.');
     if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum') throw new Error('Enter an Ethereum address.');
     if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
-    const w = wallet(), swapRoot = S.root;
+    const w = wallet(), swapRoot = S.root, sender = S.address;
     // "Skip leaders": a send or a withdraw to an address (not a swap out), on a chain that takes forced entries
     if (direct === true && !directOn()) throw new Error('A direct post is for a send or a withdraw.');
     if (direct === true) {
@@ -1747,7 +1747,11 @@ async function go(direct = false) {
         saveSwapsFile(text);
       },
     }) : await w.send(id, amount, to, options);
-    if (fl && session === reads && r?.receipt?.status === 'reverted') {
+    // A reopened account may already have read this attempt as sent. Only
+    // correct the same wallet (cached by chain and root), never its new form.
+    if (fl && r?.receipt?.status === 'reverted' &&
+        (session === reads || (sender && sender === S.address && w === wallet()))) {
+      if (!stale() && !flowDone && fl.sent && !$('sfc-amt').value) $('sfc-amt').value = fl.typed;
       S.flights = S.flights.filter(f => f !== fl);
       if (fl.id != null && fl.txHash && r.txHash === fl.txHash && String(r.receipt.id) === String(fl.id)) {
         reads.reverted.add(attempt(fl.id, fl.txHash));

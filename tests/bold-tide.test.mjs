@@ -329,3 +329,31 @@ test('mounted BOLD disables review during a refresh and discards a reply after a
   assert.ok(!panel.state.refunds.some(r => r.id === 'late'));
   assert.equal(confirms, 0);
 });
+
+test('Tide checks and reviews this wallet’s receiving addresses without a connected account', async () => {
+  const { readInbox, refreshDeposits } = await import('../dapp/spx/tide.js');
+  const box = '0x' + 'ab'.repeat(20), foreign = '0x' + 'cc'.repeat(20);
+  const chain = { rpc: async name => name === 'eth_getCode' ? '0x' : '0x0', read: async () => '0x' + '0'.repeat(64) };
+  const state = {}, panel = () => ({ address: () => null, pub: () => 'public', root: () => true });
+  let checked;
+  const wallet = { boxAt: async () => box, pending: async options => {
+    checked = options.refundAddresses;
+    return [box, box, foreign].map((refund, i) => ({
+      kind: 'deposit', asset: B.SLOT, id: String(i), uncertain: true, onChain: i === 0,
+      reclaim: { amount: '10', refund, body: 'body' },
+    }));
+  } };
+  await refreshDeposits(state, panel, wallet, B.SLOT);
+  assert.deepEqual(state.reviews, []);
+  await readInbox(wallet, chain, B.SLOT);
+  await refreshDeposits(state, panel, wallet, B.SLOT);
+  assert.deepEqual([...checked], [box]);
+  assert.deepEqual(state.refunds.map(r => r.id), ['0']);
+  assert.deepEqual(state.reviews.map(r => [r.id, r.account]), [['1', box]]);
+  const [review] = state.reviews;
+  assert.ok(review.current());
+  await refreshDeposits(state, panel, { ...wallet }, B.SLOT);
+  assert.ok(!review.current());
+  assert.deepEqual(state.reviews, []);
+  assert.deepEqual(state.refunds, []);
+});

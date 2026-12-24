@@ -144,10 +144,17 @@ test('a returned revert clears only its own arrival even if a scan fails or retu
   a.done({ txHash, receipt: { id, status: 'reverted' } });
   await eventually(() => assert.equal(figure(1), '0.5'));
   assert.match($('sfc-say').textContent, /reverted/);
+  assert.equal($('sfc-amt').value, '0.3');
   stub.view = view;
   await read();
   assert.equal(figure(1), '0.5');
   assert.equal(rows()[0].dataset.state, 'failed');
+  held.rows[0].state = 'landed';
+  held.totals = {};
+  await read();
+  assert.equal(rows()[0].dataset.state, 'landed');
+  held.rows[0].state = 'sent';
+  held.totals = { 1: { arriving: 29870000n, leaving: 0n } };
   held.rows[0].txHash = '0x' + 'eb'.repeat(32);
   await read();
   assert.equal(figure(1), '0.7987', 'a replacement is independent');
@@ -160,6 +167,46 @@ test('a returned revert clears only its own arrival even if a scan fails or retu
   b.done({ txHash, receipt: { id: 'unseen', status: 'reverted' } });
   await eventually(() => assert.equal(figure(1), '0.5'));
   assert.equal(rows().length, 0);
+  asked.length = 0;
+});
+
+test('a late revert corrects only the reopened wallet, without changing its form or starting stale reads', async () => {
+  const other = { ...stub };
+  for (const [target, visible] of [[stub, false], [stub, true], [other, true]]) {
+    const id = 'reopen', txHash = '0x' + 'ac'.repeat(32);
+    const a = await start('0.3');
+    a.stage('sent', { id, txHash });
+    window.dispatchEvent(new window.CustomEvent('tacit:evm-accounts', { detail: { accounts: ['0x' + 'ee'.repeat(20)] } }));
+    await eventually(() => assert.equal(rows().length, 0));
+    a.stage('accepted', { id });
+    globalThis.__tacitV2Wallet.forRoot = () => target;
+    if (visible) {
+      held.rows = [{ kind: 'deposit', id, txHash, state: 'sent', asset: 1, units: '29870000', at: Date.now() }];
+      held.totals = { 1: { arriving: 29870000n, leaving: 0n } };
+    }
+    press();
+    await eventually(() => assert.equal($('sfc-go').textContent, 'Deposit'));
+    await sleep(80);
+    assert.equal(figure(1), visible ? '0.7987' : '0.5', 'unseen flights are cleared on lock');
+    const n = views, view = target.view;
+    a.stage('landed', {});
+    await sleep(60);
+    assert.equal(views, n);
+    target.view = async () => { throw Error('offline'); };
+    type('');
+    a.done({ txHash, receipt: { id, status: 'reverted' } });
+    await sleep(80);
+    assert.equal(figure(1), target === stub ? '0.5' : '0.7987');
+    assert.equal($('sfc-amt').value, '');
+    target.view = view;
+    held.rows = []; held.totals = {};
+    const b = await start('0.2');
+    await read();
+    assert.equal(figure(1), '0.5', 'no flight inherited from the previous session');
+    b.fail(Error('cancelled'));
+    await sleep(60);
+  }
+  globalThis.__tacitV2Wallet.forRoot = () => stub;
   asked.length = 0;
 });
 

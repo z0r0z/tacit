@@ -131,6 +131,8 @@ test('an uncertain deposit can be recovered without clearing the proof or author
   const different = '0x' + 'cc'.repeat(20);
   const [foreign] = await adapter.pending({ ...options, refundAddress: different });
   assert.equal(foreign.onChain, undefined);
+  const [box] = await adapter.pending({ refundAsset: 1, refundAddresses: new Set([reclaim.refund]) });
+  assert.equal(box.onChain, true);
   const [held] = await adapter.pending(options);
   assert.equal(held.onChain, true);
   assert.equal(held.reclaimNow, true);

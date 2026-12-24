@@ -517,6 +517,9 @@ test('wallet: a known revert survives stale activity reads without suppressing a
   height = 0;
   W.pendingPut(short, { id: dep.id, payload: '0x' + h32(77), kind: 'deposit', depositTx: txHash, revertedTx: txHash });
   A.addRow(localStorage, short, { ...dep, txHash });
+  W.pendingPut(short, { id: dep.id, receipt: { id: dep.id, status: 'landed' } });
+  assert.notEqual((await W.view(w)).rows[0].state, 'failed', 'an exact landing takes precedence');
+  W.pendingPut(short, { id: dep.id, receipt: null });
   const before = A.readRows(localStorage, short);
   const v = await W.view(w);
   assert.equal(v.rows[0].state, 'failed');

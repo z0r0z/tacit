@@ -256,10 +256,20 @@ export async function scanBoxes(w, c = chainOf(), { misses = 3, max = 256, from 
 export const INBOX = 0x10000;
 export const inboxFrom = (id) => INBOX * Number(id);
 const inboxKnown = new Set();
+// Refund checks must only use addresses discovered for this wallet and slot.
+const refundInboxes = new WeakMap();
 /// -> { next: the first address never used, arrived: [{ ...box, made, small }] those holding something, tip }. `small`: under ten times the relay's tip, which completeInto will not sign for.
 export async function readInbox(w, c = chainOf(), id = TIDE.asset) {
   const { used, next } = await scanBoxes(w, c, { from: inboxFrom(id), id });
-  for (const b of [...used, next]) inboxKnown.add(b.address);
+  const slots = refundInboxes.get(w) || new Map();
+  const known = slots.get(id) || new Set();
+  const addresses = new Set(known);
+  for (const b of [...used, next]) {
+    inboxKnown.add(b.address);
+    addresses.add(b.address);
+  }
+  if (addresses.size !== known.size) slots.set(id, addresses);
+  refundInboxes.set(w, slots);
   const full = used.filter((b) => b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n);
   const tip = full.length && TIDE.relay ? (await relayQuote(id).catch(() => null))?.tip ?? null : null;
   const arrived = await Promise.all(full.map(async (b) => { const made = await boxMakes(b, c, id); return { ...b, made, small: unitsFor(made, tip ?? 0n) <= 0n || (tip != null && tip * 10n > made) }; }));
@@ -365,7 +375,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=cd9b7603')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=66f3bbbc')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -542,7 +552,10 @@ export function depositRows(rows, asset, nowSecs = Math.floor(Date.now() / 1000)
 // provider reads. A negative read alone never dismisses a warning.
 export async function refreshDeposits(state, host, wallet, asset, repaint) {
   const account = lc(host().address() || ''), pub = host().pub();
-  const current = () => state.refundCurrent === current && state.refundWallet === wallet && host().pub() === pub &&
+  const inbox = refundInboxes.get(wallet)?.get(asset);
+  const ours = address => (account && address === account) || inbox?.has(address);
+  const current = () => refundInboxes.get(wallet)?.get(asset) === inbox &&
+    state.refundCurrent === current && state.refundWallet === wallet && host().pub() === pub &&
     lc(host().address() || '') === account && !!host().root();
   if (!state.refundCurrent?.() || state.refundWallet !== wallet) {
     state.refunds = []; state.reviews = []; state.refundsAt = 0;
@@ -553,12 +566,12 @@ export async function refreshDeposits(state, host, wallet, asset, repaint) {
   state.refundsAt = Date.now();
   // The previous controls are stale until this read supplies current rows.
   if (state.reviews?.length) repaint?.();
-  const rows = await wallet.pending({ refundAsset: asset, refundAddress: account });
+  const rows = await wallet.pending({ refundAsset: asset, refundAddress: account, refundAddresses: inbox });
   if (!current()) return;
-  state.refunds = depositRows(rows, asset).filter(r => isInbox(r.refund) || (account && r.refund === account));
-  state.reviews = rows.filter(r => account && r.kind === 'deposit' && r.asset === asset && r.uncertain &&
-    !r.reviewed && !r.onChain && lc(r.reclaim?.refund) === account).map(r => ({
-      id: r.id, units: BigInt(r.reclaim.amount), asset, account, acceptedAt: r.acceptedAt,
+  state.refunds = depositRows(rows, asset).filter(r => ours(r.refund));
+  state.reviews = rows.filter(r => r.kind === 'deposit' && r.asset === asset && r.uncertain &&
+    !r.reviewed && !r.onChain && ours(lc(r.reclaim?.refund))).map(r => ({
+      id: r.id, units: BigInt(r.reclaim.amount), asset, account: lc(r.reclaim.refund), acceptedAt: r.acceptedAt,
       body: r.reclaim.body, current, wallet,
     }));
 }

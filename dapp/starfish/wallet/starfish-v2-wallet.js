@@ -2696,11 +2696,12 @@ async function hasUncertainDeposit(wallet) {
 // requirement, no-repost rule and reclaim bytes even after manual review.
 // Tide's panels have a separate store. Check only the connected account's
 // deposits in this slot. This read never changes, retires or reposts a proof.
-async function checkRefunds(rows, asset, account) {
-  if (!account || asset == null) return rows;
+async function checkRefunds(rows, asset, account, inbox = []) {
+  const allowed = new Set([account, ...inbox].filter(Boolean).map(address => address.toLowerCase()));
+  if (!allowed.size || asset == null) return rows;
   return Promise.all(rows.map(async row => {
     if (!row.uncertain || row.kind !== 'deposit' || row.asset !== asset ||
-        row.reclaim?.refund?.toLowerCase() !== account.toLowerCase()) return row;
+        !allowed.has(row.reclaim?.refund?.toLowerCase())) return row;
     const state = await depositOnChain(row.reclaim, true).catch(() => null);
     return { ...row, onChain: state?.held, reclaimAt: state?.reclaimAt || 0,
       reclaimNow: !!state?.held && (lastFrozen || state.reclaimAt <= now()) };
@@ -4184,10 +4185,10 @@ function adapter(root) {
     // the Tide Pool's zap-in: ETH or the pair's token buys LP and deposits it, in one transaction (zapDeposit above)
     zapDeposit: async (asset, units, o = {}) => { const w = await use(); const r = await zapDeposit(w, Number(asset), BigInt(units), o); saveCounters(w, w.shortAddress()); return r; },
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
-    pending: async ({ onStage, refundAsset, refundAddress } = {}) => {
+    pending: async ({ onStage, refundAsset, refundAddress, refundAddresses } = {}) => {
       const w = await use();
       const rows = await reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress()));
-      return checkRefunds(rows, refundAsset, refundAddress);
+      return checkRefunds(rows, refundAsset, refundAddress, refundAddresses);
     },
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
     // goes, and the spend, if it lands after all, is read from the blocks as any other
