@@ -304,6 +304,18 @@ test('each way of paying asks the wallet for the same deposit as before, and its
   click(document.querySelector('#sf-card [data-how="eth"]'));
 });
 
+test('Max under "Earn as wstETH" leaves room for what the swap may pay over the typed ETH', async () => {
+  const max = () => { click(document.querySelector('#sf-card [data-pct="100"]')); return $('sfc-amt').value; };
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
+  await eventually(() => assert.equal(max(), '99.9995'));
+  click(document.querySelector('#sf-card [data-how="wsteth"]'));
+  // the wallet holds 100 ETH: the swap's ceiling is 1% over the price and the pool's rate room up to 0.5% more, all paid from that
+  assert.equal(max(), '98.03872549');
+  assert.ok(Number(max()) * 1.01 * 1.005 < 100 - 0.0005);
+  click(document.querySelector('#sf-card [data-how="eth"]'));
+  type('');
+});
+
 test('two deposits, the second pressed before the wallet has read the first back: both rows stay, each counted once', async () => {
   asked.length = 0; held.rows = []; held.totals = {}; held.balances = { 1: '79870000', 2: '0', 3: '0', 4: '0' };
   click(document.querySelector('#sf-card [data-asset="eth"]'));

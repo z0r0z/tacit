@@ -657,9 +657,12 @@ function usePct(pct) {
   if (max == null) return;
   if (S.tab === 'deposit') {
     if (S.asset.id === 1) max -= GAS_ROOM;
+    // "Earn as wstETH" buys with ETH, up to about 1.5% over what is typed (the swap's 1% ceiling and the pool rate's room): Max leaves 2% for it
+    if (zapping()) max = max * 100n / 102n;
     const room = zapping() ? null : roomFor(S.asset);
     if (room != null && max > room) max = room;
-    if (stablePay() && !S.stableIn) max = max * 98n / 100n;   // the swap cushion and the fee come on top of what is typed
+    // the swap cushion and the fee come on top of what is typed
+    if (stablePay() && !S.stableIn) max = max * 98n / 100n - (feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'deposit') ?? 0n);
   }
   else max -= feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'send') ?? 0n;
   if (max < 0n) max = 0n;
