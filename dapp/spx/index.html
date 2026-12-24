@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=8a0bf1ce">
+<link rel="modulepreload" href="/front/main.js?cb=2756a9fd">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -626,11 +626,11 @@ html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom
    and fills in. The mark is taken off <html> at the visitor's first press in the card. The heights are the lane's own with its three rows (Market, Limits, Providers) at
    each width, signed out: measure them again when the lane changes (tests/front-promo.mjs holds them to it). */
 /* Shield on Starfish beta, the card past the promo: its drawn height, held from the first paint (front-route.js) until the card is drawn (front/main.js paintHx) */
-html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 691px; }
-@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 668px; } }
-@media (max-width: 483px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 685px; } }
-@media (max-width: 440px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 747px; } }
-@media (max-width: 322px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 820px; } }
+html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 643px; }
+@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 619px; } }
+@media (max-width: 483px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 637px; } }
+@media (max-width: 440px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 699px; } }
+@media (max-width: 322px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 771px; } }
 html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 696px; }
 @media (max-width: 640px) { html[data-hx-first="earn"] .hx:has(#hx-body) { min-height: min(900px, calc(100vh - 100px)); } }
 @media (max-width: 640px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 690px; } }
@@ -763,18 +763,18 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .hxd-h h2 { margin: 0; font: italic 400 22px/1 var(--serif); letter-spacing: -.01em; color: var(--ink); }
 .hxd-h p { min-height: 14px; margin: 0; font: 12px/14px var(--mono); color: var(--mute); text-align: right; }
 .hxd-b .hx-lead { display: none; }
-.hxd { display: grid; gap: 12px; margin: 0 0 12px; }
-.hxd-gh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 2px 7px; font-size: 12px; line-height: 1.2; color: var(--mute); }
-.hxd-gh b { font: 500 11px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); }
+.hxd { margin: 0 0 12px; }
 .hxd-cs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .hxd-c { display: grid; grid-template: "ic sym" 17px "ic fig" 14px / 24px minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: center; min-width: 0; padding: 9px 10px; text-align: left; font: inherit; color: var(--ink); background: var(--field); border: 1px solid transparent; border-radius: 12px; cursor: pointer; transition: border-color .15s, background .15s; }
 .hxd-c .tk { grid-area: ic; width: 24px; height: 24px; }
 .hxd-c b { grid-area: sym; font: 500 14px/17px var(--sans); white-space: nowrap; }
+.hxd-c b i { margin-left: 5px; font: 500 9.5px/1 var(--mono); letter-spacing: .06em; font-style: normal; color: var(--mute); vertical-align: 1px; }
 .hxd-c small { grid-area: fig; font: 11.5px/14px var(--mono); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hxd-c[aria-checked="true"] { background: var(--card); border-color: var(--ink); }
 @media (hover: hover) { .hxd-c:hover { border-color: var(--hair-2); } .hxd-c[aria-checked="true"]:hover { border-color: var(--ink); } }
 .hxd-c:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 @media (max-width: 440px) { .hxd-c { grid-template: "ic" 24px "sym" 17px "fig" 14px / minmax(0, 1fr); row-gap: 4px; padding: 10px 8px 9px; } .hxd-c b { font-size: 13px; } .hxd-c small { font-size: 11px; } }
+@media (max-width: 340px) { .hxd-c { padding: 10px 6px 9px; } .hxd-c small { font-size: 10px; } .hxd-c b i { margin-left: 3px; } }
 .hx-sf1.has { color: var(--ink); }
 .hx-sf1 { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); color: var(--mute); font-size: 12.5px; line-height: 1.5; }
 .hx-sf1 p { margin: 2px 0; }
@@ -3277,7 +3277,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <button type="button" class="hero-due" id="hero-due" hidden></button>
       <div class="hero-pl" id="hero-pl" role="group" aria-label="Pools open for deposits">
         <p data-plr="sf"><b>Starfish</b><button type="button" data-hx="pool:eth"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</button><button type="button" data-hx="pool:tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button><button type="button" data-hx="pool:dai"><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg>DAI</button><button type="button" data-hx="pool:wsteth"><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg>wstETH</button></p>
-        <p data-plr="tide"><b>Tide Pool</b><button type="button" data-hx="pool:spx"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg>SPX</button><button type="button" data-hx="pool:pepe"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg>PEPE</button></p>
+        <p data-plr="tide"><b>Tide Pool</b><button type="button" data-hx="pool:spx"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg>SPX</button><button type="button" data-hx="pool:pepe"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg>PEPE</button><button type="button" data-hx="pool:bold"><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg>BOLD</button></p>
         <p class="hero-pl-n num" id="hero-pl-n"></p>
       </div>
     </div>
@@ -3589,7 +3589,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=8a0bf1ce"></script>
+<script type="module" src="/front/main.js?cb=2756a9fd"></script>
 <script type="module" src="/lander/lander.js?cb=632be910"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=dfcf1c7e"></script>

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The front page's first screen: a line and two buttons, with the card shut until one of them (or a link to the card) opens it in place.
 // The card opens on Deposit (Starfish and the Tide Pool: coins to choose, one amount, no tabs); a coin under the buttons opens it on that pool, its
-// button goes to the pool's own page with the amount, and the tabbed card is one press away under "Open the V1 pool".
+// button goes to the pool's own page with the amount, and the tabbed card is one press away under "Open the V1 pool". BOLD is one of the coins, held as
+// itself; SPX and PEPE are pairs' liquidity and say so.
 // Nothing leaves the machine: the page is served from dapp/ and every request to another host is refused.
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/front-open.mjs
@@ -42,7 +43,7 @@ try {
     const { ctx, page, errors } = await open(w, h);
     await page.goto(BASE + '/'); await page.waitForSelector('#hx-body #hxd', { state: 'attached', timeout: 30000 });
     ok(!(await page.isVisible('#hx')) && await inside(page, '.hero-go [data-hx="shield"]'), `${name}: the first screen has its button and no card`);
-    ok(await inside(page, '.hero-pl [data-hx="pool:eth"]') && await inside(page, '.hero-pl [data-hx="pool:spx"]') && await inside(page, '.hero-pl [data-hx="pool:pepe"]') && !(await page.$('.hero-pl [data-hx="pool:bold"]')), `${name}: the pools' coins are under the buttons, on the first screen (BOLD is not shown)`);
+    ok(await inside(page, '.hero-pl [data-hx="pool:eth"]') && await inside(page, '.hero-pl [data-hx="pool:spx"]') && await inside(page, '.hero-pl [data-hx="pool:pepe"]') && await inside(page, '.hero-pl [data-hx="pool:bold"]'), `${name}: the pools' coins are under the buttons, on the first screen`);
     await page.click('.hero-go [data-hx="shield"]');
     ok(await dep(page, 'eth') && await page.isVisible('#hx') && new URL(page.url()).pathname === '/', `${name}: Go private opens the card on Deposit, on the same page`);
     await page.waitForTimeout(1500);
@@ -66,7 +67,7 @@ try {
     ok(await dep(page, 'spx') && /SPX pool/.test(await page.textContent('#sf-go')), `${name}: a coin under the buttons opens the card on its pool (${await page.textContent('#sf-go')})`);
     await page.fill('#sf-amt', '0.5');
     const went = [];
-    await page.route(/\/(spx|pepe|starfish)\/(\?|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
+    await page.route(/\/(spx|pepe|bold|starfish)\/(\?|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
     ok(went[0]?.pathname === '/spx/' && went[0].searchParams.get('enter') === '0.5' && went[0].searchParams.get('with') === 'eth', `${name}: its button goes to the SPX pool's page with the amount and the coin paid (${went[0]?.pathname}${went[0]?.search})`);
     await page.goBack();
@@ -75,8 +76,15 @@ try {
     await page.selectOption('#sf-coin', 'usdc'); await page.fill('#sf-amt', '250');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
     ok(went[1]?.pathname === '/starfish/' && went[1].searchParams.get('pay') === 'usdc' && went[1].searchParams.get('amt') === '250', `${name}: DAI paid in USDC goes to Starfish as its zap (${went[1]?.pathname}${went[1]?.search})`);
-    await page.unroute(/\/(spx|pepe|starfish)\/(\?|$)/);
     await page.goBack(); await dep(page, 'dai');
+    // BOLD is a coin held as itself: no LP mark, its own words, and its page takes the amount alone
+    await page.click('#hxd [data-pl="bold"]'); await dep(page, 'bold');
+    ok(!(await page.$('#hxd [data-pl="bold"] i')) && !!(await page.$('#hxd [data-pl="spx"] i')) && /private BOLD/.test(await page.textContent('#sf-rc')) && !/liquidity/.test(await page.textContent('#sf-rc')), `${name}: BOLD is one more coin, not a pair's liquidity (${(await page.textContent('#sf-rc')).replace(/\s+/g, ' ').trim()})`);
+    await page.fill('#sf-amt', '100');
+    await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
+    ok(went[2]?.pathname === '/bold/' && went[2].searchParams.get('enter') === '100' && !went[2].searchParams.has('with'), `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search})`);
+    await page.unroute(/\/(spx|pepe|bold|starfish)\/(\?|$)/);
+    await page.goBack(); await dep(page, 'bold');
     // the tabbed card (the V1 pool's own tools) is one press away, and Go private brings Deposit back
     ok(/V1 pool/.test(await page.textContent('#sf-v1')) && await page.isVisible('#sf-v1 [data-sfw]') && await page.isVisible('#sf-v1 [data-sfv1]'), `${name}: the card says where V1 coins are, with a way to withdraw them (${(await page.textContent('#sf-v1')).trim()})`);
     await page.click('#sf-v1 [data-sfv1]'); await on(page, 'shield');
