@@ -9,6 +9,11 @@ html[data-page="spx"] {
   --tt-band: #121316; --tt-band-ink: #f1f1ef; --tt-band-mute: #9a9ba1;
 }
 @media (prefers-color-scheme: dark) { html[data-page="spx"] { --tt-ink: #ff86c0; --tt-tint: color-mix(in srgb, var(--ac) 14%, var(--card)); --tt-band: #0d0e10; } }
+/* the sidebar's room (sidebar.css: 220px, or its 64px rail when the reader left it so), kept from the first paint, so the page does not move over when chrome.js draws it */
+@media (min-width: 960px) {
+  html[data-page="spx"]:not([data-sidebar], [data-menu="top"]) { padding-left: 220px; }
+  html[data-page="spx"][data-rail="icon"]:not([data-sidebar], [data-menu="top"]) { padding-left: 64px; }
+}
 /* the front page's own parts that this page does not carry: the V1 tile and its notes, the live rows of the other pools, the explainer and the sections under it */
 html[data-page="spx"] :is(#how, #tac, .pg, .sx.pi, #dash) { display: none; }
 html[data-page="spx"] .hero :is(.hx, #hx-fback, .starts, .says, .tape, .pxs, .proof-row, .lv-y) { display: none; }
@@ -37,6 +42,9 @@ html[data-page="spx"] .tt-apr::before { content: "Yield"; flex: 0 0 4.6em; margi
 html[data-page="spx"] .tt-apr b { font: 500 30px/1 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--ink); }
 html[data-page="spx"] .tt-apr span { font: 500 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
 html[data-page="spx"] .tt-apr small { flex-basis: 100%; padding-left: calc(4.6em + 14px); font: 400 13px/1.45 var(--sans); color: var(--mute); }
+/* under the yield: what the whole pool holds, in its token */
+html[data-page="spx"] .tt-apr.tt-held::before { content: "Pooled"; }
+html[data-page="spx"] .tt-apr.tt-held { margin-top: 0; }
 
 html[data-page="spx"] .tt-pts { display: grid; margin: 0; padding: 0; list-style: none; }
 html[data-page="spx"] .tt-pts li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 13px 0; border-top: 1px solid var(--hair-2); }

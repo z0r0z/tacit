@@ -2,7 +2,7 @@
 // public part, a pool's liquidity counted once, and each group's worth; and the same rows by asset, for the Portfolio page.
 //   node tests/portfolio.test.mjs
 import assert from 'node:assert/strict';
-import { portfolio, placeOf, byAsset, marketRows } from '../dapp/portfolio.js';
+import { portfolio, placeOf, byAsset, marketRows, starfishRows, tideRows, mergeReads } from '../dapp/portfolio.js';
 
 let pass = 0;
 const ok = (name, c) => { assert.ok(c, name); pass++; console.log('  ok  ' + name); };
@@ -103,7 +103,7 @@ ok('nothing held is no groups', portfolio([], {}).length === 0 && portfolio(null
   ok('ether is one asset however it is wrapped, and so is bitcoin', places(a.ETH) === 'private:teth,pay:dev,bitcoin:tethbtc' && places(a.BTC) === 'private:cbtc,public:tacbtc,bitcoin:btc');
   ok('each dollar token is its own asset: two different dollars are never added together', a.cUSD.rows.length === 1 && a.USDT.rows.length === 1 && a.USDC.rows.length === 1 && a.TACD.rows.length === 1);
   ok('a token the page does not price is its own asset too', a.RUNE.rows.length === 1 && a.RUNE.usd === null);
-  ok('every row says which place it is in, by name, and the Tacit chain by its own', a.TAC.rows.map((r) => r.placeName).join() === 'Private,Tacit chain,Pay pool,Public,On Bitcoin');
+  ok('every row says which place it is in, by name, and the Tacit chain by its own', a.TAC.rows.map((r) => r.placeName).join() === 'V1 pool,Tacit chain,Pay pool,Public,On Bitcoin');
   ok("an asset's amount is its rows' added up, whatever places each is kept to", a.ETH.v === 125n * E18 / 100n + 4n * E18 / 10n + 7n * E18 / 1000n && a.ETH.dec === 18 && a.ETH.max === 4);
   ok('and it is worth its rows', Math.abs(a.ETH.usd - (1.25 + 0.4 + 0.007) * 3400) < 1e-6 && Math.abs(a.TAC.usd - (12000 + 1500 + 800) * 0.5) < 1e-6);
   ok('the most valuable asset comes first, and what has no worth comes last', pf.assets[0].name === 'TAC' && pf.assets.at(-1).usd === null && pf.assets.findIndex((x) => x.usd === null) > pf.assets.findIndex((x) => x.name === 'cUSD'));
@@ -145,6 +145,25 @@ ok('nothing held is no groups', portfolio([], {}).length === 0 && portfolio(null
   ok('and is counted in what liquidity is worth', Math.abs(pub.lp.usd - ((0.8 + 0.2 + 3.025) * 3400 + 40 + 15)) < 1e-6);
   const pf = byAsset(Object.values(pub));
   ok('on the Portfolio page they stand with the other positions', pf.positions.length === 5 && pf.assets.length === 0);
+}
+
+// Starfish and the Tide Pool, as /spx/read-worker.js reads them
+{
+  const E8 = 10n ** 8n, kind = (r) => r.kind || null, worth = (r) => (r.usdPer != null ? Number(r.v) / 10 ** r.dec * r.usdPer : r.kind === 'eth' ? Number(r.v) / 10 ** r.dec * 3400 : null);
+  const read = mergeReads([
+    [{ asset: 1, units: String(2n * E8), coming: '0' }, { asset: 2, units: '0', coming: String(E8) }],
+    [{ asset: 1, units: String(E8), coming: '0' }],
+  ]);
+  const eth = read.find((r) => r.asset === 1);
+  ok('what two sign-ins hold on one chain is added up, asset by asset', read.length === 2 && BigInt(eth.units) === 3n * E8);
+  const sf = starfishRows(read, { wstUsd: 4000 });
+  ok('a Starfish row is in the Starfish place, and its amount is never kept in plain storage', sf.length > 0 && sf.every((r) => placeOf(r) === 'starfish' && r.sealed === true && r.noDelta === true));
+  const g2 = by(portfolio([row('teth', E18, { dec: 18, meta: 'private', core: true }), ...sf], { usd: worth, amount }));
+  ok('and it stands apart from the V1 pool', g2.starfish.rows.length > 0 && g2.private.rows.length === 1 && g2.starfish.name === 'Starfish' && g2.private.name === 'V1 pool');
+  ok('nothing read is no rows', starfishRows(null, {}).length === 0 && tideRows(null).length === 0 && mergeReads([]).length === 0);
+  const part = byAsset(portfolio([row('teth', null, { dec: 18, meta: 'private', core: true, kind: 'eth', label: 'ETH' }), row('dev', E18, { meta: 'private on this device', kind: 'eth', label: 'ETH' })], { usd: worth, amount }), { kind });
+  ok('an asset with a place unread has no total, and says what is known so far', part.assets[0].v === null && part.assets[0].soFar === E18);
+  ok('a vault is listed with loans, not with what is held', placeOf({ key: 'vault-usd' }) === 'owed');
 }
 
 console.log(`\n${pass} passed, 0 failed`);

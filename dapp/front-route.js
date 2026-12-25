@@ -1,4 +1,6 @@
 (function () {
+  // the sidebar left as its narrow rail (chrome.js keeps it so): said before the first paint, for a page that keeps the sidebar's room until it is drawn (spx/spx.css)
+  try { if (localStorage.getItem('tacit-sidebar') === 'icon') document.documentElement.dataset.rail = 'icon'; } catch (e) {}
   var CLASSIC = '/classic.html';
   var TABS = ['wallet', 'holdings', 'transfer', 'discover', 'market', 'pool', 'farms', 'etch', 'factory', 'drops', 'claim',
     'about', 'mixer', 'confidential-pool', 'otc', 'cdp', 'csend', 'cswap', 'earn', 'points'];
@@ -85,7 +87,7 @@
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement('link');
-        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=ff9da54e';
+        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=dc340d18';
         document.head.appendChild(tac);
       }
     }

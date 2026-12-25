@@ -196,6 +196,6 @@ test('the Portfolio counts liquidity as read only once the markets are, and the 
   assert.match(between('function mobilePortfolioSummary() {', '\n}'), /lp: [^\n]*&& \(!who \|\| MKT\.who === who\),/);
   const view = between('function pfPageView() {', '\n}\n');
   assert.match(view, /const mw = mktWho\(\)\.join\(\), mkFailed = !!mw && MKT\.failed === mw, mkReading = !!mw && !mkFailed && MKT\.who !== mw;/);
-  assert.match(view, /positions\.length \? html`<ul class="wbal">\$\{positions\.map\(row\)\}<\/ul>\$\{mkNote\}` : mkFailed \? mkNote : mkReading \? html`<p class="note">Reading your liquidity…<\/p>` : html`<p class="note">No liquidity, farm or loan yet\./);
+  assert.match(view, /positions\.length \? html`<ul class="wbal">\$\{positions\.map\(row\)\}<\/ul>\$\{pf\.owed\.length \? html`<p class="note">Loans and vaults are listed here, not counted in the total\.<\/p>` : ''\}\$\{mkNote\}` : mkFailed \? mkNote : mkReading \? html`<p class="note">Reading your liquidity…<\/p>` : html`<p class="note">No liquidity, farm or loan yet\./);
   assert.match(between('function dashItems() {', '\n}\n'), /if \(MKT\.who && MKT\.who === mktWho\(\)\.join\(\)\) out\.push\(\.\.\.marketRows\(MKT\.held\)\);/);
 });
