@@ -646,6 +646,58 @@ await check('a balance that arrives after another wallet took over is never draw
     assert.match(text(root), /≈ 0\.3 LP|≈ 0\.3000 LP/, 'the wallet that is here sees its own');
   } finally { eye.disconnect(); wallet.balances = was; who = 'pubkey0123456789abcdef'; await let_('another0123456789abcdef'); await let_('pubkey0123456789abcdef'); m.refresh(); await tick(); }
 });
+await check('SETTLE stays with the original Tacit and Ethereum accounts through preflight and the wallet prompt', async () => {
+  const pub = who, other = 'other-settle-account', store = globalThis.localStorage;
+  const rec = { v: 1, slot: 1, box: '0x' + '8'.repeat(40), terms: { kind: 1, recipient: ME, minOut: '5', deadline: '99999999999', salt: '0x' + '1'.repeat(64), tip: '0', settler: ME }, units: '5', paid: '4', quote: '1', at: 1, state: 'sent' };
+  const rpc = chain.rpc, address = host.address, provider = host.provider, before = L.readExits(pub, store);
+  const refresh = async () => { m.refresh(); await tick(); };
+  try {
+    for (const stage of ['stale', 'preflight', 'address', 'provider', 'chain', 'beforeSwitch', 'switch', 'submitted', 'success']) {
+      who = pub;
+      let from = ME, sends = 0, switches = 0, changed = false;
+      const change = () => { changed = true; who = other; };
+      let wallet = { request: async ({ method }) => {
+        if (method === 'eth_chainId') {
+          if (stage === 'beforeSwitch') { change(); return '0x5'; }
+          if (stage === 'chain') change();
+          return stage === 'switch' && !switches ? '0x5' : '0x1';
+        }
+        if (method === 'wallet_switchEthereumChain') { switches++; change(); return; }
+        if (method === 'eth_sendTransaction') {
+          sends++;
+          if (stage === 'submitted') change();
+          return '0x' + 'ab'.repeat(32);
+        }
+        throw Error('unexpected ' + method);
+      } };
+      host.provider = () => wallet;
+      host.address = () => from;
+      chain.rpc = async (method, params) => {
+        if (method !== 'eth_call' || !params[0].data.startsWith('0x' + sel.settle)) return rpc(method, params);
+        if (stage === 'preflight') change();
+        if (stage === 'address') { changed = true; from = '0x' + '67'.repeat(20); }
+        if (stage === 'provider') { changed = true; wallet = { ...wallet }; }
+        return '0x';
+      };
+      L.writeExits(pub, [rec], store);
+      L.writeExits(other, [rec], store);
+      await refresh();
+      const button = btn(root, 'SETTLE');
+      if (stage === 'stale') change();
+      button.click(); await tick();
+      const submitted = stage === 'submitted' || stage === 'success';
+      assert.equal(changed, stage !== 'success', stage);
+      assert.equal(switches, stage === 'switch' ? 1 : 0, stage);
+      assert.equal(sends, submitted ? 1 : 0, stage);
+      assert.deepEqual(L.readExits(other, store), [rec], stage);
+      if (!submitted) assert.deepEqual(L.readExits(pub, store), [rec], stage);
+    }
+  } finally {
+    who = pub; chain.rpc = rpc; host.address = address; host.provider = provider;
+    L.writeExits(pub, before, store); L.writeExits(other, [], store); await refresh();
+  }
+});
+
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
   assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));

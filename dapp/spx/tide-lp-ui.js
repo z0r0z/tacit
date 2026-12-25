@@ -1,8 +1,8 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth } from '/spx/tide.js?cb=79db29cd';
-import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, REF_MOD, readExits, writeExits, saveFoundExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=82b2ddfe';
+import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth } from '/spx/tide.js?cb=be0b15f1';
+import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, REF_MOD, readExits, writeExits, saveFoundExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=9ec69dce';
 
 const EXTRA = `
 .tide.tide-lp .tl-tabs { display: flex; gap: 8px; }
@@ -490,14 +490,26 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     if (isInbox(r.refund)) { say(out?.outcome === 'mined' ? 'Back at your receiving address: open RECEIVE to sweep it again.' : 'Sent. It is back at your receiving address once Ethereum confirms it.'); return; }
     say(out?.outcome === 'mined' ? 'Back in your wallet.' : 'Sent. It is in your wallet once Ethereum confirms it.');
   });
-  const doSettle = (rec) => act(async () => {
-    const slot = slots[rec.slot]; S.sel ||= await selectors();
+  const doSettle = (rec, pub) => act(async () => {
+    const slot = slots[rec.slot], from = h().address(), provider = h().provider();
     if (!slot?.exitBoxes) throw said('This exit belongs to a slot this page does not open. Nothing was sent.');
-    if (!h().address()) throw said('Connect an Ethereum wallet to settle this.');
-    const can = await canSettle({ c: chainOf(), dep, slot, rec, from: h().address(), sel: S.sel });
+    if (!from || !provider) throw said('Connect an Ethereum wallet to settle this.');
+    // The Tacit sign-in can change even when the connected Ethereum address stays the same.
+    const checkAccount = () => {
+      if (!pub || h().pub() !== pub || h().address() !== from || h().provider() !== provider) {
+        throw said('The connected account changed. Check the exit and try again. Nothing was sent.');
+      }
+    };
+    checkAccount();
+    S.sel ||= await selectors();
+    checkAccount();
+    const can = await canSettle({ c: chainOf(), dep, slot, rec, from, sel: S.sel });
+    checkAccount();
     if (!can.ok) throw said(can.why);
-    await settle({ c: chainOf(), slot, rec, host: h(), sel: S.sel });
-    writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box));
+    await settle({ c: chainOf(), slot, rec, host: h(), sel: S.sel, checkAccount });
+    // A prompt already handed to the wallet may finish after another sign-in.
+    writeExits(pub, readExits(pub).filter((x) => x.box !== rec.box));
+    if (h().pub() !== pub) return;
     say('Settle sent. Your payout arrives once Ethereum confirms it.');
   });
   const dropExit = (rec) => { if (!globalThis.confirm('Forget this exit here? Only do this once it has been paid. The box and its funds are not touched.')) return; writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box)); look(); };
@@ -724,11 +736,12 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     leaveBtn.textContent = S.busy ? 'WORKING…' : !signed ? 'SIGN IN TO EXIT' : !opened() ? 'OPEN MY POSITION' : landing ? 'WAITING FOR THE BLOCK' : 'EXIT THE POOL';
     // exits in flight: one whose block has not landed cannot be settled yet, and says so
     const landingBoxes = new Set(waits.items().filter((x) => x.kind === 'exit' && !x.endedAt && !x.missing && x.box).map((x) => x.box));
+    const exitOwner = S.who;
     const rows = S.exits.map((rec) => {
       const t = exitTerms(rec), late = BigInt(Math.floor(Date.now() / 1000)) > t.deadline;
       const slot = slots[rec.slot] || main, pays = t.kind === KIND.eth ? `at least ${sigText(t.minOut, 18, 4)} ETH` : t.kind === KIND.token ? `at least ${tokenText(t.minOut, slot)} ${slot.tokenSymbol}` : `${valText(rec.paid)} as LP`;
       return el('li', {}, el('div', {}, el('b', {}, `Exit: ${late && t.kind !== KIND.lp ? `${valText(rec.paid)} as LP` : pays}`), ` to ${shortAddr(t.recipient)}${late && t.kind !== KIND.lp ? ' (past its deadline, it now pays as LP)' : ''}`, fromKey(rec) ? null : el('span', { class: 'tl-tag', title: 'Made before exits could be found from the key: its terms are only in this browser. Settle it here.' }, 'kept only in this browser'), el('em', {}, `box ${shortAddr(rec.box)}`)),
-        el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy || landingBoxes.has(String(rec.box).toLowerCase()), onclick: () => doSettle(rec) }, landingBoxes.has(String(rec.box).toLowerCase()) ? 'SETTLE ONCE IT LANDS' : 'SETTLE'), el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => dropExit(rec) }, 'FORGET')));
+        el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy || landingBoxes.has(String(rec.box).toLowerCase()), onclick: () => doSettle(rec, exitOwner) }, landingBoxes.has(String(rec.box).toLowerCase()) ? 'SETTLE ONCE IT LANDS' : 'SETTLE'), el('button', { type: 'button', class: 'td-btn alt', disabled: S.busy, onclick: () => dropExit(rec) }, 'FORGET')));
     });
     const old = S.exits.filter((x) => !fromKey(x)).length;
     findIn.value !== S.findTo && (findIn.value = S.findTo);
