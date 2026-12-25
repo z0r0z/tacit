@@ -73,6 +73,7 @@ export function buildEnv(driver, { tomlPath = WRANGLER_TOML, extra = {} } = {}) 
 //      `client.seen`), so without True-Client-IP the second hop from the right is Render's own record of the client, and everything left of it is
 //      the client's to write. TRUST_PROXY_HOPS (1 to 6, default 2) says how far from the right that is if the platform changes again; a count that is too
 //      small gives the edge's address (every client one bucket, safe), one that is too big gives an address the client wrote.
+//      TACIT_CLIENT_IP_HEADER names the header the edge sets itself (default true-client-ip); `none` where no edge sets one.
 //   3. Socket peer address (direct/local).
 const trustProxy = (env) => (env.TRUST_PROXY ?? process.env.TRUST_PROXY) === '1';
 const proxyHops = (env) => { const n = Number(env.TRUST_PROXY_HOPS ?? process.env.TRUST_PROXY_HOPS); return Number.isInteger(n) && n >= 1 && n <= 6 ? n : 2; };
@@ -104,7 +105,8 @@ function rawClientIp(nodeReq, env) {
   }
   if (trustProxy(env)) {
     // what the edge sets, if it is an address; anything else is not taken for one
-    const tc = String(h['true-client-ip'] || '').trim();
+    const name = String(env.TACIT_CLIENT_IP_HEADER || process.env.TACIT_CLIENT_IP_HEADER || 'true-client-ip').trim().toLowerCase();
+    const tc = name === 'none' ? '' : String(h[name] || '').trim();
     if (tc && tc.length <= 45 && /^[0-9a-f:.]+$/i.test(tc)) return tc;
     const hops = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').map((x) => x.trim()).filter(Boolean) : [];
     if (hops.length >= proxyHops(env)) return hops[hops.length - proxyHops(env)];

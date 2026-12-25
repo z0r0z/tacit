@@ -39,7 +39,7 @@ const SW_JS      = join(DAPP_DIR, 'sw.js');
 const VERIFY_HTML = join(DAPP_DIR, 'verify.html');   // self-contained verifier; its inline module is CSP-hash-pinned
 const WELD_HTML  = join(DAPP_DIR, 'index.html');             // the front page (tacit weld, formerly /weld/): its code is one module, front/main.js
 const MAIN_JS = join(DAPP_DIR, 'front', 'main.js');          // the front page's module, which tac/index.html and spx/index.html load too
-const WELD_STATS_HTML = join(DAPP_DIR, 'weld', 'stats', 'index.html');   // weld stats: public reads only, its inline module CSP-hash-pinned
+const WELD_STATS_HTML = join(DAPP_DIR, 'stats', 'index.html');   // the stats page (once at /weld/stats/, which now only forwards): public reads only, its inline module CSP-hash-pinned
 const WELD_KEEPER_HTML = join(DAPP_DIR, 'weld', 'keeper', 'index.html'); // community ops moved to /prove/: this page only forwards to its tabs, its inline module CSP-hash-pinned
 const PAY_HTML = join(DAPP_DIR, 'pay', 'index.html');         // tacit pay: BTC and TAC payments, one file, its inline module CSP-hash-pinned
 const PAY_ETH_HTML = join(DAPP_DIR, 'pay', 'eth', 'index.html');   // tacit pay's private ETH, likewise (served at /pay/eth/ and /pay/wei/)
@@ -178,8 +178,8 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/tide-lp-ui.js', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/main.js',
-  'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'lander/coin-solid.js', 'front/coins.js', 'lander/clock.js', 'lander/scene.js', 'lander/player.js', 'lander/worker.js', 'lander/lander.js', 'index.html', 'weld/stats/index.html'];
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/read-worker.js', 'spx/tide-open.js', 'spx/tide-lp-ui.js', 'spx/hero.html', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/main.js',
+  'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'lander/coin-solid.js', 'front/coins.js', 'lander/clock.js', 'lander/scene.js', 'lander/player.js', 'lander/worker.js', 'lander/lander.js', 'index.html', 'stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
 // The page's glyph pictures follow the same order: the stage, what the clips share, the clips, their player, its worker, the page's script.
@@ -367,6 +367,33 @@ function tacPage(write) {
 // work as they do there), with the page's own parts (spx/hero.html in the place of the title, spx/below.html above the explainer) and its own styles and fonts (spx/spx.css) added. spx/index.html is
 // made from index.html here, differing only in the head's name for it, those additions and a mark on <html> that lets the styles lay it out as this page.
 // It is made after the tokens and pin of index.html are final, and `--verify-only` fails when it is not what this makes.
+// The head of a Tide Pool page (/spx/, /pepe/, /tac/tide/, /bold/) is its own in one more way: the V1 tile is never built there (hxShut in front/main.js), so the swap card's modules and
+// sheet are not preloaded, and what the first screen is made of is: the page's sheet (`css`) and first picture (`art`, when it opens on one), named near the end of a long document
+// otherwise, and the Tide Pool's modules (`mods`), which the page's module would only name once it runs.
+const TIDE_MODS = ['/spx/tide-open.js', '/spx/tide-lp-ui.js', '/pool-v2/root.js', '/sealed-request.js'], BOLD_MODS = ['/bold/bold.js', '/pool-v2/root.js', '/sealed-request.js'];
+const SPX_ART = /<img src="(\/spx\/aeon-\d+\.webp)"/;
+function tidePreloads(text, { page, hero, css, art = null, mods = TIDE_MODS }) {
+  const card = (text.match(TAC_PAGE_UNPRELOAD) || []).length, sheet = /<link rel="preload" href="\/swap\/card\.css\?cb=[0-9a-f]{8}" as="style">\n/;
+  if (card !== 10 || !sheet.test(text)) throw new Error(`index.html preloads ${card} of the swap card's 10 modules, or not its sheet: update tidePreloads in build/build.mjs`);
+  const pic = art && art.exec(hero)?.[1];
+  if ((art && !pic) || text.split('<!-- preload:end -->').length !== 2) throw new Error(`${page}/hero.html should open on a piece, and index.html have one <!-- preload:end -->: update tidePreloads in build/build.mjs`);
+  // every module those reach by static imports, under the URL its importer writes (a module already preloaded under that URL is left where it is)
+  const main = readFileSync(MAIN_JS, 'utf8'), route = readFileSync(join(DAPP_DIR, 'private-route.js'), 'utf8'), seen = new Set();
+  const walk = (url) => {
+    if (seen.has(url)) return;
+    seen.add(url);
+    const path = url.split('?')[0];
+    for (const m of readFileSync(join(DAPP_DIR, path), 'utf8').matchAll(STATIC_IMPORT)) if (/^[./]/.test(m[2])) { const u = new URL(m[2], `https://x${path}`); walk(u.pathname + u.search); }
+  };
+  for (const path of mods) {
+    const url = new RegExp(`['"](${path.replace(/[.]/g, '\\.')}(?:\\?cb=[0-9a-f]{8})?)['"]`).exec(`${hero}\n${main}\n${route}`)?.[1];
+    if (!url) throw new Error(`${path} is not named by the ${page} page: update TIDE_MODS or BOLD_MODS in build/build.mjs`);
+    walk(url);
+  }
+  const add = [...seen].filter((u) => !text.includes(`rel="modulepreload" href="${u}"`)).map((u) => `<link rel="modulepreload" href="${u}">`);
+  return text.replace(TAC_PAGE_UNPRELOAD, '').replace('<!-- preload:end -->', () => `${add.join('\n')}\n<!-- preload:end -->`)
+    .replace(sheet, () => `<link rel="preload" href="/${css}?cb=${fileToken(css)}" as="style">\n${pic ? `<link rel="preload" href="${pic}" as="image" media="(min-width: 760px)" fetchpriority="high">\n` : ''}`);
+}
 const SPX_PAGE_DESC = 'SPX6900, privately: enter the Tide Pool with ETH or $SPX, earn while it sits there, and exit to either.';
 const SPX_PAGE_SWAPS = [
   ['<html lang="en">', '<html lang="en" data-page="spx">'],
@@ -394,6 +421,7 @@ function spxPageOf(text) {
   const held = dash.exec(text)[0];
   text = text.replace(held, '').replace(below, () => held + below);
   const part = (name) => readFileSync(join(DAPP_DIR, 'spx', name), 'utf8').trimEnd();
+  text = tidePreloads(text, { page: 'spx', hero: part('hero.html'), css: 'spx/spx.css', art: SPX_ART });
   text = text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="preload" href="/fonts/orbitron-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">\n<link rel="stylesheet" href="/spx/spx.css?cb=${fileToken('spx/spx.css')}">`);
   const desc = /(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g;
@@ -422,6 +450,7 @@ function tidePartBodyOf(text, slug, dir = slug, css = `${slug}.css`) {
   const held = dash.exec(text)[0];
   text = text.replace(held, '').replace(below, () => held + below);
   const part = (name) => readFileSync(join(DAPP_DIR, dir, name), 'utf8').trimEnd();
+  text = tidePreloads(text, { page: slug, hero: part('hero.html'), css: `${dir}/${css}`, mods: slug === 'bold' ? BOLD_MODS : TIDE_MODS });
   return text.replace(top, () => `${part('hero.html')}\n`).replace(below, () => `${part('below.html')}\n\n${below}`)
     .replace(end, () => `${end}\n<link rel="stylesheet" href="/${dir}/${css}?cb=${fileToken(`${dir}/${css}`)}">`);
 }
@@ -760,12 +789,14 @@ const INLINE_CLASSIC = /<script>([\s\S]*?)<\/script>/;
 const HASH_ONLY = { re: /script-src '(unsafe-inline|sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src '${d}'` };
 const PINNED_PAGES = [
   { name: 'verify.html', file: VERIFY_HTML, re: /script-src '(unsafe-inline|sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src '${d}'` },
-  { name: 'weld/stats/index.html', file: WELD_STATS_HTML, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
+  { name: 'stats/index.html', file: WELD_STATS_HTML, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'weld/keeper/index.html', file: WELD_KEEPER_HTML, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'pay/index.html', file: PAY_HTML, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'pay/eth/index.html', file: PAY_ETH_HTML, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   // the trade page's first chain reads run inline in its head (one classic script beside its modules), in /trade/ and in each asset's copy of it
   ...['trade/index.html', ...TRADE_ASSETS.map(([, rel]) => rel)].map((rel) => ({ name: rel, file: join(DAPP_DIR, rel), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` })),
+  // the rewards page settles two things before its first paint, inline in its head (a file of its own cost a round trip that held everything else back)
+  { name: 'rewards/index.html', file: join(DAPP_DIR, 'rewards', 'index.html'), script: INLINE_CLASSIC, re: /script-src 'self' '(sha256-[A-Za-z0-9+/=]+)'/, put: (d) => `script-src 'self' '${d}'` },
   { name: 'ceremony/index.html', file: CEREMONY_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   { name: 'secret-sats/index.html', file: SECRET_SATS_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
   { name: 'tacit-v1/index.html', file: TACIT_V1_HTML, script: INLINE_CLASSIC, ...HASH_ONLY },
@@ -774,7 +805,7 @@ const PINNED_PAGES = [
   // the gas relay's deploy page: the same shape, for an ownerless contract with no arguments
   { name: 'admin/gas-relay/index.html', file: join(DAPP_DIR, 'admin', 'gas-relay', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
   // the small redirect pages and the chain admin page: each pins its one classic inline script the same way
-  ...['swap', 'trade/cbtc', 'trade/teth', 'admin/tacit-chain'].map((dir) => ({ name: `${dir}/index.html`, file: join(DAPP_DIR, ...dir.split('/'), 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY })),
+  ...['swap', 'trade/cbtc', 'trade/teth', 'weld/stats', 'admin/tacit-chain'].map((dir) => ({ name: `${dir}/index.html`, file: join(DAPP_DIR, ...dir.split('/'), 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY })),
 ];
 function updatePinnedCsp(page) {
   const htmlText = readFileSync(page.file).toString('utf8');

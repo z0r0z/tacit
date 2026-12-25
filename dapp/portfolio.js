@@ -1,7 +1,7 @@
 // What a key and its wallet hold, as the Portfolio groups it. The front page keeps one row for each thing held (its "Your Tacit"
 // items); this sorts those rows into the places they are held, splits TAC into its private and its public part, and counts a pool's
 // liquidity once whether it is farming or not. Pure: no DOM and no network, so it runs in a test.
-export const PLACES = [['private', 'Private'], ['pay', 'Pay pool'], ['lp', 'Liquidity'], ['public', 'Public'], ['bitcoin', 'On Bitcoin'], ['earned', 'Rewards'], ['owed', 'Loans']];
+export const PLACES = [['starfish', 'Starfish'], ['tide', 'Tide Pool'], ['private', 'V1 pool'], ['pay', 'Pay pool'], ['lp', 'Liquidity'], ['public', 'Public'], ['bitcoin', 'On Bitcoin'], ['earned', 'Rewards'], ['owed', 'Loans']];
 const EARNED = new Set(['pts', 'air', 'farm', 'rtac']);
 const ON_BITCOIN = /^(btc|btc-.+|sats-.+|tethbtc|usdtbtc|tacbridged|xbtc-.+)$/;
 // The order of a group's rows: the asset a place is known for first, the rest as the page lists them.
@@ -10,9 +10,11 @@ const rank = (r) => { const i = FIRST.indexOf(r.key); return i < 0 ? FIRST.lengt
 
 export function placeOf(it) {
   const k = it.key;
-  if (/^(lpf?|publ)-/.test(k) || k === 'pubf') return 'lp';
+  if (/^(lpf?|publ|tidelp)-/.test(k) || k === 'pubf') return 'lp';
+  if (k.startsWith('sf-')) return 'starfish';
+  if (k.startsWith('tide-')) return 'tide';
   if (EARNED.has(k)) return 'earned';
-  if (k === 'loans') return 'owed';
+  if (k === 'loans' || k.startsWith('vault-')) return 'owed';
   if (ON_BITCOIN.test(k)) return 'bitcoin';
   if (/^dev/.test(k)) return 'pay';
   return typeof it.meta === 'string' && /^(public|on Ethereum)/.test(it.meta) ? 'public' : 'private';
@@ -49,6 +51,35 @@ export function marketRows(pools) {
       v: p.mine * (quote * scale + tok) / (p.supply * scale), noDelta: true, show: true, href: `/vault/#v=${p.vault}&pools`, meta: 'public', where: 'public' });
   }
   return out;
+}
+
+// What the private chains hold, as the read worker sends it (spx/read-worker.js): Starfish's assets, and the Tide Pool's slots, whose liquidity is worth twice its ether.
+// `sealed`: those chains keep what they scan sealed on the device, so the page keeps none of these amounts in its own record of what was last seen.
+const STARFISH = { 1: { k: 'eth', label: 'ETH', icon: 'tk-eth', kind: 'eth', max: 6 }, 2: { k: 'tac', label: 'TAC', icon: 'tk-tac', kind: 'tac', max: 2 }, 3: { k: 'dai', label: 'DAI', icon: 'tk-dai', kind: 'usd', max: 2 }, 4: { k: 'wsteth', label: 'wstETH', icon: 'tk-wsteth', max: 6 } };
+const TIDE = { 1: { k: 'spx', label: 'SPX / ETH', icons: ['tk-spx', 'tk-eth'], href: '/spx/' }, 2: { k: 'pepe', label: 'PEPE / ETH', icons: ['tk-pepe', 'tk-eth'], href: '/pepe/' }, 3: { k: 'bold', label: 'BOLD', icon: 'tk-bold', href: '/bold/' }, 4: { k: 'tac', label: 'TAC / ETH', icons: ['tk-tac', 'tk-eth'], href: '/tac/tide/' } };
+export function starfishRows(rows, { wstUsd = null } = {}) {
+  return (rows || []).filter((r) => STARFISH[r.asset] && (BigInt(r.units) > 0n || BigInt(r.coming) > 0n)).map((r) => {
+    const { k, ...a } = STARFISH[r.asset], coming = BigInt(r.coming);
+    return { ...a, key: `sf-${k}`, dec: 8, v: BigInt(r.units), ...(coming > 0n ? { pending: coming } : {}), ...(a.kind ? {} : { usdPer: wstUsd }), meta: 'private', where: '', href: `/starfish/?asset=${k}`, sealed: true, noDelta: true, show: true };
+  });
+}
+export function tideRows(rows) {
+  return (rows || []).filter((r) => TIDE[r.asset] && (BigInt(r.units) > 0n || BigInt(r.coming) > 0n)).map((r) => {
+    const { k, ...a } = TIDE[r.asset], coming = BigInt(r.coming), base = { ...a, sealed: true, noDelta: true, show: true, meta: 'private' };
+    if (!a.icons) return { ...base, key: `tide-${k}`, kind: 'usd', dec: 8, max: 2, v: BigInt(r.units), ...(coming > 0n ? { pending: coming } : {}), where: '' };
+    return { ...base, key: `tidelp-${k}`, kind: 'eth', unit: 'ETH', dec: 18, max: 4, v: r.eth == null ? null : BigInt(r.eth) * 2n, err: r.eth == null, where: `Tide Pool, private${coming > 0n ? ', a deposit is arriving' : ''}` };
+  });
+}
+// The same slot or asset read for more than one key (a passkey's and a connected wallet's), as one row each.
+export function mergeReads(all) {
+  const by = new Map();
+  for (const r of all.flat()) {
+    const had = by.get(r.asset);
+    if (!had) { by.set(r.asset, { ...r }); continue; }
+    had.units = String(BigInt(had.units) + BigInt(r.units)); had.coming = String(BigInt(had.coming) + BigInt(r.coming));
+    if ('eth' in r) had.eth = had.eth == null || r.eth == null ? null : String(BigInt(had.eth) + BigInt(r.eth));
+  }
+  return [...by.values()];
 }
 
 // `usd(row)`: what a row is worth in dollars, null when it is not counted or not known; `amount(v, dec, max)` writes an amount;
@@ -95,9 +126,10 @@ export function portfolio(items, { usd = () => null, amount = (v) => String(v), 
 // held in. `kind(row)` is what the page prices a row as ('tac', 'eth', 'btc', 'usd'), or nothing. TAC, ether and bitcoin are each one
 // asset however they are wrapped (tETH is ether, cBTC is bitcoin). A dollar token stays its own asset, as does anything the page does
 // not price, so two different dollars are never added together. Liquidity, rewards and loans are not assets: they come back beside
-// them. An asset's amount is its rows' added up at 18 places, and is null while any of them is still being read.
+// them. An asset's amount is its rows' added up at 18 places, and is null while any of them is still being read; `soFar` is what is known of
+// it then: the rows already read, and `seen(row)`, what an unread one held when it was last seen.
 const ONE = { tac: ['TAC', 'tk-tac'], eth: ['ETH', 'tk-eth'], btc: ['BTC', 'tk-btc'] };
-export function byAsset(groups, { kind = () => null } = {}) {
+export function byAsset(groups, { kind = () => null, seen: lastSeen = () => null } = {}) {
   const seen = new Map(), out = { assets: [], positions: [], earned: [], owed: [] };
   for (const g of groups || []) {
     if (g.id === 'lp') { out.positions = g.rows; continue; }
@@ -106,13 +138,15 @@ export function byAsset(groups, { kind = () => null } = {}) {
       const k = kind(r) || '', one = ONE[k], id = one ? k : `${k}:${r.label}`;
       let a = seen.get(id);
       if (!a) {
-        a = { id, name: one ? one[0] : r.label, icon: one ? one[1] : r.icon, icons: one ? undefined : r.icons, mark: one ? undefined : r.mark, markId: one ? undefined : r.markId, rows: [], v: 0n, dec: 18, max: 0, usd: null };
+        a = { id, name: one ? one[0] : r.label, icon: one ? one[1] : r.icon, icons: one ? undefined : r.icons, mark: one ? undefined : r.mark, markId: one ? undefined : r.markId, rows: [], v: 0n, soFar: 0n, dec: 18, max: 0, usd: null };
         seen.set(id, a); out.assets.push(a);
       }
       // the Tacit chain is private too, and is named so that its part is not read as a second helping of "Private"
       a.rows.push(r.key === 'ctac' ? { ...r, placeName: 'Tacit chain', note: '' } : { ...r, placeName: g.name });
       a.max = Math.max(a.max, r.max ?? 0);
       if (r.usd != null) a.usd = (a.usd ?? 0) + r.usd;
+      const known = r.num ? null : r.v ?? lastSeen(r);
+      if (known != null) a.soFar += known * 10n ** BigInt(18 - (r.dec ?? 18));
       if (r.v == null || r.num || a.v == null) a.v = null; else a.v += r.v * 10n ** BigInt(18 - (r.dec ?? 18));
     }
   }

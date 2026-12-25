@@ -10,7 +10,7 @@ import { frontPage } from './lib/front-page.mjs';
 
 const page = frontPage(new URL('../dapp/index.html', import.meta.url));
 const cut = (a, b) => { const s = page.indexOf(a), e = page.indexOf(b, s + a.length); assert.ok(s >= 0 && e > s, `the page has ${a}`); return page.slice(s, e); };
-const SRC = `${cut('// ── one press from BTC to cUSD', 'function hxBwUpdate() {')}\n${cut('async function hxBwStart() {', '\nfunction hxKeepAmt')}`;
+const SRC = `${cut('const AUTO = { busy: false', 'function hxBwUpdate() {')}\n${cut('async function hxBwStart() {', '\nfunction hxKeepAmt')}`;
 const NAMES = ['store', 'S', 'HX', 'LOCK', 'lockId', 'newIntent', 'autoNext', 'afterStep', 'stageOf', 'autoLine', 'HXP', 'hxBwInflight', 'busy', 'FLASH', 'say', '$', 'BWX', 'bwCanWst', 'loadBorrow', 'hxPad', 'rerender', 'hxBwUpdate',
   'html', 'fmt', 'document', 'setInterval', 'setTimeout', 'hxUnits', 'hxBwLoad', 'Date'];
 const SATS = 100000n, PAD = 5000n, T0 = 1_800_000_000_000;

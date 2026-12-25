@@ -1,4 +1,4 @@
-import '/relay-route.js?cb=5b1e81bc';
+import '/relay-route.js?cb=a67fe2b2';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=3320f6be';
 import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=22dfa8d5';
@@ -183,7 +183,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=f192a1fd')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=8323d2e6')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -1128,7 +1128,7 @@ function renderAbout() {
     ['The pool', `${link(POOL)} · holds the ETH behind every tETH`],
     ['Deposit forwarder', `${link(WRAP_TIP)} · sends the deposit to the pool and the tip to the relay in one transaction`],
     ['Private pools', pools || 'Reading the pools…'],
-    ['More', '<a href="/#private">Private ETH in the app →</a> · <a href="/rewards/#farms">Farms →</a> · <a href="/weld/stats/">Stats →</a>'],
+    ['More', '<a href="/#private">Private ETH in the app →</a> · <a href="/rewards/#farms">Farms →</a> · <a href="/stats/">Stats →</a>'],
   ];
   const li = ([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`;
   $('#facts').innerHTML = main.map(li).join('');
