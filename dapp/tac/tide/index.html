@@ -17,7 +17,7 @@
 <script src="/front-route.js?cb=5a218129"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/front/wallet.css?cb=044f2af8" as="style">
-<link rel="preload" href="/tac/tide/tide.css?cb=2ef71a92" as="style">
+<link rel="preload" href="/tac/tide/tide.css?cb=184636bb" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=7ea0562e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=700fc26f">
-<link rel="modulepreload" href="/front/main.js?cb=bee5d405">
+<link rel="modulepreload" href="/front/main.js?cb=f33e12c2">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -433,6 +433,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .proof-row { display: grid; justify-items: center; gap: 18px; margin: 60px auto 0; text-align: center; }
 .proof { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 12px 64px; color: var(--mute); text-decoration: none; }
 .proof [data-nums] { display: grid; gap: 6px; font-size: 12px; }
+.proof [data-activity] { flex-basis: 100%; max-width: 52ch; margin: 6px auto 0; font: normal 400 13px/1.5 var(--sans); color: var(--mute); overflow-wrap: anywhere; }
 .proof [data-nums][hidden] { display: none; }
 .proof b { font: 400 44px/1 var(--serif); letter-spacing: -.01em; color: var(--ink); }
 .proof b small { margin-left: 6px; font: 12px var(--mono); letter-spacing: 0; color: var(--mute); }
@@ -3057,7 +3058,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
 <script type="module" src="/chrome.js?cb=a273e46b"></script>
 <!-- chrome:head:end -->
-<link rel="stylesheet" href="/tac/tide/tide.css?cb=2ef71a92">
+<link rel="stylesheet" href="/tac/tide/tide.css?cb=184636bb">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -3332,7 +3333,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <p class="fback" id="hx-fback" hidden></p>
     <div class="proof-row">
       <a class="proof" href="/stats/" title="All stats">
-        <span data-nums><b class="num"><span data-num="tx"><span class="sk" style="--w:4ch"></span></span></b>private transactions</span>
+        <span data-nums><b class="num"><span data-num="tx"><span class="sk" style="--w:4ch"></span></span></b>pool and chain activity
+          <small data-activity></small>
+        </span>
         <span class="lv-usd" hidden><b class="num" id="lv-usd"></b>in the pools</span>
       </a>
       <div class="proof-f">
@@ -3659,7 +3662,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=7ea0562e"></script>
-<script type="module" src="/front/main.js?cb=bee5d405"></script>
+<script type="module" src="/front/main.js?cb=f33e12c2"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=d127d8b3"></script>
 <script type="module" src="/front/coins.js?cb=3ffaeec4"></script>

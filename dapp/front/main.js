@@ -1,5 +1,5 @@
 // preload-later:begin
-for (const u of ["/stats/read.js?cb=465ac0f8","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/stats/read.js?cb=0ad20fb3","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
 const WARM_MODULES = ["/confidential-pool-ux.js?cb=d57f7439","/confidential-deployments.js","/confidential-deployments.generated.js","/json-rpc.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
@@ -4158,7 +4158,7 @@ const STATS = { p: null, at: 0 };
 function readStats() {
   if (STATS.p && Date.now() - STATS.at < 300e3) return STATS.p;
   STATS.at = Date.now();
-  return (STATS.p = Promise.all([import('/stats/read.js?cb=465ac0f8'), fetch(`${API}/stats?network=mainnet&view=front`, { signal: within(20e3) })])
+  return (STATS.p = Promise.all([import('/stats/read.js?cb=0ad20fb3'), fetch(`${API}/stats?network=mainnet&view=front`, { signal: within(20e3) })])
     .then(([{ fromJson }, r]) => (r.ok ? r.text().then(fromJson) : Promise.reject(new Error(`stats ${r.status}`))))
     .catch((e) => { STATS.p = null; throw e; }));
 }
@@ -8858,13 +8858,13 @@ setTimeout(chainYieldKick, 0);
 // pool's own rules add once blocks have landed). Read once the page is idle, through the private route, kept three hours, and shown under each pair in the bands after the
 // story and on the Deposit card's pools. What the pool paid, not a promise. With it, for the Deposit
 // card: what each slot holds (as ETH, half of a pair's liquidity; a slot with no pair in its own units) and the pool's spends so far.
-const TIDEY = { key: 'tacit-tide-yield-v3', ttl: 3 * 3600e3, p: null, v: null, slots: [[4, 'tac', 'TAC', '/tac/tide/'], [1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };      // TAC first: Tacit's own pair
+const TIDEY = { key: 'tacit-tide-yield-v4', ttl: 3 * 3600e3, p: null, v: null, slots: [[4, 'tac', 'TAC', '/tac/tide/'], [1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };      // TAC first: Tacit's own pair
 const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString('en-US'));
 async function tideYieldLoad() {
   const [t, l] = await Promise.all([import('/spx/tide.js?cb=bfccc043'), import('/spx/tide-lp.js?cb=f47d1c89')]);
   if (!(await t.tideLive().catch(() => false))) return null;
   const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), apr = {}, fee = {}, eth = {}, units = {};
-  let ids = TIDEY.slots.map(([id]) => id), spends = 0;
+  let ids = TIDEY.slots.map(([id]) => id), spends = null;
   try { ids = [...new Set([...ids, ...PL.filter((p) => p.at === 'tide').map((p) => p.id)])]; } catch { }      // the Deposit card's pools, declared further down the module
   await Promise.all([...ids.map(async (id) => {
     const slot = slots[id];
@@ -8876,8 +8876,13 @@ async function tideYieldLoad() {
     if (y?.apr > 0) fee[id] = y.apr;
     if (tot) eth[id] = String(tot.worth.eth);
     if (raw) units[id] = String(BigInt('0x' + (String(raw).replace(/^0x/, '').slice(0, 64) || '0')));
-  }), t.nodeGet('/state').then((st) => { const n = Number(st?.json?.nullifiers); if (Number.isSafeInteger(n) && n > 0) spends = n; }, () => {})]);
-  if (!Object.keys(apr).length) return null;
+  }), t.nodeGet('/state').then((st) => { spends = activityCount(st?.json?.nullifiers); }, () => {})]);
+  if (!Object.keys(apr).length) {
+    // The leader can answer even when the yield reads fail.
+    lateActivity('tide', spends, Date.now());
+    plHero();
+    return null;
+  }
   const v = { apr, fee, eth, units, spends, at: Date.now() };
   try { localStorage.setItem(TIDEY.key, JSON.stringify(v)); } catch { }
   return v;
@@ -8885,6 +8890,7 @@ async function tideYieldLoad() {
 function tideYieldShow(v) {
   if (!v?.apr) return;
   TIDEY.v = v;
+  lateActivity('tide', v.spends, v.at);
   fmsPaint();
   try { sfPaint(); } catch { }
 }
@@ -11244,14 +11250,66 @@ function dashWrite() {
 }
 addEventListener('pagehide', () => { if (dashSaveT) dashWrite(); });
 
-const NUMS_KEY = 'tacit-front-nums-v2', NUMS_MS = 15 * 60e3;
-let numsAt = 0, TX_SHOWN = '';                         // the count as last written under "right now": the first screen's line keeps it in step (plHero)
+const NUMS_KEY = 'tacit-front-nums-v4', NUMS_MS = 15 * 60e3;
+let numsAt = 0;
+const activitySources = { link: 'V1 settlements', evm: 'Ethereum pool events', chain: 'Tacit chain spends',
+  alpha: 'Starfish alpha', beta: 'Starfish beta', tide: 'Tide' };
+const activity = {}, activityAt = {};
+function activityCount(value) {
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+// These cumulative counters have different units. A deposit adds a key and
+// a single spend may consume several notes. Preserve each high-water mark.
+function rememberActivity(values, times = {}) {
+  let changed = false;
+  for (const key of Object.keys(activitySources)) {
+    const n = activityCount(values?.[key]);
+    if (n == null || n < activity[key]) continue;
+    const stamp = activityCount(times?.[key]);
+    const at = stamp && stamp <= Date.now() ? stamp : 0;
+    if (n === activity[key] && at <= activityAt[key]) continue;
+    activity[key] = n;
+    activityAt[key] = at;
+    changed = true;
+  }
+  return changed;
+}
+// Merge other tabs' updates before persisting a leader reply between stats polls.
+function lateActivity(key, value, at) {
+  const p = store.get(NUMS_KEY);
+  rememberActivity(p?.v?.txp, p?.v?.txAt);
+  if (!rememberActivity({ [key]: value }, { [key]: at })) return;
+  store.set(NUMS_KEY, { ...p, v: { ...p?.v, txp: { ...activity }, txAt: { ...activityAt } } });
+}
+function poolActivity() {
+  const keys = Object.keys(activity);
+  const total = keys.reduce((sum, key) => sum + activity[key], 0);
+  if (!keys.length || !Number.isSafeInteger(total)) return null;
+  const partial = keys.length < Object.keys(activitySources).length;
+  const detail = Object.entries(activitySources).map(([key, label]) =>
+    label + ' ' + (activity[key]?.toLocaleString('en-US') ?? '—')).join(' · ');
+  const oldest = Math.min(...keys.map(key => activityAt[key]));
+  const age = oldest && oldest <= Date.now()
+    ? 'Oldest reading ' + new Date(oldest).toISOString().slice(0, 16).replace('T', ' ') + ' UTC.'
+    : 'Cached reading time unknown.';
+  return { count: total.toLocaleString('en-US'), partial, detail, age };
+}
+function paintActivity(a) {
+  for (const el of $$('[data-num="tx"]')) el.textContent = a?.count ?? '—';
+  for (const el of $$('[data-activity]')) el.textContent = a
+    ? (a.partial ? 'Partial · ' : '') + a.age + ' ' + a.detail +
+      '. Starfish and Tide count deposit keys and spent note inputs. One payment can use several notes.'
+    : 'Activity unavailable';
+}
 function paintNums(p) {
-  const els = $$('[data-nums]');
-  for (const el of els) el.hidden = !p?.v;
-  if (!p?.v) return;
-  for (const b of $$('[data-num]')) { const all = b.dataset.num === 'tx' ? txAll() : 0; b.textContent = all > 0 ? (TX_SHOWN = all.toLocaleString('en-US')) : p.v[b.dataset.num] ?? '—'; countUp(b); }
-  (window.requestIdleCallback || setTimeout)(() => { const asOf = `As of ${dfmt(new Date(p.at), { dateStyle: 'medium', timeStyle: 'short' })}`; for (const el of els) el.title = asOf; });
+  rememberActivity(p?.v?.txp, p?.v?.txAt);
+  paintActivity(poolActivity());
+  for (const b of $$('[data-num]')) {
+    if (b.dataset.num === 'tx') continue;
+    b.textContent = p?.v?.[b.dataset.num] ?? '—';
+    countUp(b);
+  }
 }
 const LEADER = new Map();
 const leaderState = (base) => {
@@ -11262,45 +11320,39 @@ const leaderState = (base) => {
   p.catch(() => { if (LEADER.get(base)?.p === p) LEADER.delete(base); });
   return p;
 };
-async function chainSpendsRead() {
-  if (!chainOn()) return 0;
-  const n = Number((await leaderState(TACIT_CHAIN_PAGE.leader.replace(/\/$/, '')))?.spends);
-  return Number.isSafeInteger(n) && n > 0 ? n : 0;
-}
-// A Starfish leader's spends so far: its notes' nullifiers, which is how the Starfish tracker counts a spend (tracker-core.js spendsOf). One small
-// GET of the leader's /state (the same aggregate read the Starfish page makes, no address in it), cached for 20 s with the chain leader's.
-const STARFISH_LEADERS = [`${API}/v2-beta`, `${API}/v2`];
-async function starfishSpendsRead(base) {
-  const n = Number((await leaderState(base))?.nullifiers);
-  return Number.isSafeInteger(n) && n > 0 ? n : 0;
-}
-// Every transaction the page tracks, each counted once: the V1 pool's settles, the EVM pool's moves on Ethereum, the TAC rollup's spends, both Starfish
-// leaders' and the Tide Pool's. Each only grows, so a kept figure stands until a read gives a larger one. (SF is declared further down the module.)
-function txAll() {
-  const p = { ...store.get(NUMS_KEY)?.v?.txp }, live = { tide: Number(TIDEY.v?.spends) };
-  try { live.beta = Number(SF.state?.nullifiers); } catch { }
-  for (const [k, n] of Object.entries(live)) if (Number.isSafeInteger(n) && n > (p[k] || 0)) p[k] = n;
-  return Object.values(p).reduce((a, n) => a + (Number(n) > 0 ? Number(n) : 0), 0);
+// An invalid balance must not discard other independently valid readings.
+function unsignedUnits(value) {
+  if (typeof value === 'bigint') return value >= 0n ? value : null;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
 }
 async function loadNums() {
   numsAt = Date.now();
-  const [r, onChain, beta, alpha] = await Promise.all([readStats(), chainSpendsRead().catch(() => 0), ...STARFISH_LEADERS.map((b) => starfishSpendsRead(b).catch(() => 0))]);
-  if (!r?.at) throw new Error('no reading');
-  const v = { ...store.get(NUMS_KEY)?.v };
-  if (r.eth) v.tnow = fmt(BigInt(r.eth.held), 18, 1);
-  // what the V1 pools hold (wei), for the first screen's total: the V1 pool's ETH, and the EVM pool's on Ethereum
-  const evm = (r.dev || []).find((x) => Number(x.chain) === 1);
-  if (r.eth || evm?.bal != null) v.held = { v1: r.eth ? String(BigInt(r.eth.held)) : v.held?.v1 || '0', evm: evm?.bal != null ? String(BigInt(evm.bal)) : v.held?.evm || '0' };
-  if (r.link) {
-    // Every source only grows, so a read that failed (0) keeps its last good figure rather than letting the total fall back and count down.
-    const was = v.txp || {}, now = { link: Number(r.link.settles) || 0, chain: onChain, beta, alpha, evm: Number(evm?.moves) || 0, tide: Number(TIDEY.v?.spends) || 0 };
-    for (const k of Object.keys(now)) now[k] = Math.max(now[k], was[k] || 0);
-    v.txp = now;
-    v.tx = Object.values(now).reduce((a, b) => a + b, 0).toLocaleString('en-US');
-  }
-  if (r.btc) v.cusd = fmt(r.btc.borrowed, 8, 0);
+  const chainBase = chainOn() ? TACIT_CHAIN_PAGE.leader.replace(/\/$/, '') : null;
+  const [snapshot, chain, beta, alpha] = await Promise.all([
+    readStats().catch(() => null),
+    chainBase ? leaderState(chainBase).catch(() => null) : null,
+    leaderState(API + '/v2-beta').catch(() => null), leaderState(API + '/v2').catch(() => null),
+  ]);
+  const r = snapshot?.at ? snapshot : {};
+  const previous = store.get(NUMS_KEY);
+  const v = { ...previous?.v };
+  const evm = Array.isArray(r.dev) && r.dev.find((x) => Number(x?.chain) === 1);
+  const v1 = unsignedUnits(r.eth?.held), ethereum = unsignedUnits(evm?.bal), borrowed = unsignedUnits(r.btc?.borrowed);
+  if (v1 != null) v.tnow = fmt(v1, 18, 1);
+  if (v1 != null || ethereum != null) v.held = {
+    v1: v1?.toString() ?? v.held?.v1 ?? '0', evm: ethereum?.toString() ?? v.held?.evm ?? '0',
+  };
+  if (borrowed != null) v.cusd = fmt(borrowed, 8, 0);
+  rememberActivity(v.txp, v.txAt);
+  rememberActivity({ link: r.link?.settles, evm: evm?.moves, chain: chain?.spends,
+    beta: beta?.nullifiers, alpha: alpha?.nullifiers, tide: TIDEY.v?.spends },
+    { link: r.at, evm: r.at, chain: LEADER.get(chainBase)?.at, beta: LEADER.get(API + '/v2-beta')?.at,
+      alpha: LEADER.get(API + '/v2')?.at, tide: TIDEY.v?.at });
+  v.txp = { ...activity };
+  v.txAt = { ...activityAt };
   if (r.pts) v.pts = Number(r.pts.participants).toLocaleString('en-US') + (r.pts.full ? '+' : '');
-  const p = { at: r.at, v };
+  const p = { at: r.at ?? previous?.at, v };
   store.set(NUMS_KEY, p);
   paintNums(p);
   plHero();
@@ -11438,12 +11490,12 @@ function plStats() {
   const kept = store.get(NUMS_KEY)?.v?.held;
   let old = 0;
   try { if (kept && px.eth) old = (Number(BigInt(kept.v1 || 0)) + Number(BigInt(kept.evm || 0))) / 1e18 * px.eth; } catch { }
-  return { by, sums, all: sums.sf + sums.tide + old, spends: txAll() };
+  return { by, sums, all: sums.sf + sums.tide + old, activity: poolActivity() };
 }
 const plGain = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
 const plApr = (a) => (a < 0.1 ? '<0.1%' : a < 10 ? `${a.toFixed(1)}%` : `${Math.round(a).toLocaleString('en-US')}%`);
 const plChip = (p, s) => (p.at === 'sf' ? (s?.gain ? `+${plGain(s.gain)}` : '') : s?.apr ? `${plApr(s.apr)} a year` : '');      // Starfish: gained since it opened; the Tide Pool: yield a year
-const plSum = (st) => [st.all >= 1000 ? `${usdK(st.all)} in the pools` : '', st.spends > 0 ? `${st.spends.toLocaleString('en-US')} private transactions` : ''].filter(Boolean);
+const plSum = (st) => { const usd = st.all; return [usd >= 1000 ? `${usdK(usd)} in the pools` : '', st.activity ? `Pool and chain activity · ${st.activity.count}${st.activity.partial ? ' (partial)' : ''}` : ''].filter(Boolean); };
 // What is known of each pool, in the card's words. A figure not read yet is the one this browser last read (tile.js keeps it six hours), or it is left out, never guessed;
 // and a tab's total waits for all of its pools, so it is not first shown short of one.
 let FIGS_KEPT = '';
@@ -11484,11 +11536,9 @@ function plHero() {
   if (!n) return;
   try {      // HX, SF and the icons are declared further down the module: a read that answers before they are waits for the next
     const st = plStats(), t = plSum(st).join(' · '), usd = $('#lv-usd');
-    if (t && n.textContent !== t) n.textContent = t;
+    if (n.textContent !== t) n.textContent = t;
     if (usd && st.all >= 1000) { usd.textContent = usdK(st.all); usd.parentElement.hidden = false; }
-    // a source that answered after the "right now" count was written (the Tide Pool's) is added there too: one figure in both places
-    const tx = st.spends > 0 ? st.spends.toLocaleString('en-US') : '';
-    if (tx && TX_SHOWN && tx !== TX_SHOWN) { TX_SHOWN = tx; for (const b of $$('[data-num="tx"]')) b.textContent = tx; }
+    paintActivity(st.activity);
     // the farm's row stands from the first paint, so nothing moves when its rate is read, and goes only when the season says the farm is over
     const f = heroFarm(), row = $('#hero-farm');
     if (row) { if (f) $('#hero-farm-n').textContent = `${plApr(f.apr)} a year in points`; row.hidden = !f && !!LPS2.lp && lpPerUsd(LPS2.lp, 1) == null; }
@@ -11513,7 +11563,14 @@ const SF = { state: null, at: 0 };
 function sfRead() {
   if (Date.now() - SF.at < 20e3) return;
   SF.at = Date.now();
-  leaderState(`${API}/v2-beta`).then((st) => { if (st?.pools) { SF.state = st; sfPaint(); fmsPaint(); } }, () => { SF.at = 0; });
+  const base = API + '/v2-beta';
+  leaderState(base).then((st) => {
+    if (st?.pools) {
+      SF.state = st;
+      lateActivity('beta', st.nullifiers, LEADER.get(base)?.at);
+      sfPaint(); fmsPaint();
+    }
+  }, () => { SF.at = 0; });
 }
 function sfReads() { sfPaint(); sfRead(); sfpRead(); tideYieldKick(); }
 const HX = { tab: DEPOSITS_PAUSED || hxSpxPage() ? 'swap' : 'starfish', flow: DEPOSITS_PAUSED ? null : 'shield', v1: hxSpxPage() || hxV1Kept(), sfa: 'eth', sfp: '', sfAmt: '', sfMore: false, mode: 'swap', from: 'ether', pool: 'precision', lp: false, dir: 'in', send: 'eth', amt: '', rcpt: '', draft: null, seq: 0, q: null,
