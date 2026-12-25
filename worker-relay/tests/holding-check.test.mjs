@@ -216,14 +216,16 @@ try {
   {
     // a whole fold is read a page at a time, and other work runs between pages
     const s = make('e.db', { cfg: { checkPage: 50 } });
-    let between = 0;
-    const tick = setInterval(() => { between += 1; }, 0);
+    // whatever else is waiting for a turn of the event loop gets one between pages (counted in turns, not in time: a fast machine reads the pages in a few ms)
+    let between = 0, waiting = true;
+    const other = () => { if (waiting) { between += 1; setImmediate(other); } };
+    setImmediate(other);
     await s.turn(lastBlock);
-    clearInterval(tick);
+    waiting = false;
     assert.equal(s.store.loadHoldingVerified(CHAIN), lastBlock);
     assert.equal(s.rows, chain.length);
     assert.equal(s.pages, Math.floor(chain.length / 50) + 1);
-    assert.ok(between >= 5, `timers ran while the ${s.pages} pages were read (${between})`);
+    assert.ok(between >= s.pages - 1, `other work had a turn between the ${s.pages} pages (${between} turns)`);
     const same = make('f.db', { cfg: { checkPage: 7 } });
     await same.turn(cut(0.5)); await same.turn(lastBlock);
     assert.equal(same.store.loadHoldingVerified(CHAIN), lastBlock, 'whatever the page, the same events are folded');
