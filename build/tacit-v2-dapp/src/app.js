@@ -562,7 +562,8 @@ export function mountApp(ctx) {
   setInterval(() => { if (!document.hidden && tab === 'settings' && $('d-force').open) renderForce(); }, 1000);
   setInterval(() => { if (!document.hidden) verify(); }, 300000);
   let lastKey = null;
-  const sync = () => { const k = S.key?.v2Root ? 'open' : 'closed'; $('p-activity')?.classList.toggle('closed', k === 'closed'); document.body.dataset.open = k === 'open' ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = null; W.swapsAt = 0; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
+  // (keyed on the account itself: what was read for one account is never shown under another)
+  const sync = () => { const k = S.key?.v2Root || null; $('p-activity')?.classList.toggle('closed', !k); document.body.dataset.open = k ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = R.short = R.fresh = R.publishedNow = R.err = null; R.qr = ''; W.swapsAt = 0; W.swaps = []; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
   // Fees and spends come from a leader. With none switched on the card would blame "the node": say what is true, and give a one-click way to switch the house leader on.
   const NEUTRAL = 'Fees come from a leader. Turn one on.';
   const leaderOn = () => settings.leaders.find((l) => l.on);

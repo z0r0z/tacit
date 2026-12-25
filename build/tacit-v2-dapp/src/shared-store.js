@@ -128,9 +128,10 @@ export async function openSealed(root) {
   const label = new TextEncoder().encode('tacit-v2-dapp seal v1');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([...label, ...raw])));
   const name = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([...digest, 1])));
+  const key = await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  // the name and its key change together: a write between the two would seal under another account's entry
   sealName = SEALED + Array.from(name.slice(0, 12), (b) => b.toString(16).padStart(2, '0')).join('');
-  sealKey = await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-  seen = new Map();
+  sealKey = key; seen = new Map();
   state = 'sealed';
   await seal().catch(sealFailed);
   return state;

@@ -261,11 +261,15 @@ configureV2Wallet({
   signTypedData: async (typed, who) => (await onEthereum()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
 });
 
+// Which choice of account is the latest: 24 words opened while the wallet is still asking must not be swapped out by its late answer
+let choice = 0;
 async function open({ signal, onStep } = {}) {
+  const mine = ++choice;
   if (!(await hostOk())) throw NOT_HERE();
   const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
+  if (mine !== choice) return;
   S.key = { mode: 'eth', v2Root: root };
   const kept = await openSealed(root).catch(() => 'memory');
   if (kept === 'opener') say('Another page opened this one and can reach it, so your wallet\'s records are kept only while this page is open. Open the file in a tab of its own to keep them.');
@@ -276,6 +280,7 @@ async function openPhrase({ start } = {}) {
   if (!(await hostOk())) { say('Cancelled. Nothing was opened.'); return false; }
   const got = await askPhrase({ start });
   if (!got) return false;
+  choice++;
   S.key = { mode: 'phrase', v2Root: got.root };
   const kept = await openSealed(got.root).catch(() => 'memory');
   if (kept === 'opener') say('Another page opened this one and can reach it, so your records are kept only while this page is open. Open the file in a tab of its own to keep them.');
@@ -345,7 +350,8 @@ function paint() {
   // the header button: Connect wallet, then Sign to open, then the connected address with a dot (pressing it offers to disconnect)
   const cb = $('connect'), open = !!S.key?.v2Root;
   cb.classList.toggle('is-on', open);
-  if (open) { const d = document.createElement('i'), t = document.createElement('span'); d.className = 'cdot'; d.setAttribute('aria-hidden', 'true'); t.textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : 'Phrase account'; cb.replaceChildren(d, t); cb.title = 'Open. Press to close it.'; cb.setAttribute('aria-label', S.address ? `Connected as ${S.address}. Press to disconnect.` : 'Opened with a recovery phrase. Press to close it.'); }
+  // (a phrase account is not its paying wallet, whose address is not shown as the account's)
+  if (open) { const d = document.createElement('i'), t = document.createElement('span'), phrase = S.key.mode === 'phrase'; d.className = 'cdot'; d.setAttribute('aria-hidden', 'true'); t.textContent = !phrase && S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : 'Phrase account'; cb.replaceChildren(d, t); cb.title = 'Open. Press to close it.'; cb.setAttribute('aria-label', !phrase && S.address ? `Connected as ${S.address}. Press to disconnect.` : 'Opened with a recovery phrase. Press to close it.'); }
   else {
     if (S.address) cb.textContent = 'Sign to open';
     else { const w = document.createElement('span'); w.className = 'wide'; w.textContent = ' wallet'; cb.replaceChildren('Connect', w); }
