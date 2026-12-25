@@ -274,6 +274,7 @@ export function mountApp(ctx) {
     // the chips and the button are drawn once per choice; the price line and the swaps line change in place, so a press on a chip is never lost to a redraw
     const frame = `<span class="k-small">Receive as</span><div class="out-chips" role="group" aria-label="Receive as">${outOpts().map((x) => `<button type="button" data-out="${x.key}" aria-pressed="${x.key === W.out}"${x.live ? '' : ' disabled title="Coming with its zap"'}>${x.logo ? `<svg aria-hidden="true"><use href="#${x.logo}"/></svg>` : ''}${esc(x.symbol)}</button>`).join('')}</div>${c ? `<p class="hint" data-out-line></p><button type="button" class="v2-go out-go" data-out-go>Withdraw as ${esc(c.symbol)}</button>` : ''}<div data-out-wait></div>`;
     if (box.dataset.frame !== frame) { box.dataset.frame = frame; box.innerHTML = frame; }
+    loadSwaps();
     const goOutBtn = box.querySelector('[data-out-go]'); if (goOutBtn) goOutBtn.disabled = !!st.busy;
     const lineEl = box.querySelector('[data-out-line]'); if (lineEl && lineEl.textContent !== line) lineEl.textContent = line;
     const waitEl = box.querySelector('[data-out-wait]'); if (waitEl && waitEl.innerHTML !== waiting) waitEl.innerHTML = waiting;
@@ -332,10 +333,11 @@ export function mountApp(ctx) {
     } catch { /* none */ }
     W.swapsReading = false;
     renderSwaps();
+    if (tab === 'withdraw') renderOut();
   }
   function renderSwaps() {
     const el = $('p-swaps'); if (!el) return;
-    el.innerHTML = `<div class="swap-tools"><button type="button" class="link" data-swap-tool="recover">Recover swaps</button><button type="button" class="link" data-swap-tool="backup">Back up swaps</button><button type="button" class="link" data-swap-tool="restore">Restore a backup</button></div>` + (W.toolNote ? `<p class="hint swap-note" role="status">${esc(W.toolNote)}</p>` : '') + (W.swaps.length ? `<p class="k">Swaps to finish</p>${W.swaps.map((r) => `<div class="swap-row"><span>${esc(r.note)}, ${esc(formatValue(r.dai))} ${r.sym}: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? `time ran out, take the ${r.sym} back` : r.state === 'short' ? 'the escrow holds less than the swap needs' : 'waiting for its block'}</span>${r.state === 'ready' || r.state === 'refundable' ? `<button type="button" class="pill" data-swap="${esc(r.escrow)}" data-act="${r.state === 'ready' ? 'run' : 'refund'}">${r.state === 'ready' ? 'Finish swap' : 'Refund'}</button>` : ''}</div>`).join('')}` : W.swapsReading ? '<p class="hint" role="status">Reading your swaps…</p>' : `<p class="hint">${binding() ? 'No swaps to finish.' : 'Sign in to see your swaps.'} A withdrawal received as another coin waits here for its last step.</p>`);
+    el.innerHTML = `<div class="swap-tools"><button type="button" class="link" data-swap-tool="recover">Recover swaps</button><button type="button" class="link" data-swap-tool="backup">Back up swaps</button><button type="button" class="link" data-swap-tool="restore">Restore a backup</button></div>` + (W.toolNote ? `<p class="hint swap-note" role="status">${esc(W.toolNote)}</p>` : '') + (W.swaps.length ? `<p class="k">Swaps to finish</p>${W.swaps.map((r) => `<div class="swap-row"><span>${esc(r.note)}, ${esc(formatValue(r.dai))} ${r.sym}: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? `time ran out, take the ${r.sym} back` : r.state === 'short' ? 'the escrow holds less than the swap needs' : 'waiting for its block'}</span>${r.state === 'ready' || r.state === 'refundable' ? `<button type="button" class="pill" data-swap="${esc(r.escrow)}" data-act="${r.state === 'ready' ? 'run' : 'refund'}"${st.busy ? ' disabled' : ''}>${r.state === 'ready' ? 'Finish swap' : 'Refund'}</button>` : ''}</div>`).join('')}` : W.swapsReading ? '<p class="hint" role="status">Reading your swaps…</p>' : `<p class="hint">${binding() ? 'No swaps to finish.' : 'Sign in to see your swaps.'} A withdrawal received as another coin waits here for its last step.</p>`);
   }
   function saveSwapsFile(text) {
     const a = document.createElement('a');
@@ -376,7 +378,7 @@ export function mountApp(ctx) {
     note: `With its details on Ethereum you can finish or refund this swap from any browser with your wallet alone. It costs one small transaction from your connected account, and that links your account to ${to} in public. Keep in this browser instead saves the details here and in a backup file.` });
   async function runSwap(escrow, act) {
     const b = binding(); if (!b || st.busy) return;
-    st.busy = true;
+    st.busy = true; renderSwaps();
     try {
       const row = (await b.intents()).find((x) => x.escrow === escrow);
       if (!row) throw new Error('This swap is not kept in this browser. Nothing was sent.');
@@ -387,7 +389,7 @@ export function mountApp(ctx) {
       if (r?.outcome === 'mined') await b.intentMark(escrow, 'done');
       say(r?.outcome === 'mined' ? (act === 'refund' ? 'Refunded.' : 'Swapped. Your coin is at the address you named.') : (act === 'refund' ? 'Refund sent. It completes once it confirms.' : 'Swap sent. Your coin arrives once it confirms.'));
       W.swapsAt = 0;
-    } catch (e) { say(String(e?.message || e)); } finally { st.busy = false; loadSwaps(); }
+    } catch (e) { say(String(e?.message || e)); } finally { st.busy = false; renderSwaps(); loadSwaps(); }
   }
   OUT.addEventListener('click', (e) => {
     const o = e.target.closest('[data-out]'); if (o && !o.disabled) { W.out = o.dataset.out; W.quote = null; renderOut(); return; }

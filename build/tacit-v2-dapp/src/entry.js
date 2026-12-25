@@ -386,8 +386,10 @@ function paint() {
 function deviceData() {
   const ls = globalThis.localStorage, keys = [];
   for (let i = 0; ls && i < ls.length; i++) { const k = ls.key(i); if (/^tacit-v2-/.test(k)) keys.push(k); }
-  const open = keys.filter((k) => /^tacit-v2-(pending|intents|exodus-payout):/.test(k) && (() => { try { const v = JSON.parse(ls.getItem(k)); return Array.isArray(v) ? v.some((r) => !/landed|done|refunded|finished/i.test(String(r?.status || ''))) : !!v; } catch { return true; } })());
-  return { keys, open };
+  // how many unfinished spends and swaps a key holds (one key holds all of an account's)
+  const unfinished = (k) => { try { const v = JSON.parse(ls.getItem(k)); return Array.isArray(v) ? v.filter((r) => !/landed|done|refunded|finished/i.test(String(r?.status || ''))).length : v ? 1 : 0; } catch { return 1; } };
+  const open = keys.filter((k) => /^tacit-v2-(pending|intents|exodus-payout):/.test(k) && unfinished(k) > 0);
+  return { keys, open, count: open.reduce((n, k) => n + unfinished(k), 0) };
 }
 function clearDevice(all) {
   const ls = globalThis.localStorage, { keys } = deviceData();
@@ -402,13 +404,13 @@ function backupFile() {
   a.download = `tacit-v2-records-${Date.now()}.json`; document.body.append(a); a.click(); a.remove();
 }
 function disconnectSheet() {
-  const { open } = deviceData();
+  const { open, count } = deviceData();
   // the same sheet as every other question the page asks: a dialog, closed by Cancel, Escape or a press outside it
   const sheet = document.createElement('dialog'); sheet.className = 'review';
   const box = document.createElement('div'); box.className = 'rbox';
   const p = document.createElement('h2'); p.className = 'rtitle'; p.textContent = 'Disconnect and clear this device?';
   const fine = document.createElement('p'); fine.className = 'rnote';
-  fine.textContent = open.length ? `Your activity list is cleared. ${open.length} record${open.length === 1 ? '' : 's'} of spends or swaps not finished yet ${open.length === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
+  fine.textContent = open.length ? `Your activity list is cleared. ${count} record${count === 1 ? '' : 's'} of spends or swaps not finished yet ${count === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
   const lab = document.createElement('label'); lab.className = 'rnote';
   const all = document.createElement('input'); all.type = 'checkbox';
   lab.append(all, ' Also clear unfinished spends, swaps and refund boxes (saved to a file first; Settings → Swaps → Restore a backup reads it back)');
