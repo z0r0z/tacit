@@ -135,7 +135,7 @@ try {
   await page.click('.kcs [data-kind="milady"]');
   await page.waitForFunction(() => /builds up/.test(document.querySelector('#cards .mk-chart')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
   const e = await cells();
-  ok(e['Last sale'] === '– | none yet' && e['24 h'] === '0 sold' && e['7 days'] === '0 sold', `Milady: nothing sold is said as nothing (${JSON.stringify(e)})`);
+  ok(e['Last sale'] === '– | none yet' && !('24 h' in e) && !('7 days' in e), `Milady: a window in which nothing sold is not a figure, and the last sale says there was none (${JSON.stringify(e)})`);
   ok(/builds up hour by hour/.test(await text('#cards .mk-chart')) && await page.locator('#cards .mk-plot').count() === 0, 'a history that is not there yet says it builds up hour by hour (503), and draws no chart');
   // ---- a collection with only three hours of history: one quiet line that says it is still filling ----
   await page.click('.kcs [data-kind="zorgz"]');
@@ -144,7 +144,7 @@ try {
   // ---- Zorgified and the Zombis share a contract: each has its own floor, count, sales and history ----
   await page.click('.kcs [data-kind="zorgified"]');
   const g = await cells(), gn = await page.evaluate(() => document.querySelector('.kcs [data-kind="zorgified"] small').textContent);
-  ok(g.Listed === `${gn} | 4 sold in all` && g['7 days'] === '0 sold' && /^0\.05 ETH \| 13 days ago/.test(g['Last sale']), `Zorgified has its own count and its own sales (${JSON.stringify(g)})`);
+  ok(g.Listed === `${gn} | 4 sold in all` && !('7 days' in g) && /^0\.05 ETH \| 13 days ago/.test(g['Last sale']), `Zorgified has its own count and its own sales, and no figure for a week in which nothing sold (${JSON.stringify(g)})`);
   await page.waitForFunction(() => /2 points so far/.test(document.querySelector('#cards .mk-chart')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
   ok(asked.includes(`history ${ZOMBI} 7 zorgified`) && /2 points so far/.test(await text('#cards .mk-chart')), 'and a floor history of its own, never the Zombis\'');
   await page.click('.kcs [data-kind="all"]');

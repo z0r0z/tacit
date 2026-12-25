@@ -40,7 +40,7 @@ function panel(send = async () => { throw Error('down'); }) {
     'const receipts = receiptPanel(root); ({ receipts, buyPanel, chainPanel })';
   const ui = runInNewContext(script, {
     document, root, C, route, shopReceipt, openShopReceipt, checkShopReceipt, amountText, keccak: async () => hash,
-    renderModal() {}, esc: String, full: String, TAC_MARK: '', LOCK_SM: '', LOCK: '', PATH: '', cardName: () => 'card',
+    renderModal() {}, esc: String, full: String, TAC_MARK: '', SHIELD_SM: '', SHIELD: '', PATH: '', cardName: () => 'card',
     sideNow: () => 'private', wayNow: () => 'private', waysHere: () => [['private', 'ETH', '']], panelWords: () => ({}),
   });
   return { ...ui, C, calls, root, check: root.querySelector('[data-check]'), result: root.querySelector('[data-result]'),

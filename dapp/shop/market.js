@@ -1,10 +1,10 @@
 // The shop's market view, the page's side: the strip over the shelf (floor, best offer, last sale, what is listed and what sold, with the floor's week as a line), the floor's history
 // as a chart with the sales on it and what traded under it, every collection side by side, and a card's sale price in its history. What it shows is worked out in shop/market-core.js
 // and shop/book-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history, and the sales feed the page already reads.
-import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=a1e11596';
+import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=67019250';
 import { floorBest } from '/shop/offers.js?cb=ebd435cc';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
-import { barsOf, pctOver } from '/shop/book-core.js?cb=f5d27e9a';
+import { barsOf, pctOver } from '/shop/book-core.js?cb=ad0114f0';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -109,7 +109,8 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     return cell('Last sale', money(row.last.price, row.last.eth), `${esc(agoText(row.last.at))}${v ? ` · ${esc(v.text.replace(' vs floor', ''))}` : ''}`, v ? 'The last sale against the cheapest listing now, in the same currency' : '');
   }
   const volOf = (t) => [t.tac !== DASH ? `${t.tac} TAC` : '', t.eth !== DASH ? `${t.eth} ETH` : ''].filter(Boolean).join(' + ');
-  const winCell = (label, win) => { const t = windowText(win); return t.none || t.count === DASH ? cell(label, t.none ? '<span class="q">0 sold</span>' : NONE) : cell(label, `${esc(t.count)} sold`, esc(volOf(t))); };
+  // a window of time is a figure when something sold in it: a count of zero is not news (the last sale says when the last one was), so its cell is left out and the strip closes up
+  const winCell = (label, win) => { const t = windowText(win); return t.none || t.count === DASH ? '' : cell(label, `${esc(t.count)} sold`, esc(volOf(t))); };
   // the floor's week as a small line beside the figures: a way into the chart
   function sparkFor(row) {
     const h = M.hist[histKey(row, 7)], ps = h?.points ? withFloors(pickPoints(h.points, 7, nowSec())) : [];
