@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<link rel="preload" href="/front-route.js?cb=de4d37a0" as="script" fetchpriority="high">
+<link rel="preload" href="/front-route.js?cb=06ee3f60" as="script" fetchpriority="high">
 <script type="module" src="/px-strip.js?cb=390d3995" async fetchpriority="high"></script>
 <link rel="preload" href="/front/wallet.css?cb=88825a7e" as="style">
 <link rel="preload" href="/tac/tide/tide.css?cb=2ef71a92" as="style">
@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=c4ccf9ef">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=d7a2c848">
-<link rel="modulepreload" href="/front/main.js?cb=3cca1d48">
+<link rel="modulepreload" href="/front/main.js?cb=a0f730cc">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -108,12 +108,12 @@
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/spx/tide-open.js?cb=3ee5519d">
-<link rel="modulepreload" href="/spx/tide.js?cb=3f408190">
-<link rel="modulepreload" href="/private-route.js?cb=f1dd6e36">
-<link rel="modulepreload" href="/json-rpc.js?cb=03f17406">
+<link rel="modulepreload" href="/spx/tide-open.js?cb=f7f9d3e1">
+<link rel="modulepreload" href="/spx/tide.js?cb=8d83286f">
+<link rel="modulepreload" href="/private-route.js?cb=417ff54f">
+<link rel="modulepreload" href="/json-rpc.js?cb=e832415e">
 <link rel="modulepreload" href="/spx/tide-lp.js?cb=f214914c">
-<link rel="modulepreload" href="/spx/tide-lp-ui.js?cb=6c12c79e">
+<link rel="modulepreload" href="/spx/tide-lp-ui.js?cb=2ca7104a">
 <link rel="modulepreload" href="/pool-v2/root.js">
 <link rel="modulepreload" href="/sealed-request.js?cb=274657ce">
 <!-- preload:end -->
@@ -2700,7 +2700,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 </style>
 <!-- where this address leads, and what the page looks like at its first paint. It blocks, so it is asked for first of all (the top of the head) and stands here, after the
      page's own styles: they are read while it is on its way, where at the top the whole page waited for it. It stays before the two sheets it lets in -->
-<script src="/front-route.js?cb=de4d37a0"></script>
+<script src="/front-route.js?cb=06ee3f60"></script>
 <!-- two sheets the first paint does not wait for: the wallet's sheets (shut until asked for), and the swap card's parts, which the hero tile is drawn with (after the page's
      own styles). Each is asked for early and applied as soon as it is here (front-route.js) -->
 <link rel="stylesheet" href="/front/wallet.css?cb=88825a7e" media="print">
@@ -3317,7 +3317,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><b>Exit</b><span>to ETH, TAC or LP, at any account</span></li>
       </ul>
       <div class="tt-hold" id="tac-tide-hold" role="status"><b>Opening the pool</b><span>Reading the Tide Pool from Ethereum…</span><i aria-hidden="true"></i></div>
-      <script type="module" async src="/spx/tide-open.js?cb=3ee5519d"></script>
+      <script type="module" async src="/spx/tide-open.js?cb=f7f9d3e1"></script>
       <script src="/tac/tide/tac-wait.js?cb=10a2e38b" defer></script>
     </div>
     <div class="hero-go">
@@ -3663,7 +3663,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=c4ccf9ef"></script>
-<script type="module" src="/front/main.js?cb=3cca1d48"></script>
+<script type="module" src="/front/main.js?cb=a0f730cc"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=2519f22d"></script>
 <script type="module" src="/front/coins.js?cb=e10067bb"></script>
