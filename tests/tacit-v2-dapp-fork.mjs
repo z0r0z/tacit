@@ -319,7 +319,7 @@ W.configure({
 });
 W.setScanner(async () => ({ incoming: [] }));
 W.setSpender(async (_w, _asset, _value, escrow, opts) => { await opts.beforePost?.(); return { id: 'fork-stand-in', escrow }; });
-const fakeWallet = { shortAddress: () => 'f0f0f0f0', height: () => 0 };
+const fakeWallet = { shortAddress: () => 'f0f0f0f0', height: () => 0, balance: () => 1n << 62n };
 const UNIT = 10n ** 10n, outs = [];
 // ETH is paid to a fresh address, so the gas the Finish swap costs the connected wallet does not blur what arrived
 const ETH_TO = '0x' + '5a'.repeat(20);

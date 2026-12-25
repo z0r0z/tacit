@@ -2721,7 +2721,8 @@ async function importIntents(wallet, text) {
 async function recoverIntents(wallet, { addresses = [] } = {}) {
   const c = requireCalls(), short = wallet.shortAddress();
   if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read Ethereum logs, so it cannot look for your swaps.');
-  const mine = new Set([owner(), ...addresses].filter((a) => /^0x[0-9a-f]{40}$/i.test(String(a || ''))).map((a) => String(a).toLowerCase()));
+  let me = null; try { me = owner(); } catch { /* a recovery-phrase account with no wallet connected: the typed address alone */ }
+  const mine = new Set([me, ...addresses].filter((a) => /^0x[0-9a-f]{40}$/i.test(String(a || ''))).map((a) => String(a).toLowerCase()));
   const logs = await cfg.getLogs({ address: c.calls, topics: [ANNOUNCED_TOPIC], fromBlock: `0x${CALLS_BORN_BLOCK.toString(16)}`, toBlock: 'latest' });
   const rows = intentsReadWhole(short), found = [];
   for (const l of logs || []) {
@@ -2811,6 +2812,8 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   const { terms } = await poolTerms(wallet, Number(asset));
   const value = BigInt(amount);
   if (value <= 0n || value >= 1n << 64n) throw new Error('Enter an amount between zero and the largest this wallet can send.');
+  // asked before anything is reviewed or saved (the spend checks it again, with the fee)
+  if (terms.bought(value, 0n) > BigInt(wallet.balance(Number(asset)))) throw said(`That is more than your private ${tokenName(asset)}. Nothing was sent.`);
   const proceeds = BigInt(terms.paidOut(terms.bought(value, 0n)));   // what the exit pays at the rate read now, in units
   // The router runs an intent only when its escrow holds at least `intent.amount` (else it reverts NotFunded until the deadline, or the exit asset is refunded early), and the exit pays at the
   // rate of the block it lands in, not the rate read here: the endpoints that were read may differ by POOL_AGREE_BPS (the dearest is taken), and a rate that moves, or a rounding unit, would make an
@@ -2838,33 +2841,39 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
-  const short = wallet.shortAddress();
-  const rows = intentsReadWhole(short).filter((r) => r.escrow !== escrow);
+  const short = wallet.shortAddress(), before = intentsReadWhole(short);
+  const earlier = before.some((r) => r.escrow === escrow);   // an earlier try of this same intent may still be on its way: its row is never forgotten
+  const rows = before.filter((r) => r.escrow !== escrow);
   rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
   const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
   if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');
-  // The intent is also published on Ethereum before the spend is sent (the router's `announce`, which moves nothing), so it can be recovered from
-  // the chain with the wallet alone if this browser's copy is lost: an escrow cannot be refunded without its intent. Sent from the connected
-  // account, the announcement links that account to the intent's addresses; when they differ, `options.publishIntent({ to, refund })` decides
-  // (true: publish; false: keep only this browser's copy), and with no such answer the copy is kept here only.
-  const me = String(owner() || '').toLowerCase(), linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
-  let publish = options.announce;
-  if (publish == null) publish = !linked ? true : typeof options.publishIntent === 'function' ? await options.publishIntent({ to: intent.to, refund: intent.refund, escrow }) : false;
-  // published once the exit's proof is made (a proof that cannot be built pays for no announcement), and before the leader is asked for it
-  let published = false;
-  const publishNow = async () => {
-    if (publish !== true || published) return;   // a proof the leader refuses for its size is made again: the intent is published once
-    published = true;
-    // nothing has gone to the escrow yet, so a failure here forgets the row: a row with no exit behind it would show a swap that never started
-    const forget = () => { try { intentsWrite(short, intentsReadWhole(short).filter((r) => r.escrow !== escrow)); } catch {} };
-    let hash;
-    try { hash = sentHash(await sendTx({ to: c.calls, data: intentCall('announce', intent), value: 0n, label: 'Publish the swap details on Ethereum, so they can be recovered' })); }
-    catch (e) { forget(); throw said(/cancel|reject|denied/i.test(String(e?.message || e)) ? 'You cancelled publishing the swap details. Nothing was sent.' : 'The swap details could not be published on Ethereum. Nothing was sent.', { cause: e }); }
-    if (await txOutcome(hash) === 'reverted') { forget(); throw said('Ethereum refused the transaction publishing the swap details. Nothing was sent.'); }
-    intentMark(short, escrow, 'announced');
-  };
-  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: null, beforePost: publishNow });
-  return { ...posted, intent, escrow, published: publish === true };
+  // Nothing can reach the escrow until the proven spend is handed to `announce`, which keeps its bytes for a resend or a forced post. A failure before
+  // that (no balance, a proof that could not be made, a cancelled transaction) forgets the row, or it would show a swap that never started. After that it stays.
+  let handedOver = false;
+  const forget = () => { if (handedOver || earlier) return; try { intentsWrite(short, intentsReadWhole(short).filter((r) => r.escrow !== escrow)); } catch {} };
+  try {
+    // The intent is also published on Ethereum before the spend is sent (the router's `announce`, which moves nothing), so it can be recovered from
+    // the chain with the wallet alone if this browser's copy is lost: an escrow cannot be refunded without its intent. Sent from the connected
+    // account, the announcement links that account to the intent's addresses; when they differ, `options.publishIntent({ to, refund })` decides
+    // (true: publish; false: keep only this browser's copy), and with no such answer the copy is kept here only.
+    let me = ''; try { me = String(owner()).toLowerCase(); } catch { /* a recovery-phrase account with no wallet connected */ }
+    const linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
+    let publish = options.announce;
+    if (publish == null) publish = !linked ? true : typeof options.publishIntent === 'function' ? await options.publishIntent({ to: intent.to, refund: intent.refund, escrow }) : false;
+    // published once the exit's proof is made (a proof that cannot be built pays for no announcement), and before the leader is asked for it
+    let published = false;
+    const publishNow = async () => {
+      if (publish !== true || published) return;   // a proof the leader refuses for its size is made again: the intent is published once
+      published = true;
+      let hash;
+      try { hash = sentHash(await sendTx({ to: c.calls, data: intentCall('announce', intent), value: 0n, label: 'Publish the swap details on Ethereum, so they can be recovered' })); }
+      catch (e) { throw said(/cancel|reject|denied/i.test(String(e?.message || e)) ? 'You cancelled publishing the swap details. Nothing was sent.' : 'The swap details could not be published on Ethereum. Nothing was sent.', { cause: e }); }
+      if (await txOutcome(hash) === 'reverted') throw said('Ethereum refused the transaction publishing the swap details. Nothing was sent.');
+      intentMark(short, escrow, 'announced');
+    };
+    const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: null, beforePost: async () => { await publishNow(); handedOver = true; } });
+    return { ...posted, intent, escrow, published: publish === true };
+  } catch (e) { forget(); throw e; }
 }
 // → { txHash, outcome }: 'mined' once its receipt says so, null when none came in time (the escrow's balance then says where it stands); a revert throws
 async function sendIntent(name, intent, extra = '', label, onSent) {

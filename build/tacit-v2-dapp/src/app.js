@@ -285,6 +285,7 @@ export function mountApp(ctx) {
     if (!n) return say('Enter an amount.');
     if (classifyRecipient(to).kind !== 'ethereum') return say('Enter the Ethereum address (0x…) that should receive the coin.');
     st.busy = true; ctx.paint();
+    let onlyHere = null;   // the escrow of a swap whose details are kept in this browser only
     try {
       const confirm = async (info) => {
         if (info.kind === 'exit-and-call' && info.swap) {
@@ -299,11 +300,15 @@ export function mountApp(ctx) {
         }
         return review({ title: 'Review withdrawal', ok: 'Withdraw', rows: [['Withdraw', `${formatValue(BigInt(info.amount))} ${wsym()}`], ['Fee', `${formatValue(BigInt(info.fee))} ${wsym()}`]] });
       };
-      const r = await b.exitToStable(n, c.key, to, { kind: 'exit-and-call', confirm, publishIntent, onStage: (s) => { if (s === 'sending') say('Making the proof on this device…'); else if (s === 'accepted') say('Sent to the leader. Waiting for it to take the withdrawal into a block…'); } });
-      if (r && r.published === false) b.exportIntents().then(saveSwapsFile).catch(() => {});   // kept here only: the backup file is the other copy
+      const asked = async (x) => { const yes = await publishIntent(x); if (!yes) onlyHere = x.escrow; return yes; };
+      const r = await b.exitToStable(n, c.key, to, { kind: 'exit-and-call', confirm, publishIntent: asked, onStage: (s) => { if (s === 'sending') say('Making the proof on this device…'); else if (s === 'accepted') say('Sent to the leader. Waiting for it to take the withdrawal into a block…'); } });
       say(r?.id ? 'Accepted. When its block lands, finish the swap in Settings → Swaps.' : 'Done.');
       W.swapsAt = 0;
-    } catch (e) { say(String(e?.message || e)); } finally { st.busy = false; ctx.paint(); W.swapsAt = 0; W.swaps = []; loadSwaps(); renderOut(); }
+    } catch (e) { say(String(e?.message || e)); } finally {
+      st.busy = false; ctx.paint(); W.swapsAt = 0; W.swaps = []; loadSwaps(); renderOut();
+      // still kept, so the spend may be on its way (even where it ended in an error): the backup file is the other copy
+      if (onlyHere) b.intents().then((rows) => rows.some((x) => x.escrow === onlyHere) && b.exportIntents().then(saveSwapsFile)).catch(() => {});
+    }
   }
   const DAI_ADDR = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
   async function loadSwaps() {
