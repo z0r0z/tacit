@@ -42,7 +42,7 @@ import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeld
 import { rewardPop } from '/reward-pop.js?cb=a0245442';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { netPicker } from '/net-pick.js?cb=9229f173';
-import { PL, TILE, sfAmount, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, farmText, chipText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=0127b0e7';
+import { PL, TILE, sfAmount, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, farmText, chipText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=04c5697f';
 import { UNBOND_DUST, HARVEST_WORTH, worthHarvesting, unharvested, exitSaid, bFor, aFor, farmManager, farmControllerOf, ladder as xoLadder, feeShort as xoFeeShort } from '/farm-ops.js?cb=c5192cc4';
 import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from '/relay-outcome.js?cb=ad7c898d';
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=4ae8331f';

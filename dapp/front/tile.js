@@ -54,7 +54,7 @@ function pickTab(s, t) {
 export function sfAmount(raw, pool, pay) {
   const v = raw.trim();
   if (!v) return { amount: '' };
-  if (/[^0-9.,]/.test(v)) return { error: 'Enter a positive number using digits and an optional decimal separator. Leave out signs and letters.' };
+  if (/[^0-9.,]/.test(v)) return { error: 'Enter a positive number using digits and an optional decimal separator. Leave out spaces, signs and letters.' };
   if (!/^\d*[.,]?\d*$/.test(v)) return { error: 'Use only one decimal point or comma. Leave out thousands separators.' };
   // Comma-only keyboards can disambiguate three decimal places with a trailing zero.
   if (/^[1-9]\d{0,2},\d{3}$/.test(v)) {
@@ -62,7 +62,7 @@ export function sfAmount(raw, pool, pay) {
   }
   const [whole, fraction = ''] = v.split(/[.,]/);
   if (!/[1-9]/.test(v)) return { error: 'Enter an amount greater than zero or leave it blank.' };
-  if (whole.length > 12) return { error: 'Use at most 12 digits before the decimal point.' };
+  if (whole.length > 12) return { error: 'Use at most 12 digits before the decimal point, including leading zeros.' };
   const places = pay === 'usdc' || pay === 'usdt' ? 6 : isPair(pool) && pay !== 'spx' ? 18 : 8;
   if (fraction.length > places) return { error: `Use at most ${places} decimal places for this deposit.` };
   return { amount: (whole || '0') + (fraction ? '.' + fraction : '') };
