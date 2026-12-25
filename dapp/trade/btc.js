@@ -10,7 +10,8 @@ const TAC_ASSET = { id: TAC, title: 'TAC on Bitcoin', after: 'To sell TAC you ho
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Counted for TAC's own market only (a count with no one in it: what happened, not who), as the trade page counts what the sheet does: a lot checked, and a trade done.
 
-export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange = () => {}, wallet = () => null, asset = TAC_ASSET, purpose = 'trade on Bitcoin', prefer = '', busy = null } = {}) {
+// (`lean`: the page under the sheet already shows the price, the chart and the trades, so the sheet is the trade form and its book alone)
+export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange = () => {}, wallet = () => null, asset = TAC_ASSET, purpose = 'trade on Bitcoin', prefer = '', busy = null, lean = false } = {}) {
   const AID = asset.id;
   // (`busy()`: the page is in the middle of something the key is needed for, which counts as use: the key is not locked for want of a click meanwhile)
   const session = makeBtcSession({ busy, moved: (why) => { session.lock(); meState = null; ctl?.refresh?.({ soft: true }); notify(why); } });
@@ -236,7 +237,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     if (main) { if (prime) await primeWhenReady(prime); return; }
     const mine = overlay({ title: asset.title, wide: true, onClose: () => { if (main === mine) destroy(); } });
     main = mine;
-    const box = document.createElement('div'); box.className = 'bm-skin'; box.innerHTML = '<p class="note">Loading the Bitcoin market…</p>';
+    const box = document.createElement('div'); box.className = lean ? 'bm-skin bm-lean' : 'bm-skin'; box.innerHTML = '<p class="note">Loading the Bitcoin market…</p>';
     mine.body.append(box); host = box;
     try {
       await Promise.all([session.load(), ensureCss()]);
