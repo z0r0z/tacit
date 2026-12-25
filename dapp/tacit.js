@@ -2298,7 +2298,7 @@ async function _routedChainRead(path, init = {}) {
   return m.esploraRead(String(path).replace(/[0-9a-fA-F]{64}/g, (h) => h.toLowerCase()), init);
 }
 // A signed transaction sent through the route (dapp/esplora-route.js esploraBroadcast): the API sends it to the explorers, so none sees this address with it. The txid text, or null when the page sends
-// as before. A road that fails asks the person once whether to send it straight to the API; a "no" throws and nothing was sent (the caller keeps what it signed and sends it again later). A refusal is
+// as before. Declining a fallback stops that direct attempt. Earlier attempts may have reached the relay. An explorer refusal is
 // thrown as `API <status>: <the explorer's words>`, as the direct path throws it.
 async function _broadcastViaRoute(hex) {
   if (NET?.name !== 'mainnet' || _CHAIN_VIA_WORKER || getCustomApiBase()) return null;

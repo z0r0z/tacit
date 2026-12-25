@@ -205,7 +205,7 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 // What a page asks of the relay's API, through the route: the same paths server/sealed-api.mjs carries. A request for one of them goes to a forwarder, sealed to the API's gateway key, and
 // the API answers it as it would a direct one (an answer of its own, an error included, is the answer). A read the road fails to carry (no forwarder answers, or the gateway does not
 // carry the path yet) goes straight to the API, and the road is left alone for a minute: a read names no one. A write (a job's submission, a vote) is never sent straight on its own:
-// the road is tried each time, and when it fails the person is asked (once a visit, by `ask`), as bundlerFetch asks; a "no" sends nothing, fails with "try again", and is not asked
+// the road is tried each time, and when it fails the person is asked (once a visit, by `ask`), as bundlerFetch asks; a "no" prevents a direct retry, reports uncertain delivery, and is not asked
 // again while the road rests. A job submitted twice is one job (its id is a hash of what it holds) and a vote sent twice is one vote, so a write the road dropped after the API had it is
 // safe to send again.
 const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
@@ -223,7 +223,7 @@ const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|arme
   ['GET', /^\/tide-move\/(quote(?:-[234])?|status\/[0-9a-f]{64})$/], ['POST', /^\/tide-move\/complete$/],
   ['GET', /^\/starfish-move\/(quote|quote-eth|quote-dai|quote-wsteth|status\/[0-9a-f]{64})$/], ['POST', /^\/starfish-move\/complete$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
-export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
+export const API_DIRECT_NO = 'No direct request was sent. The private request may still have reached the relay. Check its status before retrying.';
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API
 const NOT_CARRIED = 'this request is not carried on the private route';
 const notCarried = async (r) => r.status === 403 && (await r.clone().json().catch(() => null))?.error === NOT_CARRIED;
@@ -240,8 +240,24 @@ const routedSealed = (name) => (routedMade[name] ||= Promise.all([
 // `readWait`: how long a read is waited on before it counts as the road not answering. `restOnSlow: false`: a read slower than that fails without leaving the road alone for a minute (a slow explorer
 // behind the road is not a road that failed), so one slow read does not switch off every other.
 function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true } = {}) {
-  let skipUntil = 0, agreed = false, declinedUntil = 0;
+  let skipUntil = 0, agreed = false, declinedUntil = 0, asking = null;
+  const consent = () => (asking ||= Promise.resolve().then(() => ask(API_DIRECT_ASK)).then((answer) => {
+    agreed = !!answer;
+    if (!agreed) declinedUntil = now() + RPC_PAUSE_MS;
+    return agreed;
+  }).finally(() => { asking = null; }));
+  const waitForConsent = (signal) => {
+    signal?.throwIfAborted();
+    const decision = consent();
+    if (!signal) return decision;
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      decision.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  };
   return async (url, init = {}) => {
+    init.signal?.throwIfAborted();
     const direct = () => fetchImpl(url, init);
     const u = String(url), base = ROUTE[name]?.url;
     if (!base || !ROUTE[name].gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
@@ -269,7 +285,12 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
       }
     }
     if (read && !named) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
-    if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw Object.assign(new Error(API_DIRECT_NO), { routeDown: true }); }
+    if (!agreed && (now() < declinedUntil || !(await waitForConsent(init.signal)))) {
+      // Keep a refusal quiet while failed writes continue, as before consent was shared.
+      declinedUntil = Math.max(declinedUntil, skipUntil);
+      throw Object.assign(new Error(API_DIRECT_NO), { routeDown: true });
+    }
+    init.signal?.throwIfAborted();
     return direct();
   };
 }
@@ -290,7 +311,7 @@ const ESPLORA_PATHS = [
   ['GET', /^\/chain\/main\/lock\/[0-9a-f]{64}$/],
   // many of those reads in one POST (dapp/esplora-batch.js): a read, so it fails rather than asks when the road does, and waited on for as long as the API gives a batch
   ['POST', /^\/chain\/main\/batch$/, 'read', 50_000],
-  // a signed transaction to broadcast (the API sends it to the explorers): a write, so when the road fails the person is asked before it goes straight to the API, and a "no" sends nothing
+  // a signed transaction to broadcast (the API sends it to the explorers): a write, so when the road fails the person is asked before it goes straight to the API, and a "no" prevents a direct retry
   ['POST', /^\/chain\/main\/broadcast$/],
   // what the wallet reads of the API's own index of Tacit transactions for its coins (the same road, so the API sees a forwarder): a note's history in one answer, and the notes an address holds
   ['POST', /^\/chain\/tac\/ancestry$/, 'read', 40_000],

@@ -63,12 +63,12 @@ export function esploraTacRead(url, init = {}) {
 // null when the page names no API gateway (the page then sends as it did), else a promise of:
 //   - the Response (the explorer's own answer: 200 and the txid, or its status and words), or
 //   - null when the person agreed to send it straight to the public explorers: the caller then sends it the way it did before the route (to the explorers, with the person's IP address).
-// When the road fails the person is asked (`ask`, the browser's confirm by default; with no way to ask the answer is no) whether to send it straight to the API, which then sees the IP address; a "no"
-// sends nothing and throws API_DIRECT_NO. When that call to the API fails too (no answer, 429, a 5xx) they are asked a second time whether to send it straight to the public explorers; a "no" again
-// sends nothing and throws API_DIRECT_NO. A transaction too large for the road (the sealed request holds 64 KiB) is not tried on it: they are asked once, with that said. In every case the caller keeps the
-// signed transaction to send later. A transaction sent twice is one (an explorer answers "already known").
+// Declining the first fallback prevents a direct API call. The private request may already have arrived.
+// After a direct API attempt, declining the second fallback stops only the direct explorer submission.
+// Oversized transactions skip the private route and ask only about explorers. Keep the signed transaction for later.
 export const BROADCAST_DIRECT_ASK = 'The private route is not answering. Send this Bitcoin transaction to the relay directly? The relay will see your IP address with it.';
-export const BROADCAST_EXPLORERS_ASK = 'The relay did not take this Bitcoin transaction. Send it straight to the public Bitcoin explorers? They will see your IP address with it.';
+export const BROADCAST_EXPLORERS_ASK = 'The relay did not confirm this Bitcoin broadcast. Send it straight to the public Bitcoin explorers? They will see your IP address with it.';
+const BROADCAST_EXPLORERS_NO = 'We tried the relay directly. It may have seen your IP address. The broadcast is unconfirmed. We did not send it directly to public explorers.';
 export const BROADCAST_BIG_ASK = 'This Bitcoin transaction is too large for the private route. Send it straight to the public Bitcoin explorers? They will see your IP address with it.';
 export const BROADCAST_BIG_NO = 'This Bitcoin transaction is too large for the private route and was not sent to the public explorers, so nothing was sent.';
 // the most hex characters the road carries (the sealed request holds 65536 bytes, with the method, the path and the quoting around the hex)
@@ -76,7 +76,7 @@ export const BROADCAST_ROAD_MAX_HEX = 65_000;
 const confirmAsk = (text = BROADCAST_DIRECT_ASK) => (typeof globalThis.confirm === 'function' ? !!globalThis.confirm(text) : false);
 export function esploraBroadcaster({ ask = confirmAsk, fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ...opts } = {}) {
   const calls = new WeakMap();   // each send's own record, found by the init it passes down
-  // the road's fallback to the API itself: a call that gets no answer, a 429 or a 5xx did not take the transaction
+  // the road's fallback to the API itself: no answer, a 429 or a 5xx leaves delivery uncertain
   const direct = async (u, i) => {
     const st = calls.get(i);
     try { const r = await fetchImpl(u, i); if (st && (r.status === 429 || r.status >= 500)) st.apiFailed = true; return r; } catch (e) { if (st) st.apiFailed = true; throw e; }
@@ -102,7 +102,7 @@ export function esploraBroadcaster({ ask = confirmAsk, fetchImpl = (u, i) => fet
       try { r = await send(`${ROUTE.api.url}/chain/main/broadcast`, i); } catch (e) { if (!st.apiFailed) throw e; }
       if (!st.apiFailed) return r;
       if (await askExplorers(BROADCAST_EXPLORERS_ASK)) return null;
-      throw new Error(API_DIRECT_NO);
+      throw new Error(BROADCAST_EXPLORERS_NO);
     })();
   };
 }
