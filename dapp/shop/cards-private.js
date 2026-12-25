@@ -27,11 +27,10 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, routeP = null;
   const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
-  // Keep only listing IDs in memory. Closing a dialog or forgetting a receipt cannot undo a submission.
-  const uncertain = new Set();
-  const paymentWarning = id => uncertain.has(id)
-    ? 'Your tETH payment may still settle. Do not pay again. Check your private order receipt and wallet activity before taking further action.'
-    : '';
+  // Keep listing IDs and generic warnings in this page only, even across account switches.
+  const payments = new Map();
+  const paymentWarning = id => payments.get(id) || '';
+  const checkPayment = 'Do not pay again. Check wallet activity and any saved private order receipt.';
   const used = [];                                          // recipients this session has sent a card to
   const ethText = (wei, dp = 6) => amountText(wei, dp);
 
@@ -145,10 +144,16 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     try {
       await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
     } catch (e) {
-      if (!e?.unreachable && !e?.open && !e?.queued && !/settle timed out|status polling for job|relay lost the job|settle held/i.test(e?.message || '')) throw e;
-      uncertain.add(x.id);
+      if (e?.settleResult) {
+        payments.set(x.id, "The tETH payment settled but the emitted memos differ. Keep the note's opening, the chain cannot recover it. " + checkPayment);
+      } else if (e?.broadcastHashes?.length || e?.unreachable || e?.open || e?.queued ||
+          /settle timed out|status polling for job|relay lost the job|settle held|broadcast and possibly still pending/i.test(e?.message || '')) {
+        payments.set(x.id, 'The tETH payment may still settle. ' + checkPayment);
+      } else throw e;
+      used.push(to);
       throw new Error(paymentWarning(x.id));
     }
+    payments.set(x.id, 'The tETH payment settled. Confirm card delivery separately. ' + checkPayment);
     used.push(to);                                       // the address is spent once the box is paid, not before (a failed proof leaves it free to use again)
     const until = Number(order.deadline);
     const arrived = (async () => {

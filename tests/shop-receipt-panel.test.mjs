@@ -1,4 +1,5 @@
 // Exercise the actual panel and dialog renderers without a wallet or a network.
+import { makeConfidentialRelay } from '../dapp/confidential-relay.js';
 import * as cards from '../dapp/shop/cards.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -184,14 +185,14 @@ function privateCheckout(failure) {
   const ux = {
     balance: async () => ({ byAsset: { [cards.TETH_ID]: { notes: [{ value: 10n ** 20n }] } } }),
     quoteOpFee: async () => 1n, quoteUnwrapFee: () => ({ fee: 1n }),
-    async sendUnwrap() { calls.push('pay'); throw failure; },
+    async sendUnwrap() { calls.push('pay'); if (typeof failure === 'function') return failure(); throw failure; },
   };
   const priv = make({
     conn: { W: {} }, esc: String, now: () => 1800000000,
     loadHash: async () => ({ keccak_256: hash }), loadUx: async () => ({ getUx: async () => ux }),
     loadKey: async () => ({ makeKeySession: () => ({ unlocked: true, priv: () => null }) }),
     loadRoute: async () => ({
-      walletRpcFetch: () => async () => Response.json({ result: '0x' + box.slice(2).padStart(64, '0') }),
+      walletRpcFetch: () => async () => Response.json({ result: '0x' + (calls.includes('pay') ? order.recipient : box).slice(2).padStart(64, '0') }),
       apiFetch: () => async () => { calls.push('post'); return Response.json({ ok: true }); },
     }),
   });
@@ -223,5 +224,38 @@ test('a definite proof refusal stays retryable and a switch before submission st
   assert.equal(priv.paymentWarning(x.id), '');
   let valid = true;
   await assert.rejects(buy({ current: () => valid, onOrder() { valid = false; } }), /Account changed/);
+  assert.equal(calls.filter(c => c === 'pay').length, 1);
+});
+
+test('real relay failures retain broadcast uncertainty and settled memo warnings', async () => {
+  const txHash = '0x' + 'ab'.repeat(32);
+  for (const [status, warning] of [
+    [{ status: 'failed', error: 'broadcast and possibly still pending: ' + txHash }, /may still settle/],
+    [{ status: 'failed', error: 'stale root', broadcastHashes: [txHash] }, /may still settle/],
+    [{ status: 'settled', txHash }, /settled.*memos differ.*opening/],
+    [{ status: 'failed', error: 'stale root', broadcastHashes: [] }, null],
+  ]) {
+    const relay = makeConfidentialRelay({ base: 'https://test.invalid', fetchImpl: async () => Response.json(status),
+      checkEmittedMemos: async () => ({ ok: false, mismatched: [{ index: 0 }] }) });
+    const { buy, priv, calls, x } = privateCheckout(async () => {
+      const result = await relay.waitForSettle('job');
+      await relay.verifyEmittedMemos(result, ['leaf'], ['memo']);
+    });
+    await assert.rejects(buy(), warning || /stale root/);
+    assert.equal(!!priv.paymentWarning(x.id), !!warning);
+    await assert.rejects(buy({ to: '0x' + '77'.repeat(20) }), warning ? /Do not pay again/ : /stale root/);
+    assert.equal(calls.filter(c => c === 'pay').length, warning ? 1 : 2);
+  }
+});
+
+test('settlement across an account switch blocks a second recipient without revealing the first', async () => {
+  let current = true;
+  const { buy, priv, calls, x } = privateCheckout(() => { current = false; });
+  const result = await buy({ current: () => current });
+  assert.equal(await result.arrived, true);
+  assert.equal(current, false);
+  assert.match(priv.paymentWarning(x.id), /settled.*Do not pay again/);
+  assert.ok(!priv.paymentWarning(x.id).includes(result.recipient));
+  await assert.rejects(buy({ to: '0x' + '77'.repeat(20) }), /Do not pay again/);
   assert.equal(calls.filter(c => c === 'pay').length, 1);
 });

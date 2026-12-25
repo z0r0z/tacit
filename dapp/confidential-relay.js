@@ -232,7 +232,10 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
   // pages ask again at a higher fee, or offer to send it from the account, on that wording.
   function failedError(kind, st) {
     const said = String(st.error || 'unknown'), gate = /^feeGate:\s*/i.exec(said);
-    return new Error(gate ? `${kind} failed: relay fee below the current floor (${said.slice(gate[0].length)})` : `${kind} failed: ${said}`);
+    const error = new Error(gate ? `${kind} failed: relay fee below the current floor (${said.slice(gate[0].length)})` : `${kind} failed: ${said}`);
+    // A failed job can still land after broadcast.
+    if (kind === 'settle' && Array.isArray(st.broadcastHashes) && st.broadcastHashes.length) error.broadcastHashes = st.broadcastHashes;
+    return error;
   }
 
   function openError(st) {

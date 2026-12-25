@@ -6,7 +6,7 @@
 // sending PROVE, or ETH swapped to PROVE, to the prover account (#prove, prove.js). Only the visitor's own balances are read for those.
 import '/relay-route.js?cb=a67fe2b2';
 import { makeConnect } from '/trade/connect.js?cb=3320f6be';
-import { mountOpen } from '/relay/open.js?cb=1cb6c78b';
+import { mountOpen } from '/relay/open.js?cb=0ed2010a';
 import { mountProve } from '/relay/prove.js?cb=d3727804';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
