@@ -9,9 +9,9 @@
 // note, and every send and exit after it. Box n of this move is the Tide Pool wallet's box MOVE_BASE + n of asset 1, so the keys alone find it again.
 //
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=d5edb491';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=f47d1c89';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
@@ -64,6 +64,19 @@ export const TIDE_ASSETS = Object.freeze([
 // The wallet caps what it pays a node's fee at, and its own floors are written for the Starfish beta's asset numbers (this pool's slot 2 would get none, and a small
 // spend would be refused). The panel prices each slot here as it reads it, and the cap is then 5% of the spend or FEE_CAP_WEI worth of the slot, whichever is more.
 export const FEE_CAP_WEI = 10n ** 16n;
+// A deposit has to cover its shares at the rate when its block lands, and every spend that lands first leaves its asset's least fee in the pool. In a
+// small pool one of those moves the rate by more than the wallet's usual 0.25%, and a deposit the rate has outrun is never taken in: it has to be sent
+// back (the relay does that) and made again, which costs its tip a second time. So a
+// Tide deposit leaves room for DEPOSIT_SPENDS of them (the block program's MIN_FEE over the pool and its VIRTUAL units, by asset). What is not used is
+// paid back to the deposit's refund address as the block lands.
+const LEAST_FEE = [1_000n, 1_000_000n, 2_000_000n, 1_000n], VIRTUAL = [100_000n, 100_000_000n, 100_000_000n, 100_000n], DEPOSIT_SPENDS = 5n;
+export function depositRoom(asset, chain) {
+  const i = Number(asset) - 1;
+  if (!(i >= 0 && i < 4)) return 25;
+  const all = BigInt(chain?.pool || 0) + VIRTUAL[i];
+  return Math.max(25, Math.min(1000, Number((DEPOSIT_SPENDS * LEAST_FEE[i] * 10_000n + all - 1n) / all)));   // the wallet's own floor, and depositRoomMax
+}
+
 export const unitWorth = {};   // slot id -> { sample, wei }: what `sample` value units are worth, in wei
 export function feeCap(asset, amount) {
   const w = unitWorth[Number(asset)];
@@ -82,7 +95,7 @@ const addressesSet = () => !!TIDE.chain && !!TIDE.boxes && !!TIDE.zap && Array.i
 // and until it has said yes the page shows nothing new.
 const INJECTED = !!globalThis.__tacitTide?.deployment;
 const injected = () => INJECTED;
-let LIVE = null, liveAsked = 0;
+let LIVE = null, liveAsked = 0, asking = null;
 export const deployed = () => addressesSet() && (injected() || LIVE === true);
 /// Whether the Tide Pool is on mainnet and answering: it has code, and `height()` and `state()` read. Asked through the private route (the chain reader below); a yes is kept for the
 /// page's life, a no is asked again after a minute. A page leaves this running on a timer, so it opens by itself once the contracts are deployed.
@@ -91,10 +104,14 @@ export async function tideLive({ c = chainOf(), sel = null, force = false } = {}
   if (injected()) return true;
   if (LIVE === true) return true;
   if (!force && LIVE === false && Date.now() - liveAsked < 60e3) return false;
-  liveAsked = Date.now();
-  const s = sel || selectorsWith((await import('/vendor/tacit-deps.min.js')).keccak_256);
-  LIVE = await poolLive(c, TIDE, s);
-  return LIVE;
+  // asked by the page's early script (spx/tide-open.js) and by the page itself: one question on its way is everyone's
+  asking ||= (async () => {
+    liveAsked = Date.now();
+    const s = sel || selectorsWith((await import('/vendor/tacit-deps.min.js')).keccak_256);
+    LIVE = await poolLive(c, TIDE, s);
+    return LIVE;
+  })().finally(() => { asking = null; });
+  return asking;
 }
 /// Shown on the SPX page: once the Tide Pool is on chain (`tideLive`); before then only to a browser with localStorage['tacit-tide'] = '1' (the plan, no button).
 export function tideOpen(storage = globalThis.localStorage) {
@@ -375,7 +392,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=4cbbd153')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=fdbbff1e')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -385,6 +402,9 @@ export function loadWallet(host) {
       storeTag: 'tide',
       assets: TIDE_ASSETS,
       maxTip: feeCap,
+      depositRoomBps: depositRoom,
+      depositRoomMax: 1000,
+      staleReclaim: true,   // a pending deposit the rate has outrun may go back at once (TidePool.reclaim), and the relay sends it
       contracts: { chain: TIDE.chain, boxes: TIDE.boxes, zap: TIDE.zap, registry: TIDE.registry, tokens: TIDE.tokens, noCaps: true,
         // the LP zaps by slot, the token each takes in, and where a payout or change is lost (the wallet refuses them as a refund or exit address)
         zaps: Object.fromEntries(Object.entries(TIDE.slots || {}).filter(([, x]) => x.zap).map(([k, x]) => [k, x.zap])),
@@ -398,10 +418,11 @@ export function loadWallet(host) {
       readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', [{ to, data }, 'latest'])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
       readAt: (to, data, block = 'latest') => c.rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => c.rpc('eth_getBlockByNumber', [block, false]),
+      logSpans: true,   // (getLogs reads the range it is given)
       getLogs: async (filter) => {
-        const born = BigInt(TIDE.born || 0), head = BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
+        const born = BigInt(TIDE.born || 0), last = /^0x/.test(filter.toBlock || '') ? BigInt(filter.toBlock) : null, head = last ?? BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
         const from = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-        for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+        for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
         return (await Promise.all(asks)).flat();
       },
       txStatus: async (hash) => {
@@ -906,7 +927,7 @@ export function mountTide(root, host) {
     for (const r of S.refunds) {
       if (!r.now && !(r.madeAt && nowSecs - r.madeAt > 3600)) continue;
       rows.push(el('li', {},
-        el('div', {}, el('b', {}, worthText(r.worth, r.units * UNIT)), r.now ? ' was not taken in by a block. Send it back to its box, then move it in again.'
+        el('div', {}, el('b', {}, worthText(r.worth, r.units * UNIT)), r.now ? ' was not taken in by a block. It goes back to its box, usually on its own within a few minutes. Then move it in again.'
           : ` is waiting for a block. If none takes it, it can go back to its box from ${new Date(r.at * 1000).toLocaleDateString()}.`, el('em', {}, `box ${shortAddr(r.refund)}`)),
         r.now ? el('div', { class: 'td-acts' }, el('button', { type: 'button', class: 'td-btn', disabled: S.busy, onclick: () => sendBack(r) }, 'SEND IT BACK TO ITS BOX')) : null));
     }

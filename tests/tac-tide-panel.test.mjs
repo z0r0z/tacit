@@ -25,6 +25,13 @@ let S4, OTHER, CHAIN;
 const reads = [], quotes = [], archive = [];
 let poolHeight = 0n;
 const atTag = (tag) => (tag === 'latest' || parseInt(tag, 16) >= HEAD ? NOW : LIVE);
+// what slot 4's zap pays: two set figures for the small exits a plan quotes; for anything larger (the rate the panel reads amounts in, and the whole position) in proportion, at the pool's reserves
+const zapPays = (data, st = NOW) => {
+  const amount = BigInt('0x' + data.slice(10, 74)), kind = BigInt('0x' + data.slice(74, 138));
+  if (amount < 10n ** 14n) return kind === 1n ? 9n * 10n ** 15n : 11n * 10n ** 18n;   // ETH 0.009, TAC 11
+  const lp = amount / 10n ** 10n * PER;
+  return kind === 1n ? 2n * st.r0 * lp / st.S : kind === 2n ? 2n * st.r1 * lp / st.S : lp;
+};
 const chain = {
   rpc: async (m, p) => {
     reads.push([m, lc(p?.[0]?.to || p?.[0] || '')]);
@@ -41,7 +48,7 @@ const chain = {
       if (to === CHAIN && s === sel.pools) return '0x' + word(0) + word(0);   // the chain's pool for slot 4: no shares yet, so no rule yield to read
       if (to === S4.zap && s === sel.quoteOut) {   // an exit's quote is read at its reference block, a multiple of 8 at or under the head
         reads.push(['read', to, s, p[1]]); assert.match(p[1], /^0x[0-9a-f]+$/); assert.equal(BigInt(p[1]) % 8n, 0n); assert.ok(BigInt(p[1]) <= BigInt(HEAD));
-        return '0x' + word(BigInt('0x' + p[0].data.slice(74, 138)) === 1n ? 9n * 10n ** 15n : 11n * 10n ** 18n);
+        return '0x' + word(zapPays(p[0].data, st));
       }
       if (to === S4.exitBoxes) return '0x';
     }
@@ -55,7 +62,7 @@ const chain = {
     if (t === S4.zap) {
       if (s === sel.quoteInPrecision) { quotes.push(data); return '0x' + word(12n * 10n ** 16n); }   // 0.12 LP
       if (s === sel.lpPerUnit) return '0x' + word(PER);
-      if (s === sel.quoteOut) return '0x' + word(BigInt('0x' + data.slice(74, 138)) === 1n ? 9n * 10n ** 15n : 11n * 10n ** 18n);   // ETH 0.009, TAC 11
+      if (s === sel.quoteOut) return '0x' + word(zapPays(data));
     }
     if (t === S4.lpZap) {
       if (s === sel.lpZapChain) return '0x' + word(BigInt(CHAIN));
@@ -162,7 +169,7 @@ await check('signed out: the TAC heading and lead, sign-in buttons, TAC as the t
   assert.ok(root.querySelector('input[name="tl-pay"][value="token"]').closest('label').textContent.includes('TAC'), 'pay with TAC');
   assert.ok(root.querySelector('input[name="tl-pay"][value="lp"]').closest('label').textContent.includes('I already have TAC/ETH LP'));
   assert.match(t, /The Precision pool's swap fees/); assert.doesNotMatch(t, /the pair's/);
-  assert.match(t, /IN THE POOL\s*≈ [\d,.]+ TAC \+ [\d.]+ ETH/, 'what the slot holds, as TAC and ETH');
+  assert.match(t, /IN THE POOL\s*≈ 30,\d{3}(\.\d+)? TAC, its ETH side counted too/, 'what the slot holds, said in TAC');
   assert.ok(noOther(t), 'no SPX or PEPE on the TAC panel');
   const mig = root.querySelector('.tl-mig'); assert.ok(!mig || mig.hidden, 'no V1 move button');
 });
@@ -180,16 +187,16 @@ await check('the yield: the Precision pool\'s swap fees over a week, read from i
 await check('signed in: the slot-4 position only, its LP at 18 decimals and worth in TAC (2 places) and ETH at the Precision pool\'s reserves', async () => {
   signed = true; m.refresh(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR PRIVATE TAC/); assert.match(t, /≈ 3 LP underneath\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
+  assert.match(t, /YOUR PRIVATE TAC ?≈ 231(\.\d+)? TAC/, 'the whole position said in TAC'); assert.match(t, /as ≈ 3 LP\./, '30,000,000 units x 1e11 = 3 LP, not SPX\'s scale');
   assert.match(t, /≈ 115\.\d\d TAC \+ 0\.09\d+ ETH/, '3 / 1,420.09 of 54,697 TAC and 46.27 ETH, TAC to 2 places, ETH to 3 figures');
-  assert.match(t, /LP underneath\. Moves with the price/); assert.ok(noOther(t));
+  assert.match(t, /It moves with the price\./); assert.match(t, /in the TAC\/ETH Precision pool/); assert.ok(noOther(t));
 });
 await check('ETH in: the Precision zap is asked quoteIn(true, wei); ENTER hands slot 4 and that quote, 0.1% under, to the wallet', async () => {
   const input = root.querySelector('input[aria-label="Amount to pay"]');
-  type(input, '0.01'); await sleep(500); await tick();
+  pick('pay', 'eth'); type(input, '0.01'); await sleep(500); await tick();
   const q = quotes.at(-1);
   assert.equal(q.slice(2, 10), sel.quoteInPrecision); assert.equal(q.slice(10, 74), word(1), 'ETH in is `true`'); assert.equal(BigInt('0x' + q.slice(74, 138)), 10n ** 16n);
-  const t = text(root); assert.match(t, /YOU GET, AT LEAST/); assert.match(t, /TAC \+ .* ETH in the pool/); assert.match(t, /Price limit 0\.1%/); assert.doesNotMatch(t, /This pool is thin/);
+  const t = text(root); assert.match(t, /YOU GET, AT LEAST/); assert.match(t, /≈ [\d,.]+ TAC in the pool/); assert.match(t, /Price limit 0\.1%/); assert.doesNotMatch(t, /This pool is thin/);
   btn(root, 'ENTER THE POOL').click(); await tick();
   const [id, units, o] = calls.deposit.at(-1);
   assert.equal(id, 4); assert.equal(o.pay.kind, 'eth'); assert.equal(o.pay.amount, 10n ** 16n);
@@ -257,7 +264,7 @@ await check('EXIT to ETH, TAC or LP: the quote is slot 4\'s zap\'s quoteOut, the
   assert.ok(qo.length >= 2, 'the payout was quoted by slot 4\'s zap');
   assert.ok(reads.some((r) => r[0] === 'read' && r[1] === S4.exitBoxes && r[2] === sel.boxOf), 'the box was asked of slot 4\'s exit boxes');
   const recs = L.readExits(PUB, globalThis.localStorage); assert.equal(recs.at(-1).slot, 4); assert.equal(recs.at(-1).box, to); assert.equal(recs.at(-1).terms?.kind ?? L.exitTerms(recs.at(-1)).kind, L.KIND.token);
-  assert.match(text(root), /Exit: at least 10\.98 TAC/); assert.ok(btn(root, 'SETTLE'), 'the exit waits to be settled');
+  assert.match(text(root), /Exit: at least 10\.98 TAC/); assert.ok(btn(root, 'SETTLE ONCE IT LANDS')?.disabled, 'the exit is listed, and cannot be settled before its block lands');
 });
 await check('the in-flight list shows slot 4\'s spends only: a slot-1 or slot-2 deposit filed by the SPX or PEPE page is not shown here', async () => {
   const w = root.querySelector('[data-tide-wait]'), before = w.querySelectorAll('.td-wait-row').length;
@@ -276,7 +283,7 @@ await check('deposits waiting to come back: only slot 4\'s (asset 4) are offered
   assert.deepEqual((await T.refundsOf(wallet, undefined, 4)).map((r) => r.id), ['bb'.repeat(32)]);
   m.state.refundsAt = 0; m.refresh(); await tick(); await tick();
   const t = text(root);
-  assert.match(t, /YOUR DEPOSITS WAITING/); assert.match(t, /≈ 7\d\.\d\d TAC \+ 0\.06\d+ ETH was not taken in by a block/, '2 LP read as the TAC and ETH it is worth'); assert.ok(noOther(t));
+  assert.match(t, /YOUR DEPOSITS WAITING/); assert.match(t, /≈ 15\d\.\d\d TAC was not taken in by a block/, '2 LP read as the TAC it is worth'); assert.ok(noOther(t));
   btn(root, 'SEND IT BACK TO MY WALLET').click(); await tick();
   assert.equal(calls.reclaim, 'bb'.repeat(32));
   assert.match(calls.asked.at(-1), /It comes back as Tide Pool LP tokens, which unwrap to TAC\/ETH LP on their own contract\./);

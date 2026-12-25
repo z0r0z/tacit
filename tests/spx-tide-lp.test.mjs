@@ -312,7 +312,7 @@ await check('a stage item is stepped without being changed, kept 10 minutes afte
   assert.ok(!/0x/.test(L.waitText('refused', { error: 'bad 0xdeadbeefcafebabe thing' })) && !/\{|http/.test(L.waitText('refused', { error: '{"a":1}' })), 'a raw reason is never shown');
   assert.match(L.waitText('proving', { stale: true }), /did not answer just now, so this is where it was last seen/);
   assert.equal(L.waitText('waiting', { kind: 'exit', missing: true }), 'The leader does not list it just now. Your private balance is unchanged until a block takes it in.');
-  assert.equal(L.waitText('waiting', { kind: 'join', missing: true }), 'The leader does not list it just now. If no block takes your deposit in, it can be sent back to your wallet after 7 days.');
+  assert.equal(L.waitText('waiting', { kind: 'join', missing: true }), 'The leader does not list it just now. If no block takes your deposit in, it goes back to your wallet: at once if the pool’s price has moved past it, otherwise from 7 days on.');
   assert.deepEqual(L.stepWait({ id: 'r', kind: 'exit' }, { receipt: { status: 'missing' }, chainHeight: 0 }, 1), { id: 'r', kind: 'exit', stage: 'waiting', stale: false, height: null, error: '', missing: true });
   assert.ok(!/did not answer/.test(L.waitText('done', { stale: true })), 'a finished stage is not marked stale');
 });
