@@ -128,6 +128,14 @@ export function deadEnds() {
 const lc = (x) => String(x).toLowerCase();
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
+/// A yes or no, asked in the page's own sheet (/ask.js) in place of the browser's "tacit.finance says" box. Where `confirm` is not the browser's own (a test's, an
+/// embedder's) or there is no page to draw on, that is asked as before and its answer comes back at once; in a page the answer is a promise. Callers await it.
+const BROWSERS_OWN = /\{\s*\[native code\]\s*\}\s*$/;
+export function askYes(text, opts) {
+  const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
+  if (!globalThis.document?.body || typeof c !== 'function' || !BROWSERS_OWN.test(Function.prototype.toString.call(c))) return native();
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+}
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // What a person is told of a failure: the sentence the page or the wallet made for them, or one of ours; never a status line, a parser's complaint, a JSON-RPC body, a
@@ -365,6 +373,11 @@ async function relayQuote(id = TIDE.asset) {
   if (TIDE.relayAddress && lc(j.relay) !== lc(TIDE.relayAddress)) throw said('The relay answered with an address that is not the one this deployment names. Nothing was signed.');
   return { relay: lc(j.relay), tip: BigInt(j.tip) };
 }
+/// Whether the relay sends this box's next completion with no tip: it was tipped to complete the box before and that deposit came back
+/// (server/tide-move.mjs). A relay that does not say, or cannot, is taken as no, and the completion names the quoted tip as ever.
+async function relayOwed(id, box) {
+  try { const r = await relayFetch(`/owed-${Number(id)}/${lc(box)}`); return r.ok && (await r.json())?.owed === true; } catch { return false; }
+}
 /// Whether a move from V1 can be finished now, asked before its first step (V1 withdrawals into a box cannot be undone): the relay answers with a quote (or this
 /// deployment names none, and the reader's own wallet sends the last step), and the Tide Pool's node answers. Both through the private route. -> { relay, node }
 export async function moveReady() {
@@ -392,7 +405,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=96477a91')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=f69753a9')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -521,14 +534,15 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   const made = await boxMakes(b, c, slot);
   if (!made) throw said('This box holds nothing to move.');
   const q = TIDE.relay ? await relayQuote(slot).catch(() => null) : null;
-  const tip = q?.tip ?? 0n, units = unitsFor(made, tip);
+  const owed = q && q.tip > 0n ? await relayOwed(slot, box) : false;
+  const tip = owed ? 0n : q?.tip ?? 0n, units = unitsFor(made, tip);
   if (units <= 0n) throw said('What is in this box comes to less than the completion costs. Add a little more, or take it out.');
   if (!q && (!host.address() || /^0x0{40}$/i.test(host.address()))) throw said('Connect an Ethereum wallet first: with no relay answering, your own wallet sends this step.');
   if (!q && !(await confirm({ kind: 'self', box, from: host.address(), relayDown: !!TIDE.relay }))) throw said('Your funds wait in your box. Press again whenever you like.');
   // a tip over a tenth of the move is never signed; over a twentieth, only once the reader has seen it
   if (q && tip * 10n > made) throw said('The relay asked for more than a tenth of this move as its tip. Nothing was signed; try again later.');
   if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
-  say('Proving the deposit on this device…');
+  say(owed ? 'No relay fee this time: your last deposit came back. Proving the deposit on this device…' : 'Proving the deposit on this device…');
   const priceMark = BigInt(await c.read(TIDE.boxes, '0x' + PRICE_MARK + BigInt(slot).toString(16).padStart(64, '0')));
   await wallet.completeBox(MOVE_BASE + n, slot, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
@@ -878,7 +892,7 @@ export function mountTide(root, host) {
     S.off = new Set(all.filter((x) => x !== id));
     try { await go(); } finally { S.off = new Set(); look(); }
   };
-  const askMove = (x) => globalThis.confirm(x.kind === 'tip'
+  const askMove = (x) => askYes(x.kind === 'tip'
     ? `The relay's fee for the last step is ${(Number(x.tip * 10_000n / (x.made || 1n)) / 100).toFixed(2)}% of what is in your box, more than a twentieth of it. Continue?`
     : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the last step and pay its gas.\n\nThat transaction is public: it shows ${x.from || 'your account'} with this box (${x.box}). For a move nobody can tie to you, wait for the relay${x.relayDown ? ' (press again later)' : ''}, or send it from an account of its own. Continue?`);
   // a box action: one at a time, with the panel's own status line, and the boxes read again after it
@@ -902,13 +916,13 @@ export function mountTide(root, host) {
   const takeOut = (b) => act(async () => {
     const to = m.host.address(), count = [b.wrapped, b.lp, b.spx, b.eth].filter((x) => x > 0n).length;
     if (!to) throw said('Connect an Ethereum wallet to take it out.');
-    if (!globalThis.confirm(`This sends what box ${b.address} holds to your connected account ${to}: ${count} transaction${count === 1 ? '' : 's'} from your wallet, each paying its own gas.\n\nThey are public: they show your account with this box. Continue?`)) throw said('Nothing was sent.');
+    if (!(await askYes(`This sends what box ${b.address} holds to your connected account ${to}: ${count} transaction${count === 1 ? '' : 's'} from your wallet, each paying its own gas.\n\nThey are public: they show your account with this box. Continue?`))) throw said('Nothing was sent.');
     await takeOutBox({ wallet: await walletNow(), b, to, say });
     say(`Taken out to ${shortAddr(to)}.${b.wrapped > 0n ? ' The Tide Pool LP token unwraps to SPX/ETH LP on its own contract.' : ''}`);
   });
   const sendBack = (r) => act(async () => {
     if (!m.host.address()) throw said('Connect an Ethereum wallet to send it back.');
-    if (!globalThis.confirm(`Your connected wallet sends the deposit back to its box (${r.refund}) and pays the gas.\n\nThat transaction is public: it shows your account with this deposit and its box. Continue?`)) throw said('Nothing was sent.');
+    if (!(await askYes(`Your connected wallet sends the deposit back to its box (${r.refund}) and pays the gas.\n\nThat transaction is public: it shows your account with this deposit and its box. Continue?`))) throw said('Nothing was sent.');
     const out = await (await walletNow()).reclaim(r.id);
     say(out?.outcome === 'mined' ? 'Back in its box: move it in again below.' : 'Sent. It shows in its box once Ethereum confirms it.');
   });

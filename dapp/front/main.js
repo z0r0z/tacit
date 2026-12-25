@@ -19,7 +19,7 @@ import { btcAddressOf, pubHexOf, elsewhere } from '/pub-address.js?cb=cb1da32d';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=1c295b88';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
-import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=c0fab6e3';
+import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=63f9421a';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID, WALLETCONNECT_APPS } from '/walletconnect.js?cb=ee561a77';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
@@ -1880,7 +1880,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=9d2873ca').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=b662c69a').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -2372,7 +2372,8 @@ const v2Of = (root) => (root && poolV2Enabled() ? { v2Root: root } : {});
 const stopped = (signal) => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, unlockCancelled: true }); };
 const open = {
   async eth(k, { wc = false, uuid, signal } = {}) {
-    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, uuid, signal, onStep: (x, i) => signStep?.(x, i) });
+    // `follow`: with a cancel to hand (the sheet's), a wallet on another account than the one this Tacit wallet was opened with is waited for, not refused
+    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, uuid, signal, follow: !!signal, onStep: (x, i) => signStep?.(x, i) });
     stopped(signal);
     const was = S.wallet;
     S.provider = id.provider; S.wallet = '0x' + id.address;
@@ -2584,12 +2585,14 @@ function signIn(id, first = 'eth') {
   </div>`;
 }
 let signing = false, cancelSign = null, signStep = null, walletConnectApproval = null, walletConnectChoice = null;
-const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.', 'sign-v2': 'Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.' };
-const signWords = (x, i) => (SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
+const SIGN_SAY = { account: 'Reading your wallet…', switch: 'Switch account in your wallet.', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.', 'sign-v2': 'Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.' };
+// the wallet is on another account than the one this Tacit wallet was opened with: both are named, and the sign-in goes on by itself once the wallet is on the right one
+const switchWords = (i) => `Switch your wallet to ${short(i?.want)}: this Tacit wallet was opened with it. Your wallet is on ${short(i?.have)} now. This goes on by itself once it is switched.`;
+const signWords = (x, i) => (x === 'switch' && i?.want ? switchWords(i) : SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
 // The v2 key (starfish-spec's v2Resign, for pool v2): an Ethereum sign-in does not ask for it, so the page holds a sign-in without it until the
 // v2 wallet is opened. An Ethereum wallet then signs ONE message, the v2 one, and the page keeps its root in memory only; a passkey opens again
 // with its touch (the same one that signs in gives the v2 root).
-const V2_RESIGN = ['eth', 'passkey'];
+const V2_RESIGN = ['eth', 'passkey'], V2_FOLLOW_MS = 60_000;
 const v2CanResign = () => V2_RESIGN.includes(S.key?.mode);
 async function v2Resign({ onStep, signal } = {}) {
   const k = S.key;
@@ -2605,7 +2608,7 @@ async function v2Resign({ onStep, signal } = {}) {
   signStep = (x, i) => { const t = signWords(x, i); if (t) onStep?.(t); };
   try {
     if (k.mode === 'eth') {
-      const root = await Promise.race([evm.deriveV2Root({ pick: pickWallet, expect: k.address, signal: ac.signal, onStep: (x, i) => signStep?.(x, i) }), stop]);
+      const root = await Promise.race([evm.deriveV2Root({ pick: pickWallet, expect: k.address, signal: ac.signal, follow: V2_FOLLOW_MS, onStep: (x, i) => signStep?.(x, i) }), stop]);
       if (S.key === k) k.v2Root = root;   // this tab's memory only: setKey and tabKeyWrite keep it out of both stores
       else root?.fill?.(0);               // the sign-in changed meanwhile: the key is not this one's
     } else await Promise.race([open[k.mode](k, { signal: ac.signal }), stop]);
@@ -2614,6 +2617,7 @@ async function v2Resign({ onStep, signal } = {}) {
 const SIGN_FIRST = { eth: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', ext: 'Sign in your Bitcoin wallet.', passkey: 'Use your passkey when your browser asks.', local: 'Opening the key saved in this browser…' };
 const walletStatusStep = (step, info, name) => {
   if (step === 'account') return ['Checking your wallet', 'Getting your account ready to sign in.'];
+  if (step === 'switch') return ['Switch account in your wallet', `Choose ${short(info?.want)}: this Tacit wallet was opened with it. Your wallet is on ${short(info?.have)} now. This goes on by itself once it is switched.`];
   if (step === 'connect') return ['Connection requested', 'Open your wallet to approve the connection.'];
   const wallet = name || 'your wallet';
   if (info?.of === 2) return step === 'confirm'
@@ -2773,6 +2777,7 @@ function wireSignIn(root, id, after) {
           else say.textContent = signWords(x, i);
         }
         clearTimeout(slow); clearTimeout(slower);
+        if (x === 'switch') return;   // the instruction stays up: the wallet has not been asked anything it could be slow to answer
         slow = setTimeout(() => {
           if (useWalletStatus) mount(say, walletStatusCopy('Waiting for your wallet', 'Open your wallet to respond to the request.', details[2]));
           else say.textContent = 'Still waiting. Open your wallet to answer.';
@@ -2872,7 +2877,11 @@ function lockIdle(why) {
   SWC.card?.walletChanged();
 }
 function walletMoved(why = 'switched accounts') {
-  if (S.key?.mode === 'eth' && S.key.address !== S.wallet) { S.key = null; resetPrivate(); toast(`Your wallet ${why}, so the Tacit wallet opened with it was locked. Open it again to continue.`); }
+  if (S.key?.mode === 'eth' && S.key.address !== S.wallet) {
+    const was = S.key.address;
+    S.key = null; resetPrivate();
+    toast(S.wallet ? `Your wallet is on ${short(S.wallet)} now, so the Tacit wallet opened with ${short(was)} was locked. Switch back and open it again, or sign in with this account.` : `Your wallet ${why}, so the Tacit wallet opened with it was locked. Open it again to continue.`);
+  }
   syncAccount(); paintWallet(); refreshAll();
   SWC.card?.walletChanged();
 }
@@ -2888,8 +2897,11 @@ async function connect({ change = false, key = !change, step = null, failed = nu
     if (S.key) setTimeout(() => { try { hxQuote(); } catch { } }, 0);
   }
 }
+// The account a kept sign-in was opened with (the tab's open key, else the remembered wallet): a wallet that shows the site several accounts answers as that
+// one, whichever it has in front.
+const keptAccount = () => { try { const k = tabKeyRead(); if (k?.mode === 'eth' && k.address) return k.address; const w = knownWallet(); return w?.mode === 'eth' ? w.address || null : null; } catch { return null; } };
 async function restoreWallet() {
-  const c = await evm.restore().catch(() => null);
+  const c = await evm.restore({ expect: keptAccount() }).catch(() => null);
   if (!c || S.wallet) return false;
   S.provider = c.provider; S.wallet = '0x' + c.address;
   walletMoved();
@@ -2897,7 +2909,9 @@ async function restoreWallet() {
 }
 window.addEventListener('tacit:evm-accounts', (e) => {
   if (e.detail?.provider && S.provider && e.detail.provider !== S.provider) return;
-  const a = (e.detail?.accounts || [])[0], next = a ? String(a).toLowerCase() : null;
+  // the account an open Tacit wallet was opened with stays the one in use while the wallet still shows it to the site, whichever one it has in front
+  const list = (e.detail?.accounts || []).map((x) => String(x).toLowerCase()), keyed = S.key?.mode === 'eth' ? String(S.key.address || '').toLowerCase() : null;
+  const a = keyed && list.includes(keyed) ? keyed : list[0], next = a || null;
   if (next === S.wallet) return;
   S.wallet = next;
   walletMoved(a ? 'switched accounts' : 'locked');
@@ -3196,7 +3210,7 @@ function pvReset() {
 }
 function pvAsk(c, chain, root) {
   if (!c.w) {
-    const w = c.w = new Worker('/spx/read-worker.js?cb=15517805', { type: 'module' });
+    const w = c.w = new Worker('/spx/read-worker.js?cb=9ff7cd98', { type: 'module' });
     w.onmessage = ({ data: m }) => { const t = c.wait.get(m.id); c.wait.delete(m.id); if (t) m.ok ? t.ok(m.rows) : t.no(new Error(m.error)); };
     w.onerror = (e) => { e.preventDefault?.(); if (c.w === w) pvClose(c); };
   }
@@ -3207,7 +3221,7 @@ function pvAsk(c, chain, root) {
   });
 }
 async function pvRoots() {
-  const [{ v2RootOf }, { keptRoot }, { recall }] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/starfish/wallet/remember.js?cb=531b4c28')]);
+  const [{ v2RootOf }, { keptRoot }, { recall }] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/starfish/wallet/remember.js?cb=a3fe7d9a')]);
   const wallet = (S.wallet || '').toLowerCase(), kept = wallet ? await recall(async () => evm).catch(() => null) : null, by = new Map();
   for (const r of [v2RootOf(S.key, keptRoot), kept?.address === wallet ? kept.root : null, PV.extra?.wallet === wallet ? PV.extra.root : null]) {
     if (r) by.set(typeof r === 'string' ? r : bytesToHex(r), typeof r === 'string' ? r : Uint8Array.from(r));
@@ -8842,7 +8856,7 @@ setTimeout(chainYieldKick, 0);
 const TIDEY = { key: 'tacit-tide-yield-v3', ttl: 3 * 3600e3, p: null, v: null, slots: [[4, 'tac', 'TAC', '/tac/tide/'], [1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };      // TAC first: Tacit's own pair
 const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString('en-US'));
 async function tideYieldLoad() {
-  const [t, l] = await Promise.all([import('/spx/tide.js?cb=bee9876e'), import('/spx/tide-lp.js?cb=f47d1c89')]);
+  const [t, l] = await Promise.all([import('/spx/tide.js?cb=fd9a6b09'), import('/spx/tide-lp.js?cb=f47d1c89')]);
   if (!(await t.tideLive().catch(() => false))) return null;
   const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), apr = {}, fee = {}, eth = {}, units = {};
   let ids = TIDEY.slots.map(([id]) => id), spends = 0;
@@ -16054,7 +16068,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=8b5ba7d8').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=315975ea').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -17085,7 +17099,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=8323d2e6')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=98e68589')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
@@ -17330,7 +17344,7 @@ if (poolV2Enabled()) {
 // with its SPX/ETH and SPX/TAC liquidity and farm positions, moved in one press into the Tide Pool's SPX/ETH slot. The V1 steps are this page's own
 // (exitPosition, stepTakeOut, and a whole-note withdrawal through proveOr), each paid to a deposit box of the sign-in's Tide Pool keys (its v2 root,
 // as pool v2 takes it); the module holds the Tide Pool side. Drawn again when the sign-in changes.
-if (SPXP) import('/spx/tide.js?cb=bee9876e').then(async (m) => {
+if (SPXP) import('/spx/tide.js?cb=fd9a6b09').then(async (m) => {
   tideCode().catch(() => {});      // on its way while the pool is asked
   // The panels open by themselves once the Tide Pool is on mainnet: its address is asked of Ethereum (through the private route) when the page opens and every 90 seconds
   // after, and until it has code and answers, nothing new is drawn (a browser with localStorage "tacit-tide" = "1" sees the move's plan alone).
@@ -17348,7 +17362,7 @@ if (SPXP) import('/spx/tide.js?cb=bee9876e').then(async (m) => {
   }
 }).catch(() => {});
 // what the panel is made of: the sign-in's root, and the Join and Leave panel (null when it did not load: asked again when it is drawn)
-function tideCode() { return Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=a2ab2f5b').catch(() => null)]); }
+function tideCode() { return Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=f5d66e2c').catch(() => null)]); }
 async function startTide(m) {
   if (TIDE_P.started) return;
   TIDE_P.started = true;
@@ -17407,7 +17421,7 @@ async function startTide(m) {
   let shownFor;
   // Join and Leave (any holder, not only V1): drawn once the pool is on chain
   let lpMount = ui?.mountTideLp || null;
-  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=a2ab2f5b')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: SPX/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for SPX.' }, lead: 'Pay in ETH or SPX: it becomes SPX/ETH liquidity, made private. It earns twice, from the pair\'s swap fees and from the pool\'s own fees on every spend and exit.' }); };
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=f5d66e2c')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: SPX/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for SPX.' }, lead: 'Pay in ETH or SPX: it becomes SPX/ETH liquidity, made private. It earns twice, from the pair\'s swap fees and from the pool\'s own fees on every spend and exit.' }); };
   TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
   TIDE_P.look();
   // drawn first, then put in the held place in one step, so nothing on the page moves twice
@@ -17417,7 +17431,7 @@ async function startTide(m) {
 // The PEPE page (/pepe/): the Tide Pool's PEPE/ETH slot is the page's one action, drawn by the same panel as /spx/ (/spx/tide-lp-ui.js, slot 2) in the hero's
 // place for it (#pepe-hold), once the Tide Pool is on mainnet (asked of Ethereum through the private route now and every 90 seconds until it is). No V1 tile
 // (its styles hide it) and no move from V1. Drawn again when the sign-in changes.
-if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=bee9876e').then(async (m) => {
+if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=fd9a6b09').then(async (m) => {
   tideCode().catch(() => {});      // on its way while the pool is asked
   let started = false;
   const start = async () => {
@@ -17440,7 +17454,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=be
 // The TAC Tide Pool page (/tac/tide/): the Tide Pool's TAC/ETH slot (slot 4: liquidity of Tacit's own Precision pool) is the page's one action, drawn by the same panel as
 // /spx/ and /pepe/ (/spx/tide-lp-ui.js) in the hero's place for it (#tac-tide-hold), once the Tide Pool is on mainnet (asked of Ethereum through the private route now and
 // every 90 seconds until it is). No V1 tile (its styles hide it) and no move from V1. Drawn again when the sign-in changes.
-if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?cb=bee9876e').then(async (m) => {
+if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?cb=fd9a6b09').then(async (m) => {
   tideCode().catch(() => {});      // on its way while the pool is asked
   let started = false;
   const start = async () => {
@@ -17462,7 +17476,7 @@ if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?c
 }).catch(() => {});
 // The BOLD page (/bold/, bold/bold.js): BOLD in the Tide Pool's BOLD slot, entered and taken out directly. This page hands it the sign-in: its Tide Pool keys (the v2 root,
 // as pool v2 takes it) and the connected Ethereum wallet. Drawn again when the sign-in changes.
-if (document.documentElement.dataset.page === 'bold') import('/bold/bold.js?cb=ad6b788e').then(async (m) => {
+if (document.documentElement.dataset.page === 'bold') import('/bold/bold.js?cb=2c012389').then(async (m) => {
   const [r, cr] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js')]);
   const root = document.getElementById('bold-tide');
   if (!root) return;

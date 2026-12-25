@@ -1,6 +1,6 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=2267f0ae';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=b9d830af';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=976621ef';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=42159f77';
 import { count } from '/metrics.js?cb=48a20c0d';
 import { notesAt } from '/trade/ext-notes.js?cb=4c76e786';
 
@@ -10,7 +10,8 @@ const TAC_ASSET = { id: TAC, title: 'TAC on Bitcoin', after: 'To sell TAC you ho
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Counted for TAC's own market only (a count with no one in it: what happened, not who), as the trade page counts what the sheet does: a lot checked, and a trade done.
 
-export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange = () => {}, wallet = () => null, asset = TAC_ASSET, purpose = 'trade on Bitcoin', prefer = '', busy = null } = {}) {
+// (`lean`: the page under the sheet already shows the price, the chart and the trades, so the sheet is the trade form and its book alone)
+export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange = () => {}, wallet = () => null, asset = TAC_ASSET, purpose = 'trade on Bitcoin', prefer = '', busy = null, lean = false } = {}) {
   const AID = asset.id;
   // (`busy()`: the page is in the middle of something the key is needed for, which counts as use: the key is not locked for want of a click meanwhile)
   const session = makeBtcSession({ busy, moved: (why) => { session.lock(); meState = null; ctl?.refresh?.({ soft: true }); notify(why); } });
@@ -236,7 +237,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     if (main) { if (prime) await primeWhenReady(prime); return; }
     const mine = overlay({ title: asset.title, wide: true, onClose: () => { if (main === mine) destroy(); } });
     main = mine;
-    const box = document.createElement('div'); box.className = 'bm-skin'; box.innerHTML = '<p class="note">Loading the Bitcoin market…</p>';
+    const box = document.createElement('div'); box.className = lean ? 'bm-skin bm-lean' : 'bm-skin'; box.innerHTML = '<p class="note">Loading the Bitcoin market…</p>';
     mine.body.append(box); host = box;
     try {
       await Promise.all([session.load(), ensureCss()]);
@@ -283,8 +284,10 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       await sleep(150);
     }
   }
+  // What the sheet needs before it can draw, fetched ahead of the press that opens it (the wallet library is the slow part): nothing is asked of anyone and no key is touched.
+  const warm = () => Promise.all([session.load(), ensureCss(), import(MARKET_URL)]).then(() => {}, () => {});
   return {
-    open, session, recovery, get isOpen() { return !!main; },
+    open, warm, session, recovery, get isOpen() { return !!main; },
     openHere, refresh: refreshMe, fund, signIn: unlock,
     // A Bitcoin wallet in this browser (the one the key was opened with, or one connected now) pays `sats` to the Tacit wallet's own address, in one prompt
     // of its own: its coin choice is the wallet's, so a coin that carries an inscription or a rune is never spent by this page. -> { txid, wallet }

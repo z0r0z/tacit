@@ -69,3 +69,22 @@ test('a leader that accepts replaces the early copy with its own id', async () =
   await T.announce(spent, { short: 'cafe', pending: { kind: 'send' } }, false);
   assert.deepEqual(rows().map((r) => r.id), ['cc33']);
 });
+test('a send cut off by a reload goes again with the same bytes while fresh, never once old, never if it was to skip leaders', async () => {
+  let sent = [];
+  answer = { spend: () => reply(200, { id: 'dd44', status: 'queued' }), receipt: null };
+  const real = globalThis.__tacitV2.routeFetch;
+  globalThis.__tacitV2.routeFetch = (url, init) => { if (String(url).endsWith('/spend')) sent.push(init.body); return real(url, init); };
+  const cut = (over) => { store = new Map(); sent = []; store.set('tacit-v2-pending:cafe', JSON.stringify([{ id: 'local:cut', kind: 'send', payload, short: 'cafe', status: 'unsent', posting: true, unanswered: true, acceptedAt: Date.now() - 1_000, ...over }])); };
+  cut({});
+  await T.reconcilePending(wallet);
+  assert.equal(sent.length, 1);
+  assert.equal(JSON.parse(sent[0]).payload, payload);
+  assert.deepEqual(rows().map((r) => [r.id, r.posting, r.unanswered]), [['dd44', false, false]]);
+  for (const over of [{ acceptedAt: Date.now() - 3_600_000 }, { posting: false, direct: true, unanswered: false }]) {
+    cut(over);
+    await T.reconcilePending(wallet);
+    assert.equal(sent.length, 0, 'not sent');
+    assert.deepEqual(rows().map((r) => r.id), ['local:cut'], 'and kept');
+  }
+  globalThis.__tacitV2.routeFetch = real;
+});

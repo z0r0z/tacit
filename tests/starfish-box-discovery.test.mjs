@@ -217,17 +217,29 @@ assert.match(page, /setBoxWallet\(S.key.+openedForRoot/);
 // Exercise the real Disconnect handler, including cancelling the prompt.
 const disconnect = page.match(/\$\('connect'\)\.addEventListener\('click',[\s\S]*?^}\);/m);
 assert.ok(disconnect);
-for (const confirmed of [false, true]) {
-  const events = [];
-  runInNewContext(disconnect[0], {
-    $: () => ({ addEventListener: (_, fn) => fn() }),
-    S: { key: { v2Root: root } },
-    confirm: () => confirmed,
-    setBoxWallet: value => { assert.equal(value, null); events.push('clear'); },
-    forget: () => events.push('forget'),
-    location: { reload: () => events.push('reload') },
-  });
-  assert.deepEqual(events, confirmed ? ['clear', 'forget', 'reload'] : []);
+const whenYes = page.match(/^const whenYes = .*;$/m);
+assert.ok(whenYes);
+for (const mode of ['sync', 'async', 'rejected']) {
+  for (const confirmed of [false, true]) {
+    let settle;
+    const events = [];
+    runInNewContext(whenYes[0] + "\n" + disconnect[0], {
+      $: () => ({ addEventListener: (_, fn) => fn() }),
+      S: { key: { v2Root: root } },
+      askYes: () => mode === 'sync' ? confirmed : new Promise((resolve, reject) => {
+        settle = () => mode === 'rejected' ? reject(new Error('dismissed')) : resolve(confirmed);
+      }),
+      setBoxWallet: value => { assert.equal(value, null); events.push('clear'); },
+      forget: () => events.push('forget'),
+      location: { reload: () => events.push('reload') },
+    });
+    if (mode !== 'sync') {
+      assert.deepEqual(events, []);
+      settle();
+      await Promise.resolve();
+    }
+    assert.deepEqual(events, confirmed && mode !== 'rejected' ? ['clear', 'forget', 'reload'] : []);
+  }
 }
 // Exercise the page listener separately from the panel. A provider lock must
 // clear lookup results without discarding the sealed session in another tab.
@@ -235,6 +247,7 @@ const listener = page.match(/window\.addEventListener\('tacit:evm-accounts',[\s\
 assert.ok(listener);
 for (const [accounts, connected, expected] of [
   [['0xABC'], true, []],
+  [['0xdef', '0xABC'], true, []],
   [[], true, ['clear', 'reload']],
   [[], false, ['clear', 'forget', 'reload']],
   [['0xdef'], true, ['clear', 'forget', 'reload']],
