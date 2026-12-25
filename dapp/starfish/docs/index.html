@@ -256,6 +256,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <li><a href="#contracts">Deployed contracts</a></li>
           <li><a href="#checked">How it is checked</a></li>
           <li><a href="#status">What is live</a></li>
+          <li><a href="#tide-pool">Tide Pool</a></li>
           <li><a href="#source">Read the source</a></li>
           <li><a href="#researchers">For researchers</a></li>
           <li><a href="#run-it-yourself">Run it yourself</a></li>
@@ -450,8 +451,69 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           </div>
         </section>
 
+        <section id="tide-pool" aria-labelledby="h-tide-pool">
+          <p class="label">11 / Tide Pool</p>
+          <h2 id="h-tide-pool">Tide Pool: private liquidity.</h2>
+          <p class="intro">Tide Pool is a second Starfish chain whose notes hold liquidity. You zap in with ETH or the token in one transaction, hold the pair's LP as private notes, pay it on inside the pool, and exit to ETH, the token or the LP. Open it for <a href="/spx/">SPX</a>, <a href="/pepe/">PEPE</a> or <a href="/tac/tide/">TAC</a>.</p>
+          <div class="grid">
+            <article class="card"><h3>LP zaps, made private</h3><p>A position is a share of a pair's liquidity: SPX/ETH, PEPE/ETH or TAC/ETH. The zap swaps to the pair's ratio, adds the liquidity and deposits the LP, and a block turns it into private notes in your wallet. The liquidity stays in the pair the whole time.</p></article>
+            <article class="card"><h3>Two yields</h3><p>The pair's swap fees build up in the LP's price, as they do for anyone who holds the pair. On top of that, each spend's base fee stays in the Tide Pool and exits leave 10 bps, so a share is worth more LP as the pool is used.</p></article>
+            <article class="card"><h3>Pay inside the pool</h3><p>A send is an ordinary Starfish spend: two notes in, two notes out and an encrypted memo for the recipient. Who and how much stay hidden on chain. The recipient holds the same LP and can keep it, send it on or exit.</p></article>
+            <article class="card"><h3>Exit your way</h3><p>Leave as ETH, as the token or as the LP itself, at any Ethereum address, including a fresh one. What you are paid in, and the least you accept, are fixed when you make the spend.</p></article>
+            <article class="card"><h3>Starfish's proofs</h3><p>Tide Pool runs the block program and the spend program Starfish runs, unchanged, and the same two deployed verifiers (Ziren and SP1) check every block. A block is bound to its own chain, so a block of one never lands on the other.</p></article>
+            <article class="card"><h3>The same ways out</h3><p>A forced spend, a deposit reclaim and the exodus work as described under <a href="#exits">your exits</a>, with the same waits. Deposits and exits show on Ethereum, as they do in Starfish. See <a href="#privacy">what is visible</a>.</p></article>
+          </div>
+          <ol class="flow" aria-label="How a Tide Pool position moves">
+            <li><h3>Zap in</h3><p>You send ETH or the token to the pool's zap. In one transaction it swaps part of it, adds liquidity and deposits the LP. LP you already hold goes in as it is, with no swap.</p></li>
+            <li><h3>Block</h3><p>A leader puts the deposit in a block, Ethereum checks both proofs, and the LP becomes your private notes. A deposit no block takes in goes back to its refund address.</p></li>
+            <li><h3>Earn</h3><p>The LP keeps earning the pair's swap fees. The pool's own fees raise what each share of it is worth.</p></li>
+            <li><h3>Send</h3><p>Pay any Tide Pool address from inside the pool. Nothing leaves the pair and nothing is swapped.</p></li>
+            <li><h3>Exit</h3><p>Your wallet names an exit box as the exit's address. Once the block lands, one call pays the recipient in ETH, the token or LP.</p></li>
+          </ol>
+          <div class="tablewrap">
+            <table>
+              <caption>The four assets, fixed at deployment</caption>
+              <thead><tr><th scope="col">Asset</th><th scope="col">What a note holds</th><th scope="col">In and out</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><a href="/spx/">SPX/ETH</a></th><td>The Uniswap V2 SPX/WETH LP, wrapped one for one as tSPXLP, a plain ERC-20 with a finer unit.</td><td>ETH, SPX or the LP</td></tr>
+                <tr><th scope="row"><a href="/pepe/">PEPE/ETH</a></th><td>The Uniswap V2 PEPE/WETH LP itself.</td><td>ETH, PEPE or the LP</td></tr>
+                <tr><th scope="row"><a href="/tac/tide/">TAC/ETH</a></th><td>The TAC/ETH Precision pool's LP, wrapped one for one as tTACLP, a plain ERC-20 with a coarser unit.</td><td>ETH, TAC or the LP</td></tr>
+                <tr><th scope="row"><a href="/bold/">BOLD</a></th><td>BOLD, held as itself: no pair, no wrapper, no swap.</td><td>BOLD</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="split">
+            <div class="panel"><h3>Zaps and exit boxes</h3><ul><li>A zap in reverts whole if the liquidity it adds comes out below what the deposit costs, so a price that moved against you costs only gas. The Tide pages set that limit 0.3% under the quote (0.1% for TAC/ETH). Any change comes back to your wallet.</li><li>An exit box's address is made from the exit's terms: what to pay, to whom, the least amount and a deadline. Nobody can change where the payout goes or what it is paid in.</li><li>An ETH or token payout swaps at the pair's price as it is sent. Until the deadline only the relay named in the terms, or the recipient, can send it. After the deadline anyone can, and it pays as LP with no minimum, so a payout the market never meets still reaches the recipient.</li><li>A <a href="/tacit-v1/">V1 pool</a> payout can go to a Tide deposit box, an address of your own that takes plain transfers. One signature completes it into the pool, sent only by the account you name.</li><li>The zaps, wrappers and boxes have no owner and no admin function, and read no price oracle.</li></ul></div>
+            <div class="panel"><h3>What differs from Starfish</h3><ul><li>Four ERC-20 assets and no ETH asset. ETH enters the chain contract only as a forced spend's escrow.</li><li>No deposit caps and no TAC switch.</li><li>Governance is the same ops multisig, with less it can do: schedule or cancel dropping a verifier, with 7 days' notice, and retire the chain once, which stops new deposits only. It can't pause, move a note or touch a token.</li><li>Its own seats contract decides whose turn it is to land a block.</li><li>The same: the 20-minute leader window, forced spends due after 1 hour with an escrow from 0.001 ETH, reclaim after 7 days, and the exodus from 30 days overdue.</li></ul></div>
+          </div>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>Tide Pool on Ethereum mainnet</caption>
+              <thead><tr><th scope="col">Contract</th><th scope="col">Role</th><th scope="col">Address</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">TidePool</th><td data-k="role">The chain: blocks, deposits, exits</td><td><span class="addr">0x0000000042f1e6b752c846853c337fa0d767004d</span><span class="xl"><a href="https://etherscan.io/address/0x0000000042f1e6b752c846853c337fa0d767004d#code" rel="noopener noreferrer" aria-label="TidePool on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000042f1e6b752c846853c337fa0d767004d" rel="noopener noreferrer" aria-label="TidePool source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Seats</th><td data-k="role">Who may land a block, and when</td><td><span class="addr">0x000000a97b7798ab0a1ee1146b455ff287b6d08d</span><span class="xl"><a href="https://etherscan.io/address/0x000000a97b7798ab0a1ee1146b455ff287b6d08d#code" rel="noopener noreferrer" aria-label="Seats on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000a97b7798ab0a1ee1146b455ff287b6d08d" rel="noopener noreferrer" aria-label="Seats source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">TideBoxes</th><td data-k="role">Deposit boxes</td><td><span class="addr">0xb71780e9333b7777b4eba3b0f1ae5af29e58057c</span><span class="xl"><a href="https://etherscan.io/address/0xb71780e9333b7777b4eba3b0f1ae5af29e58057c#code" rel="noopener noreferrer" aria-label="TideBoxes on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0xb71780e9333b7777b4eba3b0f1ae5af29e58057c" rel="noopener noreferrer" aria-label="TideBoxes source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SPX zap</th><td data-k="role">SPX/ETH: in and out with ETH or SPX</td><td><span class="addr">0x000000cedfcb50ffff83c49061a90233f0f18128</span><span class="xl"><a href="https://etherscan.io/address/0x000000cedfcb50ffff83c49061a90233f0f18128#code" rel="noopener noreferrer" aria-label="SPX zap on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000cedfcb50ffff83c49061a90233f0f18128" rel="noopener noreferrer" aria-label="SPX zap source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SPX LP deposit</th><td data-k="role">SPX/ETH: deposits LP you already hold</td><td><span class="addr">0x3cf1ed7efb6813bac6f95775019405d2216fffa4</span><span class="xl"><a href="https://etherscan.io/address/0x3cf1ed7efb6813bac6f95775019405d2216fffa4#code" rel="noopener noreferrer" aria-label="SPX LP deposit on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x3cf1ed7efb6813bac6f95775019405d2216fffa4" rel="noopener noreferrer" aria-label="SPX LP deposit source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SPX exit boxes</th><td data-k="role">SPX/ETH: one-step exits</td><td><span class="addr">0x00000021b7aab53dd3f32950aadc6079bf681a53</span><span class="xl"><a href="https://etherscan.io/address/0x00000021b7aab53dd3f32950aadc6079bf681a53#code" rel="noopener noreferrer" aria-label="SPX exit boxes on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x00000021b7aab53dd3f32950aadc6079bf681a53" rel="noopener noreferrer" aria-label="SPX exit boxes source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">tSPXLP</th><td data-k="role">SPX/ETH: the LP at the chain's unit</td><td><span class="addr">0x0000004e95b6bd00d318551d91a879d0c0cd06e5</span><span class="xl"><a href="https://etherscan.io/address/0x0000004e95b6bd00d318551d91a879d0c0cd06e5#code" rel="noopener noreferrer" aria-label="tSPXLP on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000004e95b6bd00d318551d91a879d0c0cd06e5" rel="noopener noreferrer" aria-label="tSPXLP source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">PEPE zap</th><td data-k="role">PEPE/ETH: in and out with ETH or PEPE</td><td><span class="addr">0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1</span><span class="xl"><a href="https://etherscan.io/address/0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1#code" rel="noopener noreferrer" aria-label="PEPE zap on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x00000021bd2c6a18c53d3eeeaded21cecf08cbc1" rel="noopener noreferrer" aria-label="PEPE zap source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">PEPE LP deposit</th><td data-k="role">PEPE/ETH: deposits LP you already hold</td><td><span class="addr">0x85d9358307227013db13384490f60463238aad5c</span><span class="xl"><a href="https://etherscan.io/address/0x85d9358307227013db13384490f60463238aad5c#code" rel="noopener noreferrer" aria-label="PEPE LP deposit on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x85d9358307227013db13384490f60463238aad5c" rel="noopener noreferrer" aria-label="PEPE LP deposit source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">PEPE exit boxes</th><td data-k="role">PEPE/ETH: one-step exits</td><td><span class="addr">0x00000061df62aa831bc4371bb4ff63fe21f72f1c</span><span class="xl"><a href="https://etherscan.io/address/0x00000061df62aa831bc4371bb4ff63fe21f72f1c#code" rel="noopener noreferrer" aria-label="PEPE exit boxes on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x00000061df62aa831bc4371bb4ff63fe21f72f1c" rel="noopener noreferrer" aria-label="PEPE exit boxes source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">TAC zap</th><td data-k="role">TAC/ETH: in and out with ETH or TAC</td><td><span class="addr">0x00000015260cf6bca2af92b72ea04275a2a1502d</span><span class="xl"><a href="https://etherscan.io/address/0x00000015260cf6bca2af92b72ea04275a2a1502d#code" rel="noopener noreferrer" aria-label="TAC zap on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x00000015260cf6bca2af92b72ea04275a2a1502d" rel="noopener noreferrer" aria-label="TAC zap source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">TAC LP deposit</th><td data-k="role">TAC/ETH: deposits LP you already hold</td><td><span class="addr">0xb24d3fdb731ec918abc1022aff886ac958da24b5</span><span class="xl"><a href="https://etherscan.io/address/0xb24d3fdb731ec918abc1022aff886ac958da24b5#code" rel="noopener noreferrer" aria-label="TAC LP deposit on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0xb24d3fdb731ec918abc1022aff886ac958da24b5" rel="noopener noreferrer" aria-label="TAC LP deposit source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">TAC exit boxes</th><td data-k="role">TAC/ETH: one-step exits</td><td><span class="addr">0x00000087de4cc3f44d9a8140965636be8b040123</span><span class="xl"><a href="https://etherscan.io/address/0x00000087de4cc3f44d9a8140965636be8b040123#code" rel="noopener noreferrer" aria-label="TAC exit boxes on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x00000087de4cc3f44d9a8140965636be8b040123" rel="noopener noreferrer" aria-label="TAC exit boxes source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">tTACLP</th><td data-k="role">TAC/ETH: the LP at the chain's unit</td><td><span class="addr">0x0000000ca78696ca0b994db9def34da83b3a5df0</span><span class="xl"><a href="https://etherscan.io/address/0x0000000ca78696ca0b994db9def34da83b3a5df0#code" rel="noopener noreferrer" aria-label="tTACLP on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000ca78696ca0b994db9def34da83b3a5df0" rel="noopener noreferrer" aria-label="tTACLP source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">BOLD deposit</th><td data-k="role">BOLD: deposits BOLD</td><td><span class="addr">0xf6d8865e00949fee287d2d2c5940cbd2363ed1eb</span><span class="xl"><a href="https://etherscan.io/address/0xf6d8865e00949fee287d2d2c5940cbd2363ed1eb#code" rel="noopener noreferrer" aria-label="BOLD deposit on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0xf6d8865e00949fee287d2d2c5940cbd2363ed1eb" rel="noopener noreferrer" aria-label="BOLD deposit source on Sourcify">Sourcify</a></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="fine">Every contract in this table is verified on Sourcify. The proofs and reviews under <a href="#checked">How it is checked</a> were made for Starfish. Tide Pool runs the same block and spend programs, but its chain contract, zaps, wrappers and boxes are separate contracts, and those results don't cover them.</p>
+        </section>
+
         <section id="source" aria-labelledby="h-source">
-          <p class="label">11 / Source</p>
+          <p class="label">12 / Source</p>
           <h2 id="h-source">Read the source.</h2>
           <p class="intro">Specs and code are in the public repo, on <code>main</code>. If this page and the code disagree, the code is right. Reviews, proofs and rebuild instructions are under <a href="#researchers">For researchers</a>.</p>
           <div class="shelf">
@@ -471,7 +533,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           </div>
         </section>
         <section id="researchers" aria-labelledby="h-researchers">
-          <p class="label">12 / Researchers</p>
+          <p class="label">13 / Researchers</p>
           <h2 id="h-researchers">Rebuild what runs on chain.</h2>
           <p class="intro">Compare the rebuilt Ziren program key with the release pin and check the deployed contracts against the source. Rebuild the verifier from the sample proof or make your own proof, then compare the runtime code hash with the one on Ethereum. The formal-verification results can be re-run from the same repository. JadeWard conducted five independent reviews from December 8 to 17.</p>
           <dl class="tally">
@@ -536,7 +598,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <p class="fine">The reviews are time-boxed and each names its commit. Together they cover the contracts, the block program, the spend relation, the leader and the Ziren verifier leg. The leader has changed since its last review. The web app and the hiding property of the proofs were not part of them; what we have checked about privacy, and what it leaves out, is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
         </section>
         <section id="run-it-yourself" aria-labelledby="h-run-it-yourself">
-          <p class="label">13 / Run it yourself</p>
+          <p class="label">14 / Run it yourself</p>
           <h2 id="h-run-it-yourself">Use your own copy of the app.</h2>
           <p class="intro">The Starfish beta app is also one file. It holds its own code, proof program and fonts and loads no other script, so you can keep a copy, check its hash and open it from your own disk or your own server instead of trusting a site to serve it each time. It reads Ethereum through endpoints you choose and sends spends to leaders you choose.</p>
           <div class="shelf">
