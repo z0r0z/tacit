@@ -169,3 +169,61 @@ test('a reader who said "Not now" is answered: the spend is tried once, and a de
   assert.equal(rows().length, 1, 'the proven spend is kept, to send again or post to Ethereum');
   assert.equal(rows()[0].status, 'unsent');
 });
+
+test('manual and background recovery share one retry and retain a replacement proof', async () => {
+  const key = 'tacit-v2-pending:d00d', original = row('ab12');
+  store = new Map([[key, JSON.stringify([original])]]); posts = 0;
+  let started, finish;
+  const sending = new Promise(resolve => { started = resolve; });
+  leader = { receipt: () => reply(404, {}), spend: () => new Promise(resolve => { finish = resolve; started(); }) };
+  const first = T.resendNow(wallet, original.id);
+  await sending;
+  await assert.rejects(T.resendNow(wallet, original.id), /already being sent/);
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  const newer = { ...original, payload: '0x' + 'ab'.repeat(400) };
+  store.set(key, JSON.stringify([newer]));
+  finish(reply(200, { id: 'beef', status: 'queued' }));
+  await assert.rejects(first, /changed/);
+  assert.deepEqual(rows(), [newer]);
+});
+
+test('a receipt read cannot revive a cleared proof or trigger a stale retry', async () => {
+  for (const status of [404, 200]) {
+    const key = 'tacit-v2-pending:d00d';
+    store = new Map([[key, JSON.stringify([row('ab12')])]]); posts = 0;
+    leader = { receipt: () => { store.delete(key); return reply(status, { id: 'ab12', status: 'landed' }); },
+      spend: () => reply(200, { id: 'beef', status: 'queued' }) };
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 0);
+    assert.deepEqual(rows(), []);
+  }
+});
+
+test('retry does not overwrite another proof or lose the original if storage fills', async t => {
+  const key = 'tacit-v2-pending:d00d', original = row('a1');
+  const write = localStorage.setItem;
+  t.after(() => { localStorage.setItem = write; });
+  leader = { spend: () => reply(200, { id: 'b2', status: 'queued' }) };
+  const both = [original, row('b2', { payload: '0x1234' })];
+  store = new Map([[key, JSON.stringify(both)]]);
+  await assert.rejects(T.resendNow(wallet, 'a1'), /changed/);
+  assert.deepEqual(rows(), both);
+  store.set(key, JSON.stringify([original]));
+  localStorage.setItem = () => { throw Error('full'); };
+  await assert.rejects(T.resendNow(wallet, 'a1'), /could not be saved/);
+  assert.deepEqual(rows(), [original]);
+});
+
+test('reverts require matching transaction and block from two readers, with success preferred', async () => {
+  const hash = '0x' + 'ab'.repeat(32), blockHash = '0x' + 'cd'.repeat(32);
+  const reader = patch => async () => ({ transactionHash: hash, blockHash, status: '0x0', ...patch });
+  const a = reader(), b = reader();
+  const check = (...readers) => wm.receiptStatus(readers, hash);
+  assert.equal(await check(a, b), 'reverted');
+  assert.equal(await check(a, a), null);
+  assert.equal(await check(a, reader({ blockHash: hash })), null);
+  assert.equal(await check(a, reader({ transactionHash: blockHash })), null);
+  assert.equal(await check(a, reader({ status: undefined })), null);
+  assert.equal(await check(a, b, reader({ status: '0x1' })), 'mined');
+});

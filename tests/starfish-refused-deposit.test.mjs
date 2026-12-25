@@ -250,3 +250,52 @@ test('a spend whose notes a later spend used is not said to have landed; one who
   assert.match(stages[0][2], /A later spend of yours used the same funds, so this one was never taken\. It moved nothing/);
   assert.equal(rows().length, 0, 'neither row waits any more');
 });
+test('a late return lookup cannot retire a replacement deposit or announce a refund', async (t) => {
+  t.after(() => withTx(undefined));
+  for (const [body, result] of [['71', 'mined'], ['72', null]]) {
+    store = new Map(); held = false;
+    const id = 'replacement', key = 'tacit-v2-pending:beef';
+    const original = { ...depositRow(id, body), txHash: '0x' + body.repeat(32) };
+    const replacement = { ...original, payload: '0x' + 'ef'.repeat(400) };
+    store.set(key, JSON.stringify([original]));
+    receipt = { id, status: 'refused', error: 'its deposit was not made on Ethereum in time' };
+    withTx(async () => { store.set(key, JSON.stringify([replacement])); return result; });
+    const said = [];
+    await pass(said);
+    assert.deepEqual(rows(), [replacement]);
+    assert.deepEqual(said, []);
+  }
+});
+
+test('a stale Tide deposit read cannot retire a replacement proof as refunded', async t => {
+  store = new Map(); held = false; receipt = null;
+  const key = 'tacit-v2-pending:beef';
+  const original = depositRow('stale', '73');
+  const replacement = { ...original, payload: '0x' + 'ef'.repeat(400) };
+  store.set(key, JSON.stringify([{ ...original, pastTaking: true }]));
+  t.after(() => { wm.configureV2Wallet({ staleReclaim: false }); withTx(undefined); });
+  wm.configureV2Wallet({
+    staleReclaim: true,
+    readEach: async (to, data) => {
+      // Another tab replaces the proof while the pending-deposit read is in flight.
+      if (data.startsWith('0x1808eeb8')) store.set(key, JSON.stringify([replacement]));
+      return [answer(to, data), answer(to, data)];
+    },
+  });
+  const { out, seen } = await stages();
+  assert.deepEqual(rows(), [replacement]);
+  assert.ok(!out.some(r => r.payload === original.payload));
+  assert.ok(!seen.includes('dropped'));
+});
+
+test('a missing receipt cannot shelve an old deposit previously held on chain', async () => {
+  store = new Map(); held = false; receipt = null;
+  const row = oldRow('previously-held', '74', { seenHeld: true, retryAt: Date.now() + HOUR });
+  store.set('tacit-v2-pending:beef', JSON.stringify([row]));
+  const { out, seen } = await stages();
+  assert.deepEqual(out.map(r => r.id), [row.id]);
+  assert.equal(rows()[0].payload, row.payload);
+  assert.equal(rows()[0].onChain, false);
+  assert.ok(!rows()[0].shelved);
+  assert.ok(!seen.includes('dropped'));
+});

@@ -405,7 +405,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7f3be9ed')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=3a4d5030')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u, i) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true, voice: i + 1 })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -438,11 +438,7 @@ export function loadWallet(host) {
         for (let a = from > born ? from : born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
         return (await Promise.all(asks)).flat();
       },
-      txStatus: async (hash) => {
-        const got = (await Promise.allSettled(each.map((r) => r('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' && x.value ? (x.value.status === '0x1' ? 'mined' : 'reverted') : null));
-        if (got.includes('mined')) return 'mined';
-        return got.filter((x) => x === 'reverted').length >= 2 ? 'reverted' : null;
-      },
+      txStatus: hash => wm.receiptStatus(each, hash),
       sendTx: async ({ to, data, value = 0n }) => {
         const p = host.provider(), from = host.address();
         if (!p || !from) throw said('Connect an Ethereum wallet to send this.');
