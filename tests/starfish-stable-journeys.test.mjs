@@ -134,8 +134,7 @@ function journey(key) {
     });
     const S = { root: {}, flights: [], asset: v2.V2_ASSETS.find(a => a.id === sourceId), tab, stableIn: !chain.target, swaps: [],
       payStable: tab === 'withdraw' ? null : document.querySelector('[data-stable][data-asset="' + key + '"]').dataset.asset,
-      outStable: sourceId === 4 ? $('sfc-out-eth').querySelector('[data-out="eth"]').dataset.out :
-        $('sfc-out').querySelector('[data-out="' + key + '"]').dataset.out };
+      outStable: $('sfc-out-menu').querySelector('[data-out="' + (sourceId === 4 ? 'eth' : key) + '"]').dataset.out };
     $('sfc-amt').value = '25';
     $('sfc-to').value = owner;
     const view = runInNewContext(cardCode, {

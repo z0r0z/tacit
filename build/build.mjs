@@ -178,7 +178,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 // Weld's stats and keeper pages keep their imports in their inline module, so their tokens are rewritten before those modules' CSP hashes are
 // taken (updatePinnedCsp below). The front page's module is front/main.js, hashed before dapp/index.html (and /tac/ and /spx/) that load it.
 // (TAC's Bitcoin pool, tac/pool.js and what it loads, the sheets, front/sheets.js, and TAC's page, front/tac.js, are hashed before the front page that loads them)
-const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/read-worker.js', 'spx/tide-open.js', 'spx/tide-lp-ui.js', 'spx/hero.html', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/main.js',
+const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front/foot.js', 'front/menu.js', 'front-route.js', 'spx/luna-wait.js', 'spx/aeon-pick.js', 'spx/tide-lp.js', 'spx/tide.js', 'spx/read-worker.js', 'spx/tide-open.js', 'spx/tide-lp-ui.js', 'spx/hero.html', 'pepe/frog-wait.js', 'pepe/hero.html', 'tac/tide/tac-wait.js', 'tac/tide/hero.html', 'bold/bold.js', 'front/tile.js', 'front/main.js',
   'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'lander/coin-solid.js', 'front/coins.js', 'lander/clock.js', 'lander/scene.js', 'lander/player.js', 'lander/worker.js', 'lander/lander.js', 'index.html', 'stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
@@ -358,7 +358,7 @@ function frontModule(write, rel, mark, ctxName) {
 }
 const frontSheets = (write) => FRONT_MODULES.flatMap(([rel, mark, ctxName]) => frontModule(write, rel, mark, ctxName));
 function tacPage(write) {
-  const want = tacPageOf(readFileSync(WELD_HTML, 'utf8')), got = existsSync(TAC_HTML) ? readFileSync(TAC_HTML, 'utf8') : null;
+  const want = tacPageOf(noTile(readFileSync(WELD_HTML, 'utf8'))), got = existsSync(TAC_HTML) ? readFileSync(TAC_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(TAC_HTML, want);
   return ['tac/index.html is not /index.html made for /tac/'];
@@ -430,7 +430,7 @@ function spxPageOf(text) {
     .replace('<head>', '<head>\n<!-- Made from /index.html by `npm run build` (build/build.mjs): edit that file (and spx/hero.html, spx/below.html, spx/spx.css), not this one. -->');
 }
 function spxPage(write) {
-  const want = spxPageOf(readFileSync(WELD_HTML, 'utf8')), got = existsSync(SPX_HTML) ? readFileSync(SPX_HTML, 'utf8') : null;
+  const want = spxPageOf(noTile(readFileSync(WELD_HTML, 'utf8'))), got = existsSync(SPX_HTML) ? readFileSync(SPX_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(SPX_HTML, want);
   return ['spx/index.html is not /index.html made for /spx/'];
@@ -482,7 +482,7 @@ function partPageOf(text, { slug, dir = slug, css = `${slug}.css`, title, card, 
 }
 function pepePage(write) {
   if (!existsSync(join(DAPP_DIR, 'pepe', 'hero.html'))) return [];
-  const want = partPageOf(readFileSync(WELD_HTML, 'utf8'), PEPE_PAGE), got = existsSync(PEPE_HTML) ? readFileSync(PEPE_HTML, 'utf8') : null;
+  const want = partPageOf(noTile(readFileSync(WELD_HTML, 'utf8')), PEPE_PAGE), got = existsSync(PEPE_HTML) ? readFileSync(PEPE_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(PEPE_HTML, want);
   return ['pepe/index.html is not /index.html made for /pepe/'];
@@ -496,7 +496,7 @@ const TAC_TIDE_PAGE = {
 };
 function tacTidePage(write) {
   if (!existsSync(join(DAPP_DIR, 'tac', 'tide', 'hero.html'))) return [];
-  const want = partPageOf(readFileSync(WELD_HTML, 'utf8'), TAC_TIDE_PAGE), got = existsSync(TAC_TIDE_HTML) ? readFileSync(TAC_TIDE_HTML, 'utf8') : null;
+  const want = partPageOf(noTile(readFileSync(WELD_HTML, 'utf8')), TAC_TIDE_PAGE), got = existsSync(TAC_TIDE_HTML) ? readFileSync(TAC_TIDE_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(TAC_TIDE_HTML, want);
   return ['tac/tide/index.html is not /index.html made for /tac/tide/'];
@@ -524,7 +524,7 @@ function boldPageOf(text) {
     .replace('<head>', '<head>\n<!-- Made from /index.html by `npm run build` (build/build.mjs): edit that file (and bold/hero.html, bold/below.html, bold/bold.css), not this one. -->');
 }
 function boldPage(write) {
-  const want = boldPageOf(readFileSync(WELD_HTML, 'utf8')), got = existsSync(BOLD_HTML) ? readFileSync(BOLD_HTML, 'utf8') : null;
+  const want = boldPageOf(noTile(readFileSync(WELD_HTML, 'utf8'))), got = existsSync(BOLD_HTML) ? readFileSync(BOLD_HTML, 'utf8') : null;
   if (got === want) return [];
   if (write) writeFileSync(BOLD_HTML, want);
   return ['bold/index.html is not /index.html made for /bold/'];
@@ -584,6 +584,24 @@ function siteChrome(write) {
     if (after !== before) { drift.push(`${rel} does not carry the shared header links and footer`); if (write) writeFileSync(file, after); }
   }
   return drift;
+}
+// The front page's Deposit card, drawn by its own module (dapp/front/tile.js) and written into the page, so the first paint has the card and not a stand-in for it.
+// The pages made from the front page open on something else, or never show it: their copies leave it out (noTile).
+const TILE_BLOCK = /<!-- tile:begin -->[\s\S]*?<!-- tile:end -->/;
+const { tileHtml, START: TILE_START } = await import('../dapp/front/tile.js');
+function frontTile(write) {
+  const file = join(DAPP_DIR, 'index.html'), before = readFileSync(file, 'utf8');
+  if (!TILE_BLOCK.test(before)) throw new Error('index.html has no <!-- tile:begin --> block');
+  const after = before.replace(TILE_BLOCK, () => `<!-- tile:begin -->${tileHtml(TILE_START)}<!-- tile:end -->`);
+  if (after === before) return [];
+  if (write) writeFileSync(file, after);
+  return ['index.html does not hold the card front/tile.js draws'];
+}
+// (and the story's picture, which is part of the front page's first screen and far down theirs, is not asked for with their first files)
+const STORY_PRELOAD = /<link rel="modulepreload" href="\/(?:lander\/(?:worker|player|scene|coin-solid)|starfish\/glyph\/(?:engine|starfish|coins))\.js\?cb=[0-9a-f]{8}">\n/g;
+function noTile(text) {
+  if (!TILE_BLOCK.test(text) || (text.match(STORY_PRELOAD) || []).length !== 7) throw new Error('index.html should have a <!-- tile:begin --> block and preload the 7 files of the story\'s picture: update noTile in build/build.mjs');
+  return text.replace(TILE_BLOCK, '').replace(STORY_PRELOAD, '');
 }
 // What dapp/lander/contracts.js says is live, written into the front page (build/live.mjs); /tac/ and /spx/ are made from it afterwards.
 function liveParts(write) {
@@ -872,7 +890,7 @@ async function main() {
     if (gotCb !== wantCb) drift.push(`classic.html tacit.js ?cb=${gotCb} but sha256(dapp/tacit.js)=${wantCb}`);
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
-    drift.push(...pageCacheBust(['chrome.js'], false), ...liveParts(false), ...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
+    drift.push(...pageCacheBust(['chrome.js'], false), ...liveParts(false), ...frontTile(false), ...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(STARFISH_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(GOVERN_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(PRAXIS_SIGNET_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(CROWD_CB_FILES, false), ...pageCacheBust(QUANTUM_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(TAXIS_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(PQ_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
     drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...spxPage(false), ...pepePage(false), ...tacTidePage(false), ...boldPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
@@ -899,6 +917,7 @@ async function main() {
     if (cb.changed) html = readFileSync(HTML);
     pageCacheBust(['chrome.js'], true);                         // chrome.js's own imports first: its hash is what siteChrome stamps into every page
     console.log(`• what is live on the front page: ${liveParts(true).length ? 'updated' : 'unchanged'}`);
+    console.log(`• the Deposit card in the front page: ${frontTile(true).length ? 'updated' : 'unchanged'}`);
     const chromeDrift = siteChrome(true);
     console.log(`• header links and footer: ${chromeDrift.length ? `${chromeDrift.length} page(s) updated` : 'unchanged'}`);
     const satsDrift = pageCacheBust(SATS_CB_FILES, true);

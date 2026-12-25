@@ -196,7 +196,7 @@ test('the card says why a refund is offered and what an unreadable history needs
   const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
   let f = fixture('run');
   const api = { intents: async () => w.intentsRead(owner), intentStatus: (r, live) => w.refreshIntent(owner, r, live) };
-  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  const S = { root: {}, swaps: [], asset: { id: 3 }, tab: 'withdraw' };
   const panel = runInNewContext(section + '\n({refresh() { swapsAt = 0; swapsFetch(); }})', {
     S, PAYS_NAME: /[.]eth$/, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
   });
@@ -428,7 +428,7 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
   const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
   const accepted = source.indexOf('When its block lands');
   const stage = source.slice(source.lastIndexOf('const onStage =', accepted), source.indexOf('    };', accepted) + 6);
-  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  const S = { root: {}, swaps: [], asset: { id: 3 }, tab: 'withdraw' };
   const rows = Array.from({ length: 9 }, (_, i) => ({ escrow: String(i), note: 'row ' + i, status: i === 8 ? 'pending' : 'saved', intent: { amount: 10n ** 10n } }));
   let release, stall = false;
   const api = {
@@ -532,7 +532,7 @@ test('page one rotates stale rows fairly and keeps observed funded swaps in view
   const { document } = window, box = document.querySelector('div');
   const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
   const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
-  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  const S = { root: {}, swaps: [], asset: { id: 3 }, tab: 'withdraw' };
   let rows, funded, reads, unread, delayed, release;
   const api = {
     intents: async () => rows.slice(),
@@ -627,7 +627,7 @@ test('Withdraw can restore an empty browser, page seven swaps and ignore a late 
   const { document } = window, box = document.querySelector('div');
   const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
   const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
-  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  const S = { root: {}, swaps: [], asset: { id: 3 }, tab: 'withdraw' };
   const rows = [], messages = [];
   let picker, release;
   window.HTMLInputElement.prototype.click = function () { picker = this; };

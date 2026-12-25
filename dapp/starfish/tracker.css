@@ -205,7 +205,7 @@
    recent blocks drawn as the story draws blocks, square, one chained to the next. Only looks: every
    rule above still holds, and nothing here changes what the tracker shows. */
 .sft { --line: rgba(238, 241, 237, .13); --line-2: rgba(238, 241, 237, .07);
-  margin: -44px calc(50% - 50vw) 0; padding: 72px max(24px, calc(50vw - 590px)) 150px; border: 0; border-radius: 0; box-shadow: none;
+  margin: calc(-1 * var(--gap, 44px)) calc(50% - 50vw) 0; padding: 44px max(24px, calc(50vw - 560px)) 150px; border: 0; border-radius: 0; box-shadow: none;
   background: #0c0d0f; scroll-margin-top: 0; }
 .sft::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(to bottom, #0c0d0f, var(--paper, #131417)); pointer-events: none; }
 .sft h3, .sft-title { font: 400 clamp(24px, 2.3vw, 32px)/1.15 var(--serif, Georgia, serif); letter-spacing: -.005em; text-transform: lowercase; color: var(--fg); }

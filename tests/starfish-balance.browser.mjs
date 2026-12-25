@@ -240,8 +240,12 @@ try {
     // A quote can finish after disconnect, before the pre-submit delay starts.
     await page.click('#sfc-go');
     await page.waitForFunction(() => window.rateSeen);
-    await page.click('[data-how="wsteth"]');
-    assert.equal(await page.locator('[data-how="wsteth"]').getAttribute('aria-pressed'), 'true');
+    await page.click('#sfc-coins [data-asset="wsteth"]');
+    await page.click('#sfc-coin');
+    await page.click('#sfc-menu [data-pay="eth"]');
+    assert.equal(await page.locator('[data-smode="in"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#sfc-unit').textContent(), 'ETH');
+    await amount.fill('0.2');
     await page.evaluate(() => { window.deferRate = true; });
     await page.click('#sfc-go');
     await page.waitForFunction(() => window.finishRate);
@@ -257,6 +261,7 @@ try {
     assert.deepEqual(await page.evaluate(() => quoteNotices), []);
     assert.equal(await page.evaluate(() => deposits.length), 3);
 
+    await page.click('#sfc-coins [data-asset="eth"]');
     // Receive uses a separate completion path with relay and wallet callbacks.
     await page.click('#sfc-go');
     await page.click('[data-tab="receive"]');
@@ -439,10 +444,10 @@ try {
           throw Error('Cancelled. Nothing was sent.');
         };
       });
+      await page.click('[data-tab="withdraw"]');
     };
     await openSplit();
     assert.match(await page.locator('#sfc-combine').textContent(), /4 ETH notes/);
-    await page.click('[data-tab="withdraw"]');
     await page.fill('#sfc-to', '0x' + '22'.repeat(20));
     await amount.fill('3');
     await page.click('#sfc-go');

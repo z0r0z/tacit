@@ -519,6 +519,29 @@ test('an input seen during post review cannot be unlocked by the old confirmatio
   assert.deepEqual(W.pendingRead(short), []);
 });
 
+test('wallet: a saved TAC row without submission evidence stays unverified across reloads', async () => {
+  globalThis.localStorage = memStorage();
+  const short = stubWallet().shortAddress();
+  height = 0;
+  const old = { ...dep, asset: 2, txHash: null, at: Date.now() - 86400000 };
+  A.addRow(localStorage, short, old);
+  for (let i = 0; i < 2; ++i) {
+    const v = await W.view(stubWallet());
+    assert.equal(v.rows[0].state, 'unverified');
+    assert.equal(v.totals[2], undefined);
+    assert.equal(v.balances[2], '0');
+    assert.equal(A.readRows(localStorage, short)[0].state, 'waiting');
+  }
+  // A verified scan can still settle the original row.
+  height = 1;
+  assert.equal((await W.view(stubWallet())).rows[0].state, 'landed');
+  height = 0;
+  A.addRow(localStorage, short, { ...old, mined: true });
+  const held = await W.view(stubWallet());
+  assert.equal(held.rows[0].state, 'waiting');
+  assert.equal(held.totals[2].arriving, 5000n);
+});
+
 test('wallet: a known revert survives stale activity reads without suppressing a replacement', async () => {
   globalThis.localStorage = memStorage();
   const w = stubWallet(), short = w.shortAddress(), txHash = '0x' + h32(77);

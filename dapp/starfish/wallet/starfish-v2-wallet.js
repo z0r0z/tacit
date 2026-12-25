@@ -3552,6 +3552,10 @@ function standing(r, p, now = Date.now()) {
   if (['landed', 'failed', 'superseded', 'notmade'].includes(r.state)) return r;
   const deposit = r.kind === 'deposit';
   // `gone`: nothing is waiting for this deposit (reconcilePending shelved its record), or the record a take-back is made from is no longer kept
+  // A saved activity row alone cannot establish that the deposit was sent.
+  // Apply this only to the view so later evidence can still settle the row.
+  // drawHeld can reconstruct a mined deposit without its transaction hash.
+  if (deposit && !p && !r.mined && !r.txHash && r.state === 'waiting') return { ...r, state: 'unverified' };
   if (!p) return deposit && !r.mined && r.state === 'reclaimable' ? { ...r, state: 'gone' } : r;
   if (p.shelved) return { ...r, state: 'gone' };
   // refused when it was sent again: not in line. (A deposit says so once the contract holds it; before that it may only be waiting for Ethereum.)
