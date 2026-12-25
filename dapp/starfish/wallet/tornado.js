@@ -7,14 +7,14 @@
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=10220310';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=d9726dff';
-import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=7b7d9120';
+import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
+import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=1ce11e1f';
 import { parseNoteString, FIXED_POOLS, commitmentBytes32 } from '/fixed-pool-notes.js';
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';
 import { MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js';
 import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=65fe3a01';
-import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=c1ffb6f6';
+import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=969cd976';
 
 export const TORNADO_BASE = 0x54430000;
 export const ETH = 1, UNIT = 10n ** 10n;
