@@ -195,6 +195,23 @@ for (const network of ['alpha', 'beta']) {
   assert.equal(calls.length - before, 4, 'stop after the first address on disconnect');
   assert.ok(panel.hidden);
   assert.equal(rows().length, 0);
+
+  // Disconnect while deriving a box, before its address reaches any RPC.
+  let releaseBox;
+  reset(() => ({
+    ready: binding.ready,
+    boxAt: () => new Promise(resolve => { releaseBox = resolve; }),
+  }));
+  const deriving = button('next').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof releaseBox, 'function', 'address derivation has started');
+  const atDisconnect = calls.length;
+  reset(null);
+  releaseBox(targets[0]);
+  await deriving;
+  assert.equal(calls.length, atDisconnect, 'no RPC reads for a box derived after disconnect');
+  assert.ok(panel.hidden);
+  assert.equal(rows().length, 0);
   assert.deepEqual(Array.from(wallet.counters()), counters);
   assert.deepEqual(writes, []);
   assert.deepEqual(requests, []);
