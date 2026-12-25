@@ -101,9 +101,13 @@ const sent = (page) => page.evaluate(() => window.__sent);
 const pressAt = (loc) => loc.evaluate((el) => el.click());
 const cardOf = (page) => page.locator('#cards li.card[data-id]').first();   // the shelf served has this one card
 // the wallet is connected the way a visitor does it (the first press of anything that needs it connects it), before the card's page is opened
+const pane = (page, name) => pressAt(page.locator(`.panes [data-pane="${name}"]`));
 async function connectWallet(page) {
+  await pane(page, 'yours');
   await pressAt(page.locator('#mconnect'));
   await page.waitForFunction(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'), null, { timeout: 60000 });
+  await pane(page, 'items');
+  await page.waitForSelector('#cards li.card[data-id]', { timeout: 30000 });
 }
 // open the card's page, and ask the page to read the board again (it read it, empty, before the card was known)
 async function openCard(page) {
@@ -130,9 +134,12 @@ try {
     await pressAt(page.locator('[data-ofill="90"]'));
     const filled = await page.inputValue('input[name="oprice"]');
     ok(filled !== '' && BigInt(Math.round(Number(filled) * 1e8)) * 10n ** 10n < T.ask, `a 90% chip fills a price below the asking price (${filled} against ${dec(T.ask)})`);
-    await pressAt(page.locator('#oclimb'));
+    await pressAt(page.locator('input[name="okind"][value="rising"]'));
+    ok(await page.inputValue('input[name="oup"]') === dec(T.ask), 'a rising offer climbs to the asking price unless told otherwise');
     await page.fill('input[name="oup"]', dec(T.ask));
     await page.selectOption('select[name="odays"]', '7');
+    await page.waitForSelector('#ofprev svg');
+    ok(/The only offer.*10% under the asking price/.test((await page.locator('#ofprev').innerText()).replace(/\s+/g, ' ')), `the picture under it says where it would stand: ${(await page.locator('#ofprev p').innerText()).slice(0, 140)}`);
     ok(/locks/i.test(await page.locator('#ohint').innerText()), `the hint says what it locks: ${(await page.locator('#ohint').innerText()).slice(0, 90)}`);
     await pressAt(page.locator('#ogo'));
     const s = await sentN(page, 2);
@@ -145,9 +152,10 @@ try {
   // 2. a collection-wide offer in ETH from the shelf: one transaction carrying the ETH
   await scenario('collection offer in ETH', () => ({ account: BUYER, bids: [] }), async (page) => {
     await connectWallet(page);
-    await pressAt(page.locator('[data-kind="zombi"]'));
-    await page.waitForSelector('[data-offer-floor]');
-    await pressAt(page.locator('[data-offer-floor]'));
+    await pressAt(page.locator('.kcs [data-kind="zombi"]'));
+    await pane(page, 'book');
+    await page.waitForSelector('[data-offer-open]');
+    await pressAt(page.locator('[data-offer-open]'));
     await page.waitForSelector('#offerform');
     await page.check('input[name="ocur"][value="eth"]');
     await page.fill('input[name="oprice"]', '0.004');

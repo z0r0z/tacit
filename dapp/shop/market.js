@@ -1,16 +1,16 @@
 // The shop's market view, the page's side: the strip over the shelf (floor, best offer, last sale, what is listed and what sold, with the floor's week as a line), the floor's history
 // as a chart with the sales on it and what traded under it, every collection side by side, and a card's sale price in its history. What it shows is worked out in shop/market-core.js
 // and shop/book-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history, and the sales feed the page already reads.
-import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=2758fb13';
+import { COLLECTIONS, WIDE, agoText, filterCards } from '/shop/cards.js?cb=2758fb13';
 import { floorBest } from '/shop/offers.js?cb=ebd435cc';
-import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=7988fbe1';
-import { barsOf, pctOver } from '/shop/book-core.js?cb=d43002b0';
+import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=a6f0658c';
+import { barsOf, pctOver } from '/shop/book-core.js?cb=f5d27e9a';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
 const SS_KEY = 'tacit-shop-market-v1';
 const CSS = `
-.mk-tab { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.mk-tab { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .mk-tab th { text-align: right; font-weight: 400; font-size: 12px; color: var(--mute); padding: 0 10px 8px; white-space: nowrap; }
 .mk-tab td { padding: 0 10px; height: 54px; border-top: 1px solid var(--hair); text-align: right; }
 .mk-tab th:first-child, .mk-tab td:first-child { text-align: left; padding-left: 0; } .mk-tab th:last-child, .mk-tab td:last-child { padding-right: 0; }
@@ -24,12 +24,12 @@ const CSS = `
 @media (prefers-color-scheme: dark) { .mk-chart { --mk-cl: #e3b341; } .mk-chart.mk-eth { --mk-cl: #93a6ee; } }
 .mk-ct { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .mk-ctr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mk-now { margin: 0; font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.mk-now { margin: 0; font-size: 13px; color: var(--mute); }
 .mk-now b { font-size: 20px; font-weight: 600; color: var(--ink); margin-right: 6px; }
 .mk-now .up { color: var(--ok); } .mk-now .dn { color: var(--err); }
 .mk-plot { position: relative; margin: 12px 0 0; padding-left: 48px; }
 .mk-y { position: absolute; left: 0; top: 0; width: 42px; height: 180px; pointer-events: none; }
-.mk-y span { position: absolute; right: 0; transform: translateY(-50%); font-size: 11px; line-height: 1; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mk-y span { position: absolute; right: 0; transform: translateY(-50%); font-size: 11px; line-height: 1; color: var(--mute); white-space: nowrap; }
 .mk-plot svg { display: block; width: 100%; height: 180px; touch-action: pan-y; }
 .mk-plot svg.bars { height: 34px; margin-top: 4px; }
 .mk-plot .g { stroke: var(--ink); stroke-opacity: .09; stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -42,9 +42,9 @@ const CSS = `
 .mk-plot .sd { stroke: var(--card); stroke-width: 11; } .mk-plot .sd.c { stroke: var(--ok); stroke-width: 7; } .mk-plot .sd.c.over { stroke: var(--mute); }
 .mk-plot .x { stroke: var(--ink); stroke-opacity: .5; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .mk-plot .hv { stroke-width: 11; stroke: var(--mk-cl); } .mk-plot .hv.core { stroke: var(--card); stroke-width: 6; }
-.mk-ax { display: flex; justify-content: space-between; margin: 4px 0 0; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.mk-leg { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; min-height: 20px; margin: 8px 0 0 48px; font-size: 12.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.mk-leg i { display: inline-block; width: 8px; height: 8px; margin: 0 6px 0 0; border-radius: 50%; background: var(--ok); } .mk-leg i.ln { width: 14px; height: 2px; border-radius: 1px; vertical-align: 3px; background: var(--mk-cl); } .mk-leg i.br { border-radius: 2px; background: color-mix(in srgb, var(--ink) 30%, transparent); }
+.mk-ax { display: flex; justify-content: space-between; margin: 4px 0 0; font-size: 11.5px; color: var(--mute); }
+.mk-leg { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; min-height: 20px; margin: 8px 0 0 48px; font-size: 12.5px; color: var(--mute); }
+.mk-leg i { display: inline-block; width: 8px; height: 8px; margin: 0 6px 0 0; border-radius: 50%; background: var(--ok); } .mk-leg i.ln { width: 14px; height: 2px; border-radius: 1px; vertical-align: 3px; background: var(--mk-cl); } .mk-leg i.ov { background: var(--mute); } .mk-leg i.br { border-radius: 2px; background: color-mix(in srgb, var(--ink) 30%, transparent); }
 .mk-leg span + span { margin-left: 14px; } .mk-tip { color: var(--ink); }
 @media (max-width: 480px) { .mk-plot { padding-left: 40px; } .mk-y { width: 35px; } .mk-leg { margin-left: 0; } }
 .mk-note { margin: 8px 0 0; font-size: 13px; color: var(--mute); }
@@ -132,8 +132,9 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
       const fl = floorsFromList(C.list || [])[lc(col.address)] || { tac: null, eth: null, listed: 0 };
       return `<dl class="mk-stats">${floorCell(fl)}${offerCell(col.address, fl)}${cell('Last sale', NONE)}${cell('Listed', String(fl.listed))}${winCell('24 h', null)}${winCell('7 days', null)}</dl><span class="mk-spark"></span>`;
     }
-    const all = windowText(row.salesAll);
-    return `<dl class="mk-stats"${kind === 'zorgified' ? ' title="Zorgified Zombis are Project Zombi tokens: these are the whole collection\'s numbers"' : ''}>${floorCell(row.floor)}${offerCell(row.c, row.floor)}${lastCell(row)}${cell('Listed', row.listed === null ? NONE : esc(String(row.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} sold in all`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
+    // the floor and the count are this shelf's own, once it is read: Zombis and Zorgified share a contract (what sold is counted for the contract, so for both)
+    const mine = C.list ? floorsFromList(filterCards(C.list, kind))[lc(row.c)] || { tac: null, eth: null, listed: 0 } : { ...row.floor, listed: row.listed }, all = windowText(row.salesAll);
+    return `<dl class="mk-stats"${row.key === 'zombi' ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} sold in all`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
   }
 
   // ---- every collection side by side ----
@@ -204,7 +205,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
         <svg class="plot" viewBox="0 0 600 140" preserveAspectRatio="none" role="img" tabindex="0" aria-label="${esc(said)}" data-mk-n="${ps.length}">${gridY()}${g.area ? `<path class="a" d="${g.area}"/>` : ''}${g.d ? `<path class="l" d="${g.d}"/>` : ''}${sales.map((q) => `<path class="sd" d="M${q.x} ${q.y}h0"/><path class="sd c${q.over ? ' over' : ''}" d="M${q.x} ${q.y}h0"/>`).join('')}<line class="x" x1="0" x2="0" y1="0" y2="140" visibility="hidden"/></svg>
         ${bars.some((b) => b.n) ? `<svg class="bars" viewBox="0 0 600 34" preserveAspectRatio="none" aria-hidden="true">${bars.map((b, i) => (b.n ? `<rect class="b" x="${(6 + i * bw).toFixed(1)}" width="${Math.max(2, bw - 2).toFixed(1)}" y="${(34 - (b.n / top) * 34).toFixed(1)}" height="${((b.n / top) * 34).toFixed(1)}"/>` : '')).join('')}</svg>` : ''}
         <div class="mk-ax" aria-hidden="true">${axisEnds(ps).map((t, i) => `<span>${t}${i ? ' UTC' : ''}</span>`).join('')}</div></div>
-      <div class="mk-leg"><span><span><i class="ln"></i>Floor</span>${sales.length ? '<span><i></i>A sale</span>' : ''}${bars.some((b) => b.n) ? '<span><i class="br"></i>Cards sold</span>' : ''}</span><span class="mk-tip" aria-live="polite" data-mk-tip></span></div></div>`;
+      <div class="mk-leg"><span><span><i class="ln"></i>Floor</span>${sales.some((q) => !q.over) ? '<span><i></i>A sale</span>' : ''}${sales.some((q) => q.over) ? '<span><i class="ov"></i>A sale above this range</span>' : ''}${bars.some((b) => b.n) ? '<span><i class="br"></i>Cards sold</span>' : ''}</span><span class="mk-tip" aria-live="polite" data-mk-tip></span></div></div>`;
   }
 
   // ---- hover / keys on the chart ----

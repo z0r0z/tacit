@@ -63,7 +63,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     session ||= keyMod.makeKeySession({ moved: (why) => { session.lock(); say(esc(why), true); }, busy: () => buying > 0 });
     await session.ready?.();
     if (!session.unlocked) {
-      say('Open your Tacit wallet in the sheet: the tETH that pays is in it.');
+      say('Open your Tacit wallet in the sheet: the tETH that pays is in it.', false, 0);
       const pick = (list) => { const mine = conn.wallet.available?.().find((w) => w.provider === conn.W.prov)?.info?.uuid; return mine && list.some((y) => y.uuid === mine) ? mine : keyMod.pickWalletSheet(list); };
       try { await keyMod.signInSheet(session, { pick }); } catch (e) { if (e === keyMod.Cancelled || e?.code === 4001) throw Object.assign(new Error('The Tacit wallet was not opened. Nothing was paid.'), { quiet: true }); throw e; }
     }
@@ -95,7 +95,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   }
 
   // -> { recipient, box, order, arrived } once the box is paid (`arrived` resolves true when the card is at the recipient, false at the order's deadline, when the
-  // relay pays the price back); throws with words for the page otherwise. `say(html, bad)` speaks to the buyer.
+  // relay pays the price back); throws with words for the page otherwise. `say(html, bad, step)` speaks to the buyer: step 0 opens the wallet, 1 posts the order, 2 proves and pays (3, the card on
+  // its way, is the page's own word).
   // `check(read)`: the listing still able to sell, read through the route's chain reader (true or false)
   async function buy(o) { buying++; try { return await buyNow(o); } finally { buying--; } }
   async function buyNow({ x, shop, to, say, check = null }) {
@@ -109,7 +110,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     if (why) throw new Error(why);
     const R = await route();
     if (check && !(await check(R.read))) throw new Error('That one is gone: sold, taken off sale, or no longer in the seller\'s wallet. Nothing was paid.');
-    say('Reading your tETH.');
+    say('Reading your tETH.', false, 0);
     globalThis.__tacitRelayFetch = R.api;               // the relay's calls for this buy (its quote, the job, its status) go through the route
     const ux = await (await loadUx()).getUx();
     ux.relay?.useSealer?.(sealOp);
@@ -124,13 +125,13 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const box = await boxFor(shop, order, R.read);
 
     // the order first: the relay hands the card over once the box is paid, and pays the box back if it never can
-    say('Posting the order to the relay, through the private route.');
+    say('Posting the order to the relay, through the private route.', false, 1);
     let res = null;
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
     catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
 
-    say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`);
+    say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`, false, 2);
     await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
     used.push(to);                                       // the address is spent once the box is paid, not before (a failed proof leaves it free to use again)
     const until = Number(order.deadline);

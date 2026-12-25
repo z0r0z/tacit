@@ -1,7 +1,8 @@
 // The shop's order book and shelf tools (dapp/shop/book-core.js), and the floor offers they are drawn from (dapp/shop/offers.js floorOffers).   node --test tests/shop-book.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
+import { readFileSync } from 'node:fs';
+import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, SORTS, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
 import { floorOffers, priceAt } from '../dapp/shop/offers.js';
 
 const E = 10n ** 18n, T = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n, NOW = 1_800_000_000;
@@ -73,6 +74,7 @@ test('price over time: each offer from what it pays now to where it ends, and wh
   const [u, f] = g.lines;
   assert.ok(u.climbs && u.y2 < u.y1 && u.x2 === 600); assert.ok(!f.climbs && f.y1 === f.y2 && f.x2 === 300 && f.meet === null);
   assert.equal(u.meet.at, NOW + 500); assert.equal(u.meet.y, g.askY); assert.equal(u.meet.x, 300);
+  assert.equal(timelineOf([offer(5, 6, { start: NOW, expiry: NOW + 1000 })], T(4), NOW).lines[0].meet, null, 'one already over the price has no crossing to mark');
   assert.equal(timelineOf([], T(4), NOW), null); assert.ok(!/NaN/.test(JSON.stringify(timelineOf([offer(3, 3)], null, NOW), (k, v) => (typeof v === 'bigint' ? String(v) : v))));
 });
 
@@ -116,8 +118,9 @@ test('what traded: one currency at a time, and the bars add up to the points', (
 });
 
 test('the address of a view reads back as the view', () => {
-  const kinds = ['all', 'zombi', 'wns'];
-  for (const v of [{ kind: 'all', pane: 'items', id: null }, { kind: 'zombi', pane: 'book', id: null }, { kind: 'all', pane: 'book', id: null }, { kind: 'zombi', pane: 'items', id: '884' }, { kind: 'all', pane: 'yours', id: null }, { kind: 'wns', pane: 'items', id: null }]) assert.deepEqual(routeOf(hashOf(v), kinds), v, hashOf(v) || '(none)');
+  const kinds = ['all', 'zombi', 'wns', 'vanity'];
+  for (const v of [{ kind: 'all', pane: 'items', id: null }, { kind: 'zombi', pane: 'book', id: null }, { kind: 'all', pane: 'book', id: null }, { kind: 'zombi', pane: 'items', id: '884' }, { kind: 'all', pane: 'yours', id: null }, { kind: 'wns', pane: 'items', id: null }, { kind: 'vanity', pane: 'items', id: null }]) assert.deepEqual(routeOf(hashOf(v), kinds), v, hashOf(v) || '(none)');
+  assert.equal(hashOf({ kind: 'vanity', pane: 'items', id: null }), '#vanity/items', 'plain #vanity is the Addresses tab');
   for (const h of ['', '#cards', '#nonsense', '#zombi/nonsense', '#all/884', '#%E0%A4%A']) { const r = routeOf(h, kinds); assert.equal(r.id, null, h); assert.equal(r.pane, 'items', h); }
 });
 
@@ -128,4 +131,14 @@ test('the floor offers of one collection: live, for any card of it, in TAC or ET
   assert.deepEqual(l.map((o) => Number(o.id)), [2, 1, 5]);
   assert.equal(l[0].startEach, T(4)); assert.equal(l[0].endEach, T(6)); assert.equal(l[0].pays, T(4.02), 'two cards for 8.04 now: 4.02 each');
   assert.deepEqual(floorOffers(null, Z, ctx), []);
+});
+
+test('the page carries the same orders as the module, so the first paint and the drawn page agree', () => {
+  const page = readFileSync(new URL('../dapp/shop/index.html', import.meta.url), 'utf8'), at = page.indexOf('<select id="csort"');
+  assert.deepEqual([...page.slice(at, page.indexOf('</select>', at)).matchAll(/<option value="(\w+)">([^<]+)</g)].map((m) => [m[1], m[2]]), SORTS);
+  // the listings and the market are asked for from the head, at the very addresses the page's modules read: a preload nobody uses would be a second download
+  const app = readFileSync(new URL('../dapp/shop/cards.js', import.meta.url), 'utf8'), core = readFileSync(new URL('../dapp/shop/market-core.js', import.meta.url), 'utf8');
+  const pre = [...page.matchAll(/<link rel="preload" as="fetch" crossorigin="anonymous" href="([^"]+)">/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+  const api = /LISTINGS_API = '([^']+)'/.exec(app)[1], market = /MARKET_API = '([^']+)'/.exec(core)[1];
+  assert.deepEqual(pre, [`${api}?limit=100&cursor=0`, `${api}?limit=100&cursor=100`, market]);
 });

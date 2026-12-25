@@ -1,7 +1,7 @@
 // The shop's order book, the page's side: the listings and the standing offers of one collection as a ladder with the gap between them, how many cards there are at each price as a
 // picture, the rising offers as lines climbing towards the cheapest listing, and the same picture under the offer form while a price is typed. Loaded when it is first looked at
 // (shop/cards-app.js). What it shows is worked out in shop/book-core.js (pure, tested); it reads nothing and sends nothing: every press goes back to the page.
-import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText } from '/shop/book-core.js?cb=d43002b0';
+import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText } from '/shop/book-core.js?cb=f5d27e9a';
 
 const CSS = `
 .bk { display: grid; gap: 18px; }
@@ -11,7 +11,7 @@ const CSS = `
 .bk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 28px; align-items: start; }
 @media (max-width: 900px) { .bk-two { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
 /* the ladder: listings from the top down to the cheapest, the gap, then offers from the best down */
-.bk-l { display: grid; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.bk-l { display: grid; font-size: 13.5px; }
 .bk-r { position: relative; display: grid; grid-template-columns: minmax(0, 1.25fr) 64px 52px 88px; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; isolation: isolate; }
 button.bk-r { cursor: pointer; }
 .bk-r.h { min-height: 26px; font-size: 12px; color: var(--mute); }
@@ -27,7 +27,7 @@ button.bk-r { cursor: pointer; }
 .bk-r:focus-visible { outline: 2px solid var(--ink); outline-offset: -1px; }
 .bk-r.idea .p { color: var(--mute); font-weight: 400; } .bk-r.idea { --d: 0%; } .bk-r.idea::after { content: ''; position: absolute; inset: 2px 0; border: 1px dashed var(--hair-2); border-radius: 8px; pointer-events: none; }
 .bk-more { justify-self: start; margin: 0 0 4px 8px; font-size: 13px; color: var(--mute); }
-.bk-gap { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 6px 0; padding: 9px 8px; border-block: 1px solid var(--hair); font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.bk-gap { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 6px 0; padding: 9px 8px; border-block: 1px solid var(--hair); font-size: 13px; color: var(--mute); }
 .bk-gap b { color: var(--ink); font-weight: 600; }
 .bk-pic h4 { margin: 0; font: 500 13px/1.4 var(--sans); color: var(--mute); }
 .bk-pic + .bk-pic { margin-top: 22px; }
@@ -35,8 +35,8 @@ button.bk-r { cursor: pointer; }
 .bk-pic svg:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
 .bk-pic .ba { fill: var(--err); opacity: .12; } .bk-pic .bl { fill: none; stroke: var(--err); stroke-width: 2; vector-effect: non-scaling-stroke; } .bk-pic .bid.ba { fill: var(--ok); } .bk-pic .bid.bl { stroke: var(--ok); }
 .bk-pic .ax { stroke: var(--hair-2); stroke-width: 1; vector-effect: non-scaling-stroke; } .bk-pic .cur { stroke: var(--ink); stroke-opacity: .5; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.bk-x { display: flex; justify-content: space-between; margin: 5px 0 0; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.bk-say { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; min-height: 20px; margin: 6px 0 0; font-size: 12.5px; color: var(--mute); font-variant-numeric: tabular-nums; } .bk-say b { color: var(--ink); font-weight: 500; }
+.bk-x { display: flex; justify-content: space-between; margin: 5px 0 0; font-size: 11.5px; color: var(--mute); }
+.bk-say { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; min-height: 20px; margin: 6px 0 0; font-size: 12.5px; color: var(--mute); } .bk-say b { color: var(--ink); font-weight: 500; }
 /* price over time */
 .tlp { position: relative; } .bk-pic .tl svg, .tl svg { display: block; width: 100%; height: 150px; overflow: visible; }
 .tl .floor { stroke: var(--err); stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; } .tl .o { fill: none; stroke: var(--ok); stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke; } .tl .o.you { stroke: var(--orange); stroke-width: 3; }
@@ -51,7 +51,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
   try { const st = document.createElement('style'); st.textContent = CSS; document.head.append(st); } catch { /* unstyled, still readable */ }
   const sym = (cur) => (cur === 'eth' ? 'ETH' : 'TAC');
   const short = (v) => (v >= 1000 ? Math.round(v).toLocaleString('en-US') : v >= 100 ? String(Math.round(v)) : v >= 1 ? String(Math.round(v * 100) / 100) : v >= 0.001 ? String(Math.round(v * 1e4) / 1e4) : v.toPrecision(2));
-  const ROWS = 9;                                            // rungs of each side drawn: the ones a trade happens at; the rest are counted
+  const ROWS = 7;                                            // rungs of each side drawn: the ones a trade happens at; the rest are counted
 
   const row = (side, { price, vs, n, depth, act, attrs = '', idea = false, tag = 'div', label = '' }) => `<${tag} class="bk-r ${side}${idea ? ' idea' : ''}" style="--d:${depth}%"${tag === 'button' ? ' type="button"' : ''}${attrs}${label ? ` aria-label="${esc(label)}"` : ''}><span class="p">${price}</span><span class="v">${vs}</span><span>${n}</span>${act}</${tag}>`;
 
@@ -69,7 +69,8 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
     }).join('');
     const ideas = !bids.length && floor && can ? [90, 80, 70].map((pc) => { const v = (floor * BigInt(pc)) / 100n, p = v - (v % 10n ** (cur === 'eth' ? 12n : 16n)); return p > 0n ? row('bid', { idea: true, tag: 'button', price: esc(priceText(p, cur)), vs: `-${100 - pc}%`, n: '', depth: 0, attrs: ` data-offer-at="${p}" data-offer-cur="${cur}"`, act: '<span class="go">Offer</span>', label: `Offer ${priceText(p, cur)} ${S} for any card` }) : ''; }).join('') : '';
     const gap = spreadOf(asks[0]?.price, bids[0]?.price);
-    const mid = gap ? `<span>Spread <b>${esc(priceText(gap.wei, cur))} ${S}</b></span><span>${gap.pct}% of the floor</span>`
+    const mid = gap && bids[0].price >= asks[0].price ? `<span><b>${bids[0].price > asks[0].price ? `The best offer is ${esc(priceText(bids[0].price - asks[0].price, cur))} ${S} over the floor.` : 'The best offer pays the floor price.'}</b></span>`
+      : gap ? `<span>Spread <b>${esc(priceText(gap.wei, cur))} ${S}</b></span><span>${gap.pct}% of the floor</span>`
       : !asks.length && !bids.length ? '<span>Nothing listed and no offers yet.</span>' : !bids.length ? `<span><b>No offers yet.</b>${ideas ? ' Pick a price to be the first.' : ''}</span>` : '<span>None listed.</span>';
     return `<div class="bk-l"><div class="bk-r h"><span>Price in ${S}</span><span>To floor</span><span>Cards</span><span></span></div>
       ${over ? `<button class="linkbtn bk-more" type="button" data-pane="items" data-sort-to="dear">${over.toLocaleString('en-US')} more listed higher</button>` : ''}${up}<div class="bk-gap">${mid}</div>${down}${ideas}${under ? `<p class="bk-more">${under.toLocaleString('en-US')} more offered lower</p>` : ''}</div>`;
@@ -101,7 +102,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
   }
 
   // the whole view for one collection. `list` its listings, `offers` its floor offers, `cur` the currency, `near` the part of the book drawn
-  function html({ name, list, offers, cur, near, can = true, holds = false, after = '' }) {
+  function html({ name, list, offers, cur, near, can = true, holds = false, form = '', notes = '', after = '' }) {
     const asks = askLevels(list, cur), bids = bidLevels(offers, cur), floor = asks[0]?.price ?? null, S = sym(cur), now = nowSec();
     const count = (c) => askLevels(list, c).reduce((s, l) => s + l.n, 0) + offers.filter((o) => o.eth === (c === 'eth')).length;
     const seg = (attr, on, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([k, t]) => `<button type="button" ${attr}="${k}" aria-pressed="${on === k}">${t}</button>`).join('')}</div>`;
@@ -111,7 +112,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
       ${can ? `<button class="btn ghost" type="button" data-offer-open="1">Make an offer</button>` : ''}${best ? `<button class="btn ghost" type="button" data-sellto="${best.id}">Sell to the best offer <small>${esc(priceText(best.pays, cur))} ${S}</small></button>` : ''}</div>`;
     return `<section class="bk" aria-label="Order book for ${esc(name)}"><div class="bk-top"><h3>${esc(name)} order book</h3><div>${count('tac') && count('eth') ? seg('data-bk-cur', cur, [['tac', 'TAC'], ['eth', 'ETH']], 'Currency') : ''}${seg('data-bk-near', near ? '1' : '0', [['1', 'Near floor'], ['0', 'Whole book']], 'Range')}</div></div>
       <div class="bk-two"><div>${ladder(asks, bids, cur, { floor, can, holds })}</div>
-        <div>${depthHtml(asks, bids, cur, near)}${rising.length ? `<div class="bk-pic"><h4>Rising offers against the floor</h4>${timeHtml(mine, floor, cur)}<p class="bk-say"><span>${first === undefined ? 'None of them reaches the floor before it ends.' : first <= now ? 'The best one already pays the floor price.' : `The first reaches the floor in <b>${esc(spanText(first - now))}</b>, if both still stand.`}</span></p></div>` : ''}${acts}</div></div>${after}</section>`;
+        <div>${form || `${depthHtml(asks, bids, cur, near)}${rising.length ? `<div class="bk-pic"><h4>Rising offers against the floor</h4>${timeHtml(mine, floor, cur)}<p class="bk-say"><span>${first === undefined ? 'None of them reaches the floor before it ends.' : first <= now ? 'The best one already pays the floor price.' : `The first reaches the floor in <b>${esc(spanText(first - now))}</b>, if both still stand.`}</span></p></div>` : ''}${acts}`}${notes}</div></div>${after}</section>`;
   }
 
   // what the offer being typed would be: where it stands among the others, how far under the price it is, and when it gets there if it climbs
@@ -120,7 +121,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
     const now = nowSec(), S = sym(cur), same = offers.filter((o) => o.eth === (cur === 'eth')), you = { id: 'you', start: now, expiry: now + seconds, startEach: start, endEach: end };
     const at = placeOf(same, start, cur), gap = pctOver(start, ask), goal = forCard ? 'the asking price' : 'the floor', t = end > start ? meetsAt(you, ask, now) : null;
     const bits = [at.best ? (at.of > 1 ? '<b>The best offer</b> standing' : '<b>The only offer</b> standing') : `<b>${['', '1st', '2nd', '3rd'][at.place] || `${at.place}th`} of ${at.of}</b> offers`, ask ? (start >= ask ? `at or over ${goal}: buying it now is quicker` : `${esc(gap.replace('-', ''))} under ${goal}`) : ''].filter(Boolean).join(', ');
-    const climb = end > start && ask ? (t === null ? `It stops short of ${goal} (${esc(priceText(ask, cur))} ${S}).` : t <= now ? '' : `It reaches ${goal} in <b>${esc(spanText(t - now))}</b>.`) : '';
+    const climb = end > start && ask ? (t === null ? (end >= ask ? `It gets to ${goal} only as it ends.` : `It stops short of ${goal} (${esc(priceText(ask, cur))} ${S}).`) : t <= now ? '' : `It reaches ${goal} in <b>${esc(spanText(t - now))}</b>.`) : '';
     return `<p>${bits}.${climb ? ` ${climb}` : ''}</p>${timeHtml(same, ask, cur, { you, forCard })}`;
   }
 

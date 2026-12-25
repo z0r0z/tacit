@@ -106,7 +106,7 @@ export function timelineOf(offers, ask, now, { w = 600, h = 180, pad = 16 } = {}
   if (!(hi > lo)) { lo *= 0.9; hi = hi * 1.1 || 1; }
   const X = (t) => r1(((t - now) / (end - now)) * w), Y = (p) => r1(h - pad - ((p - lo) / (hi - lo)) * (h - 2 * pad));
   const lines = live.map((o) => {
-    const at = ask != null && o.endEach > o.startEach ? meetsAt(o, ask, now) : null;
+    const m = ask != null && o.endEach > o.startEach ? meetsAt(o, ask, now) : null, at = m !== null && m > now ? m : null;      // (one already over the price has nothing left to meet)
     return { id: o.id, x1: X(now), y1: Y(num(paysAt(o, now))), x2: X(o.expiry), y2: Y(num(o.endEach)), climbs: o.endEach > o.startEach, meet: at === null ? null : { x: X(at), y: Y(num(ask)), at } };
   });
   return { lines, askY: ask != null ? Y(num(ask)) : null, lo, hi, end, w, h };

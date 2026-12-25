@@ -7,11 +7,11 @@ import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, royalty
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=2758fb13';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=0e29b8e6';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=5ea4e8ef';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=aa4d0c6e';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf } from '/shop/book-core.js?cb=d43002b0';
+import { mountMarket } from '/shop/market.js?cb=ad0440a6';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf } from '/shop/book-core.js?cb=f5d27e9a';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -926,7 +926,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=4c968817').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=4ca7640b').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -941,8 +941,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const list = C.list.filter((x) => sameAddress(x.listing.collection, col.address)), offers = floorOffersOf(col.address), can = isOpen(col.address) && !!SHOP, holds = Array.isArray(C.mine) && C.mine.some((m) => sameAddress(m.collection, col.address));
     const cards = offers.slice(0, 6).map((o) => offerCard(o)).join('');
     const own = C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : '';
-    const after = `<div class="offershelf">${sellToHtml()}${own}${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}${C.noteAt === 'offer' && !own && !C.view ? NOTE : ''}${cards ? `<h3>Offers standing</h3>${OF_HOW(offers[0])}${cards}` : ''}</div>`;
-    if (put(el, BK.html({ name: col.name, list, offers, cur: bookCurOf(list, offers), near: C.bookNear, can, holds, after }))) { paintNote(); paintPreview(); }
+    // (a form takes the depth picture's place, so the ladder stays beside what is being typed)
+    const form = `${sellToHtml()}${own}`, notes = `${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}${C.noteAt === 'offer' && !own && !C.view ? NOTE : ''}`;
+    const after = cards ? `<div class="offershelf"><h3>Offers standing</h3>${OF_HOW(offers[0])}${cards}</div>` : '';
+    if (put(el, BK.html({ name: col.name, list, offers, cur: bookCurOf(list, offers), near: C.bookNear, can, holds, form: form && `<div class="offershelf">${form}</div>`, notes, after }))) { paintNote(); paintPreview(); }
   }
 
   // ── what happened: the floor and the sales on it, what traded, and everything as one feed ──
@@ -1216,6 +1218,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     } catch { /* the ETH price stands */ }
   }
   let modalHtml = '';
+  modal.addEventListener('animationend', (e) => { if (e.animationName === 'cmin') modal.classList.remove('opening'); });
   const unCard = () => { if (/\/\d+$/.test(location.hash)) history.replaceState(null, '', here() + hashOf(C)); };      // the address no longer names a card that is not open
   // Drawn again only when what it shows has changed, and never under someone typing in one of its forms (its traits, which come with the picture, still arrive). A card sold or gone
   // from the wallet closes it.
@@ -1243,7 +1246,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       modal.scrollTop = top;
       paintNote(); paintPreview(); checkTo();
     }
-    if (!modal.open) { modal.show(); setInert(true); modal.scrollTop = 0; }
+    if (!modal.open) { modal.classList.add('opening'); modal.show(); setInert(true); modal.scrollTop = 0; }
   }
   const KIND_LABEL = { zombi: 'Project Zombi', zorgified: 'Zorgified Zombi · Project Zombi', zorgz: 'zOrgz', milady: 'Milady Maker', aeon: 'Project AEON', face: 'FACE Contributors', habit: 'Bad Habits' };
   const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -1260,7 +1263,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   function headHtml(collection, id, extra = '') {
     const k = rankOf(collection, id), kind = kindOf(collection, id);
-    return `<div class="cm-top">${extra}<button class="cm-x" type="button" id="cmclose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    return `<div class="cm-top"><button class="cm-x" type="button" id="cmclose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${extra}
       <div class="cm-art">${artSlot(collection, id)}</div>
       <div class="cm-body">
         <p class="cm-kind">${esc(KIND_LABEL[kind] || collectionOf(collection)?.name || '')}</p>
@@ -1933,7 +1936,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       else {
         const rows = C.kind === 'all' ? C.mine : C.mine.filter((m) => kindOf(m.collection, m.tokenId) === C.kind), floors = floorsByKind();
         const none = !rows.length ? `<div class="nothing"><p><b>${C.mine.length ? `No ${esc(kindName(C.kind))} in this wallet.` : 'This wallet holds none of the cards sold here.'}</b></p>${C.mine.length ? '<button class="linkbtn" type="button" data-kind="all">Show all your cards</button>' : '<button class="btn ghost" type="button" data-pane="items">See what is for sale</button>'}</div>` : '';
-        html = `${title}${rows.length ? `${mineSummary(rows, floors)}<ul class="cards">${rows.map((m) => mineTile(m, floors)).join('')}</ul>` : none}${note}${yourOffersHtml()}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
+        html = `${title}${rows.length ? mineSummary(rows, floors) : none}${note}${rows.length ? `<ul class="cards">${rows.map((m) => mineTile(m, floors)).join('')}</ul>` : ''}${yourOffersHtml()}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
       }
       if (put(mineEl, html)) paintNote();
     }
@@ -1974,7 +1977,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const g = priceGuide({ list: C.list, sales: C.sales?.sales || [], collection: m.collection, tokenId: m.tokenId, eth, own: l?.id || null });
     if (!g) return '';
     const label = (KINDS.find(([k]) => k === g.kind) || [0, 'these'])[1], sym = eth ? 'ETH' : 'TAC', f = eth ? 'eth' : 'tac';
-    const bits = [g.floor !== null ? `On sale in ${esc(label)} from <b>${esc(full(g.floor))} ${sym}</b>` : `None of ${esc(label)} on sale right now`, g.last ? `last sold for <b>${esc(full(g.last.price))} ${sym}</b>, ${esc(agoText(g.last.at))}` : ''].filter(Boolean).join(' · ');
+    const bits = [g.floor !== null ? `On sale in ${esc(label)} from <b>${esc(full(g.floor))} ${sym}</b>` : `No ${esc(label)} on sale right now`, g.last ? `last sold for <b>${esc(full(g.last.price))} ${sym}</b>, ${esc(agoText(g.last.at))}` : ''].filter(Boolean).join(' · ');
     return `<p class="hint guide">${bits}</p><div class="kcs guidefill" role="group" aria-label="Fill a price">${g.fills.map(([t, v]) => `<button class="kc" type="button" data-fill="${f}:${v}">${esc(t)} · ${esc(full(v))}</button>`).join('')}</div>`;
   }
   function sellForm() {
@@ -1988,7 +1991,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <p class="conv" id="conv-${f}" aria-live="polite">${convHtml(f, f === 'tac' ? tac : eth, both)}</p>`;
     const fields = both ? field('tac', 'Price in TAC', 'e.g. 50') + field('eth', 'Price in ETH', 'e.g. 0.02')
       : `<div class="cur" role="radiogroup" aria-label="Sell for">${['tac', 'eth'].map((c) => `<label class="curopt"><input type="radio" name="cur" value="${c}" ${cur === c ? 'checked' : ''}>${c === 'tac' ? TAC_MARK : ETH_MARK}<span>${c === 'tac' ? 'TAC' : 'ETH'}</span></label>`).join('')}</div>${field(cur, cur === 'tac' ? 'Price in TAC' : 'Price in ETH', cur === 'tac' ? 'e.g. 50' : 'e.g. 0.02')}`;
-    const who = both ? '' : cur === 'tac' ? 'Buyers pay in TAC, or in ETH, which is swapped to TAC for them. Add an ETH price too (Advanced) and buyers can also pay privately from shielded tETH.' : 'Buyers pay in ETH, from their wallet or privately from tETH.';
+    const who = both ? '' : cur === 'tac' ? 'Buyers pay in TAC, in ETH (swapped to TAC for them), or privately from shielded TAC. With an ETH price too, they can also pay from shielded ETH.' : 'Buyers pay in ETH, from their wallet or privately from shielded ETH.';
     return `<form class="sellform" id="sellform" novalidate>
       <div class="sf-head"><div class="sfart">${artSlot(m.collection, m.tokenId)}</div><div><h3>Sell ${esc(cardName(m.collection, m.tokenId))}</h3>${rankLine(m.collection, m.tokenId)}</div></div>
       <p class="sf-label">${both ? 'Prices' : 'Sell for'}</p>
@@ -1999,8 +2002,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <button class="linkbtn" type="button" id="sellmore">${both ? 'One price only' : 'Price in both TAC and ETH'}</button>
       <label class="to"><span>On the shelf for</span><span class="sel"><select name="days">${LASTS.map(([d, t]) => `<option value="${d}" ${Number(F.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
       <p class="hint" id="sellsum">${sumText(tac, eth, bad, both)}</p>
-      <p class="hint">The first listing from a collection also lets the shop move that collection's cards when one of yours sells (one approval, for the whole collection; your wallet can withdraw it).</p>
-      ${l ? '<p class="hint">The old price is taken off sale in the same step (one more transaction, unless your wallet sends calls together), and the new one is on the shelf for the time chosen, from now.</p>' : ''}
+      <p class="hint">${l ? 'The old price is taken off sale in the same step: one more transaction, unless your wallet sends calls together. The time chosen starts again from now.' : 'The first listing from a collection also asks for one approval, for the whole collection, so the shop can move a card when it sells. Your wallet can withdraw it at any time.'}</p>
       <button class="btn" type="submit" ${C.busy || bad || !(tac || eth) ? 'disabled' : ''}>${l ? 'List at the new price' : 'List it'}</button>
       <button class="linkbtn" type="button" id="sellcancel">Not now</button>
       ${C.noteAt === 'sell' ? NOTE : ''}

@@ -190,7 +190,7 @@ export function salesOn(points, sales, key, { w = 600, h = 140, px = 6, py = 12 
   const ps = points || [], floors = ps.map((p) => weiOf(p[key])).filter((v) => v !== null);
   if (!floors.length) return { range: null, dots: [] };
   const eth = key === 'floorEth', t0 = ps[0].t, span = ps[ps.length - 1].t - t0;
-  const fl = floors.reduce((a, b) => (b < a ? b : a)), fh = floors.reduce((a, b) => (b > a ? b : a)), cap = (fh * 5n) / 2n;
+  const fl = floors.reduce((a, b) => (b < a ? b : a)), fh = floors.reduce((a, b) => (b > a ? b : a)), cap = (fh * 3n) / 2n;      // a sale far over the floor is drawn at the top of the range, marked, so it does not press the floor's line flat
   const mine = (sales || []).filter((s) => !!s.eth === eth && weiOf(s.price) > 0n && Number(s.at) >= t0 - 3600 && Number(s.at) <= t0 + span + 7200);
   let lo = fl, hi = fh;
   for (const s of mine) { const p = BigInt(s.price), q = p > cap ? cap : p; if (q < lo) lo = q; if (q > hi) hi = q; }
