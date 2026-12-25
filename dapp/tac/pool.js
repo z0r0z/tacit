@@ -1,3 +1,11 @@
+// A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
+// place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
+const askYes = (text, opts) => {
+  const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
+  if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+};
+const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
 const SECRET_URL = '/sats/secret.js?cb=200a0191';
 const SATS_URL = '/tac/sats.js?cb=5d2cfd0c';
@@ -575,8 +583,7 @@ export function makeTacPool(ctx) {
         act('Find the link', (b) => busy(b, 'tp-st-links', () => findClaimLink(rec, pinField ? pinField.value.trim() : '')));
       }
       act('Forget', () => {
-        if (!confirm(rec.link ? 'Forget this link on this device? Anyone who already has it can still claim it.' : 'Forget this link? This device keeps the only copy of its secret.')) return;
-        dropClaimLink(rec.secret);
+        whenYes(askYes(rec.link ? 'Forget this link on this device? Anyone who already has it can still claim it.' : 'Forget this link? This device keeps the only copy of its secret.', { ok: 'Forget it', danger: true }), () => dropClaimLink(rec.secret));
       });
       row.append(what, acts);
       return row;

@@ -8,9 +8,16 @@
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { apiFetch, walletRpcFetch } from '/private-route.js?cb=88c09a8e';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=45732cb0';
+import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
 import { earnControl } from '/starfish/wallet/points-link.js?cb=65fe3a01';
+// A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
+// place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
+const askYes = (text, opts) => {
+  const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
+  if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+};
 
 export const MOVE_BASE = 0x4d560000;
 export const TAC = 2, UNIT = 10n ** 10n;
@@ -172,14 +179,14 @@ export async function completeMove(env, w, b, { say = () => {}, maxTip = null, m
   if (s.held <= q.tip || units <= 0n) throw said(`The box holds ${show(s.held / UNIT)} TAC and the relay takes ${show(q.tip / UNIT)}. Send a little more TAC to it.`);
   if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Your TAC waits in your box until there is room.`);
   // the tip is the relay's word: it is signed for only within what was agreed when the move began, or once it has been shown here
-  if ((maxTip == null || q.tip > maxTip) && !confirm(maxTip == null
+  if ((maxTip == null || q.tip > maxTip) && !(await confirm(maxTip == null
     ? `Move ${show(units)} TAC into Starfish\n\nThe relay takes ${show(q.tip / UNIT)} of the ${show(s.held / UNIT)} TAC in your box. Continue?`
-    : `Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC. Continue?`)) throw said('Your TAC stays in your box. Press again whenever you like.');
+    : `Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC. Continue?`))) throw said('Your TAC stays in your box. Press again whenever you like.');
   // Starfish's fee is near flat, so on a small move it is past the wallet's share-of-amount limit: it is paid within what was shown, or asked about
   const fee = tacFee(quoted);
   let feeCap = null;
   if (fee > 0n && fee * 20n > units) {
-    if ((maxFee == null || fee > maxFee) && !confirm(`Move ${show(units)} TAC into Starfish\n\nThe Starfish fee is about ${show(fee)} TAC of it. Continue?`)) throw said('Your TAC stays in your box. Press again whenever you like.');
+    if ((maxFee == null || fee > maxFee) && !(await confirm(`Move ${show(units)} TAC into Starfish\n\nThe Starfish fee is about ${show(fee)} TAC of it. Continue?`))) throw said('Your TAC stays in your box. Press again whenever you like.');
     feeCap = (maxFee != null && fee <= maxFee ? maxFee : fee * 5n / 4n);
     if (feeCap >= units) throw said(`The Starfish fee is about ${show(fee)} TAC right now. Send a little more TAC to your box.`);
   }
@@ -290,7 +297,7 @@ export function mountMove(root, env) {
     const run = () => act(async (w) => {
       const maxTip = S.rec?.n === b.n && S.rec.tip ? BigInt(S.rec.tip) * 3n / 2n : null;
       const maxFee = S.rec?.n === b.n && S.rec.fee ? BigInt(S.rec.fee) * 3n / 2n : null;
-      await completeMove(m.env, w, b, { say, maxTip, maxFee, confirm: (t) => globalThis.confirm(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
+      await completeMove(m.env, w, b, { say, maxTip, maxFee, confirm: (t) => askYes(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
       writeLast(S.short, { n: b.n, held: String(b.held), at: Date.now() });
       writeRec(S.short, null);
       Object.assign(S, { rec: null, done: true, scanned: false });
@@ -323,7 +330,7 @@ export function mountMove(root, env) {
     if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Move that much or less.`);
     const lines = [`Move ${show(units)} TAC to Starfish`, '', `Relay: about ${show(tip)} TAC`, ...(fee ? [`Starfish fee: about ${show(fee)} TAC`] : []), `You get about ${show(units - tip - fee)} TAC, private.`, '', S.src === 'pool' ? 'Next, pay it from the V1 DeFi pool. No ETH needed.' : 'Next, send the TAC from your Tacit wallet. No ETH needed.'];
     // the figures were under the field already unless they could not be read then, or have risen by a fifth since
-    if ((!S.quote || q.tip > S.quote.tip * 6n / 5n) && !globalThis.confirm(lines.join('\n'))) throw said('');
+    if ((!S.quote || q.tip > S.quote.tip * 6n / 5n) && !(await askYes(lines.join('\n'), { ok: 'Continue' }))) throw said('');
     writeRec(S.short, { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true, src: S.src, at: Date.now() });
     rememberQuiet(r.next.address);
     Object.assign(S, { rec: { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true, src: S.src }, used: r.used, next: r.next, scanned: true, done: false });
@@ -331,7 +338,7 @@ export function mountMove(root, env) {
   function sendBack(d) {
     act(async () => {
       if (!m.env.address() || !m.env.sendTx) throw said('Connect an Ethereum wallet to send this.');
-      if (!globalThis.confirm(`Your connected wallet sends this and pays the gas.\n\nThat is public: it shows ${m.env.address()} with this Starfish deposit and its box. Continue?`)) throw said('');
+      if (!(await askYes(`Your connected wallet sends this and pays the gas.\n\nThat is public: it shows ${m.env.address()} with this Starfish deposit and its box. Continue?`))) throw said('');
       await m.env.sendTx({ to: V2_CONTRACTS.chain, data: d.data });
       say('Sent. The TAC comes back to your box once Ethereum confirms it.');
       S.scanned = false;
@@ -340,7 +347,7 @@ export function mountMove(root, env) {
   function takeOut(b, to) {
     act(async (w) => {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
-      if (!globalThis.confirm(`Send ${show(b.held / UNIT)} TAC from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`)) throw said('');
+      if (!(await askYes(`Send ${show(b.held / UNIT)} TAC from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`, { ok: 'Send' }))) throw said('');
       await w.reclaimBox(MOVE_BASE + b.n, TAC, to, { token: TAC_TOKEN, read: own(m.env).read });
       say('Sent.');
       S.scanned = false;

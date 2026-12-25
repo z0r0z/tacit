@@ -1,6 +1,18 @@
 (function () {
   // the sidebar left as its narrow rail (chrome.js keeps it so): said before the first paint, for a page that keeps the sidebar's room until it is drawn (spx/spx.css)
-  try { if (localStorage.getItem('tacit-sidebar') === 'icon') document.documentElement.dataset.rail = 'icon'; } catch (e) {}
+  var rail = false;
+  try { if (localStorage.getItem('tacit-sidebar') === 'icon') { rail = true; document.documentElement.dataset.rail = 'icon'; } } catch (e) {}
+  // and the side menu's place on a wide screen, kept from the first paint as /side-early.js keeps it on every other page (chrome.css draws it). Only where the
+  // side menu is certain: a page made from the front page, and the front page's own views (/#portfolio, /#/menu and the other sections), which jumped right
+  // when the menu came. The front page itself wears the top menu at its top, and an address that opens a sheet over it (/#tac) is still the front page.
+  try {
+    if ((window.location.pathname !== '/' || /^#(?:portfolio$|\/)/.test(window.location.hash)) && window.matchMedia('(min-width: 960px)').matches) {
+      var top = document.documentElement;
+      top.setAttribute('data-room', rail ? 'icon' : 'expanded');
+      var letGo = function () { setTimeout(function () { if (!top.hasAttribute('data-sidebar')) top.removeAttribute('data-room'); }, 5000); };
+      if (document.readyState === 'complete') letGo(); else window.addEventListener('load', letGo, { once: true });
+    }
+  } catch (e) {}
   var CLASSIC = '/classic.html';
   var TABS = ['wallet', 'holdings', 'transfer', 'discover', 'market', 'pool', 'farms', 'etch', 'factory', 'drops', 'claim',
     'about', 'mixer', 'confidential-pool', 'otc', 'cdp', 'csend', 'cswap', 'earn', 'points'];
@@ -87,7 +99,7 @@
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement('link');
-        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=9683b835';
+        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=de13ab6c';
         document.head.appendChild(tac);
       }
     }
