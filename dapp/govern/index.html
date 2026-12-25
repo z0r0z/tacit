@@ -174,6 +174,9 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @media (max-width: 860px) { .gov { grid-template-columns: 1fr; } .side, #vote-slot { position: static; max-height: none; overflow: visible; } #vote-slot .ballot > .btn { position: static; box-shadow: none; } }
 .gate { max-width: none; margin: 0; padding: 26px 28px; }
 @media (max-width: 480px) { .gate { padding: 20px 16px; } }
+/* the list and the holder's card are drawn by the page's script. On a phone each is above the next, so until they are drawn their places are held (the list as its
+   first, loading, state is tall): the footer was seen under two empty cards and then pushed out of the window */
+@media (max-width: 860px) { #app:empty { min-height: 355px; } #side:empty { min-height: 60vh; min-height: 60svh; } }
 /* three parts: the proposal, the right column beside it (and beside the votes card under it), the votes card. In one column the page's
    script puts the right column last, so what the keyboard reaches next is what is drawn next at either width */
 @media not all and (max-width: 860px) { .gov { grid-template-rows: auto 1fr; }      /* a right column taller than the proposal lengthens the last row, not the gap between the cards */

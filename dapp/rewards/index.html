@@ -126,7 +126,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 14px 0 0; min-height: 0; }
 .chips:empty { display: none; }
-#recent:not([data-ready]) { display: flex; min-height: 36px; } html[data-lookup="q"] #recent:not([data-ready]) { display: none; }       /* the row of chips has its place before the script says what goes in it */
+#recent:not([data-ready]) { display: flex; min-height: var(--tap); } html[data-lookup="q"] #recent:not([data-ready]) { display: none; }       /* the row of chips has its place before the script says what goes in it */
 .chip { font: 400 13px/1 var(--mono); color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; padding: 9px 14px; min-height: 36px; cursor: pointer; transition: border-color .15s, background .15s; }
 .chip:hover { border-color: var(--ink); background: var(--field); }
 .chip.x { color: var(--mute); border-color: transparent; padding: 9px 10px; }
@@ -371,6 +371,8 @@ html[data-lookup] #out:empty::before { content: ''; display: block; height: 410p
 .rw.seen .fig { opacity: .78; }
 /* the season's days, as a line under the list's heading */
 .sec span b { margin-left: 10px; font-weight: 500; color: var(--ink); } .sec span b:empty { display: none; }
+/* on a phone the season's day and its TAC a day, which the script writes, go under the heading: the heading holds both lines from the start, so the list under it does not drop */
+@media (max-width: 430px) { #earn { min-height: 36px; } }
 .sbar { height: 3px; margin: -2px 0 12px; border-radius: 2px; background: var(--hair); overflow: hidden; }
 .sbar i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--ok); transition: width .7s cubic-bezier(.2, .7, .2, 1); }
 #earn { outline: none; scroll-margin-top: 16px; }

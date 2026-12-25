@@ -550,6 +550,8 @@ html[data-sec="tac/orders"] .sh p.sh-n { text-wrap: balance; }
 .oo-side { position: sticky; top: 14px; min-width: 0; }
 @media (min-width: 981px) { .oo-side { max-height: calc(100vh - 28px); overflow-y: auto; scrollbar-width: thin; } }
 @media (max-width: 980px) { .oo-grid { grid-template-columns: minmax(0, 1fr); } .oo-side { position: static; order: -1; } }
+/* the form is drawn by the page's script: until then its place is held (its height as it first draws), or on a phone, where it is above the book, the book dropped under it */
+#ticket:empty { min-height: 591px; }
 
 /* the map */
 .oo-map { height: 320px; margin: 0; }

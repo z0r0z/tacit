@@ -337,6 +337,8 @@ details.more[open] > summary::before { content: '\2212'; }
 .people { margin: 0; min-width: 0; }
 .mosaic { display: grid; grid-template-columns: repeat(19, minmax(0, 1fr)); gap: 3px; padding: 12px; background: #14120d; border-radius: 6px; }
 @media (max-width: 480px) { .mosaic { gap: 2px; padding: 8px; } }
+/* the faces are drawn by the page's script: until then the grid holds the shape it will have (19 across, 15 rows), so the figures under it do not drop */
+.mosaic:empty { aspect-ratio: 19 / 15; }
 .mosaic i { position: relative; display: block; aspect-ratio: 1; cursor: pointer; animation: mo-in .3s ease-out both; animation-delay: calc(var(--i, 0) * 5ms); }
 @keyframes mo-in { from { opacity: 0; } }
 .mosaic img { display: block; width: 100%; height: 100%; border-radius: 12%; image-rendering: pixelated; transition: transform .12s ease-out, opacity .2s; }
