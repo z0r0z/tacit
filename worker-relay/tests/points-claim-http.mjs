@@ -105,7 +105,8 @@ try {
   assert.deepEqual(days.days.map((d) => d.day), [lastDay, startDay + 4], 'the program\'s days, newest first');
   assert.ok(days.days.every((d) => d.settled && d.day <= lastDay), 'nothing after the program\'s last day is listed');
   assert.deepEqual(days.days.map((d) => d.points), [120, 300]);
-  ok('/points/<address>/days lists the program\'s days and stops at its last one');
+  assert.match(out, /points by day: 21 settled day\(s\) split in \d+ s/, 'the settled days were split when the service started, not by this request');
+  ok('/points/<address>/days lists the program\'s days and stops at its last one, from days split when the service started');
 
   const h = await get('/health');
   assert.equal(h.ok, true);

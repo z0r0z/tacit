@@ -2148,6 +2148,8 @@ function startHttp(store, evmState) {
         // The program's days and no further: a day after its last one pays nothing and is never settled, so each was read afresh on every request
         // (half a second a day, four days after the first season ended, and one more each day).
         const throughDay = CFG.pointsProgramDays > 0 ? Math.min(todayDay, startDay + CFG.pointsProgramDays - 1) : todayDay;
+        // the settled days not split yet (all of them after a start, if the pass begun at the start has not finished) are split with pauses between them
+        await history.warm({ fromDay: startDay, throughDay, lastSettledDay });
         res.end(JSON.stringify({
           address: daysMatch[1].toLowerCase(), startDay, programDays: CFG.pointsProgramDays, today: todayDay, lastSettledDay,
           ...history(daysMatch[1], { fromDay: startDay, throughDay, lastSettledDay }),
@@ -2227,6 +2229,17 @@ function startHttp(store, evmState) {
   });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000; server.maxConnections = 1000;
   server.listen(CFG.pointsHttpPort, () => log(`http listening on :${CFG.pointsHttpPort}`));
+  // The settled days' splits, which /points/<address>/days answers from, are made now, a day at a time between requests, and not all at once by the first to ask.
+  if (CFG.pointsProgramStartSec) {
+    const startDay = Math.floor(CFG.pointsProgramStartSec / 86400), todayDay = Math.floor(Date.now() / 1000 / 86400);
+    const throughDay = CFG.pointsProgramDays > 0 ? Math.min(todayDay, startDay + CFG.pointsProgramDays - 1) : todayDay;
+    const lastSettledDay = store.loadSettleState()?.lastSettledDay ?? startDay - 1;
+    const t0 = Date.now();
+    history.warm({ fromDay: startDay, throughDay, lastSettledDay }).then(
+      () => log(`points by day: ${Math.max(0, Math.min(throughDay, lastSettledDay) - startDay + 1)} settled day(s) split in ${Math.round((Date.now() - t0) / 1000)} s`),
+      (err) => log('points by day: the settled days were not split ahead:', err?.message || err),
+    );
+  }
 }
 
 // Task rewards (lib/points-tasks-service.js): off unless POINTS_TASKS_BUDGET_WEI and POINTS_TASKS_END_SEC are set. The jobs are
