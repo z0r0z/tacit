@@ -26,8 +26,12 @@ const BASE = `http://127.0.0.1:${server.address().port}`;
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const browser = await chromium.launch();
+// a few pages at a time: all of them at once on a busy machine and the page's own waits run out
+let free = Number(process.env.AT_ONCE || 3); const line = [];
 const open = async (width, height) => {
+  if (free > 0) free--; else await new Promise((r) => line.push(r));
   const ctx = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
+  ctx.on('close', () => { if (line.length) line.shift()(); else free++; });
   await ctx.route((u) => u.hostname !== '127.0.0.1', (r) => r.abort());
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
@@ -119,8 +123,29 @@ try {
       await page.goto(BASE + '/', { waitUntil: 'commit' });
       await page.click('.hero-go [data-hx="shield"]');
       ok(await page.isVisible('#hx'), 'pressed before the module has loaded, the card opens all the same');
+      ok(await page.isVisible('#hxd [data-pl="eth"][aria-checked="true"]') && await page.isVisible('#sf-go') && !(await page.isVisible('#hx .hx-sk')), 'with the card itself in it, not a stand-in: its coins and its button are in the page (front/tile.js, by the build)');
+      // it works before the page's module: a coin, an amount and the button, all from front/tile.js
+      await page.click('#hxd [data-pl="spx"]'); await page.fill('#sf-amt', '0,5');
+      ok(await page.getAttribute('#hxd [data-pl="spx"]', 'aria-checked') === 'true' && await page.inputValue('#sf-amt') === '0.5' && /SPX\/ETH pool/.test(await page.textContent('#sf-go')), 'a coin and an amount can be chosen there already');
+      await page.evaluate(() => { window.__same = document.querySelector('#sf-amt'); window.__same.focus(); });
       go();
-      ok(await dep(page, 'eth'), 'and it is on Deposit once the module is there');
+      await page.waitForFunction(() => window.tacitBridges, null, { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(600);
+      ok(await dep(page, 'spx') && await page.inputValue('#sf-amt') === '0.5' && await page.evaluate(() => window.__same.isConnected && document.activeElement === window.__same), 'and once the module is there the card is still on them, the same field with the keys still in it');
+      await page.click('#hxd [data-pl="tac"]');
+      ok(await dep(page, 'tac') && /TAC in Starfish/.test(await page.textContent('#sf-go')), 'which works it from then on');
+      await ctx.close();
+    })(),
+    (async () => {
+      // a coin under the buttons pressed first, then the card's button, with the page's module never there
+      const { ctx, page } = await open(390, 844);
+      await ctx.route(/\/front\/main\.js/, () => {});
+      const went = []; await page.route(/\/(spx|starfish)\/(\?|$)/, (r) => { went.push(new URL(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' }); });
+      await page.goto(BASE + '/', { waitUntil: 'commit' });
+      await page.click('.hero-pl [data-hx="pool:spx"]');
+      ok(await page.waitForFunction(() => document.querySelector('#hxd [data-pl="spx"]')?.getAttribute('aria-checked') === 'true', null, { timeout: 8000 }).then(() => true, () => false), 'a coin under the buttons opens the card on its pool with no module at all');
+      await page.fill('#sf-amt', '2'); await page.click('#sf-go');
+      await page.waitForFunction(() => document.title === 'there', null, { timeout: 8000 }).catch(() => {});
+      ok(went[0]?.pathname === '/spx/' && went[0].searchParams.get('enter') === '2' && went[0].searchParams.get('with') === 'eth', `and its button goes to that pool's page (${went[0]?.pathname}${went[0]?.search})`);
       await ctx.close();
     })(),
     // connected, the first screen is the same one: the card stays shut until it is asked for, and what the wallet holds is under the story

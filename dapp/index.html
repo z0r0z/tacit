@@ -13,9 +13,10 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=9a2cf4e2"></script>
+<script src="/front-route.js?cb=5a218129"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
-<link rel="preload" href="/swap/card.css?cb=b9646586" as="style">
+<link rel="preload" href="/front/wallet.css?cb=044f2af8" as="style">
+<link rel="preload" href="/swap/card.css?cb=36a90044" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -34,11 +35,19 @@
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<!-- preload-roots: /lander/lander.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
+<!-- preload-roots: /lander/lander.js /lander/worker.js /front/tile.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/lander/lander.js?cb=8cfae66e">
+<link rel="modulepreload" href="/lander/lander.js?cb=7ea0562e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/main.js?cb=43dde98c">
+<link rel="modulepreload" href="/lander/worker.js?cb=7d2646fe">
+<link rel="modulepreload" href="/starfish/glyph/engine.js?cb=ab298180">
+<link rel="modulepreload" href="/starfish/glyph/coins.js?cb=d51ff185">
+<link rel="modulepreload" href="/starfish/glyph/starfish.js?cb=29820fb3">
+<link rel="modulepreload" href="/lander/coin-solid.js?cb=ac633d01">
+<link rel="modulepreload" href="/lander/scene.js?cb=eb2c8548">
+<link rel="modulepreload" href="/lander/player.js?cb=ac9d61bb">
+<link rel="modulepreload" href="/front/tile.js?cb=5e88728b">
+<link rel="modulepreload" href="/front/main.js?cb=4e7b5acc">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -480,6 +489,13 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
+/* The card's Deposit side is in the page (front/tile.js, by the build) and shows from the first paint where the card opens on it (data-hx-first, front-route.js); where it opens
+   on something else the stand-in above shows until front/main.js draws that. Neither shows before the swap card's sheet, which dresses the card, is there: that sheet ends the wait
+   (swap/card.css, last line), and so do three seconds without it. */
+html[data-hx-first="starfish"] #hx-body > .hx-sk { display: none; }
+html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > :not(.hx-sk) { display: none; }
+@keyframes hx-dress { from { visibility: hidden; } to { visibility: visible; } }
+#hx-body { animation: hx-dress 0s 3s backwards; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
 .hx-sk .t { height: 24px; margin: 0 -8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .hx-sk .f { height: 130px; }
@@ -2701,9 +2717,10 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 }
 #mh-action-menu button[data-due]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
 </style>
-<link rel="stylesheet" href="/front/wallet.css?cb=044f2af8">
-<!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
-<link rel="stylesheet" href="/swap/card.css?cb=b9646586" media="print">
+<!-- two sheets the first paint does not wait for: the wallet's sheets (shut until asked for), and the swap card's parts, which the hero tile is drawn with (after the page's
+     own styles). Each is asked for early and applied as soon as it is here (front-route.js) -->
+<link rel="stylesheet" href="/front/wallet.css?cb=044f2af8" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=36a90044" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -3303,7 +3320,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="hero-pl-n num" id="hero-pl-n"></p>
       </div>
     </div>
-    <section class="hx" id="hx" aria-label="Deposit into Starfish or the Tide Pool"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
+    <section class="hx" id="hx" aria-label="Deposit into Starfish or the Tide Pool"><div id="hx-body"><!-- tile:begin --><div class="hxd-h"><h2 id="hx-tab-shield">Deposit</h2><p class="num" id="hxd-sum"></p></div><div class="hx-b swc hxd-b" id="hx-panel" role="group" aria-labelledby="hx-tab-shield" data-tile=":eth:eth"><p class="hx-lead" id="hx-lead"></p><div class="hxd" id="hxd" role="radiogroup" aria-label="Coin to deposit"><div class="hxd-cs"><button type="button" role="radio" class="hxd-c" data-pl="eth" aria-checked="true" tabindex="0"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><b>ETH</b><small class="num" data-ply="eth"></small></button><button type="button" role="radio" class="hxd-c" data-pl="tac" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small class="num" data-ply="tac"></small></button><button type="button" role="radio" class="hxd-c" data-pl="dai" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg><b>DAI</b><small class="num" data-ply="dai"></small></button><button type="button" role="radio" class="hxd-c" data-pl="wsteth" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg><b>wstETH</b><small class="num" data-ply="wsteth"></small></button><button type="button" role="radio" class="hxd-c" data-pl="bold" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg><b>BOLD</b><small class="num" data-ply="bold"></small></button><button type="button" role="radio" class="hxd-c" data-pl="taclp" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-tactide"/></svg><b>TAC<i>LP</i></b><small class="num" data-ply="taclp"></small></button><button type="button" role="radio" class="hxd-c" data-pl="spx" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg><b>SPX<i>LP</i></b><small class="num" data-ply="spx"></small></button><button type="button" role="radio" class="hxd-c" data-pl="pepe" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg><b>PEPE<i>LP</i></b><small class="num" data-ply="pepe"></small></button></div></div><div class="f"><div class="fh"><span>You deposit</span><span class="where">your wallet</span></div><div class="fm"><input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="ETH to deposit" value=""><span class="coin one"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div><div class="ff"><span class="num"></span><span id="sf-bal"></span></div></div><dl class="rcpt" id="sf-rc"><div title="What the Starfish ETH pool holds now"><dt>In the pool</dt><dd>–</dd></div><div title="A share of the Starfish ETH pool is worth this much more than when the pool opened, from the fees that stay in it"><dt>Gained since it opened</dt><dd>–</dd></div><div title="A private note in Starfish, yours alone to spend"><dt>Arrives</dt><dd>private ETH</dd></div><div title="Each exit leaves 0.1% in the pool, for the notes that stay"><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div></dl><div class="act"><button class="go" type="button" id="sf-go">Deposit ETH in Starfish</button><p class="q" id="sf-q">Opens Starfish with this filled in. You sign there, after its fee is shown.</p></div><div class="hx-sf1" id="sf-v1"><p>Coins in the V1 pool? <button type="button" class="link" data-sfw>Withdraw them</button> · <button type="button" class="link" data-sfv1>Open the V1 pool</button></p></div></div><!-- tile:end --><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
+    <script type="module" src="/front/tile.js?cb=5e88728b" async></script>
     <p class="fback" id="hx-fback" hidden></p>
   </section>
 
@@ -3592,8 +3610,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/lander/lander.js?cb=8cfae66e"></script>
-<script type="module" src="/front/main.js?cb=43dde98c"></script>
+<script type="module" src="/lander/lander.js?cb=7ea0562e"></script>
+<script type="module" src="/front/main.js?cb=4e7b5acc"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=d127d8b3"></script>
 <script type="module" src="/front/coins.js?cb=75022b6a"></script>
