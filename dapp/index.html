@@ -46,8 +46,8 @@
 <link rel="modulepreload" href="/lander/coin-solid.js?cb=ac633d01">
 <link rel="modulepreload" href="/lander/scene.js?cb=eb2c8548">
 <link rel="modulepreload" href="/lander/player.js?cb=ac9d61bb">
-<link rel="modulepreload" href="/front/tile.js?cb=5e88728b">
-<link rel="modulepreload" href="/front/main.js?cb=4e7b5acc">
+<link rel="modulepreload" href="/front/tile.js?cb=700fc26f">
+<link rel="modulepreload" href="/front/main.js?cb=aeb89669">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -619,11 +619,9 @@ html:root .bound-mkt .bb-opt b { display: block; margin-bottom: 2px; font-weight
    and fills in. The mark is taken off <html> at the visitor's first press in the card. The heights are the lane's own with its three rows (Market, Limits, Providers) at
    each width, signed out: measure them again when the lane changes (tests/front-promo.mjs holds them to it). */
 /* Shield on Starfish beta, the card past the promo: its drawn height, held from the first paint (front-route.js) until the card is drawn (front/main.js paintHx) */
-html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 643px; }
-@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 619px; } }
-@media (max-width: 483px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 637px; } }
-@media (max-width: 440px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 699px; } }
-@media (max-width: 322px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 771px; } }
+html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 580px; }
+@media (max-width: 640px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 574px; } }
+@media (max-width: 440px) { html[data-hx-first="starfish"] .hx:has(#hx-body) { min-height: 566px; } }
 html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 696px; }
 @media (max-width: 640px) { html[data-hx-first="earn"] .hx:has(#hx-body) { min-height: min(900px, calc(100vh - 100px)); } }
 @media (max-width: 640px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 690px; } }
@@ -767,27 +765,48 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 .hx #hx-alt .link, .hx .q a[data-link="farm"], .hx #hx-brl a, .hx #hx-lpl a { font-size: 12px; color: var(--mute); text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); transition: color .15s, text-decoration-color .15s; }
 .hx #hx-alt .link + .link { margin-left: 14px; }
 @media (hover: hover) { .hx #hx-alt .link:hover, .hx .q a[data-link="farm"]:hover, .hx #hx-brl a:hover, .hx #hx-lpl a:hover { color: var(--ink); text-decoration-color: currentColor; } }
-/* Deposit, the front page's card: a title with the pools' total, the pools as chips (each with what it has paid), one amount, and under the button what the V1 pool holds */
-.hxd-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 17px 18px 13px; border-bottom: 1px solid var(--hair); }
-.hxd-h h2 { margin: 0; font: italic 400 22px/1 var(--serif); letter-spacing: -.01em; color: var(--ink); }
-.hxd-h p { min-height: 14px; margin: 0; font: 12px/14px var(--mono); color: var(--mute); text-align: right; }
-.hxd-b .hx-lead { display: none; }
-.hxd { margin: 0 0 12px; }
-.hxd-cs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.hxd-c { display: grid; grid-template: "ic sym" 17px "ic fig" 14px / 24px minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: center; min-width: 0; padding: 9px 10px; text-align: left; font: inherit; color: var(--ink); background: var(--field); border: 1px solid transparent; border-radius: 12px; cursor: pointer; transition: border-color .15s, background .15s; }
-.hxd-c .tk { grid-area: ic; width: 24px; height: 24px; }
-.hxd-c b { grid-area: sym; font: 500 14px/17px var(--sans); white-space: nowrap; }
-.hxd-c b i { margin-left: 5px; font: 500 9.5px/1 var(--mono); letter-spacing: .06em; font-style: normal; color: var(--mute); vertical-align: 1px; }
-.hxd-c small { grid-area: fig; font: 11.5px/14px var(--mono); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hxd-c[aria-checked="true"] { background: var(--card); border-color: var(--ink); }
-@media (hover: hover) { .hxd-c:hover { border-color: var(--hair-2); } .hxd-c[aria-checked="true"]:hover { border-color: var(--ink); } }
+/* The front page's card (front/tile.js): three tabs, the line under them sliding to the open one. Starfish and the Tide Pool each show their coins, one amount, what it comes to and a button */
+.hxd-h { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--hair); }
+.hxd-h button { min-height: 58px; padding: 3px 0 0; font: italic 400 22px/1 var(--serif); letter-spacing: -.01em; color: var(--mute); background: none; border: 0; cursor: pointer; transition: color .2s; }
+.hxd-h button[aria-selected="true"] { color: var(--ink); }
+@media (hover: hover) { .hxd-h button:hover { color: var(--ink); } }
+.hxd-h button:focus-visible { outline: 2px solid var(--orange); outline-offset: -6px; border-radius: 12px; }
+.hxd-h::after { content: ''; position: absolute; left: 0; bottom: -1px; width: calc(100% / 3); height: 2px; background: var(--ink); transition: transform .34s var(--ease); }
+.hxd-h[data-at="tide"]::after { transform: translateX(100%); } .hxd-h[data-at="more"]::after { transform: translateX(200%); }
+@keyframes hxd-in { from { opacity: 0; transform: translateY(5px); } }
+.hxd-b.turned > * { animation: hxd-in .3s var(--ease) backwards; }
+.hxd-l { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 2px 2px 14px; font-size: 14.5px; line-height: 20px; color: var(--ink); }
+.hxd-l .num { font-size: 13px; color: var(--mute); }
+.hxd-b :is(.num, small) { font-variant-numeric: normal; }      /* (nothing here stands in columns, and tabular figures spread the decimal point) */
+/* what it can go into: a coin, its name and what it has paid, the chosen one framed */
+.hxd { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; }
+.hxd-c { display: grid; justify-items: center; align-content: start; min-width: 0; padding: 14px 2px 11px; font: inherit; color: var(--ink); background: none; border: 1px solid transparent; border-radius: 16px; cursor: pointer; transition: border-color .15s, background .15s; }
+.hxd-c .tk { width: 36px; height: 36px; transition: transform .4s var(--spring); }
+.hxd-c b { margin-top: 9px; font: 500 14px/18px var(--sans); white-space: nowrap; }
+.hxd-c small { min-height: 16px; margin-top: 1px; font: 400 12px/16px var(--sans); color: var(--mute); white-space: nowrap; }
+.hxd-c[aria-checked="true"] { background: color-mix(in srgb, var(--ink) 4.5%, var(--card)); border-color: var(--ink); }
+@media (hover: hover) { .hxd-c:hover .tk { transform: translateY(-2px) rotate(-8deg); } .hxd-c:not([aria-checked="true"]):hover { background: color-mix(in srgb, var(--ink) 3%, transparent); } }
 .hxd-c:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.hxd-r { margin: 6px 2px 0; font-size: 14px; line-height: 20px; }
+.hxd-r div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; } .hxd-r div + div { border-top: 1px solid var(--hair); }
+.hxd-r dt { flex: none; color: var(--mute); } .hxd-r dd { margin: 0; text-align: right; color: var(--ink); }
+.hxd-b .act { margin-top: 2px; } .hxd-b.swc .go { background: var(--ink); }
+.hxd-b .go::after { content: '→' / ''; transition: transform .25s var(--ease); } @media (hover: hover) { .hxd-b .go:hover::after { transform: translateX(4px); } }
+/* More: a row for each other thing, its icon, its name and what it is */
+.hxd-m { display: grid; margin: -10px 0 -4px; }
+.hxd-m > * { display: grid; grid-template-columns: 24px 88px minmax(0, 1fr) auto; column-gap: 14px; align-items: center; min-height: 62px; padding: 0 4px; font: inherit; text-align: left; text-decoration: none; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
+.hxd-m > :last-child { border-bottom: 0; }
+.hxd-m .gl { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.hxd-m b { font: 400 21px/1.1 var(--serif); letter-spacing: -.01em; white-space: nowrap; } .hxd-m span { font-size: 14px; line-height: 1.35; color: var(--mute); }
+.hxd-m > ::after { content: '→' / ''; color: var(--mute); transition: transform .25s var(--ease), color .15s; }
+@media (hover: hover) { .hxd-m > :hover::after { color: var(--ink); transform: translateX(3px); } .hxd-m > :hover span { color: var(--ink); } }
+.hxd-m > :focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; border-radius: 10px; }
 @keyframes tk-tide { to { transform: translateX(-10px); } }
 #tk-tactide .wv { animation: tk-tide 3.4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { #tk-tactide .wv { animation: none; } }
-@media (max-width: 440px) { .hxd-c { grid-template: "ic" 24px "sym" 17px "fig" 14px / minmax(0, 1fr); row-gap: 4px; padding: 10px 8px 9px; } .hxd-c b { font-size: 13px; } .hxd-c small { font-size: 11px; } }
-@media (max-width: 340px) { .hxd-c { padding: 10px 6px 9px; } .hxd-c small { font-size: 10px; } .hxd-c b i { margin-left: 3px; } }
-.hx-sf1.has { color: var(--ink); }
+@media (max-width: 440px) { .hxd-h button { min-height: 54px; font-size: 20px; } .hxd-c .tk { width: 32px; height: 32px; } .hxd-c b { font-size: 13px; } .hxd-c small { font-size: 11px; } .hxd-m > * { grid-template-columns: 22px 80px minmax(0, 1fr); column-gap: 10px; padding: 0; } .hxd-m > ::after { display: none; } .hxd-m b { font-size: 19px; } .hxd-m span { font-size: 13.5px; } }
+@media (max-width: 340px) { .hxd { gap: 2px; } .hxd-c b { font-size: 12px; } .hxd-c small { font-size: 10px; } }
+.hx-sf1:empty { display: none; }
 .hx-sf1 { margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); color: var(--mute); font-size: 12.5px; line-height: 1.5; }
 .hx-sf1 p { margin: 2px 0; }
 .hx-sf1 b { color: var(--ink); font-weight: 500; }
@@ -3092,6 +3111,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="g-bridge" viewBox="0 0 24 24"><path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/></symbol>
     <symbol id="g-send" viewBox="0 0 24 24"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></symbol>
     <symbol id="g-earn" viewBox="0 0 24 24"><path d="M12 21v-9"/><path d="M12 12c0-4.4 3.1-7.5 8-7.5 0 4.4-3.1 7.5-8 7.5z"/><path d="M12 14.5c0-3.3-2.4-5.5-7-5.5 0 3.3 2.4 5.5 7 5.5z"/></symbol>
+    <symbol id="g-farm" viewBox="0 0 24 24"><path d="M6.5 14.2A4.2 4.2 0 0 1 7.8 6.1a4.6 4.6 0 0 1 8.4 0 4.2 4.2 0 0 1 1.3 8.1"/><path d="M6.5 14.2V19a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-4.8"/><path d="M6.5 16.8h11"/></symbol>
+    <symbol id="g-shop" viewBox="0 0 24 24"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></symbol>
+    <symbol id="g-prove" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></symbol>
+    <symbol id="g-rewards" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></symbol>
+    <symbol id="g-btc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.8 8.2h3.1a1.9 1.9 0 0 1 0 3.8H9.8m0 0h3.5a1.9 1.9 0 0 1 0 3.8H9.8M9.8 7v10"/></symbol>
     <symbol id="g-borrow" viewBox="0 0 24 24"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></symbol>
   </defs>
 </svg>
@@ -3294,8 +3318,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="hero-pl-n num" id="hero-pl-n"></p>
       </div>
     </div>
-    <section class="hx" id="hx" aria-label="Deposit into Starfish or the Tide Pool"><div id="hx-body"><!-- tile:begin --><div class="hxd-h"><h2 id="hx-tab-shield">Deposit</h2><p class="num" id="hxd-sum"></p></div><div class="hx-b swc hxd-b" id="hx-panel" role="group" aria-labelledby="hx-tab-shield" data-tile=":eth:eth"><p class="hx-lead" id="hx-lead"></p><div class="hxd" id="hxd" role="radiogroup" aria-label="Coin to deposit"><div class="hxd-cs"><button type="button" role="radio" class="hxd-c" data-pl="eth" aria-checked="true" tabindex="0"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><b>ETH</b><small class="num" data-ply="eth"></small></button><button type="button" role="radio" class="hxd-c" data-pl="tac" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small class="num" data-ply="tac"></small></button><button type="button" role="radio" class="hxd-c" data-pl="dai" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg><b>DAI</b><small class="num" data-ply="dai"></small></button><button type="button" role="radio" class="hxd-c" data-pl="wsteth" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg><b>wstETH</b><small class="num" data-ply="wsteth"></small></button><button type="button" role="radio" class="hxd-c" data-pl="bold" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-bold"/></svg><b>BOLD</b><small class="num" data-ply="bold"></small></button><button type="button" role="radio" class="hxd-c" data-pl="taclp" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-tactide"/></svg><b>TAC<i>LP</i></b><small class="num" data-ply="taclp"></small></button><button type="button" role="radio" class="hxd-c" data-pl="spx" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-spx"/></svg><b>SPX<i>LP</i></b><small class="num" data-ply="spx"></small></button><button type="button" role="radio" class="hxd-c" data-pl="pepe" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-pepe"/></svg><b>PEPE<i>LP</i></b><small class="num" data-ply="pepe"></small></button></div></div><div class="f"><div class="fh"><span>You deposit</span><span class="where">your wallet</span></div><div class="fm"><input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="ETH to deposit" value=""><span class="coin one"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div><div class="ff"><span class="num"></span><span id="sf-bal"></span></div></div><dl class="rcpt" id="sf-rc"><div title="What the Starfish ETH pool holds now"><dt>In the pool</dt><dd>–</dd></div><div title="A share of the Starfish ETH pool is worth this much more than when the pool opened, from the fees that stay in it"><dt>Gained since it opened</dt><dd>–</dd></div><div title="A private note in Starfish, yours alone to spend"><dt>Arrives</dt><dd>private ETH</dd></div><div title="Each exit leaves 0.1% in the pool, for the notes that stay"><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div></dl><div class="act"><button class="go" type="button" id="sf-go">Deposit ETH in Starfish</button><p class="q" id="sf-q">Opens Starfish with this filled in. You sign there, after its fee is shown.</p></div><div class="hx-sf1" id="sf-v1"><p>Coins in the V1 pool? <button type="button" class="link" data-sfw>Withdraw them</button> · <button type="button" class="link" data-sfv1>Open the V1 pool</button></p></div></div><!-- tile:end --><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
-    <script type="module" src="/front/tile.js?cb=5e88728b" async></script>
+    <section class="hx" id="hx" aria-label="Deposit into Starfish or the Tide Pool"><div id="hx-body"><!-- tile:begin --><div class="hxd-h" role="tablist" aria-label="What to do" data-at="sf"><button type="button" role="tab" id="hx-tab-sf" data-hxt="sf" aria-controls="hx-panel" aria-selected="true" tabindex="0">Starfish</button><button type="button" role="tab" id="hx-tab-tide" data-hxt="tide" aria-controls="hx-panel" aria-selected="false" tabindex="-1">Tide Pool</button><button type="button" role="tab" id="hx-tab-more" data-hxt="more" aria-controls="hx-panel" aria-selected="false" tabindex="-1">More</button></div><div class="hx-b swc hxd-b" id="hx-panel" role="tabpanel" aria-labelledby="hx-tab-sf" data-tile="sf:eth:eth"><p class="hxd-l"><span>Private money that earns</span><span class="num" id="hxd-sum"></span></p><div class="hxd" id="hxd" role="radiogroup" aria-label="What to deposit into"><button type="button" role="radio" class="hxd-c" data-pl="eth" aria-checked="true" tabindex="0"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><b>ETH</b><small class="num" data-ply="eth"></small></button><button type="button" role="radio" class="hxd-c" data-pl="tac" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><small class="num" data-ply="tac"></small></button><button type="button" role="radio" class="hxd-c" data-pl="dai" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-dai"/></svg><b>DAI</b><small class="num" data-ply="dai"></small></button><button type="button" role="radio" class="hxd-c" data-pl="wsteth" aria-checked="false" tabindex="-1"><svg class="tk" aria-hidden="true"><use href="#tk-wsteth"/></svg><b>wstETH</b><small class="num" data-ply="wsteth"></small></button></div><div class="f"><div class="fh"><span>You deposit</span><span class="num" id="sf-bal">from your wallet</span></div><div class="fm"><input class="amt" id="sf-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="ETH to deposit" value=""><span class="coin one"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div><div class="ff"><span class="num" id="sf-usd"></span></div></div><dl class="hxd-r" id="sf-rc"><div title="A private note in Starfish, yours alone to spend"><dt>You get</dt><dd>private ETH</dd></div><div title="A share of the Starfish ETH pool is worth this much more than when the pool opened, from the fees that stay in it"><dt>Earned since launch</dt><dd>–</dd></div><div title="Each exit leaves 0.1% in the pool, for the notes that stay"><dt>Exit fee</dt><dd>0.1%, kept by the pool</dd></div></dl><div class="act"><button class="go" type="button" id="sf-go">Deposit ETH in Starfish</button></div><div class="hx-sf1" id="sf-v1"></div></div><!-- tile:end --><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
+    <script type="module" src="/front/tile.js?cb=700fc26f" async></script>
     <p class="fback" id="hx-fback" hidden></p>
   </section>
 
@@ -3342,19 +3366,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="vb" aria-labelledby="vb-sf">
       <header><h2 id="vb-sf">Starfish</h2><p>Private money that earns</p><a class="ld-to" href="/starfish/">Open Starfish <span aria-hidden="true">→</span></a></header>
       <ul class="vb-l">
-        <li><canvas class="as-c" data-coin="eth" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=eth" title="Hold ETH privately in Starfish">ETH</a></h3><p class="vb-f" data-vf="eth"></p></li>
-        <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=tac" title="Hold TAC privately in Starfish">TAC</a></h3><p class="vb-f" data-vf="tac"></p></li>
-        <li><canvas class="as-c" data-coin="dai" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=dai" title="Hold DAI privately in Starfish">DAI</a></h3><p class="vb-f" data-vf="dai"></p></li>
-        <li><canvas class="as-c" data-coin="wsteth" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=wsteth" title="Hold wstETH privately in Starfish">wstETH</a></h3><p class="vb-f" data-vf="wsteth"></p></li>
+        <li><canvas class="as-c" data-coin="eth" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=eth" title="Hold ETH privately in Starfish">ETH</a></h3><p class="vb-f" data-vf="eth">Earns pool fees</p></li>
+        <li><canvas class="as-c" data-coin="tac" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=tac" title="Hold TAC privately in Starfish">TAC</a></h3><p class="vb-f" data-vf="tac">Earns pool fees</p></li>
+        <li><canvas class="as-c" data-coin="dai" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=dai" title="Hold DAI privately in Starfish">DAI</a></h3><p class="vb-f" data-vf="dai">Earns pool fees</p></li>
+        <li><canvas class="as-c" data-coin="wsteth" aria-hidden="true"></canvas><h3><a href="/starfish/?asset=wsteth" title="Hold wstETH privately in Starfish">wstETH</a></h3><p class="vb-f" data-vf="wsteth">Earns pool fees</p></li>
       </ul>
     </section>
     <section class="vb" aria-labelledby="vb-tide">
       <header><h2 id="vb-tide">Tide Pool</h2><p>Liquidity that stays private</p><button type="button" class="ld-to" data-hx="pool:taclp">Open the Tide Pool <span aria-hidden="true">→</span></button></header>
       <ul class="vb-l">
-        <li><canvas class="as-c" data-coin="tactide" data-grid="1" aria-hidden="true"></canvas><h3><a href="/tac/tide/" title="The TAC Tide Pool">TAC/ETH</a></h3><p class="vb-f" data-vf="taclp"></p></li>
-        <li><canvas class="as-c" data-coin="spx" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/spx/" title="The SPX Tide Pool">SPX/ETH</a></h3><p class="vb-f" data-vf="spx"></p></li>
-        <li><canvas class="as-c" data-coin="pepe" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/pepe/" title="The PEPE Tide Pool">PEPE/ETH</a></h3><p class="vb-f" data-vf="pepe"></p></li>
-        <li><canvas class="as-c" data-coin="bold" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/bold/" title="BOLD, held by itself: a dollar coin, not a pair">BOLD</a></h3><p class="vb-f" data-vf="bold"></p></li>
+        <li><canvas class="as-c" data-coin="tactide" data-grid="1" aria-hidden="true"></canvas><h3><a href="/tac/tide/" title="The TAC Tide Pool">TAC/ETH</a></h3><p class="vb-f" data-vf="taclp">Earns swap fees</p></li>
+        <li><canvas class="as-c" data-coin="spx" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/spx/" title="The SPX Tide Pool">SPX/ETH</a></h3><p class="vb-f" data-vf="spx">Earns swap fees</p></li>
+        <li><canvas class="as-c" data-coin="pepe" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/pepe/" title="The PEPE Tide Pool">PEPE/ETH</a></h3><p class="vb-f" data-vf="pepe">Earns swap fees</p></li>
+        <li><canvas class="as-c" data-coin="bold" data-logo data-grid="1" aria-hidden="true"></canvas><h3><a href="/bold/" title="BOLD, held by itself: a dollar coin, not a pair">BOLD</a></h3><p class="vb-f" data-vf="bold">A dollar coin</p></li>
       </ul>
     </section>
     <section class="vb" aria-labelledby="vb-tac">
@@ -3365,14 +3389,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="vb" aria-labelledby="vb-more">
       <header><h2 id="vb-more">And more</h2><p>From the same wallet</p></header>
       <ul class="vb-l vb-m">
-        <li><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg><h3><a href="/starfish/?tab=send">Send</a></h3><p>Pay anyone in private</p></li>
-        <li><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><h3><a href="/#/defi/swap" data-hx="swap">Swap</a></h3><p>Any token, into private</p></li>
-        <li><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/></svg><h3><a href="/#/chains">Bridge</a></h3><p>Bitcoin to Ethereum, and back</p></li>
-        <li><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><h3><a href="/vault/">Borrow</a></h3><p>Dollars against your bitcoin</p></li>
-        <li><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg><h3><a href="/shop/">NFT shop</a></h3><p>Buy without a trace to you</p></li>
-        <li><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg><h3><a href="/prove/">Prove</a></h3><p>Prove a block, earn TAC</p></li>
-        <li><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><h3><a href="/rewards/">Rewards</a></h3><p>TAC every day for using it</p></li>
-        <li data-tile="txbtc"><svg class="vb-g" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.8 8.2h3.1a1.9 1.9 0 0 1 0 3.8H9.8m0 0h3.5a1.9 1.9 0 0 1 0 3.8H9.8M9.8 7v10"/></svg><h3>txBTC</h3><p>Bitcoin for Ethereum programs. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
+        <li><svg class="vb-g" aria-hidden="true"><use href="#g-send"/></svg><h3><a href="/starfish/?tab=send">Send</a></h3><p>Pay anyone in private</p></li>
+        <li><svg class="vb-g" aria-hidden="true"><use href="#g-swap"/></svg><h3><a href="/#/defi/swap">Swap</a></h3><p>Best price, private or not</p></li>
+        <li><svg class="vb-g" aria-hidden="true"><use href="#g-bridge"/></svg><h3><a href="/#/chains">Bridge</a></h3><p>Bitcoin to Ethereum, and back</p></li>
+        <li><svg class="vb-g" aria-hidden="true"><use href="#g-borrow"/></svg><h3><a href="/vault/">Borrow</a></h3><p>Dollars against your bitcoin</p></li>
+        <li><svg class="vb-g" aria-hidden="true"><use href="#g-shop"/></svg><h3><a href="/shop/">NFT shop</a></h3><p>Pay from your private balance</p></li>
+        <li><svg class="vb-g" aria-hidden="true"><use href="#g-prove"/></svg><h3><a href="/prove/">Prove</a></h3><p>Prove a block, earn TAC</p></li>
+        <li><svg class="vb-g" aria-hidden="true"><use href="#g-rewards"/></svg><h3><a href="/rewards/">Rewards</a></h3><p>TAC every day for using it</p></li>
+        <li data-tile="txbtc"><svg class="vb-g" aria-hidden="true"><use href="#g-btc"/></svg><h3>txBTC</h3><p>Bitcoin that Ethereum programs can hold. Soon, with V2.</p><a href="/praxis/signet/">Try the demo <span aria-hidden="true">→</span></a></li>
       </ul>
     </section>
   </section>
@@ -3604,9 +3628,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=7ea0562e"></script>
-<script type="module" src="/front/main.js?cb=4e7b5acc"></script>
+<script type="module" src="/front/main.js?cb=aeb89669"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=d127d8b3"></script>
-<script type="module" src="/front/coins.js?cb=75022b6a"></script>
+<script type="module" src="/front/coins.js?cb=3ffaeec4"></script>
 </body>
 </html>
