@@ -40,6 +40,8 @@ function offThread() {
 // up to three workers, one fewer than the machine has cores; a picture's place is fixed when it is first near
 const places = Array.from({ length: offPage ? Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1)) : 1 }, () => null);
 const placeOf = (i) => (places[i % places.length] ||= offThread());
+// The starfish at the top is on the first screen: its worker and files are asked for now, not once a drawn frame has said the picture is near.
+if (offPage && document.getElementById('sf-hero') && !document.hidden) placeOf(0);
 
 /* ---- the pictures ---- */
 const pics = [];
