@@ -731,7 +731,7 @@ function renderQuote(q) {
   $('#in-unit').innerHTML = `<svg class="tk sm" aria-hidden="true"><use href="#tk-${buy ? 'eth' : 'tac'}"/></svg>${buy ? 'ETH' : 'TAC'}`;
   $('#out-unit').innerHTML = `<svg class="tk sm" aria-hidden="true"><use href="#tk-${buy ? 'tac' : 'eth'}"/></svg>${buy ? 'TAC' : 'ETH'}`;
   $('#amt').setAttribute('aria-label', buy ? 'ETH to pay' : 'TAC to pay');
-  const none = (t) => { S.shown = null; outEl.textContent = t; outEl.classList.add('ph'); $('#out-usd').textContent = ''; route.innerHTML = ''; $('#tk-note').textContent = ''; renderGo(); };
+  const none = (t) => { S.shown = null; outEl.textContent = t; outEl.classList.add('ph'); $('#out-usd').textContent = ''; route.innerHTML = ''; setHtml($('#ack-slot'), ''); $('#tk-note').textContent = ''; renderGo(); };
   if (!q) { none('0.00'); quoteSay(S.amt && getAmount() == null ? 'Could not read that amount. Write 1500 or 0.05.' : ''); return; }
   if (q.busy) { none('…'); return; }
   if (q.err) { none('—'); quoteSay(q.err); return; }
@@ -772,6 +772,7 @@ function renderQuote(q) {
     + html`<div class="kv"><span>Price</span><b>${esc(priceTxt)}</b></div>` + (pts ? html`<div class="kv"><span>Points</span><b>${pts}</b></div>` : '') + (split && !rt.chosen ? '' : note)
     + detailsHtml(planOf(q))
     + (q.priv && via === 'pools' ? html`<p class="privnote"><a href="${esc(privLink(q))}">Swap privately through the Tacit pool →</a></p>` : '');
+  setHtml($('#ack-slot'), ackHtml(planOf(q)));      // (over the button: a loss this large is accepted before the button can be pressed)
   $('#tk-note').textContent = `${buy ? 'One transaction' : 'A free permit signature, then one transaction'}, checked before it is sent.${via === 'boards' ? ' If an order is filled first, nothing is sent.' : rt.pick === 'split' ? ' If the split fails the check, it goes to one pool.' : ''}`;
   S.shown = S.side;
   renderGo();
@@ -1381,12 +1382,13 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 // A loss accepted stands for the same trade while it is no larger: the minute's re-read that moves the figure a point either way does not take the tick away (a larger loss asks again).
 const ackKey = (P) => `${P.dir}:${P.wei}`, ackPct = (P) => Math.round(P.impact * 100), acked = (P) => S.ack?.key === ackKey(P) && ackPct(P) <= S.ack.pct;
 function detailsHtml(P) {
-  const buy = P.buy, outU = buy ? 'TAC' : 'ETH', big = P.impact >= 0.1;
+  const buy = P.buy, outU = buy ? 'TAC' : 'ETH';
   return html`${P.impact >= 0.005 ? `<div class="kv"><span>Price impact</span><b class="${P.impact >= 0.05 ? 'err' : ''}">${(P.impact * 100).toFixed(P.impact < 0.1 ? 1 : 0)}%</b></div>` : ''}
     <div class="kv"><span>At least</span><b>${esc(fmtOut(P.floor, buy))} ${outU}</b></div>${feeHtml(P)}
     <div class="slip"><span class="mute">Slippage</span><div class="seg sm" id="slip-seg" role="group" aria-label="Slippage">${[[50, '0.5%'], [100, '1%'], [300, '3%']].map(([v, l]) => `<button type="button" data-slip="${v}" aria-pressed="${S.slip === v}">${l}</button>`).join('')}</div></div>
-    ${big ? `<label class="ack"><input type="checkbox" id="ack"${acked(P) ? ' checked' : ''}><span>I accept losing about ${Math.round(P.impact * 100)}% of this ${buy ? 'purchase' : 'sale'} ${P.via === 'boards' ? 'against the Precision pool’s price' : 'to price impact. A smaller amount moves it less'}.</span></label>` : ''}`;
+`;
 }
+const ackHtml = (P) => (P.impact >= 0.1 ? `<label class="ack"><input type="checkbox" id="ack"${acked(P) ? ' checked' : ''}><span>I accept losing about ${Math.round(P.impact * 100)}% of this ${P.buy ? 'purchase' : 'sale'} ${P.via === 'boards' ? 'against the Precision pool’s price' : 'to price impact. A smaller amount moves it less'}.</span></label>` : '');
 const ROUTE_GAS = { precision: [152000, 175000], 'tacit-amm': [131000, 182000], split: [261000, 315000] };
 function feeHtml(P) {
   const units = (P.via === 'boards' ? null : ROUTE_GAS[P.split ? 'split' : P.rt.single.venue])?.[P.buy ? 0 : 1];
@@ -1664,7 +1666,7 @@ $('#route').addEventListener('click', (e) => {
   try { localStorage.setItem('tacit-trade-slip', String(S.slip)); } catch { }
   if (S.quote) renderQuote(S.quote);
 });
-$('#route').addEventListener('change', (e) => {
+$('#ack-slot').addEventListener('change', (e) => {
   if (e.target.id !== 'ack' || !S.quote || !routeOf(S.quote)) return;
   const P = planOf();
   S.ack = e.target.checked ? { key: ackKey(P), pct: ackPct(P) } : null;

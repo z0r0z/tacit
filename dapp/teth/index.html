@@ -379,6 +379,10 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .ack { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; cursor: pointer; }
 .ack input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
 .kv b.err { color: var(--down); }
+/* The button stands right under what you get, and stays there: the trade's details (route, price, the least you get, fee, slippage) are drawn under it. They stood over it, and an
+   amount typed pushed the button down by a third of a screen, off a laptop's. A loss that has to be accepted first is still asked over the button. */
+#go ~ #route:not(:empty) { margin-top: 14px; padding-top: 9px; border-top: 1px solid var(--hair); }      /* (only where the details follow the button: the tETH and cBTC pages wear this sheet too) */
+#ack-slot:empty { display: none; }
 .slip { margin: 8px 0 0; }
 .cmp { margin: 14px 0 0; border-top: 1px solid var(--hair); padding-top: 10px; }
 .cmp > summary { cursor: pointer; list-style: none; font-size: 12px; color: var(--mute); display: flex; align-items: center; gap: 6px; padding: 4px 0; }
@@ -548,7 +552,7 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 /* Market or Limit sits on the form's heading line, at its right: one row fewer between the heading and the amount */
 .tk-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; margin: -4px 0 10px; }
 .tk-top > .eyebrow { margin: 0; } .tk-top > #tk-type { flex: none; margin: 0; }
-.p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
+.p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #ack-slot, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
 .lim-px { margin-bottom: 6px; } .lim-px input { font-size: 22px; } .lim-part { margin-top: 10px; }
 .p-ticket.on-btc #tk-type { display: none; }
 .p-ticket.on-btc > :not(h2):not(.tk-top):not(#tk-venue):not(#btc-ticket):not(#stk-alt) { display: none !important; }
