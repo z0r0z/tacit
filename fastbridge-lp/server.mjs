@@ -44,6 +44,7 @@ const { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES, AGREE_NODE
 const { makeFileStore, makeFileLogStore, makeMemoryStore } = await import('./lib/store.mjs');
 const { makeNodeBtcChain } = await import('./lib/btc-chain.mjs');
 const { makeLpService } = await import('./lib/service.mjs');
+const { stuckPolicyOf, stuckBpsOf } = await import('../dapp/stuck-tac.js');
 const { makeHttpServer } = await import('./lib/http.mjs');
 const { makeAlert } = await import('./lib/alert.mjs');
 const { makeSerial } = await import('./lib/serial.mjs');
@@ -171,6 +172,22 @@ if (TETH) {
   config.anyTac = false;
   config.policy.screen = tethSide.tethLockScreen({ binding: ux.chainBindingHex(), live: tethSide.liveReader({ base: process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance', network }), tacit, fetchTx: (id) => btc.fetchTx(id) });
 }
+// Stuck-TAC class pricing, opt-in (docs/STUCK-TAC-RECOVERY.md): `stuck` in the config names a price per class
+// ({ classes: { long: { bps: 450 }, shielded: { bps: 600 } }, floorSatPerTac, maxShareBps }), or `quote.stuckBps`
+// the fixed add-ons alone. A policy that cannot be read stops the process: it does not start on a guess. With one
+// set, this provider no longer says it takes any TAC, and its quotes price the class asked for. What the daemon
+// does not have is the page provider's lineage vet, so it cannot screen a lock's class itself: a page will not put
+// a priced class under a plain quote (fast/wire.js), and the cap alert below watches what class quotes have taken,
+// but a lock sent straight to the API is not class-screened here. That boundary is stated, not papered over.
+const stuckRaw = C.stuck || (C.quote.stuckBps ? { classes: Object.fromEntries(Object.entries(C.quote.stuckBps).map(([k, v]) => [k, { bps: v }])) } : null);
+const stuckPolicy = stuckRaw ? stuckPolicyOf(stuckRaw) : null;
+if (stuckRaw && !stuckPolicy) { console.error('stuck: the class policy cannot be read (classes: { long: { bps } }, floorSatPerTac, maxShareBps)'); process.exit(1); }
+if (stuckPolicy && !PAIR && !TETH) {
+  const fixed = stuckBpsOf(stuckPolicy);
+  if (fixed) config.quote.stuckBps = fixed;
+  config.anyTac = false;
+  log({ level: 'warn', msg: 'stuck class pricing on: quotes price the class asked for and /info no longer says anyTac; the daemon has no lineage vet, so a lock sent straight to the API is not class-screened here', classes: Object.keys(stuckPolicy.classes) });
+}
 const data = resolve(C.dataDir || 'fastbridge-lp/data');
 // a pair provider with no price quotes nothing: said, and again each alertSecs while it stays so, and once when the price is back
 if (PAIR) {
@@ -188,6 +205,26 @@ const quoteStore = withMkt(DRY ? makeMemoryStore() : makeFileStore(resolve(data,
 const service = makeLpService({ seed, btc, evm, swaps: swapStore, quoteStore, config, log, alert });
 
 log({ level: 'info', msg: 'fast bridge LP', network, dryRun: DRY, bitcoinAddress: btc.address, claimPub: config.claimPub, poolAccount: acct.address, config: cfgPath, data });
+// The stuck cap, watched: what finished class-priced swaps have left on Bitcoin, against the share of the whole
+// (lendable plus stuck) the policy allows. It alerts; it does not refuse a lock it cannot classify.
+if (stuckPolicy && stuckPolicy.maxShareBps != null && !DRY) {
+  let saidAt = -Infinity;
+  setInterval(async () => {
+    try {
+      let stuckHeld = 0n;
+      for (const rec of await swapStore.list()) {
+        if (rec.phase !== 'done' || !rec.quoteId) continue;
+        const q = await quoteStore.get(rec.quoteId).catch(() => null);
+        if (q && q.lineageClass) stuckHeld += BigInt(rec.offer?.btc?.value ?? q.btcValue ?? 0);
+      }
+      const free = await service.free().catch(() => null);
+      if (free == null || stuckHeld === 0n) return;
+      const over = stuckHeld * 10000n > (free + stuckHeld) * BigInt(Math.round(stuckPolicy.maxShareBps));
+      const nowS = Math.floor(Date.now() / 1000);
+      if (over && nowS - saidAt >= (C.alertSecs ?? 3600)) { saidAt = nowS; alert({ level: 'warn', msg: 'stuck TAC held is over the policy share of inventory: sell or swap it back to tracked TAC before taking more', stuckHeld: String(stuckHeld), free: String(free), maxShareBps: stuckPolicy.maxShareBps }); }
+    } catch { /* the next look tries again */ }
+  }, 60_000).unref();
+}
 await service.start();
 let busy = false;
 if (!DRY) setInterval(async () => { if (busy) return; busy = true; try { await service.tick(); } finally { busy = false; } }, (C.tickSecs ?? 15) * 1000);

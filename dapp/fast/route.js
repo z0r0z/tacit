@@ -20,7 +20,8 @@
 //   fr.run(onChange)        -> stop(): the steps taken while the page is open
 
 import { fmtTac, highFee, highTake, lineageText, timelockText } from './fmt.js';
-import { noWorse, offersLineage } from '../fastbridge-price.js';
+import { noWorse, offersLineage, offersStuck } from '../fastbridge-price.js';
+import { classOfLock, classText } from '../stuck-tac.js';
 import { sweepRoom } from './sweep.js';
 
 // What a provider takes now: its most, or less when it says so.
@@ -77,19 +78,23 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
     const s = await open();
     if (typeof s.cost !== 'function') return o;
     const only = [{ txid: note.txid, vout: note.vout }];
+    let refusedClass = null;
     for (let i = 0; i < o.quotes.length; i++) {
       const x = o.quotes[i], led = { ...o, quotes: o.quotes.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
       try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
-      catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
+      catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; refusedClass = classOfLock(e.refused || []); }
     }
-    // every provider asked turned the history away: those that name a price for it (`lineageBps`) are asked for that, and the note goes to one of them
-    const u = BigInt(o.quote.btcValue), priced = others(await providers()).filter((p) => offersLineage(p.terms) && takes(p.terms, u));
+    // Every provider asked turned the history away: those that price its class (`stuckBps`) are asked for that class,
+    // and single-rate providers (`lineageBps`) for theirs, and the note goes to one of them at the price its own
+    // history carries — a long note is no longer carried at the ordinary fee because nobody named it.
+    const u = BigInt(o.quote.btcValue), cls = refusedClass && refusedClass !== 'unread' ? refusedClass : null;
+    const priced = others(await providers()).filter((p) => (offersLineage(p.terms) || (cls && offersStuck(p.terms, cls))) && takes(p.terms, u));
     if (priced.length) {
       let r = null;
-      try { r = await s.quoteAll(priced, u, { lineage: true }); } catch { /* the refusal stands */ }
+      try { r = await s.quoteAll(priced, u, cls ? { lineageClass: cls } : { lineage: true }); } catch { /* the refusal stands */ }
       const fair = r ? r.quotes.filter((x) => !highFee(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
       for (let i = 0; i < fair.length; i++) {
-        const x = fair[i], led = { ...o, lineage: true, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
+        const x = fair[i], led = { ...o, lineage: true, lineageClass: x.quote.lineageClass || cls, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
         try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
         catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
       }
@@ -131,7 +136,9 @@ export function shown(o) {
     out: fmtTac(q.evmAmount), go: 'Bridge fast', fast: true, warn: !!(c && c.short), line: c && c.short ? shortText(c) : '',
     rc: [['Arrives', `${fmtTac(q.evmAmount)} private TAC on Ethereum`], ['Provider fee', `${fmtTac(q.fee)} TAC (${pct(q.fee, q.btcValue)})`, '', (o.provider && o.provider.name) || ''],
       ['Bitcoin fee', c && c.total ? `≈ ${sats(c.total)}` : 'in sats', '', c && c.take ? `${sats(c.take)} of it is the provider’s take${c.takeInLock ? ', and it comes back to you if the bridge does not go through' : ', and the provider keeps it if the bridge does not go through'}` : ''],
-      ...(q.lineage ? [['Why more', 'this TAC came out of the shielded pool: the provider takes it for a higher fee', 'warn']] : []),
+      ...(q.lineage ? [['Why more', (q.lineageClass || o.lineageClass)
+        ? `${classText(q.lineageClass || o.lineageClass)}: the provider takes it for a higher fee`
+        : 'this TAC came out of the shielded pool: the provider takes it for a higher fee', 'warn']] : []),
       ['Time', `about ${o.minutes} minutes`], ['If it stalls', `the lock returns to your address after ${timelockText(q.csvBlocks)}`]],
   };
 }

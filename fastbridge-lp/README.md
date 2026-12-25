@@ -457,5 +457,14 @@ contains the most recent run's wallet, so use separate `TMPDIR` directories for 
 for multiple wallets. No transaction is signed or sent by the inventory tool.
 
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
-and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
-option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. A provider run from
+the page's "Provide liquidity" panel can refuse it, or price it by class.
+
+Class pricing is opt-in here too (`docs/STUCK-TAC-RECOVERY.md`): name `stuck` in the config, for example
+`"stuck": { "classes": { "long": { "bps": 450 }, "shielded": { "bps": 600 } }, "floorSatPerTac": 100, "maxShareBps": 1000 }`,
+and quotes price the class asked for (`POST /quote { amount, lineageClass }`, sealed as a version-03 quote), `/info` carries
+`stuckBps` and no longer says `anyTac`, and an alert fires when what class-priced swaps have left on Bitcoin passes the
+policy's share of inventory. The boundary, plainly: the daemon has no lineage vet, so it cannot screen a lock's class
+itself — a page will not put a priced class under a plain quote, but a lock sent straight to the API is not
+class-screened here. Margin-priced classes (`marginBps`) are read and validated but not quotable by the daemon, which
+has no book feed; name fixed `bps` for the classes it should quote.

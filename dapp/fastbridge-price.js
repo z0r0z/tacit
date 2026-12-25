@@ -5,12 +5,19 @@
 
 // What a provider keeps of an amount at its terms ({ feeBps, flatFee }): a rate on the amount, rounded down, and a flat part. The provider's own sum
 // (fastbridge-provider.js `price`), so a want's price is judged as the provider's quote will be.
-export const feeOf = (terms, amount, { lineage = false } = {}) => (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0) + (lineage ? lineageFeeOf(terms, amount) : 0n);
+export const feeOf = (terms, amount, { lineage = false, lineageClass = null } = {}) => (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0) + (lineageClass ? stuckFeeOf(terms, amount, lineageClass) : lineage ? lineageFeeOf(terms, amount) : 0n);
 
 // A provider that screens TAC by its history can still take a note the bridge's proof cannot follow, for a price: `lineageBps` in its terms is what it keeps on top,
 // as a rate on the amount. A provider with none (null, or 0) offers no such price, and a bridger is never quoted one.
 export const offersLineage = (terms) => !!terms && Number.isInteger(terms.lineageBps) && terms.lineageBps > 0 && terms.lineageBps <= 10000;
 export const lineageFeeOf = (terms, amount) => (offersLineage(terms) ? (BigInt(amount) * BigInt(terms.lineageBps)) / 10000n : 0n);
+
+// Per-class add-ons (`stuckBps`, stuck-tac.js): what a screening provider keeps on top for one named class of stuck
+// history. A class it does not name is not offered at another class's price, and the ordinary fee never counts toward
+// the add-on: it pays for the bridge, not for the haircut the stuck TAC takes on exit.
+export const stuckBpsOfTerms = (terms, cls) => { const v = terms && terms.stuckBps ? terms.stuckBps[cls] : null; return Number.isInteger(v) && v > 0 && v <= 10000 ? v : null; };
+export const offersStuck = (terms, cls) => stuckBpsOfTerms(terms, cls) != null;
+export const stuckFeeOf = (terms, amount, cls) => { const v = stuckBpsOfTerms(terms, cls); return v ? (BigInt(amount) * BigInt(v)) / 10000n : 0n; };
 
 // Whether a provider with these terms meets a want's price: it keeps no more of the amount than the most the want names. A want that names none, or one
 // whose price cannot be read, is met by any provider (an unreadable price is no price).
