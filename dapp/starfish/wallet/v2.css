@@ -54,6 +54,7 @@
 .v2-progress-card { display: grid; gap: 7px; margin-top: 1px; padding: 10px; border: 1px solid var(--hair); border-radius: 9px; background: color-mix(in srgb, var(--ink) 2%, transparent); }
 .v2-progress-title { margin: 0; color: var(--ink); font: 500 12px var(--mono); }
 .v2-progress-detail { margin: 0; color: var(--mute); font-size: 11px; line-height: 1.45; }
+.v2-progress-what { margin: 0; color: var(--ink); font-size: 11px; overflow-wrap: anywhere; }
 .v2-progress-track { height: 7px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--ink) 10%, transparent); }
 .v2-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--kem, var(--ink)); transition: width .35s ease; }
 .v2-landing-link a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }

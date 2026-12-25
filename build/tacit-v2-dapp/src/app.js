@@ -1,6 +1,6 @@
 // The app around the wallet: tabs, the "verified against Ethereum" badge, leaders, the force path, receive, and withdrawing as a stablecoin.
 // The wallet and its card (createV2Ui) stay as the site has them; this file adds the screens and reads that make the page work without a server of ours.
-import { V2_ASSETS, V2_CONTRACTS, STABLE_PAY, VALUE_DECIMALS, assetOf, feeShown, formatValue, parseUnits, classifyRecipient } from '/starfish/wallet/starfish-v2.js';
+import { V2_ASSETS, V2_CONTRACTS, STABLE_PAY, VALUE_DECIMALS, assetOf, describeSpend, feeShown, formatValue, parseUnits, classifyRecipient } from '/starfish/wallet/starfish-v2.js';
 import { stableOutCheck } from '/starfish/wallet/starfish-v2-wallet.js';
 import { qrSvg } from '/qr.js';
 import { probe, HOUSE, goodLeader, publicLeader, leaderRefusal, cleanLeaders } from './leaders.js';
@@ -520,13 +520,14 @@ export function mountApp(ctx) {
       // One the page is still asking its leaders about (kept as "unsent", with no error yet) is not ready, and not waiting for a block either.
       const untaken = p.status === 'refused' || (p.status === 'unsent' && !!p.error), trying = p.status === 'unsent' && !p.error;
       const left = untaken ? 0 : at ? at + FORCE_DELAY - now : null;
-      const where = untaken ? 'no leader took it' : trying ? 'asking your leaders' : 'waiting for a block';
-      const stat = trying ? 'The page is asking your leaders. If none answers in about five minutes, you can post it yourself.' : left == null ? 'Waiting' : left > 0 ? `You can post it yourself in ${clock(left)}` : 'Ready to post yourself';
-      return `<li class="lrow"><div class="lmain"><div><b>${esc(a.symbol)} ${esc(formatValue(BigInt(p.amount || 0)))}</b><small>${esc(p.kind || 'spend')} · ${where}</small></div></div><p class="lstat">${stat}</p><div class="lact"><button type="button" class="pill" data-go-send="${esc(p.id)}">${!trying && left != null && left <= 0 ? 'Post it yourself' : 'Open it'}</button></div></li>`;
+      const posted = p.forced && p.forcedOutcome !== 'reverted';   // already posted to Ethereum: nothing more to post
+      const where = posted ? 'posted to Ethereum' : untaken ? 'no leader took it' : trying ? 'asking your leaders' : 'waiting for a block';
+      const stat = posted ? 'A block must now take it.' : trying ? 'The page is asking your leaders. If none answers in about five minutes, you can post it yourself.' : left == null ? 'Waiting' : left > 0 ? `You can post it yourself in ${clock(left)}` : 'Ready to post yourself';
+      return `<li class="lrow"><div class="lmain"><div><b>${esc(a.symbol)} ${esc(formatValue(BigInt(p.amount || 0)))}</b><small>${esc(describeSpend(p))} · ${where}</small></div></div><p class="lstat">${stat}</p><div class="lact"><button type="button" class="pill" data-go-send="${esc(p.id)}">Open</button></div></li>`;
     }).join('') : '<li class="lrow"><p class="hint">No spend of yours is waiting for a block.</p></li>';
     paint($('p-force'), `<p class="hint">You can post a spend to Ethereum yourself when leaders are down, or when they are up but refuse or ignore it: at once after a refusal, or after one hour if a leader took it and no block did. Blocks must then take it, in order.</p><div class="fstat"><p>${status}</p>${r && !r.err ? `<p class="fine">Spends posted to Ethereum and waiting: ${r.queued - r.queueDone}${r.back ? ' · one has waited over 1 h 20 min, so anyone may land' : ''}${r.lead ? ` · leading now: ${esc(short(r.lead))}` : ''}</p>` : ''}</div><p class="k">Your spends</p><ul class="llist">${rows}</ul><div class="fgrid"><div><b>1 hour</b><small>then you can post a spend yourself</small></div><div><b>${r?.fee ? fmtEth(r.fee) : '0.001'} ETH</b><small>to post one now (plus gas)</small></div><div><b>20 min</b><small>with no block, then anyone may land</small></div><div><b>30 days</b><small>a posted spend overdue this long can freeze the chain, at the earliest</small></div></div><p class="fine">The emergency exit is the last way out. Once the chain is frozen, each holder's balance is paid out by the contract itself. It starts from "Emergency exit" under your private balances.</p><details class="inner"><summary>How posting a spend works</summary><p>Your wallet makes the proof on this device and posts the spend to Ethereum in one transaction (at least ${MIN_FORCED_LEN.toLocaleString('en-US')} bytes, which a real spend always is). The ETH you pay with it goes to whoever lands the block that takes it; if the chain is ever frozen, it comes back to you. Once a posted spend has waited one hour, blocks must take it. If it has waited 1 hour 20 minutes, anyone may land a block that does. It is public and linked to the Ethereum address that posted it.</p></details>`);
   }
-  $('p-force').addEventListener('click', (e) => { const b = e.target.closest('[data-go-send]'); if (b) { setTab('send'); ui.show?.(b.dataset.goSend); } });
+  $('p-force').addEventListener('click', (e) => { const b = e.target.closest('[data-go-send]'); if (b) { setTab('send'); ui.show?.(b.dataset.goSend); document.querySelector('#card .v2-progress-card')?.scrollIntoView({ block: 'nearest' }); } });
 
   // ---- receive and inbox ---------------------------------------------------------------------------------------------------------------------
   async function loadReceive() {

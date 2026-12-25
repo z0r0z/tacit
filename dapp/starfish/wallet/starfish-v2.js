@@ -393,10 +393,19 @@ const effectsText = (receipt) => `Landed${receipt?.height != null ? ` in block $
 function actionNoun(kind) {
   return kind === 'deposit' ? 'deposit' : kind === 'withdraw' ? 'withdrawal' : kind === 'exit-and-call' ? 'exit' : kind === 'send' ? 'send' : 'spend';
 }
+// (a withdrawal is kept as a send: its Ethereum recipient is what tells it apart)
+const nounOf = (x) => (x?.kind === 'send' && classifyRecipient(x.recipient).kind === 'ethereum' ? 'withdrawal' : actionNoun(x?.kind));
+const toWhom = (r) => { const s = String(r || '').trim(); return /^0x[0-9a-f]{40}$/i.test(s) ? `${s.slice(0, 6)}…${s.slice(-4)}` : /^tacit2:/.test(s) ? `${s.slice(0, 15)}…` : s.length > 40 ? `${s.slice(0, 37)}…` : s; };
+/// What a kept spend is, in words ("Withdraw 100 DAI to 0x1111…1111"), so several waiting ones can be told apart. Its amount is in value units.
+export function describeSpend(x) {
+  const noun = nounOf(x), verb = noun === 'withdrawal' ? 'Withdraw' : `${noun[0].toUpperCase()}${noun.slice(1)}`;
+  const amount = x?.kind && /^\d+$/.test(String(x.amount || '')) && BigInt(x.amount) > 0n ? ` ${formatValue(x.amount, 6)} ${assetOf(x.asset).symbol}` : '';
+  return `${verb}${amount}${x?.kind === 'send' && x.recipient ? ` to ${toWhom(x.recipient)}` : ''}`;
+}
 
 function progressPanel(label, progress, ctx = null) {
   if (!progress) return '';
-  const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds), noun = actionNoun(progress.kind);
+  const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds), noun = nounOf(progress);
   // what the node has said about the wait (the card passes its /state and /fee; without them the card says what it always said)
   const facts = ctx ? [...(ctx.leaders?.of > 1 && ctx.leaders.taken > 0 ? [`Taken by ${ctx.leaders.taken} of ${ctx.leaders.of} leaders.`] : []), ...waitFacts(progress.receipt, ctx.state), ...(progress.stage === 'accepted' ? [reclaimFact(progress)].filter(Boolean) : [])] : [], given = !ctx || estimateGiven(ctx.fee, ctx.state, progress.receipt);
   let title = 'Sending';
@@ -481,7 +490,7 @@ function progressPanel(label, progress, ctx = null) {
   // (while the proof is made this page's thread is held: only a slide done by the compositor keeps moving, so the bar shows the work is going on)
   const working = ctx && progress.stage === 'sending' && !progress.wallet && !progress.sent;
   const bar = `<div class="v2-progress-track" role="progressbar" aria-label="${esc(label)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span${working ? ' data-working' : ''} style="width:${pct}%"></span></div>`;
-  return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}${ctx ? stepsHtml(progress) : ''}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
+  return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${progress.kind && /^\d+$/.test(String(progress.amount || '')) ? `<p class="v2-progress-what">${esc(describeSpend(progress))}</p>` : ''}${bar}${ctx ? stepsHtml(progress) : ''}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
 export const __uiTest = { progressPanel: (...a) => progressPanel(...a), forceButtons: (...a) => forceButtons(...a), effectsText: (r) => effectsText(r), msOf };
@@ -570,11 +579,11 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const waitingList = () => {
     const rows = ui.pending.filter((x) => String(x.id) !== String(ui.progress?.id ?? ''));
     if (!rows.length) return '';
-    return `<ul class="v2-waiting" aria-label="Also waiting">${rows.map((x) => { const noun = actionNoun(x.kind); return `<li><span>${esc(noun[0].toUpperCase() + noun.slice(1))} ${x.amount ? `${esc(formatValue(x.amount, 6))} ${esc(assetOf(x.asset).symbol)} ` : ''}· ${rowState(x)}</span><button type="button" class="v2-link" data-v2-open="${esc(x.id)}"${ui.busy ? ' disabled' : ''}>Open</button></li>`; }).join('')}</ul>`;
+    return `<ul class="v2-waiting" aria-label="Also waiting">${rows.map((x) => `<li><span>${esc(describeSpend(x))} · ${rowState(x)}</span><button type="button" class="v2-link" data-v2-open="${esc(x.id)}"${ui.busy ? ' disabled' : ''}>Open</button></li>`).join('')}</ul>`;
   };
   const show = (id) => {
     const x = ui.pending.find((p) => String(p.id) === String(id));
-    if (x && !ui.busy) { flowSeq++; ui.opened = String(x.id); ui.progress = progressOf(x); ui.status = ''; ui.keepStatus = 0; }
+    if (x && !ui.busy) { flowSeq++; ui.leaders = null; ui.opened = String(x.id); ui.progress = progressOf(x); ui.status = ''; ui.keepStatus = 0; }
     render();
   };
   const refresh = () => {
@@ -1052,7 +1061,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     try {
       const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
       const direct = p.stage === 'direct';
-      const result = await w.force(p.payload, { confirmAnyway, confirmPost: direct ? (confirmPost || confirmDirect) : confirmPost, refusal, ...(direct ? { direct: true } : {}) });
+      const ask = direct ? (confirmPost || confirmDirect) : confirmPost, what = p.kind && /^\d+$/.test(String(p.amount || '')) ? describeSpend(p) : '';
+      const result = await w.force(p.payload, { confirmAnyway, confirmPost: ask && ((x) => ask({ ...x, what })), refusal, ...(direct ? { direct: true } : {}) });
       ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Posted to Ethereum. A block must now take it.'; render(); }
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept it. Nothing was posted. You can try again.'}`; }
     finally { ui.busy = false; keepStatus(); render(); }
