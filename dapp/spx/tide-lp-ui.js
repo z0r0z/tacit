@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, askYes, refundsOf } from '/spx/tide.js?cb=35dd54cc';
+import { spendSession, TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, askYes, refundsOf } from '/spx/tide.js?cb=3fc436f5';
 import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, REF_MOD, readExits, writeExits, saveFoundExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=9ec69dce';
 
 const EXTRA = `
@@ -395,7 +395,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
 
   // ---- actions ------------------------------------------------------------------------------------------------------------------------------
   // each step the wallet reports, in plain words with the exact amount (the same words the confirmation gave); the deposit is followed from the moment it is sent
-  const joinStage = (st, info = {}) => {
+  const joinStage = (pub, st, info = {}) => {
     // Ethereum's receipt of the deposit is read by the wait too, and can reach it before the wallet's own word that it is mined: a deposit whose block is already followed
     // (the leader has it, or is proving it) is not put back to "Ethereum has your deposit", where the steps would then stay until the block lands
     const past = st === 'accepted' ? waits.items().find((x) => !x.endedAt && x.kind === 'join' && (x.stage === 'waiting' || x.stage === 'proving' || x.stage === 'landing')) : null;
@@ -405,17 +405,18 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     else if (st === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm…' : askText(String(info.spender || '').toLowerCase() === PERMIT2 ? 'approve-permit2' : 'allowance', amt(info.amount), what));
     else if (st === 'sign') say(askText(info.via || 'permit2', amt(info.amount), what));
     else if (st === 'wallet') say('Confirm the deposit in your wallet.');
-    else if (st === 'sent') { followSpend(h().pub(), 'join', info, { units: S.lastLands ?? S.lastUnits, slot: main.id }); say(''); paint(); }
+    else if (st === 'sent') { followSpend(pub, 'join', info, { units: S.lastLands ?? S.lastUnits, slot: main.id }); say(''); paint(); }
     else if (st === 'accepted') waits.refresh();   // Ethereum has mined it: the wait moves on now, not at its next read
   };
   const doJoin = () => act(async () => {
+    const { pub, confirm } = spendSession(h, confirmSpend);
     const slot = needSlot();
     S.lastLands = null; say('Getting a fresh quote…');
     if (!h().address()) throw said('Connect an Ethereum wallet to pay from.');
     // the wallet is on Ethereum before a deposit is confirmed, proved or posted to the leader (a proof is minutes of work, and a spend posted for a deposit that is never sent is left standing)
     if (h().provider()) await ensureMainnet(h().provider());
     S.sel ||= await selectors();
-    const common = { c: chainOf(), dep, slot, sel: S.sel, confirm: confirmSpend, address: h().address(), onStage: joinStage, timeoutMs: 1 };
+    const common = { c: chainOf(), dep, slot, sel: S.sel, confirm, address: h().address(), onStage: (st, info) => joinStage(pub, st, info), timeoutMs: 1 };
     if (S.pay === 'lp') {
       const units = lpUnits();
       if (lpOver()) throw said('You hold less than that. Nothing was sent.');
@@ -434,6 +435,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     say('');
   });
   const doLeave = () => act(async () => {
+    const { pub, confirm } = spendSession(h, confirmSpend);
     const slot = needSlot();
     if (!S.plan) throw said(S.pErr || 'Nothing to take out yet.');
     // a plan more than a minute old is made again first: its quote is from its reference block
@@ -442,9 +444,9 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     S.payLine = '';
     let rec;
     try {
-      rec = await leave({ wallet: w, slot, plan, pub: h().pub(), timeoutMs: 1,
-      confirm: (x) => confirmSpend({ ...x, recipient: plan.box, note: `You get, at least: ${planAmount(plan)}. ${BigInt(x.fee || 0) > 0n ? `The leader\u2019s fee, ${valText(x.fee)}, comes out of your private balance too. ` : ''}Price limit ${Number(plan.bps) / 100}%. It is paid to ${shortAddr(plan.terms.recipient)}.${heldText(plan) ? ` ${heldText(plan)}` : ''}` }),
-      onStage: (st, info = {}) => { lunaShow(st, { kind: 'exit' }); if (st === 'sending') say('Proving your exit on this device…'); else if (st === 'accepted') { followSpend(h().pub(), 'exit', info, { box: plan.box, units: String(plan.units - (plan.held?.units || 0n)), fee: S.lastFee, before: mineUnits(), slot: slot.id }); say(''); paint(); } } });
+      rec = await leave({ wallet: w, slot, plan, pub, timeoutMs: 1,
+      confirm: (x) => confirm({ ...x, recipient: plan.box, note: `You get, at least: ${planAmount(plan)}. ${BigInt(x.fee || 0) > 0n ? `The leader\u2019s fee, ${valText(x.fee)}, comes out of your private balance too. ` : ''}Price limit ${Number(plan.bps) / 100}%. It is paid to ${shortAddr(plan.terms.recipient)}.${heldText(plan) ? ` ${heldText(plan)}` : ''}` }),
+      onStage: (st, info = {}) => { lunaShow(st, { kind: 'exit' }); if (st === 'sending') say('Proving your exit on this device…'); else if (st === 'accepted') { followSpend(pub, 'exit', info, { box: plan.box, units: String(plan.units - (plan.held?.units || 0n)), fee: S.lastFee, before: mineUnits(), slot: slot.id }); say(''); paint(); } } });
     } catch (e) {
       if (e?.rateMoved) { await replan(); throw said('The pool\u2019s rate moved while you were confirming, so the exit was planned again. Check it and press EXIT again. Nothing was sent.'); }
       throw e;
@@ -480,6 +482,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     say(r.unread.length ? `Found ${r.found.length}. ${r.unread.length} more could not be checked: the node could not read the pool\u2019s price at block ${r.unread[0].ref}. Search again in a minute.` : r.found.length ? `Found ${r.found.length === 1 ? 'one exit' : `${r.found.length} exits`} from your key. SETTLE pays ${r.found.length === 1 ? 'it' : 'each'} out.` : r.unmatched.length ? 'No unpaid exit matched your key with these addresses.' : r.paid ? 'Every exit of this key is already paid out.' : 'No unpaid exit of this key was found.');
   });
   const doSend = () => act(async () => {
+    const { pub, confirm } = spendSession(h, confirmSpend);
     const slot = needSlot(), to = screenPoolAddress(S.sendTo), byAmount = !!S.sendAmt.trim();
     let units = S.max > 0n && S.sendPct ? shareOf(S.max, S.sendPct) : 0n, what = '';
     if (byAmount) {
@@ -491,8 +494,8 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     if (units <= 0n) throw said(S.max > 0n ? 'Choose how much to send.' : 'You have nothing to send yet.');
     const w = await walletNow();
     await sendPrivate({ wallet: w, slot, units, to, timeoutMs: 1,
-      confirm: (x) => confirmSpend({ ...x, send: true, note: `You send: ${what || valText(units)}, privately. Fee: ${valText(x.fee || 0)}, taken from your private balance. It reaches them as private ${slot.tokenSymbol}: the figure is what an exit to ${slot.tokenSymbol} pays now, before the exit's own costs. It moves with the price until they exit.` }),
-      onStage: (st, info = {}) => { lunaShow(st, { kind: 'send' }); if (st === 'sending') say('Proving your send on this device…'); else if (st === 'accepted') { followSpend(h().pub(), 'send', info, { units: String(units), fee: S.lastFee, before: mineUnits(), slot: slot.id }); say(''); paint(); } } });
+      confirm: (x) => confirm({ ...x, send: true, note: `You send: ${what || valText(units)}, privately. Fee: ${valText(x.fee || 0)}, taken from your private balance. It reaches them as private ${slot.tokenSymbol}: the figure is what an exit to ${slot.tokenSymbol} pays now, before the exit's own costs. It moves with the price until they exit.` }),
+      onStage: (st, info = {}) => { lunaShow(st, { kind: 'send' }); if (st === 'sending') say('Proving your send on this device…'); else if (st === 'accepted') { followSpend(pub, 'send', info, { units: String(units), fee: S.lastFee, before: mineUnits(), slot: slot.id }); say(''); paint(); } } });
     S.sendTo = ''; toSend.value = ''; S.sendAmt = ''; sendAmtIn.value = ''; S.sendPct = null; S.sq = null; sSeq++;
     S.exitLink = canSize && main.exitBoxes ? `${globalThis.location?.origin || ''}${globalThis.location?.pathname || ''}?exit=token` : '';
     say('Sent inside the pool. It reaches that address once a block takes it in.');

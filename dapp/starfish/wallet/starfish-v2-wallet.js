@@ -1635,6 +1635,14 @@ async function reconcilePending(wallet, options = {}) {
 }
 /// Sends a cut-off send again and keeps what the leader says. -> the row as it stands
 async function repost(short, record, at) {
+  // Another tab may still be posting the draft, including during a leader restart.
+  // A background refresh must neither queue another POST nor interrupt the sender.
+  return withPostLock(short, () => repostLocked(short, record, at), () => {
+    const live = pendingRead(short).find(row => row.id === record.id);
+    return live ? recoveryInfo(short, live) : null;
+  });
+}
+async function repostLocked(short, record, at) {
   const unchanged = resendGuard(short, record);
   const saved = unchanged();
   // The freeze read and stage callback can race a refusal or a direct post.
@@ -3245,14 +3253,16 @@ async function refreshForce(wallet, short, row) {
 // swap flow, use an exclusive Web Lock when available. Never queue a second
 // wallet prompt, and let go before waiting for the Ethereum receipt.
 const activePosts = new Set();
-async function withPostLock(short, post) {
+async function withPostLock(short, post, onBusy) {
   const locks = globalThis.navigator?.locks;
   if (!locks) {
+    if (onBusy && activePosts.has(short)) return onBusy();
     if (activePosts.has(short)) throw said('Finish the open wallet request or leader submission before reviewing or posting another spend.');
     activePosts.add(short);
     try { return await post(); } finally { activePosts.delete(short); }
   }
   return locks.request(pendingKey(short), { ifAvailable: true }, lock => {
+    if (!lock && onBusy) return onBusy();
     if (!lock) throw said('Another tab is waiting for the leader or wallet. Refresh after it finishes. Nothing was posted here.');
     return post(lock);
   });

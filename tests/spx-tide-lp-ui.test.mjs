@@ -90,10 +90,10 @@ const wallet = {
   notes: async () => noteRows,
   zapDeposit: async (id, units, o) => { calls.deposit.push([id, units, o]); calls.n = (calls.n || 0) + 1;
     // as the real wallet asks, with the same fields it gives (`lp` adds the way the tokens are authorized)
-    if (o.confirm && !o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more, ...(o.pay.kind === 'lp' ? { via: 'permit', payAmount: String(o.pay.amount), spender: LPZAP } : {}), ...(calls.fee ? { fee: calls.fee, lands: calls.lands, uncertain: calls.uncertain } : {}) })) throw new Error('Cancelled. Nothing was sent.');
+    if (o.confirm && !await o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more, ...(o.pay.kind === 'lp' ? { via: 'permit', payAmount: String(o.pay.amount), spender: LPZAP } : {}), ...(calls.fee ? { fee: calls.fee, lands: calls.lands, uncertain: calls.uncertain } : {}) })) throw new Error('Cancelled. Nothing was sent.');
     if (o.pay.kind === 'lp') o.onStage?.('sign', { amount: String(o.pay.amount), via: 'permit', spender: LPZAP });
     const rid = String(calls.n).padStart(2, '0').repeat(32); o.onStage?.('wallet', { id: rid }); o.onStage?.('sent', { id: rid, txHash: '0x' + 'cd'.repeat(32) }); return { ok: true }; },
-  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); if (o.confirm && !o.confirm({ kind: 'send', amount: String(units), fee: o.exitShares == null ? '17' : undefined, recipient: to })) throw new Error('Cancelled. Nothing was sent.'); o.onStage?.('accepted', { id: 'ee'.repeat(32), receipt: { status: 'queued' } }); return {}; },
+  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); if (o.confirm && !await o.confirm({ kind: 'send', amount: String(units), fee: o.exitShares == null ? '17' : undefined, recipient: to })) throw new Error('Cancelled. Nothing was sent.'); o.onStage?.('accepted', { id: 'ee'.repeat(32), receipt: { status: 'queued' } }); return {}; },
 };
 // the Tide Pool's node: what it answers to `/state` and `/receipt/<id>` (null: it does not answer), noted
 const nodeSays = { state: { height: 0, deposits: 1, pending: 2 }, receipt: { status: 'queued', expectedHeight: 1 }, down: false };
@@ -181,7 +181,7 @@ await check('typing an amount shows the zap\'s own quote less the 0.3% limit, an
   const [id, units, o] = calls.deposit[0];
   const first = calls.asked.at(-1);
   assert.doesNotMatch(first, /separate deposit/);
-  o.confirm({ kind: 'deposit', uncertain: { amount: String(units) }, note: o.note, pay: o.payText, more: o.more });
+  await o.confirm({ kind: 'deposit', uncertain: { amount: String(units) }, note: o.note, pay: o.payText, more: o.more });
   assert.match(calls.asked.at(-1), /may already have been sent.*separate deposit/);
   assert.match(calls.asked.at(-1), /Enter the Tide Pool.*\s+You pay: ETH, plus network gas\.\s+Price limit 0\.3%/);
   calls.asked.pop();
@@ -472,6 +472,14 @@ await check('SEND: a private send goes to a Tide Pool address only; an Ethereum 
   assert.equal(L.readWaits(who, globalThis.localStorage).find(x => x.id === 'ee'.repeat(32)).fee, '17', 'persist the fee confirmed for this send');
   assert.match(calls.asked.at(-1), /^Send inside the Tide Pool\./); assert.match(calls.asked.at(-1), new RegExp('To: ' + addr)); assert.match(calls.asked.at(-1), /You send: ≈ [\d,.]+ SPX, privately\. Fee: /);
   assert.match(text(root), /Sent inside the pool\. It reaches that address once a block takes it in\./);
+  // The wallet awaits this exact callback before proving. Change the session while the answer is pending.
+  const confirmSend = calls.send.at(-1)[3].confirm, original = globalThis.confirm, owner = who;
+  for (const change of [() => { who = 'another'; }, () => { hasRoot = false; }]) {
+    globalThis.confirm = () => { queueMicrotask(change); return true; };
+    try {
+      await assert.rejects(async () => confirmSend({ kind: 'send', recipient: addr }), /wallet changed/i);
+    } finally { globalThis.confirm = original; who = owner; hasRoot = true; }
+  }
   // my own address, for others to send to
   btn(root, 'SHOW MY POOL ADDRESS').click(); await tick();
   assert.match(text(root), /YOUR POOL ADDRESS/); assert.ok([...root.querySelectorAll('.tl-addr')].some((x) => x.textContent.startsWith('tacit2:')));

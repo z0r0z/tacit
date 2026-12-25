@@ -12,7 +12,7 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, askYes } from '/spx/tide.js?cb=35dd54cc';
+import { spendSession, TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, askYes } from '/spx/tide.js?cb=3fc436f5';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=9ec69dce';
 
 export const SLOT = 3;
@@ -264,8 +264,8 @@ export function mountBold(root, host) {
   // ---- what is in flight ----
   let waitTimer = null;
   const loadWaits = () => { const pub = h().pub(); S.waits = pub ? liveWaits(readWaits(pub, WAIT_STORE)).filter((x) => Number(x.slot) === SLOT) : []; };
-  const follow = (kind, info, extra = {}) => {
-    const pub = h().pub(), id = String(info?.id || '').replace(/^0x/, '');
+  const follow = (pub, kind, info, extra = {}) => {
+    const id = String(info?.id || '').replace(/^0x/, '');
     if (!pub || !/^[0-9a-f]{8,128}$/i.test(id)) return;
     addWait(pub, { id, kind, slot: SLOT, tx: info.txHash ? String(info.txHash) : null, ...extra }, WAIT_STORE);
     loadWaits(); paint(); tickWaits();
@@ -299,25 +299,28 @@ export function mountBold(root, host) {
     return u;
   };
   const doEnter = () => act(async () => {
+    const { pub, confirm } = spendSession(h, ask);
     if (!h().address()) throw said('Connect an Ethereum wallet to pay from.');
     const units = amountOf('enter'), w = await wallet();
-    await enter({ w, host: h(), c: chainOf(), units, ask, say, onStage: (st, info = {}) => {
+    await enter({ w, host: h(), c: chainOf(), units, ask: confirm, say, onStage: (st, info = {}) => {
       if (st === 'wallet') say('Confirm the deposit in your wallet.');
-      else if (st === 'sent') { follow('join', info, { units: String(units) }); say('Deposit sent. Waiting for Ethereum to confirm it…'); }
+      else if (st === 'sent') { follow(pub, 'join', info, { units: String(units) }); say('Deposit sent. Waiting for Ethereum to confirm it…'); }
     } });
     S.amt.enter = ''; inEnter.value = '';
     say('');
   });
   const doSend = () => act(async () => {
+    const { pub, confirm } = spendSession(h, ask);
     const units = amountOf('send'), w = await wallet();
-    await send({ w, to: S.sendTo, units, ask, say, onStage: (st, info = {}) => { if (st === 'accepted') { follow('send', info, { units: String(units) }); say(''); } } });
+    await send({ w, to: S.sendTo, units, ask: confirm, say, onStage: (st, info = {}) => { if (st === 'accepted') { follow(pub, 'send', info, { units: String(units) }); say(''); } } });
     S.amt.send = ''; inSend.value = ''; S.sendTo = ''; toSend.value = '';
     say('Sent inside the pool. It reaches that address once a block takes it in.');
   });
   const doExit = () => act(async () => {
+    const { pub, confirm } = spendSession(h, ask);
     const units = amountOf('exit'), w = await wallet();
     const dest = screenExitTo(S.to, h().address());
-    await exit({ w, host: h(), to: dest, units, ask, say, onStage: (st, info = {}) => { if (st === 'accepted') { follow('exit', info, { units: String(units), box: dest }); say(''); } } });
+    await exit({ w, host: h(), to: dest, units, ask: confirm, say, onStage: (st, info = {}) => { if (st === 'accepted') { follow(pub, 'exit', info, { units: String(units), box: dest }); say(''); } } });
     S.amt.exit = ''; inExit.value = '';
     say(`Exit sent. The BOLD is paid to ${short(dest)} when its block lands.`);
   });
@@ -331,7 +334,7 @@ export function mountBold(root, host) {
     const x = await freshBox(w, b);
     await nodePreflight();
     try {
-      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm: askSweep, c: chainOf(), slot: SLOT, onAccepted: (info) => follow('join', info, { units: String(unitsFor(x.made, S.inbox?.tip ?? 0n)) }) });
+      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm: askSweep, c: chainOf(), slot: SLOT, onAccepted: (info) => follow(h().pub(), 'join', info, { units: String(unitsFor(x.made, S.inbox?.tip ?? 0n)) }) });
     } finally { S.inboxAt = 0; }
     say('Swept into the pool. It is yours privately once the next block takes it in.');
   });

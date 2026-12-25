@@ -72,10 +72,10 @@ const wallet = {
   exitSalt: async (k) => '0x' + (BigInt(k) + 0x5a17n).toString(16).padStart(64, '0'),
   zapDeposit: async (id, units, o) => {
     calls.deposit.push([id, units, o]);
-    if (o.confirm && !o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more })) throw new Error('Cancelled. Nothing was sent.');
+    if (o.confirm && !await o.confirm({ kind: 'deposit', amount: String(units), note: o.note, pay: o.payText, more: o.more })) throw new Error('Cancelled. Nothing was sent.');
     const rid = String(calls.deposit.length).padStart(2, '0').repeat(32); o.onStage?.('wallet', { id: rid }); o.onStage?.('sent', { id: rid, txHash: '0x' + 'cd'.repeat(32) }); return { ok: true };
   },
-  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); if (o.confirm && !o.confirm({ kind: 'send', amount: String(units), recipient: to })) throw new Error('Cancelled. Nothing was sent.'); o.onStage?.('accepted', { id: 'ee'.repeat(32), receipt: { status: 'queued' } }); return {}; },
+  send: async (id, units, to, o) => { calls.send.push([id, units, to, o]); if (o.confirm && !await o.confirm({ kind: 'send', amount: String(units), recipient: to })) throw new Error('Cancelled. Nothing was sent.'); o.onStage?.('accepted', { id: 'ee'.repeat(32), receipt: { status: 'queued' } }); return {}; },
 };
 let pendingRows = [];
 const nodeFetch = async (url) => {

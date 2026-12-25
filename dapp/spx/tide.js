@@ -136,6 +136,24 @@ export function askYes(text, opts) {
   if (!globalThis.document?.body || typeof c !== 'function' || !BROWSERS_OWN.test(Function.prototype.toString.call(c))) return native();
   return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
 }
+
+// Bind the question and the eventual wait row to the wallet that started the action.
+// Its keys can be opened during preparation, but must still be open when approving.
+export function spendSession(host, ask) {
+  const pub = host().pub(), address = host().address();
+  const check = () => {
+    const h = host();
+    if (!pub || h.pub() !== pub || h.address() !== address || !h.root()) {
+      throw said('Wallet changed or locked. Check the active wallet and try again. Nothing was sent.');
+    }
+  };
+  return { pub, confirm: async info => {
+    check();
+    const yes = await ask(info);
+    if (yes) check();
+    return yes;
+  } };
+}
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // What a person is told of a failure: the sentence the page or the wallet made for them, or one of ours; never a status line, a parser's complaint, a JSON-RPC body, a
@@ -410,7 +428,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7dfaf330')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=898dc073')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;

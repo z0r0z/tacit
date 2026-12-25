@@ -60,6 +60,45 @@ await check('a balance that arrives after another wallet took over is never draw
   assert.match(text(), /Yours, privately300 BOLD/, 'the wallet that is here sees its own');
   eye.disconnect();
 });
+await check('BOLD send and exit reject a switch or lock during approval', async () => {
+  const original = globalThis.confirm;
+  let approved = 0, asked = 0;
+  wallet.send = async (_, units, dest, options) => {
+    if (await options.confirm({ fee: '1', amount: String(units) })) approved++;
+  };
+  const type = (label, value) => {
+    const input = root.querySelector('input[aria-label="' + label + '"]');
+    input.value = value; input.dispatchEvent(new dom.window.Event('input'));
+    return input;
+  };
+  try {
+    for (const change of ['first', null]) {
+      who = 'other';
+      globalThis.confirm = () => { asked++; queueMicrotask(() => { who = change; }); return true; };
+      const exit = change === null;
+      if (!exit) type('Tide Pool address to send to', 'tacit2:' + 'cd'.repeat(32));
+      const input = type(exit ? 'BOLD to take out' : 'BOLD to send', '0.5');
+      input.closest('.bd-pane').querySelector('.bd-go').click(); await tick();
+      assert.match(text(), /wallet changed/i);
+    }
+    assert.equal(asked, 2);
+    assert.equal(approved, 0);
+    // A valid approval can also be followed by an account change while the proof is being posted.
+    who = 'other';
+    globalThis.confirm = () => true;
+    const id = 'ef'.repeat(32);
+    wallet.send = async (_, units, dest, options) => {
+      if (!await options.confirm({ fee: '1', amount: String(units) })) return;
+      who = 'first';
+      options.onStage('accepted', { id });
+    };
+    type('Tide Pool address to send to', 'tacit2:' + 'cd'.repeat(32));
+    type('BOLD to send', '0.5').closest('.bd-pane').querySelector('.bd-go').click(); await tick();
+    const { readWaits } = await import('../dapp/spx/tide-lp.js');
+    assert.ok(readWaits('other', B.WAIT_STORE).some(row => row.id === id));
+    assert.ok(!readWaits('first', B.WAIT_STORE).some(row => row.id === id));
+  } finally { who = 'other'; globalThis.confirm = original; delete wallet.send; }
+});
 await check('a lock takes the last figures off the panel at once', async () => {
   who = null; m.look(); assert.doesNotMatch(text(), /300 BOLD/); await tick(); assert.doesNotMatch(text(), /300 BOLD/);
 });

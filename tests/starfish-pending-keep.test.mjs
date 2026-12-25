@@ -96,7 +96,8 @@ test('a send cut off by a reload goes again with the same bytes while fresh, nev
   assert.equal(sent.length, 1);
   assert.equal(JSON.parse(sent[0]).payload, payload);
   assert.deepEqual(rows().map((r) => [r.id, r.posting, r.unanswered]), [['dd44', false, false]]);
-  for (const over of [{ acceptedAt: Date.now() - 3_600_000 }, { posting: false, direct: true, unanswered: false }]) {
+  for (const over of [{ acceptedAt: Date.now() - 3_600_000 }, { posting: false, direct: true, unanswered: false },
+    { direct: true }, { repeatSwap: true }, { forced: true }, { legacySwap: true }]) {
     cut(over);
     await T.reconcilePending(wallet);
     assert.equal(sent.length, 0, 'not sent');
@@ -135,5 +136,84 @@ test('reload cannot override a direct post or refusal saved during the retry not
     } });
     assert.equal(posts, 0);
     assert.deepEqual(rows(), [{ ...row, ...patch }]);
+  }
+});
+
+test('another tab cannot repost a live send during the request or the leader restart delay', async () => {
+  const { __test: tab } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js?second-tab');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const held = new Set();
+  const locks = { async request(name, opts, fn) {
+    assert.equal(name, 'tacit-v2-pending:cafe');
+    assert.equal(opts.ifAvailable, true);
+    if (held.has(name)) return fn(null);
+    held.add(name);
+    try { return await fn({ name }); } finally { held.delete(name); }
+  } };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
+  try {
+    for (const restart of [false, true]) {
+      store = new Map();
+      let release, ready, posts = 0;
+      const gate = new Promise(resolve => { release = resolve; });
+      const started = new Promise(resolve => { ready = resolve; });
+      answer = { receipt: null, spend: async () => {
+        if (++posts === 1) {
+          if (restart) return reply(503, { error: 'starting' });
+          ready(); await gate;
+        }
+        return reply(200, { id: 'cc33', status: 'queued' });
+      } };
+      const first = T.announce({ payload: () => new Uint8Array(400).fill(0xab) }, {
+        short: 'cafe', pending: { kind: 'send' }, postDelayMs: 150, postTries: 1,
+        onStage: stage => { if (stage === 'restarting') ready(); },
+      }, false, wallet);
+      await Promise.race([started, first.then(() => assert.fail('post did not pause'))]);
+      const draft = rows()[0];
+      let during;
+      try { await tab.reconcilePending(wallet); during = rows(); } finally { release(); }
+      await first;
+      assert.equal(draft.posting, true);
+      assert.deepEqual(during, [draft]);
+      assert.equal(posts, restart ? 2 : 1);
+      assert.deepEqual(rows().map(r => r.id), ['cc33']);
+      assert.equal(held.size, 0);
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'navigator', previous);
+    else delete globalThis.navigator;
+  }
+});
+
+test('a reload rechecks the draft inside the lock and leaves the proof intact if saving fails', async () => {
+  const key = 'tacit-v2-pending:cafe', previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const draft = { id: 'local:reload', kind: 'send', payload, short: 'cafe', status: 'unsent', posting: true, unanswered: true, acceptedAt: Date.now() - 1000 };
+  const original = localStorage.setItem;
+  let posts = 0, change = true;
+  store = new Map([[key, JSON.stringify([draft])]]);
+  answer = { receipt: null, spend: () => { posts++; return reply(200, { id: 'cc33', status: 'queued' }); } };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: {
+    request(name, opts, fn) {
+      if (change) store.set(key, JSON.stringify([{ ...draft, direct: true }]));
+      return fn({ name });
+    },
+  } } });
+  try {
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 0);
+    assert.equal(rows()[0].direct, true);
+    change = false;
+    store.set(key, JSON.stringify([draft]));
+    localStorage.setItem = (k, v) => {
+      if (k === key && v.includes('cc33')) throw Error('quota');
+      original(k, v);
+    };
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 1);
+    assert.deepEqual(rows(), [draft]);
+  } finally {
+    localStorage.setItem = original;
+    if (previous) Object.defineProperty(globalThis, 'navigator', previous);
+    else delete globalThis.navigator;
   }
 });
