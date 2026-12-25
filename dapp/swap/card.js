@@ -22,6 +22,14 @@ import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read
 import { SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
 import { netPicker } from '/net-pick.js?cb=9229f173';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
+// A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
+// place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
+const askYes = (text, opts) => {
+  const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
+  if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+};
+const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
 const CHAINLINK = { eth: '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', btc: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c' };
 const PRECISION_POOL = '0x0155358241411dB868BA714aE7c83A27087e3D6E';
@@ -2066,7 +2074,10 @@ async function laterSwap(id, via = 'relay') {
   let shown = LATER.offers[id];
   if (!p || S.busy || !shown) return;
   if (p.state !== 'waiting') { delete LATER.offers[id]; paintSteps(); return; }
-  if (via === 'self' && !confirm('This wallet pays for the swap out and is seen sending it. Send it from this wallet?')) return;
+  if (via === 'self') {
+    if (!(await askYes('This wallet pays for the swap out and is seen sending it. Send it from this wallet?', { ok: 'Send from this wallet' }))) return;
+    if (S.busy || !LATER.offers[id]) return;   // the sheet does not hold the page still as the browser's box did: what was true when it opened is checked again
+  }
   const slip = S.slip;
   S.busy = true; S.note = ''; paintQuote();
   let again = false;
@@ -2139,7 +2150,10 @@ function stepsClick(e) {
   if (no) { delete LATER.offers[no.dataset.laterNo]; say(''); paintSteps(); }
   if (c) laterCheck(c.dataset.laterCheck);
   if (s) laterOffer(s.dataset.laterSelf, 'self');
-  if (f && (!f.dataset.ask || confirm((() => { const pl = plans().find((p) => p.id === f.dataset.laterForget); return pl?.boxed && pl.boxIntent && !pl.reclaimedAt && pl.state === 'stopped' ? 'Remove this swap? Its deposit box may still hold ETH, and this record is what sends it back from here. Removing it means that can no longer be done on this page.' : pl?.held ? 'Remove this plan? The balance stays in the pool, yours.' : pl?.hop ? `Remove this plan? Its deposit stays in your private ${pl.hop.sym} balance.` : 'Remove this plan? Its deposit stays in your private ETH balance, on the private ETH page.'; })()))) { try { localStorage.setItem(PLANS_KEY, JSON.stringify(plans().filter((p) => p.id !== f.dataset.laterForget))); } catch { } paintSteps(); }
+  if (f) {
+    const id = f.dataset.laterForget, drop = () => { try { localStorage.setItem(PLANS_KEY, JSON.stringify(plans().filter((p) => p.id !== id))); } catch { } paintSteps(); };
+    if (!f.dataset.ask) drop(); else whenYes(askYes((() => { const pl = plans().find((p) => p.id === id); return pl?.boxed && pl.boxIntent && !pl.reclaimedAt && pl.state === 'stopped' ? 'Remove this swap? Its deposit box may still hold ETH, and this record is what sends it back from here. Removing it means that can no longer be done on this page.' : pl?.held ? 'Remove this plan? The balance stays in the pool, yours.' : pl?.hop ? `Remove this plan? Its deposit stays in your private ${pl.hop.sym} balance.` : 'Remove this plan? Its deposit stays in your private ETH balance, on the private ETH page.'; })(), { ok: 'Remove', danger: true }), drop);
+  }
 }
 
 async function exitPool(k) {
@@ -2305,7 +2319,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=a9837ee3').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=6a3ff296').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -3098,7 +3112,7 @@ let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=b9265bf1').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=1434efb5').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3132,7 +3146,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=38b61608'), import('/btc/add-eth.js?cb=3c58d720'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=c89a665b'), import('/btc/add-eth.js?cb=fe6fc328'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
