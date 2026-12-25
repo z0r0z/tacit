@@ -1968,7 +1968,10 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const more = swapMax != null ? `The swap and the deposit are one transaction, and ETH it does not need comes back in it. If this deposit is never picked up, it is returned to you in ${sym}, not ETH, after 7 days.`
     : stableMax != null ? (options.payExact != null ? 'The swap and the deposit are one transaction. Any DAI the swap returns above the deposit comes back to your wallet.' : `The swap and the deposit are one transaction, and ${payP.symbol} it does not need comes back as DAI. If this deposit is never picked up, it is returned to you in DAI, not ${payP.symbol}, after 7 days.`)
     : '';
-  await confirmSpend(options, { kind: 'deposit', asset: sym, amount: String(value), fee: String(feeUnits), note, lands: String(terms.paidOut(shares - fee)), pay, more, places: few, exact: options.payExact == null });
+  // paid in the asset itself, the rows do not add up without saying what the rest is
+  const over = swapMax == null && stableMax == null ? value - terms.paidOut(shares - fee) - BigInt(feeUnits) : 0n;
+  const rest = over > 0n ? `What you pay is ${formatValue(over, 6)} ${sym} more than what lands and the fee: the pool\u2019s 0.1% withdrawal fee, paid ahead, and room in case the rate moves. The room that is not used comes back to your wallet when the block lands.` : '';
+  await confirmSpend(options, { kind: 'deposit', asset: sym, amount: String(value), fee: String(feeUnits), note, lands: String(terms.paidOut(shares - fee)), pay, more: more || rest, places: few, exact: options.payExact == null });
   const refund = refundAddress();
   // (each attempt takes its own deposit nonce from the wallet's counter, which is fine: nothing has gone to Ethereum, and the body the transaction names is the last proof's)
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
