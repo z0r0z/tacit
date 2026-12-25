@@ -528,7 +528,13 @@ export function aprOf(vThen, vNow, seconds) {
 // with the rate (`days`), and the page says it.
 const WINDOWS = Object.freeze([7 * 86400, 86400, 2 * 3600]);
 const SECS_PER_BLOCK = 12;
-const stamp = async (c, tag) => Number(BigInt((await c.rpc('eth_getBlockByNumber', [tag, false]))?.timestamp));
+// A block's time, asked of Multicall3 as of that block (`getCurrentBlockTimestamp()`: 32 bytes). The block itself names each of its transactions, some 10 KB that no page needs and
+// the private route seals and pads; it is asked only where that contract does not answer.
+const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11', TIME_NOW = '0x0f28c97d';
+const stamp = async (c, tag) => {
+  try { const t = Number(asWord(await c.rpc('eth_call', [{ to: MULTICALL3, data: TIME_NOW }, tag]))); if (t > 0 && Number.isSafeInteger(t)) return t; } catch { /* the block, then */ }
+  return Number(BigInt((await c.rpc('eth_getBlockByNumber', [tag, false]))?.timestamp));
+};
 async function overWindows(c, windows, readAt) {
   const head = Number(BigInt(await c.rpc('eth_blockNumber', [])));
   for (const w of windows) {
@@ -699,13 +705,12 @@ export function waitText(stage, { kind = 'join', error = '', stale = false, miss
 }
 
 // ---- is it on chain: the page turns itself on when this says yes ------------------------------------------------------------------------------
-/// Whether the Tide Pool is on mainnet and answers: it has code, and `height()` and `state()` read. → true | false (never throws)
+/// Whether the Tide Pool is on mainnet and answers: `height()` and `state()` read (an address with no code answers a call with nothing, which is no word). → true | false (never throws)
 export async function poolLive(c, dep, sel) {
   try {
     if (!isAddr(dep.chain)) return false;
-    // asked together, so they share the private route's envelope: one round trip, not three
-    const [code, height, state] = await Promise.all([c.rpc('eth_getCode', [dep.chain, 'latest']), c.read(dep.chain, `0x${sel.height}`), c.read(dep.chain, `0x${sel.state}`)]);
-    if (!code || code === '0x' || String(code).length < 4) return false;
+    // asked together, so they share the private route's envelope: one round trip, not two
+    const [height, state] = await Promise.all([c.read(dep.chain, `0x${sel.height}`), c.read(dep.chain, `0x${sel.state}`)]);
     asWord(height); asWord(state);
     return true;
   } catch { return false; }
