@@ -67,14 +67,18 @@ test('the reference provider never looks at a note\'s history with the bridge\'s
     assert.doesNotMatch(readFileSync(here(f), 'utf8'), /burndep/i, `${f} traces notes: its ad must not say anyTac`);
   }
   // the provider machine screens only with a `policy.screen` it is handed (a browser provider that asks for one, fast/wire.js): the daemon hands it none,
-  // except in its tETH mode, which is not TAC and says in its ad that it does not take any note
+  // except in its tETH mode (which is not TAC and says it does not take any note) and when configured with a `quote.stuck` schedule (which sets `anyTac`
+  // only when the schedule takes `poolExit`)
   const lib = readdirSync(here('../fastbridge-lp/lib/')).filter((n) => n !== 'teth.mjs').map((n) => `../fastbridge-lp/lib/${n}`);
   const tethBlock = /\nif \(TETH\) \{\n[^]*?\n\}\n/;
+  const stuckBlock = /\nif \(stuck\) \{\n[^]*?\n\}\n/;
   const server = readFileSync(here('../fastbridge-lp/server.mjs'), 'utf8');
   const block = server.match(tethBlock)?.[0] || '';
   assert.match(block, /config\.anyTac = false;[^]*config\.policy\.screen = /, 'the tETH mode that screens says it does not take any note');
-  assert.equal(server.split('policy.screen').length, 2, 'the screen is handed over in that one place');
-  for (const [f, text] of [['../fastbridge-lp/server.mjs', server.replace(tethBlock, '\n')], ...lib.map((f) => [f, readFileSync(here(f), 'utf8')])]) {
+  const sBlock = server.match(stuckBlock)?.[0] || '';
+  assert.match(sBlock, /config\.anyTac = stuck\.takes\('poolExit'\);[^]*config\.policy\.screen = /, 'the stuck-TAC schedule sets anyTac from its own poolExit rule before screening');
+  assert.equal(server.split('policy.screen').length, 3, 'the screen is handed over only in the tETH and stuck-TAC blocks');
+  for (const [f, text] of [['../fastbridge-lp/server.mjs', server.replace(tethBlock, '\n').replace(stuckBlock, '\n')], ...lib.map((f) => [f, readFileSync(here(f), 'utf8')])]) {
     assert.doesNotMatch(text, /screen|burndep|lineage/i, `${f} screens notes: its ad must not say anyTac`);
   }
 });

@@ -15,6 +15,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { makeStuck } from '../dapp/fast/stuck.js';
 process.on('unhandledRejection', (e) => console.log(JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: 'unhandled rejection', error: String((e && e.message) || e).slice(0, 200) })));
 
 const DRY = process.argv.includes('--dry-run');
@@ -154,6 +155,10 @@ if (PAIR && C.feeModel && C.feeModel.dynamic === true) {
 const confs = (C.policy.confs || [['0', 1]]).map(([from, n]) => [BigInt(from), n]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 // TAC with up to 8 places, as the pool's units (8 places) and as the token's wei (18)
 const tacUnits = (t) => { const [whole, frac = ''] = String(t).split('.'); return BigInt(whole) * 10n ** 8n + BigInt(frac.padEnd(8, '0').slice(0, 8)); };
+
+// Stuck TAC (dapp/fast/stuck.js, README "TAC out of the Bitcoin shielded pool"): validate any `quote.stuck` schedule before serving anything.
+const stuck = !PAIR && !TETH ? makeStuck({ quote: C.quote || {}, stuck: C.quote?.stuck ?? null }) : null;
+
 const config = {
   claimPub: Buffer.from(prims.wallet.pub).toString('hex'), csvBlocks: C.csvBlocks ?? 144, alertSecs: C.alertSecs ?? 3600, reserve: C.reserve, inventory: C.inventory,
   lowFree: (PAIR || TETH ? C.lowFreeEth : C.lowFreeTac) != null ? tacUnits(PAIR || TETH ? C.lowFreeEth : C.lowFreeTac) : null,    // what is left to lend, an amount with up to 8 places (TAC, or ETH for a pair provider)
@@ -170,6 +175,13 @@ if (TETH) {
   // only a lock the reflection will fold is paid for (dapp/fastbridge-teth.js), and the ad says so, so a page picks notes that pass
   config.anyTac = false;
   config.policy.screen = tethSide.tethLockScreen({ binding: ux.chainBindingHex(), live: tethSide.liveReader({ base: process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance', network }), tacit, fetchTx: (id) => btc.fetchTx(id) });
+}
+if (stuck) {
+  // Stuck TAC (dapp/fast/stuck.js): with a `quote.stuck` schedule the provider prices by class and holds each lock to its quote; `anyTac` is set only when it takes poolExit.
+  const { stuckScreen } = await import('../dapp/fast/stuck.js');
+  config.anyTac = stuck.takes('poolExit');
+  config.policy.screen = stuckScreen((notes) => tacit.bridgeUx().lineage(notes), { stuck });
+  log({ level: 'info', msg: 'stuck TAC is priced by class, and a lock of a worse class than its quote is refused', take: stuck.take, feeBps: Object.fromEntries(stuck.take.map((k) => [k, stuck.feeBpsFor(k)])) });
 }
 const data = resolve(C.dataDir || 'fastbridge-lp/data');
 // a pair provider with no price quotes nothing: said, and again each alertSecs while it stays so, and once when the price is back
