@@ -124,7 +124,7 @@ function paint() {
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=5a2e71c4')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=4508a6a0')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));

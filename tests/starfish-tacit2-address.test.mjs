@@ -142,7 +142,7 @@ test('open: Receive shows "Your Tacit2 address" for Starfish beta, the whole add
   assert.equal($('sfc-go').textContent, 'Show my address', 'the inbox is still offered, as before');
   assert.equal($('sfc-wei').hidden, false, 'and the .wei name below it, as before');
   const tile = $('sfc-tile');
-  t.diagnostic(`Receive tab, wallet open:\n[${$('sfc-amt-label').textContent} | ${$('sfc-recv').textContent} | ${$('sfc-unit').textContent}]\n${$('sfc-inbox').textContent}\n[${$('sfc-go').textContent}]\n${$('sfc-line').textContent}\n---\n${text(box.querySelector('h3'))}\n${box.querySelector('.t2-full').textContent.slice(0, 40)}\n${text(box.querySelector('.t2-row'))}\n${box.querySelector('.t2-note').textContent}\n---\n${text($('sfc-wei').querySelector('h3'))} [${$('sfc-name').placeholder}] [${$('sfc-name-go').textContent}]\n${$('sfc-wei').querySelector('small').textContent}`);
+  t.diagnostic(`Receive tab, wallet open:\n[${$('sfc-word').textContent} | ${document.querySelector('#sfc-coins [aria-checked="true"]').dataset.asset}]\n${$('sfc-inbox').textContent}\n[${$('sfc-go').textContent}]\n${$('sfc-line').textContent}\n---\n${text(box.querySelector('h3'))}\n${box.querySelector('.t2-full').textContent.slice(0, 40)}\n${text(box.querySelector('.t2-row'))}\n${box.querySelector('.t2-note').textContent}\n---\n${text($('sfc-wei').querySelector('h3'))} [${$('sfc-name').placeholder}] [${$('sfc-name-go').textContent}]\n${$('sfc-wei').querySelector('small').textContent}`);
   assert.ok(tile);
 });
 

@@ -39,13 +39,15 @@ const cardMissing = ['/swap/card.js', ...cardImports].filter((u) => !named.has(u
 ok(named.has('/swap/card.js') && cardMissing.length === 0, `and the swap card with the modules it imports (${cardImports.length + 1}; not named: ${cardMissing.join(', ') || 'none'})`);
 ok(/import\('\/swap\/card\.js/.test(mod), 'which the page\'s script loads as its first tab (a card file that moved would leave a stale head)');
 
-// 3. the card's stylesheet comes in before the tile is drawn
+// 3. the card's stylesheet comes in before the tile is drawn: the routing script lets each held sheet in as it arrives (it runs ahead of their links), the page's script the rest
 const first = mod.search(/\bfunction paintHx\b|\bpaintHx\(\)/);
-const flip = mod.search(/\[href\^="\/swap\/card\.css"\]'\)\?\.setAttribute\('media', 'all'\)/);
-ok(flip > 0 && flip < first, 'the script lets the card\'s stylesheet in before its first draw of the tile');
+const flip = mod.search(/querySelectorAll\('link\[rel="stylesheet"\]\[media="print"\]'\)\) l\.media = 'all'/);
+ok(flip > 0 && flip < first, 'the script lets every held stylesheet in before its first draw of the tile');
+const route = readFileSync(join(DAPP, 'front-route.js'), 'utf8');
+ok(/addEventListener\('load',[^\n]*l\.media === 'print'\) l\.media = 'all'; \}, true\)/.test(route) && head.indexOf('/front-route.js') < head.indexOf('media="print"'), 'and the routing script, ahead of their links, lets each in as it arrives');
 
-// 4. the skeleton
-ok(/<div id="hx-body"><div class="hx-sk" aria-hidden="true">/.test(page), 'the tile is a skeleton from the first paint, hidden from a screen reader');
+// 4. the card from the first paint: its Deposit side built into the page, and after it a skeleton for the sides the script draws
+ok(/<div id="hx-body">\s*<!-- tile:begin -->[\s\S]*?id="hxd"[\s\S]*?<!-- tile:end -->\s*<div class="hx-sk" aria-hidden="true">/.test(page), 'the Deposit card is in the page from the first paint, with a skeleton after it, hidden from a screen reader, for its other sides');
 const held = [...page.matchAll(/(?:@media \(max-width: (\d+)px\) \{ )?\.hx:has\(#hx-body:empty\), \.hx:has\(#hx-body > \.hx-sk\) \{ min-height: (\d+)px; \}/g)].map((m) => `${m[1] || 'any'}:${m[2]}`);
 ok(held.join(' ') === 'any:571 640:562 370:560 356:585 334:604',`and holds the height the card settles at, at each width (${held.join(' ')}; tests/front-tile-height.mjs measures it in a browser)`);
 ok(/<i class="f"><\/i><i class="f"><\/i><i class="p"><\/i><i class="g"><\/i>/.test(page), 'and has a place for each block of the card: two fields, the block under them, the button');

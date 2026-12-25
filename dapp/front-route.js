@@ -1,4 +1,6 @@
 (function () {
+  // the sheets the first paint does not wait for are asked for as print ones (index.html): each is the screen's as soon as it is here
+  document.addEventListener('load', function (e) { var l = e.target; if (l && l.tagName === 'LINK' && l.rel === 'stylesheet' && l.media === 'print') l.media = 'all'; }, true);
   // the sidebar left as its narrow rail (chrome.js keeps it so): said before the first paint, for a page that keeps the sidebar's room until it is drawn (spx/spx.css)
   var rail = false;
   try { if (localStorage.getItem('tacit-sidebar') === 'icon') { rail = true; document.documentElement.dataset.rail = 'icon'; } } catch (e) {}
