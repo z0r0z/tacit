@@ -407,7 +407,8 @@ export function mountApp(ctx) {
   // ---- leaders -------------------------------------------------------------------------------------------------------------------------------
   const feeText = (f) => {
     if (!f?.assets) return '';
-    return ['ETH', 'DAI'].map((n) => { const a = f.assets.find((x) => x.name === n); return a ? `${n} ${formatValue(BigInt(a.fee), 5)} send · ${formatValue(BigInt(a.depositFee), 5)} deposit` : ''; }).filter(Boolean).join(' · ');
+    // as the card says a fee: the coin it costs (`fee` itself is in pool shares)
+    return ['ETH', 'DAI'].map((n) => { const a = f.assets.find((x) => x.name === n), send = feeShown(a, 'send'), dep = feeShown(a, 'deposit'); return send == null || dep == null ? '' : `${n} ${formatValue(send, 5)} send · ${formatValue(dep, 5)} deposit`; }).filter(Boolean).join(' · ');
   };
   let seatsRead = null;
   const loadSeats = () => (seatsRead ||= readSeats());
