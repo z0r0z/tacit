@@ -604,7 +604,8 @@ try {
 
   // the seller calls the Zorgified one back
   holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }];       // their one card left, from the index (the id scan is slow on a cold fork)
-  await s.reload();
+  await s.reload();                                     // (the page opens again on the view it was left on, their own cards: back to the shelf)
+  await s.waitForSelector('.panes [data-pane="items"]', { timeout: 180000 }); await pane(s, 'items');
   await until(s, () => document.querySelectorAll('#cards .card[data-id]').length === 1, null, 180000);
   const back = (await tiles(s, '#cards'))[0];
   ok(back.name === 'Zorgified #1410' && back.buttons.join() === 'Take it off sale', 'after the sales the seller\'s shelf has the one left, theirs');
