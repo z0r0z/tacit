@@ -515,7 +515,7 @@ function venuesModule() {
   return (venuesP ||= (async () => {
     const t = $('#warm');
     if (t) { document.head.append(t.content.cloneNode(true)); t.remove(); }      // (once: a second try adds no second set of links)
-    return import('/evm-trade-venues.js?cb=e517972e');
+    return import('/evm-trade-venues.js?cb=59ea4223');
   })().catch((e) => { venuesP = null; throw e; }));
 }
 let poolTimer = 0;

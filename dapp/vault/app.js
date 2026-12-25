@@ -1,11 +1,11 @@
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import * as M from '/vault/math.js?cb=57814eee';
-import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=e51c515b';
-import { makeFeed } from '/vault/feed.js?cb=9faa9631';
-import { makePools } from '/vault/pools.js?cb=6419708c';
-import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=e67d8fd7';
-import { makeCloser } from '/vault/close.js?cb=d84422e0';
+import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=03de2158';
+import { makeFeed } from '/vault/feed.js?cb=d8478f26';
+import { makePools } from '/vault/pools.js?cb=9e25d036';
+import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=0c356a79';
+import { makeCloser } from '/vault/close.js?cb=fa18e001';
 import { TAC_PAUSED, PAUSED_ACTS, PAUSE_LINE, NEW_DEPOSIT_LINE } from '/vault/pause.js';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=3320f6be';
 import { tabKeyRead } from '/tab-key.js?cb=1c295b88';
@@ -502,7 +502,7 @@ let mineP = null;
 function openMine(press, btn = null) {
   if (mineP) return;
   if (btn) { btn.textContent = 'Opening…'; btn.disabled = true; }
-  mineP = import('/vault/mine.js?cb=05b6ef07').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
+  mineP = import('/vault/mine.js?cb=8944633f').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
     .catch((err) => { mineP = null; if (btn) { btn.textContent = 'Could not load. Try again'; btn.disabled = false; } console.warn('your position:', err?.message || err); });
 }
 $('#btc').addEventListener('click', (e) => {

@@ -6,7 +6,7 @@ import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=c89a665b';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
-import { makeAddEth } from '/btc/add-eth.js?cb=5c11a8cc';
+import { makeAddEth } from '/btc/add-eth.js?cb=fe6fc328';
 import { mountSendPanel } from '/btc/panel.js?cb=4e01aedd';
 import { makePayout } from '/btc/payout.js?cb=3b028d52';
 
