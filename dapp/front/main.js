@@ -11489,8 +11489,9 @@ function plHero() {
     // a source that answered after the "right now" count was written (the Tide Pool's) is added there too: one figure in both places
     const tx = st.spends > 0 ? st.spends.toLocaleString('en-US') : '';
     if (tx && TX_SHOWN && tx !== TX_SHOWN) { TX_SHOWN = tx; for (const b of $$('[data-num="tx"]')) b.textContent = tx; }
+    // the farm's row stands from the first paint, so nothing moves when its rate is read, and goes only when the season says the farm is over
     const f = heroFarm(), row = $('#hero-farm');
-    if (f && row) { $('#hero-farm-n').textContent = `${plApr(f.apr)} a year in points`; row.hidden = false; }
+    if (row) { if (f) $('#hero-farm-n').textContent = `${plApr(f.apr)} a year in points`; row.hidden = !f && !!LPS2.lp && lpPerUsd(LPS2.lp, 1) == null; }
   } catch { }
 }
 // The TAC/ETH pool's farm, for the first screen's line: what its LP shares earn a year in points (the season's daily pot over the pool's dollars, as the farm page has it) and in the
