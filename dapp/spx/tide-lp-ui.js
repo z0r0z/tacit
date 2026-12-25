@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth } from '/spx/tide.js?cb=4bc02bfc';
+import { TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, askYes, el, mountWait, followSpend, readPoolState, lunaShow, refundsOf, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth } from '/spx/tide.js?cb=4bc02bfc';
 import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, REF_MOD, readExits, writeExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=f47d1c89';
 
 const EXTRA = `
@@ -132,7 +132,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     return (await loadWallet(h())).forRoot(r);
   }
   // what the reader is asked before anything is proved or signed: the action, the exact amount, the bound, and (for a token) what the wallet will ask next
-  const confirmSpend = (x) => { if (x.kind === 'deposit' && x.lands != null) S.lastLands = String(x.lands); S.lastFee = x.fee != null ? String(x.fee) : null; return globalThis.confirm([
+  const confirmSpend = (x) => { if (x.kind === 'deposit' && x.lands != null) S.lastLands = String(x.lands); S.lastFee = x.fee != null ? String(x.fee) : null; return askYes([
     x.send ? 'Send inside the Tide Pool. No Ethereum transaction: the leader takes it into a block.' : x.kind === 'send' ? 'Exit the Tide Pool. Your private balance goes to the payout box below.' : x.via ? 'Enter the Tide Pool with your LP.' : 'Enter the Tide Pool.',
     x.pay ? `You pay: ${S.payLine || x.pay}.` : '',
     x.kind === 'deposit' && BigInt(x.fee || 0) > 0n ? `The leader\u2019s fee, ${valText(x.fee)}, comes out of it${x.lands != null ? `: ${valText(x.lands)} lands in the pool` : ''}.` : '',
@@ -489,7 +489,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   });
   // ---- receiving
   const holdsText = (b) => [b.spx > 0n ? `${tokenText(b.spx, main)} ${main.tokenSymbol}` : '', b.eth > 0n ? `${sigText(b.eth, 18, 4)} ETH` : '', b.lp > 0n ? `${sigText(b.lp, 18)} ${main.name} LP` : '', b.wrapped > 0n ? (inTok1(b.wrapped / UNIT) > 0n ? `${approx(inTok1(b.wrapped / UNIT))} in pool tokens` : `${sigText(b.wrapped, vDec)} ${rawLp ? main.name : 'Tide Pool'} LP`) : ''].filter(Boolean).join(' + ');
-  const askSweep = (x) => globalThis.confirm(x.kind === 'tip'
+  const askSweep = (x) => askYes(x.kind === 'tip'
     ? `The relay's fee is ${(Number(x.tip * 10_000n / (x.made || 1n)) / 100).toFixed(2)}% of what arrived, more than a twentieth of it.${S.fees?.deposit != null ? ` The leader\u2019s fee, ${valText(S.fees.deposit)}, comes out of it too.` : ''} Continue?`
     : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the sweep and pay its gas.\n\nThat transaction is public: it ties ${x.from || 'your account'} to this address (${x.box}). To keep them apart, cancel and try again once the relay answers.\n\nContinue?`);
   const freshBox = async (w, b) => { const x = (await readInbox(w, chainOf(), main.id)).arrived.find((y) => y.address === b.address); if (!x) throw said('That address holds nothing now. Nothing was sent.'); return x; };
@@ -508,7 +508,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     const to = h().address();
     if (!to) throw said('Connect an Ethereum wallet to take it out.');
     if (h().provider()) await ensureMainnet(h().provider());
-    if (!globalThis.confirm(`Take out ${holdsText(b)} to ${to}?\n\nThis is public: it ties your account to this address. Your wallet sends one transaction for each token and pays the gas.\n\nContinue?`)) throw said('Nothing was sent.');
+    if (!(await askYes(`Take out ${holdsText(b)} to ${to}?\n\nThis is public: it ties your account to this address. Your wallet sends one transaction for each token and pays the gas.\n\nContinue?`))) throw said('Nothing was sent.');
     const w = await walletNow();
     try { await takeOutBox({ wallet: w, b: await freshBox(w, b), to, say, c: chainOf(), slot: main.id }); } finally { S.inboxAt = 0; }
     say('Taken out to your wallet.');
@@ -518,7 +518,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   const doReclaim = (r) => act(async () => {
     if (!h().address()) throw said('Connect an Ethereum wallet to send it back.');
     if (h().provider()) await ensureMainnet(h().provider());
-    if (!globalThis.confirm(`Your connected wallet sends the deposit back to ${isInbox(r.refund) ? 'the receiving address it came from, where you can sweep it again,' : 'your account'} and pays the gas.\n\nThat transaction is public: it shows your account with this deposit. ${rawLp ? `It comes back as ${main.name} LP tokens.` : `It comes back as Tide Pool LP tokens, which unwrap to ${main?.name || 'SPX/ETH'} LP on their own contract.`}\n\nContinue?`)) throw said('Nothing was sent.');
+    if (!(await askYes(`Your connected wallet sends the deposit back to ${isInbox(r.refund) ? 'the receiving address it came from, where you can sweep it again,' : 'your account'} and pays the gas.\n\nThat transaction is public: it shows your account with this deposit. ${rawLp ? `It comes back as ${main.name} LP tokens.` : `It comes back as Tide Pool LP tokens, which unwrap to ${main?.name || 'SPX/ETH'} LP on their own contract.`}\n\nContinue?`))) throw said('Nothing was sent.');
     const out = await (await walletNow()).reclaim(r.id);
     S.refundsAt = 0; S.inboxAt = 0;
     if (isInbox(r.refund)) { say(out?.outcome === 'mined' ? 'Back at your receiving address: open RECEIVE to sweep it again.' : 'Sent. It is back at your receiving address once Ethereum confirms it.'); return; }
@@ -534,7 +534,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box));
     say('Settle sent. Your payout arrives once Ethereum confirms it.');
   });
-  const dropExit = (rec) => { if (!globalThis.confirm('Forget this exit here? Only do this once it has been paid. The box and its funds are not touched.')) return; writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box)); look(); };
+  const dropExit = async (rec) => { if (!(await askYes('Forget this exit here? Only do this once it has been paid. The box and its funds are not touched.', { ok: 'Forget it' }))) return; writeExits(h().pub(), readExits(h().pub()).filter((x) => x.box !== rec.box)); look(); };
   // what an exit keeps back in the change note so its payout carries the block it was planned at (tide-lp.js planLeave), in the slot's own terms
   const heldText = (p) => (p?.held?.units > 0n ? `${valText(p.held.units)} stays in your pool balance, so your key alone can find this exit again on any device.` : '');
   const planAmount = (p) => (p.kind === 'lp' ? `${sigText(p.minOut, 18)} LP` : p.kind === 'eth' ? `${sigText(p.minOut, 18, 4)} ETH` : `${amountText(p.minOut, main?.tokenDecimals ?? 8, 2)} ${main?.tokenSymbol || ''}`);
