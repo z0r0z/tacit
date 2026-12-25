@@ -57,7 +57,9 @@ export function mountApp(ctx) {
   const OUT = $('p-out');   // held by reference: it is moved into the card, above the fee line, each time the card draws
   const W = { out: 'dai', quote: null, swaps: [], toolNote: '' };
   const R = { whole: null, short: null, qr: '', seen: new Set(), publishing: false };
-  try { for (const k of JSON.parse(globalThis.localStorage?.getItem('tacit-v2-dapp-seen') || '[]')) R.seen.add(k); } catch { /* none */ }
+  // payments already shown on Receive (read again when an account opens: where storage is shared, they are sealed with that account's records)
+  const readSeen = () => { try { for (const key of ['tacit-v2-dapp-seen', 'tacit-v2-seen']) for (const k of JSON.parse(globalThis.localStorage?.getItem(key) || '[]')) R.seen.add(k); } catch { /* none */ } };
+  readSeen();
 
   // ---- the badge: what this page checked against Ethereum -------------------------------------------------------------------------------------
   const badge = (state, text, title = '') => { const b = $('vbadge'); b.dataset.state = state; $('vtext').textContent = text; b.title = title; if (!$('vpanel').hidden) drawPanel(); };
@@ -545,9 +547,21 @@ export function mountApp(ctx) {
     renderReceive();
   }
   const inbox = () => (st.incoming || []).map((x) => ({ id: `${x.id || x.asset}:${x.value}`, a: assetOf(x.asset), v: BigInt(x.value || 0), when: x.acceptedAt || x.createdAt })).filter((x) => x.v > 0n);
-  // published from this browser: the short address (and its QR code) can be looked up by a payer only then
-  const publishedKey = () => `tacit-v2-dapp-published:${R.short}`;
-  const published = () => { if (R.publishedNow === R.short) return true; try { return globalThis.localStorage?.getItem(publishedKey()) === '1'; } catch { return false; } };
+  // published from this browser: the short address (and its QR code) can be looked up by a payer only then. Named so that a page whose storage is
+  // shared with other local pages keeps it too, sealed with the records (a `tacit-v2-dapp-` key is kept only while the page is open there).
+  const publishedKey = () => `tacit-v2-published:${R.short}`;
+  const published = () => {
+    if (R.publishedNow === R.short) return true;
+    try {
+      const ls = globalThis.localStorage, open = `tacit-v2-dapp-published:${R.short}`;   // an earlier build's mark: moved over
+      if (ls?.getItem(open) === '1') { ls.setItem(publishedKey(), '1'); ls.removeItem(open); }
+      return ls?.getItem(publishedKey()) === '1';
+    } catch { return false; }
+  };
+  globalThis.addEventListener?.('tacit:v2-published', (e) => {
+    const { taken, of } = e.detail || {};
+    if (taken > 0 && taken < of) say(`Published to ${taken} of ${of} leaders. A wallet that asks another one cannot pay your short address yet.`);
+  });
   function renderReceive() {
     const el = $('p-receive'); if (tab !== 'receive') return;
     const rows = inbox();
@@ -555,7 +569,7 @@ export function mountApp(ctx) {
     const mine = R.whole ? `<p class="k">Your Tacit V2 address</p><div class="abox"><code id="r-whole">${esc(R.whole)}</code></div><div class="btns"><button type="button" class="pill primary" data-copy="whole">Copy address</button>${R.short && published() ? '<button type="button" class="link" data-copy="short">Copy short address</button>' : ''}</div>${R.short && published() ? `<div class="qr">${R.qr}</div><p class="fine">The QR code holds the short address; the full one is too long for a QR code.</p><p class="fine mono">${esc(R.short)}</p>` : '<p class="fine">A short address and its QR code work once your address is published, under How people pay you.</p>'}` : `<p class="hint">${S.key?.v2Root ? (R.err ? esc(R.err) : 'Reading your address…') : 'Connect and open your Tacit V2 account to see your address.'}</p>`;
     paint(el, `<p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to the leaders you have switched on, which keep it in their address books: the short address can be paid by a wallet that asks one of them.</p><div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div></details>${S.key?.v2Root ? `<h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}` : ''}`);
     for (const x of rows) R.seen.add(x.id);   // "New" stays on what arrived since the last visit for as long as this page is open (R.fresh)
-    try { globalThis.localStorage?.setItem('tacit-v2-dapp-seen', JSON.stringify([...R.seen].slice(-100))); } catch { /* not kept */ }
+    try { globalThis.localStorage?.setItem('tacit-v2-seen', JSON.stringify([...R.seen].slice(-100))); globalThis.localStorage?.removeItem('tacit-v2-dapp-seen'); } catch { /* not kept */ }
   }
   $('p-receive').addEventListener('click', async (e) => {
     const c = e.target.closest('[data-copy]');
@@ -579,7 +593,7 @@ export function mountApp(ctx) {
   setInterval(() => { if (!document.hidden) verify(); }, 300000);
   let lastKey = null;
   // (keyed on the account itself: what was read for one account is never shown under another)
-  const sync = () => { const k = S.key?.v2Root || null; $('p-activity')?.classList.toggle('closed', !k); document.body.dataset.open = k ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = R.short = R.fresh = R.publishedNow = R.err = null; R.qr = ''; W.swapsAt = 0; W.swaps = []; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
+  const sync = () => { const k = S.key?.v2Root || null; $('p-activity')?.classList.toggle('closed', !k); document.body.dataset.open = k ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = R.short = R.fresh = R.publishedNow = R.err = null; R.qr = ''; R.seen = new Set(); readSeen(); W.swapsAt = 0; W.swaps = []; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
   // Fees and spends come from a leader. With none switched on the card would blame "the node": say what is true, and give a one-click way to switch the house leader on.
   const NEUTRAL = 'Fees come from a leader. Turn one on.';
   const leaderOn = () => settings.leaders.find((l) => l.on);

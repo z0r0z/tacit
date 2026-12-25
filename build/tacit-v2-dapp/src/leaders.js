@@ -68,6 +68,7 @@ export function makeRouter({ onLeaders, timeoutMs = ROUTE_TIMEOUT_MS, fetcher = 
     // an address published goes to every leader that is on: a payer's wallet asks its own leader for it
     if (post && path === '/address' && on.length > 1) {
       const asked = on.map((l) => call(l, rel, init).catch(() => null));
+      Promise.all(asked).then((all) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-published', { detail: { taken: all.filter((r) => r?.ok).length, of: on.length } })); } catch { /* no events here */ } });
       // taken by one is published: the others are still asked, and none that hangs holds the answer back
       const good = (await firstOf(asked, (r) => r?.ok)) || (await Promise.all(asked)).find(Boolean);
       if (good) return good;
