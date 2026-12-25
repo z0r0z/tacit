@@ -378,6 +378,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--kem); }
   .top .brand { min-height: 44px; }
   .link, .v2-link, .v2-nudge button, .v2-account-actions button, .vbadge, .lbtn { position: relative; }
   .link::after, .v2-link::after, .v2-nudge button::after, .v2-account-actions button::after { content: ""; position: absolute; left: -6px; right: -6px; top: 50%; height: 44px; transform: translateY(-50%); }
+  /* the main button stays on top of the wider press area of the link below it, or its lower edge would post a spend by hand */
+  #card .v2-go { position: relative; z-index: 1; }
   .vbadge::after, .lbtn::after { content: ""; position: absolute; inset: -10px 0; } .lbtn::after { inset: 0 0 -19px; }
   .vbadge { overflow: visible; }
   .btns.tools .link { display: inline-flex; align-items: center; min-height: 44px; } .btns.tools .link::after { content: none; }
