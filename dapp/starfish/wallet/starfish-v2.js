@@ -509,6 +509,7 @@ function confirmV2Spend(i) {
   }
   lines.push(i.exit ? `Additional node fee: ${value(i.fee)} (from your private balance)` : `Node fee: ${value(i.fee)}`);
   if (i.recipient) lines.push(`To: ${i.recipient}`);
+  if (i.kind === 'deposit' && !i.note && i.lands != null) lines.push(`Lands private: about ${value(i.lands)}`);
   if (i.note) lines.push('', i.note);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
@@ -777,6 +778,11 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const p = payKind();
     Promise.resolve(w.held(ui.asset.id, p.kind, p.payToken)).then((h) => { if (h && heldKey() === k) { ui.held = { k, ...h }; render(); } }, () => {});
   };
+  // the wallet pays a fee of at most 5% of an amount (or the coin's floor) and refuses after the press, so the card asks first
+  const overFee = (asset, fv, total) => { const cap = binding()?.feeLimit?.(asset, total); return cap != null && fv != null && fv > cap; };
+  // Max fills the whole balance into the field: what is typed then is what is paid, and on a deposit the fee comes out of it
+  const maxed = () => !!ui.maxed && ui.maxed.mode === ui.mode && ui.maxed.asset === ui.asset.id && ui.maxed.amount === ui.amount;
+  const allIn = () => ui.mode === 'deposit' && maxed() && !payKind().kind;
   // what can go in: { have, max, symbol } in value units (8 decimals), or null while it is not known
   const available = (a, fv) => {
     if (ui.mode === 'deposit') {
@@ -784,14 +790,16 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       if (!h) return null;
       const have = BigInt(h.have) * 10n ** BigInt(VALUE_DECIMALS) / 10n ** BigInt(h.decimals);
       const plain = !payKind().kind;
-      // a plain deposit pays its fee on top in the same coin; ETH also pays gas, so its max keeps a little back
-      const max = !plain || fv == null ? null : have - fv - (a.id === 1 ? 300000n : 0n);
-      return { have, max: max != null && max > 0n ? max : plain && fv != null ? 0n : null, symbol: h.symbol, plain };
+      // Max deposits all of it (within the room under the cap), the fee and the pool's margin taken out of it; ETH keeps a little back for gas
+      const room = roomFor(ui.fee, ui.state, a)?.room;
+      let all = have - (a.id === 1 ? 300000n : 0n);
+      if (room != null && all > room) all = room;
+      return { have, max: !plain || fv == null ? null : all > fv && !overFee(a.id, fv, all) ? all : 0n, symbol: h.symbol, plain };
     }
     const bal = readNum(ui.balances?.[a.id]);
     if (bal == null) return null;
     const max = fv == null ? null : bal - fv;
-    return { have: bal, max: max != null && max > 0n ? max : fv == null ? null : 0n, symbol: a.symbol, plain: true, private: true };
+    return { have: bal, max: max == null ? null : max > 0n && !overFee(a.id, fv, max) ? max : 0n, symbol: a.symbol, plain: true, private: true };
   };
   const typedUnits = () => { try { return ui.amount ? parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS) : null; } catch { return undefined; } };
   const renderMain = () => {
@@ -806,15 +814,27 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     // Three significant digits: the fee moves with gas, so more would only be noise.
     const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${Number(formatValue(fv)).toLocaleString('en-US', { maximumSignificantDigits: 3 })} ${a.symbol}`;
     const feeMore = !ui.feeOpen ? '' : fv == null ? 'The node has not quoted its fee yet. It is read again in a moment.'
+      : ui.mode === 'deposit' && allIn() ? `Fee: ${formatValue(fv)} ${a.symbol}, taken out of what you deposit, because Max puts in all you have. It pays whoever lands the block and moves with gas. Pool rates can change before your deposit lands: Starfish refunds any unused ${a.symbol} to your Ethereum address.`
       : ui.mode === 'deposit' && readNum(f?.tip) != null ? `Fee: ${formatValue(fv)} ${a.symbol}, added on top of what you deposit, so the amount you type is what lands private. It pays whoever lands the block and moves with gas. Pool rates can change before your deposit lands: Starfish refunds any unused ${a.symbol} to your Ethereum address.`
       : `Fee: ${formatValue(fv)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays in the pool for holders. The rest pays whoever lands the block and moves with gas.`;
     // one short line under the fee; the full refund and credit wording is behind the fee's (i)
-    const change = !V2_ALPHA && ui.mode === 'deposit' && fv != null ? 'added on top' : '';
+    const change = !V2_ALPHA && ui.mode === 'deposit' && fv != null ? (allIn() ? 'taken out of it' : 'added on top') : '';
     // what the user has of it, a Max that fills the most that can go in, and a plain reason when what is typed cannot
     const avail = signedIn() && hasRoot() && !V2_ALPHA && ui.mode !== 'move' ? available(a, fv) : null, typed = typedUnits();
-    const short = avail && typed && avail.plain && avail.max != null ? (ui.mode === 'deposit' ? typed + (fv || 0n) > avail.have : typed > avail.max) : false;
+    // (a plain deposit with the fee on top also pays the pool's 0.1% exit fee ahead and 0.25% of room for the rate)
+    const short = avail && typed && avail.plain && fv != null ? (allIn() ? typed > avail.have : ui.mode === 'deposit' ? (typed + fv) * 10036n > avail.have * 10000n : typed + fv > avail.have) : false;
     const zeroHeld = avail && avail.plain && avail.have === 0n;
-    const availLine = !avail ? '' : `<small class="v2-avail"><span>${avail.private ? 'Private' : 'In your wallet'}: ${esc(formatValue(avail.have, 6))} ${esc(avail.symbol)}</span>${avail.max && avail.max > 0n ? `<button type="button" class="v2-link" data-v2-max>Max</button>` : ''}</small>`;
+    // the fee can be at most 5% of an amount (or the coin's floor): under that the card says the least that goes through, before the press
+    const asks = signedIn() && hasRoot() && !V2_ALPHA && ui.mode !== 'move' && fv != null;
+    const least = asks ? binding()?.feeMinimum?.(a.id, fv) || null : null, onTop = ui.mode === 'deposit' && !allIn();
+    const poor = !!(least && avail && avail.plain && !zeroHeld && avail.have < (ui.mode === 'deposit' ? least : least + fv));
+    const small = !poor && asks && !!typed && overFee(a.id, fv, onTop ? (typed + fv) * 10036n / 10000n : typed);
+    const up3 = (u) => { const step = 10n ** BigInt(Math.max(0, String(u).length - 3)); return (u + step - 1n) / step * step; };
+    const coins = (u) => `${Number(formatValue(u)).toLocaleString('en-US', { maximumFractionDigits: 8 })} ${a.symbol}`;
+    const verb = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA || ui.withdrawOnly || rec.kind === 'ethereum' ? 'Withdraw' : 'Send';
+    const limitNote = poor ? `At this gas price the fee is ${feeLine}, and it can be at most 5% of an amount, so this needs at least ${coins(up3(ui.mode === 'deposit' ? least : least + fv))}. Try again when gas is cheaper.`
+      : small && least ? `At this gas price the fee is ${feeLine}, and it can be at most 5% of an amount. Enter at least ${coins(up3(onTop ? least - fv : least))}, or wait for cheaper gas.` : '';
+    const availLine = !avail ? '' : `<small class="v2-avail"><span>${avail.private ? 'Private' : 'In your wallet'}: ${esc(formatValue(avail.have, 6))} ${esc(avail.symbol)}</span>${avail.max && avail.max > 0n ? `<button type="button" class="v2-link" data-v2-max>Max</button>` : ''}</small>${limitNote ? `<small class="v2-error">${esc(limitNote)}</small>` : ''}`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA || ui.withdrawOnly ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
@@ -840,10 +860,10 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       : ui.chainFrozen === true ? '<p class="v2-note">The chain is frozen: no block will take a deposit or a spend now. Your balance is paid out with the emergency exit under Private balances.</p>'
       : binding() ? '' : '<p class="v2-note">Opening your account…</p>';
     const stopped = signed && ui.chainFrozen === true;
-    const goLabel = !signed ? 'Connect wallet' : stopped ? 'The chain is frozen' : zeroHeld ? `You have 0 ${avail.symbol}` : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
+    const goLabel = !signed ? 'Connect wallet' : stopped ? 'The chain is frozen' : zeroHeld ? `You have 0 ${avail.symbol}` : poor ? `Not enough ${a.symbol} for the fee` : small && least ? `${verb} at least ${coins(up3(onTop ? least - fv : least))}` : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     // (an address the page cannot pay is said under the field, and the button cannot be pressed with it)
     const badTo = ui.mode === 'send' && ['tacit1', 'stealth', 'unknown'].includes(rec.kind);
-    const blocked = signed && !ui.busy && (stopped || zeroHeld || short || typed === 0n || badTo || !!ui.amountError);
+    const blocked = signed && !ui.busy && (stopped || zeroHeld || short || poor || small || typed === 0n || badTo || !!ui.amountError);
     // a small secondary link, only where a spend is made: a send or a withdraw, with the account open, on a chain that takes forced entries
     const directLink = signed && hasRoot() && binding() && directAvailable({ mode: ui.mode, alpha: V2_ALPHA, frozen: directFrozen() }) ? `<button type="button" class="v2-link v2-direct" data-v2-direct ${ui.busy || blocked ? 'disabled' : ''}>${esc(DIRECT_LABEL)}</button>` : '';
     // the progress card says these itself
@@ -1032,8 +1052,15 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       render();
     };
     try {
-      const amount = kind === 'move' ? null : parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS);
-      const options = { confirm: confirmSpend, ...payKind(), landsExact: true, onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
+      let amount = kind === 'move' ? null : parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS);
+      const all = kind === 'deposit' && allIn();
+      // the fee moves with gas: a Max send or withdraw is held to the most that goes now, so a fee that rose since Max was pressed does not refuse it
+      if (kind === 'send' && maxed()) {
+        const m = await Promise.resolve(w.sendable?.(ui.asset.id)).catch(() => null);
+        if (!live()) return;
+        if (m && !m.partial && m.send > 0n && m.send < amount) amount = m.send;
+      }
+      const options = { confirm: confirmSpend, ...payKind(), landsExact: !all, onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
       const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This action is not available on this page. Nothing was sent.');
       if (!live()) return;
@@ -1136,7 +1163,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (e.target.closest?.('[data-v2-fee]')) { ui.feeOpen = !ui.feeOpen; render(); return; }
     if (e.target.closest?.('[data-v2-max]')) {
       const f = feeAsset(ui.fee, ui.asset), m = available(ui.asset, feeShown(f, ui.mode))?.max;
-      if (m && m > 0n) { ui.amount = formatUnits(m, VALUE_DECIMALS, VALUE_DECIMALS).replace(/,/g, ''); ui.amountText = ui.amount; ui.amountError = ''; ui.status = ''; notify?.(''); render(); }
+      if (m && m > 0n) { ui.amount = formatUnits(m, VALUE_DECIMALS, VALUE_DECIMALS).replace(/,/g, ''); ui.amountText = ui.amount; ui.amountError = ''; ui.status = ''; ui.maxed = { mode: ui.mode, asset: ui.asset.id, amount: ui.amount }; notify?.(''); render(); }
       return;
     }
 
@@ -1148,7 +1175,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       const el = e.target, read = readAmount(el.value), value = read.value;
       // Starfish holds 8 decimals of every coin: more would be cut off, so it is refused while typed
       const error = read.error || ((value.split('.')[1] || '').length > VALUE_DECIMALS ? `Use at most ${VALUE_DECIMALS} decimal places.` : '');
-      ui.amount = error ? '' : value; ui.amountText = el.value;
+      ui.amount = error ? '' : value; ui.amountText = el.value; ui.maxed = null;
       el.toggleAttribute('aria-invalid', !!error);
       el.classList.toggle('v2-error', !!error);
       if (error && error !== ui.amountError) notify?.(error);

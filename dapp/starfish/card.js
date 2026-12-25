@@ -664,6 +664,8 @@ function usePct(pct) {
   const u = max * BigInt(pct) / 100n, frac = String(u % 100_000_000n).padStart(8, '0').replace(/0+$/, '');
   $('sfc-amt').value = `${u / 100_000_000n}${frac ? `.${frac}` : ''}`;
   $('sfc-amt').dispatchEvent(new Event('input'));
+  // a Max send or withdraw is checked against the fee again at the press (`go`)
+  S.maxed = pct === 100 && S.tab !== 'deposit' ? { tab: S.tab, asset: S.asset.id, value: $('sfc-amt').value } : null;
 }
 function paintPct() {
   const have = available(), open = !!S.root && S.tab !== 'receive' && !swapping();
@@ -1014,8 +1016,25 @@ function landsPrivate() {
 
 // A positive amount can buy no spendable value even above the tip. Use the same
 // estimate as the preview. Unknown terms leave the original fee check in place.
+// The wallet pays a fee of at most 5% of an amount (or the coin's floor) and refuses after the press, so the button asks first and names the least that goes.
+function limitStop() {
+  const w = typeof wallet === 'function' && S.root && S.tab !== 'receive' ? wallet() : null;
+  if (!w?.feeMinimum || !typed() || (S.tab === 'deposit' && stablePay())) return null;
+  const a = landing(), v = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === a.id), S.tab === 'deposit' ? 'deposit' : 'send');
+  if (v == null || (zapping() && !S.rate)) return null;
+  const n = zapping() ? typed() * 10n ** 18n / S.rate : typed();
+  // paying with ETH, the fee is bought on top of what is typed; otherwise it comes out of it
+  const onTop = S.tab === 'deposit' && swapping() && !zapping();
+  if (v <= w.feeLimit(a.id, onTop ? (n + v) * 10036n / 10000n : n)) return null;
+  let least = w.feeMinimum(a.id, v);
+  if (!least) return null;
+  if (onTop) least -= v;
+  if (zapping()) least = least * S.rate / 10n ** 18n;
+  const step = 10n ** BigInt(Math.max(0, String(least).length - 3));
+  return `Minimum ${formatValue((least + step - 1n) / step * step, 8)} ${S.asset.symbol} at this gas price`;
+}
 function feeStop() {
-  if (S.tab !== 'deposit' || swapping()) return null;
+  if (S.tab !== 'deposit' || swapping()) return limitStop();
   const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id);
   let n = typed();
   if (!n) return null;
@@ -1025,7 +1044,7 @@ function feeStop() {
   }
   if (!n || depositEstimate(n, f, zapping()) === 0n) return 'Increase deposit amount';
   const v = feeShown(f, 'deposit');
-  if (v == null || n > v) return null;
+  if (v == null || n > v) return limitStop();
   const min = zapping() ? v * S.rate / 10n ** 18n : v, step = 10n ** BigInt(Math.max(0, String(min).length - 2));
   return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
 }
@@ -1180,6 +1199,7 @@ function paint() {
   paintCombine();
   paintActs();
   $('sfc-line').textContent = line();
+  if (S.root && limitStop()) $('sfc-line').textContent += '\nThe fee can be at most 5% of an amount';
   paintCaps();
   paintPct();
   paintMoving();
@@ -1413,6 +1433,12 @@ async function go(direct = false) {
     if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum') throw new Error('Enter an Ethereum address.');
     if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
     const w = wallet();
+    // the fee moves with gas: a Max send or withdraw is held to the most that goes now, so a fee that rose since Max was pressed does not refuse it
+    if (t !== 'deposit' && S.maxed?.tab === t && S.maxed.asset === S.asset.id && S.maxed.value === $('sfc-amt').value) {
+      const m = await Promise.resolve(w.sendable?.(S.asset.id)).catch(() => null);
+      if (mine !== flow) return;
+      if (m && !m.partial && m.send > 0n && m.send < amount) amount = m.send;
+    }
     // "Skip leaders": a send or a withdraw to an address (not a swap out), on a chain that takes forced entries
     if (direct === true && !directOn()) throw new Error('A direct post is for a send or a withdraw.');
     if (direct === true && (await w.frozen?.().catch(() => false)) === true) { S.frozen = true; throw new Error('The chain is frozen, so no spend can be posted to it. The emergency exit under Private balances pays out your balance.'); }

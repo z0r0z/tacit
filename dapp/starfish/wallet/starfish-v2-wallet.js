@@ -1805,15 +1805,31 @@ function depositRoomBps(asset, chain) {
 // The most a spend may pay as its fee, which the node names: the page refuses a quote above it. In value units (1e-8 of a token): 5% of the amount, and
 // at least a floor for each asset (ETH 0.005, wstETH 0.004, DAI 20; TAC has none: its price is the node's word too), or what the host names in
 // `maxTip` (units, an object by asset number, or a function of the asset and the amount); an `options.maxTip` of one call beats both. The fee shows as
-// the 'fee' stage before anything is proven.
+// the 'fee' stage before anything is proven. `feeCap` and `feeMinimum` are also what a card asks before its button is pressed.
 const MAX_TIP_BPS = 500n, TIP_FLOOR = { 1: 500_000n, 2: 0n, 3: 2_000_000_000n, 4: 400_000n };
+const namedTip = (asset, amount) => (typeof cfg.maxTip === 'function' ? cfg.maxTip(Number(asset), amount) : cfg.maxTip?.[Number(asset)]);
+export function feeCap(asset, amount, named = null) {
+  const set = named ?? namedTip(asset, amount);
+  if (set != null) return BigInt(set);
+  const share = BigInt(amount) * MAX_TIP_BPS / 10_000n, floor = TIP_FLOOR[Number(asset)] ?? 0n;
+  return share > floor ? share : floor;
+}
+// The smallest amount a fee of `units` passes on, rounded up to three figures: 0 when the asset's floor covers it, null when a host names the cap.
+export function feeMinimum(asset, units) {
+  const fee = BigInt(units);
+  if (namedTip(asset, fee) != null) return null;
+  if (fee <= (TIP_FLOOR[Number(asset)] ?? 0n)) return 0n;
+  const least = (fee * 10_000n + MAX_TIP_BPS - 1n) / MAX_TIP_BPS, digits = String(least).length, step = 10n ** BigInt(Math.max(0, digits - 3));
+  return (least + step - 1n) / step * step;
+}
 function checkFee(terms, asset, fee, amount, options = {}) {
-  const units = BigInt(terms.paidOut(fee));
-  let cap;
-  const named = options.maxTip ?? (typeof cfg.maxTip === 'function' ? cfg.maxTip(Number(asset), amount) : cfg.maxTip?.[Number(asset)]);
-  if (named != null) cap = BigInt(named);
-  else { const share = BigInt(amount) * MAX_TIP_BPS / 10_000n, floor = TIP_FLOOR[Number(asset)] ?? 0n; cap = share > floor ? share : floor; }
-  if (units > cap) throw new Error(`The node asks about ${units} units of its fee for this spend, more than this page pays (${cap}). Nothing was sent.`);
+  const units = BigInt(terms.paidOut(fee)), cap = feeCap(asset, amount, options.maxTip);
+  if (units > cap) {
+    const sym = tokenName(asset), shown = (u) => assetValue(asset, u, 6), least = options.maxTip == null ? feeMinimum(asset, units) : null;
+    throw new Error(least
+      ? `The fee is ${shown(units)} ${sym} right now, more than 5% of this amount, so it was not paid. Use at least ${shown(least)} ${sym}, or try again when gas is cheaper. Nothing was sent.`
+      : `The fee is now ${shown(units)} ${sym}, more than the ${shown(cap)} ${sym} this allows. Try again. Nothing was sent.`);
+  }
   options.onStage?.('fee', { asset: Number(asset), shares: String(fee), units: String(units), cap: String(cap) });
   return units;
 }
@@ -3313,6 +3329,9 @@ function adapter(root) {
     // what the connected Ethereum wallet holds of what a deposit pays with: { symbol, decimals, have } (token units)
     held: (asset, kind, payToken) => publicHeld(Number(asset), kind || null, payToken || null),
     sendable: async (asset) => sendable(await use(), asset),
+    // the fee limit a card checks before its button (`checkFee` above): the cap for an amount, and the smallest amount a fee passes on
+    feeLimit: (asset, amount) => feeCap(asset, amount),
+    feeMinimum: (asset, units) => feeMinimum(asset, units),
     // what an exit of `value` units of an asset pays out (the wallet's own arithmetic at the pool's rate now), for a page that fixes a payout's floor before it asks for the exit
     exitPays: async (asset, value) => { const { terms } = await poolTerms(await use(), Number(asset)); try { return BigInt(terms.paidOut(terms.bought(BigInt(value), 0n))); } finally { terms.free?.(); } },
     notes: async () => json((await use()).notes()),
