@@ -33,6 +33,14 @@ export function jsonRpc(getUrls, { timeoutMs = 20000, fetchImpl = (u, i) => fetc
   };
 }
 
+// Answers to one call, for a caller that counts them: an endpoint outside `trusted` (one only the on-chain registry lists) can only back the one answer
+// the trusted ones give, so it can neither outvote them nor stand in for them. -> the answers, null where one is missing or set aside
+export function onlyBacking(urls, trusted, values) {
+  const word = (v) => String(v).slice(0, 66).toLowerCase();
+  const own = new Set(values.filter((v, i) => v != null && trusted.has(urls[i])).map(word));
+  return values.map((v, i) => (v != null && (trusted.has(urls[i]) || (own.size === 1 && own.has(word(v)))) ? v : null));
+}
+
 // One question put to several endpoints at once. `pick` turns an answer into the value that must match (default: the whole answer); the reply names how
 // many endpoints agreed on the most common value, which hosts they were, which gave another value and which did not answer. Nothing is trusted here:
 // the caller decides what an agreement of how many is worth.

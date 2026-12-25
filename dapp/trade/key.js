@@ -5,8 +5,8 @@
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
-import { makeEvmWallet } from '/evm-wallet.js?cb=c0fab6e3';
-import { signInSheet, pickWalletSheet, Cancelled } from '/trade/sign-in.js?cb=976621ef';
+import { makeEvmWallet } from '/evm-wallet.js?cb=63f9421a';
+import { signInSheet, pickWalletSheet, Cancelled } from '/trade/sign-in.js?cb=42159f77';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=1c295b88';
 
 const RECORD = 'tacit-trade-id-v1';                                           // how /trade last opened a key: public data only (the Bitcoin market writes it too)
@@ -41,7 +41,7 @@ export function makeKeySession({ moved = null, ways = {}, busy = null } = {}) {
   const open = {
     // `pick(list)` names which of several announced wallets signs: the page passes the one already connected.
     async eth(k, pick, { wc = false, onStep, signal } = {}) {
-      const id = await evm.deriveIdentity({ pick, expect: k?.address, wc, onStep, signal });
+      const id = await evm.deriveIdentity({ pick, expect: k?.address, wc, onStep, signal, follow: !!signal });   // with a cancel to hand, a wallet on another account is waited for
       live(signal);
       set({ mode: 'eth', priv: id.priv, pubHex: k?.pubHex || id.pubHex, address: '0x' + lc(id.address).replace(/^0x/, '') });
     },
@@ -84,8 +84,8 @@ export function makeKeySession({ moved = null, ways = {}, busy = null } = {}) {
   // page of the site.
   addEventListener('tacit:evm-accounts', (e) => {
     if (key?.mode !== 'eth') return;
-    const a = lc((e.detail?.accounts || [])[0]);
-    if (a && a === lc(key.address)) return;
+    const shown = (e.detail?.accounts || []).map(lc), a = shown[0];
+    if (shown.includes(lc(key.address))) return;                         // the wallet still shows the site the account that opened the key, whichever it has in front
     const why = `Your wallet ${a ? 'switched accounts' : 'locked'}, so the Tacit key opened with it was locked. Open it again to continue.`;
     tabKeyClear();
     if (moved) moved(why); else { priv = null; key = null; emit(); }
@@ -100,7 +100,7 @@ export function makeKeySession({ moved = null, ways = {}, busy = null } = {}) {
     const kept = key ? null : tabKeyRead();
     if (!kept) return;
     if (kept.mode === 'eth') {
-      const c = await evm.holding();
+      const c = await evm.holding({ expect: kept.address });
       if (!c || key || tabKeyRead()?.priv !== kept.priv) return;       // (locked, or another opened, while the wallet was asked)
       if ('0x' + lc(c.address) !== lc(kept.address)) { tabKeyClear(); return; }
     }

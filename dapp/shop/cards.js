@@ -134,6 +134,11 @@ export const LISTING_FIELDS = [['collection', 'address'], ['tokenId', 'uint256']
 export const LISTING_FIELDS_V2 = [...LISTING_FIELDS, ['feeBps', 'uint16'], ['royaltyBps', 'uint16']];
 // Which shop a listing is for: one that says a royalty rate is the royalty shop's. (A listing is never valid at the other: the two shops' EIP-712 domains differ.)
 export const listingVersion = (l) => (l && l.royaltyBps !== undefined && l.royaltyBps !== null ? '2' : '1');
+// The shops a private purchase (from shielded tETH, or TAC on the Tacit chain) can be made at, by their listings' version: the ones the settle relay hands cards over for. The page offers
+// the private ways on their listings alone, so nobody opens a purchase the relay cannot finish.
+export const PRIVATE_VERSIONS = ['1', '2'];
+export const privateOpen = (l) => PRIVATE_VERSIONS.includes(listingVersion(l));
+export const NEW_LISTINGS_PRIVATE = PRIVATE_VERSIONS.includes(SELL_BOARD?.version);
 export const fieldsOf = (version) => (String(version) === '2' ? LISTING_FIELDS_V2 : LISTING_FIELDS);
 export const shopOf = (version) => (String(version) === '2' ? CARDS_SHOP_V2 : CARDS_SHOP) || null;
 export function listingWords(l) {
@@ -554,7 +559,8 @@ export function privateOrder({ id, recipient, refundTo = recipient, price, eth =
 export function boardEntry(listing, sig, order) {
   const s = (v) => BigInt(v).toString(), l = listing, o = order;
   return {
-    listing: { collection: l.collection.toLowerCase(), tokenId: s(l.tokenId), seller: l.seller.toLowerCase(), priceTac: s(l.priceTac), priceEth: s(l.priceEth), tacCommit: '0x' + b32(l.tacCommit), ethCommit: '0x' + b32(l.ethCommit), payTo: l.payTo.toLowerCase(), expiry: s(l.expiry), nonce: s(l.nonce) },
+    listing: { collection: l.collection.toLowerCase(), tokenId: s(l.tokenId), seller: l.seller.toLowerCase(), priceTac: s(l.priceTac), priceEth: s(l.priceEth), tacCommit: '0x' + b32(l.tacCommit), ethCommit: '0x' + b32(l.ethCommit), payTo: l.payTo.toLowerCase(), expiry: s(l.expiry), nonce: s(l.nonce),
+      ...(listingVersion(l) === '2' ? { feeBps: s(l.feeBps), royaltyBps: s(l.royaltyBps) } : {}) },            // (the royalty shop's two more words: without them the board cannot tell which listing it is)
     sig: String(sig).toLowerCase(),
     order: { listing: '0x' + b32(o.listing), recipient: o.recipient.toLowerCase(), eth: !!o.eth, pay: s(o.pay), refundCommit: '0x' + b32(o.refundCommit), refundTo: o.refundTo.toLowerCase(), deadline: s(o.deadline) },
   };
