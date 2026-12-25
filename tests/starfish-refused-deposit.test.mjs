@@ -309,3 +309,30 @@ test('a failed transaction lookup leaves the saved deposit visible', async t => 
   assert.deepEqual([out.length, seen], [1, []]);
   assert.ok(!rows()[0].shelved);
 });
+
+test('a retry started during the deposit read stays visible without applying the late result', async t => {
+  const saved = depositRow('midread', '76');
+  store = new Map([['tacit-v2-pending:beef', JSON.stringify([saved])]]);
+  held = true;
+  const original = globalThis.__tacitV2.routeFetch;
+  t.after(() => { globalThis.__tacitV2.routeFetch = original; withTx(undefined); held = false; });
+  let sending, finish, posts = 0;
+  globalThis.__tacitV2.routeFetch = async url => {
+    if (String(url).endsWith('/spend')) {
+      posts++;
+      await new Promise(resolve => { finish = resolve; });
+    }
+    return { ok: true, status: 200, json: async () => ({ id: saved.id, status: 'queued' }) };
+  };
+  wm.configureV2Wallet({ readEach: async (to, data) => {
+    if (data.startsWith('0x1808eeb8') && !sending) sending = T.resendNow(wallet, saved.id);
+    return [answer(to, data), answer(to, data)];
+  } });
+  const visible = await T.reconcilePending(wallet);
+  const beforeReply = rows();
+  finish();
+  await sending;
+  assert.equal(posts, 1);
+  assert.deepEqual(beforeReply, [saved]);
+  assert.deepEqual(visible.map(r => r.payload), [saved.payload]);
+});

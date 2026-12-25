@@ -1369,8 +1369,18 @@ async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
   const frozen = rows.length ? await chainFrozen() : false;
   const seen = (record) => { try { return !!record.payload && scannedSpend(wallet, bytes(record.payload)); } catch { return false; } };
+  // A concurrent resend can change the saved display state during a read.
+  // Discard the stale result, but keep the same proof visible while it is sent.
+  function stale(expected) {
+    if (pendingSame(short, expected)) return false;
+    if (retrying.has(retryKey(short, expected.id))) {
+      const live = pendingRead(short).find(r => r.id === expected.id);
+      if (live && live.payload === expected.payload) out.push(live);
+    }
+    return true;
+  }
   for (const row of rows) {
-    if (!pendingSame(short, row)) continue;
+    if (stale(row)) continue;
     const record = { ...row, short };
     // only the wallet's own scan of checked blocks lets a row go: a leader saying "landed" (or dropping the receipt) cannot delete the copy a forced send needs
     if (seen(record)) {
@@ -1385,7 +1395,7 @@ async function reconcilePending(wallet, options = {}) {
     if (record.forcedTx && !record.forcedOutcome) {
       record.forcedOutcome = await forcedOutcomeNow(short, record);
       if (record.forcedOutcome) row.forcedOutcome = record.forcedOutcome;
-      if (!pendingSame(short, row)) continue;
+      if (stale(row)) continue;
     }
     if (String(record.id).startsWith('local:')) {
       // a send cut off by a reload has no answer. While it is still fresh the same bytes go again (a node that had them answers from its receipt)
@@ -1399,7 +1409,7 @@ async function reconcilePending(wallet, options = {}) {
       out.push(pendingInfo(record)); continue;   // never accepted by a leader: kept for "Force this spend"
     }
     const receipt = await readReceipt(record.id);
-    if (!pendingSame(short, row)) continue;
+    if (stale(row)) continue;
     if (retrying.has(retryKey(short, row.id))) { out.push(row); continue; }
     if (receipt?.status === 'landed') {
       pendingPut(short, pendingInfo(record, receipt));
@@ -1416,7 +1426,7 @@ async function reconcilePending(wallet, options = {}) {
     if (record.kind === 'deposit' && record.reclaim) {
       // a deposit's spend means something only while the contract holds its deposit: read that, and drop a row whose deposit never reached Ethereum
       const held = await depositOnChain(record.reclaim).catch(() => null);
-      if (!pendingSame(short, expected)) continue;
+      if (stale(expected)) continue;
       if (retrying.has(retryKey(short, row.id))) { out.push(expected); continue; }
       // held before and past taking then (or refused for that), and held no more: no block took it, so it was sent back to its refund address
       if (cfg.staleReclaim && held && !held.held && (record.pastTaking || (record.onChain === true && receipt?.status === 'refused' && OUTRUN.test(String(receipt?.error || ''))))) {
@@ -1433,7 +1443,7 @@ async function reconcilePending(wallet, options = {}) {
       let status = null, lookupFailed = false;
       if (record.txHash && cfg.txStatus && (expired || (refused && !record.seenHeld && !record.onChain))) {
         try { status = await cfg.txStatus(record.txHash); } catch { lookupFailed = true; }
-        if (!pendingSame(short, expected)) continue;
+        if (stale(expected)) continue;
         if (retrying.has(retryKey(short, row.id))) { out.push(expected); continue; }
       }
       if (refused && (record.seenHeld || record.onChain === true || status === 'mined')) {

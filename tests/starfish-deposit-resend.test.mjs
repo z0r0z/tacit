@@ -285,3 +285,31 @@ test('a delayed forced transaction outcome cannot attach to a replacement proof'
   await T.reconcilePending(wallet);
   assert.deepEqual(rows(), [replacement]);
 });
+
+test('a late receipt read shows the live retry only for the same proof', async () => {
+  const key = 'tacit-v2-pending:d00d', saved = row('abcd');
+  for (const change of ['same', 'replace', 'clear']) {
+    store = new Map([[key, JSON.stringify([saved])]]); posts = 0;
+    let releaseRead, releasePost, reading, posting;
+    const readStarted = new Promise(resolve => { reading = resolve; });
+    const postStarted = new Promise(resolve => { posting = resolve; });
+    leader = {
+      receipt: () => new Promise(resolve => { releaseRead = resolve; reading(); }),
+      spend: () => new Promise(resolve => { releasePost = resolve; posting(); }),
+    };
+    const delayed = T.reconcilePending(wallet);
+    await readStarted;
+    leader.receipt = () => reply(404, {});
+    const sending = T.reconcilePending(wallet);
+    await postStarted;
+    if (change === 'replace') store.set(key, JSON.stringify([{ ...saved, payload: '0x1234' }]));
+    if (change === 'clear') store.delete(key);
+    releaseRead(reply(404, {}));
+    const visible = await delayed;
+    releasePost(reply(200, { id: saved.id, status: 'queued' }));
+    await sending;
+    assert.equal(posts, 1);
+    assert.deepEqual(visible.map(r => [r.id, r.payload, r.leader]),
+      change === 'same' ? [[saved.id, saved.payload, 'resending']] : []);
+  }
+});
