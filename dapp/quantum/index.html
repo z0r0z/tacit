@@ -681,10 +681,13 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
   width: max-content; min-width: 220px; max-width: calc(100vw - 32px); padding: 6px;
   background: var(--card); border: 1px solid var(--hair-2, var(--hair)); border-radius: 16px;
   box-shadow: 0 24px 48px -26px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.06);
-  transform-origin: 100% 0; animation: sm-in .16s ease-out;
+  transform-origin: 100% 0;
   /* a short window: the panel ends above the window's foot and scrolls in itself */
   max-height: calc(100vh - 90px); max-height: calc(100svh - 90px); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
+/* only as it opens: a closed panel is not drawn, so an animation begun in it (its styles are asked for by the mark at its foot, glyphs.js) never ended, and the page made a
+   frame of itself for every one of the screen's for as long as it was open */
+.sm[open] > .sm-p { animation: sm-in .16s ease-out; }
 @keyframes sm-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
 .sm-p a { font: 400 14px/1 var(--sans, var(--mono)); }
@@ -703,7 +706,7 @@ canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%
 :root:has(> body > canvas.gx-field) { background-color: var(--paper, var(--bg)); }
 :root:has(> body > canvas.gx-field) > body { background-color: transparent; }
 .sm-p canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .24; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .sm-p { animation: none; } .sn-d > div { transition: none; } .sn > a, .sn summary, header.top .chip { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .sm[open] > .sm-p { animation: none; } .sn-d > div { transition: none; } .sn > a, .sn summary, header.top .chip { transition: none; } }
 
 /* a page with little on it still reaches the bottom of the window, so its footer is not left floating under a few lines (a page that sets a height for its own <main> keeps it) */
 :where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
@@ -775,7 +778,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </style>
 <script src="/side-early.js?cb=c9c8c079"></script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=a273e46b"></script>
+<script type="module" src="/chrome.js?cb=bda400b9"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
