@@ -48,7 +48,7 @@ import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from 
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=4ae8331f';
 import { makeOutFee, limitText, proofWarn, fundingText, onTheWay, feeCap, feeRose } from '/bridge-out.js?cb=274456df';
 import { bridgeDp, bridgeRoute, bridgeLimitEntry, markColor, runtimeSymbol, saveRuntime, NO_LIMITS } from '/bridge/runtime.js?cb=643fbc26';
-import { ROUTES as BR_WAYS, LIMITS as BR_LIMITS, addBridgeAsset as brAddAsset, satsOut, satsBack, readBridges, nextOf as brNext, fmtAmount as brRowAmt, IN_PREFIX as BR_KEPT, OUT_PREFIX as XO_KEPT, PLAN_KEY as BR_PLAN, IN_SIGNED as BR_SIGNED, MINER_WAIT as BR_MINER_WAIT, OUT_AT as XO_AT, outCanRetry as xoCanRetry, inDue } from '/bridge/track.js?cb=ee849312';
+import { ROUTES as BR_WAYS, LIMITS as BR_LIMITS, addBridgeAsset as brAddAsset, satsOut, satsBack, readBridges, nextOf as brNext, fmtAmount as brRowAmt, IN_PREFIX as BR_KEPT, OUT_PREFIX as XO_KEPT, PLAN_KEY as BR_PLAN, IN_SIGNED as BR_SIGNED, MINER_WAIT as BR_MINER_WAIT, OUT_AT as XO_AT, outCanRetry as xoCanRetry, inDue } from '/bridge/track.js?cb=63458a42';
 import { SERVED as SERVED_POOLS, keeperIdOf, makeTokenPools, KEEPERS as POOL_KEEPERS, RELAYER as POOL_RELAYER } from '/evm-pool-tokens.js?cb=16e0e196';
 import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBridge, toSelf as noteToSelf, through as brThrough, transfers as brTransfers, longCount as brLongCount, longReason as brLongReason, needsSend as brNeedsSend, firstStep as brFirst, haltText as bridgeHaltText, halts as brHalts, mergeSend, startNote, tryAgain, bulkFee, prepsAfterPass, runMerge as bridgeRunMerge, runAll as bridgeRunAll, proofWait as brProofWait, whyText as brWhy, splitTag as brSplitTag, waitFor as brWaitFor, splitFee as brSplitFeeOf, PREP_KEY as BR_PREP } from '/bridge-in.js?cb=5414e5a9';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
@@ -2358,7 +2358,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=68c1b647';
+const TACIT_URL = '/tacit.js?cb=59612535';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -7150,7 +7150,7 @@ const brHeld = (rec) => (rec.stage === 'folded' || rec.stage === 'rfolded') && N
 const brDue = (rec) => inDue(rec, Date.now(), brPlanOf(rec));
 const brWhere = (rec) => ({
   'rburn-signed': 'being sent to Bitcoin', 'migrate-signed': 'being sent to Bitcoin', 'rburn-sent': 'waiting for its Bitcoin confirmation',
-  'migrate-sent': 'waiting for its Bitcoin confirmation', 'migrate-confirmed': 'moved, and being checked', 'burn-signed': 'with a miner', 'burn-submitted': 'with a miner',
+  'migrate-sent': 'waiting for its Bitcoin confirmation', 'migrate-confirmed': 'moved, and being checked', 'burn-signed': 'awaiting submission confirmation', 'burn-submitted': 'waiting for Bitcoin confirmation',
   'rburn-mined': 'waiting for Bitcoin’s proof on Ethereum', 'burn-mined': 'waiting for Bitcoin’s proof on Ethereum', registered: 'waiting for Bitcoin’s proof on Ethereum',
   rfolded: 'being minted', folded: 'being minted', recovering: 'coming back to your Bitcoin address', 'reclaim-sent': 'moving back to your Bitcoin address',
 })[rec.stage] || 'on its way';
@@ -7283,9 +7283,9 @@ function brNoteText(rec) {
     'rburn-signed': 'Signed. Sending it to Bitcoin…', 'migrate-signed': 'Signed. Sending it to Bitcoin…',
     'rburn-sent': 'Sent. Waiting for its first Bitcoin confirmation, usually within the hour.' + brArmedText(rec), 'migrate-sent': 'Sent. Waiting for the move to confirm on Bitcoin, usually within the hour.',
     'migrate-confirmed': brMoveText(rec), traced: brTracedText(rec),
-    'burn-signed': brMinerStuck(rec) ? 'The miner did not take this burn. Your TAC is still at its burn address: Move back returns it to your wallet.' : 'Sending the burn to a miner…',
-    'burn-submitted': brMinerStuck(rec) ? 'With a miner (MARA Slipstream) for over 12 hours and not mined yet. You can wait, or Move back returns your TAC to your wallet; if the miner mines the burn first, the bridge goes on from it.'
-      : 'With a miner (MARA Slipstream). Explorers show it once it is mined.',
+    'burn-signed': brMinerStuck(rec) ? 'MARA submission is unconfirmed. You can try to move your TAC back. If the burn confirms first, the bridge continues.' : 'Sending the burn to a miner…',
+    'burn-submitted': brMinerStuck(rec) ? 'Over 12 hours without confirmation. You can wait or try to move it back. If the burn confirms first, the bridge continues.'
+      : 'Burn sent via MARA Slipstream. Waiting for Bitcoin confirmation. The burn may not appear on explorers until mined.',
     'rburn-mined': wait + brProofText(rec) + brArmedText(rec), 'burn-mined': wait + brProofText(rec), registered: wait + brProofText(rec),
     rfolded: brMinting(rec), folded: brMinting(rec),
     minted: brMintedText(rec),
@@ -7702,7 +7702,7 @@ async function brAct(run, kind, id) {
       run.say(status(), after.stage === 'traced' && after.checkWait?.fund === 'others' ? 'Its burn waits for your other bridges’ burns, which hold this address’s free bitcoin. This page sends it once one of them is out, while it is open with your wallet.'
         : after.stage === 'traced' && after.checkWait ? `Its history is being checked before the burn. This page sends the burn once the check is done, while it is open with your wallet.${brCheckNote(after.checkWait) ? ` ${brCheckNote(after.checkWait)}` : ''}`
         : after.stage === 'traced' ? 'Not yet: it waits for Bitcoin’s proof to reach the move. Try again later.'
-        : after.stage === 'burn-signed' ? html`<span class="err">Signed, but the miner did not take it yet. It is tried again on its own, or press Try again on its row.</span>`
+        : after.stage === 'burn-signed' ? html`<span class="err">Signed. Submission to MARA Slipstream has not been confirmed. It is tried again on its own, or press Try again on its row.</span>`
         : BR_BURN_SENT.includes(after.stage) ? html`<span class="ok">✓ Burn sent for ${amt}.</span>`
         : brNoteText(after) || 'Checked.');
       return;
@@ -15995,7 +15995,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=315975ea').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=ea7f0579').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -17027,7 +17027,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=98e68589')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=65d3c2aa')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
