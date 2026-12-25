@@ -11,6 +11,7 @@
 //
 //   GET  /tide-move/quote        -> { relay, tip, ready }   tip: the least of the slot's token (base units) a completion should name now
 //   GET  /tide-move/quote-2, -3, -4   the same for the PEPE/ETH, BOLD and TAC/ETH slots, each in its own token
+//   GET  /tide-move/owed-<slot>/<box>   -> { owed }   whether the box's next completion may name no tip (below)
 //   POST /tide-move/complete     { data } -> { id, state }
 //   GET  /tide-move/status/<id>  -> { id, state, txHash?, error? }
 //
@@ -18,6 +19,10 @@
 // address it names: at once, or for any deposit after seven days. Anyone may send that, so the relay does, every TIDE_MOVE_RECLAIM_MS (default a minute,
 // 0 turns it off), at most TIDE_MOVE_RECLAIMS_PER_DAY (48) a day: nobody has to notice, or hold ETH, to have their own deposit back. It finds the deposits
 // in the chain's `Deposited` events, read from TIDE_MOVE_LOG_URLS.
+//
+// A box the relay was tipped to complete, whose deposit then came back, is completed once more with no tip: one free send for each paid one that came
+// back, at most TIDE_MOVE_FREE_PER_DAY (12, 0 turns it off) a day in all. It is read from the two contracts' events of the last two days, a minute at a
+// time (makeOwed), from TIDE_MOVE_LOG_URLS.
 //
 // The tips are the slot's token (the pool's LP, or BOLD) and they pile up in the relay's account. With TIDE_MOVE_ZAP set, the relay applies the fee
 // policy to them (FEE_SLOTS): SPX and TAC are kept, PEPE and BOLD are sold for ETH. An SPX or TAC tip is taken out of its pool in two sends, unwrap then
@@ -34,7 +39,7 @@ import { makeBoxRelay, Refusal } from './starfish-move.mjs';
 import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 
 export const TIDE_CARRIED = [
-  ['GET', /^\/tide-move\/(quote(?:-[234])?|status\/[0-9a-f]{64})$/],
+  ['GET', /^\/tide-move\/(quote(?:-[234])?|owed-[1-4]\/0x[0-9a-f]{40}|status\/[0-9a-f]{64})$/],
   ['POST', /^\/tide-move\/complete$/],
 ];
 export const SPX_PAIR = '0x52c77b0cb827afbad022e6d6caf2c44452edbc39';
@@ -62,6 +67,12 @@ const LOG_LEAST = 100n;
 // the logs' own endpoints: the first answers 5,000 blocks of any age, the other two only recent blocks or short ranges
 const LOG_URLS = 'https://rpc.mevblocker.io,https://ethereum-rpc.publicnode.com,https://eth.drpc.org';
 const REORG = 12n;                        // the last blocks are read again each pass
+const FREE_PER_DAY = 12;
+const FREE_LOOKBACK = 14_400n;            // blocks, about two days: a deposit that came back is made again within hours
+const FREE_GAP_MS = 10 * 60e3;            // after a free send the box is owed nothing until its event can have been read
+const FREE_SCAN_MS = 60e3;                // how often the events are read on
+const FREE_BEHIND = 3n;                   // blocks short of the head a pass stops at, so no block is read twice
+const FREE_WAIT_MS = 1_500;
 
 const enc = new TextEncoder();
 const hex = (b) => bytesToHex(b);
@@ -74,6 +85,8 @@ const adr = (r) => '0x' + String(r || '').replace(/^0x/, '').slice(24, 64).toLow
 const bytesOfHex = (h) => Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
 
 export const DEPOSITED_TOPIC = '0x' + hex(keccak_256(enc.encode('Deposited(bytes32,uint256,uint256,bytes32,address,address)')));
+export const RECLAIMED_TOPIC = '0x' + hex(keccak_256(enc.encode('Reclaimed(bytes32,address,uint256)')));
+export const COMPLETED_TOPIC = '0x' + hex(keccak_256(enc.encode('BoxCompleted(address,bytes32,address,uint256)')));
 /// `eth_getLogs` from the first of `urls` that answers it.
 export function logReader(urls) {
   return async (filter) => {
@@ -96,6 +109,83 @@ export function depositOf(log) {
   if (d.length < 256 || asset.length !== 64) return null;
   const [shares, amount, body, refund] = [0, 1, 2, 3].map((i) => d.slice(i * 64, i * 64 + 64));
   return { key: hex(keccak_256(bytesOfHex(asset + shares + body + amount + refund))), asset, shares, amount, body, refund };
+}
+
+/// Which boxes are owed a completion with no tip. A pass (`owed.pass()`, run every FREE_SCAN_MS) reads the two contracts' events on from where the last
+/// one stopped, so asking is a look at what is already read and never waits on a log endpoint. Counted over the last `lookback` blocks: `paid`, this
+/// relay's completions of the box that named a tip; `free`, those that named none; `back`, the deposits the chain sent back to the box. Owed while
+/// back > free and free < paid: one free send for each paid one that came back, and never more a day than `perDay`. Until the first pass is through
+/// nothing is owed. -> owed({ asset, owner | box }) -> bool, and owed.sent({ asset, owner }) once a free one has gone out.
+export function makeOwed({ own, boxes, relay, now = () => Date.now(), perDay = FREE_PER_DAY, lookback = FREE_LOOKBACK, logs = null, log = () => {} }) {
+  const logsOf = logs || ((filter) => own.rpc('eth_getLogs', [filter]));
+  const events = [], last = new Map(), boxOf = new Map();
+  let chain = null, day = '', given = 0, next = null, ready = false, busy = null;
+  const hx = (n) => '0x' + n.toString(16);
+  const lc = (x) => String(x || '').toLowerCase();
+  const at = (l, to) => { try { return BigInt(l.blockNumber); } catch { return to; } };
+  function pass() {
+    busy ||= (async () => {
+      try {
+        chain ||= adr(await own.call(boxes, '0x' + sel('CHAIN()')));
+        const tip = BigInt(await own.rpc('eth_blockNumber', [])), head = tip > FREE_BEHIND ? tip - FREE_BEHIND : 0n;
+        if (next == null) next = head > lookback ? head - lookback : 0n;
+        for (let chunk = LOG_CHUNK; next <= head;) {
+          const to = next + chunk - 1n < head ? next + chunk - 1n : head, range = { fromBlock: hx(next), toBlock: hx(to) };
+          let done, back;
+          try { [done, back] = await Promise.all([logsOf({ address: boxes, topics: [COMPLETED_TOPIC], ...range }), logsOf({ address: chain, topics: [RECLAIMED_TOPIC], ...range })]); }
+          catch (e) {
+            if (chunk > LOG_LEAST) { chunk = chunk / 10n > LOG_LEAST ? chunk / 10n : LOG_LEAST; continue; }
+            log(`free sends: blocks from ${next} are not read yet: ${String(e?.message || e).slice(0, 120)}`);
+            return;
+          }
+          for (const l of done || []) {
+            const d = lc(l?.data).replace(/^0x/, ''), t = l?.topics || [];
+            if (lc(t[0]) !== COMPLETED_TOPIC || lc(t[1]).length !== 66 || d.length < 128 || '0x' + d.slice(24, 64) !== lc(relay)) continue;
+            events.push({ at: at(l, to), box: '0x' + lc(t[1]).slice(26), kind: BigInt('0x' + d.slice(64, 128)) > 0n ? 'paid' : 'free' });
+          }
+          for (const l of back || []) {
+            const t = l?.topics || [];
+            if (lc(t[0]) !== RECLAIMED_TOPIC || lc(t[1]).length !== 66 || lc(t[2]).length !== 66) continue;
+            events.push({ at: at(l, to), box: '0x' + lc(t[2]).slice(26), kind: 'back', asset: BigInt(t[1]) });
+          }
+          next = to + 1n;
+        }
+        const floor = head > lookback ? head - lookback : 0n;
+        for (let i = events.length - 1; i >= 0; i--) if (events[i].at < floor) events.splice(i, 1);
+        ready = true;
+      } catch (e) { log(`free sends: ${String(e?.message || e).slice(0, 160)}`); } finally { busy = null; }
+    })();
+    return busy;
+  }
+  async function boxFor({ asset, owner, box }) {
+    if (/^0x[0-9a-f]{40}$/.test(lc(box))) return lc(box);
+    const k = `${asset}:${lc(owner)}`;
+    if (!boxOf.has(k)) { if (boxOf.size > 5_000) boxOf.clear(); boxOf.set(k, adr(await own.call(boxes, '0x' + sel('boxOf(bytes32,address)') + word(asset) + addrWord(owner)))); }
+    return boxOf.get(k);
+  }
+  async function owed(q) {
+    const today = new Date(now()).toISOString().slice(0, 10);
+    if (today !== day) { day = today; given = 0; }
+    if (!(perDay > 0) || given >= perDay) return false;
+    const asset = BigInt(q.asset), box = await boxFor(q);
+    if (now() - (last.get(box) ?? -Infinity) < FREE_GAP_MS) return false;
+    // a relay just started may still be on its first pass: it is given a moment, no more
+    if (!ready) await Promise.race([pass(), new Promise((ok) => { const t = setTimeout(ok, FREE_WAIT_MS); t.unref?.(); })]);
+    if (!ready) return false;
+    let paid = 0, free = 0, back = 0;
+    for (const e of events) {
+      if (e.box !== box) continue;
+      if (e.kind === 'paid') paid++; else if (e.kind === 'free') free++; else if (e.asset === asset) back++;
+    }
+    return back > free && free < paid;
+  }
+  owed.pass = pass;
+  owed.sent = (q) => {
+    given += 1;
+    const box = /^0x[0-9a-f]{40}$/.test(lc(q.box)) ? lc(q.box) : boxOf.get(`${BigInt(q.asset)}:${lc(q.owner)}`);
+    if (box) { if (last.size > 5_000) last.clear(); last.set(box, now()); }
+  };
+  return owed;
 }
 
 /// One pass at a time over the pool's pending deposits: each that no block can take any more (`stale`, a frozen chain, or seven days old) is sent back
@@ -338,16 +428,25 @@ export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pol
     if (w <= 0n) throw new Refusal(503, 'the relay cannot price the LP just now');
     return w;
   };
+  // which boxes are owed a completion with no tip: asked of the chain through the relay's own reads, which exist only once the relay does
+  let owed = null;
+  const free = { owed: async (q) => (owed ? owed(q) : false), sent: (q) => owed?.sent(q) };
   const handler = makeBoxRelay({
-    env, rpc, now, pollMs, log, send, envPrefix: 'TIDE_MOVE', prefix: '/tide-move', boxes, assets: [1n, 2n, 3n, 4n], weiPerOf,
+    env, rpc, now, pollMs, log, send, free, envPrefix: 'TIDE_MOVE', prefix: '/tide-move', boxes, assets: [1n, 2n, 3n, 4n], weiPerOf,
     quoteGas: QUOTE_GAS, maxGas: MAX_GAS, routes: TIDE_CARRIED, quotePaths: { quote: 1n, 'quote-2': 2n, 'quote-3': 3n, 'quote-4': 4n }, assetWords: 'SPX/ETH LP, PEPE/ETH LP, BOLD and TAC/ETH LP',
     publicFallback: false,   // a stalled completion is re-sent privately or expires: it is never offered to the public mempool
   });
   if (!handler) return null;
+  const logUrls = String(env.TIDE_MOVE_LOG_URLS || LOG_URLS).split(',').map((u) => u.trim()).filter(Boolean);
+  const freePerDay = env.TIDE_MOVE_FREE_PER_DAY === undefined || env.TIDE_MOVE_FREE_PER_DAY === '' ? FREE_PER_DAY : Number(env.TIDE_MOVE_FREE_PER_DAY);
+  if (freePerDay > 0) {
+    owed = makeOwed({ own: handler.own, boxes, relay: handler.relay, now, perDay: freePerDay, log, logs: logs || (rpc ? null : logReader(logUrls)) });
+    owed.pass();
+    const t = setInterval(() => { owed.pass(); }, FREE_SCAN_MS); t.unref?.(); handler.stopOwed = () => clearInterval(t);
+  }
   const again = env.TIDE_MOVE_RECLAIM_MS === undefined || env.TIDE_MOVE_RECLAIM_MS === '' ? RECLAIM_MS : Number(env.TIDE_MOVE_RECLAIM_MS);
   if (again > 0) {
-    const urls = String(env.TIDE_MOVE_LOG_URLS || LOG_URLS).split(',').map((u) => u.trim()).filter(Boolean);
-    handler.reclaim = makeReclaimer({ own: handler.own, boxes, now, log, logs: logs || (rpc ? null : logReader(urls)), perDay: Number(env.TIDE_MOVE_RECLAIMS_PER_DAY || RECLAIMS_PER_DAY) });
+    handler.reclaim = makeReclaimer({ own: handler.own, boxes, now, log, logs: logs || (rpc ? null : logReader(logUrls)), perDay: Number(env.TIDE_MOVE_RECLAIMS_PER_DAY || RECLAIMS_PER_DAY) });
     const t = setInterval(() => { handler.reclaim(); }, again); t.unref?.(); handler.stopReclaim = () => clearInterval(t);
   }
   const zap = String(env.TIDE_MOVE_ZAP || '').trim().toLowerCase();

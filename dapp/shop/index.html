@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=98034a47">
+<link rel="modulepreload" href="/shop/app.js?cb=a39a651e">
 <link rel="modulepreload" href="/trade/connect.js?cb=3320f6be">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,15 +45,15 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=611b0599">
-<link rel="modulepreload" href="/shop/cards.js?cb=5c2e0a14">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=c3070dff">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=1b941581">
+<link rel="modulepreload" href="/shop/cards.js?cb=b84494a0">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=221411b0">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/shop/offers.js?cb=ebd435cc">
-<link rel="modulepreload" href="/shop/market.js?cb=920f758a">
+<link rel="modulepreload" href="/shop/market.js?cb=347eed53">
 <link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
-<link rel="modulepreload" href="/shop/book-core.js?cb=f5d27e9a">
+<link rel="modulepreload" href="/shop/book-core.js?cb=ad0114f0">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -231,7 +231,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @media (max-width: 720px) { #cards, #mine { --tile: var(--card); margin-inline: calc(-1 * max(16px, env(safe-area-inset-left))); padding: 12px 16px 24px; border: 0; border-radius: 0 !important; background: var(--paper); } }
 #cards .hint, #mine .hint, .cmodal .hint { font-size: 13px; }
 #cards > .cdone:empty, #cards > .cfoot:empty { display: none; }
-.btn .lk, .linkbtn .lk, .seg .lk, .path .lk { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.btn .shd, .linkbtn .shd, .seg .shd, .path .shd { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .btn small { font-size: 12.5px; font-weight: 400; opacity: .78; } .btn small .tk { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; margin-right: 3px; }
 
 /* a few choices side by side */
@@ -311,6 +311,22 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
   .ctools .btn { gap: 6px; padding: 4px 12px; } .ctools .btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .csort select { width: 44px; padding: 0; color: transparent; } .csort select option { color: var(--ink); background: var(--card); } .csort::after { display: none; } .csort .ic { display: block; position: absolute; inset: 0; margin: auto; pointer-events: none; }
 }
+/* which cards (the ones for sale, or every card of the collection), how large the tiles are, and the way into the viewer: on the tools' own line where there is room,
+   the last two under it at its right end where there is not; on a phone the choice of cards has a line to itself and the size is one button that steps through the three */
+.ctools { flex-wrap: wrap; }
+.csearch { order: 1; flex: 1 1 200px; } .cscope { order: 2; } #cfbtn { order: 3; } .csort { order: 4; } .cend { order: 5; display: flex; gap: 8px; margin-left: auto; }
+.csearch input, .csearch input::placeholder { text-overflow: ellipsis; }
+.ctools .seg { flex: none; align-self: center; border-radius: 11px; } .ctools .seg[hidden] { display: none; } .ctools .seg button { min-height: 36px; }
+.cscope small { font-size: 12px; font-weight: 400; opacity: .75; }
+.csize button { padding: 3px 9px; } .csize .ic { width: 16px; height: 16px; }
+.ctools #cshow:disabled { opacity: .5; cursor: default; }
+@container shop (max-width: 560px) {
+  .ctools { gap: 6px; } .csearch { flex-basis: 110px; } .cend { gap: 6px; }
+  .ctools .cscope { order: 9; flex: 1 1 100%; display: grid; } .ctools .cscope button { min-height: 38px; }
+  .csize { padding: 0; background: none; } .csize button[aria-pressed="false"] { display: none; }
+  .ctools .csize button { width: 44px; min-height: 42px; padding: 0; border: 1px solid var(--hair-2); border-radius: 11px; background: var(--field); box-shadow: none; color: var(--ink); }
+  .ctools #cshow { width: 44px; padding: 0; }
+}
 @container shop (min-width: 561px) { #cfbtn .ic { display: none; } }
 .cfilt { display: grid; gap: 12px; margin: 10px 0 0; padding: 14px 16px; border: 1px solid var(--hair); border-radius: 14px; } .cfilt[hidden] { display: none; }
 .cfilt .hint { margin: 0; }
@@ -343,7 +359,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .cprices { display: grid; gap: 3px; min-width: 0; }
 .cprice { min-width: 0; font-weight: 600; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; } .cprice .tk { margin-right: 5px; } .cprice.q { font-weight: 400; color: var(--mute); }
 .usd { font-style: normal; font-size: 12.5px; font-weight: 400; color: var(--mute); } .crow .usd { display: block; }
-.cbuy { flex: none; } .cbuy .btn { width: auto; min-height: 34px; margin: 0; padding: 4px 14px; gap: 5px; border-radius: 999px; font-size: 13.5px; } .cbuy .btn[data-call] { padding-inline: 11px; font-size: 12.5px; } .cbuy .lk { width: 13px; height: 13px; }
+.cbuy { flex: none; } .cbuy .btn { width: auto; min-height: 34px; margin: 0; padding: 4px 14px; gap: 5px; border-radius: 999px; font-size: 13.5px; } .cbuy .btn[data-call] { padding-inline: 11px; font-size: 12.5px; } .cbuy .shd { width: 13px; height: 13px; }
 @media (pointer: coarse) { .cbuy .btn { min-height: 38px; } }
 @media (max-width: 720px) { .cname { display: grid; gap: 0; padding: 9px 11px 0; } .cname > .cmeta { min-height: 21px; } .crow { gap: 6px; padding: 4px 11px 11px; } .cbuy .btn { padding-inline: 13px; } .cflags { padding: 0 11px 10px; } }
 @media (hover: hover) { .card:hover .cbuy .btn:not(:disabled) { background: var(--ink); color: var(--card); border-color: var(--ink); } }
@@ -353,6 +369,17 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .card > .cnote { margin: 0 12px 12px; }
 .cards.sk .cname b, .cards.sk .cprice { width: 60%; height: 1.2em; border-radius: 5px; background: var(--skel); } .cards.sk .btn { width: 54px; border-color: var(--hair); }
 .cmore { display: grid; justify-items: center; margin: 18px 0 0; } .cmore:empty { display: none; } .cmore .btn, .feed + .btn { width: auto; min-width: 200px; }
+/* the tiles' size: large (a picture a row on a phone, its name set as a gallery sets a title), the usual, or small: a wall of pictures, each with its price as a tag */
+.cards.sz-l { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+.cards.sz-s { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; }
+@media (max-width: 720px) { .cards.sz-l { grid-template-columns: minmax(0, 1fr); gap: 14px; } .cards.sz-s { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 5px; } }
+.sz-l .cname { align-items: center; padding: 14px 16px 0; } .sz-l .cname b, .sz-l .cnamebtn { font: 400 25px/1.15 var(--serif); letter-spacing: -.005em; } .sz-l .crow { padding: 8px 16px 16px; } .sz-l .cprice { font-size: 17px; }
+.sz-l .cbuy .btn { min-height: 40px; padding-inline: 20px; font-size: 14.5px; } .sz-l .cflags { padding: 0 16px 14px; } .sz-l .card { border-radius: 16px; }
+.sz-s .card { border-radius: 9px; } .sz-s .cname, .sz-s .crow, .sz-s .cflags { display: none; } .sz-s .artlink:focus-visible { border-radius: 8px; }
+.artlink { position: relative; } .ctag { display: none; }
+.sz-s .ctag { display: block; position: absolute; left: 4px; bottom: 4px; max-width: calc(100% - 8px); padding: 1px 6px; border-radius: 6px; background: rgba(10,10,10,.74); color: #f4efe6; font: 500 11px/1.55 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.card.bare .cprice.q { font-size: 13.5px; }
+@media (hover: hover) { .card { transition: border-color .15s, box-shadow .2s ease; } .card:hover { box-shadow: 0 16px 30px -22px color-mix(in srgb, var(--ink) 60%, transparent); } }
 .cn .cnote { margin-top: 14px; }
 .cnote { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--ink) 5%, transparent); overflow-wrap: anywhere; } .cnote:empty { display: none; } .cnote.bad { color: var(--warn); } .cnote.ok { color: var(--ok); } .cnote a { color: inherit; }
 .bought { margin: 0 0 14px; padding: 13px 16px; border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--ok) 9%, transparent); } .bought p { margin: 0; overflow-wrap: anywhere; } .bought:focus { outline: none; }
@@ -427,7 +454,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .payways { display: grid; gap: 8px; margin: 12px 0 0; }
 .way { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border: 1px solid var(--hair-2); border-radius: 12px; cursor: pointer; } .way:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .way input { margin: 0; accent-color: var(--ink); } .way .wico { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); } .way .wico .tk { width: 19px; height: 19px; margin: 0; }
-.tk.lock { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; border-radius: 0; }
+.tk.shield { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; border-radius: 0; }
 .wico-chain { position: relative; display: grid; place-items: center; } .wico-badge { position: absolute; right: -8px; bottom: -8px; width: 14px; height: 14px; padding: 2px; border-radius: 999px; background: var(--card); fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .way .wtx { display: grid; gap: 1px; min-width: 0; flex: 1; } .way b { font-weight: 500; } .way small { font-size: 12.5px; line-height: 1.45; color: var(--mute); } .way .wamt { display: flex; align-items: center; gap: 5px; flex: none; font-weight: 600; white-space: nowrap; } .way .wamt .tk { width: 15px; height: 15px; margin: 0; }
 .way .best { justify-self: start; padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); font-style: normal; font-size: 12px; font-weight: 500; }
@@ -435,7 +462,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .path { list-style: none; display: grid; gap: 0; margin: 14px 0 0; padding: 0; }
 .path li { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 0 0 9px 24px; font-size: 13px; } .path li:last-child { padding-bottom: 0; }
 .path li::before { content: ''; position: absolute; left: 4px; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 30%, transparent); } .path li:not(:last-child)::after { content: ''; position: absolute; left: 8px; top: 16px; bottom: -3px; width: 1px; background: var(--hair-2); }
-.path .hid::before { background: var(--ok); } .path b { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; } .path small { font-size: 12.5px; color: var(--mute); } .path .hid small { color: var(--ok); } .path .lk { width: 13px; height: 13px; }
+.path .hid::before { background: var(--ok); } .path b { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; } .path small { font-size: 12.5px; color: var(--mute); } .path .hid small { color: var(--ok); } .path .shd { width: 13px; height: 13px; }
 .tonote { margin: 6px 0 0; font-size: 13px; color: var(--mute); } .tonote:empty { display: none; } .tonote.bad { color: var(--warn); }
 .stepper { list-style: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin: 16px 0 0; padding: 0; font-size: 12.5px; line-height: 1.35; color: var(--mute); } .stepper li { padding-top: 8px; border-top: 3px solid var(--hair-2); } .stepper li.did { border-color: var(--ok); } .stepper li.on { border-color: var(--ink); color: var(--ink); font-weight: 500; }
 .payrow { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 14px; } .payrow .linkbtn { justify-self: center; }
@@ -482,6 +509,54 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
   html.cm-open #hw { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .cmodal.opening > .cm, .art.wait, .cm-traits.wait .tr { animation: none; } .artlink .art, img.art.fade { transition: none; } }
+/* a card's picture on its page is the way into the viewer */
+.cm-zoom { position: relative; display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.cm-zoom:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 14px; }
+.cm-zoom i { position: absolute; right: 10px; bottom: 10px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; background: rgba(10,10,10,.62); color: #f4efe6; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.cm-zoom i svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) { .cm-zoom:hover i, .cm-zoom:focus-visible i { opacity: 1; } } @media (hover: none) { .cm-zoom i { opacity: .92; } }
+
+/* ── the viewer (shop/viewer.js): one card's picture as large as the window allows, on a dark ground in either theme, and its label beside it as a gallery labels a work ── */
+.gv { --paper: #0B0B0C; --card: #17181B; --field: #111214; --ink: #ECE9E1; --mute: #9C9A93; --hair: rgba(236,233,225,.11); --hair-2: rgba(236,233,225,.26); --skel: rgba(236,233,225,.07);
+  position: fixed; inset: 0; z-index: 900; display: grid; grid-template: "bar bar" auto "stage label" minmax(0, 1fr) / minmax(0, 1fr) minmax(280px, 350px); background: var(--paper); color: var(--ink); font: 400 14px/1.5 var(--sans); letter-spacing: 0; overscroll-behavior: contain; }
+.gv[hidden] { display: none; } .gv:focus { outline: none; } html.gv-open { overflow: hidden; } html.gv-open #hw { display: none; }
+.gv-prog { position: absolute; inset: 0 0 auto; height: 2px; } .gv-prog i { display: block; width: 0; height: 100%; background: var(--orange); }
+.gv.playing .gv-prog i { animation: gvprog 5s linear forwards; } @keyframes gvprog { to { width: 100%; } }
+.gv-bar { grid-area: bar; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 16px 20px 0 26px; }
+.gv-count { font-size: 13px; color: var(--mute); } .gv-tools { display: flex; gap: 8px; margin-left: auto; }
+/* (the keys that move through it, said once in the bar where a keyboard is likely: a wide window and a pointer that hovers) */
+.gv-keys { display: none; align-items: center; gap: 18px; margin-left: 22px; font-size: 12px; color: var(--mute); white-space: nowrap; } .gv-keys > span { display: inline-flex; align-items: center; gap: 5px; } .gv-keys > span[hidden] { display: none; }
+.gv-keys kbd { min-width: 20px; padding: 1px 6px; border: 1px solid var(--hair-2); border-radius: 5px; font: 500 11px/1.5 var(--sans); color: var(--ink); text-align: center; opacity: .82; }
+@media (hover: hover) and (pointer: fine) and (min-width: 1040px) { .gv-keys { display: inline-flex; } }
+.gv-b { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--hair-2); border-radius: 999px; background: color-mix(in srgb, var(--paper) 72%, transparent); color: var(--ink); cursor: pointer; }
+.gv-b[hidden] { display: none; } .gv-b svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } .gv-b[data-gv="play"][aria-pressed="false"] svg { fill: currentColor; stroke-width: 1.4; }
+.gv-b:focus-visible, .gv .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (hover: hover) { .gv-b:hover { border-color: var(--ink); } }
+.gv-stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; padding: 20px 70px 30px; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.gv-pic { position: relative; width: 100%; height: 100%; container-type: size; }
+.gv-f { position: absolute; inset: 0; display: grid; place-items: center; animation: gvin .3s ease both; } .gv-f.out { animation: gvout .3s ease both; }
+@keyframes gvin { from { opacity: 0; } } @keyframes gvout { to { opacity: 0; } }
+.gv-f .art { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); aspect-ratio: auto; object-fit: contain; border-radius: 3px; }
+.gv-f img.art { background: none; } .gv-f img.art:not([src^="data:image/svg"]) { width: min(100cqw, 528px); height: auto; max-height: 100cqh; image-rendering: auto; }      /* (a small picture made by our server is not blown up past three times its size) */
+.gv-step { position: absolute; top: 50%; z-index: 2; margin-top: -20px; } .gv-step[data-gv="prev"] { left: 16px; } .gv-step[data-gv="next"] { right: 16px; }
+.gv-label { grid-area: label; align-self: end; min-width: 0; max-height: 100%; overflow-y: auto; padding: 0 30px 34px 2px; scrollbar-width: thin; }
+.gv-kind { margin: 0; font-size: 11.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--mute); }
+.gv-name { margin: 6px 0 0; font: 400 46px/1.02 var(--serif); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.gv-rank { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 10px 0 0; font-size: 13.5px; color: var(--mute); } .gv-rank span { padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, var(--orange) 24%, transparent); color: var(--ink); font-size: 12.5px; }
+.gv-traits { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 18px 0 0; padding: 16px 0 0; border-top: 1px solid var(--hair); } .gv-traits div { min-width: 0; } .gv-traits dt { font-size: 11.5px; color: var(--mute); } .gv-traits dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+.gv-traits.wait i { display: block; height: 34px; border-radius: 6px; background: var(--skel); }
+.gv-sale { display: grid; gap: 4px; margin: 18px 0 0; padding: 16px 0 0; border-top: 1px solid var(--hair); } .gv-sale .cprice { font-size: 20px; } .gv-sale .cprice .tk { width: 18px; height: 18px; vertical-align: -2px; } .gv-sale .usd { display: inline; margin-left: 8px; font-size: 13.5px; } .gv-none { color: var(--mute); }
+.gv-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; } .gv-acts .btn { width: auto; min-height: 42px; margin: 0; padding: 4px 18px; border-radius: 999px; font-size: 14px; } .gv-acts .btn[data-gv="buy"] { min-width: 104px; }
+.gv-bar, .gv-step, .gv-acts { transition: opacity .3s; } .gv.idle { cursor: none; } .gv.idle .gv-bar, .gv.idle .gv-step, .gv.idle .gv-acts { opacity: 0; pointer-events: none; }
+@media (max-width: 860px), (orientation: portrait) {
+  .gv { grid-template: "bar" auto "stage" minmax(0, 1fr) "label" auto / minmax(0, 1fr); }
+  .gv-bar { padding: max(10px, env(safe-area-inset-top)) 12px 0 18px; } .gv-stage { padding: 10px 10px 6px; }
+  .gv-step { width: 38px; height: 38px; margin-top: -19px; } .gv-step[data-gv="prev"] { left: 6px; } .gv-step[data-gv="next"] { right: 6px; }
+  .gv-label { align-self: auto; max-height: 48dvh; padding: 8px 18px calc(18px + env(safe-area-inset-bottom)); } .gv-name { font-size: 34px; }
+  .gv-traits { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px 12px; margin-top: 14px; padding-top: 12px; } .gv-sale { margin-top: 14px; padding-top: 12px; } .gv-acts { margin-top: 12px; }
+}
+@media (max-width: 860px) and (max-height: 720px), (orientation: portrait) and (max-height: 720px) { .gv-traits { display: none; } }
+@media (prefers-reduced-motion: reduce) { .gv-f, .gv-f.out, .gv.playing .gv-prog i { animation: none; } }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -919,7 +994,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="ctools">
         <label class="csearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span class="sr">Search the cards</span><input id="cq" type="search" placeholder="Number, name or trait" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
         <button class="btn ghost" type="button" id="cfbtn" aria-expanded="false" aria-controls="cfilt"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg><span>Filters</span></button>
-        <span class="csort"><select id="csort" aria-label="Sort by"><option value="cheap">Price: low to high</option><option value="dear">Price: high to low</option><option value="rare">Rarest first</option><option value="new">Newest first</option><option value="soon">Ending soon</option></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/></svg></span>
+        <span class="csort"><select id="csort" aria-label="Sort by"><option value="cheap">Price: low to high</option><option value="dear">Price: high to low</option><option value="rare">Rarest first</option><option value="num">Number</option><option value="new">Newest first</option><option value="soon">Ending soon</option></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/></svg></span>
+        <div class="seg cscope" id="cscope" role="group" aria-label="Which cards" hidden></div>
+        <div class="cend"><div class="seg csize" id="csize" role="group" aria-label="Size of the pictures"><button type="button" data-size="l" aria-pressed="false" aria-label="Large pictures" title="Large"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.2"/></svg></button><button type="button" data-size="m" aria-pressed="true" aria-label="Medium pictures" title="Medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="4.5" width="6.2" height="6.2" rx="1.4"/><rect x="13.3" y="4.5" width="6.2" height="6.2" rx="1.4"/><rect x="4.5" y="13.3" width="6.2" height="6.2" rx="1.4"/><rect x="13.3" y="13.3" width="6.2" height="6.2" rx="1.4"/></svg></button><button type="button" data-size="s" aria-pressed="false" aria-label="Small pictures" title="Small"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 4.5h3.4v3.4H4.5zM10.3 4.5h3.4v3.4h-3.4zM16.1 4.5h3.4v3.4h-3.4zM4.5 10.3h3.4v3.4H4.5zM10.3 10.3h3.4v3.4h-3.4zM16.1 10.3h3.4v3.4h-3.4zM4.5 16.1h3.4v3.4H4.5zM10.3 16.1h3.4v3.4h-3.4zM16.1 16.1h3.4v3.4h-3.4z"/></svg></button></div>
+        <button class="btn ghost" type="button" id="cshow" title="Look through them one at a time, as large as the window allows" aria-label="Open the gallery view" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M3.5 15.5l4.6-4.2 3.8 3.4 2.9-2.4 5.7 4.6"/><circle cx="15.6" cy="9" r="1.3"/></svg><span>Gallery</span></button></div>
       </div>
       <div class="cfilt" id="cfilt" hidden></div>
       <div class="cview"><ul class="cards sk" aria-hidden="true"><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li><li class="card"><div class="art wait"></div><div class="cname"><b></b></div><div class="crow"><div class="cprices"><span class="cprice">&nbsp;</span><em class="usd">&nbsp;</em></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></div></li></ul></div>
@@ -953,12 +1031,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=98034a47"></script>
+<script type="module" src="/shop/app.js?cb=a39a651e"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">
 <link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/shop/book.js?cb=41c213ae">
+<link rel="modulepreload" href="/shop/book.js?cb=804750df">
 </template>
 <!-- warm:end -->
 </body>
