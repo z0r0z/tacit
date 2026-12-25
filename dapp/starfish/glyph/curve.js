@@ -1,8 +1,8 @@
 // The curve breaks. A curve trembles, cracks and bursts; the pieces fly apart, slow and hang in
 // the air, then pull together into the starfish. Nothing falls. The curve is y^2 = x^3 + 3.
 
-import { clamp01, ease, span, lin, mix, rnd, TAU, grain, project } from "/starfish/glyph/engine.js?cb=ab298180";
-import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=29820fb3";
+import { clamp01, ease, span, lin, mix, rnd, TAU, grain, project } from "/starfish/glyph/engine.js?cb=4917db72";
+import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=fc332d02";
 
 const T = 10.5, N = 2600, SHARDS = 44;
 const BOOM = 2.95, GATHER = 3.85, DRAG = 2.3;

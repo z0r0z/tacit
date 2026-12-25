@@ -2,14 +2,18 @@
 import { coin, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
 
 /* A solid coin of radius 100 with the same mark on both faces. The mark is read from a picture M x M, one pixel to a unit.
-   kind: one of coins.js's, in its one colour; or a painter (ctx, M) that draws a mark in its own colours on a clear ground. */
-const R = 100, HALF = 9, M = 200;
+   kind: one of coins.js's, in its one colour; or a painter (ctx, M) that draws a mark in its own colours on a clear ground, or that picture itself, M x M (an ImageData). */
+const R = 100, HALF = 9;
+export const M = 200;
 export function coinSolid(G, kind) {
-  const own = typeof kind === "function";
-  const c = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(M, M) : Object.assign(document.createElement("canvas"), { width: M, height: M });
-  const x = c.getContext("2d", { willReadFrequently: true });
-  if (own) kind(x, M); else coin(x, { grey: () => "rgb(0,0,0)", tint: () => "rgb(255,255,255)" }, M / 2, M / 2, R, kind);
-  const d = x.getImageData(0, 0, M, M).data, ink = own ? 0 : G.inkId(markRgb(kind));
+  const own = typeof kind !== "string";
+  const struck = () => {
+    const c = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(M, M) : Object.assign(document.createElement("canvas"), { width: M, height: M });
+    const x = c.getContext("2d", { willReadFrequently: true });
+    if (own) kind(x, M); else coin(x, { grey: () => "rgb(0,0,0)", tint: () => "rgb(255,255,255)" }, M / 2, M / 2, R, kind);
+    return x.getImageData(0, 0, M, M);
+  };
+  const d = (kind.data ? kind : struck()).data, ink = own ? 0 : G.inkId(markRgb(kind));
   return {
     bound: 102, slab: [-HALF - 1, HALF + 1], edge: false,
     /** Nearly all of what is seen of a coin is the flat of its face, and there it looks straight out. */

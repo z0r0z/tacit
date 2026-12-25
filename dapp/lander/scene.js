@@ -8,11 +8,11 @@
 //   5. a block closes round the bitcoin again, face by face, and stays behind on Bitcoin; what comes out of it wears a green band (txBTC)
 //   6. a rush of coins of every kind. Ours seals, and the seal spreads out from it until all of them are the same blank note (the txBTC pool, contracts/poolv2)
 // Everything is a pure function of the clock (and of `live`, the slow drift while nobody scrolls), so it plays backwards too.
-import { clamp01, ease, easeIn, easeOut, span, lin, mix, rnd, TAU, rotX, rotY, mul, project } from "/starfish/glyph/engine.js?cb=ab298180";
-import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=29820fb3";
+import { clamp01, ease, easeIn, easeOut, span, lin, mix, rnd, TAU, rotX, rotY, mul, project } from "/starfish/glyph/engine.js?cb=4917db72";
+import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=fc332d02";
 import { coin, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
 import { T, LEAD } from "/lander/clock.js?cb=223362fc";
-import { coinSolid } from "/lander/coin-solid.js?cb=ac633d01";
+import { coinSolid } from "/lander/coin-solid.js?cb=0e2f3ed0";
 
 const BTC = markRgb("btc"), ETH = markRgb("eth"), HELD = ["eth", "tac", "dai", "wsteth"], KINDS = ["btc", "eth", "tac", "btc", "dai", "eth", "wsteth"];
 const LENS = 420;
