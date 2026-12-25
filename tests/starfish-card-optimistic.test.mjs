@@ -35,6 +35,7 @@ Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'node', lan
 // Ethereum and the node: a quiet beta, a wallet that holds plenty of every coin, 1 wstETH = 1.2 ETH, a stablecoin at par less 0.014%
 const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
 const feeOf = (id) => ({ asset: id, pool: '250000000000', shares: '250000000000', depositFee: '10010011', least: '1000', tip: '10000000', fee: '10000000', cap: '1000000000000000', depositRoom: '1' });
+let noWsteth = false;   // the wallet holds plenty of every coin but this one
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   const json = (v, status = 200) => ({ ok: status < 300, status, headers: new Map(), json: async () => v, text: async () => JSON.stringify(v) });
@@ -51,7 +52,8 @@ globalThis.fetch = async (url, init = {}) => {
       const d = String(c.params[0].data);
       if (d.startsWith('0x20a67ade')) return word(BigInt('0x' + d.slice(-64)) * 12n * 10n ** 9n);                       // what that much wstETH costs, in wei
       if (d.startsWith('0x8f79306e')) return word(BigInt('0x' + d.slice(-64)) * 10n ** 12n * 99_986n / 100_000n);      // the DAI a 6-decimal coin buys
-      if (d.startsWith('0x70a08231')) return word(10n ** 24n);                                                         // balanceOf
+      if (d.startsWith('0xbae667bc')) return word(BigInt('0x' + d.slice(-64)));                                        // an asset's token: here, the asset's number
+      if (d.startsWith('0x70a08231')) return word(noWsteth && BigInt(c.params[0].to) === 4n ? 0n : 10n ** 24n);        // balanceOf
       return word(0);
     };
     const calls = Array.isArray(b) ? b : [b], out = calls.map((c) => ({ jsonrpc: '2.0', id: c.id, result: one(c) }));
@@ -310,6 +312,27 @@ test('each way of paying asks the wallet for the same deposit as before, and its
   assert.deepEqual([$('sfc-unit').textContent, document.querySelector('#sfc-coins [aria-checked="true"]').dataset.asset], ['wstETH', 'wsteth']);
   click(document.querySelector('#sf-card [data-tab="deposit"]'));
   asset('eth')();
+});
+
+test('a wallet with no wstETH of its own pays for it in ETH, typed as the ETH paid; a figure already typed as wstETH stays wstETH', async () => {
+  const on = (sel) => click(document.querySelector(`#sf-card ${sel}`)), at = () => [$('sfc-pay-name').textContent, $('sfc-amt-label').textContent, $('sfc-unit').textContent, $('sfc-amt').value];
+  noWsteth = true;
+  on('[data-asset="wsteth"]');
+  assert.deepEqual(at(), ['wstETH', 'You deposit', 'wstETH', ''], 'as last read, there is some');
+  type('2');   // typed before the wallet has been read again
+  await eventually(() => assert.equal($('sfc-pay-name').textContent, 'ETH'));
+  assert.deepEqual(at(), ['ETH', 'You get', 'wstETH', '2'], 'the 2 is still 2 wstETH, now bought with ETH');
+  on('[data-asset="eth"]'); on('[data-asset="wsteth"]');
+  assert.deepEqual(at(), ['ETH', 'You pay', 'ETH', ''], 'nothing typed: what is paid is asked for');
+  assert.equal(document.querySelector('#sfc-coins [aria-checked="true"]').dataset.asset, 'wsteth');
+  on('[data-pct="100"]');
+  assert.ok(Number($('sfc-amt').value) > 90, 'and Max is there, of the ETH');
+  // the person's own choice stands, whatever the wallet holds
+  on('[data-pay="token"]');
+  noWsteth = false;
+  await sleep(300);
+  assert.deepEqual(at(), ['wstETH', 'You deposit', 'wstETH', '']);
+  on('[data-asset="eth"]');
 });
 
 test('a pasted figure keeps its size: thousands are not read as decimals, and what cannot be read is not guessed', async () => {

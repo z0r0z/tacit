@@ -72,10 +72,12 @@ try {
   };
   const noteLine = async () => ({ bal: await txt('#sfc-bal'), combine: (await page.$('#sfc-combine:not([hidden])')) ? await txt('#sfc-combine') : '(hidden)' });
   const four = await refresh(async () => /4 notes/.test(await txt('#sfc-bal')));
+  check('where nothing is spent, the control is not shown', (await noteLine()).combine === '(hidden)');
+  await page.click('[data-tab="withdraw"]');
   const before = await noteLine();
   out(`[${el()}] BEFORE`, before);
   check('the card shows 4 notes next to the balance', four && /4 notes/.test(before.bal), before.bal);
-  check('the quiet control is shown with the split', /4 ETH notes: .*\+ 1 smaller\. One payment uses up to two\.\s*Combine notes$/.test(before.combine), before.combine);
+  check('on Withdraw the quiet control is shown with the split', /4 ETH notes: .*\+ 1 smaller\. One payment uses up to two\.\s*Combine notes$/.test(before.combine), before.combine);
   await page.screenshot({ path: K.W + '/combine-before.png', fullPage: true });
   const num = (s) => Number((s.match(/([\d.]+)\s*ETH/) || [])[1]);
   const balBefore = num(before.bal);

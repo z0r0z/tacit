@@ -136,6 +136,20 @@ t('USDS has no view: it is taken at par; paying with DAI itself, or another coin
   assert.equal($('sfc-pay-name').textContent, 'DAI');
   click(document.querySelector('[data-tab="send"]'));
   assert.equal($('sfc-pay').hidden, true, 'and there is nothing to pay with outside Deposit');
+  click(document.querySelector('[data-tab="deposit"]'));
+});
+
+t('TAC from V1 and a Tornado Cash note are ways of paying too: each has its own panel, and the coin itself, pressed in the tray, leaves it', () => {
+  const at = () => [$('sf-card').hasAttribute('data-move'), document.querySelector('#sfc-coins [aria-checked="true"]').dataset.asset, $('sfc-pay').hidden];
+  for (const [way, coin] of [['tac-v1', 'tac'], ['eth-tornado', 'eth']]) {
+    click(document.querySelector(`#sfc-coins [data-asset="${coin}"]`));
+    if (document.querySelector(`[data-asset="${way}"]`).hidden) continue;   // (not open in this build)
+    click(document.querySelector(`[data-asset="${way}"]`));
+    assert.deepEqual(at(), [true, coin, false], way);
+    click(document.querySelector(`#sfc-coins [data-asset="${coin}"]`));
+    assert.deepEqual(at(), [false, coin, false], `out of ${way}`);
+    assert.equal($('sfc-pay-name').textContent, coin.toUpperCase());
+  }
 });
 
 // the card keeps its own timers (balance and fee polling): end the process once the tests are done

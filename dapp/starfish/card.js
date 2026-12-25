@@ -683,7 +683,7 @@ function usePct(pct) {
   if (max == null) return;
   if (S.tab === 'deposit') {
     if (S.asset.id === 1) max -= GAS_ROOM;
-    // "Earn as wstETH" buys with ETH, up to about 1.5% over what is typed (the swap's 1% ceiling and the pool rate's room): Max leaves 2% for it
+    // ETH paid for wstETH buys it, up to about 1.5% over what is typed (the swap's 1% ceiling and the pool rate's room): Max leaves 2% for it
     if (zapping()) max = max * 100n / 102n;
     const room = zapping() ? null : roomFor(S.asset);
     if (room != null && max > room) max = room;
@@ -841,7 +841,8 @@ function swapsFetch() {
 }
 function renderSwaps() {
   const box = $('sfc-swaps'), rows = S.root ? S.swaps : [];
-  box.hidden = !S.root || S.tab !== 'withdraw' && !rows.length || S.tab === 'receive';
+  // (the coins that can go out as another one: DAI and wstETH)
+  box.hidden = !S.root || S.tab === 'receive' || !rows.length && !(S.tab === 'withdraw' && (S.asset.id === 3 || S.asset.id === 4));
   const tools = document.createElement('div');
   tools.className = 'sfc-swaps-tools';
   for (const [act, label] of [['recover', 'Recover swaps'], ['backup', 'Back up swaps'], ['restore', 'Restore a backup']]) { const b = document.createElement('button'); b.type = 'button'; b.dataset.swapTool = act; b.textContent = label; tools.append(b); }
@@ -1066,6 +1067,7 @@ function paintLine() {
     ? `<div><dt><button type="button" class="sfc-tip" data-tip="${esc(name)}" aria-expanded="${toldOf === name}">${esc(name)}</button></dt> <dd>${esc(value)}</dd> <dd class="more"${toldOf === name ? '' : ' hidden'}>${esc(more)}</dd></div>`
     : `<div><dt>${esc(name)}</dt> <dd>${esc(value)}</dd></div>`)).join('\n')}</dl>` : '') + notes.map((x) => `<p>${esc(x)}</p>`).join('\n');
   el.dataset.rows = S.tab === 'deposit' ? '4' : '3';
+  el.toggleAttribute('data-stop', typeof got === 'string');
   if (el.dataset.html === html) return;
   const on = el.contains(document.activeElement) ? document.activeElement.dataset.tip : null;
   el.dataset.html = html; el.innerHTML = html;
@@ -1222,7 +1224,11 @@ function paint() {
   if (canSwap()) {
     // Until the person picks, pay with ETH when the wallet holds none of the token: the deposit then just works.
     const tok = S.pub[`${S.address}:${S.asset.id}`];
-    if (S.payPicked !== S.asset.id && tok != null && S.payEth !== (tok === 0n)) { S.payEth = tok === 0n; S.swap = null; }
+    if (S.payPicked !== S.asset.id && tok != null && S.payEth !== (tok === 0n)) {
+      // ETH into wstETH opens on what is paid, as it does from the menu: Max and the wallet's balance go with it. A figure already typed was typed as wstETH, so it keeps that side.
+      if (tok === 0n && S.asset.id === 4 && !$('sfc-amt').value) payWith(true);
+      else { S.payEth = tok === 0n; S.swap = null; }
+    }
     priceSwap();
   }
   $('sfc-pay').hidden = t !== 'deposit';
@@ -1280,7 +1286,7 @@ function paint() {
   paintGift();
   if (held) { const moved = held.getBoundingClientRect().top - heldAt; if (Math.abs(moved) >= 1) scrollBy({ top: moved, behavior: 'instant' }); }
 }
-// A quiet line under the balances, only while the account holds more than two notes of the chosen asset (one spend draws on two).
+// A quiet line under the balance where notes are spent (Send and Withdraw), only while the account holds more than two of the chosen asset (one spend draws on two).
 const noteCount = (id) => Number(S.view?.noteCounts?.[id] || 0);
 // the rule, kept plain for the tests: the control shows only for more than two notes; the error carries the fix only for the wallet's own "no two cover it" refusal
 export const offersCombine = (counts, id) => Number(counts?.[id] || 0) > 2;
@@ -1295,7 +1301,7 @@ export const coverError = (n) => `You hold ${n} notes; one payment uses up to tw
 export const errorOffersCombine = (e, counts, id) => /not enough in two notes/i.test(String(e?.message || e)) && offersCombine(counts, id);
 function paintCombine() {
   const el = $('sfc-combine'), id = S.asset.id, n = S.root ? noteCount(id) : 0;
-  el.hidden = !(S.root && offersCombine(S.view?.noteCounts, id));
+  el.hidden = !(S.root && (S.tab === 'send' || S.tab === 'withdraw') && offersCombine(S.view?.noteCounts, id));
   if (el.hidden) return;
   $('sfc-combine-n').textContent = `${n} ${S.asset.symbol} notes: ${notesSplit(S.view?.noteSplit?.[id]).split}. One payment uses up to two.`;
   const b = el.querySelector('button');
@@ -1686,7 +1692,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const toolBtn = e.target.closest('[data-swap-tool]');
     if (toolBtn && !S.lock) swapTool(toolBtn.dataset.swapTool);
     // a coin of the tray, or a way of paying that has its own (a stablecoin into DAI, TAC from V1, a Tornado Cash note)
-    if (chip && !(chip.closest('#sfc-coins') && chip.dataset.asset === landing().key)) {
+    if (chip && !(chip.closest('#sfc-coins') && chip.dataset.asset === landing().key && !S.move)) {
       const k = chip.dataset.asset, sc = STABLE_PAY.find((p) => p.key === k), move = k === 'eth-tornado' ? 'tornado' : k === 'tac-v1';
       Object.assign(S, { move, asset: assetOf(sc ? 'dai' : move === 'tornado' ? 'eth' : move ? 'tac' : k), payStable: sc ? sc.key : null, payEth: false, payPicked: 0, yield: false, swap: null, stable: null, outStable: null, outQ: null });
       $('sfc-amt').value = '';

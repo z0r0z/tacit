@@ -21,6 +21,7 @@ const askYes = (text, opts) => {
 
 export const MOVE_BASE = 0x4d560000;
 export const TAC = 2, UNIT = 10n ** 10n;
+const NO_CAP = (1n << 64n) - 1n;   // a pool without a cap has this for one: there is no room to speak of
 export const TAC_TOKEN = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 export const LIVE = '0x00000000000a9147ffd8d41d152d730ca5f84e6c';
 const SEL = { balanceOf: '70a08231', owed: 'df18e047', pending: '1808eeb8', reclaim: '1daa57fb' };
@@ -281,7 +282,8 @@ export function mountMove(root, env) {
       }
       S.deposits = await pendingDeposits(m.env, S.used);
       const [fee, room, quote] = await Promise.all([readV2Fee().catch(() => null), tacRoom(m.env.read).catch(() => null), relayQuote().catch(() => null)]);
-      S.fee = fee; S.room = room?.room ?? S.room; S.quote = quote;
+      S.fee = fee; S.quote = quote;
+      if (room) S.room = room.cap === NO_CAP ? null : room.room;
       const mine = S.rec && S.used.find((b) => b.n === S.rec.n);
       if (mine && !(mine.held >= DUST) && mine.created) { writeLast(short, { n: mine.n, held: String(BigInt(S.rec.units) * UNIT), at: Date.now() }); writeRec(short, null); S.rec = null; S.done = true; }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
