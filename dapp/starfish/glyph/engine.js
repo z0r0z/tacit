@@ -34,21 +34,17 @@ export const hash2 = (a, b) => { let h = Math.imul(a, 374761393) ^ Math.imul(b, 
 export const rnd = (i, k = 0) => hash2(i + 1, k + 7) / 4294967295;
 export const TAU = Math.PI * 2;
 
+const corner = (h) => { h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+/** Smooth noise 0..1. It runs up to three times for every cell a solid lights, so a corner's three coordinates are multiplied out once and shared. */
 export function grain(x, y, z) {
   const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
   const fx = x - xi, fy = y - yi, fz = z - zi;
-  const at = (i, j, k) => {
-    let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(k, 2147483647);
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-  };
   const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), sz = fz * fz * (3 - 2 * fz);
-  const m = (a, b, v) => a + (b - a) * v;
-  return m(
-    m(m(at(xi, yi, zi), at(xi + 1, yi, zi), sx), m(at(xi, yi + 1, zi), at(xi + 1, yi + 1, zi), sx), sy),
-    m(m(at(xi, yi, zi + 1), at(xi + 1, yi, zi + 1), sx), m(at(xi, yi + 1, zi + 1), at(xi + 1, yi + 1, zi + 1), sx), sy),
-    sz,
-  );
+  const i0 = Math.imul(xi, 374761393), i1 = Math.imul(xi + 1, 374761393), j0 = Math.imul(yi, 668265263), j1 = Math.imul(yi + 1, 668265263), k0 = Math.imul(zi, 2147483647), k1 = Math.imul(zi + 1, 2147483647);
+  const a00 = corner(i0 ^ j0 ^ k0), a10 = corner(i0 ^ j1 ^ k0), a01 = corner(i0 ^ j0 ^ k1), a11 = corner(i0 ^ j1 ^ k1);
+  const b00 = a00 + (corner(i1 ^ j0 ^ k0) - a00) * sx, b10 = a10 + (corner(i1 ^ j1 ^ k0) - a10) * sx, b01 = a01 + (corner(i1 ^ j0 ^ k1) - a01) * sx, b11 = a11 + (corner(i1 ^ j1 ^ k1) - a11) * sx;
+  const c0 = b00 + (b10 - b00) * sy, c1 = b01 + (b11 - b01) * sy;
+  return c0 + (c1 - c0) * sz;
 }
 
 /* ---- rotations, as row-major 3 x 3 matrices taking the object's space into the view's ---- */
@@ -146,12 +142,16 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
     return i;
   };
   inkId(PAPER);
-  /** The ink for a painted pixel: grey paint is the neutral, coloured paint keeps its hue at full strength. */
+  /** The ink for a painted pixel: grey paint is the neutral, coloured paint keeps its hue at full strength, in steps of 8. Asked for every painted cell of a frame, so
+   *  an ink once made is found by its three steps (0 to 32 each) and not by its name. */
+  const paintIds = new Int16Array(33 * 33 * 33).fill(-1);
   const paintInk = (r, g, b) => {
     const hi = Math.max(r, g, b), lo = Math.min(r, g, b);
     if (hi - lo < 14) return 0;
-    const k = 255 / hi;
-    return inkId(`${(Math.round((r * k) / 8) * 8) | 0},${(Math.round((g * k) / 8) * 8) | 0},${(Math.round((b * k) / 8) * 8) | 0}`);
+    const k = 255 / hi, R = Math.round((r * k) / 8), Gr = Math.round((g * k) / 8), Bl = Math.round((b * k) / 8), at = (R * 33 + Gr) * 33 + Bl;
+    let id = paintIds[at];
+    if (id < 0) id = paintIds[at] = inkId(`${R * 8},${Gr * 8},${Bl * 8}`);
+    return id;
   };
   // an ink's 10 strengths, and the quiet field's (always the neutral)
   const INK_ALPHA = Array.from({ length: 10 }, (_, k) => +(0.3 + (0.7 * (k + 1)) / 10).toFixed(3));
@@ -162,10 +162,11 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
      one of 4 x 4 positions inside a pixel, and read back as how much of each pixel it covers. A frame
      lays its glyphs' tiles into one picture of its own (pix, below), at the nearest of those
      positions, so nothing is resampled; the browser gets that picture once, and draws only the real
-     text on top. Tiles are drawn the first time they are needed. */
-  let pix = null, pw = 0, ph = 0, px0 = 0, py0 = 0, px1 = 0, py1 = 0;
-  function makeAtlas(size) {
-    let k = 0, tw = 0, th = 0, ox = 0, oy = 0, sctx = null, tiles = [], slot = new Int32Array(0);
+     text on top. Tiles are drawn the first time they are needed, and so is a tile at one of the few
+     strengths there are: ready pixels, set down whole where nothing is there yet, which is nearly everywhere. */
+  let pix = null, pix32 = null, pw = 0, ph = 0, px0 = 0, py0 = 0, px1 = 0, py1 = 0;
+  function makeAtlas(size, strengths) {
+    let k = 0, row = 0, tw = 0, th = 0, ox = 0, oy = 0, sctx = null, tiles = [], slot = new Int32Array(0);
     function tile(key, ink, g, sx, sy) {
       if (!sctx) { sctx = makeCanvas(tw, th).getContext("2d", { willReadFrequently: true }); }
       sctx.clearRect(0, 0, tw, th);
@@ -175,29 +176,35 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
       const d = sctx.getImageData(0, 0, tw, th).data;
       let n = 0, x0 = tw, y0 = th, x1 = -1, y1 = -1;
       for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
-      const at = new Int32Array(n * 2), cov = new Float32Array(n);
+      const at = new Int32Array(n), cov = new Float32Array(n);
       for (let y = 0, i = 0, j = 0; y < th; y++) for (let x = 0; x < tw; x++, i += 4) {
         if (!d[i + 3]) continue;
-        at[j * 2] = x - ox; at[j * 2 + 1] = y - oy; cov[j] = d[i + 3] / 255; j++;
+        at[j] = (y - oy) * pw + x - ox; cov[j] = d[i + 3] / 255; j++;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       }
       const [r, gg, b] = inks[ink].split(",").map(Number);
-      const t = { at, cov, n, r, g: gg, b, x0: x0 - ox, y0: y0 - oy, x1: x1 - ox, y1: y1 - oy };
+      const t = { at, cov, n, r, g: gg, b, x0: x0 - ox, y0: y0 - oy, x1: x1 - ox, y1: y1 - oy, ready: new Array(strengths.length).fill(null) };
       tiles.push(t);
       slot[key] = tiles.length;
       return t;
     }
+    /** A tile's pixels at one strength. */
+    function readyAt(t, level) {
+      const bytes = new Uint8ClampedArray(t.n * 4), a = strengths[level];
+      for (let j = 0, o = 0; j < t.n; j++, o += 4) { bytes[o] = t.r; bytes[o + 1] = t.g; bytes[o + 2] = t.b; bytes[o + 3] = t.cov[j] * a * 255 + 0.5; }
+      return (t.ready[level] = new Uint32Array(bytes.buffer));
+    }
     return {
-      /** Ready for a canvas scale (device pixels to a stage unit); a new one throws the old tiles away. */
+      /** Ready for a canvas scale (device pixels to a stage unit) and width (a tile's pixels are kept as places in the picture); a new one throws the old tiles away. */
       scale(nk) {
-        if (nk === k) return;
-        k = nk;
+        if (nk === k && row === pw) return;
+        k = nk; row = pw;
         const p = size * k;
         tw = Math.ceil(p * 0.8) + 6; th = Math.ceil(p * 1.5) + 6; ox = tw >> 1; oy = th >> 1;
         sctx = null; tiles = []; slot = new Int32Array(0);
       },
-      /** Glyph g of the ramp in ink `ink` at strength a (0..1), its middle at device pixel (X, Y), into pix. */
-      put(ink, g, X, Y, a) {
+      /** Glyph g of the ramp in ink `ink` at one of the strengths, its middle at device pixel (X, Y), into pix. */
+      put(ink, g, X, Y, level) {
         let fx = Math.floor(X), fy = Math.floor(Y);
         let sx = ((X - fx) * 4 + 0.5) | 0, sy = ((Y - fy) * 4 + 0.5) | 0;
         if (sx === 4) { sx = 0; fx++; }
@@ -207,18 +214,22 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         const s = slot[key];
         const t = s ? tiles[s - 1] : tile(key, ink, g, sx, sy);
         if (!t.n) return;
-        const inside = fx + t.x0 >= 0 && fy + t.y0 >= 0 && fx + t.x1 < pw && fy + t.y1 < ph;
-        if (fx + t.x0 < px0) px0 = Math.max(0, fx + t.x0);
-        if (fy + t.y0 < py0) py0 = Math.max(0, fy + t.y0);
-        if (fx + t.x1 + 1 > px1) px1 = Math.min(pw, fx + t.x1 + 1);
-        if (fy + t.y1 + 1 > py1) py1 = Math.min(ph, fy + t.y1 + 1);
-        const at = t.at, cov = t.cov, R = t.r, G = t.g, B = t.b;
-        for (let j = 0; j < t.n; j++) {
-          const x = fx + at[j * 2], y = fy + at[j * 2 + 1];
-          if (!inside && (x < 0 || y < 0 || x >= pw || y >= ph)) continue;
-          const o = (y * pw + x) << 2, sa = cov[j] * a, da = pix[o + 3];
-          if (da === 0) { pix[o] = R; pix[o + 1] = G; pix[o + 2] = B; pix[o + 3] = sa * 255 + 0.5; continue; }
+        const l = fx + t.x0, u = fy + t.y0, r = fx + t.x1, b = fy + t.y1, inside = l >= 0 && u >= 0 && r < pw && b < ph;
+        if (!inside && (r < 0 || b < 0 || l >= pw || u >= ph)) return;
+        if (l < px0) px0 = Math.max(0, l);
+        if (u < py0) py0 = Math.max(0, u);
+        if (r >= px1) px1 = Math.min(pw, r + 1);
+        if (b >= py1) py1 = Math.min(ph, b + 1);
+        const at = t.at, ready = t.ready[level] || readyAt(t, level), cov = t.cov, a = strengths[level], R = t.r, G = t.g, B = t.b, n = t.n, from = fy * pw + fx;
+        for (let j = 0; j < n; j++) {
+          const q = from + at[j];
+          if (!inside) {      // a glyph across the picture's edge: only what is in it (its place in the picture says its row and column from its middle's)
+            const row0 = Math.floor((at[j] + ox) / pw), x = fx + at[j] - row0 * pw, y = fy + row0;
+            if (x < 0 || y < 0 || x >= pw || y >= ph) continue;
+          }
+          if (pix32[q] === 0) { pix32[q] = ready[j]; continue; }
           // over what is already there, as the canvas would lay one glyph over another
+          const o = q << 2, sa = cov[j] * a, da = pix[o + 3];
           const d = (da / 255) * (1 - sa), oa = sa + d, f = 1 / oa;
           pix[o] = (R * sa + pix[o] * d) * f + 0.5; pix[o + 1] = (G * sa + pix[o + 1] * d) * f + 0.5; pix[o + 2] = (B * sa + pix[o + 2] * d) * f + 0.5;
           pix[o + 3] = oa * 255 + 0.5;
@@ -226,7 +237,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
       },
     };
   }
-  const cellGlyphs = makeAtlas(gfont), fieldGlyphs = makeAtlas(13);
+  const cellGlyphs = makeAtlas(gfont, INK_ALPHA), fieldGlyphs = makeAtlas(13, FIELD_ALPHA);
   let image = null, under = null, lastBox = [0, 0, 0, 0];
 
   let scale = 1, dpr = 1;
@@ -306,6 +317,13 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
    *         (x0, y0, x1, y1, r0, r1). A cell outside every capsule is skipped without a ray.
    *   slab: [z0, z1], the solid's lowest and highest z in its own space: a ray is only walked between them.
    *   Both must never be too small. With neither, every cell in reach is traced, the whole way.
+   *   parts: with a hull, one part of the solid for each capsule: { far, lo, hi, on }. A part whose capsule's middle line is further than far[n] on the stage from a
+   *         cell does nothing to the skin that cell's ray can meet, and its own lowest and highest z are lo[n] and hi[n]. Before a ray is walked the parts that
+   *         count for it are put in `on` (bit n), for the sdf to measure those alone, and the ray is walked only between their own lowest and highest z.
+   *   normal(x, y, z, s): sets s.nx, s.ny, s.nz where the solid knows its own face, and says so; anywhere else four more distances find it.
+   *   edge: false for a solid whose shade never asks how edge on a point is.
+   *   flat: how many times thinner than its own maths the solid is front to back (its sdf is measured before it is squashed, then divided by this): a ray that is
+   *         not going straight through may take that much longer steps.
    */
   /* What the traced solids left in the cells, kept for each moment of a clip that loops (memo, below):
      the light, ink and grain of every cell a solid lit, in the order the solids were traced. A clip that
@@ -320,6 +338,27 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
   const SUN = [-0.5, 0.6, 0.62];
   // weave: what this solid's own rays found in a cell: 1 nothing there, 2 lit, 0 not asked or too dark to show
   const found = weave ? new Uint8Array(N) : null;
+  /* The stretch of a row that a capsule of the stage covers: x from ends[0] to ends[1], for the row at height y (none: ends[0] > ends[1]). A capsule is the two discs
+     at its ends and the two straight sides that touch both, so its stretch runs between the furthest of those on either hand. */
+  const ends = [0, 0];
+  function stretch(ax, ay, bx, by, ra, rb, y) {
+    let lo = 1e9, hi = -1e9;
+    const da = ra * ra - (y - ay) * (y - ay), db = rb * rb - (y - by) * (y - by);
+    if (da >= 0) { const w = Math.sqrt(da); lo = ax - w; hi = ax + w; }
+    if (db >= 0) { const w = Math.sqrt(db); if (bx - w < lo) lo = bx - w; if (bx + w > hi) hi = bx + w; }
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, rr = ra - rb;
+    if (l2 > rr * rr) {
+      const u = rr / l2, v = Math.sqrt(l2 - rr * rr) / l2;
+      for (let way = -1; way <= 1; way += 2) {
+        const nx = dx * u - dy * v * way, ny = dy * u + dx * v * way, y0 = ay + ny * ra, y1 = by + ny * rb;
+        if ((y - y0) * (y - y1) > 0 || y0 === y1) continue;
+        const x = ax + nx * ra + (bx + nx * rb - ax - nx * ra) * (y - y0) / (y1 - y0);
+        if (x < lo) lo = x; if (x > hi) hi = x;
+      }
+    }
+    ends[0] = lo; ends[1] = hi;
+  }
+  const reachable = new Uint8Array(gcols), counted = new Int32Array(gcols);      // for a row: the cells the hull covers, and the parts that count for each
   function solid(spec) {
     if ((spec.fade ?? 1) <= 0.01) return;
     if (memoKey === null || memoSolid >= 16) return trace(spec);
@@ -340,7 +379,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
     }
     rec = null;
   }
-  function trace({ sdf, view, bound, shade, fade = 1, gain = 1, drift = 0, loopDrift = 0, maxSteps = 96, hull = null, slab = null }) {
+  function trace({ sdf, view, bound, shade, fade = 1, gain = 1, drift = 0, loopDrift = 0, maxSteps = 96, hull = null, slab = null, parts = null, normal = null, edge = true, flat = 0 }) {
     const { m, cx, cy, scale: sc } = view;
     // the eye and the light, taken into the object's space (the inverse of m is its transpose)
     const ox = m[6] * CAM, oy = m[7] * CAM, oz = m[8] * CAM;
@@ -350,12 +389,26 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
     const reach = bound * sc * 1.16;
     const c0 = Math.max(C0, Math.floor((cx - reach) / gw)), c1 = Math.min(C1, Math.ceil((cx + reach) / gw));
     const r0 = Math.max(R0, Math.floor((cy - reach - gpad) / gh)), r1 = Math.min(R1, Math.ceil((cy + reach - gpad) / gh));
-    const H = cull ? hull : null, HN = H ? H.length : 0, Z = cull ? slab : null;
+    const H = cull ? hull : null, HN = H ? H.length : 0, Z = cull ? slab : null, PT = HN ? parts : null, layered = !!(Z || PT);
+    if (parts) parts.on = -1;                          // all of them
+    let z0 = Z ? Z[0] : 0, z1 = Z ? Z[1] : 0;
     const ballTerm = CAM * CAM - bound * bound, far = CAM + bound + 200;
     const w = loopDrift > 0 ? clamp01(drift / loopDrift) : 0;
     if (weave) for (let r = r0; r <= r1; r++) found.fill(0, r * gcols + c0, r * gcols + c1 + 1);
+    let last = 0;                                      // the parts the ray's layer was last worked out for
     for (let pass = weave ? 0 : 2; pass < (weave ? 2 : 3); pass++) for (let r = r0; r <= r1; r++) {
       const gy = gpad + (r + 0.5) * gh, v = -(gy - cy) / sc;
+      if (HN) {
+        reachable.fill(0, c0, c1 + 1);
+        if (PT) counted.fill(0, c0, c1 + 1);
+        for (let h = 0, n = 0; h < HN; h += 6, n++) {
+          stretch(H[h], H[h + 1], H[h + 2], H[h + 3], H[h + 4], H[h + 5], gy);
+          for (let c = Math.max(c0, Math.ceil(ends[0] / gw - 0.5)), e = Math.min(c1, Math.floor(ends[1] / gw - 0.5)); c <= e; c++) reachable[c] = 1;
+          if (!PT) continue;
+          stretch(H[h], H[h + 1], H[h + 2], H[h + 3], PT.far[n], PT.far[n], gy);
+          for (let c = Math.max(c0, Math.ceil(ends[0] / gw - 0.5)), e = Math.min(c1, Math.floor(ends[1] / gw - 0.5)); c <= e; c++) counted[c] |= 1 << n;
+        }
+      }
       for (let c = pass === 2 ? c0 : c0 + ((r + c0 + pass) & 1); c <= c1; c += pass === 2 ? 1 : 2) {
         const i = r * gcols + c;
         if (pass === 1 && r > r0 && r < r1 && c > c0 && c < c1) {
@@ -374,14 +427,11 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         if (pass === 0) found[i] = 1;
         const gx = (c + 0.5) * gw;
         if (HN) {
-          let near = false;
-          for (let h = 0; h < HN && !near; h += 6) {
-            const bx = H[h + 2] - H[h], by = H[h + 3] - H[h + 1], px = gx - H[h], py = gy - H[h + 1];
-            const len = bx * bx + by * by, q = len > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / len)) : 0;
-            const ex = px - bx * q, ey = py - by * q, rad = H[h + 4] + (H[h + 5] - H[h + 4]) * q;
-            near = ex * ex + ey * ey <= rad * rad;
+          if (!reachable[c]) continue;
+          if (PT && counted[c] !== last) {
+            last = PT.on = counted[c]; z0 = 1e9; z1 = -1e9;
+            for (let n = 0; n < HN / 6; n++) if (last >> n & 1) { if (PT.lo[n] < z0) z0 = PT.lo[n]; if (PT.hi[n] > z1) z1 = PT.hi[n]; }
           }
-          if (!near) continue;
         }
         const u = (gx - cx) / sc;
         const inv = 1 / Math.sqrt(u * u + v * v + CAM * CAM);
@@ -393,31 +443,33 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         const inside = along * along - ballTerm;
         if (inside < 0) continue;
         let at = -along - Math.sqrt(inside), end = far, kind = 0;
-        if (Z) {
+        if (layered) {
           // the ray comes into the solid's layer through one face and leaves through the other
-          if (dz > -1e-6 && dz < 1e-6) { if (oz < Z[0] || oz > Z[1]) continue; }
+          if (dz > -1e-6 && dz < 1e-6) { if (oz < z0 || oz > z1) continue; }
           else {
-            const ta = (Z[0] - oz) / dz, tb = (Z[1] - oz) / dz;
+            const ta = (z0 - oz) / dz, tb = (z1 - oz) / dz;
             if (ta < tb) { if (ta > at) at = ta; if (tb < end) end = tb; } else { if (tb > at) at = tb; if (ta < end) end = ta; }
             if (at >= end) continue;
           }
         }
+        const stride = flat ? flat / Math.sqrt(dx * dx + dy * dy + flat * flat * dz * dz) : 0.9;
         for (let step = 0; step < maxSteps && at < end; step++) {
           const d = sdf(ox + dx * at, oy + dy * at, oz + dz * at, hit);
           if (d < 1.1) { kind = hit.kind; break; }
-          at += d * 0.9;
+          at += d * stride;
         }
         if (!kind) continue;
         const px = (s.px = ox + dx * at), py = (s.py = oy + dy * at), pz = (s.pz = oz + dz * at);
         s.kind = kind; s.dx = dx; s.dy = dy; s.dz = dz;
-        const e = 2.4;
-        const a = sdf(px + e, py - e, pz - e, probe), b = sdf(px - e, py - e, pz + e, probe);
-        const cc = sdf(px - e, py + e, pz - e, probe), dd = sdf(px + e, py + e, pz + e, probe);
-        let nx = a - b - cc + dd, ny = -a - b + cc + dd, nz = -a + b - cc + dd;
-        const n = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
-        s.nx = nx *= n; s.ny = ny *= n; s.nz = nz *= n;
-        s.facing = Math.max(0, nx * s.lx + ny * s.ly + nz * s.lz);
-        s.edge = Math.pow(1 - Math.max(0, -(nx * dx + ny * dy + nz * dz)), 2.4);
+        if (normal === null || !normal(px, py, pz, s)) {
+          const e = 2.4;
+          const a = sdf(px + e, py - e, pz - e, probe), b = sdf(px - e, py - e, pz + e, probe);
+          const cc = sdf(px - e, py + e, pz - e, probe), dd = sdf(px + e, py + e, pz + e, probe);
+          const nx = a - b - cc + dd, ny = -a - b + cc + dd, nz = -a + b - cc + dd, n = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+          s.nx = nx * n; s.ny = ny * n; s.nz = nz * n;
+        }
+        s.facing = Math.max(0, s.nx * s.lx + s.ny * s.ly + s.nz * s.lz);
+        if (edge) s.edge = Math.pow(1 - Math.max(0, -(s.nx * dx + s.ny * dy + s.nz * dz)), 2.4);
         s.ink = 0;
         let light = shade(s, hit);
         // a grain fixed to the object and sliding down it; two copies are blended so the slide loops
@@ -464,11 +516,12 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
     const p1 = performance.now();
     if (opts.caption && scene.line) frame.text(scene.line, DW / 2, DH - 30, 15, 0.72);
 
-    const B = back.getImageData(C0, R0, WC, WR).data, F = front.getImageData(C0, R0, WC, WR).data;
-    cover.fill(0);
+    const B = back.getImageData(C0, R0, WC, WR).data, F = front.getImageData(C0, R0, WC, WR).data, B32 = new Uint32Array(B.buffer), F32 = new Uint32Array(F.buffer);
     const bucket = Math.floor(t / 0.15 + 1e-6);
     for (let r = R0, j = 0; r <= R1; r++) {
       for (let c = C0, i = r * gcols + C0; c <= C1; c++, i++, j += 4) {
+        // most cells of most frames are empty
+        if (B32[j >> 2] === 0 && F32[j >> 2] === 0 && sLight[i] === 0 && dLight[i] === 0) { outLight[i] = 0; outTop[i] = 0; continue; }
         let light = (Math.max(B[j], B[j + 1], B[j + 2]) / 255) * (B[j + 3] / 255);
         let ink = light > 0.04 ? paintInk(B[j], B[j + 1], B[j + 2]) : 0;
         let jit = (hash2(c, r) / 4294967295 - 0.5) * 2.2;
@@ -521,20 +574,21 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         if (q > occ[i]) occ[i] = q;
       }
     }
-    for (let r = R0; r <= R1; r++) {
+    // (how much of the quiet field's cells is covered: asked only where there is a field)
+    if (frame.fieldLevel > 0) { cover.fill(0); for (let r = R0; r <= R1; r++) {
       const fr = Math.min(FROWS - 1, Math.floor((gpad + r * gh) / FH)) * FCOLS;
       for (let c = C0, i = r * gcols + C0; c <= C1; c++, i++) {
         const v = outLight[i] > occ[i] ? outLight[i] : occ[i];
         if (v > 0.06) { const f = fr + Math.floor((c * gw) / FW); if (v > cover[f]) cover[f] = v; }
       }
-    }
+    } }
 
     const p2 = performance.now();
     // everything is copied in device pixels: (x, y) on the stage is (x + jolt - KX, y + jolt - KY) * k
     const k = dpr * scale, jx = frame.jolt[0] - KX, jy = frame.jolt[1] - KY;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (!image || image.width !== canvas.width || image.height !== canvas.height) { image = new ImageData(canvas.width, canvas.height); pix = image.data; pw = canvas.width; ph = canvas.height; lastBox = [0, 0, pw, ph]; }
-    else if (lastBox[2] > lastBox[0] && lastBox[3] > lastBox[1]) for (let y = lastBox[1]; y < lastBox[3]; y++) pix.fill(0, (y * pw + lastBox[0]) << 2, (y * pw + lastBox[2]) << 2);
+    if (!image || image.width !== canvas.width || image.height !== canvas.height) { image = new ImageData(canvas.width, canvas.height); pix = image.data; pix32 = new Uint32Array(pix.buffer); pw = canvas.width; ph = canvas.height; lastBox = [0, 0, pw, ph]; }
+    else if (lastBox[2] > lastBox[0] && lastBox[3] > lastBox[1]) for (let y = lastBox[1]; y < lastBox[3]; y++) pix32.fill(0, y * pw + lastBox[0], y * pw + lastBox[2]);
     if (clear) ctx.clearRect(0, 0, pw, ph);
     else { ctx.fillStyle = INK; ctx.fillRect(0, 0, pw, ph); }
     cellGlyphs.scale(k); fieldGlyphs.scale(k);
@@ -560,7 +614,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
           let g = h % 10;
           if (frame.shimmer > 0 && hash2(h, bucket) % 100 < 2) g = (g + 1) % 10;
           if (push > 0.2) g = Math.min(RAMP.length - 1, g + Math.round(push * 3));
-          fieldGlyphs.put(0, g, (x + jx) * k, (y + jy) * k, FIELD_ALPHA[Math.min(69, Math.round(a * 100))]);
+          fieldGlyphs.put(0, g, (x + jx) * k, (y + jy) * k, Math.min(69, Math.round(a * 100)));
         }
       }
     }
@@ -572,7 +626,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         const light = outLight[i];
         if (light < 0.06) continue;
         const g = Math.max(0, Math.min(RAMP.length - 1, Math.floor(light * RAMP.length + outJit[i])));
-        cellGlyphs.put(outInk[i], g, ((c + 0.5) * gw + outDx[i] + jx) * k, (y + outDy[i] + jy) * k, INK_ALPHA[Math.min(9, Math.floor(light * 10))]);
+        cellGlyphs.put(outInk[i], g, ((c + 0.5) * gw + outDx[i] + jx) * k, (y + outDy[i] + jy) * k, Math.min(9, Math.floor(light * 10)));
       }
     }
     // the sprites, each on its own grid
@@ -597,7 +651,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
           let jit = (hash2(c + P.seed * 131, r + P.seed * 17) / 4294967295 - 0.5) * 2.2;
           if (frame.shimmer > 0 && hash2(idx + P.seed * 977, bucket) / 4294967295 < 0.03 * frame.shimmer) jit += hash2(bucket, idx) & 1 ? 1 : -1;
           const g = Math.max(0, Math.min(RAMP.length - 1, Math.floor(light * RAMP.length + jit)));
-          cellGlyphs.put(sp.ink[idx], g, (gx + jx) * k, (gy + jy) * k, INK_ALPHA[Math.min(9, Math.floor(light * 10))]);
+          cellGlyphs.put(sp.ink[idx], g, (gx + jx) * k, (gy + jy) * k, Math.min(9, Math.floor(light * 10)));
         }
       }
     }

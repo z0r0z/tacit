@@ -131,6 +131,7 @@ function fakeChain({ code = '0x6001', quoteIn = 5_000_000_000n, per = 1_000_000n
       throw new Error('unexpected ' + m);
     },
     read: async (to, data) => {
+      if (code === '0x') { calls.push(['read', to, data]); return '0x'; }      // a call to an address with no code is answered with nothing
       calls.push(['read', to, data]);
       const s = data.slice(2, 10);
       if (s === sel.height || s === sel.state) return '0x' + word(height);
@@ -584,7 +585,7 @@ await check('before the contracts exist the page shows nothing new; once they ha
 await check('the liveness probe asks only the pool, never an account: its calls name no one', async () => {
   const c = fakeChain();
   await L.poolLive(c, dep, sel);
-  assert.deepEqual(c.calls.map((x) => x[0]), ['eth_getCode', 'read', 'read']);
+  assert.deepEqual(c.calls.map((x) => x[0]), ['read', 'read']);
   assert.ok(c.calls.every((x) => !JSON.stringify(x).includes(ME.slice(2))));
 });
 await check('nothing in the logic or the panel fetches on its own: every read is the page\'s private-route reader', () => {
@@ -657,6 +658,11 @@ await check('yield is read from Ethereum: the pair\'s value per LP token over a 
   const total = await L.poolTotal({ c: mk(), dep, slot: slots[1], sel });
   assert.equal(total.units, 6_000_000_000n); assert.equal(total.lp, 6_000_000_000n * 1_000_000n);
   assert.equal(total.worth.eth, total.lp * 2000n * 10n ** 18n / (3n * 10n ** 17n)); assert.equal(total.worth.token, total.lp * 10n ** 15n / (3n * 10n ** 17n));
+  // the time of each end of the window is asked of Multicall3 as of that block, 32 bytes, and then no whole block is read; it is the same rate
+  const timed = mk(), rpc0 = timed.rpc; calls.length = 0;
+  timed.rpc = async (m, p) => { if (m === 'eth_call' && /^0xca11bde0/i.test(p[0].to || '') && p[0].data === '0x0f28c97d') { calls.push(['time', p[1]]); return '0x' + word((p[1] === 'latest' ? HEAD : parseInt(p[1], 16)) * 12); } return rpc0(m, p); };
+  const same = await L.swapFeeApr({ c: timed, slot: slots[1], sel }); assert.equal(same.apr, got.apr); assert.equal(same.days, 7);
+  assert.equal(calls.filter((x) => x[0] === 'time').length, 2); assert.ok(!calls.some((x) => x[0] === 'eth_getBlockByNumber'), 'no whole block is read for its time');
   const empty = mk(); empty.read = async () => '0x' + word(0) + word(0);
   assert.deepEqual(await L.poolTotal({ c: empty, dep, slot: slots[1], sel }), { units: 0n, lp: 0n, worth: { token: 0n, eth: 0n } });
   void isq; void asks;

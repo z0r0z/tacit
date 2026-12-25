@@ -4,7 +4,7 @@
 // A send is: an address (checked here, mainnet only), an amount or Max, a fee rate (the explorers' estimates for the next block, about half an hour, about an
 // hour), then a review of exactly what will be signed, then the signature and the broadcast. No coin of a swap under way is spent, nor one a note may ride on.
 import { parseAddress, spendable, planSend, signSend, holdingOutpoints, outputScript, scriptHex, DUST, vsizeOf } from '/btc/send.js?cb=990d748a';
-import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
+import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=d4b2bf29';
 
 const SENT_KEY = 'tacit-btc-sent-v1:';
 const EXPLORER = 'https://mempool.space/tx/';

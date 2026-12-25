@@ -56,11 +56,17 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   function providerLabel() { const a = providers.find((p) => p.provider === currentProvider()); return a?.info?.name || 'Ethereum wallet'; }
 
   function derivationMsg() { return identityMessage({ netName }); }
+  // The curve's tables are built by its first use (about a tenth of a second on a phone). Done while the wallet's window is up, so that the signature
+  // coming back is not what waits for it.
+  let curved = false;
+  const warmCurve = () => { if (curved) return; curved = true; setTimeout(() => { try { secp.getPublicKey(new Uint8Array(32).fill(1), true); } catch { curved = false; } }, 60); };
   // One signature of the v2 message: its HMAC under the root's label, or a refusal for a signature that is not the account's, a high-s one or a short one.
   async function signV2Root({ provider, address, step, live }) {
     const msg = v2IdentityMessage({ netName });
     step('sign-v2', { of: 1 });
-    const sig = await provider.request({ method: 'personal_sign', params: ['0x' + bytesToHex(enc(msg)), '0x' + address] });
+    const asking = provider.request({ method: 'personal_sign', params: ['0x' + bytesToHex(enc(msg)), '0x' + address] });
+    warmCurve();
+    const sig = await asking;
     live();
     if (typeof sig !== 'string' || !sig.startsWith('0x')) throw new Error('wallet returned invalid signature for the v2 wallet');
     const b = hexToBytes(sig.slice(2));
@@ -264,8 +270,12 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     } catch { }
   }
 
-  async function connect({ pick } = {}) {
-    const c = await reach({ pick });
+  // `direct`: the one wallet this browser has is asked at once, with no choice between it and WalletConnect: for a page that offers WalletConnect
+  // beside its button, or after a refusal. `wc`: WalletConnect by name.
+  async function connect({ pick, direct = false, wc = false } = {}) {
+    hear();
+    const one = direct && !wc ? sole() : null;
+    const c = await reach(one?.info?.uuid && !one.provider.isWalletConnect ? { pick, uuid: one.info.uuid } : { pick, wc });
     use(c);
     return { provider: c.provider, address: c.address };
   }
@@ -384,7 +394,9 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     live();
     const msg = derivationMsg();
     step('sign', { of: anchored ? 1 : 2 });
-    const sig = await provider.request({ method: 'personal_sign', params: ['0x' + bytesToHex(enc(msg)), '0x' + address] });
+    const asking = provider.request({ method: 'personal_sign', params: ['0x' + bytesToHex(enc(msg)), '0x' + address] });
+    warmCurve();
+    const sig = await asking;
     live();
     if (early === STILL_READING && isContractCode(await reading)) throw new Error(CONTRACT_WALLET);
     if (typeof sig !== 'string' || !sig.startsWith('0x')) throw new Error('wallet returned invalid signature');

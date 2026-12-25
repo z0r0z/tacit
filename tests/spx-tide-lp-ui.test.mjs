@@ -3,7 +3,7 @@
 //   node tests/spx-tide-lp-ui.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { JSDOM } from 'jsdom';
+import { JSDOM } from './_jsdom.mjs';
 import * as L from '../dapp/spx/tide-lp.js';
 import * as deps from '../dapp/vendor/tacit-deps.min.js';
 
@@ -21,6 +21,8 @@ let yieldOn = false;   // when set, the chain answers the yield reads (a block n
 let failWith = null;   // set to an error: the quote read then fails with it
 let poolHeight = 0n, txStatus = '0x1';   // what `height()` answers, and what a deposit's receipt says
 const LPZAP = '0x' + 'a7'.repeat(20), HELD = 12_345_678n;
+const WALLET_SPX = 1_234_567_800_000n;   // 12,345.678 SPX in the connected account
+let walletEth = 2n * 10n ** 18n;
 const padA = (a) => word(BigInt(a));
 const wethFirst = (d) => BigInt(d.weth) < BigInt(d.slots[1].token);
 const chain = {
@@ -33,6 +35,7 @@ const chain = {
       const mine = { [sel.lpZapChain]: padA(T.TIDE.chain), [sel.lpZapAsset]: word(1), [sel.lpZapLp]: padA(T.TIDE.slots[1].pair), [sel.lpZapWrapper]: padA(T.TIDE.slots[1].wrapper), [sel.lpZapPermit2]: padA(L.PERMIT2) };
       if (mine[s]) return '0x' + mine[s];
     }
+    if (s === sel.balanceOf && to === T.TIDE.slots[1].token) { if (data.slice(34) !== ME.slice(2)) throw new Error('balance of the wrong account'); return '0x' + word(WALLET_SPX); }
     if (s === sel.balanceOf) { if (to !== T.TIDE.slots[1].pair || data.slice(34) !== ME.slice(2)) throw new Error('balance of the wrong account or token'); return '0x' + word(HELD); }
     if (s === sel.quoteInV2) { if (failWith) throw failWith; return '0x' + word(5_000_000_000n); }
     if (s === sel.lpPerUnit) return '0x' + word(1_000_000n);
@@ -55,6 +58,8 @@ const baseRpc = chain.rpc;
 const zapPays = (data) => { const amount = BigInt('0x' + data.slice(10, 74)), kind = BigInt('0x' + data.slice(74, 138)), all = 3n * 10n ** 21n; return '0x' + word(kind === 2n ? amount * 2n * 10n ** 15n / all : kind === 1n ? amount * 4000n * 10n ** 18n / all : amount / 10n ** 4n); };
 let quoteGate = null;   // while set, the zap's quote does not answer: the rate every figure is drawn in is still on its way
 chain.rpc = async (m, p) => {
+  if (m === 'eth_getBalance') { reads.push([m]); if (p[0] !== ME) throw new Error('balance of the wrong account'); return '0x' + walletEth.toString(16); }
+  if (m === 'eth_gasPrice') { reads.push([m]); return '0x' + (10n ** 10n).toString(16); }
   if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); if (quoteGate) await quoteGate; return zapPays(p[0].data); }
   if (!yieldOn && m === 'eth_blockNumber') { reads.push([m]); return '0x' + HEAD.toString(16); }
   if (!yieldOn && m === 'eth_getBlockByNumber') { reads.push([m]); return { timestamp: '0x' + (REF_TS + BigInt(p[0]) - REF).toString(16) }; }   // a block's time is fixed: 1 s a block from the reference block's
@@ -201,6 +206,32 @@ await check('paying in SPX takes the token\'s own decimals, and the approval is 
   assert.match(text(root), /Enter a number like 0\.1, with at most 8 decimals\./, 'and the reader is told why');
   for (const bad of ['abc', '1.5e3', '-1']) { type(input, bad); await sleep(500); await tick(); assert.match(text(root), /Enter a number like 0\.1/, bad); assert.equal(btn(root, 'ENTER THE POOL').disabled, true); }
   type(input, ''); await tick(); assert.ok(!/Enter a number/.test(text(root)), 'an empty field is not scolded');
+});
+await check('the wallet’s own balance of what is paid is on the form, and 25, 50 and 100% of it fill the amount', async () => {
+  const input = root.querySelector('input[aria-label="Amount to pay"]'), pane = input.closest('.tl-pane');
+  const have = () => { const p = pane.querySelector('.tl-have'); return p && !p.hidden ? p.textContent : ''; };
+  const row = () => pane.querySelector('.tl-pct'), share = (p) => [...row().querySelectorAll('button')].find((b) => b.textContent === `${p}%`);
+  const settle = async () => { await sleep(500); await tick(); };
+  choose('pay', 'token'); await tick();
+  assert.equal(have(), 'In your wallet: 12,345.67 SPX'); assert.equal(row().hidden, false);
+  share(25).click(); await settle();
+  assert.equal(input.value, '3086.4195'); assert.equal(share(25).getAttribute('aria-pressed'), 'true');
+  assert.match(text(pane), /YOU GET, AT LEAST/, 'a share asks for the quote as a typed amount does');
+  share(100).click(); await settle(); assert.equal(input.value, '12345.678', 'all of it, to the last unit');
+  type(input, '99999999'); await settle();
+  assert.equal(share(100).getAttribute('aria-pressed'), 'false');
+  assert.match(text(pane), /Your wallet holds less than that\./); assert.equal(btn(pane, 'ENTER THE POOL').disabled, true);
+  choose('pay', 'eth'); await tick();
+  assert.equal(have(), 'In your wallet: 2 ETH'); assert.equal(input.value, '');
+  share(50).click(); await settle(); assert.equal(input.value, '1');
+  share(100).click(); await settle(); assert.equal(input.value, '1.968', 'the gas of the deposit is kept back');
+  type(input, '1.99'); await settle(); assert.match(text(pane), /Keep a little ETH back for the gas of the deposit\./);
+  walletEth = 10n ** 14n; m.refresh(); await tick();
+  share(25).click(); await settle();
+  assert.equal(input.value, '0'); assert.match(text(pane), /Keep a little ETH back/, 'too little for the gas alone is said');
+  walletEth = 2n * 10n ** 18n;
+  signed = false; m.refresh(); await tick(); assert.equal(have(), ''); assert.equal(row().hidden, true); assert.doesNotMatch(text(pane), /In your wallet/);
+  signed = true; m.refresh(); await tick(); choose('pay', 'token'); await tick();
 });
 await check('LEAVE: the plan names the least and the payee, the box is the one worked out here, and LEAVE THE POOL sends the private exit to it', async () => {
   btn(root, 'EXIT').click(); await tick(); await tick();
@@ -373,6 +404,10 @@ await check('liquidity tokens already held: the option shows only when the deplo
   const [id, units, o] = calls.deposit.at(-1);
   assert.equal(id, 1); assert.equal(units, 12n); assert.deepEqual(o.pay, { kind: 'lp', amount: 12_000_000n, via: 'auto' }); assert.equal(o.timeoutMs, 1, 'the page does not block on the block');
   assert.match(calls.asked.at(-1), /^Enter the Tide Pool with your LP\.\n\nYou pay: 0\.000000000012 SPX\/ETH liquidity tokens, plus network gas\.\n\n[^\n]*no swap and no price[^\n]*\n\nSign a permit for exactly 0\.000000000012 SPX\/ETH liquidity tokens: the deposit zap may take that much from your wallet, once\. Signing sends nothing and costs no gas\.\n\nContinue\?$/is);
+  // a share of the tokens held fills the field; all of them is what an empty field already says
+  const lpShare = (p) => [...r1.querySelector('.tl-pct').querySelectorAll('button')].find((b) => b.textContent === `${p}%`);
+  lpShare(50).click(); await tick(); assert.equal(r1.querySelector('input[aria-label="Liquidity tokens to deposit"]').value, '0.000000000006172839');
+  lpShare(100).click(); await tick(); assert.equal(r1.querySelector('input[aria-label="Liquidity tokens to deposit"]').value, '');
   // typing less deposits less; typing more than is held is refused with the most that can go in, and nothing is sent
   const input = r1.querySelector('input[aria-label="Liquidity tokens to deposit"]');
   type(input, '0.000000000005'); await tick(); btn(r1, 'ENTER WITH MY LP').click(); await tick();
@@ -617,7 +652,7 @@ await check('SEND and EXIT say what is held, in SPX, where the amount is chosen;
 });
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
-  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));
+  assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getBalance', 'eth_gasPrice', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));
 });
 await check('each flow tells the animation what it is, so its words never call an exit or a send a deposit', () => {
   assert.ok(lunaKinds.has('join'), `kinds handed: ${[...lunaKinds].join(',')}`);

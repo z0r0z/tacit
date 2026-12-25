@@ -6,9 +6,9 @@
 // again. A box is its own deposit's refund address: a deposit no block takes in comes back to it. Nothing here uses the Tacit chain's migrate
 // operation or a move between Starfish deployments.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { apiFetch, walletRpcFetch } from '/private-route.js?cb=10220310';
+import { apiFetch, walletRpcFetch } from '/private-route.js?cb=f1dd6e36';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
+import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=d9b667d8';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
 import { earnControl } from '/starfish/wallet/points-link.js?cb=65fe3a01';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
@@ -21,6 +21,7 @@ const askYes = (text, opts) => {
 
 export const MOVE_BASE = 0x4d560000;
 export const TAC = 2, UNIT = 10n ** 10n;
+const NO_CAP = (1n << 64n) - 1n;   // a pool without a cap has this for one: there is no room to speak of
 export const TAC_TOKEN = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 export const LIVE = '0x00000000000a9147ffd8d41d152d730ca5f84e6c';
 const SEL = { balanceOf: '70a08231', owed: 'df18e047', pending: '1808eeb8', reclaim: '1daa57fb' };
@@ -281,7 +282,8 @@ export function mountMove(root, env) {
       }
       S.deposits = await pendingDeposits(m.env, S.used);
       const [fee, room, quote] = await Promise.all([readV2Fee().catch(() => null), tacRoom(m.env.read).catch(() => null), relayQuote().catch(() => null)]);
-      S.fee = fee; S.room = room?.room ?? S.room; S.quote = quote;
+      S.fee = fee; S.quote = quote;
+      if (room) S.room = room.cap === NO_CAP ? null : room.room;
       const mine = S.rec && S.used.find((b) => b.n === S.rec.n);
       if (mine && !(mine.held >= DUST) && mine.created) { writeLast(short, { n: mine.n, held: String(BigInt(S.rec.units) * UNIT), at: Date.now() }); writeRec(short, null); S.rec = null; S.done = true; }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
@@ -396,7 +398,7 @@ export function mountMove(root, env) {
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${show(d.units)} TAC`), steps(2),
           d.ready
             ? el('button', { type: 'button', disabled: S.busy, onclick: () => sendBack(d) }, 'Bring it back to my box')
-            : el('p', {}, 'A Starfish block takes it in, usually in 5 to 20 minutes. If none does in 7 days, it comes back to your box.')));
+            : el('p', {}, 'A Starfish block takes it in, usually in about 20 minutes. If none does in 7 days, it comes back to your box.')));
       }
       if (waiting) {
         const units = BigInt(waiting.units);
@@ -404,8 +406,8 @@ export function mountMove(root, env) {
         const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, pool ? 'Pay from the V1 DeFi pool' : 'Send from my Tacit wallet'), code = el('code', {}, '…'), earn = el('div', {});
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0, pool ? 'pool' : 'chain'), link, code, earn,
           el('p', {}, pool
-            ? 'The V1 DeFi pool opens on its Send tab with the payment filled in. Check the address, press Review, then Confirm and pay publicly, and come back: the rest happens by itself, usually in 5 to 20 minutes. Ethereum shows this box and the amount, not who paid.'
-            : 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually in 5 to 20 minutes.'),
+            ? 'The V1 DeFi pool opens on its Send tab with the payment filled in. Check the address, press Review, then Confirm and pay publicly, and come back: the rest happens by itself, usually within 40 minutes. Ethereum shows this box and the amount, not who paid.'
+            : 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually within 40 minutes.'),
           el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: () => { writeRec(S.short, null); S.rec = null; paint(); } }, 'Change the amount')));
         w.boxAt(MOVE_BASE + waiting.n, TAC).then((a) => {
           rememberQuiet(a);
