@@ -87,6 +87,8 @@ No endpoint is asked for code: everything the page runs is in the file. A leader
   sealed (AES-GCM, under a key made from your wallet's root) into one entry of the shared storage: a reload brings them back, and another page sees only
   ciphertext. Settings that decide whom to trust (endpoints, leaders) are not read back from shared storage. While another page holds a handle on this
   one (`window.opener`), no key is made and nothing is sealed.
+* **Light or dark.** The page follows your system until you press the button in the header. That choice is kept in this browser, on a shared origin too
+  (`tacit-v2-dapp-theme`): it is read back only as "light" or "dark" and decides nothing else.
 * **Backups.** "Disconnect and clear" with unfinished records saves them to a file first. Settings and swap records can be saved to files. The account
   itself needs only the wallet or the 24 words: balances are rebuilt from Ethereum.
 * The wallet does not run inside a frame, and a browser keeps its cryptography from a plain `http://` address on a network: use a file, localhost or https.
@@ -144,6 +146,7 @@ zap relies on the DEX pools it swaps through.
 * `src/rpc.js` a small JSON-RPC reader over the endpoint list, and a cross-checked read (`crossRead`).
 * `src/registry.js` reads the on-chain registry. `src/leaders.js` probes leaders and posts a spend to every leader that is on.
 * `src/lineage.js` which tacit.wei version serves the page, and whether this host is one to sign in on. `src/shared-store.js` private and shared origins.
+* `src/theme.js` the light or dark switch.
 * `src/phrase.js` the 24-word sign-in. `src/wc.js` WalletConnect. `src/review.js` the sheet that asks before anything is proven or sent.
 * `src/app.js` the tabs, Receive, Leaders, Force, Withdraw-as-stable and the verification badge.
 * `template.html`, `dapp.css` the page. `build.mjs` the build. `publish.mjs` copies the built file to the site's download folder.
