@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=c4ccf9ef">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=d7a2c848">
-<link rel="modulepreload" href="/front/main.js?cb=1de1a996">
+<link rel="modulepreload" href="/front/main.js?cb=53d4b9a4">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -108,9 +108,8 @@
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/bold/bold.js?cb=771ec505">
-<link rel="modulepreload" href="/spx/tide.js?cb=6d6bfc3e">
-<link rel="modulepreload" href="/private-route.js?cb=07942274">
+<link rel="modulepreload" href="/bold/bold.js?cb=d2782068">
+<link rel="modulepreload" href="/spx/tide.js?cb=f70ddf94">
 <link rel="modulepreload" href="/json-rpc.js?cb=03f17406">
 <link rel="modulepreload" href="/spx/tide-lp.js?cb=f214914c">
 <link rel="modulepreload" href="/pool-v2/root.js">
@@ -453,7 +452,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
    on something else the stand-in above shows until front/main.js draws that. Neither shows before the swap card's sheet, which dresses the card, is there: that sheet ends the wait
    (swap/card.css, last line), and so do three seconds without it. */
 html[data-hx-first="starfish"] #hx-body > .hx-sk { display: none; }
-html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > :not(.hx-sk, .hx-say) { display: none; }   /* (.hx-say: what front-guard.js says when the script does not come) */
+html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > :is(.hxd-h, .hx-b) { display: none; }      /* (the two by name: said as "all but the stand-in", taking the mark away styled the whole page again) */
 @keyframes hx-dress { from { visibility: hidden; } to { visibility: visible; } }
 #hx-body { animation: hx-dress 0s 3s backwards; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
@@ -3656,7 +3655,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=c4ccf9ef"></script>
-<script type="module" src="/front/main.js?cb=1de1a996"></script>
+<script type="module" src="/front/main.js?cb=53d4b9a4"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=2519f22d"></script>
 <script type="module" src="/front/coins.js?cb=e10067bb"></script>
