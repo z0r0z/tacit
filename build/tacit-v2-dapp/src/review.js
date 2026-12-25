@@ -30,7 +30,7 @@ export function review({ title, rows = [], note = '', ok = 'Confirm', cancel = '
     document.body.append(d);
     open = d;
     d.showModal();
-    yes.focus();
+    (danger ? no : yes).focus();   // Enter must not reset settings or post a spend the node refused
   });
 }
 

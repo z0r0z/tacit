@@ -449,7 +449,7 @@ export function mountApp(ctx) {
     const row = (title, stat, ok, text, act, label) => `<li class="lrow wk"><div class="wk-h"><div><b>${esc(title)}</b><p class="lstat"${ok ? ' data-ok="1"' : ''}>${esc(stat)}</p></div><button type="button" class="pill" data-wk="${act}">${esc(label)}</button></div><details class="wk-more"><summary>How it works</summary><p class="hint wk-t">${esc(text)}</p></details></li>`;
     paint(el, `<p class="hint">Tacit's servers are never needed to keep your money, or to get it out. Four ways, lightest first.</p><ul class="llist">`
       + row('Send to a different node', `${on.length ? `${on.length} leader${on.length === 1 ? '' : 's'} on` : 'No leader on'} · the house leader is ${house ? 'on' : 'off'}${others > 0 ? ' · you can send without it' : ''}`, others > 0, "Add any leader's address, one on this computer included. A spend goes to every leader you switch on.", 'leaders', 'Leaders')
-      + row('Post a spend yourself if leaders are down or won\'t take it', 'Posted straight to Ethereum', true, 'Press Send or Withdraw as usual. The page proves the spend on your device. If a leader refuses it, it offers to post the spend to Ethereum yourself at once. If no leader answers for about five minutes, it offers the same; so it does an hour after a leader took it and no block did. Block builders must then take it, in order.', 'force', 'Open')
+      + row('Post a spend yourself if leaders are down or won\'t take it', 'Straight from this page to Ethereum', true, 'Press Send or Withdraw as usual. The page proves the spend on your device. If a leader refuses it, it offers to post the spend to Ethereum yourself at once. If no leader answers for about five minutes, it offers the same; so it does an hour after a leader took it and no block did. Block builders must then take it, in order.', 'force', 'Open')
       + row('Emergency exit', WK.frozen == null ? 'Reading the chain…' : WK.frozen ? 'The chain is frozen: the exit is open' : 'The chain is running', WK.frozen === true, 'If a posted spend stays untaken for 30 days, anyone can freeze the chain. Then you commit a payout address, bind it after an hour and take your balance out after a day. The page asks the leaders for the frozen state and checks every answer against Ethereum. If none answers, it rebuilds that state on your device from the chain\'s own block records on Ethereum: slower, and it needs no leader at all.', 'exit', 'Open')
       + row('Your own Ethereum node', own ? 'Yours is first in the list' : "The page's own list is used", own, 'Put your node first and tick "Trust only my own node": the page then reads the chain from nothing else.', 'endpoints', 'Endpoints')
       + '</ul><p class="fine">With no leader, the exit reads every block of the chain from Ethereum (the first read takes a while) and needs your Ethereum endpoints to serve its logs. Anyone can run a leader: <a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md" target="_blank" rel="noopener noreferrer">the guide</a>.</p>');
@@ -496,8 +496,10 @@ export function mountApp(ctx) {
     const why = leaderRefusal(u, settings.leaders.map((l) => l.url));
     L.addErr = why;
     if (why) { renderLeaders(); $('l-url').value = u; $('l-url').focus(); return; }
-    settings.leaders = cleanLeaders([...settings.leaders, { url: u, name: '', on: true }]); saveLeaders(); renderLeaders(); check(u);
-    say(`Added and switched on: ${new URL(u).host}. Your spends now go to it as well.`);
+    settings.leaders = cleanLeaders([...settings.leaders, { url: u, name: '', on: true }]); saveLeaders(); renderLeaders();
+    const host = new URL(u).host;
+    say(`Added and switched on: ${host}. Checking that it answers…`);
+    check(u).then(() => say(L.stat[u]?.online ? `${host} answers. Your spends now go to it as well.` : `${host} did not answer as a Starfish leader. Switch it off unless you know it is one.`));
   });
 
   // ---- force ---------------------------------------------------------------------------------------------------------------------------------

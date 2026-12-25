@@ -146,6 +146,13 @@ globalThis.__tacitV2.routeFetch = async (url, init) => {
 };
 
 // ---- the wallet ---------------------------------------------------------------------------------------------------------------------------
+// Enter in the card's amount or recipient presses the button under it (it opens the review sheet, as a press does)
+$('card').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing || !e.target.matches?.('#v2-amount, #v2-recipient')) return;
+  e.preventDefault();
+  const b = document.querySelector(document.body.dataset.outOn ? '#card [data-out-go]' : '#card [data-v2-go]');
+  if (b && !b.disabled) b.click();
+});
 // WalletConnect sits in the wallet list next to the browser's own wallets; it reaches its relay only once picked
 const wc = makeWcProvider({ read: (m, p) => rpc(m, p), status: (t) => say(t) });
 // the relay's client rejects, with no one waiting, when its connection drops: the wallet row's own message says it, so the browser's console is not told it twice
