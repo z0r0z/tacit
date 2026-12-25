@@ -663,7 +663,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
 
 // The glyph layer (glyphs.js), drawn once the page is idle. A page works the same without it, and a failure to load it is ignored.
 (() => {
-  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js?cb=c5196f0b').then((g) => g.start(), () => {}));
+  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js?cb=523dbce5').then((g) => g.start(), () => {}));
   // The front page's field is part of its first look, so it starts as soon as the page is idle; on every other page it starts a moment after the page has loaded, so that
   // setting it up (about 140 ms on the main thread) is not spent while the page's own content is arriving.
   if (location.pathname === '/' || location.pathname === '/index.html') draw();

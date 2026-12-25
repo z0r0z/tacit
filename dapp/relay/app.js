@@ -4,8 +4,8 @@
 //
 // Two things a visitor can do with a wallet: send a settle the relay has proved and holds for a sender (#open, open.js), and pay for proofs by
 // sending PROVE, or ETH swapped to PROVE, to the prover account (#prove, prove.js). Only the visitor's own balances are read for those.
-import '/relay-route.js?cb=a67fe2b2';
-import { makeConnect } from '/trade/connect.js?cb=3320f6be';
+import '/relay-route.js?cb=d147bbd5';
+import { makeConnect } from '/trade/connect.js?cb=7076fafe';
 import { mountOpen } from '/relay/open.js?cb=1cb6c78b';
 import { mountProve } from '/relay/prove.js?cb=d3727804';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';

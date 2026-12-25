@@ -1,4 +1,4 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=3320f6be';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=7076fafe';
 import { declinedWords } from '/wallet-prompts.js';
 import { esploraGet } from '/esplora-route.js';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
