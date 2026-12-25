@@ -396,7 +396,7 @@ export function mountMove(root, env) {
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${show(d.units)} TAC`), steps(2),
           d.ready
             ? el('button', { type: 'button', disabled: S.busy, onclick: () => sendBack(d) }, 'Bring it back to my box')
-            : el('p', {}, 'A Starfish block takes it in, usually in 5 to 20 minutes. If none does in 7 days, it comes back to your box.')));
+            : el('p', {}, 'A Starfish block takes it in, usually in about 20 minutes. If none does in 7 days, it comes back to your box.')));
       }
       if (waiting) {
         const units = BigInt(waiting.units);
@@ -404,8 +404,8 @@ export function mountMove(root, env) {
         const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, pool ? 'Pay from the V1 DeFi pool' : 'Send from my Tacit wallet'), code = el('code', {}, '…'), earn = el('div', {});
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0, pool ? 'pool' : 'chain'), link, code, earn,
           el('p', {}, pool
-            ? 'The V1 DeFi pool opens on its Send tab with the payment filled in. Check the address, press Review, then Confirm and pay publicly, and come back: the rest happens by itself, usually in 5 to 20 minutes. Ethereum shows this box and the amount, not who paid.'
-            : 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually in 5 to 20 minutes.'),
+            ? 'The V1 DeFi pool opens on its Send tab with the payment filled in. Check the address, press Review, then Confirm and pay publicly, and come back: the rest happens by itself, usually within 40 minutes. Ethereum shows this box and the amount, not who paid.'
+            : 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually within 40 minutes.'),
           el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: () => { writeRec(S.short, null); S.rec = null; paint(); } }, 'Change the amount')));
         w.boxAt(MOVE_BASE + waiting.n, TAC).then((a) => {
           rememberQuiet(a);

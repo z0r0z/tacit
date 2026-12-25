@@ -20,9 +20,10 @@ const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const WSTETH_COST = '20a67ade';
-const WAIT = 'blocks land every 5 to 20 minutes';
+// How long a deposit waits for the block that takes it in, by the chain's own record (613 deposits to 2026-12-25: half within 17 minutes, nine in ten within 37; 21 and 39 over the last three days).
+const WAIT = 'about 20 minutes';
 // the last row under the amount; the words behind it say it whole, with whatever else is worth knowing about the wait
-const lands = (...more) => ['Lands in', '5 to 20 minutes', [`${WAIT[0].toUpperCase()}${WAIT.slice(1)}`, ...more].join('. ') + '.'];
+const lands = (...more) => ['Lands in', WAIT, ['A block takes it in, usually within 40 minutes', ...more].join('. ') + '.'];
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
 const S = { move: false, gift: null, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, payStable: null, stableIn: true, stable: null, outStable: null, outQ: null, swaps: [], address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false, flight: null, flights: [] };

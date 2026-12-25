@@ -43,7 +43,7 @@ const tac = fee.assets[1];
 S.asset = V2_ASSETS[1];
 fee.assets[1] = { ...tac, tip: '20221212', depositFee: undefined };
 for (S.tab of ['deposit', 'receive']) {
-  assert.match(line(), /\nFee \| 0\.202 TAC\nLands in \| 5 to 20 minutes \| Usual wait\./);
+  assert.match(line(), /\nFee \| 0\.202 TAC\nLands in \| usual wait \| A block takes it in, usually within 40 minutes\./);
 }
 fee.assets[1] = tac;
 for (S.tab of ['deposit', 'receive']) {
@@ -59,7 +59,7 @@ for (S.tab of ['deposit', 'receive']) {
 }
 S.tab = 'receive';
 amount = 0n;
-assert.equal(line(), 'Fee | 0.1 TAC\nLands in | 5 to 20 minutes | Usual wait.');
+assert.equal(line(), 'Fee | 0.1 TAC\nLands in | usual wait | A block takes it in, usually within 40 minutes.');
 S.tab = 'deposit';
 amount = 500000000n;
 S.rate = 125n * 10n ** 16n; // 5 ETH buys 4 wstETH before fees
@@ -71,7 +71,7 @@ S.yield = false;
 amount = 50000000000n;
 S.asset = V2_ASSETS[1];
 S.swap = true;
-assert.match(line(), /^You pay \| ETH quote\nAny change \| back to your wallet \| .*unused TAC goes back.*\nFee \| 0\.1 TAC, added on top\nLands in \| 5 to 20 minutes \| Usual wait\. 500 TAC lands private\. If never picked up, it is returned in TAC after 7 days\./);
+assert.match(line(), /^You pay \| ETH quote\nAny change \| back to your wallet \| .*unused TAC goes back.*\nFee \| 0\.1 TAC, added on top\nLands in \| usual wait \| A block takes it in, usually within 40 minutes\. 500 TAC lands private\. If never picked up, it is returned in TAC after 7 days\./);
 S.swap = false;
 amount = 1n;
 assert.doesNotMatch(line(), /refund/);

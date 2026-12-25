@@ -303,7 +303,7 @@ export function mountTornado(root, env) {
       }
       for (const d of S.deposits) {
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${formatValue(d.units, 4)} ETH`), steps(2),
-          el('p', {}, 'A Starfish block takes it in, usually in 5 to 20 minutes. If none does in 7 days, it comes back to your box.')));
+          el('p', {}, 'A Starfish block takes it in, usually in about 20 minutes. If none does in 7 days, it comes back to your box.')));
       }
       if (S.done && !S.deposits.length && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
       if (!holding.length) {
