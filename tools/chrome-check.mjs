@@ -35,7 +35,7 @@ const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu DeFi:/#/defi Pay:/#
 const MENU = 'Assets:/assets/ Tacit chain:/tac/ Pay pool:/pay/ TAC orders:/trade/tac/orders/ Etch:/etch/ Shop:/shop/ FACE:/face/ Taxis:/taxis/ Prove:/prove/ Tasks:/tasks/ Praxis:/praxis/ Govern:/govern/ Crowd:/crowd/ Q-Day:/pq/#qday';
 const FOOTER = 'Whitepaper | Build | Security | Source | Pool contract | Stats | Nodes | DefiLlama | Listed on ETHBeat | @tacitfi on X | Tacit Discord community';
 // page → the section or menu entry marked as the page you are on (none for a page neither lists)
-const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': 'Borrow', '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/weld/stats/': null, '/crowd/': 'Crowd' };
+const PAGES = { '/': 'Home', '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': 'Borrow', '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/stats/': null, '/crowd/': 'Crowd' };
 const VIEWS = { desktop: { width: 1280, height: 800 }, tablet: { width: 959, height: 800 }, 'phone 390': { width: 390, height: 800 }, 'phone 360': { width: 360, height: 800 }, 'phone 320': { width: 320, height: 700 } };
 
 const browser = await chromium.launch();
@@ -84,7 +84,7 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     const tag = `${vname} ${path}`;
     if (path === '/chain/') ok(seen.at === '/tac/', `${tag}: the old address goes on to TAC's page`, seen.at);
     ok(seen.menu === MENU && seen.dividers === 0, `${tag}: the menu is every page that is not a section, with no divider`, seen.menu);
-    const sidebar = vname === 'desktop' && path !== '/weld/stats/'; // Stats has no <main> and keeps its header.
+    const sidebar = vname === 'desktop' && path !== '/stats/'; // Stats has no <main> and keeps its header.
     const wide = viewport.width >= 540;
     ok(seen.sidebar === sidebar, `${tag}: the sidebar is desktop-only`);
     if (sidebar) ok(!seen.header && !seen.bar, `${tag}: the sidebar replaces the header links`);
@@ -94,7 +94,7 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     if (sidebar) ok(seen.side === 'Home Portfolio $TAC DeFi Swap Pools Bridge Borrow Pay Send Request Send via link Rewards More Starfish', `${tag}: the sidebar lists the same seven, with what they hold`, seen.side);
     ok(seen.chain === 0, `${tag}: the Tacit chain has no entry of its own`);
     ok(seen.marked === (here || ''), `${tag}: the page you are on is marked${here ? ` (${here})` : ' (none)'}`, seen.marked);
-    ok(seen.foot === FOOTER && seen.footHref.Build === '/build/' && seen.footHref.Stats === '/weld/stats/', `${tag}: the footer has Build and Stats among its icons`, seen.foot);
+    ok(seen.foot === FOOTER && seen.footHref.Build === '/build/' && seen.footHref.Stats === '/stats/', `${tag}: the footer has Build and Stats among its icons`, seen.foot);
     ok(seen.footIn && !seen.scroll, `${tag}: the footer is on the page, which does not scroll sideways`);
     ok(errs.length === 0, `${tag}: no page or CSP errors`, errs.slice(0, 2).join(' | '));
     ok(seen.topMore === (wide && !sidebar), `${tag}: the header menu appears with the header links`);
@@ -103,11 +103,8 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
       await page.waitForSelector('html[data-sidebar="icon"]');
       await page.setViewportSize(VIEWS.tablet);
       await page.waitForSelector('#tacit-sidebar', { state: 'detached' });
-      await page.hover('.sn > a[href="/#/defi"]');
-      ok(await page.locator('.sn-d a[href="/vault/"]').isVisible() && !(await page.locator('.sn-d a[href="/#/payments/send"]').isVisible()), `${tag}: DeFi opens its own panel under the pointer`);
-      await page.hover('.sn-d a[href="/vault/"]');
-      ok(await page.locator('.sn-d a[href="/vault/"]').isVisible(), `${tag}: which stays while the pointer goes down to it`);
-      await page.mouse.move(400, 600);
+      // swapping, bridging, borrowing and paying are the front page's card (z, 12-24): the header has no DeFi or Pay section, and no panel under any link
+      ok(!(await page.$('.sn > a[href="/#/defi"], .sn > a[href="/#/payments"], .sn-d')), `${tag}: no DeFi or Pay section in the header, and no panel`);
       await page.click('.sn .sm > summary');
       ok(await page.$eval('.sm', (d) => d.open), `${tag}: the menu opens`);
       await page.keyboard.press('Escape');

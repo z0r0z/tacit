@@ -345,7 +345,7 @@ render.wallet = () => {
   const eth = html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>`;
   const via = k.mode === 'passkey' ? 'passkey' : 'wallet';
   const keyHow = kept ? 'Copy it and keep the copy somewhere private, like a password manager. It lives in this browser only, so clearing the browser’s data or switching device loses it. To use it again, sign in and choose Paste a key.'
-    : k.mode === 'key' ? 'You pasted this key in, so your own copy is the backup. This tab holds it until 30 minutes without use, through a reload or a reopened tab.'
+    : k.mode === 'key' ? 'You pasted this key in, so your own copy is the backup. Your open tacit.finance tabs hold it until 30 minutes without use.'
     : `Your ${via} makes this key each time you sign in, so ${via === 'passkey' ? 'a synced passkey (iCloud Keychain, Google Password Manager) or its security key' : 'the wallet’s recovery phrase'} already brings it back. To sign in on a device that does not have your ${via}, copy the key itself and keep it somewhere private: it opens these funds without the ${via}. There, choose Sign in, then Paste a key.`;
   mount(el, html`
     <div class="who keyrow" id="w-tacit">

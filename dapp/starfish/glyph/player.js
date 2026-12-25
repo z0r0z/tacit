@@ -81,10 +81,12 @@ function build(p) {
   if (p.snap) { p.phase = p.auto && !still ? 0 : goal(p); p.snap = false; }
 }
 // A clip that plays by itself loops, and is the same picture at the same moment each time round: its clock
-// is read in sixtieths of a second (at most 8 ms off), so each of those moments is traced once and kept
+// is read in thirtieths of a second (at most 17 ms off), so each of those moments is traced once and kept
 // by the stage (engine.js, memo) and every later time round only lays its glyphs. A moment already on the
-// canvas is not drawn again, however often the screen refreshes.
-const TICK = 60;
+// canvas is not drawn again, however often the screen refreshes. Thirty, not sixty: glyphs change a cell at
+// a time, so the finer clock showed nothing more, and it cost twice the tracing the first time round and
+// twice the drawing for as long as the picture is on the screen.
+const TICK = 30;
 function paint(p, fresh = false) {
   const from = now();
   if (p.auto && !still && !fresh) {
@@ -136,8 +138,9 @@ function frame(ms) {
     if (p.stale || !p.scene) { show(p, ms, false); more = true; continue; }
     if (p.snap) { p.snap = false; if (!p.auto) { p.phase = goal(p); show(p, ms, false); } }
     if (p.auto && !still) {
-      // it plays by itself, round and round
-      if (!known[p.name].timed) time(p);
+      // it plays by itself, round and round, on its clock's beat: its frames are not timed before it starts (nine
+      // tracings of one moment, with the picture held still), and what a frame costs is learned as it plays
+      known[p.name].timed = true;
       p.phase = (p.phase + dt) % p.T;
       show(p, ms, true);
       more = true;

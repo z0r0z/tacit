@@ -1,25 +1,32 @@
-// scene.js: the front page's story, one bitcoin followed through Tacit, drawn full screen on Starfish's glyph stage.
+// scene.js: the front page's story, drawn full screen on Starfish's glyph stage. What is live comes first.
 //
 // Six parts of STEP seconds each, run by the scroll:
-//   1. a bitcoin spins down and a Bitcoin block closes round it, face by face; the block joins its chain
-//   2. the camera dives down the chain after a proof. The bitcoin goes by and stays behind; Ethereum checks the proof; txBTC comes out
-//   3. a rush of coins of every kind. Ours seals, and the seal spreads out from it until all of them are the same blank note
-//   4. the notes wind in and are a starfish. Every spend feeds it, and with every one the coins that stay are bigger
-//   5. back up the chain to the block, still shut; a proof comes over from Ethereum and fits it (Taxis)
-//   6. the block breaks open on the same bitcoin
-// What tells txBTC from BTC is the green band it wears, from the check on Ethereum until it is bitcoin again.
+//   1. the first screen's coins go by, and a starfish winds up out of the dark: Starfish. Every spend feeds it, and with every one the coins that stay are bigger
+//   2. the tide comes in round it and its coins pair up: the Tide Pool, the same pool holding liquidity
+//   3. it swims off; the camera dives down Bitcoin's chain after a proof, and Ethereum checks it (the V2 bridge)
+//   4. Ethereum stands back. A Bitcoin block comes up, shut on a bitcoin; a proof goes over from Ethereum, fits it, and the block breaks open (Taxis)
+//   5. a block closes round the bitcoin again, face by face, and stays behind on Bitcoin; what comes out of it wears a green band (txBTC)
+//   6. a rush of coins of every kind. Ours seals, and the seal spreads out from it until all of them are the same blank note (the txBTC pool, contracts/poolv2)
 // Everything is a pure function of the clock (and of `live`, the slow drift while nobody scrolls), so it plays backwards too.
 import { clamp01, ease, easeIn, easeOut, span, lin, mix, rnd, TAU, rotX, rotY, mul, project } from "/starfish/glyph/engine.js?cb=ab298180";
 import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=29820fb3";
 import { coin, markRgb } from "/starfish/glyph/coins.js?cb=d51ff185";
-import { STEP, PARTS, T, LEAD } from "/lander/clock.js?cb=7cd1833f";
+import { T, LEAD } from "/lander/clock.js?cb=223362fc";
 import { coinSolid } from "/lander/coin-solid.js?cb=ac633d01";
 
 const BTC = markRgb("btc"), ETH = markRgb("eth"), HELD = ["eth", "tac", "dai", "wsteth"], KINDS = ["btc", "eth", "tac", "btc", "dai", "eth", "wsteth"];
 const LENS = 420;
+/* The Tide Pool's own coins, flat, as coins.js draws the others: a mark in one colour, in a box 236 either way of the middle. */
+const MORE = {
+  spx: { rgb: "86,227,208", paint(c) { c.scale(14.75, 14.75); c.translate(-16, -16); c.lineCap = c.lineJoin = "round"; c.lineWidth = 3; c.stroke(new Path2D("M9 21.5L13.5 16.5L16.8 19.3L22.5 12M18.4 12H22.5V16.1")); } },
+  pepe: { rgb: "104,196,78", paint(c) { c.scale(14.75, 14.75); c.translate(-16, -16); c.lineCap = c.lineJoin = "round"; c.lineWidth = 2.6; c.stroke(new Path2D("M9.2 14.2a3.3 3.3 0 1 0 6.6 0a3.3 3.3 0 1 0 -6.6 0M16.2 14.2a3.3 3.3 0 1 0 6.6 0a3.3 3.3 0 1 0 -6.6 0M10.8 20.6Q16 23.8 21.2 20.6")); } },
+  bold: { rgb: "99,215,125", paint(c) { c.scale(14.75, 14.75); c.translate(-16, -16); c.lineCap = c.lineJoin = "round"; c.lineWidth = 3.2; c.stroke(new Path2D("M12 8.4V23.2M12 18.6a4.7 4.7 0 1 0 9.4 0a4.7 4.7 0 1 0 -9.4 0")); } },
+};
+/* What the starfish's ring of coins turns into when the tide is in: three pairs, each a coin and its ether, and BOLD by itself. */
+const PAIR = ["tac", "eth", "spx", "eth", "pepe", "eth", "bold", null];
+/* The tide's swells: how far under the starfish's middle, how bright, and 1 for the one that crosses in front of it. */
+const TIDE = [[-8, 0.55, 0], [46, 1, 1], [100, 0.64, 0], [152, 0.48, 0], [206, 0.36, 0]];
 
-/** made for a stage: wide and high, how much of the 960 x 540 the stage shows; narrow, a phone (the words are under the picture, not beside it);
-    top and right, where the words begin (a phone) and end (beside it), and bar, the page's own header, all in the stage's units */
 export function lander(G, accent, { wide = 960, high = 540, narrow = false, top = 540, right = 0, bar = 54 } = {}) {
   // Ethereum while it checks: grey and dim below the line `cut` (up is +), itself above it
   let cut = -200;
@@ -35,21 +42,22 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
   const at0 = (x, y, size) => [HX + x * HK, 272 + y * HK, size * HK];
   const HERO = narrow ? { btc: [CX0 + 44, CY0 - 98, 0.7 * Z0], eth: [CX0 - 32, CY0 - 50, 0.86 * Z0], tac: [CX0 + 60, CY0 - 16, 0.56 * Z0] }
     : { btc: at0(108, -96, 0.94), eth: at0(-90, 24, 1.12), tac: at0(112, 114, 0.76) };
-  const live = { s: 0, v: 0, away: 0 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
+  const live = { s: 0, v: 0, away: 0, in: 1 };                         // the drift's clock, and how fast the story is running (seconds of it a second)
 
-  const dust = Array.from({ length: 240 }, (_, i) => { const a = rnd(i, 1) * TAU, r = 60 + 620 * Math.sqrt(rnd(i, 2)); return { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.75, z: rnd(i, 3) * 1500 }; });
+  const dust = Array.from({ length: 150 }, (_, i) => { const a = rnd(i, 1) * TAU, r = 60 + 620 * Math.sqrt(rnd(i, 2)); return { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.75, z: rnd(i, 3) * 1500 }; });
   const crowd = Array.from({ length: 42 }, (_, i) => { const a = i * 2.39996, r = 90 + 430 * Math.sqrt(rnd(i, 4)); return { x: Math.cos(a) * r, y: Math.sin(a) * r * 0.72, z: ((i * 0.618034) % 1) * 1700, kind: KINDS[i % KINDS.length], turn: rnd(i, 6) * TAU, seal: r / 520 }; });
-  const sparks = Array.from({ length: 150 }, (_, i) => ({ a: rnd(i, 8) * TAU, v: 90 + rnd(i, 9) * 300, life: 0.35 + rnd(i, 10) * 0.6 }));
-  const proof = Array.from({ length: 120 }, (_, i) => ({ a: rnd(i, 11) * TAU, r: 8 + rnd(i, 12) * 34, lag: rnd(i, 13) }));
-  // part 4: the spends the starfish eats. One every MEAL seconds, each MEALS long, by an arm that is not beside the last one's
+  const sparks = Array.from({ length: 110 }, (_, i) => ({ a: rnd(i, 8) * TAU, v: 90 + rnd(i, 9) * 300, life: 0.35 + rnd(i, 10) * 0.6 }));
+  const proof = Array.from({ length: 90 }, (_, i) => ({ a: rnd(i, 11) * TAU, r: 8 + rnd(i, 12) * 34, lag: rnd(i, 13) }));
+  // parts 1 and 2: the spends the starfish eats. One every MEAL seconds, each MEALS long, by an arm that is not beside the last one's
   const MEAL = 1.9, MEALS = 3.3, STAY = 8;
   const grains = Array.from({ length: 46 }, (_, i) => ({ lag: rnd(i, 14) * 0.22, bend: (rnd(i, 15) - 0.5) * 80 }));
-  const hits = [[2.0, 3], [2.32, 3], [2.64, 5], [6.95, 5], [9.4, 3], [12.55, 6], [18.75, 4], [20.6, 6]];
+  const hits = [[0.12, 4], [10.95, 5], [13.9, 4], [14.5, 6], [17.15, 3], [17.47, 3], [17.79, 5], [22.02, 3]];
+  const X0 = 480 - wide / 2 - 14, X1 = 480 + wide / 2 + 14;
 
-  /** How far the camera has flown by t: it speeds up through the blocks and the crowd, and runs back on the way out. */
-  const flown = (t) => 150 * t + 1500 * span(t, 4.0, 7.0) + 2600 * span(t, 7.8, 11.8) + 500 * span(t, 11.8, 14) - 3600 * span(t, 16, 19.2);
+  /** How far the camera has flown by t: down Bitcoin's chain after the proof, back up it to the block, and through the crowd. */
+  const flown = (t) => 150 * t + 1500 * span(t, 8.0, 11.0) - 1500 * span(t, 11.5, 13.2) + 2600 * span(t, 19.9, 23.6);
   /** The camera's roll. */
-  const bank = (t) => 0.1 * Math.sin(t * 0.8) + 0.75 * span(t, 4.2, 7) - 0.75 * span(t, 7.4, 9.4) + 0.5 * span(t, 9.6, 12.4) - 0.5 * span(t, 12.8, 14.6) - 0.75 * span(t, 16.2, 18.8);
+  const bank = (t) => 0.1 * Math.sin(t * 0.8) + 0.75 * span(t, 8.2, 11) - 0.75 * span(t, 11.4, 13.4) + 0.5 * span(t, 20, 22.4) - 0.5 * span(t, 22.8, 24.6);
   const wrap = (z, d) => ((z % d) + d) % d;
 
   /** A hoop round (x, y): its far half behind the solid, its near half in front. */
@@ -111,12 +119,35 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
     c.strokeStyle = F.tint(rgb, 1 - v, 1 - v); c.lineWidth = mix(14, 3, v);
     c.beginPath(); c.ellipse(x, y, r, r * squash, 0, 0, TAU); c.stroke();
   }
+  /** A flat coin of any kind: coins.js's, or one of the Tide Pool's. */
+  function struck(layer, F, x, y, r, kind, alpha, lit) {
+    const m = MORE[kind];
+    if (!m) return coin(layer, F, x, y, r, kind, alpha, lit);
+    if (alpha <= 0.01) return;
+    const disc = (rad, style) => { layer.fillStyle = style; layer.beginPath(); layer.arc(x, y, rad, 0, TAU); layer.fill(); };
+    layer.save(); layer.globalAlpha = alpha;
+    disc(r * 1.12, "rgb(0,0,0)"); disc(r, F.grey(0.5 + 0.42 * lit)); disc(r - Math.max(6, r * 0.2), F.grey(0.13 + 0.07 * lit));
+    if (lit > 0.02) { layer.globalAlpha = alpha * lit; layer.translate(x, y); layer.scale(r / 236, r / 236); layer.fillStyle = layer.strokeStyle = F.tint(m.rgb, 1); m.paint(layer); }
+    layer.restore();
+  }
   function flat(F, layer, x, y, r, kind, alpha, lit, turn) {
     if (r < 6.5 || alpha < 0.03) return;                 // smaller than its own rim: nothing to make out
-    const w = Math.cos(turn), sx = (w < 0 ? -1 : 1) * Math.max(0.16, Math.abs(w));
-    layer.save(); layer.translate(x, y); layer.scale(Math.abs(sx), 1); layer.translate(-x, -y);
-    coin(layer, F, x, y, r, kind, alpha, lit);
+    const w = Math.cos(turn), sx = Math.max(0.16, Math.abs(w));
+    layer.save(); layer.translate(x, y); layer.scale(sx, 1); layer.translate(-x, -y);
+    struck(layer, F, x, y, r, kind, alpha, lit);
     layer.restore();
+  }
+  /** One swell of the tide: a line of light running across the stage. */
+  function swell(F, layer, y0, amp, ph, light, w) {
+    if (light <= 0.03) return;
+    layer.lineCap = layer.lineJoin = "round";
+    // its crest, and under it a wider band of dimmer water
+    for (const [dy, wide1, l] of [[w * 1.7, w * 3, light * 0.3], [0, w, light]]) {
+      layer.strokeStyle = F.tint(accent, l, l); layer.lineWidth = wide1;
+      layer.beginPath();
+      for (let x = X0; x <= X1; x += 14) { const y = y0 + dy + amp * (Math.sin(x * 0.0125 + ph) + 0.45 * Math.sin(x * 0.031 - ph * 1.6)); if (x === X0) layer.moveTo(x, y); else layer.lineTo(x, y); }
+      layer.stroke();
+    }
   }
   const solidCoin = (F, body, x, y, scale, yaw, tilt, fade = 1) => { if (scale > 0.03) F.solid({ ...body, view: { m: mul(rotX(tilt), rotY(yaw)), cx: x, cy: y, scale }, fade }); };
 
@@ -130,104 +161,34 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
 
       /* the dark going by: longer streaks the faster it runs */
       const rush = Math.min(190, 14 + Math.abs(live.v) * 40);
-      c.lineCap = "butt";
+      c.lineCap = "butt"; c.lineWidth = 3;
       for (const p of dust) {
         const z = wrap(p.z - go, 1500) + 30, k = LENS / z, k2 = LENS / (z + rush), px = p.x * cr - p.y * sr, py = p.x * sr + p.y * cr, x = CX + px * k, y = CY + py * k;
         if (x < -20 || x > 980 || y < -20 || y > 560) continue;
-        const light = 0.46 * (1 - z / 1530) * clamp01(z / 90);
-        c.strokeStyle = F.grey(1, light); c.lineWidth = 3;
+        c.strokeStyle = F.grey(1, 0.46 * (1 - z / 1530) * clamp01(z / 90));
         c.beginPath(); c.moveTo(x, y); c.lineTo(CX + px * k2 + 1, CY + py * k2 + 1); c.stroke();
       }
 
-      /* 1. the bitcoin, and the block that closes on it; 2. both go by as the camera dives, and stay behind */
-      // before it, on the first screen: an ether, a TAC and the bitcoin. The other two go by as the story starts, each its own way; for the card all turn edge on and are gone
-      const gone = easeIn(live.away) * (1 - span(t, -1.0, -0.2)), first = 1 - span(t, -LEAD, -0.25), hide = gone > 0.97 ? 0 : 1;
-      const aside = narrow ? 0 : 54 * span(t, -LEAD, -LEAD + 0.22);            // the words move over for the side menu as the page is first scrolled, and the three with them
-      if (t < 5.3) {
-        const down = span(t, -0.8, 1.9), join = span(t, 2.85, 3.9), pass = easeIn(lin(t, 4.0, 5.2)), fade = 1 - span(t, 4.85, 5.25);
-        const grow = (1 - 0.3 * join) * (1 + 2.6 * pass), x = CX - pass * (narrow ? 190 : 330), y = CY + pass * 420 + join * 12 * Z;
-        const yaw = TAU * 2 * (easeOut(lin(t, -LEAD, 2.5)) - 1) + sway * 0.5, box = 0.95 - 0.55 * join + 0.06 * Math.sin(s * 0.5), tilt = -0.32;
-        const shut = (i) => 620 * (1 - easeIn(lin(t, 1.15 + Math.floor(i / 2) * 0.32, 2.0 + Math.floor(i / 2) * 0.32)));
-        // the chain it joins, running off into the distance where the camera is about to go
-        if (join > 0.02) for (let i = 5; i >= 1; i--) {
-          const f = Math.pow(0.66, i), in1 = easeOut(clamp01(join * 2.2 - i * 0.22)), e = 1 - f, dx = (narrow ? 96 : 250) * e * 1.25, dy = -(narrow ? 96 : 150) * e * 1.25;
-          block(F, CX + dx * (1 - pass) + (1 - in1) * 240, CY + dy * (1 - pass), 84 * f * Z * (1 + pass * 1.5), box, tilt, 0, BTC, 0.85 * in1 * (1 - span(t, 4.4, 4.9)), c);
-        }
-        block(F, x, y, 124 * Z * grow, box, tilt, shut, BTC, clamp01((t - 1.1) * 3) * fade);
-        const lead = (t < -0.2 && gone <= 0.97) || t >= -0.2 ? 1 : 0;
-        solidCoin(F, btc, mix(x, HERO.btc[0] + aside, first), mix(y, HERO.btc[1], first), mix(mix(1.4, 1.0, down) * Z, HERO.btc[2], first) * grow, yaw + join * 0.3 + first * 0.5 + gone * TAU * 0.67, -0.14, fade * lead);
-        [2.0, 2.32, 2.64].forEach((at) => burst(F, x, y, t, at, 130 * Z, BTC, 1.2 * Z));
-        shock(F, CX, CY, t, 2.64, 120 * Z, 420, BTC);
-        say("your BTC, locked on Bitcoin", CX, CY + (narrow ? 146 : 208) * K, span(t, 2.75, 3.1) * (1 - span(t, 3.95, 4.25)), BTC);
-      }
+      /* the first screen: a bitcoin, an ether and a TAC. They go by as the story starts, each its own way; for the card all turn edge on and are gone */
       if (t < -0.2) {
-        const by = easeIn(lin(t, -LEAD, -0.25));
-        const [ex, ey, es] = HERO.eth, [tx, ty, ts] = HERO.tac;
-        solidCoin(F, tac, tx + aside + by * 250, ty + by * 390, ts * (1 + 1.7 * by), 0.36 - sway * 1.2 - (t + LEAD) * 1.8 - gone * TAU * 0.74, -0.12, hide);
-        solidCoin(F, eth, ex + aside - by * 70, ey + by * 380, es * (1 + 1.7 * by), -0.42 + sway * 1.4 + (t + LEAD) * 2 + gone * TAU * 0.82, -0.12, hide);
-      }
-      blocks(F, t, span(t, 4.1, 4.9) * (1 - span(t, 5.6, 6.25)), BTC, ETH);
-      if (t > 4 && t < 7.1) {
-        // the proof: a comet wound tight round the line of flight, let go of by the block and caught by Ethereum
-        const ahead = mix(170, 900, easeIn(lin(t, 4.1, 6.9))), on = span(t, 4.1, 4.5) * (1 - span(t, 5.7, 6.05));
-        for (const p of proof) {
-          const z = Math.max(60, ahead - p.lag * p.lag * 420), k = (LENS / z) * Z, a = p.a + t * 6 + z * 0.02, r = p.r * (0.5 + 1.1 * p.lag);
-          F.dot(CX + Math.cos(a) * r * k, CY + Math.sin(a) * r * k, on * (1 - 0.75 * p.lag), accent);
-        }
-        F.dot(CX, CY, on, "255,255,255");
-        say("the proof", CX, CY + 74 * Z, span(t, 4.7, 5.0) * (1 - span(t, 5.5, 5.8)), accent);
-      }
-      if (t > 5 && t < 8.5) {
-        // Ethereum comes up and checks it, line by line; then it stands back, and txBTC is there
-        const come = easeOut(lin(t, 5.1, 6.4)), back = ease(lin(t, 6.96, 7.24)), off = span(t, 7.95, 8.45), size = mix(0.03, 1.2, Math.pow(come, 1.6)) * (1 - 0.62 * back) * (1 + off) * Z;
-        const x = CX + back * (narrow ? 66 : 150) * K, y = CY - back * (narrow ? 84 : 128) * K;
-        const scan = ease(lin(t, 6.15, 6.92));             // the check runs down it: what is checked has its colour, and a green ring closes round it as it goes
-        cut = 104 - 208 * scan;
-        solidCoin(F, eth, x, y, size, TAU * (come - 1) + sway * back, -0.1, 1 - off);
-        cut = -200;
-        const ring = Math.min(1, scan * 1.02) * (1 - span(t, 7.0, 7.3));
-        if (scan > 0 && ring > 0.01) {
-          const h = 98 * size, sy = y - h + scan * 2 * h, w = Math.sqrt(Math.max(0, h * h - (sy - y) * (sy - y)));
-          if (scan < 1) { F.front.strokeStyle = F.tint(accent, 1); F.front.lineWidth = 4; F.front.beginPath(); F.front.moveTo(x - w, sy); F.front.lineTo(x + w, sy); F.front.stroke(); }
-          F.front.strokeStyle = F.tint(accent, 1, 1 - span(t, 7.0, 7.3)); F.front.lineWidth = 5; F.front.lineCap = "round";
-          for (const way of [-1, 1]) { F.front.beginPath(); F.front.arc(x, y, 116 * size, -Math.PI / 2, -Math.PI / 2 + way * Math.PI * scan, way < 0); F.front.stroke(); }
-        }
-        say("Ethereum checks it", CX, CY + (narrow ? 104 : 164) * K, span(t, 6.2, 6.45) * (1 - span(t, 6.9, 7.05)), ETH);
-        shock(F, CX, CY, t, 6.95, 110 * Z, 520, accent);
-        burst(F, CX, CY, t, 6.95, 90 * Z, accent, 1.6 * Z);
+        const gone = easeIn(live.away) * (1 - span(t, -1.0, -0.2)), hide = gone > 0.97 ? 0 : 1, by = easeIn(lin(t, -LEAD, -0.25));
+        const aside = narrow ? 0 : 54 * span(t, -LEAD, -LEAD + 0.22);            // the words move over for the side menu as the page is first scrolled, and the three with them
+        const [bx, by0, bs] = HERO.btc, [ex, ey, es] = HERO.eth, [tx, ty, ts] = HERO.tac;
+        // when the page is first opened they come in one after another (live.in, 0 to 1, is the player's): each up into its place and round to face the reader, its glyphs filling as it comes
+        const come = (i) => clamp01((live.in - i * 0.16) / 0.68);
+        const put = (body, x, y, size, yaw, tilt, u, turn) => { const k = easeOut(u); solidCoin(F, body, x, y + (1 - k) * 24, size * mix(0.7, 1, k), yaw + (1 - k) * turn, tilt, hide * clamp01(u * 2.5)); };
+        put(btc, bx + aside + by * 300, by0 - by * 340, bs * (1 + 1.7 * by), 0.5 + sway * 0.5 + (t + LEAD) * 1.6 + gone * TAU * 0.67, -0.14, come(1), 2.4);
+        put(tac, tx + aside + by * 250, ty + by * 390, ts * (1 + 1.7 * by), 0.36 - sway * 1.2 - (t + LEAD) * 1.8 - gone * TAU * 0.74, -0.12, come(2), -2.6);
+        put(eth, ex + aside - by * 70, ey + by * 380, es * (1 + 1.7 * by), -0.42 + sway * 1.4 + (t + LEAD) * 2 + gone * TAU * 0.82, -0.12, come(0), 2.8);
       }
 
-      /* 3. the rush: every kind of coin; ours seals, and the seal runs out from it */
-      const wind = ease(lin(t, 10.9, 12.5)), inCrowd = span(t, 7.7, 8.5) * (1 - span(t, 12.35, 12.6));
-      if (inCrowd > 0.02) {
-        const seen = [];
-        for (const p of crowd) { const z = wrap(p.z - go, 1700) + 70; seen.push([z, p]); }
-        seen.sort((a, b) => b[0] - a[0]);
-        for (const [z, p] of seen) {
-          const k = (LENS / z) * Z, a = roll + wind * (2.2 + 260 / z), pull = 1 - 0.96 * wind, x0 = (p.x * Math.cos(a) - p.y * Math.sin(a)) * k * pull, y0 = (p.x * Math.sin(a) + p.y * Math.cos(a)) * k * pull, r = 38 * k * (1 - 0.55 * wind);
-          if (r > 150 || Math.abs(x0) > 800 || Math.abs(y0) > 460) continue;
-          const seals = 9.45 + p.seal * 0.75 + (z / 1770) * 0.35, lit = 1 - span(t, seals, seals + 0.22);
-          flat(F, c, CX + x0, CY + y0, r, p.kind, inCrowd * clamp01((1770 - z) / 500) * clamp01((z - 130) / 110), lit, p.turn + t * 1.6 + s * 0.3);
-        }
-        shock(F, CX, CY, t, 9.42, 50 * Z, 620, accent, 0.8);
-      }
-      if (t > 6.9 && t < 12.6) {
-        const out = ease(lin(t, 7.08, 7.5)), small = span(t, 8.1, 9.2), seal = span(t, 9.3, 9.5), lost = span(t, 10.4, 11.8);
-        const scale = mix(1.02 * out, 0.4, small) * Z, float = small * (1 - wind);
-        const x = CX + (Math.sin(t * 1.3) * 14 + lost * 150 * Z) * float + (1 - out) * (narrow ? 66 : 150) * K, y = CY + (Math.cos(t * 1.1) * 10 - lost * 74 * Z) * float - (1 - out) * (narrow ? 84 : 128) * K;
-        const yaw = TAU * (easeOut(lin(t, 7.08, 7.54)) - 1) + TAU * ease(lin(t, 8.0, 9.25)) + sway;
-        if (seal < 1) { solidCoin(F, btc, x, y, scale, yaw, -0.1, out * (1 - seal)); hoop(F, x, y, 116 * scale, -0.1 + 1.25 * (1 - out), yaw * 0.5, accent, out * (1 - seal), Math.max(3.4, 8 * scale)); }
-        if (seal > 0) flat(F, F.front, x, y, 40 * Z * (1 - 0.42 * lost), "btc", seal * (1 - span(t, 12.2, 12.5)), 0, lost * t * 0.6);
-        hoop(F, x, y, mix(90, 54, seal) * Z, 0.05, 0.05, accent, seal * (1 - span(t, 10.5, 11.1)), 4);
-        say("txBTC", x, y + (narrow ? 88 : 146) * K, span(t, 7.4, 7.65) * (1 - span(t, 7.95, 8.15)), accent);
-        say("your note", x, y + 72 * Z, span(t, 9.55, 9.75) * (1 - span(t, 10.35, 10.6)), accent);
-      }
-
-      /* 4. what they wound into. It swims about and eats: a spend drifts in, an arm takes it and folds it to the mouth, and every coin that stayed is bigger */
-      if (t > 12.3 && t < 17.8) {
-        const up = easeOut(lin(t, 12.45, 13.3)), away = easeIn(lin(t, 16, 17.6)), show = clamp01((t - 12.45) * 6) * (1 - span(t, 17, 17.6)), fed = span(t, 13.3, 15.8);
-        const q = t - 12.4 + s;                        // its own time: it runs while the page is still, too
-        const over = 0.12 * Math.sin(Math.PI * lin(t, 12.6, 13.4)), size = (mix(0.05, narrow ? 0.46 : 0.45, up) + over * 0.6) * (1 - 0.95 * away) * Z;
+      /* 1. Starfish. It swims about and eats: a spend drifts in, an arm takes it and folds it to the mouth, and every coin that stayed is bigger.
+         2. The tide comes in round it, and the coins that stay pair up: the same pool, holding liquidity */
+      if (t > -0.45 && t < 8.75) {
+        const up = easeOut(lin(t, -0.4, 0.55)), away = easeIn(lin(t, 7.7, 8.7)), show = clamp01((t + 0.4) * 6) * (1 - span(t, 8.25, 8.7)), fed = span(t, 0.6, 3.2);
+        const tide = span(t, 4.0, 5.0) * (1 - span(t, 7.6, 8.3)), pair = span(t, 4.2, 5.3);
+        const q = t + 0.45 + s;                        // its own time: it runs while the page is still, too
+        const over = 0.12 * Math.sin(Math.PI * lin(t, -0.25, 0.6)), size = (mix(0.05, narrow ? 0.46 : 0.45, up) + over * 0.6) * (1 - 0.95 * away) * Z;
         const roam = up * (1 - away) * Z, sx = CX + (Math.sin(q * 0.53) * 44 + Math.sin(q * 0.89 + 2) * 24) * roam * (narrow ? 0.7 : 1), sy = CY + (Math.sin(q * 0.67 + 1) * 26 + Math.sin(q * 1.13) * 12) * roam;
         const lean = (Math.cos(q * 0.53) * 21 + Math.cos(q * 0.89 + 2) * 18) / 39;       // which way it is swimming, -1..1
 
@@ -245,22 +206,28 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
         }
         glow.fill(clamp01(beat) * 0.9);
 
-        // the coins that stay: a loose ring round it, each bobbing by itself
+        // the tide: swells coming up from under the screen, one of them across the starfish
+        if (tide > 0.01) TIDE.forEach(([dy, light, front], n) => swell(F, front ? F.front : c, CY + dy * Z + (1 - tide) * (high / 2 + 60 + n * 26), (11 + n * 2) * Z, q * (1.1 - n * 0.12) + n * 1.9, light * clamp01(tide * 1.6), front ? 6 : 4.5));
+        shock(F, CX, CY + 46 * Z, t, 4.5, 70 * Z, 640, accent, 0.22);
+
+        // the coins that stay: a loose ring round it, each bobbing by itself. With the tide in they turn over and are pairs, the ether behind its coin
         const reach = mix(40, narrow ? 236 : 240, up) * (1 + away * 1.8) * Z;
         const stay = (front) => {
-          for (let i = 0; i < STAY; i++) {
-            const a = (i / STAY) * TAU + (t - 12) * 0.35 + s * 0.1, z = Math.sin(a), k = 1 + z * 0.2;
+          for (let n = 0; n < STAY; n++) {
+            const i = n ^ 1, flip = span(t, 4.25 + (i >> 1) * 0.14, 5.05 + (i >> 1) * 0.14), kind = flip > 0.5 ? PAIR[i] : HELD[i % 4];
+            if (!kind) continue;
+            const a = (i / STAY) * TAU + (t + 0.4) * 0.35 + s * 0.1 + pair * (i & 1 ? -1 : 1) * (TAU / 16 - 0.1), z = Math.sin(a), k = 1 + z * 0.2;
             if (z > 0 !== front) continue;
             const x = CX + Math.cos(a) * reach * k * (narrow ? 0.66 : 0.62) + Math.sin(q * 0.8 + i * 2.1) * 7 * Z, y = CY + (z * reach * (narrow ? 0.56 : 0.64 * Math.min(1, (high - 90) / 450)) - Math.cos(a) * reach * 0.12) * k + Math.cos(q * 0.7 + i * 1.7) * 8 * Z;
-            flat(F, front ? F.front : F.back, x, y, (mix(19, 27, fed) + 2 * clamp01(beat)) * k * Z, HELD[i % 4], up * (1 - span(t, 16.3, 17)), span(t, 12.8, 13.3), 0.5 * Math.sin(q * 0.9 + i * 1.3));
+            flat(F, front ? F.front : F.back, x, y, (mix(19, 27, fed) + 2 * clamp01(beat)) * k * Z, kind, up * (1 - span(t, 7.9, 8.5)) * (PAIR[i] ? 1 : 1 - clamp01(flip * 2)), span(t, 0.1, 0.55), 0.5 * Math.sin(q * 0.9 + i * 1.3) + Math.PI * flip);
           }
         };
-        shock(F, CX, CY, t, 12.55, 30, 560, accent);
-        burst(F, CX, CY, t, 12.55, 30 * Z, accent, 1.9 * Z);
+        shock(F, CX, CY, t, 0.12, 30, 560, accent);
+        burst(F, CX, CY, t, 0.12, 30 * Z, accent, 1.9 * Z);
         stay(false);
         star.set({ tone: [0.85, 0.85, 0.85, 0.85, 0.85], glow, fold, dip, mouth, wave: q / 3.4, swell: 1 + 0.07 * clamp01(beat), curl: 1.7 });
         const view = starView(sx, sy, size, { spin: (1 - up) * -4.2 + q * 0.13 - lean * 0.3 + away * 3, tip: -0.36 - 0.16 * Math.sin(q * 0.6), sway: 0.3 * lean });
-        F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, gain: 1.25, bound: 238, fade: show });
+        F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), slab: star.layer, view, gain: 1.25, bound: 238, fade: show });
         stay(true);
         const p3 = [0, 0, 0], p2 = [0, 0], m2 = [0, 0];
         project(view, [0, 0, 24], m2);
@@ -274,31 +241,103 @@ export function lander(G, accent, { wide = 960, high = 540, narrow = false, top 
         }
         // what it ate goes out to the coins that stay
         if (beat > 0.02) for (const { age } of meals) { const v = (age - 2.3) / 0.9; if (v > 0 && v < 1) for (const g of grains) { const a = g.lag * 28.6 + g.bend, d = mix(30, 210, easeOut(v)) * Z; F.dot(sx + Math.cos(a) * d, sy + Math.sin(a) * d * 0.8, show * (1 - v), accent); } }
-        if (!narrow) say("every spend pays the notes that stay", CX, Math.min(CY + 238, 270 + high / 2 - 16), span(t, 13.7, 14) * (1 - span(t, 15.8, 16.1)), accent);
+        if (!narrow) {
+          const y = Math.min(CY + 238, 270 + high / 2 - 16);
+          say("every spend pays the notes that stay", CX, y, span(t, 1.2, 1.5) * (1 - span(t, 3.7, 4.0)), accent);
+          say("a pair earns its swap fees as well", CX, y, span(t, 5.3, 5.6) * (1 - span(t, 7.45, 7.75)), accent);
+        }
       }
 
-      /* 5. back up the chain: the block comes to meet us, still shut. Ethereum sends a proof over, and it fits; 6. the block breaks, and it is the same bitcoin */
-      blocks(F, t, span(t, 16.3, 17) * (1 - span(t, 18.2, 18.8)), ETH, BTC);
-      if (t > 16.2) {
-        const near = ease(lin(t, 16.3, 18.15)), open = 1050 * easeOut(lin(t, 20.6, 21.85)), push = span(t, 20.6, 21.65), scale = mix(0.05, 0.84, near) * (1 + 0.6 * push) * Z, show = span(t, 17.45, 17.75);
-        const yaw = TAU * (easeOut(lin(t, 20.55, 21.95)) - 1) + 0.22 * Math.max(0, t - 21.95) + sway, fits = span(t, 18.72, 18.95), ex = Math.min(CX + (narrow ? 86 : 200) * K, 480 + wide / 2 - (narrow ? 34 : 62) * K), ey = CY - (narrow ? 112 : 196) * K;
-        const here = span(t, 17.6, 18.1) * (1 - span(t, 20.2, 20.6));
-        if (here > 0.02) solidCoin(F, eth, ex + (1 - here) * 120, ey - (1 - here) * 90, 0.44 * here * Z, TAU * (here - 1) * 0.6 + sway, -0.1, here);
-        block(F, CX, CY, 124 * scale, 0.62 - 0.3 * near + 0.05 * Math.sin(s * 0.5), -0.32, open, fits > 0.5 ? accent : BTC, show * (1 - span(t, 21.35, 21.85)));
-        solidCoin(F, btc, CX, CY, scale, yaw, -0.14, show);
-        const band = 1 - span(t, 20.6, 20.85);         // the green band comes off with the block
-        hoop(F, CX, CY, 116 * scale, -0.1, yaw * 0.5, accent, show * band, Math.max(3.4, 8 * scale));
-        for (const p of proof) {                       // the proof: the comet of part 2, the other way
-          const v = lin(t, 18.05 + p.lag * 0.45, 18.55 + p.lag * 0.45);
+      /* 3. down Bitcoin's chain after a proof; Ethereum comes up and checks it, line by line. 4. Then it stands back, and sends a proof of its own over to the block */
+      blocks(F, t, span(t, 8.1, 8.9) * (1 - span(t, 9.6, 10.25)), BTC, ETH);
+      if (t > 8 && t < 11.1) {
+        // the proof: a comet wound tight round the line of flight, caught by Ethereum
+        const ahead = mix(170, 900, easeIn(lin(t, 8.1, 10.9))), on = span(t, 8.1, 8.5) * (1 - span(t, 9.7, 10.05));
+        for (const p of proof) {
+          const z = Math.max(60, ahead - p.lag * p.lag * 420), k = (LENS / z) * Z, a = p.a + t * 6 + z * 0.02, r = p.r * (0.5 + 1.1 * p.lag);
+          F.dot(CX + Math.cos(a) * r * k, CY + Math.sin(a) * r * k, on * (1 - 0.75 * p.lag), accent);
+        }
+        F.dot(CX, CY, on, "255,255,255");
+        say("the proof", CX, CY + 74 * Z, span(t, 8.7, 9.0) * (1 - span(t, 9.5, 9.8)), accent);
+      }
+      const ex = Math.min(CX + (narrow ? 86 : 200) * K, 480 + wide / 2 - (narrow ? 34 : 62) * K), ey = CY - (narrow ? 112 : 196) * K;      // where Ethereum stands while Taxis plays
+      if (t > 9 && t < 14.9) {
+        const come = easeOut(lin(t, 9.1, 10.4)), back = ease(lin(t, 11.55, 12.25)), off = span(t, 14.35, 14.85), scan = ease(lin(t, 10.15, 10.92));
+        const size = mix(mix(0.03, 1.2, Math.pow(come, 1.6)), 0.44, back) * (1 - 0.5 * off) * Z, x = mix(CX, ex + off * 120, back), y = mix(CY, ey - off * 90, back);
+        cut = 104 - 208 * scan;                            // the check runs down it: what is checked has its colour, and a green ring closes round it as it goes
+        solidCoin(F, eth, x, y, size, TAU * (come - 1) + sway * back, -0.1, 1 - off);
+        cut = -200;
+        const ring = 1 - span(t, 11.45, 11.75);
+        if (scan > 0 && ring > 0.01) {
+          const h = 98 * size, sy = y - h + scan * 2 * h, w = Math.sqrt(Math.max(0, h * h - (sy - y) * (sy - y)));
+          if (scan < 1) { F.front.strokeStyle = F.tint(accent, 1); F.front.lineWidth = 4; F.front.beginPath(); F.front.moveTo(x - w, sy); F.front.lineTo(x + w, sy); F.front.stroke(); }
+          F.front.strokeStyle = F.tint(accent, 1, ring); F.front.lineWidth = 5; F.front.lineCap = "round";
+          for (const way of [-1, 1]) { F.front.beginPath(); F.front.arc(x, y, 116 * size, -Math.PI / 2, -Math.PI / 2 + way * Math.PI * scan, way < 0); F.front.stroke(); }
+        }
+        say("Ethereum checks it", CX, CY + (narrow ? 104 : 164) * K, span(t, 10.2, 10.45) * (1 - span(t, 11.45, 11.7)), ETH);
+        shock(F, CX, CY, t, 10.95, 110 * Z, 520, accent);
+        burst(F, CX, CY, t, 10.95, 90 * Z, accent, 1.6 * Z);
+      }
+
+      /* 4. back up the chain: a block comes to meet us, shut on a bitcoin. Ethereum's proof goes over and fits it, and the block breaks open.
+         5. A block closes round the same bitcoin again, and stays behind on Bitcoin; what comes out of it wears a green band, and is txBTC */
+      blocks(F, t, span(t, 11.5, 12.1) * (1 - span(t, 12.7, 13.2)), ETH, BTC);
+      let tx = CX, ty = CY, tyaw = 0;                    // where txBTC is, for part 6 to take it from
+      if (t > 11.6) {
+        const near = ease(lin(t, 11.7, 13.0)), fits = span(t, 13.87, 14.1), open = 1050 * easeOut(lin(t, 14.5, 15.75)), push = span(t, 14.5, 15.55), show = span(t, 12.3, 12.6);
+        const down = span(t, 16.0, 16.9), join = span(t, 18.1, 19.0), left = 1 - span(t, 20.2, 20.8);
+        const size = mix(mix(0.05, 0.84, near) * (1 + 0.6 * push), 1, down) * (1 - 0.45 * join) * Z, bx = CX - join * (narrow ? 60 : 90) * K, by = CY - join * (narrow ? 56 : 84) * K;
+        const yaw = TAU * easeOut(lin(t, 14.45, 15.85)) + TAU * ease(lin(t, 16.1, 17.7)) + 0.3 * join + sway * 0.5, shut = (i) => 620 * (1 - easeIn(lin(t, 16.3 + Math.floor(i / 2) * 0.32, 17.15 + Math.floor(i / 2) * 0.32)));
+        if (left > 0.02) {
+          if (t < 15.8) block(F, CX, CY, 124 * size, 0.62 - 0.3 * near + 0.05 * Math.sin(s * 0.5), -0.32, open, fits > 0.5 ? accent : BTC, show * (1 - span(t, 15.25, 15.75)));
+          else block(F, bx, by, 124 * size, 0.95 - 0.55 * join + 0.06 * Math.sin(s * 0.5), -0.32, shut, BTC, clamp01((t - 16.25) * 3) * (1 - 0.35 * join) * left);
+          solidCoin(F, btc, bx, by, size, yaw, -0.14, show * left);
+        }
+        if (t < 14.4) for (const p of proof) {         // the proof: the comet of part 3, the other way
+          const v = lin(t, 13.2 + p.lag * 0.45, 13.7 + p.lag * 0.45);
           if (v <= 0 || v >= 1) continue;
           const e = easeIn(v) * 0.6 + v * 0.4, r = p.r * 0.8 * Z * (1 - 0.7 * e), a = p.a + t * 7, up = Math.sin(v * Math.PI) * 46 * Z;
           F.dot(mix(ex, CX, e) + Math.cos(a) * r, mix(ey, CY, e) - up + Math.sin(a) * r, 1 - 0.4 * p.lag, accent);
         }
-        shock(F, CX, CY, t, 18.75, 60 * Z, 300, accent);
-        if (!narrow) say("a proof opens it", CX, CY + 196 * K, span(t, 18.8, 19.0) * (1 - span(t, 20.25, 20.5)), accent);
-        shock(F, CX, CY, t, 20.62, 120 * Z, 620, BTC);
-        burst(F, CX, CY, t, 20.6, 110 * Z, BTC, 2 * Z); burst(F, CX, CY, t, 20.65, 110 * Z, accent, 1.3 * Z);
-        say("your BTC again", CX, CY + (narrow ? 146 : 214) * K, span(t, 21.25, 21.65) * (1 - span(t, 24.2, 24.7)), BTC);
+        shock(F, CX, CY, t, 13.9, 60 * Z, 300, accent);
+        if (!narrow) say("a proof opens it", CX, CY + 196 * K, span(t, 13.95, 14.15) * (1 - span(t, 15.75, 16.0)), accent);
+        shock(F, CX, CY, t, 14.52, 120 * Z, 620, BTC);
+        burst(F, CX, CY, t, 14.5, 110 * Z, BTC, 2 * Z); burst(F, CX, CY, t, 14.55, 110 * Z, accent, 1.3 * Z);
+        [17.15, 17.47, 17.79].forEach((at) => burst(F, CX, CY, t, at, 130 * Z, BTC, 1.2 * Z));
+        shock(F, CX, CY, t, 17.79, 120 * Z, 420, BTC);
+        say("your BTC, locked on Bitcoin", bx, by + (narrow ? 146 : 208) * K * (1 - 0.45 * join), span(t, 17.85, 18.1) * (1 - span(t, 18.5, 18.8)), BTC);
+        // txBTC: out of the block, down to the front
+        const out = ease(lin(t, 18.2, 18.95));
+        tx = mix(bx, CX + (narrow ? 50 : 96) * K, out); ty = mix(by, CY + (narrow ? 40 : 64) * K, out); tyaw = TAU * (easeOut(lin(t, 18.2, 19.0)) - 1) + sway;
+        if (out > 0.01 && t < 20.4) {
+          solidCoin(F, btc, tx, ty, 0.62 * out * Z, tyaw, -0.1, out);
+          hoop(F, tx, ty, 72 * out * Z, -0.1 + 1.25 * (1 - out), tyaw * 0.5, accent, out, Math.max(3.4, 5 * Z));
+          say("txBTC", tx, ty + (narrow ? 64 : 100) * K, span(t, 18.9, 19.15) * (1 - span(t, 20.05, 20.3)), accent);
+        }
+      }
+
+      /* 6. the rush: every kind of coin; ours seals, and the seal runs out from it until all of them are the same blank note */
+      const inCrowd = span(t, 20.0, 20.8) * (1 - span(t, T + 0.3, T + 1.1));
+      if (inCrowd > 0.02) {
+        const seen = [];
+        for (const p of crowd) { const z = wrap(p.z - go, 1700) + 70; seen.push([z, p]); }
+        seen.sort((a, b) => b[0] - a[0]);
+        for (const [z, p] of seen) {
+          const k = (LENS / z) * Z, x0 = (p.x * cr - p.y * sr) * k, y0 = (p.x * sr + p.y * cr) * k, r = 38 * k;
+          if (r > 150 || Math.abs(x0) > 800 || Math.abs(y0) > 460) continue;
+          const seals = 22.05 + p.seal * 0.75 + (z / 1770) * 0.35, lit = 1 - span(t, seals, seals + 0.22);
+          flat(F, c, CX + x0, CY + y0, r, p.kind, inCrowd * clamp01((1770 - z) / 500) * clamp01((z - 130) / 110), lit, p.turn + t * 1.6 + s * 0.3);
+        }
+        shock(F, CX, CY, t, 22.02, 50 * Z, 620, accent, 0.8);
+      }
+      if (t >= 20.4) {
+        const small = span(t, 20.4, 21.7), seal = span(t, 21.9, 22.1), lost = span(t, 23.3, 24.6), end = 1 - span(t, T + 0.3, T + 1.0);
+        const x = mix(tx, CX, small) + (Math.sin(t * 1.3) * 14 + lost * 150 * Z) * small, y = mix(ty, CY, small) + (Math.cos(t * 1.1) * 10 - lost * 74 * Z) * small;
+        const scale = mix(0.62, 0.4, small) * Z, yaw = tyaw + TAU * ease(lin(t, 20.5, 21.85));
+        if (seal < 1) { solidCoin(F, btc, x, y, scale, yaw, -0.1, 1 - seal); hoop(F, x, y, 116 * scale, -0.1, yaw * 0.5, accent, 1 - seal, Math.max(3.4, 8 * scale)); }
+        if (seal > 0) flat(F, F.front, x, y, 40 * Z * (1 - 0.42 * lost), "btc", seal * end, 0, lost * t * 0.6);
+        hoop(F, x, y, mix(90, 54, seal) * Z, 0.05, 0.05, accent, seal * (1 - span(t, 23.2, 23.8)), 4);
+        say("your note", x, y + 72 * Z, span(t, 22.15, 22.35) * (1 - span(t, 23.15, 23.4)), accent);
       }
     },
   };

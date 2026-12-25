@@ -18,7 +18,7 @@ import { join } from 'node:path';
 export const CHROME_PAGES = {
   'index.html': '', 'assets/index.html': 'assets', 'rewards/index.html': 'rewards', 'trade/index.html': 'tac', 'trade/tac/orders/index.html': 'tac', 'teth/index.html': 'assets', 'cbtc/index.html': 'assets',
   'vault/index.html': 'borrow', 'pay/index.html': 'pay', 'pay/eth/index.html': 'pay', 'tasks/index.html': 'tasks',
-  'build/index.html': '', 'etch/index.html': 'etch', 'weld/stats/index.html': '', 'relay/index.html': '',
+  'build/index.html': '', 'etch/index.html': 'etch', 'stats/index.html': '', 'relay/index.html': '',
   'splitter/index.html': '', 'pq/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
   'farm/index.html': 'defi', 'btc/index.html': 'chains', 'providers/index.html': 'chains', 'praxis/index.html': 'praxis', 'praxis/signet/index.html': 'praxis',
@@ -71,20 +71,20 @@ const G = {
 const FILLED = new Set(['github', 'x', 'llama', 'discord', 'ethbeat', 'qday']);
 const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : ''} aria-hidden="true">${G[k]}</svg>`;
 
-// The sections of the app, always in the header: home, what you hold, TAC, DeFi, paying, what there is to claim, and Starfish. A wide header names them, a
-// narrower one shows their glyphs, and on a phone four are the bar at the foot of the window (its fifth entry is the More page). DeFi and Pay hold more
-// than one thing (SUBS: the bridge and borrowing are DeFi's), in a small panel under the pointer or the keyboard's focus; the side menu lists them.
-// DeFi, Pay and Bridge are views of the front page (its card, TAC's page and its sheets, each cut to the one thing); TAC is everything that is
+// The sections of the app, always in the header: home, what you hold, TAC, what there is to claim, and Starfish. A wide header names them, a
+// narrower one shows their glyphs, and on a phone four are the bar at the foot of the window (its fifth entry is the More page). Swapping, the pools,
+// bridging, borrowing and paying are the front page's own card now (z, 12-24): no section of their own here, and the bridge and borrowing are in the menu (SUBS).
+// DeFi, Pay and Bridge stay views of the front page (its card, TAC's page and its sheets, each cut to the one thing), reached from the card; TAC is everything that is
 // TAC's alone, each a page or a view that was already there: its price and markets (the trade page), shielding it, staking it, its bridges and its
 // notes on Bitcoin; Borrow and Rewards are pages of their own. The menu holds the pages no section is, in three named groups: the holder's own
 // (Assets, the Tacit chain's page, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
 // the ways to help build it (Prove is mining, Tasks pay for small jobs, the Praxis ceremony, Govern is where TAC holders signal on proposals). Build and Stats are in every page's footer. TAC's
 // entry opens the trade page, where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page
 // counts and nothing else.
-const MAIN = [['home', '/', 'Home'], ['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['defi', '/#/defi', 'DeFi'], ['payments', '/#/payments', 'Pay'], ['rewards', '/rewards/', 'Rewards'], ['starfish', '/starfish/', 'Starfish']];
+const MAIN = [['home', '/', 'Home'], ['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['rewards', '/rewards/', 'Rewards'], ['starfish', '/starfish/', 'Starfish']];
 const SUBS = {
+  // no MAIN entry is keyed `defi` (z, 12-24), so it draws no panel: its last two are the menu's first on a phone (REST)
   defi: [['swap', '/#/defi/swap', 'Swap'], ['pools', '/farm/', 'Pools'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow']],
-  payments: [['send', '/#/payments/send', 'Send'], ['request', '/#/payments/request', 'Request'], ['links', '/tac/?v=links#pool/send', 'Send via link']],
 };
 // the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
 const MORE = [
@@ -124,11 +124,10 @@ const OUT = [
   ['build', 'Build', '/build/', 'Build'],
   ['lock', 'Security', 'https://github.com/src-company/tacit/blob/main/SECURITY.md', 'Security'],
   ['github', 'Source', 'https://github.com/src-company/tacit', 'Source'],
-  ['contract', 'Pool contract', 'https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC', 'Contract'],
-  ['stats', 'Stats', '/weld/stats/', 'Stats'],
-  ['nodes', 'Nodes', '/nodes/'],
+  ['contract', 'Pool contract', 'https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282', 'Contract'],
+  ['stats', 'Stats', '/stats/', 'Stats'],
   ['llama', 'DefiLlama', 'https://defillama.com/protocol/tacit'],
-  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-pay'],
+  ['ethbeat', 'Listed on ETHBeat', 'https://ethbeat.org/privacy/projects/tacit-starfish'],
   ['x', '@tacitfi on X', 'https://x.com/tacitfi'],
   ['discord', 'Tacit Discord community', 'https://discord.gg/VxYx9XSBrM'],
 ];

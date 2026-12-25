@@ -15,6 +15,16 @@ export const BPS_THIN = 10n;               // the thin TAC/ETH Precision pool
 export const THIN_WARN_WEI = 10n ** 18n;   // over about 1 ETH into the thin pool, the page says so
 export const EXIT_DEADLINE_SECS = 2 * 3600; // long enough for the spend's block (proving usually takes 5 to 40 minutes) and a settle; after it the payout is LP
 export const KIND = Object.freeze({ lp: 0, eth: 1, token: 2 });
+// An exit a device with nothing kept can find again (`planLeave`, `recoverExits`): its box's terms are made only of what the key and Ethereum give back. The salt comes from the
+// key (the wallet's `exitSalt(k)`); the least it pays and its deadline come from one reference block, the chain's head rounded down to REF_STEP, and that block's index modulo
+// REF_MOD rides in the exit's payout (the wallet keeps back the few shares that make it so). A recovery reads the payout and the block it landed in from the block's `Published`
+// log and gets the reference block back: it must lie within REF_STEP * REF_MOD blocks (about 4.5 days) before the landing.
+export const REF_STEP = 8n;
+// prime, so that a pool paying a whole number of units a share still reaches every residue (the wallet's trimExit): 8 x 4093 blocks, about 4.5 days, to land in
+export const REF_MOD = 4093n;
+// every deadline the page has planned exits with (newest first): a recovery tries each
+export const EXIT_DEADLINES = Object.freeze([BigInt(EXIT_DEADLINE_SECS)]);
+export const PUBLISHED_TOPIC = '0x48e8ae899223da1e5ce9475cb52ee864ebe68cc2f92e86ed0c97fe7af17be6e4';
 export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const ZERO = '0x' + '0'.repeat(40);
 
@@ -32,6 +42,8 @@ export const SIGS = Object.freeze({
   height: 'height()', state: 'state()', noteRoot: 'noteRoot()', quoteInV2: 'quoteIn(address,uint256)', quoteInPrecision: 'quoteIn(bool,uint256)', quoteOut: 'quoteOut(uint256,uint8)',
   lpPerUnit: 'LP_PER_UNIT()', boxOf: 'boxOf((uint8,address,uint256,uint64,bytes32,uint256,address))', settle: 'settle((uint8,address,uint256,uint64,bytes32,uint256,address))',
   boxCodeHash: 'BOX_CODE_HASH()', balanceOf: 'balanceOf(address)', getReserves: 'getReserves()', totalSupply: 'totalSupply()', reserve0: 'reserve0()', reserve1: 'reserve1()',
+  // a Precision pool's price band (immutables): its virtual reserves are the LP supply over sqrtPHigh (ETH) and times sqrtPLow (the token), both 1e18-scaled
+  sqrtPLow: 'sqrtPLow()', sqrtPHigh: 'sqrtPHigh()',
   zapInEth: 'zapInEth((bytes32,uint256,uint256,bytes32,address))', zapInToken: 'zapInToken((bytes32,uint256,uint256,bytes32,address),uint256)',
   zapInTokenPermit2: 'zapInTokenPermit2((bytes32,uint256,uint256,bytes32,address),uint256,uint256,uint256,bytes)', errNotSettler: 'NotSettler()',
   // the LpDepositZap's immutables (contracts/starfish/src/LpDepositZap.sol): what a page checks before it offers to deposit LP tokens
@@ -69,15 +81,18 @@ export function screenTarget(address, slot, what = 'address') {
 
 // ---- bounds ------------------------------------------------------------------------------------------------------------------------------
 export const boundBps = (slot) => (slot.bps != null ? BigInt(slot.bps) : BPS_DEFAULT);
+/// Every price limit a slot has planned exits with, newest first (`bpsPast` keeps the older ones): a recovery tries each, so changing a limit never hides an exit planned before.
+export const bpsTried = (slot) => [...new Set([boundBps(slot), ...(slot.bpsPast || []).map(BigInt), slot.pool ? BPS_THIN : BPS_DEFAULT].map(String))].map(BigInt);
 /// `quote` less `bps`: what a join asks of the zap and what a leave asks of the exit. Never the quote itself and never more than 100 bps (the page takes no looser one).
 export function underQuote(quote, bps) {
   const b = BigInt(bps);
   if (b <= 0n || b > 100n) throw said('The page keeps its price limit between 0.01% and 1%. Nothing was sent.');
   return BigInt(quote) * (10_000n - b) / 10_000n;
 }
-export function joinWarnings(slot, ethWei) {
+/// `ethWei`: what the deposit is worth in ETH (for one paid in the token, its worth at the pool's reserves now: `pay` 'token').
+export function joinWarnings(slot, ethWei, pay = 'eth') {
   const w = [];
-  if (slot.kindOfPair === 'precision' && BigInt(ethWei || 0) > THIN_WARN_WEI) w.push('This pool is thin: a large deposit moves its price, and someone can profit from that before your transaction lands. Try less than 1 ETH at a time.');
+  if (slot.kindOfPair === 'precision' && BigInt(ethWei || 0) > THIN_WARN_WEI) w.push(`This pool is thin: a large deposit moves its price, and someone can profit from that before your transaction lands. Try less than ${pay === 'token' ? `1 ETH's worth of ${slot.tokenSymbol}` : '1 ETH'} at a time.`);
   return w;
 }
 
@@ -117,13 +132,14 @@ export function askText(via, amt, what) {
 const pct = (bps) => `${Number(bps) / 100}%`;
 /// Joins slot `slot` paying `amount` of ETH (`pay: 'eth'`) or of the pair's token (`'token'`, by Permit2 or an exact approval): the wallet proves the deposit, and the zap
 /// swaps, adds liquidity and deposits it, as one transaction. Refuses a dead-end refund, a missing zap, an unset bound.
-export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String }, timeoutMs }) {
+export async function join({ wallet, c, dep, slot, pay, amount, via = 'permit2', sel, confirm, onStage, address, fmt = { lp: String, token: String }, room = 0, timeoutMs }) {
   if (!slot?.zap) throw said('This slot is not open for deposits. Nothing was sent.');
   if (pay !== 'eth' && pay !== 'token') throw said('Pick ETH or the token to pay with. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
   const q = await quoteJoin({ c, dep, slot, pay, amount, sel });
-  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.lp(q.change)} LP) comes back to your wallet.`;
+  const back = q.change + q.receive * BigInt(room) / 10_000n;
+  const note = `Price limit ${pct(q.bps)}: if the price moves further against you, nothing is deposited and only gas is spent. Any change (up to ${fmt.change ? fmt.change(back, q) : `${fmt.lp(back)} LP`}) comes back to your wallet.`;
   const what = slot.tokenSymbol, amt = fmt.token(amount);
   const more = pay === 'token' ? askText(via === 'permit2' ? 'approve-permit2' : 'allowance', amt, what) : '';
   const r = await wallet.zapDeposit(slot.id, q.units, { pay: { kind: pay, amount: BigInt(amount), via }, note, more, payText: `${pay === 'eth' ? 'ETH' : what}, plus network gas`, confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
@@ -193,25 +209,73 @@ export function boxOfLocal(t, { exitBoxes, codeHash, keccak }) {
 }
 export const settleData = (t, sel) => `0x${sel.settle}${encodeTerms(t)}`;
 
-/// What a leave will do, from reads only: the amount, the exit's own quote, the bound under it, the terms and their box. Nothing is signed or sent.
-/// `paid` is what the exit pays in value units (the wallet's own arithmetic), `settler` the account that settles a swapping payout (the reader's own, or a relay).
-export async function planLeave({ c, dep, slot, units, kind, recipient, settler, paid, now = Math.floor(Date.now() / 1000), keccak, sel, rand, deadlineSecs = EXIT_DEADLINE_SECS }) {
+// ---- LEAVE: the reference block ----------------------------------------------------------------------------------------------------------
+const tagOf = (n) => '0x' + BigInt(n).toString(16);
+async function blockTime(c, n) {
+  const b = await c.rpc('eth_getBlockByNumber', [tagOf(n), false]);
+  if (!b || !/^0x[0-9a-f]+$/i.test(String(b.timestamp || ''))) throw said('Ethereum could not be read just now. Try again in a moment.');
+  return BigInt(b.timestamp);
+}
+/// The reference block an exit is planned at now: the chain's head rounded down to REF_STEP, and its time. -> { ref, ts }
+export async function refBlock(c) {
+  const head = BigInt(await c.rpc('eth_blockNumber', []));
+  const ref = head / REF_STEP * REF_STEP;
+  return { ref, ts: await blockTime(c, ref) };
+}
+/// What an exit's payout must be modulo REF_MOD for reference block `ref`.
+export const refResidue = (ref) => (BigInt(ref) / REF_STEP) % REF_MOD;
+/// The reference block an exit's payout names, from the payout and the Ethereum block it landed in: the latest block a multiple of REF_STEP, at or before the landing, whose index
+/// has the payout's residue.
+export function refOf(paid, landedAt) {
+  const r = BigInt(paid) % REF_MOD, top = BigInt(landedAt) / REF_STEP;
+  return (top - (((top - r) % REF_MOD) + REF_MOD) % REF_MOD) * REF_STEP;
+}
+/// The zap's quote of an exit of `amount` (the slot token's base units) as `kind`, read at block `ref`.
+export async function quoteAt(c, slot, amount, kind, ref, sel) {
+  return asWord(await c.rpc('eth_call', [{ to: slot.zap, data: `0x${sel.quoteOut}${word(amount)}${word(kind)}` }, tagOf(ref)]));
+}
+/// The units whose exit to the slot's token pays about `want` (its base units) now, out of at most `max`: rounded up, so the figure is met at the price read. The quote bends down as the
+/// amount grows (the swap's own price move), so a straight line from nothing always lands at or over `want`, and each pass closes in on it. -> { units (null: `max` pays less), gets, most }
+export async function unitsForToken({ c, slot, want, max, sel }) {
+  const { ref } = await refBlock(c), w = BigInt(want), quote = (u) => quoteAt(c, slot, u * UNIT, KIND.token, ref, sel);
+  const most = max > 0n ? await quote(BigInt(max)) : 0n;
+  if (w <= 0n || most < w) return { units: null, gets: 0n, most };
+  let units = BigInt(max), gets = most;
+  for (let i = 0; i < 5; i++) {
+    const u = (units * w + gets - 1n) / gets;
+    if (u >= units || u <= 0n) break;
+    const g = await quote(u);
+    if (g < w) break;
+    units = u; gets = g;
+  }
+  return { units, gets, most };
+}
+async function boxCodeHashOf(c, slot, sel) { return '0x' + asWord(await c.read(slot.exitBoxes, `0x${sel.boxCodeHash}`)).toString(16).padStart(64, '0'); }
+
+/// What a leave will do, from reads only: the reference block, the payout the wallet keeps it in (`trim(units, REF_MOD, residue)`, the wallet's `exitTrim` for the slot), the
+/// exit's own quote at that block, the bound under it, the terms with the key's salt `k` (`saltOf`, the wallet's `exitSalt`) and their box. Nothing is signed or sent.
+/// What the trim holds back stays in the change note: `held` says how much, so the page shows it before anything is confirmed.
+export async function planLeave({ c, dep, slot, units, kind, recipient, settler, trim, saltOf, k = 0, keccak, sel, deadlineSecs = EXIT_DEADLINE_SECS }) {
   if (!slot?.exitBoxes || !slot?.zap) throw said('Leaving through this slot is not set up here. Nothing was sent.');
   if (!(kind in KIND)) throw said('Pick what to be paid in. Nothing was sent.');
+  if (typeof trim !== 'function' || typeof saltOf !== 'function') throw said('This wallet cannot make an exit your key can find again. Reload the page. Nothing was sent.');
   const to = screenTarget(recipient, slot, 'recipient');
   const who = kind === 'lp' ? ZERO : screenTarget(settler || recipient, slot, 'settler');
-  const amount = BigInt(paid) * UNIT;
-  if (amount <= 0n) throw said('There is nothing to take out. Nothing was sent.');
-  const quote = asWord(await c.read(slot.zap, `0x${sel.quoteOut}${word(amount)}${word(KIND[kind])}`));
+  if (BigInt(units) <= 0n) throw said('There is nothing to take out. Nothing was sent.');
+  const { ref, ts } = await refBlock(c);
+  const t = await trim(BigInt(units), REF_MOD, refResidue(ref));
+  if (!t || BigInt(t.paid) <= 0n) throw said('That exit is too small for your key to find again. Take out a little more. Nothing was sent.');
+  const paid = BigInt(t.paid), amount = paid * UNIT;
+  const quote = await quoteAt(c, slot, amount, KIND[kind], ref, sel);
   if (quote <= 0n) throw said('The pool would pay nothing for that just now. Try again, or take it as liquidity.');
   const minOut = underQuote(quote, boundBps(slot));
-  const salt = '0x' + hexOf(rand(32));
-  const terms = makeTerms({ kind, recipient: to, minOut, deadline: now + deadlineSecs, salt, tip: 0n, settler: who });
-  const codeHash = '0x' + asWord(await c.read(slot.exitBoxes, `0x${sel.boxCodeHash}`)).toString(16).padStart(64, '0');
+  const salt = await saltOf(Number(k));
+  const terms = makeTerms({ kind, recipient: to, minOut, deadline: ts + BigInt(deadlineSecs), salt, tip: 0n, settler: who });
+  const codeHash = await boxCodeHashOf(c, slot, sel);
   const box = boxOfLocal(terms, { exitBoxes: slot.exitBoxes, codeHash, keccak });
   const theirs = asWord(await c.read(slot.exitBoxes, `0x${sel.boxOf}${encodeTerms(terms)}`));
   if ('0x' + theirs.toString(16).padStart(40, '0') !== box) throw said('The node answered with another box address than the one worked out here. Nothing was sent. Try again in a moment.');
-  return { terms, box, quote, minOut, amount, units: BigInt(units), paid: BigInt(paid), kind, bps: boundBps(slot) };
+  return { terms, box, quote, minOut, amount, units: BigInt(units), paid, shares: BigInt(t.shares), held: { shares: BigInt(t.heldShares), units: BigInt(t.heldUnits) }, kind, bps: boundBps(slot), k: Number(k), ref, made: Date.now() };
 }
 
 // ---- LEAVE: the record of an exit (the terms are the address: lose them and the box is still found only by them) ----------------------------
@@ -232,7 +296,12 @@ export function writeExits(pub, list, storage = globalThis.localStorage) {
 }
 const termsOut = (t) => ({ kind: t.kind, recipient: t.recipient, minOut: String(t.minOut), deadline: String(t.deadline), salt: t.salt, tip: String(t.tip), settler: t.settler });
 const termsIn = (t) => ({ kind: Number(t.kind), recipient: t.recipient, minOut: BigInt(t.minOut), deadline: BigInt(t.deadline), salt: t.salt, tip: BigInt(t.tip), settler: t.settler });
-export const exitRecord = (slot, plan, extra = {}) => ({ v: 1, slot: slot.id, box: plan.box, terms: termsOut(plan.terms), units: String(plan.units), paid: String(plan.paid), quote: String(plan.quote), at: Date.now(), state: 'making', ...extra });
+export const exitRecord = (slot, plan, extra = {}) => ({ v: 1, slot: slot.id, box: plan.box, terms: termsOut(plan.terms), units: String(plan.units), paid: String(plan.paid), quote: String(plan.quote), at: Date.now(), state: 'making', ...(Number.isInteger(plan.k) ? { k: plan.k, ref: String(plan.ref) } : {}), ...extra });
+/// Whether an exit's box can be found again from the key (its salt is the key's `k`): an exit made before that has a random salt, and only this browser's record holds its terms.
+export const fromKey = (rec) => Number.isInteger(rec?.k);
+/// The next salt index for an exit: past every one this browser has used. A device that starts again at 0 can only give two exits with the same terms in every other way the same
+/// box, and a settle pays out the whole box.
+export function nextSaltIndex(pub, storage = globalThis.localStorage) { const ks = readExits(pub, storage).map((x) => x.k).filter(Number.isInteger); return ks.length ? Math.max(...ks) + 1 : 0; }
 export const exitTerms = (rec) => termsIn(rec.terms);
 
 /// Leaves: the private exit of `units` of the slot to the box of `plan`. The record is kept before the spend is sent, so a closed tab still finds the box.
@@ -243,7 +312,8 @@ export async function leave({ wallet, slot, plan, pub, onStage, confirm, storage
   let proved = false;
   const stage = (st, info) => { if (st === 'proof' || st === 'accepted') proved = true; onStage?.(st, info); };
   try {
-    await wallet.send(slot.id, plan.units, plan.box, { onStage: stage, confirm, ...(timeoutMs != null ? { timeoutMs } : {}) });
+    // the exact shares the plan kept: their payout carries the reference block, so the wallet refuses (`rateMoved`) when the pool's rate no longer pays exactly that
+    await wallet.send(slot.id, plan.units, plan.box, { onStage: stage, confirm, exitShares: plan.shares, exitPaid: plan.paid, ...(timeoutMs != null ? { timeoutMs } : {}) });
   } catch (e) {
     // refused before any proof (a locked wallet, a cancel, a fee refusal) or said outright that nothing was sent: the record goes, and the box stays empty
     if (!proved || e?.code === 4001 || /Nothing was sent|Cancelled/.test(String(e?.message || e))) writeExits(pub, readExits(pub, storage).filter((x) => x.box !== rec.box), storage);
@@ -298,6 +368,101 @@ export async function canSettle({ c, dep = null, slot, rec, from, now = Math.flo
     return { ok: false, late, why: 'Ethereum would not run this settle just now. Try again in a moment.' };
   }
 }
+// ---- LEAVE: finding exits again from the key and Ethereum alone ------------------------------------------------------------------------------
+/// The exits a landed block paid (its `Published` log's `exits` list: asset, value units, address) and the Ethereum block it landed in.
+export function exitsOfLog(log) {
+  const d = String(log?.data || '').replace(/^0x/, '');
+  const at = (byte) => { const w = d.slice(byte * 2, byte * 2 + 64); if (w.length !== 64) throw said('A block record from Ethereum did not read. Try again in a moment.'); return Number(BigInt('0x' + w)); };
+  const lists = at(32), off = lists + at(lists + 32 * 5), len = at(off), body = d.slice((off + 32) * 2, (off + 32 + len) * 2);
+  if (len % 96 || body.length !== len * 2) throw said('A block record from Ethereum did not read. Try again in a moment.');
+  const exits = [];
+  for (let i = 0; i < len / 96; i++) {
+    const w = (j) => BigInt('0x' + body.slice(i * 192 + j * 64, i * 192 + (j + 1) * 64));
+    exits.push({ asset: Number(w(0)), paid: w(1), to: '0x' + w(2).toString(16).padStart(40, '0') });
+  }
+  return { height: Number(BigInt(log.topics[1])), landedAt: BigInt(log.blockNumber), exits };
+}
+/// `eth_getLogs` over the deployment's life in ranges a public node answers (the page's own reader of logs does the same).
+export async function logsOf(c, dep, filter) {
+  const born = BigInt(dep.born || 0), head = BigInt(await c.rpc('eth_blockNumber', [])), asks = [];
+  for (let a = born; a <= head; a += 9500n) asks.push(c.rpc('eth_getLogs', [{ ...filter, fromBlock: tagOf(a), toBlock: a + 9499n < head ? tagOf(a + 9499n) : 'latest' }]));
+  return (await Promise.all(asks)).flat();
+}
+/// What box `box` of `slot` still holds for its exit: the slot token there, plus what the chain credited it (a settle collects both). Null when it cannot be read.
+async function creditOf(c, dep, slot, box, sel) {
+  try {
+    const [held, owed] = await Promise.all([
+      c.read(slot.wrapper, `0x${sel.balanceOf}${addrWord(box)}`).then(asWord),
+      dep?.chain && sel.owed ? c.read(dep.chain, `0x${sel.owed}${word(slot.id)}${addrWord(box)}`).then(asWord) : 0n,
+    ]);
+    return held + owed;
+  } catch { return null; }
+}
+/// Finds this key's exits again from Ethereum alone, with nothing kept in the browser. `heights` are the blocks the wallet's notes were spent in (its `notes()`), `accounts` the
+/// addresses an exit may have paid out to and been settled by (the connected account, and any the person types: an exit to a typed address is found only with it). For each exit of
+/// those blocks: the reference block from its payout and landing, the time and the zap's quote at that block (read through `c`, the page's private route: the node must keep old
+/// state), then every price limit, deadline, kind and salt index up to `gap` past the highest found, until a set of terms makes its box. -> { found, unmatched, paid }:
+/// `found` are records `exitRecord` would have made (with what the box still holds), `unmatched` the unpaid exits of those blocks no set of terms matched (some may be other
+/// people's), `paid` how many of this key's exits were found already paid out. Boxes in `known` (this browser's own records) are left out.
+export async function recoverExits({ c, dep, slots, saltOf, accounts, heights, getLogs = (f) => logsOf(c, dep, f), keccak, sel, gap = 16, known = [] }) {
+  const want = [...new Set((heights || []).map(Number).filter((h) => Number.isInteger(h) && h > 0))].sort((x, y) => x - y);
+  const who = [...new Set((accounts || []).filter(isAddr).map(lc))];
+  if (!who.length) throw said('Connect the Ethereum account your exits paid out to, or type the address they paid.');
+  const bySlot = new Map(Object.values(slots).filter((x) => x.exitBoxes && x.zap && x.wrapper).map((x) => [x.id, x]));
+  // `known` are this browser's exit records (or bare box addresses): their boxes are skipped, and their salt indexes widen the search
+  const skip = new Set(known.map((x) => lc(typeof x === 'string' ? x : x?.box))), logs = [];
+  for (let i = 0; i < want.length; i += 50) logs.push(...((await getLogs({ address: dep.chain, topics: [PUBLISHED_TOPIC, want.slice(i, i + 50).map((h) => '0x' + word(h))] })) || []));
+  const salts = [];
+  const saltAt = async (k) => { while (salts.length <= k) salts.push(lc(await saltOf(salts.length))); return salts[k]; };
+  const memo = new Map(), once = (key, f) => { if (!memo.has(key)) memo.set(key, f()); return memo.get(key); };
+  const found = [], unmatched = [], unread = [];
+  let top = Math.max(gap - 1, ...known.filter((x) => Number.isInteger(x?.k)).map((x) => x.k + gap)), paidOut = 0;
+  const seen = new Set();
+  for (const log of logs) {
+    const { height, landedAt, exits } = exitsOfLog(log);
+    if (!want.includes(height)) continue;
+    for (const e of exits) {
+      const slot = bySlot.get(e.asset), box = lc(e.to);
+      if (!slot || skip.has(box) || seen.has(box)) continue;
+      seen.add(box);
+      const ref = refOf(e.paid, landedAt);
+      if (landedAt - ref >= REF_STEP * REF_MOD) continue;
+      const [ts, codeHash] = await Promise.all([once(`t${ref}`, () => blockTime(c, ref)), once(`h${slot.id}`, () => boxCodeHashOf(c, slot, sel))]);
+      let hit = null, failed = null;
+      for (const kind of ['lp', 'eth', 'token']) {
+        // a node that cannot read state that old fails here: said back to the reader, never taken as "not yours"
+        const quote = await once(`q${slot.id}:${ref}:${kind}:${e.paid}`, () => quoteAt(c, slot, e.paid * UNIT, KIND[kind], ref, sel).catch((err) => { failed ||= err; return 0n; }));
+        if (quote <= 0n) continue;
+        for (const bps of bpsTried(slot)) {
+          const minOut = underQuote(quote, bps);
+          for (const dl of EXIT_DEADLINES) {
+            for (const recipient of who) {
+              for (const settler of kind === 'lp' ? [ZERO] : who) {
+                for (let k = 0; k <= top && !hit; k++) {
+                  const t = makeTerms({ kind, recipient, minOut, deadline: ts + dl, salt: await saltAt(k), tip: 0n, settler });
+                  if (boxOfLocal(t, { exitBoxes: slot.exitBoxes, codeHash, keccak }) === box) hit = { t, k, quote };
+                }
+                if (hit) break;
+              }
+              if (hit) break;
+            }
+            if (hit) break;
+          }
+          if (hit) break;
+        }
+        if (hit) break;
+      }
+      const credit = await creditOf(c, dep, slot, box, sel);
+      if (hit) {
+        top = Math.max(top, hit.k + gap);
+        if (credit === 0n) { paidOut++; continue; }
+        found.push({ v: 1, slot: slot.id, box, terms: termsOut(hit.t), units: String(e.paid), paid: String(e.paid), quote: String(hit.quote), at: Date.now(), state: 'sent', k: hit.k, ref: String(ref), recovered: true });
+      } else if (failed) unread.push({ slot: slot.id, box, height, ref: String(ref), error: String(failed?.message || failed).slice(0, 200) });
+      else if (credit == null || credit > 0n) unmatched.push({ slot: slot.id, box, paid: String(e.paid), height, ref: String(ref) });
+    }
+  }
+  return { found, unmatched, unread, paid: paidOut };
+}
 /// Has the reader's wallet on Ethereum mainnet before anything is signed or sent: asks it to switch when it is on another network, and says in plain words when it will not.
 export async function ensureMainnet(p) {
   const now = async () => { try { return BigInt(await p.request({ method: 'eth_chainId' })); } catch { throw said('Your wallet did not say which network it is on. Nothing was sent.'); } };
@@ -335,6 +500,19 @@ export async function lpWorth(c, dep, slot, lp, sel) {
   const wethFirst = BigInt(dep.weth) < BigInt(slot.token);
   return { eth: l * asWord(r, wethFirst ? 0 : 1) / ts, token: l * asWord(r, wethFirst ? 1 : 0) / ts };
 }
+/// A reader for one look at the pool: over `c`, each read (a method with its arguments, or a `read` of a contract) is asked once and its answer shared by everything in that look. One that fails is forgotten, so whoever asks next asks again. Make a new one for each look: an answer is never carried to the next.
+export function onceReader(c) {
+  const got = new Map();
+  const ask = (key, go) => {
+    if (!got.has(key)) { const p = Promise.resolve().then(go); got.set(key, p); p.catch(() => got.delete(key)); }
+    return got.get(key);
+  };
+  const keyOf = (method, params) => JSON.stringify([method, params]);
+  return {
+    rpc: (method, params = []) => ask(keyOf(method, params), () => c.rpc(method, params)),
+    read: (to, data) => ask(keyOf('read', [to, data]), () => c.read(to, data)),
+  };
+}
 // ---- yield and totals: read from Ethereum, nothing assumed ---------------------------------------------------------------------------------------
 const isqrt = (n) => { if (n < 2n) return n; let x = n, y = (x + 1n) >> 1n; while (y < x) { x = y; y = (x + n / x) >> 1n; } return x; };
 /// What one LP token of a Uniswap V2 pair is worth in the pair's own terms, x 1e18: sqrt(reserve0 * reserve1) / totalSupply. With nobody adding or removing liquidity it grows only by the swap fees.
@@ -364,8 +542,35 @@ async function overWindows(c, windows, readAt) {
   }
   return null;
 }
-/// The swap-fee yield of a V2 slot's pair, as a yearly rate: the growth of the pair's value per LP token over the longest window Ethereum answers. → { apr, days } | null
+/// What one LP share of a Precision pool (a constant-product curve over a fixed price band, zFi's PrecisionPool) is worth in the pool's own terms, x 1e18. The curve prices on the real
+/// reserves plus virtual ones that follow the LP supply S: x = r0 + S·1e18/sqrtPHigh (ETH), y = r1 + S·sqrtPLow/1e18 (the token), so sqrt(x·y) is its liquidity and sqrt(x·y)/S the
+/// liquidity per share. A swap keeps its whole input in the reserves (no hook and no creator share on this pool) but prices only the input less the fee, so x·y grows by the fee
+/// alone; a proportional add or removal scales r0, r1 and S together and leaves it where it was (its rounding, which favours the pool, aside). So it grows by the swap fees, as
+/// `lpValue` does for a V2 pair.
+export function precisionValue(r0, r1, ts, sqrtLow, sqrtHigh) {
+  const s = BigInt(ts), lo = BigInt(sqrtLow), hi = BigInt(sqrtHigh);
+  if (s <= 0n || lo <= 0n || hi <= 0n) return 0n;
+  const x = BigInt(r0) + s * 10n ** 18n / hi, y = BigInt(r1) + s * lo / 10n ** 18n;
+  return isqrt(x * y) * 10n ** 18n / s;
+}
+/// The swap-fee yield of a slot's pool, as a yearly rate: the growth of the pool's value per LP share over the longest window Ethereum answers (a V2 pair's `lpValue`, a Precision
+/// pool's `precisionValue`). → { apr, days } | null (never throws: a pool whose history or band cannot be read shows no rate rather than a made-up one)
 export async function swapFeeApr({ c, slot, sel, windows = WINDOWS }) {
+  if (slot?.kindOfPair === 'precision') {
+    try {
+      // the band is fixed at deploy (immutables), so it is read once, now; the reserves and the supply are read at each end of the window
+      const [lo, hi] = await Promise.all([c.read(slot.pool, `0x${sel.sqrtPLow}`), c.read(slot.pool, `0x${sel.sqrtPHigh}`)]).then((w) => w.map((x) => asWord(x)));
+      if (lo <= 0n || hi <= lo) return null;
+      const at = async (tag) => {
+        const [r0, r1, s] = await Promise.all(['reserve0', 'reserve1', 'totalSupply'].map((k) => c.rpc('eth_call', [{ to: slot.pool, data: `0x${sel[k]}` }, tag])));
+        const v = precisionValue(asWord(r0), asWord(r1), asWord(s), lo, hi);
+        return v > 0n ? v : null;
+      };
+      const got = await overWindows(c, windows, at);
+      const apr = got ? aprOf(got.then, got.now, got.seconds) : null;
+      return apr == null ? null : { apr, days: got.days };
+    } catch { return null; }
+  }
   if (slot?.kindOfPair !== 'v2') return null;
   const at = async (tag) => {
     const [r, s] = await Promise.all([c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.getReserves}` }, tag]), c.rpc('eth_call', [{ to: slot.pair, data: `0x${sel.totalSupply}` }, tag])]);
@@ -412,7 +617,7 @@ export async function positions({ c, dep, slots, balances, sel }) {
 
 // ---- where a deposit or an exit is: the stage model --------------------------------------------------------------------------------------------
 // From real state only: the node's receipt of the spend (queued, building, landed, refused), Ethereum's `height()`, and the deposit's own transaction. It promises no time: the one
-// range said ("usually 5 to 40 minutes") is of proving. A page hands each stage change to `globalThis.lunaWait?.show(stage)` (the animation, made apart), and keeps the stage text
+// range said ("usually 5 to 20 minutes", the leaders' built-to-landed times of 12-23/24) is of proving. A page hands each stage change to `globalThis.lunaWait?.show(stage)` (the animation, made apart), and keeps the stage text
 // in an element with role="status" aria-live="polite".
 export const STAGES = Object.freeze(['sent', 'waiting', 'proving', 'landing', 'done']);
 const ENDED = new Set(['done', 'refused', 'reverted']);
@@ -428,6 +633,9 @@ export function waitStage(item, read = {}, last = null) {
   if (r?.status === 'building') return { stage: Number.isFinite(h) && Number(r.expectedHeight) > 0 && h >= Number(r.expectedHeight) ? 'landing' : 'proving' };
   // a deposit's spend is with the node before its transaction is out: until Ethereum has mined that, the deposit is still being sent
   if (item.tx && read.tx !== 'mined') return { stage: 'sent' };
+  // the node lists it (and its deposit is mined): the leader builds its next block as soon as its prover is free, and the node names no build
+  // apart from a landing, so from here it is the block being proved
+  if (r?.status === 'queued') return { stage: 'proving' };
   return { stage: 'waiting', ...(r?.status === 'missing' ? { missing: true } : {}) };
 }
 /// The item as it stands after `read`: its stage, whether the reading is stale, and when it ended (kept for WAIT_SHOW_MS). Never mutates.
@@ -448,7 +656,7 @@ export function writeWaits(pub, list, storage = globalThis.localStorage) {
   try { if (list.length) storage.setItem(waitKey(pub), JSON.stringify(list)); else storage.removeItem(waitKey(pub)); } catch { /* the page shows what it knows */ }
 }
 /// Starts following a spend: `id` is the node's receipt id (hex), `tx` the deposit's Ethereum transaction (a join or a move; none for an exit). Once only per id.
-export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null }, storage = globalThis.localStorage) {
+export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), units = null, box = null, fee = null, before = null, back = null }, storage = globalThis.localStorage) {
   const key = String(id || '').replace(/^0x/, '');
   if (!pub || !RECEIPT_ID.test(key) || !['join', 'move', 'exit', 'send'].includes(kind)) return readWaits(pub, storage);
   const list = readWaits(pub, storage);
@@ -457,7 +665,8 @@ export function addWait(pub, { id, kind, slot = 1, tx = null, at = Date.now(), u
     writeWaits(pub, same, storage);
     return same;
   }
-  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null }];
+  const next = [...list, { v: 1, id: key, kind, slot: Number(slot), tx: tx ? String(tx) : null, at: Number(at), units: units == null ? null : String(units), box: box ? lc(box) : null,
+    ...(fee != null ? { fee: String(fee) } : {}), ...(before != null ? { before: String(before) } : {}), ...(back ? { back: String(back) } : {}) }];
   writeWaits(pub, next, storage);
   return next;
 }
@@ -474,16 +683,17 @@ export function stateText({ height = null, deposits = null } = {}) {
 }
 const reasonText = (e) => { const m = String(e || '').replace(/\s+/g, ' ').trim(); return m && m.length <= 160 && !/[{}<>\[\]]|0x[0-9a-f]{8,}|https?:/i.test(m) ? m.replace(/[.!?]*$/, '') : ''; };
 /// The words for a stage, in plain terms. `kind`: what is in flight. Nothing is promised but what the stage is.
-export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false } = {}) {
+export function waitText(stage, { kind = 'join', error = '', stale = false, missing = false, back = 'your wallet' } = {}) {
   const own = kind === 'exit' || kind === 'send';   // spends that leave the private balance: nothing sits in a deposit box to send back
+  const moved = /amount is missing/.test(String(error));   // the rate outran a deposit: no block can take it, and it goes back at once (the relay sends it)
   const base = {
     sent: 'Sent. Waiting for Ethereum to confirm it.',
-    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : 'If no block takes your deposit in, it can be sent back to your wallet after 7 days.'}` : 'Confirmed. Waiting for the leader to pick it up.',
-    proving: 'The leader is proving the block that takes it in. This usually takes 5 to 40 minutes.',
+    waiting: missing ? `The leader does not list it just now. ${own ? 'Your private balance is unchanged until a block takes it in.' : `If no block takes your deposit in, it goes back to ${back}: at once if the pool\u2019s price has moved past it, otherwise from 7 days on.`}` : 'Confirmed. Waiting for the leader to pick it up.',
+    proving: 'The leader has it and is proving the block that takes it in. This usually takes 5 to 20 minutes.',
     landing: 'Proved. The block is landing on Ethereum.',
     done: kind === 'exit' ? 'Landed on Ethereum. Settle it below to be paid.' : kind === 'send' ? 'Landed on Ethereum. It has reached that address inside the pool.' : 'Landed on Ethereum. It is in the pool and shows in your balance.',
     reverted: 'Ethereum refused the transaction, so nothing moved. Only the network fee was spent.',
-    refused: `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}. ${own ? 'Your balance is unchanged.' : 'Your deposit is still yours: it can be sent back to your wallet after 7 days.'}`,
+    refused: `${moved ? 'The pool\u2019s price moved before its block, so the leader did not take it' : `The leader did not take it${reasonText(error) ? `: ${reasonText(error)}` : ''}`}. ${own ? 'Your balance is unchanged.' : moved ? `Nothing is lost: it is sent back to ${back}, usually within a few minutes.` : `Your deposit is still yours: it can be sent back to ${back} after 7 days.`}`,
   }[stage] || 'Waiting.';
   return stale && !ENDED.has(stage) ? `${base} The node did not answer just now, so this is where it was last seen.` : base;
 }
@@ -493,10 +703,10 @@ export function waitText(stage, { kind = 'join', error = '', stale = false, miss
 export async function poolLive(c, dep, sel) {
   try {
     if (!isAddr(dep.chain)) return false;
-    const code = await c.rpc('eth_getCode', [dep.chain, 'latest']);
+    // asked together, so they share the private route's envelope: one round trip, not three
+    const [code, height, state] = await Promise.all([c.rpc('eth_getCode', [dep.chain, 'latest']), c.read(dep.chain, `0x${sel.height}`), c.read(dep.chain, `0x${sel.state}`)]);
     if (!code || code === '0x' || String(code).length < 4) return false;
-    asWord(await c.read(dep.chain, `0x${sel.height}`));
-    asWord(await c.read(dep.chain, `0x${sel.state}`));
+    asWord(height); asWord(state);
     return true;
   } catch { return false; }
 }

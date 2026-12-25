@@ -75,7 +75,7 @@ try {
       const cards = await page.$$eval('#ppg-body h2, #ppg-body [role="heading"]', (es) => es.map((e) => e.textContent.trim()));
       ok(['eth', 'tac'].every((a) => s.assets.includes(a)) && ['Total', 'Assets', 'Needs you', 'Positions', 'Rewards'].every((h) => cards.includes(h)), `it lists what the key holds by asset, with its cards (${s.assets.join(', ')} | ${cards.join(', ')})`);
       const tags = await page.$$eval('#ppg-body [data-pf-open="tac"] .ppg-tag', (es) => es.map((e) => e.textContent.trim()));
-      ok(tags.length >= 1 && tags.every((t) => /Private|Public/.test(t)), `and each asset says which places it is in (${tags.join(' | ')})`);
+      ok(tags.length >= 1 && tags.every((t) => /V1 pool|Public/.test(t)), `and each asset says which places it is in (${tags.join(' | ')})`);
 
       // an asset opens to a row for each place, and a row opens its own sheet over the page
       await page.click('#ppg-body [data-pf-open="eth"]');

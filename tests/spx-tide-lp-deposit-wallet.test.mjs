@@ -259,6 +259,28 @@ test('what the page\'s own wallet hooks say, in their own plain words, reaches t
   await assert.rejects(run(2000n), (e) => /^Your wallet could not (reach Ethereum to set up this deposit|send the deposit)\. Nothing was sent\./.test(e.message) && !/[{}]|JSON/.test(e.message));
 });
 
+test('a wallet that times out or drops the connection may still send: the saved spend is kept and the reader is told to check, never that nothing was sent', async () => {
+  const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
+  for (const err of [new Error('Request expired. Please try again.'), new Error('WalletConnect: connection closed'), new TypeError('Failed to fetch'), Object.assign(new Error('rpc timeout'), { code: -32603 })]) {
+    reset(); T.configure({ sendTx: async () => { throw err; } });
+    await assert.rejects(run(2000n), (e) => e.said === true && !e.dropped && /cannot tell whether the deposit was sent/.test(e.message) && !/nothing was sent/i.test(e.message), err.message);
+    assert.equal(kept(), 1, err.message);
+  }
+  for (const err of [Object.assign(new Error('User rejected the request.'), { code: 4001 }), new Error('execution reverted: deadline expired'), new Error('insufficient funds for gas * price + value')]) {
+    reset(); T.configure({ sendTx: async () => { throw err; } });
+    await assert.rejects(run(2000n), (e) => e.dropped === true, err.message);
+    assert.equal(kept(), 0, err.message);
+  }
+});
+
+test('another account connected between the signature and the send does not pay for the first one\'s deposit', async () => {
+  let account = ME;
+  reset(); T.configure({ owner: () => account, signTypedData: async (typed) => { const sig = await signDigest(digestOf(typed)); account = '0x' + '77'.repeat(20); return sig; } });
+  await assert.rejects(run(2000n), (e) => e.dropped === true && e.message === 'The connected account changed, so nothing was sent. Press Deposit again.');
+  assert.equal(sentTx.length, 0);
+  assert.equal(JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length, 0);
+});
+
 test('a permit and a Permit2 transfer are signed for exactly units x the zap\'s LP_PER_UNIT, as LpDepositZap checks it: never the maximum, never one more, for every slot\'s unit', async () => {
   // LpDepositZap takes `amount * LP_PER_UNIT`; a permit for another value is swallowed there (try/catch) and the pull then reverts, so the value is the cost to the base unit
   const MAX = (1n << 256n) - 1n;
@@ -338,6 +360,21 @@ test('a deposit too small for the fee names the fee in the slot\'s own decimals:
   await assert.rejects(run(500n), (e) => /too small for the 0\.000000001\d* SPX\/ETH LP node fee\. Nothing was sent\./.test(e.message), 'the wrapped slot names its fee in LP');
   assert.equal(sentTx.length + signed.length, 0, 'nothing sent or signed');
   T.configure({ assets: undefined });
+});
+
+test('a host can leave more room for the rate than 25 bps: by asset and pool, up to 50 unless it raises the most', async () => {
+  const real = wallet.deposit; let asked = null;
+  wallet.deposit = (...a) => { asked = a; return real(...a); };
+  try {
+    const seen = [];
+    for (const [most, bps] of [[1000, 300n], [undefined, 50n]]) {
+      reset(); configure(); T.configure({ depositRoomBps: (asset, chain) => { seen.push([asset, chain.pool > 0n, chain.shares > 0n]); return 300; }, depositRoomMax: most });
+      await run(4985n);
+      const [terms, shares, value] = asked;
+      assert.equal(shares, terms.bought(value, bps), `most ${most}`);
+    }
+    assert.deepEqual(seen[0], [1, true, true]);
+  } finally { wallet.deposit = real; T.configure({ depositRoomBps: undefined, depositRoomMax: undefined }); }
 });
 
 test('the Tide config names the LP zaps and tokens by slot, and a deposit with no LpDepositZap in the deployment is refused', () => {

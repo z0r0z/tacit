@@ -3,7 +3,7 @@
 import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=3ee17087';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
-import { chime } from '/reward-pop.js?cb=88973dac';
+import { chime } from '/reward-pop.js?cb=a0245442';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 const $ = (id) => document.getElementById(id);

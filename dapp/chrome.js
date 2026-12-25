@@ -232,8 +232,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   // a row, or a section with what it holds under it: [key, [[key, name?], …]]
   function group(rows) {
     const section = el('div', { className: 'ts-group' });
-    for (const [key, subs] of rows) {
-      const name = add(section, key);
+    for (const [key, subs, title] of rows) {
+      const name = add(section, key, title);
       if (!subs) continue;
       const under = el('div', { className: 'ts-sub' }), list = el('div', {});
       under.setAttribute('role', 'group'); under.setAttribute('aria-label', name);
@@ -242,12 +242,10 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     }
     nav.append(section);
   }
-  // the header's own, and what DeFi and Pay hold (Starfish, its last, has the tile at the foot)
+  // the header's own (Starfish, its last, has the tile at the foot). Swapping, the pools, bridging, borrowing and paying are the front page's card (z, 12-24): no section here
   group([
     ['/'], ['portfolio'], ['tac'],
-    ['defi', [['defi/swap'], ['defi/farm'], ['chains', 'Bridge'], ['borrow', 'Borrow']]],
-    ['payments', [['payments/send'], ['payments/request'], ['payments/links', 'Send via link']]],
-    ['rewards'],
+    ['rewards'], ['/shop/', null, 'NFT shop'], ['/prove/'],
   ]);
   const last = el('div', { className: 'ts-group' }), more = el('a', { href: hrefs.menu });
   more.append(source.querySelector('.sm > summary svg').cloneNode(true), el('span', { textContent: 'More' }));
@@ -280,8 +278,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
       ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."],
       ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
-    "defi": ["DeFi", "Swap and farm, privately when you want.", [
-      ["swap", "Swap", "/#/defi/swap", ""],
+    "defi": ["DeFi", "Farm, privately when you want.", [
+      ["swap", "Swap", "/#/defi/swap", "", "farm"],
       ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", ""],
@@ -297,7 +295,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     "borrow": ["Borrow", "Borrow without selling your BTC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
       ["tac", "Against TAC", "/vault/", "Paused: repay, add TAC or withdraw only."]]],
-    "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
+    "rewards": ["Rewards", "What is yours to claim, and what pays TAC today.", []]
   };
   // the More page's line for each page of the menu: short, for a tile
   const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/vault/': 'Against BTC; TAC is paused', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
