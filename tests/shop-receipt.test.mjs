@@ -49,10 +49,38 @@ for (const board of BOARDS) for (const eth of [true, false]) {
     const check = opts => checkShopReceipt(r, reader(r, opts));
     assert.match(await check({ sold: r.key }), /Delivery recorded/);
     assert.doesNotMatch(await check({ sold: 1 }), /Delivery recorded/);
+    assert.match(await check({}), /Awaiting confirmation/, 'deadline equality is still live');
     assert.match(await check({ expired: true }), /Deadline passed.*unconfirmed/);
     assert.match(await check({ held: 1n }), /below the order amount/);
     if (!eth) assert.match(await check({ owed: unit }), /Payment detected. 1 TAC/);
     assert.match(await check({ refund: unit, held: unit }), /Refund recorded for 1 .*Payment detected/);
+    const altered = change => {
+      const read = reader(r, { sold: r.key, refund: unit });
+      return checkShopReceipt(r, async (method, params) => {
+        const result = await read(method, params);
+        if (method === 'eth_getLogs') change(result[0]);
+        return result;
+      });
+    };
+    for (const index of [1, 2, 3]) {
+      const status = await altered(log => {
+        if (log.topics[1] !== r.order.listing) return;
+        const data = log.data.slice(2).match(/.{64}/g);
+        data[index] = w(index === 2 ? Number(!eth) : 7);
+        log.data = '0x' + data.join('');
+      });
+      assert.doesNotMatch(status, /Delivery recorded/, 'sale must match recipient, currency and price');
+      assert.match(status, /Refund recorded/);
+    }
+    for (const id of [r.order.listing, r.key]) {
+      for (const patch of [{ removed: true }, { address: r.box }, { topics: ['0x', id] },
+        { blockNumber: '0x1' }, { blockNumber: '0x2000001' }, { data: '0x' }]) {
+        await assert.rejects(altered(log => { if (log.topics[1] === id) Object.assign(log, patch); }));
+      }
+    }
+    const snapshot = reader(r);
+    await assert.rejects(checkShopReceipt(r, async (m, p) => m === 'eth_getBlockByNumber'
+      ? { number: '0x1', timestamp: '0x1' } : snapshot(m, p)));
     await assert.rejects(checkShopReceipt(r, async () => null));
     await assert.rejects(checkShopReceipt(r, async () => { throw Error('offline'); }));
   });

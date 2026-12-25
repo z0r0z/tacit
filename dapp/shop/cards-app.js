@@ -1116,7 +1116,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <p class="tonote" id="ctonote" aria-live="polite"></p>
-      ${C.busy === x.id && way === 'private' ? stepsHtml() : ''}
+      ${C.busy === x.id && way === 'private' ? stepsHtml() + receipts.proofButton() : ''}
       <div class="payrow"><button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
       <button class="linkbtn" type="button" id="buycancel">Not now</button></div>
       ${C.noteAt === x.id ? NOTE : ''}
@@ -1410,7 +1410,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (t.id === 'buycancel') { if (!C.busy) { C.pick = null; C.side = null; C.noteAt = null; render(true); modal.querySelector('[data-pick]')?.focus?.(); } }
     else if (d.call) callBack(d.call);
     else if (d.usepfp) usePicture(d.usepfp);
-    else if (d.savereceipt !== undefined && !receipts.save(C.chain?.box)) t.textContent = 'Receipt no longer available';
+    else if (d.proofReceipt !== undefined) receipts.saveProof();
+    else if (d.savereceipt !== undefined) receipts.save(C.chain?.box);
     else if (d.copybox !== undefined) navigator.clipboard?.writeText(C.chain?.box || '').then(() => { t.textContent = 'Copied'; }, () => { t.textContent = 'Could not copy'; });
     else if (d.chainclose !== undefined) { C.chain = null; render(true); }
   });
@@ -1447,15 +1448,15 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const file = root.querySelector('input'), check = root.querySelector('[data-check]');
     const preview = root.querySelector('[data-preview]'), result = root.querySelector('[data-result]');
     const downloads = root.querySelector('[data-downloads]');
-    let current = null, generation = 0, selection = 0;
+    let current = null, generation = 0, selection = 0, proofBox = null;
     const saves = new Map();
     function clear() {
       generation++; selection++; current = null; saves.clear();
-      modal.querySelector('[data-proof-receipt]')?.remove();
+      proofBox = null;
       file.value = ''; check.disabled = true; preview.textContent = result.textContent = '';
       downloads.replaceChildren(); root.open = false;
     }
-    root.querySelector('[data-clear]').onclick = clear;
+    root.querySelector('[data-clear]').onclick = () => { clear(); renderModal(true); };
     file.value = '';
     file.onchange = async () => {
       const ticket = ++selection, f = file.files[0];
@@ -1491,33 +1492,40 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         if (ticket === selection) result.textContent = 'Status unknown. Check again later. Do not resend payment.';
       } finally { if (ticket === selection) check.disabled = false; }
     };
+    function addDownload(shop, order, box, session) {
+      const text = shopReceipt(shop, order, box);
+      const save = document.createElement('button');
+      save.type = 'button'; save.className = 'linkbtn';
+      save.textContent = `Save receipt · ${amountText(order.pay, 18)} ${order.eth ? 'ETH' : 'TAC'} · ${box.slice(-6)}`;
+      save.onclick = () => {
+        if (session !== generation) return;
+        const a = document.createElement('a');
+        a.download = `shop-${box.slice(-6)}.json`;
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      };
+      saves.set(box, save); downloads.prepend(save); root.open = true;
+    }
     function capture() {
       const session = generation;
       return (shop, order, box) => {
-        if (session !== generation || saves.has(box)) return;
-        const text = shopReceipt(shop, order, box);
-        const save = document.createElement('button');
-        save.type = 'button'; save.className = 'linkbtn';
-        save.textContent = `Save receipt · ${amountText(order.pay, 18)} ${order.eth ? 'ETH' : 'TAC'} · ${box.slice(-6)}`;
-        save.onclick = () => {
-          if (session !== generation) return;
-          const a = document.createElement('a');
-          a.download = `shop-${box.slice(-6)}.json`;
-          a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-          a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-        };
-        saves.set(box, save); downloads.prepend(save); root.open = true;
-        // A long-running tETH proof keeps the page behind the dialog inaccessible.
+        if (session !== generation) return;
+        // A retry can reuse a box. Only the panel download is deduplicated.
+        if (!saves.has(box)) addDownload(shop, order, box, session);
         if (order.eth) {
-          const copy = save.cloneNode(true);
-          copy.dataset.proofReceipt = '';
-          copy.textContent = 'Save private receipt (contains recipient and order details)';
-          copy.onclick = save.onclick;
-          modal.querySelector('#buyform')?.append(copy);
+          proofBox = box;
+          renderModal(true);
         }
       };
     }
-    return { capture, clear, save: box => { const button = saves.get(box); button?.click(); return !!button; } };
+    const save = box => saves.get(box)?.click();
+    return {
+      capture, clear, save, has: box => saves.has(box),
+      proofButton: () => saves.has(proofBox)
+        ? '<button type="button" class="linkbtn" data-proof-receipt>Save private receipt (contains recipient and order details)</button>' : '',
+      saveProof: () => save(proofBox),
+      endProof: () => { proofBox = null; },
+    };
   }
   const receipts = receiptPanel(cardsEl.querySelector('#shop-recovery'));
   function purchaseBanner() {
@@ -1548,7 +1556,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
     } catch (e) {
       say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
-    } finally { C.busy = null; render(); renderMine(); readShelf(); }
+    } finally { receipts.endProof(); C.busy = null; render(true); renderMine(); readShelf(); }
   }
 
   // ── a private buy from the Tacit chain: the order is made here, the buyer pays it from their Tacit wallet on the page the link opens, and this page watches ──
@@ -1609,7 +1617,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<div class="sellform buyform chainpay" id="chainpay"><h3 tabindex="-1">Pay ${esc(full(c.price))} TAC from your Tacit wallet</h3>
       <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} is for <code>${esc(c.to)}</code>.</li>
         <li><b>Send exactly ${esc(full(c.price))} TAC</b> from your Tacit chain balance to <code class="boxaddr">${esc(c.box)}</code> <button class="linkbtn" type="button" data-copybox>Copy</button></li></ol>
-      <p class="hint"><button class="linkbtn" type="button" data-savereceipt>Save order receipt</button> before paying. Keep it private. It links this order to the recipient.</p>
+      ${receipts.has(c.box)
+        ? '<p class="hint"><button class="linkbtn" type="button" data-savereceipt>Save order receipt</button> before paying. Keep it private. It links this order to the recipient.</p>'
+        : '<p class="hint">This page no longer has a receipt for this order. Use your saved file to check its status.</p>'}
       <a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">${TAC_MARK}Open my Tacit wallet</a>
       <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. If your TAC is spread over many small notes, your Tacit wallet combines them first, about a minute each. Keep this page open to follow the order.</p>
       <p class="cnote chainstate" role="status">Waiting for your payment. If you already sent TAC, wait for confirmation. Do not send it again.</p>
