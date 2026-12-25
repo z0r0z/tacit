@@ -60,12 +60,12 @@ const painter = (id, logo) => (ctx, size) => {
   }
   ctx.scale(6.4, 6.4); ctx.translate(-16, -16);
   // a coin whose icon is its own logo (an image, or filled shapes) keeps its drawn mark for the glyphs under #gm-
-  for (const p of (document.getElementById(`gm-${id}`) || document.getElementById(`tk-${id}`))?.querySelectorAll('path') || []) {
-    const of = (name) => p.getAttribute(name) ?? p.closest(`g[${name}]`)?.getAttribute(name);
-    ctx.strokeStyle = bright(of('stroke')); ctx.lineWidth = Number(of('stroke-width')) * 1.12;
-    ctx.stroke(new Path2D(p.getAttribute('d')));
-  }
+  const of = (p, name) => p.getAttribute(name) ?? p.closest(`g[${name}]`)?.getAttribute(name), paths = [...(document.getElementById(`gm-${id}`) || document.getElementById(`tk-${id}`))?.querySelectorAll('path') || []];
+  for (const p of paths) if (!of(p, 'stroke')) { ctx.fillStyle = bright(of(p, 'fill')); ctx.fill(new Path2D(p.getAttribute('d'))); }      // a filled shape (the Tide Pool's water) lies under the lines
+  for (const p of paths) if (of(p, 'stroke')) { ctx.strokeStyle = bright(of(p, 'stroke')); ctx.lineWidth = Number(of(p, 'stroke-width')) * 1.12; ctx.stroke(new Path2D(p.getAttribute('d'))); }
 };
+/* Ether and the dollars have full-colour logos for icons, and are struck with the mark the story gives them (/starfish/glyph/coins.js), each in its one colour. */
+const MARKED = ['eth', 'dai', 'wsteth'];
 
 async function start() {
   const [{ createStage, mul, rotX, rotY }, { coinSolid }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/lander/coin-solid.js?cb=ac633d01')]);
@@ -76,14 +76,14 @@ async function start() {
     try { await img.decode(); pics.set(id, img); } catch { /* the coin keeps its drawn mark */ }
   }));
   const coins = boxes.map((canvas, i) => {
-    const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid: Number(canvas.dataset.grid) || 1.5 }), strike = () => coinSolid(stage, painter(canvas.dataset.coin, 'logo' in canvas.dataset));
+    const stage = createStage(canvas, { crop: [372, 162, 216, 216], clear: true, grid: Number(canvas.dataset.grid) || 1.5 }), strike = () => coinSolid(stage, MARKED.includes(canvas.dataset.coin) ? canvas.dataset.coin : painter(canvas.dataset.coin, 'logo' in canvas.dataset));
     const me = { canvas, stage, i, from: 0, seen: false, over: false, last: 0, width: 0, body: strike(), strike, logo: 'logo' in canvas.dataset };
     me.scene = { T: 1, draw(F) {
       F.fieldLevel = 0;
       const now = me.now / 1000, v = me.from ? Math.min(1, Math.max(0, (me.now - me.from) / TURN)) : 1;
       F.solid({ ...me.body, view: { m: mul(rotX(-0.12 + 0.04 * Math.sin(now * 0.7 + i)), rotY(TAU * (ease(v) - 1) + 0.3 * Math.sin(now * 0.55 + i * 0.9))), cx: 480, cy: 270, scale: 1 }, fade: 1 });
     } };
-    canvas.closest('li').addEventListener('pointerenter', () => spin(me));
+    canvas.closest('li, .vb-c').addEventListener('pointerenter', () => spin(me));
     return me;
   });
   let raf = 0;

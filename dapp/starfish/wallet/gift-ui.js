@@ -61,7 +61,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 export function injectCss() { if (!document.getElementById('sfg-css')) document.head.append(el('style', { id: 'sfg-css' }, CSS)); }
 
-const WAIT = 'blocks usually land 5 to 20 minutes apart';
+const WAIT = 'usually in about 20 minutes';
 const fmt = (units, asset) => `${formatValue(BigInt(units), 8)} ${asset.symbol}`;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const said = (e) => (typeof e === 'string' ? e : String(e?.message || e));
@@ -206,9 +206,9 @@ export function mountMakeGift(root, env) {
   };
   function paintQuote() {
     const a = assetOf(S.asset), u = unitsOf(), f = feeNow(), p = problem();
-    if (f == null) { quoteP.textContent = `Getting the fee… ${WAIT}.`; return; }
+    if (f == null) { quoteP.textContent = 'Getting the fee…'; return; }
     if (p && !p.hint) { quoteP.textContent = p.text; return; }
-    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\nThe smallest gift is ${fmt(smallestGift(f), a)}, ${TIMES} that fee, so it can still be claimed if the fee goes up.\n${WAIT[0].toUpperCase()}${WAIT.slice(1)}.`; return; }
+    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\nThe smallest gift is ${fmt(smallestGift(f), a)}, ${TIMES} that fee, so it can still be claimed if the fee goes up.\nIt lands in about 20 minutes.`; return; }
     quoteP.textContent = `You pay ${fmt(u + f, a)}: the gift and a ${fmt(f, a)} fee.\nThey get about ${fmt(u - f, a)} after the fee to claim it.${u < f * 4n ? '\nThat fee is a large part of such a small gift.' : ''}`;
   }
   function paintMade() {
