@@ -53,8 +53,9 @@ const REF_TS = BigInt(Math.floor(Date.now() / 1000));
 const baseRpc = chain.rpc;
 // what the zap pays for `amount` wrapper base units, in proportion, at the fake pair's reserves: the 3e11 units that are its 0.3 LP are 20,000,000 SPX, or 4,000 ETH, with the other side swapped
 const zapPays = (data) => { const amount = BigInt('0x' + data.slice(10, 74)), kind = BigInt('0x' + data.slice(74, 138)), all = 3n * 10n ** 21n; return '0x' + word(kind === 2n ? amount * 2n * 10n ** 15n / all : kind === 1n ? amount * 4000n * 10n ** 18n / all : amount / 10n ** 4n); };
+let quoteGate = null;   // while set, the zap's quote does not answer: the rate every figure is drawn in is still on its way
 chain.rpc = async (m, p) => {
-  if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); return zapPays(p[0].data); }
+  if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); if (quoteGate) await quoteGate; return zapPays(p[0].data); }
   if (!yieldOn && m === 'eth_blockNumber') { reads.push([m]); return '0x' + HEAD.toString(16); }
   if (!yieldOn && m === 'eth_getBlockByNumber') { reads.push([m]); return { timestamp: '0x' + (REF_TS + BigInt(p[0]) - REF).toString(16) }; }   // a block's time is fixed: 1 s a block from the reference block's
   if (m === 'eth_getLogs') { reads.push([m]); const want = p[0].topics[1].map((x) => BigInt(x)); return logsNow.filter((l) => want.includes(BigInt(l.topics[1]))); }
@@ -533,6 +534,44 @@ await check('a balance that arrives after another wallet took over is never draw
     await let_('another0123456789abcdef');
     assert.match(text(root), /≈ 0\.3 LP|≈ 0\.3000 LP/, 'the wallet that is here sees its own');
   } finally { eye.disconnect(); wallet.balances = was; who = 'pubkey0123456789abcdef'; await let_('another0123456789abcdef'); await let_('pubkey0123456789abcdef'); m.refresh(); await tick(); }
+});
+await check('a deposit whose block is already followed is not put back to "Ethereum has your deposit" when the wallet says, later, that it is mined', async () => {
+  await landAll(); btn(root, 'ENTER').click(); await tick();
+  const zap = wallet.zapDeposit; let mined;
+  // the wallet has sent the deposit and still waits for Ethereum's receipt, which the wait reads too (every few seconds) and can see first
+  wallet.zapDeposit = async (id, units, o) => { const rid = '7a'.repeat(32); o.onStage?.('wallet', { id: rid }); o.onStage?.('sent', { id: rid, txHash: '0x' + 'ce'.repeat(32) }); await new Promise((r) => { mined = r; }); o.onStage?.('accepted', { id: rid }); return { ok: true }; };
+  nodeSays.receipt = { status: 'queued', expectedHeight: 1 }; txStatus = '0x1';
+  type(root.querySelector('input[aria-label="Amount to pay"]'), '1'); await sleep(500); await tick();
+  btn(root, 'ENTER THE POOL').click(); await tick();
+  assert.equal(waitOf(root).dataset.stage, 'proving', 'the wait read the deposit mined and with the leader');
+  assert.equal(lunaSeen.at(-1), 'proving', `the steps are on the proof (handed ${lunaSeen.slice(-4).join(',')})`);
+  mined(); await tick();
+  assert.equal(lunaSeen.at(-1), 'proving', `and the wallet's own word that it is mined does not put them back to step 1 (handed ${lunaSeen.slice(-4).join(',')})`);
+  wallet.zapDeposit = zap; await landAll();
+});
+await check('the page opens on the token figure: what is arriving is never drawn in LP or as the pair first, and the LP it is held as is there to open', async () => {
+  const pub = 'pubkey0123456789abcdef', rateKey = Object.keys(globalThis.localStorage).find((k) => k.startsWith('tacit-tide-rate:'));
+  assert.ok(rateKey, 'the rate this visit read is kept for the next');
+  const pos = (r) => text(r.querySelector('.tl-pos') || r);
+  const mount = async () => { const r = document.createElement('div'); document.body.append(r); UI.mountTideLp(r, host); await tick(); return r; };
+  await landAll();
+  T.followSpend(pub, 'join', { id: '9b'.repeat(32), txHash: '0x' + 'ab'.repeat(32) }, { units: '4985', slot: 1 });
+  let open; quoteGate = new Promise((r) => { open = r; });
+  // a first visit (nothing kept), keys not open, the rate still on its way: no figure yet, and none in LP or as the pair in its place
+  globalThis.localStorage.removeItem(rateKey); hasRoot = false;
+  const a = await mount();
+  assert.match(pos(a), /YOUR DEPOSIT, ON ITS WAY ?≈ … SPX/, `said: ${pos(a)}`); assert.match(pos(a), /Arriving with the next block\./);
+  assert.match(pos(a), /This deposit alone\. What you already hold in the pool is encrypted: it shows once your keys are open, below\./, 'a deposit on its way is not called the balance while the keys are shut');
+  assert.doesNotMatch(pos(a), / LP|ETH/, 'no LP shares and no pair to turn into SPX a moment later');
+  open(); quoteGate = null; await tick(); await tick();
+  assert.match(pos(a), /YOUR DEPOSIT, ON ITS WAY ?≈ [\d,.]+ SPX/); assert.match(pos(a), /≈ [\d,.]+ SPX arriving with the next block\./);
+  assert.match(pos(a), /What it is held as ?≈ [\d,.]+ SPX \+ [\d,.]+ ETH in the Uniswap SPX\/ETH pool, as ≈ [\d.]+ LP once it lands\./, 'the LP it comes to is said where the pair is');
+  assert.ok(globalThis.localStorage.getItem(rateKey), 'and the rate is kept again');
+  // the next visit starts from the kept rate: the figure is there before this visit's is read
+  quoteGate = new Promise((r) => { open = r; });
+  const b = await mount();
+  assert.match(pos(b), /YOUR DEPOSIT, ON ITS WAY ?≈ [\d,.]+ SPX/, `said: ${pos(b)}`); assert.doesNotMatch(pos(b), /≈ … SPX|≈ [\d.]+ LP(?! once)/);
+  open(); quoteGate = null; hasRoot = true; await tick(); await landAll();
 });
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
