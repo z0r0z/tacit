@@ -9,7 +9,7 @@ import { createV2Ui, formatValue, V2_CONTRACTS, V2_NODE_URL } from '/starfish/wa
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js';
 import { askPhrase } from './phrase.js';
 import { makeLineage } from './lineage.js';
-import { jsonRpc, crossRead } from './rpc.js';
+import { jsonRpc, crossRead, onlyBacking } from './rpc.js';
 import { readRegistry } from './registry.js';
 import { HOUSE, goodLeader, cleanLeaders, makeRouter } from './leaders.js';
 import { mountApp } from './app.js';
@@ -63,7 +63,6 @@ const onLeaders = () => settings.leaders.filter((l) => l.on);
 
 // ---- Ethereum reads -----------------------------------------------------------------------------------------------------------------------
 const rpc = jsonRpc(endpoints);
-const each = () => endpoints().map((u) => jsonRpc(() => [u]));
 const callData = (to, data) => [{ to, data }, 'latest'];
 const read = (to, data) => rpc('eth_call', callData(to, data));
 const landing = V2_CONTRACTS.chain.toLowerCase();
@@ -91,6 +90,12 @@ const NOT_HERE = () => Object.assign(new Error('Cancelled. Nothing was signed.')
 // the page's own endpoints and the ones the user typed are trusted: the registry's can add a witness, never make up a quorum alone.
 // With every endpoint one the user typed, one is enough (the badge says so).
 const trustedRpcs = () => new Set(settings.rpcs);
+// Each endpoint's answer to one call, for the wallet's own count (an escrow or a rate only the registry's endpoints name is never taken)
+async function readEach(to, data) {
+  const urls = endpoints();
+  const got = await Promise.allSettled(urls.map((u) => jsonRpc(() => [u])('eth_call', callData(to, data))));
+  return onlyBacking(urls, trustedRpcs(), got.map((r) => (r.status === 'fulfilled' ? r.value : null)));
+}
 // One endpoint is enough with the page's own list (Tacit's node, or a public fallback when it is down; another answer from any of them still stops
 // the badge), or when the user asks for it (Settings: "Trust only my own node") and typed exactly one, with no other endpoint asked
 const ownSolo = () => !!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1;
@@ -223,13 +228,15 @@ async function onEthereum() {
 async function sendTx({ to, data, value = 0n }) {
   return (await onEthereum()).request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
 }
-// A receipt asked of every endpoint: mined if any shows it mined; refused only when two show it refused and none mined (one endpoint alone is not believed).
+// A receipt asked of every trusted endpoint (not the registry's): mined if any shows it mined; refused only when two show it refused and none mined
+// (one endpoint alone is not believed).
 async function receiptVote(hash) {
-  const got = (await Promise.allSettled(each().map((r) => r('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' ? x.value : null)).filter(Boolean);
+  const urls = [...trustedRpcs()];
+  const got = (await Promise.allSettled(urls.map((u) => jsonRpc(() => [u])('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' ? x.value : null)).filter(Boolean);
   const mined = got.find((r) => r.status === '0x1');
   if (mined) return { state: 'mined', receipt: mined };
   const refused = got.filter((r) => r.status !== '0x1');
-  if (refused.length >= Math.min(2, endpoints().length)) return { state: 'reverted', receipt: refused[0] };
+  if (refused.length >= Math.min(2, urls.length)) return { state: 'reverted', receipt: refused[0] };
   return { state: null };
 }
 async function waitTx(hash) {
@@ -249,7 +256,7 @@ configureV2Wallet({
   txStatus: async (hash) => (await receiptVote(hash)).state,
   keccak: keccak_256,
   read,
-  readEach: async (to, data) => (await Promise.allSettled(each().map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+  readEach,
   // two endpoints must agree on a read, except where the person turned on "Trust only my own node" and typed exactly one: that one is then enough
   quorum: () => (ownSolo() ? 1 : 2),
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
