@@ -4,12 +4,12 @@ import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=c0fab6e3';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=37412e3f';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=55f73af6';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=4cbbd153';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=45732cb0';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=fdbbff1e';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
-import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=e9b94ff4';
+import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
@@ -30,11 +30,15 @@ const S = { key: null, address: null, provider: null };
 const pick = (list) => import('/trade/sign-in.js?cb=976621ef').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
-async function sendTx({ to, data, value = 0n }) {
+// Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
+async function onEthereum() {
   const p = provider();
   if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
   if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-  return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+  return p;
+}
+async function sendTx({ to, data, value = 0n }) {
+  return (await onEthereum()).request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
 }
 async function waitTx(hash) {
   for (let i = 0; i < 150; i++) {
@@ -52,18 +56,25 @@ configureV2Wallet({
   readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
   getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
+  logSpans: true,   // (getLogs reads the range it is given)
   getLogs: async (filter) => {
     // public events since the deployment, in windows of 9,500 blocks (our gateway takes 50,000 and mevblocker takes the rest), read through the route like every other read
     const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
     const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-    const node = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
-    for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+    const node = jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), last = /^0x/.test(filter.toBlock || '') ? BigInt(filter.toBlock) : null, head = last ?? BigInt(await node('eth_blockNumber', [])), asks = [];
+    for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : last == null ? 'latest' : filter.toBlock }]));
     return (await Promise.all(asks)).flat();
+  },
+  // a receipt read from every endpoint: "reverted" only when two say so and none says it was mined (one endpoint's wrong answer would drop a real deposit's record)
+  txStatus: async (hash) => {
+    const got = (await Promise.allSettled(each.map((r) => r('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' && x.value ? (x.value.status === '0x1' ? 'mined' : 'reverted') : null));
+    if (got.includes('mined')) return 'mined';
+    return got.filter((x) => x === 'reverted').length >= 2 ? 'reverted' : null;
   },
   sendTx,
   waitTx,
-  signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-  signTypedData: (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
+  signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: await onEthereum() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+  signTypedData: async (typed, who) => (await onEthereum()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
 });
 
 async function open({ signal, onStep } = {}) {
@@ -105,7 +116,7 @@ function paint() {
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=e4781dba')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=b14ae58e')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));

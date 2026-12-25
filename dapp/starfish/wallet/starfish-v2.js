@@ -417,6 +417,11 @@ function progressPanel(label, progress, ctx = null) {
       title = at ? `The leader is building block ${at}` : 'The leader is building the block';
       detail = `${facts.join(' ')} It is final once Ethereum has taken the block.`.trim();
     }
+    // no transaction is known for it and the contract holds no deposit: it may never have been sent, so it is not said to be in line
+    if (progress.kind === 'deposit' && !progress.txHash && progress.onChain === false && !building) {
+      title = 'Waiting for your deposit on Ethereum';
+      detail = 'Ethereum does not show this deposit yet. If your wallet never sent it, this clears by itself after an hour and nothing is taken.';
+    }
     if (progress.kind === 'deposit' && progress.txHash && waited >= 15 && (progress.leader || ['missing', 'unreachable'].includes(progress.receipt?.status))) {
       title = 'Waiting for a block';
       detail = 'Your deposit is safe on Ethereum. Keep this page open and it will be sent to the leader again.';

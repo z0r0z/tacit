@@ -9,6 +9,11 @@ html[data-page="pepe"] {
   --tt-band: #121316; --tt-band-ink: #f1f1ef; --tt-band-mute: #9a9ba1;
 }
 @media (prefers-color-scheme: dark) { html[data-page="pepe"] { --tt-ink: #86d667; --tt-tint: color-mix(in srgb, var(--ac) 14%, var(--card)); --tt-band: #0d0e10; } }
+/* the sidebar's room (sidebar.css: 220px, or its 64px rail when the reader left it so), kept from the first paint, so the page does not move over when chrome.js draws it */
+@media (min-width: 960px) {
+  html[data-page="pepe"]:not([data-sidebar], [data-menu="top"]) { padding-left: 220px; }
+  html[data-page="pepe"][data-rail="icon"]:not([data-sidebar], [data-menu="top"]) { padding-left: 64px; }
+}
 /* the front page's own parts that this page does not carry: the V1 tile and its notes, the live rows of the other pools, the explainer and the sections under it */
 html[data-page="pepe"] :is(#how, #tac, .pg, .sx.pi, #dash) { display: none; }
 html[data-page="pepe"] .hero :is(.hx, #hx-fback, .starts, .says, .tape, .pxs, .lv-y) { display: none; }
@@ -37,6 +42,10 @@ html[data-page="pepe"] .tt-apr::before { content: "Yield"; flex: 0 0 4.6em; marg
 html[data-page="pepe"] .tt-apr b { font: 500 30px/1 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--ink); }
 html[data-page="pepe"] .tt-apr span { font: 500 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
 html[data-page="pepe"] .tt-apr small { flex-basis: 100%; padding-left: calc(4.6em + 14px); font: 400 13px/1.45 var(--sans); color: var(--mute); }
+/* under the yield: what the whole pool holds, in its token */
+html[data-page="pepe"] .tt-apr.tt-held::before { content: "Pooled"; }
+html[data-page="pepe"] .tt-apr.tt-held { margin-top: 0; }
+html[data-page="pepe"] .tt-figs { grid-area: apr; min-width: 0; }
 
 /* the coin: the asset's own mark, drawn in glyphs as the front page draws its coins (front/coins.js, which turns it as it comes on screen and under the pointer) */
 html[data-page="pepe"] .tt-art { grid-area: art; align-self: center; display: grid; place-items: center; margin: 0; padding: 0; list-style: none; }
