@@ -542,6 +542,28 @@ test('wallet: a saved TAC row without submission evidence stays unverified acros
   assert.equal(held.totals[2].arriving, 5000n);
 });
 
+test('wallet: a waiting TAC deposit with only a transaction hash still counts as arriving', () => {
+  // Test the saved row directly. A fresh settlement pass would change it to sent or mark it mined.
+  const row = { ...dep, asset: 2, state: 'waiting', mined: false, txHash: '0x' + h32(77) };
+  const shown = W.standing(row, undefined);
+  assert.equal(shown.state, 'waiting');
+  assert.equal(A.totalsOf([shown])[2].arriving, 5000n);
+});
+
+test('wallet: a waiting TAC deposit with only a recovery record still counts as arriving', async () => {
+  globalThis.localStorage = memStorage();
+  const w = stubWallet(), short = w.shortAddress();
+  height = 0;
+  A.addRow(localStorage, short, { ...dep, asset: 2, txHash: null, at: Date.now() - 86400000 });
+  const pending = { id: dep.id, kind: 'deposit', asset: 2, payload: '0x' + h32(77) };
+  W.pendingPut(short, pending);
+  const v = await W.view(w);
+  assert.equal(v.rows[0].state, 'waiting');
+  assert.equal(v.totals[2].arriving, 5000n);
+  assert.equal(v.balances[2], '0');
+  assert.deepEqual(W.pendingRead(short), [pending]);
+});
+
 test('wallet: a known revert survives stale activity reads without suppressing a replacement', async () => {
   globalThis.localStorage = memStorage();
   const w = stubWallet(), short = w.shortAddress(), txHash = '0x' + h32(77);
