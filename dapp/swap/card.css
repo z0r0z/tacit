@@ -615,3 +615,5 @@ html:not([data-page="spx"]) {
   & .swc .act > .q { grid-column: 2; text-align: center; }
   & .swc .act > .cp, & .swc .act > #hx-copy.cp { grid-column: 3; justify-self: end; }
 }
+/* the front page's card waits for this sheet to dress it (dapp/index.html, hx-dress) */
+#hx-body { animation: none; }

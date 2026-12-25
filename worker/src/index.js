@@ -2391,10 +2391,19 @@ async function handleReflectionDump(req, env, url, cors) {
   }
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
-  const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+  // (an authenticated caller reads the record itself, never a read another asker began; a public reader shares the read in flight)
+  const raw = authed ? await env.REGISTRY_KV.get(`reflection:scan:${network}`) : await reflectionScanRaw(env, network);
   if (!raw) return jsonResponse({ error: 'no persisted state' }, 404, { ...cors, 'Cache-Control': 'no-store' });
-  return new Response(raw, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': authed ? 'no-store' : 'public, max-age=10' } });
+  if (authed) return new Response(raw, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  // A public answer carries a tag of its bytes (made once per state): a browser that holds this state already asks with it and is told 304, with no body, where it
+  // was sent the whole record (a few MB) again every time its ten seconds had passed.
+  let hit = _reflectionDumpTag.get(network);
+  if (!hit || hit.raw !== raw) { hit = { raw, tag: `"${bytesToHex(sha256(new TextEncoder().encode(raw))).slice(0, 32)}"` }; _reflectionDumpTag.set(network, hit); }
+  const headers = { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10', ETag: `W/${hit.tag}` };
+  const held = (req.headers.get('If-None-Match') || '').split(',').some((t) => t.trim().replace(/^W\//, '') === hit.tag);
+  return new Response(held ? null : raw, { status: held ? 304 : 200, headers });
 }
+const _reflectionDumpTag = new Map(); // network -> { raw, tag }
 
 // GET /reflection/live?network= → { height, parts, liveTriples }: the reflection's live set (the notes it tracks) with the other
 // words of its digest, so a wallet checks the set against attestedReflectionDigest() by rebuilding only the set's root (a few

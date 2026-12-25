@@ -14,7 +14,8 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
-import { makeGuard, isMicro, snapshot, replayConditional } from './guard.mjs';
+import { makeGuard, isMicro, snapshot, replay, replayConditional } from './guard.mjs';
+import { makeClaimHold, markIn } from './claim-hold.mjs';
 import { makeDiskGuard } from './disk-guard.mjs';
 import { ipBucket } from '../worker/src/ip-bucket.js';
 import { workerOf } from '../worker/src/prover-board.js';
@@ -212,17 +213,20 @@ export function declaredBodyBytes(nodeReq) {
 // `data` listener on the socket, which would flip it into flowing mode and lose
 // the body before `Readable.toWeb` ever read it.
 export const BODY_LIMIT_EXCEEDED = Symbol('bodyLimitExceeded');
+export const BODY_CUT_SHORT = Symbol('bodyCutShort');
+const HOLD_BODY_MAX = 4096;
 
 export function limitBody(nodeReq, limit) {
-  let seen = 0;
+  let seen = 0, over = false;
   const gate = new Transform({
     transform(chunk, _enc, cb) {
       seen += chunk.length;
-      if (seen > limit) { cb(new Error(`request body exceeds ${limit} bytes`)); return; }
+      if (seen > limit) { over = true; cb(new Error(`request body exceeds ${limit} bytes`)); return; }
       cb(null, chunk);
     },
   });
   gate.on('error', () => {
+    if (!over) return; // the request ended early (below): there is no one left to answer
     // Flag it for the server handler, which answers 413 and then closes. Stop
     // piping and drain the rest to nowhere: destroying the socket here would
     // reset the connection before any response could be written, so the client
@@ -231,11 +235,26 @@ export function limitBody(nodeReq, limit) {
     nodeReq.unpipe(gate);
     nodeReq.resume();
   });
+  // A request that ends before its whole body has arrived ends the body with an error. `pipe` passes on the end of a body, never the loss of one, so without this
+  // whatever was reading the body (`req.json()`) waited for ever, and with it the request's handler and, for a poll, its place among the polls in flight.
+  nodeReq.once('close', () => {
+    if (nodeReq.complete || gate.destroyed || gate.writableEnded) return;
+    nodeReq[BODY_CUT_SHORT] = true;
+    gate.destroy(new Error('the request ended before its body did'));
+  });
   nodeReq.pipe(gate);
   return gate;
 }
 
-export function toWebRequest(nodeReq, env) {
+// A request body read whole, under the same ceiling: null when it ran past the ceiling (flagged for the 413) or the client went away before its end.
+export async function readBody(nodeReq, limit) {
+  const chunks = [];
+  try { for await (const c of limitBody(nodeReq, limit)) chunks.push(c); } catch { return null; }
+  return Buffer.concat(chunks);
+}
+
+// `body`: the request's body already read whole (readBody), for a request that is put to the worker more than once; otherwise it is streamed.
+export function toWebRequest(nodeReq, env, body = null) {
   const proto = trustProxy(env)
     ? (nodeReq.headers['x-forwarded-proto'] || 'https')
     : 'http';
@@ -251,15 +270,22 @@ export function toWebRequest(nodeReq, env) {
 
   const init = { method: nodeReq.method, headers };
   if (nodeReq.method !== 'GET' && nodeReq.method !== 'HEAD') {
-    init.body = Readable.toWeb(limitBody(nodeReq, maxRequestBytes(env, nodeReq)));
-    init.duplex = 'half';
+    if (body) init.body = body;
+    else {
+      init.body = Readable.toWeb(limitBody(nodeReq, maxRequestBytes(env, nodeReq)));
+      init.duplex = 'half';
+    }
   }
   return new Request(url, init);
 }
 
-export async function writeWebResponse(resp, nodeRes) {
+// Three CORS headers are read by a browser only on the answer to a preflight (OPTIONS): the methods and headers that may be asked for, and how long that holds.
+// On any other answer nothing reads them: about 130 bytes on every response, which for the two-byte answer to a poll is a fifth of what is sent.
+// `preflight: false` leaves them off (the origin, the exposed headers and Vary stay); CORS_FULL_HEADERS=1 keeps them on everything.
+const PREFLIGHT_ONLY = new Set(['access-control-allow-methods', 'access-control-allow-headers', 'access-control-max-age']);
+export async function writeWebResponse(resp, nodeRes, { preflight = true } = {}) {
   const headers = {};
-  for (const [k, v] of resp.headers) headers[k] = v;
+  for (const [k, v] of resp.headers) { if (!preflight && PREFLIGHT_ONLY.has(k)) continue; headers[k] = v; }
   nodeRes.writeHead(resp.status, headers);
   if (!resp.body) { nodeRes.end(); return; }
   // pipeline destroys both ends on either side's failure — a client abort
@@ -341,11 +367,15 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
   const guard = makeGuard({ env: { ...process.env, ...env } });
   // Anonymous writes that grow the database are refused as it nears its disk (server/disk-guard.mjs); DISK_GUARD=off removes it.
   const disk = makeDiskGuard({ env: { ...process.env, ...env }, size: () => driver.databaseSize?.() ?? null, sweep: () => driver.sweepExpired?.() ?? 0 });
+  const fullCors = String(env.CORS_FULL_HEADERS ?? process.env.CORS_FULL_HEADERS ?? '') === '1';
+  // An idle poll of the prover fleet is kept open and asked again here rather than by its machine (server/claim-hold.mjs); off unless CLAIM_HOLD_MS is set.
+  const holds = makeClaimHold({ env: { ...process.env, ...env }, mark: markIn(driver), log: (m) => console.log(`[claim-hold] ${m}`) });
   // The health check must answer inside the platform's five seconds even when the loop is busy, so the storage probe runs at most every five seconds in the
   // background and the answer is the last result: a probe that is slow is not a reason to be restarted, one that failed is.
   let dbOk = true, dbAt = 0, dbProbe = null;
   const probeDb = () => (dbProbe ||= driver.get('REGISTRY_KV', '__health__').then(() => { dbOk = true; }, () => { dbOk = false; }).finally(() => { dbAt = Date.now(); dbProbe = null; }));
-  const handle = async (nodeReq, nodeRes) => {
+  // `direct`: the request came to this server's own socket (the private route's requests and the Nostr road's did not).
+  const handle = async (nodeReq, nodeRes, direct = false) => {
     let adm = null;
     try {
       if (nodeReq.url === '/healthz') {
@@ -363,9 +393,10 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           // which commit this process was built from (Render sets it), so a deploy can be checked from outside
           commit: String(process.env.RENDER_GIT_COMMIT || '').slice(0, 9) || null,
           mem: srv.memGuard?.snapshot?.() ?? null,
-          guard: { lagMs: guard.state.lagMs, shedding: guard.state.shedding, shed: guard.state.shed },
+          guard: { lagMs: guard.state.lagMs, shedding: guard.state.shedding, shed: guard.state.shed, polls: guard.state.polls },
           client: describeClient(nodeReq, env),
           disk: disk.snapshot(),
+          ...(holds.on ? { holds: holds.state() } : {}),
         }));
         return;
       }
@@ -401,8 +432,19 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
         nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
         return;
       }
-      const req = toWebRequest(nodeReq, env);
       const overBody = () => nodeReq[BODY_LIMIT_EXCEEDED] === true;
+      const tooLarge = () => {
+        if (!nodeRes.headersSent) nodeRes.writeHead(413, { ...CORS_HEAD, 'Content-Type': 'application/json', Connection: 'close' });
+        if (!nodeRes.writableEnded) nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
+      };
+      // A poll that may be held has its body read whole first (a few hundred bytes), so the same request can be put to the worker again while it is held.
+      const held = direct && holds.takes(nodeReq.method, nodeReq.url);
+      let body = null;
+      if (held) {
+        body = await readBody(nodeReq, bodyLimit);
+        if (body === null) { if (overBody()) tooLarge(); return; }   // too large, or the client went away mid-body
+      }
+      const req = held ? null : toWebRequest(nodeReq, env);
       // This is what the request retained, not what it peaked at: a handler
       // that allocates hundreds of MB and frees it before returning shows as
       // nothing here. That case still surfaces, as a mem-guard soft/hard line
@@ -410,35 +452,45 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const before = memTraceBytes ? process.memoryUsage().heapUsed : 0;
       let resp;
       try {
-        const serve = () => isMicro(nodeReq.method, nodeReq.url)
-          ? guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))).then((s) => replayConditional(s, nodeReq.headers['if-none-match']))
-          : workerModule.fetch(req, env, ctxFactory.makeCtx());
-        resp = await (kvStats ? kvStats.run(`${nodeReq.method} ${kvStats.shapeOfPath(nodeReq.url)}`, serve) : serve());
+        const counted = (fn) => (kvStats ? kvStats.run(`${nodeReq.method} ${kvStats.shapeOfPath(nodeReq.url)}`, fn) : fn());
+        if (held) {
+          // Each ask is the request as it came, built again from the body that was read: to the worker it is the machine asking again.
+          const once = async () => snapshot(await counted(() => workerModule.fetch(toWebRequest(nodeReq, env, body), env, ctxFactory.makeCtx())));
+          const first = await once();
+          adm.done();   // a place among the polls in flight is for an ask being answered, not for a request that waits
+          // a claim is a few hundred bytes: a larger one is answered as it comes, so that what waits never keeps much
+          const ans = body.length > HOLD_BODY_MAX ? first : await holds.hold(nodeRes, first, async () => {
+            const turn = guard.admit(nodeReq.method, nodeReq.url);
+            if (!turn.ok) return null;   // the service is behind: this ask is not made, as a machine told to come back later would not make it
+            try { return await once(); } finally { turn.done(); }
+          });
+          if (!ans) return;   // the client went away while its poll was held
+          resp = replay(ans);
+        } else {
+          const serve = () => isMicro(nodeReq.method, nodeReq.url)
+            ? guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))).then((s) => replayConditional(s, nodeReq.headers['if-none-match']))
+            : workerModule.fetch(req, env, ctxFactory.makeCtx());
+          resp = await counted(serve);
+        }
       } catch (e) {
+        if (nodeReq[BODY_CUT_SHORT]) return; // the client went away mid-body: no one to answer
         if (!overBody()) throw e;
         resp = null; // the streaming cap tripped mid-read; answered as 413 below
       }
+      if (nodeReq[BODY_CUT_SHORT]) { resp?.body?.cancel?.().catch(() => {}); return; }
       // A body that ran past the ceiling while streaming (chunked, or an
       // under-declared Content-Length) reaches here either as a thrown read
       // error or as a handler's own "bad json" — neither says what happened, so
       // the flag wins and the client is told plainly.
-      if (overBody()) {
-        if (!nodeRes.headersSent) {
-          nodeRes.writeHead(413, { ...CORS_HEAD, 'Content-Type': 'application/json', Connection: 'close' });
-        }
-        if (!nodeRes.writableEnded) {
-          nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
-        }
-        return;
-      }
-      if (memTraceBytes) {
+      if (overBody()) { tooLarge(); return; }
+      if (memTraceBytes && !held) {   // (a held request spans half a minute of everyone's allocations: not its own)
         const after = process.memoryUsage().heapUsed;
         if (after - before > memTraceBytes) {
           const mb = (n) => Math.round(n / (1024 * 1024));
           console.warn(`[req-mem] ${nodeReq.method} ${logPath(nodeReq.url)} +${mb(after - before)}MB heap -> ${mb(after)}MB`);
         }
       }
-      await writeWebResponse(resp, nodeRes);
+      await writeWebResponse(resp, nodeRes, { preflight: nodeReq.method === 'OPTIONS' || fullCors });
     } catch (e) {
       // The client went away mid-response (tab closed, a proxy timeout) — Node can no longer pipe into
       // the socket. Routine under any concurrent load, not a handler bug; nothing to write back to either.
@@ -448,8 +500,14 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       if (!nodeRes.writableEnded) nodeRes.end(JSON.stringify({ error: 'internal error' }));
     } finally { if (adm?.ok) adm.done(); }
   };
-  const srv = http.createServer((nodeReq, nodeRes) => (sealed && sealed(nodeReq, nodeRes, handle) ? undefined : handle(nodeReq, nodeRes)));
+  const srv = http.createServer((nodeReq, nodeRes) => (sealed && sealed(nodeReq, nodeRes, handle) ? undefined : handle(nodeReq, nodeRes, true)));
+  // The platform's proxy keeps its connections to this service open and uses them again. Node closes a connection that has been idle for five seconds, and a request
+  // the proxy sends down one at that moment is answered 502 to its client. An idle connection is kept here for longer than the proxy keeps it, so the proxy is
+  // the one that closes it (KEEP_ALIVE_MS, default 120 s; 0 leaves Node's own times), and the time allowed for a request's headers stays above that.
+  const keepMs = (() => { const raw = env.KEEP_ALIVE_MS ?? process.env.KEEP_ALIVE_MS, n = Number(raw); return raw != null && raw !== '' && Number.isFinite(n) && n >= 0 ? n : 120_000; })();
+  if (keepMs > 0) { srv.keepAliveTimeout = keepMs; srv.headersTimeout = Math.max(srv.headersTimeout || 0, keepMs + 1000); }
   srv.diskGuard = disk;   // for a test, and for shutdown
+  srv.claimHold = holds;  // for a test, and for shutdown: `release()` answers every held poll at once
   srv.handle = handle;   // for a road that is not this server's own socket (a Nostr relay, server/index.mjs)
   return srv;
 }
