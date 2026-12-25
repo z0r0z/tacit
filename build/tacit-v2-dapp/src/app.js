@@ -6,6 +6,7 @@ import { qrSvg } from '/qr.js';
 import { probe, HOUSE, goodLeader, publicLeader, leaderRefusal, cleanLeaders } from './leaders.js';
 import { BORN_BLOCK } from './chain-blocks.js';
 import { review } from './review.js';
+import { restoreRecords } from './shared-store.js';
 import { SIG, callData, capsFrom, fmtUnits } from '/starfish/tracker-core.js';
 
 const SEATS = '0x000000000001c30175a9c8d3f72cd1b756fcd312';
@@ -344,7 +345,16 @@ export function mountApp(ctx) {
       if (act === 'backup') { saveSwapsFile(await b.exportIntents()); return tell('Backup saved. Keep the file: it lets you finish or refund a swap if this browser loses it.'); }
       if (act === 'restore') {
         const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'application/json,.json';
-        pick.onchange = async () => { try { const n = await b.importIntents(await pick.files[0].text()); tell(n ? `Restored ${n} swap${n === 1 ? '' : 's'}.` : 'Those swaps are already here.'); W.swapsAt = 0; loadSwaps(); } catch (e) { tell(String(e?.message || e)); } };
+        pick.onchange = async () => {
+          try {
+            const text = await pick.files[0].text();
+            let o = null; try { o = JSON.parse(text); } catch { /* importIntents says what is wrong with it */ }
+            // the file a disconnect saved holds every unfinished record; the swaps panel's own holds swaps
+            if (o?.kind === 'tacit-v2-records') { tell(restoreRecords(o.rows) ? 'Restored. The unfinished spends and swaps in the file are back.' : 'Everything in that file is already here.'); st.readAt = 0; ui.refresh(); }
+            else { const n = await b.importIntents(text); tell(n ? `Restored ${n} swap${n === 1 ? '' : 's'}.` : 'Those swaps are already here.'); }
+            W.swapsAt = 0; loadSwaps();
+          } catch (e) { tell(String(e?.message || e)); }
+        };
         return pick.click();
       }
       tell('Looking for your swaps on Ethereum…');

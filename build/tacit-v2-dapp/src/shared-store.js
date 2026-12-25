@@ -146,6 +146,27 @@ export function closeSealed(erase = false) {
 // another tab wrote the entry: take it in now, so this tab shows it and builds on it
 if (SHARED_ORIGIN) globalThis.addEventListener?.('storage', (e) => { if (sealKey && e?.key === sealName) seal().catch(sealFailed); });
 export const storageState = () => (SHARED_ORIGIN ? state : 'private');
+// Records that may still be needed to get money back: a spend waiting for a block, a swap to finish, a refund box, an exodus payout, the counters
+// that keep fresh notes fresh. The rest is activity, which can go at any time.
+export const RECORDS = /^tacit-v2-(pending|intents|box|exodus-payout|counters):/;
+const fits = (k, v) => {
+  if (!RECORDS.test(k) || typeof v !== 'string') return false;
+  const address = /^0x[0-9a-f]{40}$/i.test(v), o = parsed(v, null);
+  if (k.startsWith('tacit-v2-exodus-payout:')) return address;
+  if (k.startsWith('tacit-v2-box:')) return address || o?.v === 1;
+  return k.startsWith('tacit-v2-counters:') ? Array.isArray(o) && o.length === 2 && o.every((n) => /^\d+$/.test(String(n))) : Array.isArray(o);
+};
+// Puts back what a file of records holds and this page lacks; what is here already is newer and stays. -> how many keys changed
+export function restoreRecords(rows) {
+  const ls = globalThis.localStorage;
+  let n = 0;
+  for (const [k, v] of Object.entries(rows && typeof rows === 'object' ? rows : {})) {
+    if (!fits(k, v)) continue;
+    const now = ls.getItem(k) ?? undefined, next = now === undefined || now === v ? v : both(k, undefined, now, v);
+    if (next !== now) { ls.setItem(k, next); n++; }
+  }
+  return n;
+}
 // Every record this page holds, for a file the user keeps (works on any origin).
 export function exportRecords() {
   const ls = globalThis.localStorage, out = {};

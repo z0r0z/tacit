@@ -65,3 +65,25 @@ test('a second tab writes what it has beside what the first one saved, and bring
   const before = [...real.values()].join(); await c.S.flushSealed(); await b.S.flushSealed();
   assert.equal([...real.values()].join(), before);
 });
+
+test('a file of records puts back what is missing and writes over nothing newer', async () => {
+  const t = await tab(), ls = t.ls, get = (k) => ls.getItem(k);
+  ls.setItem('tacit-v2-pending:r', JSON.stringify([{ id: 'kept', payload: 'aa', status: 'refused' }]));
+  ls.setItem('tacit-v2-counters:r', '["9","1"]');
+  const rows = {
+    'tacit-v2-pending:r': JSON.stringify([{ id: 'kept', payload: 'aa', status: 'queued' }, { id: 'gone', payload: 'bb' }]),
+    'tacit-v2-counters:r': '["4","3"]',
+    'tacit-v2-intents:r': '[{"escrow":"0xe","intent":{}}]',
+    'tacit-v2-box:r:1': 'not json', 'tacit-v2-activity:r': '[]', 'tacit-v2-dapp-settings': '{}', 'tacit-v2-exodus-payout:r': 5,
+  };
+  Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, enumerable: true });
+  assert.ok(t.S.restoreRecords(rows) > 0);
+  assert.deepEqual(JSON.parse(get('tacit-v2-pending:r')).map((r) => [r.id, r.status]), [['kept', 'refused'], ['gone', undefined]]);
+  assert.equal(get('tacit-v2-counters:r'), '["9","3"]');
+  assert.ok(get('tacit-v2-intents:r'));
+  assert.equal(get('tacit-v2-box:r:1'), null);
+  assert.equal(get('tacit-v2-activity:r'), null);
+  assert.equal(get('tacit-v2-dapp-settings'), null);
+  assert.equal(get('tacit-v2-exodus-payout:r'), null);
+  assert.equal(t.S.restoreRecords(rows), 0);
+});

@@ -1,7 +1,7 @@
 // Tacit V2 (Starfish) wallet, one file. The wallet, the proofs and every key run in this page; this file talks to Ethereum nodes you choose and, to send a
 // spend, to a leader node you choose. Blocks are read from Ethereum's own logs by default, so a leader node cannot hide, add or change a block here.
 // first: on a shared origin the wallet's storage is this page's memory (sealed once the wallet is open), before any wallet code runs
-import { SHARED_ORIGIN, openSealed, closeSealed, flushSealed, storageState, exportRecords } from './shared-store.js';
+import { SHARED_ORIGIN, RECORDS as KEEPERS, openSealed, closeSealed, flushSealed, storageState, exportRecords } from './shared-store.js';
 import { forget } from '/starfish/wallet/remember.js';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js';
@@ -360,9 +360,7 @@ function paint() {
   ui.render({ root: $('card'), accountRoot: $('acct') });
   globalThis.__tacitApp?.after?.();
 }
-// What this device holds for an account: plain activity, which can go at any time, and records that may still be needed to get money back
-// (a spend waiting for a block, a swap to finish, a refund box, an exodus payout, the counters that keep fresh notes fresh).
-const KEEPERS = /^tacit-v2-(pending|intents|box|exodus-payout|counters):/;
+// What this device holds for an account: plain activity, which can go at any time, and records that may still be needed (shared-store.js).
 function deviceData() {
   const ls = globalThis.localStorage, keys = [];
   for (let i = 0; ls && i < ls.length; i++) { const k = ls.key(i); if (/^tacit-v2-/.test(k)) keys.push(k); }
@@ -371,7 +369,8 @@ function deviceData() {
 }
 function clearDevice(all) {
   const ls = globalThis.localStorage, { keys } = deviceData();
-  for (const k of keys) if (all || !KEEPERS.test(k)) ls.removeItem(k);
+  // (your endpoints and leaders are this page's settings, not the account's: clearing an account leaves them, as Settings → Reset removes them)
+  for (const k of keys) if (k !== STORE && (all || !KEEPERS.test(k))) ls.removeItem(k);
   for (const db of ['tacit-starfish-scan', 'tacit-starfish-wallet']) try { indexedDB.deleteDatabase(db); } catch { /* none here */ }
 }
 function backupFile() {
@@ -390,7 +389,7 @@ function disconnectSheet() {
   fine.textContent = open.length ? `Your activity list is cleared. ${open.length} record${open.length === 1 ? '' : 's'} of spends or swaps not finished yet ${open.length === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
   const lab = document.createElement('label'); lab.className = 'rnote';
   const all = document.createElement('input'); all.type = 'checkbox';
-  lab.append(all, ' Also clear unfinished spends, swaps and refund boxes');
+  lab.append(all, ' Also clear unfinished spends, swaps and refund boxes (saved to a file first; Settings → Swaps → Restore a backup reads it back)');
   const go = document.createElement('button'); go.type = 'button'; go.className = 'pill go danger'; go.textContent = 'Disconnect and clear';
   const keepBtn = document.createElement('button'); keepBtn.type = 'button'; keepBtn.className = 'pill'; keepBtn.textContent = 'Disconnect, keep activity';
   const no = document.createElement('button'); no.type = 'button'; no.className = 'pill'; no.textContent = 'Cancel';
