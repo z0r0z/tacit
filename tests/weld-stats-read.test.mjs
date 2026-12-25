@@ -3,7 +3,7 @@
 // answer, and a part that can't be read reported as such while the rest still is.
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, FROM, toJson, fromJson, mergeReadings, ZERO32, settled } from '../dapp/weld/stats/read.js';
+import { makeStatsReader, privateEth, A, ID, TOPIC, SEL, FROM, toJson, fromJson, mergeReadings, ZERO32, settled } from '../dapp/stats/read.js';
 
 FROM.sf = FROM.main;   // this world's chain is younger than the real Starfish: here it is deployed with everything else
 
@@ -114,6 +114,7 @@ function world() {
       // the real node is many behind one name: some refuse a span over 100 blocks, and say so, and take too long over a narrow one
       if (w_.traceCap && to - from + 1 > w_.traceCap(calls.traces.length)) return { error: `Block range too large; currently limited to ${w_.traceCap(calls.traces.length)} blocks` };
       if (w_.traceSlow && w_.traceSlow(calls.traces.length)) return { error: 'Request timeout on the free plan, please upgrade to paid plan' };
+      if (w_.traceCut && w_.traceCut(calls.traces.length)) return { cut: true };          // an answer cut short: 200, and nothing to read
       const within = (t) => Number(t.blockNumber) >= from && Number(t.blockNumber) <= to && Number(t.blockNumber) <= heads[chain] && (into.includes(lc(t.to)) || outOf.includes(lc(t.from)));
       const trace = (t, top) => ({
         action: { callType: t.callType || 'call', from: t.from, to: t.to, value: h(BigInt(t.value || 0)), input: t.methodId || '0x' }, blockNumber: Number(t.blockNumber),
@@ -167,6 +168,7 @@ function world() {
     if (Array.isArray(body)) return res(200, body.map((b) => { try { return { jsonrpc: '2.0', id: b.id, result: answer(chain, b) }; } catch (e) { return { jsonrpc: '2.0', id: b.id, error: { message: e.message } }; } }));
     try {
       const r = answer(chain, body);
+      if (r && r.cut) return res(200, null);
       return r && r.error ? res(200, { jsonrpc: '2.0', id: body.id, error: { code: -32000, message: r.error } }) : res(200, { jsonrpc: '2.0', id: body.id, result: r });
     } catch (e) { return res(200, { jsonrpc: '2.0', id: body.id, error: { message: e.message } }); }
   };
@@ -604,10 +606,11 @@ test('stats reading: a span the trace node refuses or times out on is asked agai
   assert.equal(x.calls.traces.length, 8, 'the span is asked eight times in all, at its full width each time, and the other address does not ask a node that was just left');
   assert.ok(x.calls.traces.every((q) => q.to - q.from + 1 === 2000), 'never narrower: the nodes that refuse a wide span time out on a narrow one');
   assert.equal(net(shut.reading), want, 'an explorer stands in for all of it');
-  // some refuse, one times out, most answer: one reading takes the whole record
+  // some refuse, one times out, one answer is cut short, most answer: one reading takes the whole record
   const before = x.calls.traces.length;
   x.traceCap = (n) => ((n - before) % 4 === 1 ? 100 : 2000);
   x.traceSlow = (n) => n - before === 7;
+  x.traceCut = (n) => n - before === 11;
   const { reading: r, keep } = await makeStatsReader({ fetchImpl: x.fetchImpl, gapMs: 0, traceBudget: 50 }).read(shut.keep);
   assert.ok(r.lists.internal.record === r.lists.internal.head && !r.lists.internal.err && !keep.txs.internal, `asked again, each span is answered in the end (${JSON.stringify(r.lists.internal)})`);
   assert.equal(net(r), want, 'with the same total');

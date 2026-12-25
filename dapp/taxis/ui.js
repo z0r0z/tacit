@@ -2,7 +2,7 @@
 // copy buttons. Every function takes the document it draws into and its data, so the page's logic runs without a network (tests/taxis-page.test.mjs). Every string from the
 // data file is written as text, never as markup, and a link is built only from an id that has the shape of one.
 
-import { fmtEth } from '/taxis/tracker.js?cb=9c9124aa';
+import { fmtEth } from '/taxis/tracker.js?cb=6aac9d87';
 import { STAGES, runView } from '/taxis/life.js?cb=2e86a5e6';
 import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9978c37e';
 

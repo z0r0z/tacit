@@ -291,6 +291,23 @@ ok('a report for another PR address is left alone', await (async () => { const o
   env.IMPROVE_ROLE_IDS = ROLE;
   ok('someone with an allowed ROLE is heard too', await (async () => { const a = await j(await approve(mid(3), STRANGER, [ROLE])); return a.started === true && gh.length === g0 + 2; })());
   delete env.IMPROVE_ROLE_IDS;
+  ok('with the server id set, the roles and the ✅ are what Discord says they are', await (async () => {
+    const before = globalThis.fetch, g = gh.length;
+    let roles = [], reacted = [];
+    globalThis.fetch = (url, init) => {
+      const u = String(url);
+      if (u.includes(`/guilds/${GUILD}/members/`)) return Promise.resolve(Response.json({ roles }));
+      if (u.includes('/reactions/')) return Promise.resolve(Response.json(reacted.map((id) => ({ id }))));
+      return before(url, init);
+    };
+    env.DISCORD_GUILD_ID = GUILD; env.IMPROVE_ROLE_IDS = ROLE;
+    try {
+      const noRole = await j(await approve(mid(30), STRANGER, [ROLE]));
+      roles = [ROLE];
+      const noTick = await j(await approve(mid(30), STRANGER, [ROLE]));
+      return noRole.ignored === 'not allowed' && noTick.ignored === 'not allowed' && gh.length === g;
+    } finally { globalThis.fetch = before; delete env.DISCORD_GUILD_ID; delete env.IMPROVE_ROLE_IDS; }
+  })());
   ok('a ✅ on a report that reads like a vulnerability starts no run: the channel is pointed to the security email once, and a second ✅ says nothing', await (async () => { const n = sent.length, a = await j(await approve(mid(10))), said = inBugs().at(-1), b = await j(await approve(mid(10))); return a.ignored === 'security' && said.body.content === BUG_REPLIES.securityNoRun && gh.length === g0 + 2 && b.ignored === 'security' && sent.length === n + 1; })());
   // a report the watcher did not hand over: read from the channel
   const human = (n, o) => messages.set(mid(n), { content: BUG, author: { id: U1, bot: false }, type: 0, ...o });

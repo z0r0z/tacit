@@ -35,8 +35,10 @@ export function ipKey(addr) {
 // the caller's, and a limiter keyed on it never fills. Cloudflare sets cf-connecting-ip itself, replacing any a caller sends;
 // without it (a direct or internal call) the right-most forwarded hop is the one the fronting proxy appended, and earlier hops
 // are client-supplied.
-export function clientKey(req) {
-  const cf = String(req.headers?.['cf-connecting-ip'] ?? '').trim();
+// TACIT_CLIENT_IP_HEADER names the header the edge in front sets itself (default cf-connecting-ip); `none` where no edge sets one.
+export function clientKey(req, env = process.env) {
+  const name = String(env.TACIT_CLIENT_IP_HEADER || 'cf-connecting-ip').trim().toLowerCase();
+  const cf = name === 'none' ? '' : String(req.headers?.[name] ?? '').trim();
   if (cf && cf.length <= 45 && /^[0-9a-f:.]+$/i.test(cf)) return ipKey(cf);
   const f = req.headers?.['x-forwarded-for'];
   if (f) { const k = String(f).split(',').pop().trim(); if (k) return ipKey(k); }

@@ -511,8 +511,27 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     if (!ptr && cfg.relayBase) ptr = await _fetch(`${cfg.relayBase}/pool/snapshot`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => { erred = true; return null; });
     if (!ptr || !ptr.cid) return { got: null, retry: erred };
     try {
-      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() } }), retry: false };
+      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() }, onPiece: _landed }), retry: false };
     } catch { return { got: null, retry: true }; }
+    finally { if (!_ahead.who) _ahead.pieces = []; }
+  }
+  // A browser's first read of the pool downloads the pool's whole history and then tries the key on every memo in it: the link busy and the processor idle, then the other way round
+  // (2026-12-25, a 5 Mbps link: 33 s, then 29 s). So while a balance waits for the history, the memos of each piece are tried as it lands, one piece at a time, and it stops when the
+  // history is in, so the quick pass over the newest notes never waits behind it for longer than a piece. All that comes of it is which memos are NOT the key's, which the scan then passes
+  // over (scanSliced keeps that by leaf and memo, whatever list they came in). The notes, the checks against the pool's trees and what is stored are the scan's own, as before. With no
+  // workers it does nothing: the page's own thread is not given this while the page is still opening. The key is let go when the balance has its history.
+  const _ahead = { who: null, pieces: [], busy: false, step: null };
+  function _landed(logs) { _ahead.pieces.push(logs); _tryAhead(); }
+  async function _tryAhead() {
+    if (_ahead.busy || !_ahead.who || typeof Worker !== 'function') return;
+    _ahead.busy = true;
+    try {
+      const pool = String(cfg.pool).toLowerCase(), topic = String(evmLog.TOPIC0.LeavesInserted).toLowerCase();
+      while (_ahead.who && _ahead.pieces.length) {
+        const logs = _ahead.pieces.shift().filter((l) => String(l.address).toLowerCase() === pool && String(l.topics[0]).toLowerCase() === topic);
+        await (_ahead.step = memo.scanSliced(_ahead.who.key, indexer.index(evmLog.decodeLogs(logs)).leaves.filter(Boolean), [], () => '', { filter: _memoFilter }));
+      }
+    } catch { /* the scan tries whatever this did not */ } finally { _ahead.busy = false; }
   }
   async function _treesHold(logs, to) {
     try {
@@ -739,7 +758,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     return promise;
   }
   let _forgets = 0;
-  const forget = () => { _forgets++; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); };
+  const forget = () => { _forgets++; _ahead.who = null; _ahead.pieces = []; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); };
   _keyForgetters.add(forget);
   const _lockVBtcCache = new Map();
   async function _cbtcLockVBtcMany(outputs) {
@@ -1069,6 +1088,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       }
       diag.bridge.unexplainedLeaves = [...todo.values()].reduce((sN, a) => sN + a.length, 0);
       if (!bridge) { diag.bridge.searchSkipped = true; todo.clear(); }
+      // A first answer (`recent`) does not wait for a long search either. With `covered` the notes are known at once, but a search that was cut short (the page closed in its first minutes)
+      // was finished here before anything was shown: 1,069 transactions, most of a minute. It is left to the full read the caller makes next, as on a first visit; a short one is done here.
+      else if (recent > 0 && todo.size > 64) { diag.quick = true; diag.bridge.searchSkipped = true; cbtc = false; todo.clear(); }
       if (todo.size) {
         diag.bridge.attempted = true;
         try {
@@ -1104,7 +1126,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     }
 
     diag.cbtc = { attempted: false, found: 0, anchors: 0, lockOutputs: 0, locksRecorded: 0 };
-    if (btcHist && unexplained().length) {
+    if (cbtc && btcHist && unexplained().length) {
       diag.cbtc.attempted = true;
       try {
         const h = await btcHist;
@@ -1160,7 +1182,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   async function balance(scanPriv, opts) {
     const o = opts || {};
     treeWorkers.warm?.().catch(() => {});          // the workers that make the tree's levels start while the history is read
-    const events = withSavedMemos(await fetchEvents({ fromBlock: o.fromBlock, toBlock: o.toBlock, include: o.positions ? ['wraps', 'bonds'] : ['wraps'] }));
+    const who = _ahead.who = { key: _scanKeyHex(identity(scanPriv).priv) };      // (its memos are tried as the history lands: _tryAhead)
+    _tryAhead();
+    let events;
+    try { events = withSavedMemos(await fetchEvents({ fromBlock: o.fromBlock, toBlock: o.toBlock, include: o.positions ? ['wraps', 'bonds'] : ['wraps'] })); }
+    finally { if (_ahead.who === who) { _ahead.who = null; _ahead.pieces = []; } }
+    await _ahead.step?.catch(() => {});      // the piece in hand is finished first: the same workers do both, one request at a time, and the scan would only try it again
     const st = await _scanNotes({ walletPriv: scanPriv, events, cbtc: o.cbtc !== false, btcHistory: o.btcHistory || null, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [], recent: o.recent || 0 });
     const notes = st.notes;
     const byAsset = {};

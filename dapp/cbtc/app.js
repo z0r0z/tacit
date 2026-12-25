@@ -8,7 +8,7 @@ import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1
 import { makeConnect } from '/trade/connect.js?cb=3320f6be';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=22dfa8d5';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=fb3fc870';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=ecc91fbf';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=45afa78d';
 import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=fa45eff2';
@@ -259,7 +259,7 @@ function renderAbout() {
     ['Cost', 'A Bitcoin fee to lock. Minting is free. The bond keeps earning and comes back when you redeem.'],
   ];
   const more = [['The engine', `${link(ENGINE)} · prices BTC, holds bonds, lends cUSD`], ['The pool', `${link('0x000000000Ed1eabD231Be41d93b719056F7febFC')} · cBTC is asset <code>${CBTC_ID.slice(0, 10)}…${CBTC_ID.slice(-6)}</code>`],
-    ['More', '<a href="/vault/#btc">Borrow →</a> · <a href="/rewards/#farms">Farms →</a> · <a href="/teth/">tETH →</a> · <a href="/weld/stats/">Stats →</a>']];
+    ['More', '<a href="/vault/#btc">Borrow →</a> · <a href="/rewards/#farms">Farms →</a> · <a href="/teth/">tETH →</a> · <a href="/stats/">Stats →</a>']];
   const li = ([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`;
   $('#facts').innerHTML = main.map(li).join('');
   $('#facts-more').innerHTML = more.map(li).join('');

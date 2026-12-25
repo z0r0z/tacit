@@ -18,7 +18,7 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
     const held = { ether: [0n, 18, 'ETH'], eth: [0n, 8, 'tETH'], wtac: [T(26), 18, 'TAC'], ...o.held };
     const env = { SWC: { card: { setFlow: () => { log.flips++; } }, touched: false, autoDone: false, flow: 'shield', ...o.swc }, HX: { flow: 'shield', flowAsked: false, ...o.hx }, S: { key: o.noKey ? null : {} }, P: { scan: o.noScan ? null : {} },
       hxHeldOf: (k) => held[k] ?? null, chainOn: () => o.chainOff ? false : true, hxWays: () => (o.noWay ? [] : ['chain', 'defi']), hxPreset: (...a) => { log.presets.push(a); }, hxHeadSync: () => {},
-      hxSetTab: (k) => { log.tab = k; }, paintHx: () => { log.paints = (log.paints || 0) + 1; } };
+      hxSetTab: (k) => { log.tab = k; }, plSet: (k) => { env.HX.sfa = k; return true; }, paintHx: () => { log.paints = (log.paints || 0) + 1; } };
     const names = Object.keys(env), fn = new Function(...names, `${code}; return hxMoveAuto;`)(...names.map((n) => env[n]));
     return { fn, log, env };
   };

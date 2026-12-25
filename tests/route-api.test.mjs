@@ -15,7 +15,7 @@ import { newGatewayKey, gatewayKeys } from '../dapp/sealed-request.js';
 
 process.env.TRUST_PROXY = '1';
 let n = 0;
-const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
+const check = async (name, fn) => { await fn(); await quiet(); n++; console.log(`ok - ${name}`); };
 
 const sealedUrl = pathToFileURL(new URL('../dapp/sealed-request.js', import.meta.url).pathname).href;
 const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8').replace(/\/sealed-request\.js\?cb=[A-Za-z0-9_-]+/, sealedUrl)
@@ -39,22 +39,19 @@ const API_DIRECT = `http://127.0.0.1:${srv.address().port}`;
 const SECRET = 'c'.repeat(64);
 const fwd = makeForwarder({ gateways: { a: `${API_DIRECT}/sealed` }, senderSecret: SECRET, senderIds: ['a'], ratePerMin: 600 });
 let callerIp = '203.0.113.7', forwarderUp = true, forwarderDelay = 0, dropReply = false, outageGate = null, blocked = 0; const direct = [];
-// A read timeout leaves the sealed request in flight. Drain it before resetting the worker log.
-let delayedForward;
 const realFetch = globalThis.fetch;
-globalThis.fetch = async (url, init = {}) => {
+// what the forwarder still has in hand: a read the page gave up on is carried all the same, and would be counted in the check after it
+const inHand = new Set(), quiet = async () => { while (inHand.size) await Promise.allSettled([...inHand]); };
+globalThis.fetch = (url, init) => { const p = carry(url, init); if (String(url) === 'https://f1.test/f/a') { inHand.add(p); const off = () => inHand.delete(p); p.then(off, off); } return p; };
+const carry = async (url, init = {}) => {
   const u = String(url);
   if (u === 'https://f1.test/f/b') { blocked++; await outageGate; throw new Error('Bitcoin forwarder unavailable'); }
   if (u === 'https://f1.test/f/a') {
     if (!forwarderUp) { blocked++; if (outageGate) await outageGate; throw new Error('connection refused'); }
-    let finished;
-    if (forwarderDelay) {
-      delayedForward = new Promise(resolve => { finished = resolve; });
-      await new Promise(r => setTimeout(r, forwarderDelay));
-    }
+    if (forwarderDelay) await new Promise((r) => setTimeout(r, forwarderDelay));
     const bytes = Buffer.from(init.body);
     const req = Readable.from([bytes]); req.method = 'POST'; req.url = '/f/a'; req.headers = { 'content-length': String(bytes.length), 'x-forwarded-for': callerIp, origin: 'https://tacit.finance' }; req.socket = { remoteAddress: callerIp };
-    return new Promise((resolve, reject) => { const chunks = []; let status = 200; fwd(req, { headersSent: false, setHeader() {}, writeHead(c) { status = c; }, write(d) { chunks.push(Buffer.from(d)); }, end(d) { finished?.(); if (dropReply) { reject(new Error('response lost after API accepted request')); return; } if (d) chunks.push(Buffer.from(d)); resolve(new Response(Buffer.concat(chunks), { status })); } }); });
+    return new Promise((resolve, reject) => { const chunks = []; let status = 200; fwd(req, { headersSent: false, setHeader() {}, writeHead(c) { status = c; }, write(d) { chunks.push(Buffer.from(d)); }, end(d) { if (dropReply) { reject(new Error('response lost after API accepted request')); return; } if (d) chunks.push(Buffer.from(d)); resolve(new Response(Buffer.concat(chunks), { status })); } }); });
   }
   if (u.startsWith('https://api.test') || u.startsWith('https://other.test')) { direct.push(u); return new Response('{"direct":true}', { status: 200, headers: { 'content-type': 'application/json' } }); }
   return realFetch(url, init);
@@ -206,19 +203,18 @@ await check('a read of a Bitcoin script or transaction goes through the road, an
 
 await check('a Bitcoin read slower than the wait fails without resting the road for the other reads, and a plain apiFetch refuses these paths', async () => {
   reset(); const h = 'ab'.repeat(32), t = 'cd'.repeat(32);
-  const g = esploraFetch({ now: () => clock, readWait: 150 });
-  await g(`https://api.test/chain/main/tx/${t}`);   // (the road's keys and modules are made by the first read)
-  forwarderDelay = 600;
+  const g = esploraFetch({ now: () => clock, readWait: 400 });
+  await esploraFetch({ now: () => clock })(`https://api.test/chain/main/tx/${t}`);   // (the road's keys and modules are made by the first read, which has the usual time)
+  forwarderDelay = 1200;
   await assert.rejects(g(`https://api.test/chain/main/tx/${t}`), (e) => e.message === ESPLORA_DOWN, 'the slow read fails');
-  forwarderDelay = 0; await delayedForward;   // (the slow answer arrives and is dropped)
+  forwarderDelay = 0; await quiet();   // (the slow answer arrives and is dropped)
   const r = await g(`https://api.test/chain/main/scripthash/${h}/txs`);   // the same clock: the road is not resting
   assert.equal(r.status, 200); assert.equal(direct.length, 0, 'nothing went direct');
   // an API read that is slow still rests the road, as before
-  reset(); const a = apiFetch({ now: () => clock, readWait: 150 }); forwarderDelay = 600;
+  reset(); const a = apiFetch({ now: () => clock, readWait: 400 }); forwarderDelay = 1200;
   await a('https://api.test/confidential/relay'); assert.equal(direct.length, 1, 'the slow API read went direct');
   forwarderDelay = 0; await a('https://api.test/confidential/relay'); assert.equal(direct.length, 2, 'and the road rests');
-  await delayedForward;
-  reset();
+  await quiet(); reset();
   await assert.rejects(f()(`https://api.test/chain/main/tx/${t}`), /esploraFetch/);
   assert.equal(direct.length, 0); assert.equal(worker.length, 0);
 });
