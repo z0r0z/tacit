@@ -139,10 +139,10 @@ export function mountApp(ctx) {
   $('s-save').addEventListener('click', () => {
     const rpcs = $('s-rpcs').value.split(/\s+/).filter(Boolean);
     if (!rpcs.length || !rpcs.every(goodLeader)) return say('Each Ethereum endpoint must be an https:// address (or http://localhost).');
-    settings.own = JSON.stringify(rpcs) !== JSON.stringify(DEFAULTS.rpcs);
-    settings.rpcs = rpcs; settings.registry = $('s-registry').checked; settings.trustOwn = $('s-trust').checked;
-    if (settings.trustOwn && (rpcs.length !== 1 || !settings.own)) return say('Trust only my own node needs exactly one endpoint of your own in the list.');
-    settings.source = document.querySelector('input[name="s-source"]:checked')?.value === 'leader' ? 'leader' : 'chain';
+    // checked before anything is changed: a refused save must not be written by a later one (a leader switched, say)
+    const own = JSON.stringify(rpcs) !== JSON.stringify(DEFAULTS.rpcs), trustOwn = $('s-trust').checked;
+    if (trustOwn && (rpcs.length !== 1 || !own)) return say('Trust only my own node needs exactly one endpoint of your own in the list.');
+    Object.assign(settings, { own, rpcs, trustOwn, registry: $('s-registry').checked, source: document.querySelector('input[name="s-source"]:checked')?.value === 'leader' ? 'leader' : 'chain' });
     if (!saveSettings(settings)) return say('This browser did not save the settings. Allow site storage, or use Save to file.');
     if (!shared) return location.reload();
     applySettings(); say('Saved for as long as this page stays open.');

@@ -56,3 +56,11 @@ test('show() does the same for a caller outside the card', async () => {
   assert.ok(!root.querySelector('[data-v2-reclaim]'));
   assert.deepEqual(listed(), ['Deposit 5 TAC · you can take it backOpen']);
 });
+
+test('a frozen chain is said on the card, and no deposit or spend is offered', async () => {
+  const frozen = ui.createV2Ui({ getWallet: () => ({ v2Root: new Uint8Array(32).fill(1) }), getBinding: () => ({ forRoot: () => ({ ...wallet, pending: async () => [], frozen: async () => true }) }) });
+  frozen.render({ root, accountRoot });
+  await settle(); await settle();
+  assert.match(root.textContent, /The chain is frozen: no block will take/);
+  assert.equal(root.querySelector('[data-v2-go]').disabled, true);
+});

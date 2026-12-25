@@ -605,6 +605,11 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const balancesRead = Promise.resolve(wallet?.balances?.());
     // (and so does the first balance: it is the wallet's own scan, shown when the scan has it and not when the last of the other reads is back)
     balancesRead.then((v) => { if (readPromise && v && !ui.balances) { ui.balances = v; render(); } }, () => {});
+    // whether the chain is frozen, asked at most once a minute: the card must not offer a spend no block will take
+    if (!V2_ALPHA && wallet?.frozen && Date.now() - (ui.frozenAt || 0) > 60_000) {
+      ui.frozenAt = Date.now();
+      wallet.frozen().then((v) => { if (v === true || v === false) { const was = ui.chainFrozen; ui.chainFrozen = v; if (v !== !!was) render(); } }, () => { ui.frozenAt = 0; });
+    }
     readPromise = Promise.allSettled([feeRead, stateRead, balancesRead, Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
@@ -831,9 +836,11 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       : ui.signing && !hasRoot() ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
       : !hasRoot() && asking() ? '<p class="v2-note">Sign the message in your wallet to open your Tacit V2 account. It costs no gas.</p>'
       : !hasRoot() ? (resignable() ? '<p class="v2-note">Sign one message in your wallet to open your Tacit V2 account. It costs no gas. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
+      : ui.chainFrozen === true ? '<p class="v2-note">The chain is frozen: no block will take a deposit or a spend now. Your balance is paid out with the emergency exit under Private balances.</p>'
       : binding() ? '' : '<p class="v2-note">Opening your account…</p>';
-    const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
-    const blocked = signed && !ui.busy && (zeroHeld || short || typed === 0n || !!ui.amountError);
+    const stopped = signed && ui.chainFrozen === true;
+    const goLabel = !signed ? 'Connect wallet' : stopped ? 'The chain is frozen' : zeroHeld ? `You have 0 ${avail.symbol}` : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
+    const blocked = signed && !ui.busy && (stopped || zeroHeld || short || typed === 0n || !!ui.amountError);
     // a small secondary link, only where a spend is made: a send or a withdraw, with the account open, on a chain that takes forced entries
     const directLink = signed && hasRoot() && binding() && directAvailable({ mode: ui.mode, alpha: V2_ALPHA, frozen: directFrozen() }) ? `<button type="button" class="v2-link v2-direct" data-v2-direct ${ui.busy || blocked ? 'disabled' : ''}>${esc(DIRECT_LABEL)}</button>` : '';
     // the progress card says these itself
@@ -899,7 +906,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       ui.status = 'info:Freeze sent. Once it confirms, you can start the emergency exit.'; ui.exodusSt = null;
       seekFrozen(w);
     } catch (e) { ui.status = `error:${e?.message || 'Nothing was sent.'}`; }
-    finally { ui.busy = false; keepStatus(); render(); }
+    finally { ui.busy = false; keepStatus(); render(); ui.root?.querySelector?.('.v2-status')?.scrollIntoView?.({ block: 'nearest' }); }
   };
   const startExodus = async () => {
     if (ui.busy) return;
