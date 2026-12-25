@@ -371,10 +371,14 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     if (nav.scrollWidth > nav.clientWidth) { const l = on.offsetLeft, r = l + on.offsetWidth; if (l < nav.scrollLeft || r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, l - 16); }
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
   };
-  addEventListener('resize', () => place(false));
+  // Put there without a slide: in the frame's own turn, once, since measuring lays the whole page out, and the page's other scripts are still
+  // changing it while this one runs (a phone laid the trade page out twice for this).
+  let placing = 0;
+  const settle = () => { placing ||= requestAnimationFrame(() => { placing = 0; place(false); }); };
+  addEventListener('resize', settle);
   let pressed = false;      // a tab of the head was just pressed (so focus stays on the tabs through the change of view)
   document.addEventListener('click', (e) => { if (e.target.closest?.('#sec-head .sh-t a')) { pressed = true; setTimeout(() => { pressed = false; }, 400); } }, true);
-  document.fonts?.ready.then(() => place(false));
+  document.fonts?.ready.then(settle);
   const sync = (nav = false) => {
     if (front() && ELSE[location.hash]) { location.replace(ELSE[location.hash]); return; }
     const a = at();
@@ -427,7 +431,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
         // another view of the same section, in the same document (or the head the build stamped): the head stays, so the tab pressed keeps focus
         // and nothing under it moves; only what differs changes
         for (const l of head.querySelectorAll('.sh-t a')) { if (l.dataset.v === lit) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); }
-        place(!first); slid = true;
+        if (first) settle(); else place(true);
+        slid = true;
         if (pressed && !head.contains(document.activeElement)) head.querySelector('.sh-t a[aria-current="page"]')?.focus({ preventScroll: true });      // the page it opened took focus for its own heading: the tab pressed keeps it
         const n = head.querySelector('.sh-n');
         if (n && n.textContent !== note) { n.textContent = note; if (!first && !reduceMotion.matches) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
@@ -438,7 +443,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       }
     }
     if (head.parentNode !== main || main.firstElementChild !== head) main.prepend(head);
-    if (!slid) place(false);
+    if (!slid) settle();
   };
   sync(true); first = false;
   addEventListener('hashchange', () => sync(true)); addEventListener('popstate', () => sync(true));
