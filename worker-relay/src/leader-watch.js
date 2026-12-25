@@ -4,17 +4,21 @@
 //
 //   STARFISH_BETA_LEADER_URL, STARFISH_BETA_BLOCKS   the beta's leader and landing contract (defaults below)
 //   TIDE_LEADER_URL, TIDE_BLOCKS                      the Tide Pool's
+//   STARFISH_BETA_HOUSE, STARFISH_BETA_SEATS          the house of the beta's turns and the seats known in its draw (defaults below)
+//   TIDE_HOUSE, TIDE_SEATS                            the Tide Pool's
 //   RPC_URLS                                          Ethereum read endpoints, comma separated, tried in turn
 //   ALERT_WEBHOOK_URL                                 optional: each alert is also posted there as {text}
 //   LEADER_STALL_WARN_SECS, LEADER_STALL_CRIT_SECS    the stall thresholds (defaults in the verdicts: 35 and 50 minutes)
 import { createPublicClient, fallback, http, parseAbi } from 'viem';
 import { mainnet } from 'viem/chains';
-import { starfishLeaderVerdict } from './lib/starfish-leader-health.js';
+import { starfishLeaderVerdict, turnsVerdict } from './lib/starfish-leader-health.js';
 
 const env = process.env;
 const LEADERS = [
-  { name: 'Starfish beta', url: env.STARFISH_BETA_LEADER_URL || 'https://tacit-v2-beta-leader.onrender.com', blocks: env.STARFISH_BETA_BLOCKS || '0x000000000000001a8f86d612db457d7c0252a282' },
-  { name: 'Tide Pool', url: env.TIDE_LEADER_URL || 'https://tacit-tide-leader.onrender.com', blocks: env.TIDE_BLOCKS || '0x0000000042f1E6B752c846853c337fA0d767004D' },
+  { name: 'Starfish beta', url: env.STARFISH_BETA_LEADER_URL || 'https://tacit-v2-beta-leader.onrender.com', blocks: env.STARFISH_BETA_BLOCKS || '0x000000000000001a8f86d612db457d7c0252a282',
+    house: env.STARFISH_BETA_HOUSE || '0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d', seats: Number(env.STARFISH_BETA_SEATS || 2) },
+  { name: 'Tide Pool', url: env.TIDE_LEADER_URL || 'https://tacit-tide-leader.onrender.com', blocks: env.TIDE_BLOCKS || '0x0000000042f1E6B752c846853c337fA0d767004D',
+    house: env.TIDE_HOUSE || '0xE23F398702A3B90138a31e7057869939fB891e5D', seats: Number(env.TIDE_SEATS || 0) },
 ];
 const RPCS = (env.RPC_URLS || 'https://ethereum-rpc.publicnode.com,https://eth.drpc.org,https://rpc.mevblocker.io,https://1rpc.io/eth').split(',').map((s) => s.trim()).filter(Boolean);
 const LOOKBACK_BLOCKS = 7200;          // about a day: a deposit older than that with no block since was paged on long before
@@ -29,6 +33,13 @@ const ABI = parseAbi([
   'function depositKey(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) pure returns (bytes32)',
   'function pending(bytes32 key) view returns (address refund, uint40 madeAt, uint56 forced)',
   'event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from)',
+  'function TURNS() view returns (address)',
+]);
+const TURNS_ABI = parseAbi([
+  'function house() view returns (address)',
+  'function proposedHouse() view returns (address)',
+  'function houseGoneFrom() view returns (uint64)',
+  'function seats() view returns (uint256)',
 ]);
 
 const log = (...a) => console.log(`[leader-watch ${new Date().toISOString()}]`, ...a);
@@ -49,6 +60,14 @@ async function readChain(address) {
   const r = (functionName) => client.readContract({ address, abi: ABI, functionName });
   const [height, lastLanded] = await Promise.all([r('height'), r('lastLanded')]);
   return { height: Number(height), lastLanded: Number(lastLanded) };
+}
+
+// who leads the contract's turns: its house, a proposed one, the epoch the house's seats end from, the other seats in the draw
+async function readTurns(address) {
+  const turns = await client.readContract({ address, abi: ABI, functionName: 'TURNS' });
+  const r = (functionName) => client.readContract({ address: turns, abi: TURNS_ABI, functionName });
+  const [house, proposed, goneFrom, seats] = await Promise.all([r('house'), r('proposedHouse'), r('houseGoneFrom'), r('seats')]);
+  return { house, proposed, goneFrom: Number(goneFrom), seats: Number(seats) };
 }
 
 // the deposits made on the contract after its last landing and still pending there, oldest first
@@ -72,6 +91,9 @@ async function watch(l) {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   };
+  // the turns are the chain's own: read and said whether or not the leader answers
+  const turns = await readTurns(l.blocks).catch((e) => { log(`${l.name}: turns unread: ${said(e)}`); return null; });
+  for (const v of turnsVerdict({ name: l.name, turns, expect: { house: l.house, seats: l.seats } })) await alert(v.level, v.msg, v.extra);
   // a redeploy takes a leader down for about 4 minutes: it is asked again 2 minutes on before the watch says so
   let state = await get('/state').catch(() => null), why = '';
   if (!state) { await sleep(120_000); state = await get('/state').catch((e) => { why = said(e); return null; }); }

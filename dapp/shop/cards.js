@@ -136,7 +136,7 @@ export const LISTING_FIELDS_V2 = [...LISTING_FIELDS, ['feeBps', 'uint16'], ['roy
 export const listingVersion = (l) => (l && l.royaltyBps !== undefined && l.royaltyBps !== null ? '2' : '1');
 // The shops a private purchase (from shielded tETH, or TAC on the Tacit chain) can be made at, by their listings' version: the ones the settle relay hands cards over for. The page offers
 // the private ways on their listings alone, so nobody opens a purchase the relay cannot finish.
-export const PRIVATE_VERSIONS = ['1'];
+export const PRIVATE_VERSIONS = ['1', '2'];
 export const privateOpen = (l) => PRIVATE_VERSIONS.includes(listingVersion(l));
 export const NEW_LISTINGS_PRIVATE = PRIVATE_VERSIONS.includes(SELL_BOARD?.version);
 export const fieldsOf = (version) => (String(version) === '2' ? LISTING_FIELDS_V2 : LISTING_FIELDS);
