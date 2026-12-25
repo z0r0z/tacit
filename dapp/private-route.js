@@ -29,12 +29,21 @@ export const enabled = available;
 
 let made = null;
 const sealedModule = () => import('/sealed-request.js?cb=274657ce');
-// The sealed fetch, with Nostr behind the forwarders when the page names relays and this browser has a WebSocket. The Nostr carrier loads only here, so a
-// page that never needs it never fetches it.
-const sealed = () => (made ||= Promise.all([
-  sealedModule(),
-  ROUTE.nostr?.length && typeof WebSocket === 'function' ? import('/route-nostr.js?cb=9e86a4e2').catch(() => null) : null,
-]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE.keeper, chainId: ROUTE.id, gateway: ROUTE.gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
+// Nostr, behind the forwarders, when the page names relays and this browser has a WebSocket. Its code and the signing it needs are four files, one behind the other, and it is
+// asked only when no forwarder answers: so no request waits for it. It is fetched a few seconds after the route is first used, to be at hand if the site cannot be reached by the
+// time it is needed, or at once when it is needed sooner.
+let nostrCode = null;
+const nostrModule = () => (nostrCode ||= import('/route-nostr.js?cb=9e86a4e2').catch((e) => { nostrCode = null; throw e; }));
+function nostrCarrier() {
+  if (!ROUTE.nostr?.length || typeof WebSocket !== 'function') return null;
+  const relays = ROUTE.nostr;
+  let carrier = null;
+  setTimeout(() => { nostrModule().catch(() => { /* asked for again when it is needed */ }); }, 6000)?.unref?.();
+  return { relays, async carry(bytes, init) { carrier ||= (await nostrModule()).makeNostrCarrier({ relays }); return carrier.carry(bytes, init); } };
+}
+// The sealed fetch, made when it is first asked for
+const sealed = () => (made ||= sealedModule()
+  .then((m) => m.makeSealedFetch({ keeper: ROUTE.keeper, chainId: ROUTE.id, gateway: ROUTE.gateway, forwarders: ROUTE.forwarders, nostr: nostrCarrier() }))
   .catch((e) => { made = null; throw e; }));
 
 // fetch for a keeper's URLs. Off, it is fetch. On, a request to the route's service goes through a forwarder, and a request to any other
@@ -230,10 +239,8 @@ const notCarried = async (r) => r.status === 403 && (await r.clone().json().catc
 // The sealed fetch for a service the page reaches through its own gateway (ROUTE[name]: its url, id and key), made when first asked for and kept; a route that is built again after
 // setRouteEndpoints changes the forwarders is made anew.
 const routedMade = {};
-const routedSealed = (name) => (routedMade[name] ||= Promise.all([
-  sealedModule(),
-  ROUTE.nostr?.length && typeof WebSocket === 'function' ? import('/route-nostr.js?cb=9e86a4e2').catch(() => null) : null,
-]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
+const routedSealed = (name) => (routedMade[name] ||= sealedModule()
+  .then((m) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: nostrCarrier() }))
   .catch((e) => { delete routedMade[name]; throw e; }));
 // fetch for a service's carried paths (`paths`: [method, anchored path pattern]) through its gateway, ROUTE[name]. A request to another host or path is fetched as it was.
 // `readDirect: false`: a read the road cannot carry fails ("not available right now") instead of going straight, for a read that names the person's own script or address.
