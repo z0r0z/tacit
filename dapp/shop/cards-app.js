@@ -996,9 +996,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }
     cardsEl.removeAttribute('aria-busy');
     const rows = shelfRows();
-    put(part('cdone'), C.done ? `<div class="bought" id="bought" tabindex="-1"><p>${C.done.pending
-      ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
-      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '');
+    put(part('cdone'), purchaseBanner());
     drawRail();
     const head = part('chead'); if (head.firstChild !== MK.strip()) head.replaceChildren(MK.strip());
     head.hidden = C.pane === 'yours';
@@ -1443,6 +1441,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── a private buy: from shielded tETH, through an order's box (shop/cards-private.js) ──
   const priv = makePrivateBuy({ conn, rpc, esc });
+  function purchaseBanner() {
+    const d = C.done;
+    if (!d) return '';
+    const name = esc(d.name), to = `<code>${esc(d.to)}</code>`;
+    let message;
+    if (d.late) message = `<b>Delivery unconfirmed for ${name}.</b> We couldn't verify delivery to ${to} before tracking ended. Check the recipient’s cards and your tETH payment before trying again.`;
+    else if (d.pending) message = `<b>Paid for ${name}</b> from your private tETH. Waiting to confirm delivery to ${to}. Keep this page open to follow the order.`;
+    else message = `<b>Yours: ${name}</b>${d.private ? `, paid from your private ${d.via || 'tETH'}` : ''}. It went to ${to}.${txLink(d.hash)}`;
+    return `<div class="bought" id="bought" tabindex="-1" role="status"><p>${message}</p></div>`;
+  }
   async function buyPrivately(id) {
     const x = C.list.find((y) => y.id === id);
     if (!x || C.busy) return;
@@ -1476,7 +1484,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const r = await priv.prepareChain({ x, shop: shopFor(x), to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
       const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, coll: x.listing.collection, tokenId: x.listing.tokenId, state: 'waiting', stop: false };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
-      r.watch((state) => { if (C.chain !== chain) return; chain.state = state; if (state === 'arrived') chainArrived(chain); else render(true); }, () => C.chain !== chain)
+      r.watch((state) => {
+        if (C.chain !== chain) return;
+        if (state === 'arrived') return chainArrived(chain);
+        // A later empty box cannot tell us whether the payment was spent or refunded.
+        if (state === 'landed') chain.sawPayment = true;
+        chain.state = chain.sawPayment ? 'landed' : state;
+        render(true);
+      }, () => C.chain !== chain)
         .then((end) => { if (C.chain === chain && end === 'expired') { chain.state = 'expired'; render(true); } });
     } catch (e) {
       say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
@@ -1497,20 +1512,28 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const owner = decodeAddress(await call(chain.coll, ownerOfData(chain.tokenId)).catch(() => null));
     if (sameAddress(owner, chain.to)) chainArrived(chain);
   }
-  const CHAIN_STATE = {
-    waiting: 'Waiting for your payment. Send it from your Tacit wallet (the button above): it takes a couple of minutes to land.',
-    landed: 'Your payment landed on Ethereum. The shop is handing the card over now.',
-    expired: 'This order ran out of time before a payment landed, so nothing was taken. If you did send TAC, the shop pays it back to the address you named.',
-  };
   function chainPanel() {
     const c = C.chain;
+    const close = '<button class="linkbtn" type="button" data-chainclose>Stop tracking</button>';
+    const hint = '<p class="hint">Stopping tracking only closes this panel. It does not cancel the order or reverse a payment.</p>';
+    if (c.state !== 'waiting') {
+      const expired = c.state === 'expired';
+      const payment = c.sawPayment ? 'Your payment landed on Ethereum.' : 'We could not confirm payment.';
+      return `<div class="sellform buyform chainpay" id="chainpay"><h3 tabindex="-1">${esc(c.name)} · ${esc(full(c.price))} TAC</h3>
+        <p>Recipient <code>${esc(c.to)}</code></p>
+        <p class="cnote chainstate" role="status">${payment} ${expired
+          ? 'The order expired. Neither delivery nor a refund has been confirmed. Check the recipient’s cards and your payment history.'
+          : 'Waiting to confirm delivery.'} Do not send more TAC to this order.</p>
+        ${expired ? '<button class="linkbtn" type="button" data-chainclose>Close</button>' : hint + close}
+      </div>`;
+    }
     return `<div class="sellform buyform chainpay" id="chainpay"><h3 tabindex="-1">Pay ${esc(full(c.price))} TAC from your Tacit wallet</h3>
-      <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} goes to <code>${esc(c.to)}</code> once it is paid.</li>
+      <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} is for <code>${esc(c.to)}</code>.</li>
         <li><b>Send exactly ${esc(full(c.price))} TAC</b> from your Tacit chain balance to <code class="boxaddr">${esc(c.box)}</code> <button class="linkbtn" type="button" data-copybox>Copy</button></li></ol>
       <a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">${TAC_MARK}Open my Tacit wallet</a>
-      <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. If your TAC is spread over many small notes, your Tacit wallet combines them first, about a minute each. You can keep this page open or close it: the card still goes to your address once the TAC lands.</p>
-      <p class="cnote chainstate" role="status">${esc(CHAIN_STATE[c.state] || CHAIN_STATE.waiting)}</p>
-      <button class="linkbtn" type="button" data-chainclose>${c.state === 'expired' ? 'Close' : 'Cancel this order (nothing is taken)'}</button>
+      <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. If your TAC is spread over many small notes, your Tacit wallet combines them first, about a minute each. Keep this page open to follow the order.</p>
+      <p class="cnote chainstate" role="status">Waiting for your payment. If you already sent TAC, wait for confirmation. Do not send it again.</p>
+      ${hint}${close}
     </div>`;
   }
 
