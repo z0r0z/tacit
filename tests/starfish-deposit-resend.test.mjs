@@ -208,7 +208,10 @@ test('retry does not overwrite another proof or lose the original if storage fil
   const both = [original, row('b2', { payload: '0x1234' })];
   store = new Map([[key, JSON.stringify(both)]]);
   await assert.rejects(T.resendNow(wallet, 'a1'), /changed/);
-  assert.deepEqual(rows(), both);
+  const [kept, other] = rows();
+  assert.deepEqual(other, both[1]);
+  assert.equal(kept.payload, original.payload);
+  assert.ok(kept.retryAt > Date.now());
   store.set(key, JSON.stringify([original]));
   localStorage.setItem = () => { throw Error('full'); };
   await assert.rejects(T.resendNow(wallet, 'a1'), /could not be saved/);
@@ -226,4 +229,59 @@ test('reverts require matching transaction and block from two readers, with succ
   assert.equal(await check(a, reader({ transactionHash: blockHash })), null);
   assert.equal(await check(a, reader({ status: undefined })), null);
   assert.equal(await check(a, b, reader({ status: '0x1' })), 'mined');
+});
+
+test('a lost leader receipt still permits recovery after reported landing or a forced post', async () => {
+  for (const extra of [{ status: 'landed' }, { forcedTx: '0x1234' }, { forcedTx: '0x1234', forcedOutcome: 'mined' }]) {
+    const saved = row('abc1', extra);
+    store = new Map([['tacit-v2-pending:d00d', JSON.stringify([saved])]]); posts = 0;
+    let during;
+    leader = { receipt: () => reply(404, {}), spend: () => {
+      during = rows()[0].leader;
+      return reply(200, { id: saved.id, status: 'queued' });
+    } };
+    await T.reconcilePending(wallet);
+    assert.equal(posts, 1);
+    assert.equal(during, 'resending');
+    assert.equal(rows()[0].payload, saved.payload);
+    assert.equal(rows()[0].forcedTx, saved.forcedTx);
+    store.set('tacit-v2-pending:d00d', JSON.stringify([saved]));
+    await T.resendNow(wallet, saved.id);
+    assert.equal(posts, 2);
+  }
+});
+
+test('a cut-off spend with no returned id stays saved and backs off', async () => {
+  const saved = row('local:abc2', { posting: true, acceptedAt: Date.now() });
+  store = new Map([['tacit-v2-pending:d00d', JSON.stringify([saved])]]); posts = 0;
+  leader = { spend: () => reply(200, { status: 'queued' }) };
+  await T.reconcilePending(wallet);
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  assert.equal(rows()[0].payload, saved.payload);
+  assert.ok(rows()[0].retryAt > Date.now());
+});
+
+test('a delayed refusal cannot mark a replacement proof refused', async () => {
+  const key = 'tacit-v2-pending:d00d', saved = row('abc3'), replacement = { ...saved, payload: '0xabcd' };
+  store = new Map([[key, JSON.stringify([saved])]]);
+  leader = { spend: () => {
+    store.set(key, JSON.stringify([replacement]));
+    return reply(400, { error: 'refused' });
+  } };
+  await assert.rejects(T.resendNow(wallet, saved.id), /changed/);
+  assert.deepEqual(rows(), [replacement]);
+});
+
+test('a delayed forced transaction outcome cannot attach to a replacement proof', async t => {
+  const key = 'tacit-v2-pending:d00d', saved = row('abc4', { forcedTx: '0x' + 'ab'.repeat(32) });
+  const replacement = { ...saved, payload: '0xabcd' };
+  store = new Map([[key, JSON.stringify([saved])]]);
+  wm.configureV2Wallet({ txStatus: async () => {
+    store.set(key, JSON.stringify([replacement]));
+    return 'mined';
+  } });
+  t.after(() => wm.configureV2Wallet({ txStatus: undefined }));
+  await T.reconcilePending(wallet);
+  assert.deepEqual(rows(), [replacement]);
 });
