@@ -19,8 +19,8 @@ import { esploraBtcRoute, esploraRead } from '/esplora-route.js';   // (a transa
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=d59ad786';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
-import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=b6b97ab6';
-import { makeLpService } from '/fastbridge-provider.js?cb=9fbcd2fc';
+import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=f41f5695';
+import { makeLpService } from '/fastbridge-provider.js?cb=2e30ebbf';
 import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=ac593593';
 import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=72cc9ce4';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
@@ -30,9 +30,11 @@ import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bi
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=72074be1';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=3f214ca3';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=72074be1';
+import { classOfVerdict, STUCK_CLASSES, lineageScreen } from '/stuck-tac.js';
+export { lineageScreen };   // the screen itself lives in stuck-tac.js, where the daemon takes it too
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=3f214ca3';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 // four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)
@@ -70,7 +72,7 @@ export function untrackedFirst(notes, tracks, covers) {
 // be followed is left out and the pick made again; when what is left covers nothing, the error says what was left out (code 'lineage'), and
 // one the service could not tell about stops the lock too (code 'lineage_unread'), since a lock built on a guess costs the same.
 export const noteId = (n) => `${n.txid}:${n.vout}`;
-export async function followed(tiers, pick, vet) {
+export async function followed(tiers, pick, vet, { refuseClasses = null, allowClass = null } = {}) {
   const refused = new Map();
   for (const tier of tiers) {
     let set = tier.filter((n) => !refused.has(noteId(n)));
@@ -78,7 +80,12 @@ export async function followed(tiers, pick, vet) {
       const p = await pick(set);
       if (!p) break;
       const verdicts = await vet(p);
-      const bad = p.filter((n) => verdicts.get(noteId(n))?.state === 'unprovable');
+      // By default only an unprovable note is left out, as it always was: a long one goes to a screening provider at the
+      // ordinary fee. A caller that knows the provider prices classes names what else to leave out (`refuseClasses`), or
+      // the one class its quote was priced for (`allowClass`: that class and every cheaper one may go, nothing dearer).
+      const bad = p.filter((n) => { const v = verdicts.get(noteId(n)), cls = classOfVerdict(v);
+        return allowClass ? cls !== 'unread' && STUCK_CLASSES.indexOf(cls) > STUCK_CLASSES.indexOf(allowClass)
+          : v?.state === 'unprovable' || !!(refuseClasses && refuseClasses.includes(cls)); });
       if (bad.length) {
         for (const n of bad) refused.set(noteId(n), { txid: n.txid, vout: n.vout, amount: n.amount, ...verdicts.get(noteId(n)) });
         set = set.filter((n) => !refused.has(noteId(n)));
@@ -94,20 +101,6 @@ export async function followed(tiers, pick, vet) {
     throw Object.assign(new Error('fastbridge: lineage: a note this lock would spend has a history the bridge\'s proof does not follow'), { code: 'lineage', refused: [...refused.values()], left });
   }
   return tiers[tiers.length - 1];
-}
-
-// A provider that does not take TAC the bridge's proof cannot follow (a pool or farm trade, an exit from the shielded pool, TAC that came over
-// from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
-// `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
-export function lineageScreen(vet) {
-  // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
-  return async (inputs, { lineage = false } = {}) => {
-    const verdicts = await vet(inputs);
-    const at = (n) => verdicts.get(noteId(n));
-    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
-    if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
-    return null;
-  };
 }
 
 // The counter of a provider from the reference kept with its swaps: one that serves HTTP, or one reached through a board.
@@ -201,7 +194,10 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // TAC (`terms.anyTac`) is given whatever covers the amount, with no look at all. So a holder never picks a kind of TAC: the lock goes
   // to the best provider that takes what it must spend.
   const takesAny = (x) => !!(x.quote && x.quote.lineage === true) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
-  const pool = async (quotes, only, any = false, onProgress = null) => {
+  // What notes a quote may spend: 'any' for a provider that takes any TAC or a single-rate lineage quote, the quote's
+  // own class for a class-priced one (that class and cheaper, never dearer), and null for a screening provider.
+  const modeOf = (x) => (x.quote && x.quote.lineageClass) || (takesAny(x) ? 'any' : null);
+  const pool = async (quotes, only, mode = null, onProgress = null) => {
     const all = await notes();
     let tiers;
     if (only) {
@@ -211,19 +207,23 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
       const first = await fastFirst(all, quotes);
       tiers = first === all ? [all] : [first, all];
     }
-    if (!quotes.length || (!vet && !any)) return tiers[0];
+    if (!quotes.length || (!vet && !mode)) return tiers[0];
     const client = market.clientFor(quotes[0].provider.ref), amount = quotes[0].quote.btcValue;
     const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), amount); return p && p.notes; };
-    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }));
+    // A screening provider that prices classes (`stuckBps` in its terms) is not given a note of a priced class under a
+    // plain quote: that note is left out here, the refusal names its class, and the page asks for that class's quote.
+    const priced = quotes[0].provider?.terms?.stuckBps ? Object.keys(quotes[0].provider.terms.stuckBps) : null;
+    return followed(tiers, pick, mode === 'any' ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }),
+      mode && mode !== 'any' ? { allowClass: mode } : priced ? { refuseClasses: priced } : {});
   };
   // The quotes are tried best first, each with the notes its provider takes; one whose notes the bridge's proof cannot follow is passed
   // over for a provider that takes any TAC, and when there is none the holder is told (code 'lineage') and nothing is locked.
   async function begin(quotes, only, onProgress) {
     const plans = new Map();
-    const planFor = (any) => { if (!plans.has(any)) plans.set(any, pool(quotes, only, any, onProgress).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(any); };
+    const planFor = (mode) => { if (!plans.has(mode)) plans.set(mode, pool(quotes, only, mode, onProgress).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(mode); };
     let refused = null, last = null;
     for (const x of quotes) {
-      const plan = await planFor(takesAny(x));
+      const plan = await planFor(modeOf(x));
       if (plan.error) { if (plan.error.code === 'lineage') { refused ||= plan.error; continue; } throw plan.error; }
       try { return await market.start({ quotes: [x], notes: plan.notes }); } catch (e) {
         last = e;
@@ -280,7 +280,7 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     // what the lock would cost on Bitcoin for a quote and whether the address can pay it (nothing is stored or sent)
     cost: async ({ quote, provider, only, onProgress }) => {
       const ref = provider ? provider.ref : null, p = provider || { ref };
-      return market.clientFor(ref).cost({ quote, notes: await pool([{ provider: p, quote }], only, takesAny({ provider: p }), onProgress) });
+      return market.clientFor(ref).cost({ quote, notes: await pool([{ provider: p, quote }], only, modeOf({ provider: p, quote }), onProgress) });
     },
     start: async ({ quotes, only, onProgress }) => begin(quotes, only, onProgress),
     // Which providers could take a lock for `units` of this key's TAC: 'all' (it can be built from notes the bridge's proof follows, so any
@@ -606,13 +606,12 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   async function inventory() {
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
-  const screen = lineageScreen(vet);
   const configOf = (s) => ({
-    claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false && !s.stuckBps && !s.stuckPolicy,
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}), ...(s.anyTac === false && s.stuckBps ? { stuckBps: s.stuckBps } : {}) },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
-      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
+      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen: lineageScreen(vet, s.stuckPolicy || (s.stuckBps ? { classes: Object.fromEntries(Object.entries(s.stuckBps).map(([k, v]) => [k, { bps: v }])) } : null)) } : {}),
     },
   });
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
