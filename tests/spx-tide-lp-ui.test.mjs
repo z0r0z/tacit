@@ -26,7 +26,12 @@ let walletEth = 2n * 10n ** 18n;
 const padA = (a) => word(BigInt(a));
 const wethFirst = (d) => BigInt(d.weth) < BigInt(d.slots[1].token);
 const chain = {
-  rpc: async (m, p) => { reads.push([m]); if (yieldOn && m === 'eth_blockNumber') return '0xf4240'; if (yieldOn && m === 'eth_getBlockByNumber') return { timestamp: '0x' + ((p[0] === 'latest' ? 1_000_000 : parseInt(p[0], 16)) * 12).toString(16) }; if (yieldOn && m === 'eth_call') { const d = p[0].data.slice(2, 10), n = p[1] === 'latest' ? 1_000_000 : parseInt(p[1], 16); if (d === sel.totalSupply) return '0x' + word(10n ** 20n); if (d === sel.getReserves) return '0x' + word(10n ** 20n) + word(10n ** 20n + BigInt(n) * 10n ** 13n) + word(0); } if (m === 'eth_getCode') return '0x6001'; if (m === 'eth_call') return '0x' + word(1); if (m === 'eth_getTransactionReceipt') return txStatus ? { status: txStatus } : null; throw new Error('unexpected ' + m); },
+  rpc: async (m, p) => {
+    reads.push([m]);
+    if (yieldOn && m === 'eth_call' && /^0xca11bde0/i.test(p[0].to) && p[0].data === '0x0f28c97d') {
+      return '0x' + word((p[1] === 'latest' ? 1_000_000 : parseInt(p[1], 16)) * 12);
+    }
+    if (yieldOn && m === 'eth_blockNumber') return '0xf4240'; if (yieldOn && m === 'eth_getBlockByNumber') return { timestamp: '0x' + ((p[0] === 'latest' ? 1_000_000 : parseInt(p[0], 16)) * 12).toString(16) }; if (yieldOn && m === 'eth_call') { const d = p[0].data.slice(2, 10), n = p[1] === 'latest' ? 1_000_000 : parseInt(p[1], 16); if (d === sel.totalSupply) return '0x' + word(10n ** 20n); if (d === sel.getReserves) return '0x' + word(10n ** 20n) + word(10n ** 20n + BigInt(n) * 10n ** 13n) + word(0); } if (m === 'eth_getCode') return '0x6001'; if (m === 'eth_call') return '0x' + word(1); if (m === 'eth_getTransactionReceipt') return txStatus ? { status: txStatus } : null; throw new Error('unexpected ' + m); },
   read: async (to, data) => {
     const s = data.slice(2, 10); reads.push(['read', to, s]);
     if (s === sel.height || s === sel.state) return '0x' + word(poolHeight);

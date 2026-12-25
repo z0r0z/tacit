@@ -1156,7 +1156,7 @@ function canRetry(short, record, at = Date.now(), { unsaved = false, manual = fa
 // refund, and any new fields remain part of the attempt under review.
 function attemptKey(row) {
   if (!row) return null;
-  const { tries, retryAt, forceReady, onChain, reclaimAt, ...attempt } = row;
+  const { tries, retryAt, forceReady, onChain, seenHeld, reclaimAt, ...attempt } = row;
   if (attempt.leader == null || ['resending', 'restarting'].includes(attempt.leader)) delete attempt.leader;
   if (attempt.reclaimNow === false) delete attempt.reclaimNow;
   return JSON.stringify(attempt);
@@ -1502,6 +1502,7 @@ async function reconcilePending(wallet, options = {}) {
       out.push(recoveryInfo(short, next));
       continue;
     }
+    let expected = row;
     const exact = exactLanding(receipt, record.id);
     if (!exact) {
       const failed = await revertedDeposit(short, row);
@@ -1518,6 +1519,7 @@ async function reconcilePending(wallet, options = {}) {
         (receipt?.status === 'missing' || receipt?.status === 'refused')) {
       const reopened = await reopenHeld(short, record);
       if (reopened) {
+        expected = reopened;
         Object.assign(record, reopened);
         options.onStage?.('held', record);
       }
@@ -1544,7 +1546,7 @@ async function reconcilePending(wallet, options = {}) {
       // A return lookup can outlive this attempt. Never retire a replacement proof.
       const changed = () => {
         const live = pendingRead(short).find(x => x.id === row.id);
-        if (live && JSON.stringify(live) === JSON.stringify({ ...row, ...savedReceipt })) return false;
+        if (live && JSON.stringify(live) === JSON.stringify({ ...expected, ...savedReceipt })) return false;
         if (live && !live.shelved) out.push(live);
         return true;
       };
@@ -1585,7 +1587,7 @@ async function reconcilePending(wallet, options = {}) {
         // Another tab can replace, resolve or remove this proof during either read.
         // Update the existing row only, preserving changes to unrelated deposits.
         const latest = pendingRead(short), live = latest.find(x => x.id === row.id);
-        if (!live || JSON.stringify(live) !== JSON.stringify({ ...row, ...savedReceipt })) {
+        if (!live || JSON.stringify(live) !== JSON.stringify({ ...expected, ...savedReceipt })) {
           if (live && !live.shelved) out.push(live);
           continue;
         }

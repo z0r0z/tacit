@@ -348,6 +348,7 @@ test('manual resend keeps the refresh that finished during the POST', async t =>
   assert.equal((await T.resendNow(wallet, row.id)).status, 'queued');
   assert.equal(rows().length, 1);
   assert.equal(rows()[0].id, 'cc22');
+  assert.equal(rows()[0].seenHeld, true);
   assert.equal(rows()[0].onChain, true);
   assert.ok(rows()[0].reclaimAt > 0);
   assert.equal(rows()[0].tries, 0);
