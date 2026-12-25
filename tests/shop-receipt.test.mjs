@@ -95,3 +95,18 @@ test('receipt is constrained to the supported format and locally checked', () =>
   }
   assert.throws(() => openShopReceipt(' '.repeat(2048), hash));
 });
+
+test('only a single exact expired ETH refund without balance or sale qualifies for acknowledgement', async () => {
+  for (const board of BOARDS) for (const eth of [true, false]) {
+    const r = sample(board, eth);
+    for (const change of [{}, { expired: false }, { held: 1n }, { sold: r.key }, { refund: unit - 1n }, { refund: unit * 2n }, { duplicate: true }]) {
+      const read = reader(r, { expired: true, refund: unit, ...change });
+      let eligible = false;
+      await checkShopReceipt(r, async (...args) => {
+        const value = await read(...args);
+        return change.duplicate && Array.isArray(value) ? value.concat(value) : value;
+      }, () => { eligible = true; });
+      assert.equal(eligible, eth && !Object.keys(change).length);
+    }
+  }
+});

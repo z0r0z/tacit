@@ -24,7 +24,7 @@ function sample(eth) {
   return { order, box, text: shopReceipt(shop, order, box) };
 }
 
-function panel(send = async () => { throw Error('down'); }) {
+function panel(send = async () => { throw Error('down'); }, priv = { forgetPaymentDetails() {} }) {
   const { document } = new JSDOM(source('index.html').match(/<details id="shop-recovery"[\s\S]*?<\/details>/)[0]).window;
   const root = document.querySelector('details'), file = root.querySelector('input');
   const C = { pick: 'a', busy: 'a', list: [{ id: 'a', listing: {} }], cmp: {}, to: '' };
@@ -41,7 +41,7 @@ function panel(send = async () => { throw Error('down'); }) {
     section('  function chainPanel()', '  async function buy(id, eth)') +
     'const receipts = receiptPanel(root); ({ receipts, buyPanel, chainPanel })';
   const ui = runInNewContext(script, {
-    document, root, C, route, shopReceipt, openShopReceipt, checkShopReceipt, amountText, keccak: async () => hash,
+    priv, render() {}, document, root, C, route, shopReceipt, openShopReceipt, checkShopReceipt, amountText, keccak: async () => hash,
     renderModal() {}, esc: String, full: String, TAC_MARK: '', SHIELD_SM: '', SHIELD: '', PATH: '', cardName: () => 'card',
     sideNow: () => 'private', wayNow: () => 'private', waysHere: () => [['private', 'ETH', '']], panelWords: () => ({}),
   });
@@ -212,6 +212,7 @@ test('tETH captures a usable receipt before payment and refuses repeats after an
     await assert.rejects(buy(), /may still settle.*Do not pay again.*receipt/);
     assert.equal(openShopReceipt(calls[1], hash).order.listing, x.id);
     assert.ok(priv.paymentWarning(x.id));
+    assert.ok(priv.used.includes(sample(true).order.recipient));
     assert.equal(priv.paymentWarning('other listing'), '');
     await assert.rejects(buy(), /Do not pay again/);
     assert.deepEqual(calls, ['post', calls[1], 'pay']);
@@ -243,6 +244,11 @@ test('real relay failures retain broadcast uncertainty and settled memo warnings
     });
     await assert.rejects(buy(), warning || /stale root/);
     assert.equal(!!priv.paymentWarning(x.id), !!warning);
+    if (status.status === 'settled') {
+      assert.ok(priv.paymentWarning(x.id).includes(txHash));
+      priv.forgetPaymentDetails();
+      assert.ok(!priv.paymentWarning(x.id).includes(txHash));
+    }
     await assert.rejects(buy({ to: '0x' + '77'.repeat(20) }), warning ? /Do not pay again/ : /stale root/);
     assert.equal(calls.filter(c => c === 'pay').length, warning ? 1 : 2);
   }
@@ -257,5 +263,76 @@ test('settlement across an account switch blocks a second recipient without reve
   assert.match(priv.paymentWarning(x.id), /settled.*Do not pay again/);
   assert.ok(!priv.paymentWarning(x.id).includes(result.recipient));
   await assert.rejects(buy({ to: '0x' + '77'.repeat(20) }), /Do not pay again/);
+  assert.equal(calls.filter(c => c === 'pay').length, 1);
+});
+
+test('a throwing memo verifier preserves settlement and never renders an untrusted hash', async () => {
+  for (const txHash of ['0x' + '12'.repeat(32), '<bad>']) {
+    const relay = makeConfidentialRelay({ base: '', checkEmittedMemos() { throw Error('decode'); } });
+    const { buy, calls } = privateCheckout(() => relay.verifyEmittedMemos({ status: 'settled', txHash }, ['leaf'], ['memo']));
+    await assert.rejects(buy(), e => {
+      assert.match(e.message, /settled.*could not be verified.*opening/);
+      assert.equal(e.message.includes(txHash), txHash !== '<bad>');
+      return true;
+    });
+    await assert.rejects(buy(), /Do not pay again/);
+    assert.equal(calls.filter(c => c === 'pay').length, 1);
+  }
+});
+
+test('a blocked listing replaces payment controls and rejects public form and both private handlers', async () => {
+  const f = checkout();
+  const noop = () => '';
+  let submit, presses = 0;
+  f.priv.paymentWarning = () => 'blocked';
+  const view = runInNewContext(section('  function viewListing(x)', '  // A card nobody') +
+    section("  modal.addEventListener('submit'", '  // ── a private buy:') + 'viewListing', {
+      C: f.C, W: {}, priv: f.priv, modal: { addEventListener(_, fn) { submit = fn; } },
+      sameAddress: () => false, esc: String, headHtml: noop, stepHtml: noop, keyOf: noop,
+      floorPlace: noop, addrLink: noop, untilText: noop, lastLine: noop, offersHtml: noop,
+      historyHtml: noop, linksHtml: noop, aboutHtml: noop, wayNow: () => 'eth', buy() { presses++; },
+    });
+  assert.match(view(f.C.list[0]), /role="status">blocked/);
+  submit({ preventDefault() {}, target: { id: 'payform' } });
+  assert.equal(presses, 0);
+  for (const handler of [f.buyPrivately, f.buyOnChain]) {
+    let reads = 0;
+    f.priv.paymentWarning = () => { reads++; return 'blocked'; };
+    Object.defineProperty(f.C, 'to', { configurable: true, get() { throw Error('blocked before address read'); } });
+    await handler('a');
+    assert.equal(reads, 1);
+  }
+});
+
+test('only explicit acknowledgement of a full refund for this settled box releases the listing', async () => {
+  const { buy, priv, calls, x } = privateCheckout(() => {});
+  const paid = await buy();
+  await paid.arrived;
+  const receipt = openShopReceipt(calls[1], hash);
+  assert.equal(priv.acknowledgeRefund({ ...receipt, box: 'other' }), null);
+  const f = panel(async (_, init) => {
+    const { method, params } = JSON.parse(init.body);
+    const block = '0x2000000';
+    let result = '0x0';
+    if (method === 'eth_blockNumber') result = block;
+    if (method === 'eth_getBlockByNumber') result = { number: block, timestamp: '0xffffffff' };
+    if (method === 'eth_getLogs') {
+      const { address, topics } = params[0];
+      result = topics[1] === receipt.key ? [{ address, topics, blockNumber: block,
+        data: '0x' + receipt.order.pay.toString(16).padStart(64, '0') + '0'.repeat(128) }] : [];
+    }
+    return Response.json({ jsonrpc: '2.0', id: 1, result });
+  }, priv);
+  f.C.busy = null;
+  await f.select(calls[1]);
+  await f.check.onclick();
+  assert.match(f.result.textContent, /verified the full refund/);
+  assert.ok(priv.paymentWarning(x.id));
+  const stale = f.result.querySelector('button');
+  await f.check.onclick();
+  stale.click();
+  assert.ok(priv.paymentWarning(x.id));
+  f.result.querySelector('button').click();
+  assert.equal(priv.paymentWarning(x.id), '');
   assert.equal(calls.filter(c => c === 'pay').length, 1);
 });

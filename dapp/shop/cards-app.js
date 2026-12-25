@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=67019250';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=e738fbaf';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=565a90f5';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=9cc3ddf2';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=21489cc2';
+import { mountMarket } from '/shop/market.js?cb=a77d3be7';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -1620,12 +1620,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     let current = null, generation = 0, selection = 0, proofBox = null;
     const saves = new Map();
     function clear() {
+      if (C.noteAt && priv.paymentWarning(C.noteAt)) { C.noteAt = null; C.note = ''; }
+      priv.forgetPaymentDetails();
       generation++; selection++; current = null; saves.clear();
       proofBox = null;
       file.value = ''; check.disabled = true; preview.textContent = result.textContent = '';
       downloads.replaceChildren(); root.open = false;
     }
-    root.querySelector('[data-clear]').onclick = () => { clear(); renderModal(true); };
+    root.querySelector('[data-clear]').onclick = () => { clear(); render(true); renderModal(true); };
     file.value = '';
     file.onchange = async () => {
       const ticket = ++selection, f = file.files[0];
@@ -1642,7 +1644,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     };
     check.onclick = async () => {
       if (!current || check.disabled) return;
-      const ticket = selection;
+      const ticket = ++selection;
+      let fullRefund = false;
       check.disabled = true; result.textContent = 'Checking…';
       try {
         const { walletRpcFetch } = await import('/private-route.js?cb=10220310');
@@ -1655,8 +1658,23 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
           const j = await response.json();
           if (!response.ok || j.error || j.id !== 1 || j.jsonrpc !== '2.0') throw Error('read');
           return j.result;
-        });
-        if (ticket === selection) result.textContent = status;
+        }, () => { fullRefund = true; });
+        if (ticket !== selection) return;
+        result.textContent = status;
+        const release = fullRefund && priv.acknowledgeRefund(current);
+        if (release) {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = 'linkbtn';
+          button.textContent = 'I verified the full refund in my wallet. Clear the payment block';
+          button.onclick = () => {
+            if (ticket !== selection || C.busy || !release()) return;
+            if (C.done?.box === current.box) C.done = null;
+            if (C.noteAt === current.order.listing) { C.noteAt = null; C.note = ''; C.pick = null; }
+            result.textContent = status + ' Payment block cleared. No payment was sent.';
+            render(true); renderModal(true);
+          };
+          result.append(' ', button);
+        }
       } catch {
         if (ticket === selection) result.textContent = 'Status unknown. Check again later. Do not resend payment.';
       } finally { if (ticket === selection) check.disabled = false; }
@@ -1723,7 +1741,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const r = await priv.buy({ x, onOrder: receipts.capture(), shop: shopFor(x), to, say: report, current, check: (read) => stillGood([x], read).then(([g]) => current() && !!g) });
       if (!current()) return;
       // paid: the tab is free again while the relay hands the card over, and the banner says when it has
-      const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, hash: null, private: true, pending: true };
+      const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, hash: null, private: true, pending: true };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
       C.list = C.list.filter((y) => y.id !== id);
       r.arrived.then((ok) => { if (C.done === done) { done.pending = false; if (!ok) C.done = { ...done, late: true }; render(true); } });

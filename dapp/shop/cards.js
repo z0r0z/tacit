@@ -750,7 +750,7 @@ export function openShopReceipt(text, keccak) {
 
 const REFUNDED = '0x32825a4d268a504a9d63b61c057d65d4356d5b312ff744d19d2c3f2c52b6782b';
 const TAC_TOKEN = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
-export async function checkShopReceipt({ board, order, box, key }, read) {
+export async function checkShopReceipt({ board, order, box, key }, read, onFullRefund) {
   const quantity = x => {
     if (typeof x !== 'string' || !/^0x(0|[1-9a-f][0-9a-f]{0,63})$/i.test(x)) throw Error('quantity');
     return BigInt(x);
@@ -794,5 +794,8 @@ export async function checkShopReceipt({ board, order, box, key }, read) {
   if (returned) facts.push(`Refund recorded for ${amountText(returned, 18)} ${unit}.`);
   if (balance) facts.push(`Payment detected. ${amountText(balance, 18)} ${unit} held or credited${balance < order.pay ? ' (below the order amount)' : ''}.`);
   if (!delivered && !returned) facts.push(expired ? 'Deadline passed. Delivery and refund unconfirmed.' : 'Awaiting confirmation. Delivery and refund unconfirmed.');
+  // Never infer a refund from an empty box or a sum of duplicate events.
+  if (order.eth && expired && !sales.length && !balance && refunds.length === 1 && returned === order.pay &&
+      refunds[0].topics.length === 2 && BigInt('0x' + refunds[0].data.slice(-128)) === 0n) onFullRefund?.();
   return `Ethereum blocks ${from}–${height}. ${facts.join(' ')} Older events may be missing. Do not resend based on this check.`;
 }

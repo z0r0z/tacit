@@ -194,7 +194,17 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
   async function verifyEmittedMemos(st, leaves, memos) {
     if (typeof checkEmittedMemos !== 'function' || !st || !leaves || !leaves.length) return st;
     if (!st.txHash) return { ...st, memoCheck: { ok: null, reason: 'no settle tx hash — emitted memos were never checked' } };
-    const memoCheck = await checkEmittedMemos({ txHash: st.txHash, leaves, memos: memos || [] });
+    let memoCheck;
+    try {
+      memoCheck = await checkEmittedMemos({ txHash: st.txHash, leaves, memos: memos || [] });
+    } catch {
+      // A decoding error after settlement must never look like a rejected payment.
+      memoCheck = { ok: null, reason: 'memo verification failed' };
+      try { await saveMismatchedMemos?.({ txHash: st.txHash, leaves, memos, memoCheck }); } catch { }
+      throw Object.assign(new Error("Payment settled but memos could not be verified. Keep the note's opening."), {
+        settleResult: st, memoCheck, sealedMemos: memos,
+      });
+    }
     if (memoCheck && memoCheck.ok === null && typeof saveMismatchedMemos === 'function') {
       try { await saveMismatchedMemos({ txHash: st.txHash, leaves, memos, memoCheck }); } catch { }
     }
