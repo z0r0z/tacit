@@ -66,7 +66,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     const b = hexToBytes(sig.slice(2));
     if (b.length !== 65) throw new Error('the v2 signature must be 65 bytes');
     const recovered = recoverAddr(msg, sig);
-    if (recovered !== address) throw new Error(`the v2 signature is from ${recovered.slice(0, 8)}…, not ${address.slice(0, 8)}… — switch your active account and retry`);
+    if (recovered !== address) throw new Error(`Your wallet signed as ${short4(recovered)}, not ${short4(address)}. Switch it to ${short4(address)} and try again.`);
     if (b[64] === 0 || b[64] === 1) b[64] += 27;
     let s = 0n;
     for (let i = 32; i < 64; i++) s = (s << 8n) | BigInt(b[i]);
@@ -97,7 +97,14 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     Promise.resolve(p).then(done, () => done(fallback)).finally(() => clearTimeout(t));
   });
 
-  const sameAccount = (a, address) => Array.isArray(a) && String(a[0] || '').toLowerCase().replace(/^0x/, '') === address;
+  // The accounts a wallet shows this site (lowercase, no 0x): the one it has in front first. A wallet that lets a site use several lists them all.
+  const shownOf = (a) => (Array.isArray(a) ? a.map((x) => String(x || '').toLowerCase().replace(/^0x/, '')).filter((x) => /^[0-9a-f]{40}$/.test(x)) : []);
+  const sameAccount = (a, address) => shownOf(a).includes(address);
+  // The account a wallet answers as: the one in front, or `expect` (the account a kept session was opened with) when the wallet shows the site that one too.
+  const accountOf = (accounts, expect = null) => {
+    const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
+    return want && sameAccount(accounts, want) ? want : String(accounts?.[0] || '').toLowerCase().replace(/^0x/, '');
+  };
   // Which wallet already shows the site this account. WalletConnect is asked only when it is the wallet used last: asking it loads its whole
   // library and opens its relay connection, for a visitor who has never paired a phone.
   function holderOf(address) {
@@ -145,8 +152,11 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     let accounts = silent ? await capped(provider.request({ method: 'eth_accounts' }), 1500, []) : [];
     if (!Array.isArray(accounts) || !accounts.length) { try { onConnect?.(); } catch { } accounts = await provider.request({ method: 'eth_requestAccounts' }); }
     if (!Array.isArray(accounts) || !accounts.length) throw new Error('no accounts returned');
-    const addr = String(accounts[0]).toLowerCase().replace(/^0x/, '');
-    if (!/^[0-9a-f]{40}$/.test(addr)) throw new Error('wallet returned malformed address');
+    const front = String(accounts[0]).toLowerCase().replace(/^0x/, '');
+    if (!/^[0-9a-f]{40}$/.test(front)) throw new Error('wallet returned malformed address');
+    // A sign-in for one account takes it when the wallet shows the site that account, whichever one the wallet has in front: it is asked to sign as that
+    // account, and a signature that is another account's is refused where it is checked.
+    const addr = expect && sameAccount(accounts, expect) ? expect : front;
     return { provider, address: addr, chosen, guessed };
   }
   const remember = (provider) => {
@@ -181,7 +191,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
       if (was.isWalletConnect) Promise.resolve(was.endSession?.()).catch(() => {});
     });
   }
-  async function restore() {
+  async function restore({ expect = null } = {}) {
     let id = null;
     try { id = localStorage.getItem(REMEMBERED); } catch { }
     if (!id || typeof window === 'undefined') return null;
@@ -196,19 +206,20 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     guardProvider(provider);
     let accounts;
     try { accounts = await provider.request({ method: 'eth_accounts' }); } catch { return null; }
-    const address = String(accounts?.[0] || '').toLowerCase().replace(/^0x/, '');
+    const address = accountOf(accounts, expect);
     if (!/^[0-9a-f]{40}$/.test(address)) { whenOpen(provider); return null; }
     if (active) return null;
     use({ provider, chosen: provider });
     return { provider, address };
   }
   // The account the wallet in use answers as now, or the remembered wallet's (restore): never a prompt, and null when no wallet answers with one.
-  async function holding() {
+  // `expect` is the account a kept session was opened with: a wallet that still shows the site that account answers as it, whichever one it has in front.
+  async function holding({ expect = null } = {}) {
     const provider = active;
-    if (!provider) return restore();
+    if (!provider) return restore({ expect });
     let accounts;
     try { accounts = await provider.request({ method: 'eth_accounts' }); } catch { return null; }
-    const address = String(accounts?.[0] || '').toLowerCase().replace(/^0x/, '');
+    const address = accountOf(accounts, expect);
     return /^[0-9a-f]{40}$/.test(address) ? { provider, address } : null;
   }
   // A remembered wallet that was not ready when the page loaded (an extension still starting, a wallet still locked) is asked again, silently, when it
@@ -307,18 +318,65 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
 
   // `signal`: aborted when the person cancels. A wallet's request cannot be taken back, so a prompt already open stays open there, but nothing
   // is asked after it, and a signature that arrives late opens nothing.
-  async function deriveIdentity({ pick, expect, onStep, wc = false, uuid, signal = null } = {}) {
+  // A sign-in for one account (`want`) found the wallet answering as another (`have`).
+  const short4 = (a) => `0x${a.slice(0, 4)}…${a.slice(-4)}`;
+  const wrongAccount = (want, have) => Object.assign(
+    new Error(`Switch your wallet to ${short4(want)}, the account this Tacit wallet was opened with. It is on ${short4(have)} now.`),
+    { wrongAccount: { want: '0x' + want, have: '0x' + have } });
+  // Waited for instead of refused, for a page that can show the wait (`follow`): the page is told both accounts (step 'switch', again if the wallet moves to a
+  // third), the wallet's own account chooser is opened once where it has one, and this ends when the wallet shows the site the account: chosen there, or
+  // switched to in the wallet. `follow: true` waits until the page cancels (`signal`); a number waits that many milliseconds, then refuses as it would have.
+  // A WalletConnect wallet has no chooser to open (its accounts are its session's), so it is only waited for.
+  const FOLLOW_MS = 1500;
+  function awaitAccount({ provider, want, have, step, signal, waitMs = 0 }) {
+    step('switch', { want: '0x' + want, have: '0x' + have });
+    return new Promise((done, fail) => {
+      let over = false, timer = null, late = null;
+      const end = (fn, v) => {
+        if (over) return;
+        over = true; clearInterval(timer); clearTimeout(late);
+        try { provider.removeListener?.('accountsChanged', seen); } catch { }
+        try { signal?.removeEventListener('abort', stop); } catch { }
+        fn(v);
+      };
+      const seen = (accs) => {
+        if (sameAccount(accs, want)) { end(done); return; }
+        const front = shownOf(accs)[0];
+        if (front && front !== have && !over) { have = front; step('switch', { want: '0x' + want, have: '0x' + have }); }
+      };
+      const stop = () => end(fail, Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }));
+      if (waitMs > 0) late = setTimeout(() => end(fail, wrongAccount(want, have)), waitMs);
+      const look = () => capped(Promise.resolve().then(() => provider.request({ method: 'eth_accounts' })), FOLLOW_MS, []).then(seen);
+      if (signal?.aborted) { stop(); return; }
+      try { signal?.addEventListener('abort', stop, { once: true }); } catch { }
+      try { provider.on?.('accountsChanged', seen); } catch { }
+      timer = setInterval(look, FOLLOW_MS);
+      if (!provider.isWalletConnect) Promise.resolve().then(() => provider.request({ method: 'wallet_requestPermissions', params: [{ eth_accounts: {} }] })).then(look, () => {});
+    });
+  }
+  // The wallet and the account a sign-in signs with. `follow`: a wallet on another account than `want` is waited for (awaitAccount) instead of refused.
+  async function accountFor({ pick, want, wc, uuid, onConnect, follow, step, signal, live }) {
+    let c = await reach({ pick, silent: true, expect: want, wc, uuid, onConnect });
+    live();
+    if (want && c.address !== want && c.guessed && providers.length >= 2 && typeof pick === 'function') { c = await reach({ pick, silent: true, ask: true, expect: want, onConnect }); live(); }
+    if (want && c.address !== want) {
+      if (!follow) throw wrongAccount(want, c.address);
+      await awaitAccount({ provider: c.provider, want, have: c.address, step, signal, waitMs: typeof follow === 'number' ? follow : 0 });
+      live();
+      c = { ...c, address: want };
+    }
+    return c;
+  }
+
+  async function deriveIdentity({ pick, expect, onStep, wc = false, uuid, signal = null, follow = false } = {}) {
     const step = (s, info) => { try { onStep?.(s, info); } catch { } };
     const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
     live();
     step('account');
     const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
     const onConnect = () => step('connect');
-    let c = await reach({ pick, silent: true, expect: want, wc, uuid, onConnect });
-    live();
-    if (want && c.address !== want && c.guessed && providers.length >= 2 && typeof pick === 'function') { c = await reach({ pick, silent: true, ask: true, onConnect }); live(); }
+    const c = await accountFor({ pick, want, wc, uuid, onConnect, follow, step, signal, live });
     const { provider, address } = c;
-    if (want && address !== want) throw new Error(`Switch your wallet to 0x${want.slice(0, 4)}…${want.slice(-4)}, the account this Tacit wallet was opened with.`);
     const anchored = !!readAnchor(address);
     const reading = anchored ? null : codeOf(provider, address);
     const early = reading ? await capped(reading, CODE_WAIT_MS, STILL_READING) : '0x';
@@ -333,7 +391,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     const sigBytes = hexToBytes(sig.slice(2));
     if (sigBytes.length !== 65) throw new Error('signature must be 65 bytes');
     const recovered = recoverAddr(msg, sig);
-    if (recovered !== address) throw new Error(`signature is from ${recovered.slice(0, 8)}…, not ${address.slice(0, 8)}… — switch your active account and retry`);
+    if (recovered !== address) throw new Error(`Your wallet signed as ${short4(recovered)}, not ${short4(address)}. Switch it to ${short4(address)} and try again.`);
     if (sigBytes[64] === 0 || sigBytes[64] === 1) sigBytes[64] += 27;
 
     const sHigh = (() => {
@@ -379,7 +437,7 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
   // by every Tacit app, so one signature of it must not also be every v2 key. It is asked here, when the v2 wallet is opened, and never at sign-in (deriveIdentity
   // asks what it always did). The wallet signs the same message the same way every time, so the same account gives the same root. Never persisted.
   // `expect`: the account the sign-in opened, as for a sign-in. One signature, nothing else is asked.
-  async function deriveV2Root({ pick, expect, onStep, wc = false, signal = null } = {}) {
+  async function deriveV2Root({ pick, expect, onStep, wc = false, signal = null, follow = false } = {}) {
     if (typeof hmac !== 'function') throw new Error('This page cannot make a v2 key.');
     const step = (s, info) => { try { onStep?.(s, info); } catch { } };
     const live = () => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, cancelled: true }); };
@@ -387,11 +445,8 @@ export function makeEvmWallet({ secp, sha256, hmac, keccak256, bytesToHex, hexTo
     step('account');
     const want = expect ? String(expect).toLowerCase().replace(/^0x/, '') : null;
     const onConnect = () => step('connect');
-    let c = await reach({ pick, silent: true, expect: want, wc, onConnect });
-    live();
-    if (want && c.address !== want && c.guessed && providers.length >= 2 && typeof pick === 'function') { c = await reach({ pick, silent: true, ask: true, onConnect }); live(); }
+    const c = await accountFor({ pick, want, wc, onConnect, follow, step, signal, live });
     const { provider, address } = c;
-    if (want && address !== want) throw new Error(`Switch your wallet to 0x${want.slice(0, 4)}…${want.slice(-4)}, the account this Tacit wallet was opened with.`);
     const root = await signV2Root({ provider, address, step, live });
     use(c);
     return root;

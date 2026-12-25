@@ -139,8 +139,8 @@ $('connect').addEventListener('click', () => {
   whenYes(askYes('Disconnect this wallet from Starfish on this device?', { ok: 'Disconnect', danger: true }), () => { forget(); location.reload(); });
 });
 window.addEventListener('tacit:evm-accounts', (e) => {
-  const a = e.detail?.accounts?.[0];
-  if (a && String(a).toLowerCase() === S.address) return;
+  const shown = (e.detail?.accounts || []).map((x) => String(x).toLowerCase()), a = shown[0];
+  if (S.address && shown.includes(S.address)) return;                     // the wallet still shows the site this account, whichever it has in front
   if (S.key) { if (a || !stillConnected()) forget(); location.reload(); }
 });
 paint();

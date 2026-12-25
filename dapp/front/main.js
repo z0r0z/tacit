@@ -2372,7 +2372,8 @@ const v2Of = (root) => (root && poolV2Enabled() ? { v2Root: root } : {});
 const stopped = (signal) => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, unlockCancelled: true }); };
 const open = {
   async eth(k, { wc = false, uuid, signal } = {}) {
-    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, uuid, signal, onStep: (x, i) => signStep?.(x, i) });
+    // `follow`: with a cancel to hand (the sheet's), a wallet on another account than the one this Tacit wallet was opened with is waited for, not refused
+    const id = await evm.deriveIdentity({ pick: pickWallet, expect: k?.address, wc, uuid, signal, follow: !!signal, onStep: (x, i) => signStep?.(x, i) });
     stopped(signal);
     const was = S.wallet;
     S.provider = id.provider; S.wallet = '0x' + id.address;
@@ -2584,12 +2585,14 @@ function signIn(id, first = 'eth') {
   </div>`;
 }
 let signing = false, cancelSign = null, signStep = null, walletConnectApproval = null, walletConnectChoice = null;
-const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.', 'sign-v2': 'Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.' };
-const signWords = (x, i) => (SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
+const SIGN_SAY = { account: 'Reading your wallet…', switch: 'Switch account in your wallet.', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.', 'sign-v2': 'Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.' };
+// the wallet is on another account than the one this Tacit wallet was opened with: both are named, and the sign-in goes on by itself once the wallet is on the right one
+const switchWords = (i) => `Switch your wallet to ${short(i?.want)}: this Tacit wallet was opened with it. Your wallet is on ${short(i?.have)} now. This goes on by itself once it is switched.`;
+const signWords = (x, i) => (x === 'switch' && i?.want ? switchWords(i) : SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
 // The v2 key (starfish-spec's v2Resign, for pool v2): an Ethereum sign-in does not ask for it, so the page holds a sign-in without it until the
 // v2 wallet is opened. An Ethereum wallet then signs ONE message, the v2 one, and the page keeps its root in memory only; a passkey opens again
 // with its touch (the same one that signs in gives the v2 root).
-const V2_RESIGN = ['eth', 'passkey'];
+const V2_RESIGN = ['eth', 'passkey'], V2_FOLLOW_MS = 60_000;
 const v2CanResign = () => V2_RESIGN.includes(S.key?.mode);
 async function v2Resign({ onStep, signal } = {}) {
   const k = S.key;
@@ -2605,7 +2608,7 @@ async function v2Resign({ onStep, signal } = {}) {
   signStep = (x, i) => { const t = signWords(x, i); if (t) onStep?.(t); };
   try {
     if (k.mode === 'eth') {
-      const root = await Promise.race([evm.deriveV2Root({ pick: pickWallet, expect: k.address, signal: ac.signal, onStep: (x, i) => signStep?.(x, i) }), stop]);
+      const root = await Promise.race([evm.deriveV2Root({ pick: pickWallet, expect: k.address, signal: ac.signal, follow: V2_FOLLOW_MS, onStep: (x, i) => signStep?.(x, i) }), stop]);
       if (S.key === k) k.v2Root = root;   // this tab's memory only: setKey and tabKeyWrite keep it out of both stores
       else root?.fill?.(0);               // the sign-in changed meanwhile: the key is not this one's
     } else await Promise.race([open[k.mode](k, { signal: ac.signal }), stop]);
@@ -2614,6 +2617,7 @@ async function v2Resign({ onStep, signal } = {}) {
 const SIGN_FIRST = { eth: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', ext: 'Sign in your Bitcoin wallet.', passkey: 'Use your passkey when your browser asks.', local: 'Opening the key saved in this browser…' };
 const walletStatusStep = (step, info, name) => {
   if (step === 'account') return ['Checking your wallet', 'Getting your account ready to sign in.'];
+  if (step === 'switch') return ['Switch account in your wallet', `Choose ${short(info?.want)}: this Tacit wallet was opened with it. Your wallet is on ${short(info?.have)} now. This goes on by itself once it is switched.`];
   if (step === 'connect') return ['Connection requested', 'Open your wallet to approve the connection.'];
   const wallet = name || 'your wallet';
   if (info?.of === 2) return step === 'confirm'
@@ -2773,6 +2777,7 @@ function wireSignIn(root, id, after) {
           else say.textContent = signWords(x, i);
         }
         clearTimeout(slow); clearTimeout(slower);
+        if (x === 'switch') return;   // the instruction stays up: the wallet has not been asked anything it could be slow to answer
         slow = setTimeout(() => {
           if (useWalletStatus) mount(say, walletStatusCopy('Waiting for your wallet', 'Open your wallet to respond to the request.', details[2]));
           else say.textContent = 'Still waiting. Open your wallet to answer.';
@@ -2872,7 +2877,11 @@ function lockIdle(why) {
   SWC.card?.walletChanged();
 }
 function walletMoved(why = 'switched accounts') {
-  if (S.key?.mode === 'eth' && S.key.address !== S.wallet) { S.key = null; resetPrivate(); toast(`Your wallet ${why}, so the Tacit wallet opened with it was locked. Open it again to continue.`); }
+  if (S.key?.mode === 'eth' && S.key.address !== S.wallet) {
+    const was = S.key.address;
+    S.key = null; resetPrivate();
+    toast(S.wallet ? `Your wallet is on ${short(S.wallet)} now, so the Tacit wallet opened with ${short(was)} was locked. Switch back and open it again, or sign in with this account.` : `Your wallet ${why}, so the Tacit wallet opened with it was locked. Open it again to continue.`);
+  }
   syncAccount(); paintWallet(); refreshAll();
   SWC.card?.walletChanged();
 }
@@ -2888,8 +2897,11 @@ async function connect({ change = false, key = !change, step = null, failed = nu
     if (S.key) setTimeout(() => { try { hxQuote(); } catch { } }, 0);
   }
 }
+// The account a kept sign-in was opened with (the tab's open key, else the remembered wallet): a wallet that shows the site several accounts answers as that
+// one, whichever it has in front.
+const keptAccount = () => { try { const k = tabKeyRead(); if (k?.mode === 'eth' && k.address) return k.address; const w = knownWallet(); return w?.mode === 'eth' ? w.address || null : null; } catch { return null; } };
 async function restoreWallet() {
-  const c = await evm.restore().catch(() => null);
+  const c = await evm.restore({ expect: keptAccount() }).catch(() => null);
   if (!c || S.wallet) return false;
   S.provider = c.provider; S.wallet = '0x' + c.address;
   walletMoved();
@@ -2897,7 +2909,9 @@ async function restoreWallet() {
 }
 window.addEventListener('tacit:evm-accounts', (e) => {
   if (e.detail?.provider && S.provider && e.detail.provider !== S.provider) return;
-  const a = (e.detail?.accounts || [])[0], next = a ? String(a).toLowerCase() : null;
+  // the account an open Tacit wallet was opened with stays the one in use while the wallet still shows it to the site, whichever one it has in front
+  const list = (e.detail?.accounts || []).map((x) => String(x).toLowerCase()), keyed = S.key?.mode === 'eth' ? String(S.key.address || '').toLowerCase() : null;
+  const a = keyed && list.includes(keyed) ? keyed : list[0], next = a || null;
   if (next === S.wallet) return;
   S.wallet = next;
   walletMoved(a ? 'switched accounts' : 'locked');

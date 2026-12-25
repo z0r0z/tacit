@@ -1631,8 +1631,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   });
   $('sfc-name')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); publishName(); } });
   window.addEventListener('tacit:evm-accounts', (e) => {
-    const a = e.detail?.accounts?.[0];
-    if (a && String(a).toLowerCase() === S.address) return;
+    const shown = (e.detail?.accounts || []).map((x) => String(x).toLowerCase()), a = shown[0];
+    if (S.address && shown.includes(S.address)) return;                   // the wallet still shows the site this account, whichever it has in front
     // the wallet locked itself: closed here, and what is kept stays sealed until it unlocks. Another account, or a disconnect, lets it go.
     if (a && !S.address) { resume().catch(() => {}); return; }
     if (a || !stillConnected()) forget();
