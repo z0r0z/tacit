@@ -70,19 +70,26 @@ try {
   const tile = page.locator(`#cards li.card:has(.offerpill)`);
   ok(/(Zombi|Zorgified) #/.test(await tile.innerText()), 'on a Project Zombi card (a Zorgified one is also in that collection)');
 
-  await page.click('[data-kind="zombi"]');
+  await page.click('.kcs [data-kind="zombi"]');
+  const line = (await page.locator('.offerhint').innerText()).replace(/\s+/g, ' ');
+  ok(/Offer: 9 TAC .*for any Project Zombi card/.test(line), `the shelf says in one line what any Zombi can be sold for (${line})`);
+  await page.click('.offerhint [data-to="book"]');
   await page.waitForSelector('.offershelf .ofcard', { timeout: 15000 });
-  const shelf = (await page.locator('.offershelf').innerText()).replace(/\s+/g, ' ');
-  ok(/for any Project Zombi card/.test(shelf) && /\b9 TAC\b/.test(shelf), `the shelf shows the best offer for any Zombi as a card once the collection is chosen (${shelf.slice(0, 110)})`);
+  // the ladder: listings above, offers under them, the best of each side by the gap; what each is beside the floor
+  const book = await page.evaluate(() => { const p = (sel) => [...document.querySelectorAll(sel)].map((e) => ({ price: parseFloat(e.querySelector('.p').textContent.replace(/,/g, '')), top: e.getBoundingClientRect().top })); return { asks: p('.bk-r.ask'), bids: p('.bk-r.bid'), gap: document.querySelector('.bk-gap')?.innerText.replace(/\s+/g, ' '), gapTop: document.querySelector('.bk-gap')?.getBoundingClientRect().top }; });
+  ok(book.bids.length === 1 && book.bids[0].price === 9 && book.asks.length > 0 && book.asks.every((a, i) => !i || a.price < book.asks[i - 1].price) && book.asks.every((a) => a.top < book.gapTop) && book.bids[0].top > book.gapTop, `the ladder has the listings above and the 9 TAC offer under them (${book.asks.map((a) => a.price).join(' ')} | ${book.gap} | ${book.bids.map((b) => b.price).join(' ')})`);
+  ok(await page.locator('.bk svg.dp path.bl.bid').count() === 1 && await page.locator('.bk svg.dp path.bl:not(.bid)').count() === 1, 'the depth picture draws both sides');
+  const shelf = (await page.locator('.bk').innerText()).replace(/\s+/g, ' ');
+  ok(/for any Project Zombi card/.test(shelf) && /\b9 TAC\b/.test(shelf), `the order book shows the best offer for any Zombi as a card (${shelf.slice(0, 110)})`);
   ok(/from 0x1111…1111/.test(shelf), 'and who is bidding');
   ok(/Sell a Project Zombi card to this offer/.test(shelf), 'and how a holder takes it: a button to sell a card to it');
-  ok(/Make an offer for any Project Zombi card/.test(shelf), 'beside the button to make an offer of one\'s own');
-  const order = await page.evaluate(() => { const q = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1; return [q('.kcs'), q('.offershelf'), q('#cards ul.cards')]; });
-  ok(order[0] < order[1] && order[1] < order[2], `the collection buttons come first, then the offer, then the cards (${order.map(Math.round).join(' < ')})`);
-  ok(await page.locator('#cards [data-gomine]').count() === 1, 'a "Sell your NFT" button sits with the filters, so selling is found without scrolling to the bottom');
-  if (process.env.SHOTS) await page.locator('.offershelf').screenshot({ path: `${process.env.SHOTS}/offers-shelf.png` });
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/shelf-top.png`, clip: { x: 0, y: 0, width: 1000, height: 560 } });
-  await page.click('[data-kind="all"]');
+  ok(await page.locator('.bk [data-offer-open]').count() === 1 && await page.locator('.bk [data-sellto]').count() >= 1, 'beside the buttons to make an offer of one\'s own and to sell into the best one');
+  ok(await page.locator('#cards [data-gomine]').count() === 1, 'a "Sell an NFT" button is beside the views, so selling is found without scrolling');
+  // the other currency has a book of its own
+  if (await page.locator('.bk [data-bk-cur="eth"]').count()) { await page.click('.bk [data-bk-cur="eth"]'); ok(/0\.005/.test(await page.locator('.bk-r.bid').first().innerText()), 'the ETH book shows the ETH offer'); await page.click('.bk [data-bk-cur="tac"]'); }
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/offers-book.png`, fullPage: true });
+  await page.click('.panes [data-pane="items"]');
+  await page.click('.kcs [data-kind="all"]');
   ok(await page.locator('.offershelf').count() === 0 && await page.locator('.offerhint [data-kind="zombi"]').count() === 1, 'for all collections together: no offer cards, but one line saying a Zombi offer is open, with a button to it');
 
   await tile.locator('[data-view]').first().click();
@@ -99,7 +106,7 @@ try {
     await page.locator('[data-offer-card]').first().click();
     await page.waitForSelector('#offerform', { timeout: 10000 });
     await page.locator('#offerform').screenshot({ path: `${process.env.SHOTS}/offer-form.png` });
-    await page.locator('#oclimb').click();
+    await page.locator('input[name="okind"][value="rising"]').check({ force: true });
     await page.waitForSelector('#offerform [name="oup"]');
     await page.locator('#offerform').screenshot({ path: `${process.env.SHOTS}/offer-form-climb.png` });
   }

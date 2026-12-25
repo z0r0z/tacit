@@ -20,30 +20,47 @@ export const isZero = (x) => (typeof x === 'string' ? ZERO_WORD.test(x) : BigInt
 // copy again (seven BigInts and two arrays each): for Base's pool, 135,000 events on 2026-10-31, the state took 175 MB of a heap of 256.
 export function poolStateAt({ events, block, hash, emptyRoot, nfRoot = true, ordered = false }) {
   const rows = ordered ? events : [...events].sort((a, b) => Number(a.block) - Number(b.block) || Number(a.logIndex) - Number(b.logIndex));
-  let root = BigInt(emptyRoot), last = null, size = 0n, again = false;
+  const fold = poolFold({ emptyRoot });
+  for (const e of rows) {
+    if (Number(e.block) > block) break;
+    fold.add(e);
+  }
+  const { root, size, nullifiers } = fold.state();
+  return { block, root, size, nullifiers, nfRoot: nfRoot ? smtRoot(nullifiers, hash) : null };
+}
+
+// The same fold one event at a time, for a caller that reads the events in pieces and lets other work run between them.
+// from: { root, size }, what a fold of every event before these reached, to go on from. The spent notes are then only those of
+// the events given here, so a note spent twice is seen only when both spends are among them: a caller that goes on from an
+// earlier state still folds the events whole from time to time.
+// list: false keeps no list of the spent notes, for a check that needs the root and the leaf count only.
+export function poolFold({ emptyRoot, from = null, list = true }) {
+  let last = null, size = BigInt(from ? from.size : 0), again = false;
+  const start = BigInt(from ? from.root : emptyRoot);
   const nullifiers = [], seen = new Set();
   const spend = (raw) => {
     if (isZero(raw)) return;
     const nf = BigInt(raw);
-    if (seen.has(nf)) again = true;          // said after the loop, as before: a missing event is reported first
+    if (seen.has(nf)) again = true;          // said by state(), after the events: a missing event is reported first
     seen.add(nf);
-    nullifiers.push(nf);
+    if (list) nullifiers.push(nf);
   };
-  for (const e of rows) {
-    const at = Number(e.block);
-    if (at > block) break;
-    if (!isZero(e.outLeaf0) || !isZero(e.outLeaf1)) {
-      const first = BigInt(e.firstIndex);
-      if (first !== size) throw new HoldingStateError(`Transact at index ${first} in block ${at}, expected ${size}: an event is missing`);
-      size += 2n;
-    }
-    last = e.newRoot;                          // the pool's root after the last event is the only one kept
-    spend(e.nf0);
-    spend(e.nf1);
-  }
-  if (again) throw new HoldingStateError('a nullifier appears twice');
-  if (last !== null) root = BigInt(last);
-  return { block, root, size: Number(size), nullifiers, nfRoot: nfRoot ? smtRoot(nullifiers, hash) : null };
+  return {
+    add(e) {
+      if (!isZero(e.outLeaf0) || !isZero(e.outLeaf1)) {
+        const first = BigInt(e.firstIndex);
+        if (first !== size) throw new HoldingStateError(`Transact at index ${first} in block ${Number(e.block)}, expected ${size}: an event is missing`);
+        size += 2n;
+      }
+      last = e.newRoot;                          // the pool's root after the last event is the only one kept
+      spend(e.nf0);
+      spend(e.nf1);
+    },
+    state() {
+      if (again) throw new HoldingStateError('a nullifier appears twice');
+      return { root: last !== null ? BigInt(last) : start, size: Number(size), nullifiers };
+    },
+  };
 }
 
 // The root of an empty note tree of `depth` levels, empty leaf 0.
