@@ -116,9 +116,13 @@ const claimedOn = (address, distributor = DISTRIBUTOR) => call({ to: distributor
 function readPoints(address, signal) {
   return keep(`points:${address}`, async () => {
     const why = {};
-    const [p, c, paid] = await Promise.all([readJson(`points/${address}`, signal, why), readJson(`claim/${address}`, signal, why), claimedOn(address).catch(() => null)]);
+    // (?chain=0: the service gives the proof without its own read of the distributor, which this page makes itself, beside it, so the answer does not wait on the service's node)
+    const [p, c, paid] = await Promise.all([readJson(`points/${address}`, signal, why), readJson(`claim/${address}?chain=0`, signal, why), claimedOn(address).catch(() => null)]);
     if (!p || !c) return { error: true, why: why.v };                                            // /claim answers 0 for an account with nothing: no answer is a read that failed, not nothing owed
-    const earned = BigInt(c?.cumulativeAmount || 0), claimed = paid ?? BigInt(c?.claimedWei || 0);
+    const earned = BigInt(c?.cumulativeAmount || 0);
+    // the chain did not answer here: what the service reads of the distributor stands in for what is shown (it is not offered to claim), and is asked for only now
+    const said = paid === null && earned > 0n ? await get(`claim/${address}`, signal) : null;
+    const claimed = paid ?? big(said?.claimedWei);
     return { points: Number(p.points) || 0, earned, claimed, owed: c?.proof && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n };
   }, signal);
 }
@@ -138,11 +142,14 @@ function readSeason2(address, signal) {
   return keep(`points2:${address}`, async () => {
     try {
       const paidP = claimedOn(address, SEASON2.distributor).catch(() => null);
-      const c = await get2(`claim/${address}`, signal);
+      const c = await get2(`claim/${address}?chain=0`, signal);                  // the proof without the service's own read of the distributor: this page's is already on its way
       if (c == null) return null;
       if (typeof c !== 'object' || Array.isArray(c) || !c.distributor) return { state: 'off' };
       if (String(c.distributor).toLowerCase() !== SEASON2.distributor.toLowerCase()) return { state: 'wrong' };
-      const earned = big(c.cumulativeAmount), paid = earned > 0n ? await paidP : null, claimed = paid ?? big(c.claimedWei);
+      const earned = big(c.cumulativeAmount), paid = earned > 0n ? await paidP : null;
+      // the chain did not answer here: the service's reading of the distributor is asked for only now, for what is shown (it is not offered to claim)
+      const said = paid === null && earned > 0n ? await get2(`claim/${address}`, signal) : null;
+      const claimed = paid ?? big(said?.claimedWei);
       return { state: 'live', earned, claimed, owed: proofOk(c.proof) && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n };
     } catch { return null; }
   }, signal);
@@ -489,7 +496,7 @@ async function pointsTx(address, season = SEASON1) {
     }
     return wallet.sendTx({ to: season.distributor, data, from: address });
   };
-  const read = () => get(`${season.path}claim/${address}`);
+  const read = () => get(`${season.path}claim/${address}?chain=0`);          // the proof and the amount: what has been claimed is the contract's to say, in the call below
   try { return await attempt(await read()); } catch (e) {
     if (!e.stale) throw e;
     try { return await attempt(await read()); } catch (e2) { throw e2.stale ? new Error('The reward list just updated. Try again in a minute.') : e2; }
