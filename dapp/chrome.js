@@ -270,13 +270,12 @@ export function Sidebar({ brand, source, sections, hrefs }) {
 (() => {
   // (written as JSON: build/chrome.mjs reads this table to stamp the head into the pages that are a view by their path)
   const SEC = {
-    "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and your notes.", [
+    "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and voting.", [
       ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
       ["orders", "Orders", "/trade/tac/orders/", "Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them."],
       ["shield", "Shield", "/starfish/?asset=tac", "Shield TAC in Starfish: private, and earning from every spend on the chain."],
       ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
-      ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."],
       ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
     "defi": ["DeFi", "Farm, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", "", "farm"],

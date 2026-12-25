@@ -206,9 +206,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 /* a phone: the price and how it moved, then the trade form, then the pool's figures: the amount is on the first screen (the figures stood over the form and pushed it under the fold).
    The price block's parts become cells of the page's own column, so the form can sit between them. */
 @media (max-width: 760px) {
-  .grid.hero-in { grid-template-areas: "pills" "price" "chgs" "ticket" "stats" "hints" "chart" "farm" "depth" "info"; grid-template-rows: auto auto minmax(25px, auto) auto minmax(82px, auto); row-gap: 12px; }
+  .grid.hero-in { grid-template-areas: "price" "chgs" "ticket" "stats" "hints" "chart" "farm" "depth" "info"; grid-template-rows: auto minmax(25px, auto) auto minmax(82px, auto); row-gap: 12px; }
   .grid.hero-in > .hero, .grid.hero-in > .hero > div, .grid.hero-in #px-sub { display: contents; }
-  .grid.hero-in .assets { grid-area: pills; justify-self: start; margin-bottom: 0; }
   .grid.hero-in #px-h { grid-area: price; }
   .grid.hero-in #px-sub > :first-child { grid-area: chgs; align-self: center; }
   .grid.hero-in #px-sub > .stats { grid-area: stats; align-self: start; padding: 4px 6px 0; }
@@ -1049,7 +1048,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </style>
 <script src="/side-early.js?cb=c9c8c079"></script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=54a96cc1"></script>
+<script type="module" src="/chrome.js?cb=a273e46b"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -1111,7 +1110,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
   <!-- chrome:sec:begin -->
-  <div class="sh" id="sec-head" data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and your notes.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price">Price</a><a href="/trade/tac/orders/" data-v="orders" aria-current="page">Orders</a><a href="/starfish/?asset=tac" data-v="shield">Shield</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/tac/?v=notes&amp;in=tac#bridge" data-v="notes">Manage</a><a href="/govern/?in=tac" data-v="vote">Vote</a></nav><p class="sh-n">Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them.</p></div>
+  <div class="sh" id="sec-head" data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and voting.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price">Price</a><a href="/trade/tac/orders/" data-v="orders" aria-current="page">Orders</a><a href="/starfish/?asset=tac" data-v="shield">Shield</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/govern/?in=tac" data-v="vote">Vote</a></nav><p class="sh-n">Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them.</p></div>
   <!-- chrome:sec:end -->
 
   <section class="oo-hero" aria-labelledby="px-h">
