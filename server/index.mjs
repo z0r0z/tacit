@@ -155,8 +155,12 @@ async function shutdown(signal) {
   console.log(`[tacit-api] ${signal}, shutting down`);
   cron?.stop();
   memGuard?.stop();
-  // every held poll is answered now, so its connection is idle by the time the idle ones are closed
-  if (server.claimHold?.on) { server.claimHold.release(); await new Promise((r) => setTimeout(r, 100)); }
+  // every held poll is answered (over a short spread), so its connection is idle by the time the idle ones are closed
+  if (server.claimHold?.on) {
+    server.claimHold.release();
+    for (const end = Date.now() + server.claimHold.spreadMs + 1000; server.claimHold.state().open && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 100));
+  }
   server.closeIdleConnections?.();
   const closed = new Promise((resolve) => server.close(resolve));
   const left = await ctxFactory.drainAll(Number(process.env.SHUTDOWN_GRACE_MS) || 10_000);

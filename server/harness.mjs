@@ -214,6 +214,7 @@ export function declaredBodyBytes(nodeReq) {
 // the body before `Readable.toWeb` ever read it.
 export const BODY_LIMIT_EXCEEDED = Symbol('bodyLimitExceeded');
 export const BODY_CUT_SHORT = Symbol('bodyCutShort');
+const HOLD_BODY_MAX = 4096;
 
 export function limitBody(nodeReq, limit) {
   let seen = 0, over = false;
@@ -457,7 +458,8 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           const once = async () => snapshot(await counted(() => workerModule.fetch(toWebRequest(nodeReq, env, body), env, ctxFactory.makeCtx())));
           const first = await once();
           adm.done();   // a place among the polls in flight is for an ask being answered, not for a request that waits
-          const ans = await holds.hold(nodeRes, first, async () => {
+          // a claim is a few hundred bytes: a larger one is answered as it comes, so that what waits never keeps much
+          const ans = body.length > HOLD_BODY_MAX ? first : await holds.hold(nodeRes, first, async () => {
             const turn = guard.admit(nodeReq.method, nodeReq.url);
             if (!turn.ok) return null;   // the service is behind: this ask is not made, as a machine told to come back later would not make it
             try { return await once(); } finally { turn.done(); }
@@ -481,7 +483,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       // error or as a handler's own "bad json" — neither says what happened, so
       // the flag wins and the client is told plainly.
       if (overBody()) { tooLarge(); return; }
-      if (memTraceBytes) {
+      if (memTraceBytes && !held) {   // (a held request spans half a minute of everyone's allocations: not its own)
         const after = process.memoryUsage().heapUsed;
         if (after - before > memTraceBytes) {
           const mb = (n) => Math.round(n / (1024 * 1024));

@@ -62,7 +62,7 @@ await test('only the fleet\'s claim is taken: not its other polls, not a token w
 });
 
 await test('held to the deadline: the worker is asked every four seconds, the last ask is at the deadline, and the machine gets the last empty answer', async () => {
-  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 0 });
   const at = []; let done = null;
   const p = h.hold(res(), IDLE(), async () => { at.push(c.now() - 1_000_000); return IDLE(); }).then((a) => { done = a; });
   await c.advance(19_999); assert.deepEqual(at, [4000, 8000, 12000, 16000]); assert.equal(done, null); assert.equal(h.state().open, 1);
@@ -72,13 +72,13 @@ await test('held to the deadline: the worker is asked every four seconds, the la
 });
 
 await test('a hold that is not a whole number of asks ends on time with one last ask', async () => {
-  const c = handClock(), h = makeClaimHold({ env: { ...ON, CLAIM_HOLD_MS: '10000' }, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: { ...ON, CLAIM_HOLD_MS: '10000' }, now: c.now, timers: c.timers, random: () => 0 });
   const at = []; const p = h.hold(res(), IDLE(), async () => { at.push(c.now() - 1_000_000); return IDLE(); });
   await c.advance(10_000); assert.equal(isIdle(await p), true); assert.deepEqual(at, [4000, 8000, 10000]);
 });
 
 await test('a job goes back at the ask that finds it, and nothing more is asked', async () => {
-  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 0 });
   let n = 0, done = null; const job = JOB();
   const p = h.hold(res(), IDLE(), async () => (++n === 3 ? job : IDLE())).then((a) => { done = a; });
   await c.advance(11_999); assert.equal(done, null);
@@ -88,7 +88,7 @@ await test('a job goes back at the ask that finds it, and nothing more is asked'
 
 await test('a refusal or an error ends the hold as a job does: the machine is told at once, as it would have been', async () => {
   for (const status of [429, 500, 503, 400]) {
-    const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers });
+    const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 0 });
     const bad = { status, headers: [], body: enc('{"error":"x"}') };
     const p = h.hold(res(), IDLE(), async () => bad); await c.advance(4000); assert.equal(await p, bad);
   }
@@ -103,7 +103,7 @@ await test('an answer that is not empty is never held: a job, a 429, a 500 go st
 });
 
 await test('a client that goes away is asked for no more, and nothing is written for it', async () => {
-  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 0 });
   let n = 0; const r = res(); let done = 'pending';
   const p = h.hold(r, IDLE(), async () => { n++; return IDLE(); }).then((a) => { done = a; });
   await c.advance(9000); assert.equal(n, 2);
@@ -113,21 +113,21 @@ await test('a client that goes away is asked for no more, and nothing is written
 });
 
 await test('a job found for a client that left during the ask is not sent, and is counted', async () => {
-  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 0 });
   const r = res();
   const p = h.hold(r, IDLE(), async () => { r.destroyed = true; return JOB(); });
   await c.advance(4000); assert.equal(await p, null); assert.deepEqual([h.state().lost, h.state().served], [1, 0]);
 });
 
 await test('an ask that is not made (the service is behind) leaves the hold open, and the next one is made', async () => {
-  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 0 });
   let n = 0; const job = JOB();
   const p = h.hold(res(), IDLE(), async () => { n++; return n < 3 ? null : job; });
   await c.advance(12_000); assert.equal(await p, job); assert.deepEqual([h.state().skipped, h.state().asks], [2, 1]);
 });
 
 await test('shutdown: every held poll is answered at once with its empty answer, and nothing is held after', async () => {
-  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 0 });
   let n = 0; const out = [];
   for (let i = 0; i < 5; i++) h.hold(res(), IDLE(), async () => { n++; return IDLE(); }).then((a) => out.push(a));
   await c.advance(5000); assert.equal(n, 5); assert.equal(h.state().open, 5);
@@ -137,20 +137,45 @@ await test('shutdown: every held poll is answered at once with its empty answer,
 });
 
 await test('room: past CLAIM_HOLD_MAX a poll is answered as it comes', async () => {
-  const c = handClock(), h = makeClaimHold({ env: { ...ON, CLAIM_HOLD_MAX: '2' }, now: c.now, timers: c.timers });
+  const c = handClock(), h = makeClaimHold({ env: { ...ON, CLAIM_HOLD_MAX: '2' }, now: c.now, timers: c.timers, random: () => 0 });
   h.hold(res(), IDLE(), async () => IDLE()); h.hold(res(), IDLE(), async () => IDLE());
   const first = IDLE(); assert.equal(await h.hold(res(), first, async () => IDLE()), first); assert.deepEqual([h.state().open, h.state().full], [2, 1]);
   h.release();
 });
 
-await test('the hold is at most 45 s whatever is asked for (the fleet\'s client gives a request 60 s), and the pace at least a quarter second', () => {
+await test('the hold is at most 30 s whatever is asked for (the fleet\'s client gives a request 60 s), and the pace at least a quarter second', () => {
   const s = makeClaimHold({ env: { CLAIM_HOLD_MS: '600000', CLAIM_HOLD_ASK_MS: '1' } }).state();
-  assert.deepEqual([s.holdMs, s.askMs], [45_000, 250]);
+  assert.deepEqual([s.holdMs, s.askMs], [30_000, 250]);
+});
+
+await test('each hold and each wait between asks is cut by a random part, up to a quarter of the hold and a seventh of the wait', async () => {
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 1 });
+  const at = [], start = c.now(); let done = null;
+  const p = h.hold(res(), IDLE(), async () => { at.push(c.now() - start); return IDLE(); }).then((a) => { done = a; });
+  await c.advance(14_999); assert.equal(done, null); await c.advance(1); await p;
+  assert.deepEqual(at.map(Math.round), [3400, 6800, 10200, 13600, 15000]);
+});
+
+await test('shutdown answers the held polls over a short spread, not all in one instant', async () => {
+  let letting = false, k = 0;
+  const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => (letting ? [0.1, 0.3, 0.5, 0.7, 0.9][k++] : 0) });
+  let answered = 0;
+  for (let i = 0; i < 5; i++) h.hold(res(), IDLE(), async () => IDLE()).then(() => { answered++; });
+  await c.advance(1000); letting = true; h.release(); letting = false;
+  await c.advance(149); assert.equal(answered, 0); await c.advance(1); assert.equal(answered, 1);
+  await c.advance(600); assert.equal(answered, 3); await c.advance(750); assert.equal(answered, 5);
+  assert.equal(h.state().open, 0);
+});
+
+await test('asks paced faster than the route allows one address are said aloud', () => {
+  const said = []; const log = (m) => said.push(m);
+  makeClaimHold({ env: { CLAIM_HOLD_MS: '20000' }, log }); assert.equal(said.length, 0);
+  makeClaimHold({ env: { CLAIM_HOLD_MS: '20000', CLAIM_HOLD_ASK_MS: '1000' }, log }); assert.match(said.join(), /429/);
 });
 
 // --- only the newest process holds -------------------------------------------------------------
 const shared = () => { const s = { v: null, fail: false }; return { s, mark: { read: async () => { if (s.fail) throw new Error('storage'); return s.v; }, write: async (x) => { if (s.fail) throw new Error('storage'); s.v = x; } } }; };
-const FAST = { CLAIM_HOLD_MS: '20000', CLAIM_HOLD_WATCH_MS: '20', CLAIM_HOLD_WARM_MS: '120' };
+const FAST = { CLAIM_HOLD_MS: '20000', CLAIM_HOLD_ASK_MS: '250', CLAIM_HOLD_WATCH_MS: '20', CLAIM_HOLD_WARM_MS: '120' };
 
 await test('a process holds nothing until it has read its own name back from storage and its warm time has passed', async () => {
   const { s, mark } = shared(), h = makeClaimHold({ env: FAST, mark });
@@ -167,10 +192,10 @@ await test('when a newer process starts, the older one answers its held polls an
   let asked = 0, out = 'pending';
   a.hold(res(), IDLE(), async () => { asked++; return IDLE(); }).then((x) => { out = x; });
   assert.equal(a.state().open, 1);
-  const b = makeClaimHold({ env: FAST, mark }); await b.ready; assert.equal(s.v, b.name);
-  await sleep(80);
-  assert.equal(isIdle(out), true, 'the older process let its poll go'); assert.equal(asked, 0);
-  assert.equal(a.state().holding, false); assert.equal(a.state().stopped, 'a newer process holds'); assert.equal(b.state().holding, false, 'the newer one is still warming');
+  const b = makeClaimHold({ env: FAST, mark }); await b.ready; assert.equal(s.v, b.name); assert.equal(b.state().holding, false, 'the newer one is still warming');
+  await until(() => out !== 'pending');
+  assert.equal(isIdle(out), true, 'the older process let its poll go at its next turn to ask'); const after = asked; await sleep(400); assert.equal(asked, after, 'and asks no more for it');
+  assert.equal(a.state().holding, false); assert.equal(a.state().stopped, 'a newer process holds');
   const first = IDLE(); assert.equal(await a.hold(res(), first, async () => IDLE()), first, 'and holds nothing again');
   await sleep(120); assert.equal(b.state().holding, true); assert.equal(a.state().holding, false);
   assert.equal(s.v, b.name, 'the older process did not write its name back');
@@ -180,7 +205,7 @@ await test('when a newer process starts, the older one answers its held polls an
 await test('storage that cannot be read: held polls are let go and nothing is held until the name is read again', async () => {
   const { s, mark } = shared(), h = makeClaimHold({ env: FAST, mark }); await h.ready; await sleep(160);
   let out = 'pending'; h.hold(res(), IDLE(), async () => IDLE()).then((x) => { out = x; });
-  s.fail = true; await sleep(180);
+  s.fail = true; await until(() => out !== 'pending');
   assert.equal(isIdle(out), true); assert.equal(h.state().holding, false); assert.equal(h.state().stopped, undefined, 'not for good');
   s.fail = false; await sleep(80); assert.equal(h.state().holding, true);
   h.release();
@@ -227,7 +252,7 @@ await test('through the real server: an idle claim is held, the worker is asked 
   const s = await serve();
   const t = Date.now(), r = await s.claim('m1'), took = Date.now() - t;
   assert.equal(r.status, 200); assert.equal(await r.text(), '{}'); assert.equal(r.headers.get('cache-control'), 'no-store'); assert.equal(r.headers.get('access-control-allow-origin'), '*');
-  assert.ok(took >= 900 && took < 6000, `held about a second, took ${took}`);
+  assert.ok(took >= 700 && took < 6000, `held about a second, took ${took}`);
   assert.ok(s.asks.length >= 3 && s.asks.length <= 6, `one ask and one every 250 ms: ${s.asks.length}`);
   assert.deepEqual([s.server.claimHold.state().held, s.server.claimHold.state().idle, s.server.claimHold.state().asks], [1, 1, s.asks.length - 1]);
   const one = s.asks[0];
@@ -350,6 +375,15 @@ await test('the same for a held poll\'s body, which is read whole before the wor
   await sleep(200); assert.equal(s.asks.length, 0, 'the worker was never asked for half a request');
   s.w.give = () => ({ jobId: 'j1' });
   const r = await s.claim('after'); assert.equal(r.status, 200); assert.deepEqual(await r.json(), { job: { jobId: 'j1' } });
+  await s.close();
+});
+
+await test('a claim larger than a few kilobytes is answered as it comes: a request that waits never keeps much', async () => {
+  const s = await serve();
+  const t = Date.now();
+  const r = await fetch(`${s.base}/prover/community/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ worker: 'big', pad: 'x'.repeat(8000) }) });
+  assert.equal(r.status, 200); assert.equal(await r.text(), '{}');
+  assert.ok(Date.now() - t < 700, `not held, took ${Date.now() - t}`); assert.equal(s.asks.length, 1); assert.equal(s.server.claimHold.state().held, 0);
   await s.close();
 });
 
