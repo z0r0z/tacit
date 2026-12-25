@@ -149,3 +149,48 @@ test('5: a deposit the contract holds, whose row was never drawn, gets its card 
   await T.reconcilePending(wallet);
   assert.deepEqual(activity(), own, 'a row the page drew itself is left as it is');
 });
+
+const activity = () => JSON.parse(store.get('tacit-v2-activity:beef') || '[]');
+const actRow = (id, body) => ({ id, kind: 'deposit', asset: 2, units: '7', state: 'reclaimable', marks: { body: body.repeat(32), out: [], nf: [] } });
+const SENT_BACK = 'No block took this deposit in, so it was sent back to its refund address.';
+const NEVER = 'Your deposit transaction never reached Ethereum, so nothing was taken. Press Deposit again.';
+const later = async (fn) => { const now = Date.now; Date.now = () => now() + 120_000; try { return await fn(); } finally { Date.now = now; } };   // past the minute a chain read is kept
+const pass = async (said) => T.reconcilePending(wallet, { onStage: (stage, info) => { if (stage === 'dropped') said.push(info.message); } });
+
+test('5: a deposit the contract held and holds no more was sent back, and is never said not to have been made', async () => {
+  const reasons = ['its deposit is no longer pending on Ethereum, or its refund address may reclaim it before a block lands', 'its deposit was not made on Ethereum in time',
+    'its deposit may be reclaimed now, so no block takes it in', 'the amount is missing, of nothing, or less than its value'];
+  for (const [i, error] of reasons.entries()) {
+    const id = `r${i}`, body = `5${i}`;
+    store = new Map(); held = true;
+    store.set('tacit-v2-pending:beef', JSON.stringify([depositRow(id, body)]));
+    store.set('tacit-v2-activity:beef', JSON.stringify([actRow(id, body)]));
+    receipt = { id, status: 'refused', error };
+    await pass([]);
+    assert.equal(rows()[0].seenHeld, true, error);
+    held = false;
+    const said = [];
+    await later(() => pass(said));
+    assert.deepEqual([rows().length, said], [0, [SENT_BACK]], error);
+    assert.equal(activity()[0].state, 'returned', error);
+    assert.equal(T.standing(activity()[0], undefined).state, 'returned');
+  }
+});
+const txs = new Map();
+const withTx = (txStatus) => wm.configureV2Wallet({ txStatus, chainId: 1, read: async (to, data) => answer(to, data), readEach: async (to, data) => [answer(to, data), answer(to, data)], contracts: { chain: '0x' + 'aa'.repeat(20) } });
+test('5: one never seen held whose transaction ran was sent back too; one whose transaction never ran never reached Ethereum', async (t) => {
+  withTx(async (hash) => txs.get(hash) ?? null);
+  t.after(() => withTx(undefined));
+  for (const [id, body, status, message] of [['t1', '61', 'mined', SENT_BACK], ['t2', '62', null, NEVER]]) {
+    store = new Map(); held = false;
+    const txHash = '0x' + body.repeat(32);
+    txs.set(txHash, status);
+    store.set('tacit-v2-pending:beef', JSON.stringify([{ ...depositRow(id, body), txHash }]));
+    receipt = { id, status: 'refused', error: 'its deposit was not made on Ethereum in time' };
+    const said = [];
+    await pass(said);
+    assert.deepEqual(said, [message]);
+  }
+  assert.equal(T.standing({ id: 'x', kind: 'deposit', state: 'reclaimable' }, { onChain: false, seenHeld: true }).state, 'waiting');
+  assert.equal(T.standing({ id: 'x', kind: 'deposit', state: 'reclaimable' }, { onChain: false }).state, 'notmade');
+});

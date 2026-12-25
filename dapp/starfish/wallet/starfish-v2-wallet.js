@@ -11,7 +11,7 @@ import {
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
 } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
-import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=2b2bfa36';
+import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=2b2bfa36';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
@@ -1249,6 +1249,15 @@ async function reconcilePending(wallet, options = {}) {
         options.onStage?.('dropped', { ...record, message: 'The pool\u2019s price moved past this deposit before its block, so it was sent back to its refund address.' });
         continue;
       }
+      // A deposit that was made (seen held, or its transaction ran), is held no more and is no longer taken by the leader went back to its refund address,
+      // by the return service or by hand: the scan, asked above, has no block with it. It is said as that, never as a deposit that did not go through.
+      if (held && !held.held && receipt?.status === 'refused' && !needsRepost(receipt) && !record.forced && !record.forcedTx
+        && (record.seenHeld || record.onChain === true || (record.txHash && cfg.txStatus && await Promise.resolve(cfg.txStatus(record.txHash)).catch(() => null) === 'mined'))) {
+        pendingDrop(short, record.id);
+        try { markReturned(activityStore(), short, record.id); } catch {}
+        options.onStage?.('dropped', { ...record, message: 'No block took this deposit in, so it was sent back to its refund address.' });
+        continue;
+      }
       if (held && !held.held && receipt?.status === 'refused' && DEPOSIT_NOT_MADE.test(String(receipt?.error || ''))) {
         pendingDrop(short, record.id);
         try { if (/not made on Ethereum in time/i.test(String(receipt?.error || ''))) markNotMade(activityStore(), short, record.id); else dropRow(activityStore(), short, record.id); } catch {}
@@ -1260,7 +1269,7 @@ async function reconcilePending(wallet, options = {}) {
       // So the chain decides. A row past that wait with no deposit on the contract is shelved: not posted, not shown. Its bytes stay, and it comes back
       // if the deposit turns up (a wallet that sends the transaction late).
       if (held?.held && record.shelved) { pendingPut(short, { id: record.id, shelved: false, told: false }); record.shelved = false; }
-      if (!record.shelved && held && !held.held && !record.forced && record.status !== 'landed' && (options.now || Date.now()) - Number(record.acceptedAt) >= DEPOSIT_UNSENT_MS
+      if (!record.shelved && held && !held.held && !record.seenHeld && !record.forced && record.status !== 'landed' && (options.now || Date.now()) - Number(record.acceptedAt) >= DEPOSIT_UNSENT_MS
         // (a sent one only where its transaction can be looked up and has not run)
         && (!record.txHash || (cfg.txStatus && await Promise.resolve(cfg.txStatus(record.txHash)).catch(() => 'mined') !== 'mined'))) {
         pendingPut(short, { id: record.id, shelved: true, onChain: false });
@@ -1271,7 +1280,7 @@ async function reconcilePending(wallet, options = {}) {
         if (options.onStage && !record.told) { pendingPut(short, { id: record.id, told: true }); options.onStage('dropped', { ...record, message: DEPOSIT_SHELVED }); }
         continue;
       }
-      if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && (held.pastTaking || /may be reclaimed now/i.test(String(receipt?.error || ''))), ...(held.pastTaking ? { pastTaking: true } : {}) });
+      if (held) pendingPut(short, { id: record.id, onChain: held.held, reclaimAt: held.reclaimAt, reclaimNow: held.held && (held.pastTaking || /may be reclaimed now/i.test(String(receipt?.error || ''))), ...(held.held ? { seenHeld: true } : {}), ...(held.pastTaking ? { pastTaking: true } : {}) });
       if (held?.held) drawHeld(short, record);
     }
     if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting' });
@@ -2602,7 +2611,7 @@ async function sendable(wallet, asset) {
 /// What a row's kept spend says about it, for the card: a leader that is restarting, a spend being resent, a mined deposit no block has taken for a
 /// while, and, for a deposit the node refused, whether the contract holds it (and from when it can be taken back) or its transaction never went through.
 function standing(r, p, now = Date.now()) {
-  if (['landed', 'failed', 'superseded', 'notmade'].includes(r.state)) return r;
+  if (['landed', 'failed', 'superseded', 'notmade', 'returned'].includes(r.state)) return r;
   const deposit = r.kind === 'deposit';
   // `gone`: nothing is waiting for this deposit (reconcilePending shelved its record), or the record a take-back is made from is no longer kept
   if (!p) return deposit && !r.mined && r.state === 'reclaimable' ? { ...r, state: 'gone' } : r;
@@ -2611,7 +2620,7 @@ function standing(r, p, now = Date.now()) {
   if (p.refusedAt && ['open', 'sent', 'waiting'].includes(r.state) && (!deposit || p.onChain === true)) r = { ...r, state: deposit ? 'reclaimable' : 'refused' };
   if (r.state === 'reclaimable' || r.state === 'refused') {
     if (!deposit) return r;
-    if (p.onChain === false) return { ...r, state: 'notmade' };
+    if (p.onChain === false) return { ...r, state: p.seenHeld ? 'waiting' : 'notmade' };
     if (p.onChain === true) return { ...r, state: p.reclaimNow || (Number(p.reclaimAt) > 0 && now / 1000 >= Number(p.reclaimAt)) ? 'reclaimable' : 'held', reclaimAt: Number(p.reclaimAt) || 0, resendable: TAKEABLE_LATER.test(String(p.receipt?.error || p.error || '')) };
     return { ...r, state: 'held', reclaimAt: 0 };
   }
