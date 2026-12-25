@@ -5,7 +5,9 @@ import { stableOutCheck } from '/starfish/wallet/starfish-v2-wallet.js';
 import { qrSvg } from '/qr.js';
 import { probe, HOUSE, goodLeader, publicLeader, leaderRefusal, cleanLeaders } from './leaders.js';
 import { BORN_BLOCK } from './chain-blocks.js';
-import { review } from './review.js';
+import { review, reviewSpend } from './review.js';
+import { relayQuote, relaySubmit } from '/starfish/wallet/move.js';
+import { completeEthBox } from '/starfish/wallet/box-complete.js';
 import { restoreRecords } from './shared-store.js';
 import { SIG, callData, capsFrom, fmtUnits } from '/starfish/tracker-core.js';
 
@@ -545,14 +547,78 @@ export function mountApp(ctx) {
   $('p-force').addEventListener('click', (e) => { const b = e.target.closest('[data-go-send]'); if (b) { setTab('send'); ui.show?.(b.dataset.goSend); document.querySelector('#card .v2-progress-card')?.scrollIntoView({ block: 'nearest' }); } });
 
   // ---- receive and inbox ---------------------------------------------------------------------------------------------------------------------
+  // The deposit address: an Ethereum address of this wallet's own, for coins sent from any wallet or exchange. What arrives there is moved into the
+  // private balance through the relay (over the private route, or not at all), or from the connected wallet if asked.
+  const BOX_QUOTE = { 1: '/starfish-move/quote-eth', 2: '/starfish-move/quote', 3: '/starfish-move/quote-dai', 4: '/starfish-move/quote-wsteth' };
+  const BX = { asset: 1, at: {}, busy: false, note: '' };
+  const boxRecord = (id) => { try { const r = JSON.parse(globalThis.localStorage?.getItem(`tacit-v2-box:${R.short}:${id}`)); return r?.v === 1 && r.asset === id ? r : null; } catch { return null; } };
+  const boxNote = (t) => { BX.note = String(t || ''); renderReceive(); };
+  async function readBox(id) {
+    const b = binding(), x = BX.at[id];
+    if (!b?.boxHeld || !x) return;
+    const h = await b.boxHeld(id, x.address);
+    if (BX.at[id] === x) { x.wei = BigInt(h.have); renderReceive(); }
+  }
+  // addresses made before are shown again, with what waits in them
+  function loadBoxes() {
+    if (!R.short) return;
+    for (const a of V2_ASSETS) {
+      const r = boxRecord(a.id);
+      if (r && !BX.at[a.id]) BX.at[a.id] = { address: r.address, index: r.index, wei: null };
+      if (BX.at[a.id]) readBox(a.id).catch(() => {});
+    }
+  }
+  async function showBox() {
+    const b = binding(), id = BX.asset;
+    if (!b?.newBox || BX.busy) return;
+    BX.busy = true; boxNote('');
+    try {
+      const address = await b.newBox(id), r = boxRecord(id);
+      BX.at[id] = { address, index: r?.address === address ? r.index : null, wei: null };
+      readBox(id).catch(() => {});
+    } catch (e) { BX.note = String(e?.message || e); } finally { BX.busy = false; renderReceive(); }
+  }
+  async function completeBox(self) {
+    const b = binding(), id = BX.asset, x = BX.at[id];
+    if (!b || !x || BX.busy) return;
+    BX.busy = true; boxNote('Reading what arrived…');
+    try {
+      await readBox(id);
+      if (!x.wei) return boxNote('Nothing has arrived yet.');
+      if (x.index == null) return boxNote('This browser has no record of that address, so it cannot be completed from this page.');
+      const r = await completeEthBox({
+        w: b, index: x.index, address: x.address, held: x.wei, asset: id, sym: assetOf(id).symbol, self,
+        quote: () => relayQuote(BOX_QUOTE[id]), submit: (data, o) => relaySubmit(data, o),
+        spend: (info) => reviewSpend(info), confirm: (text) => review({ title: 'Continue?', note: text, ok: 'Continue' }),
+        say: boxNote, onStage: (stage, info = {}) => { if (stage === 'warning') boxNote(info.message); },
+      });
+      boxNote(r?.receipt?.status === 'refused' ? 'The node refused this. Check your balance before trying again.' : 'Sent. It shows under Deposit until its block lands.');
+    } catch (e) { boxNote(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : String(e?.message || e)); } finally { BX.busy = false; renderReceive(); readBox(id).catch(() => {}); ui.refresh(); }
+  }
+  function boxSection() {
+    if (!R.short) return '';
+    const id = BX.asset, a = assetOf(id), x = BX.at[id], b = binding();
+    const chips = `<div class="out-chips" role="group" aria-label="Coin to receive">${V2_ASSETS.map((c) => `<button type="button" data-box-asset="${c.id}" aria-pressed="${c.id === id}"><svg aria-hidden="true"><use href="#tk-${c.key}"/></svg>${esc(c.symbol)}</button>`).join('')}</div>`;
+    const units = x?.wei ? x.wei / 10_000_000_000n : 0n;
+    const f = st.fee?.assets?.find((y) => Number(y.asset) === id), fv = f ? feeShown(f, 'deposit') : null;
+    const least = units && fv != null && b?.feeLimit && fv > b.feeLimit(id, units) ? b.feeMinimum(id, fv) : null;
+    const body = !x
+      ? `<div class="btns"><button type="button" class="pill" data-box-show ${BX.busy ? 'disabled' : ''}>Show my ${esc(a.symbol)} deposit address</button></div>`
+      : `<div class="abox"><code id="r-box">${esc(x.address)}</code></div><div class="btns"><button type="button" class="pill" data-box-copy>Copy address</button></div><div class="qr">${qrSvg(x.address, 220, `QR code of your ${a.symbol} deposit address`)}</div>`
+        + `<p class="hint">${units ? `<b>${esc(formatValue(units, 6))} ${esc(a.symbol)} arrived.</b>` : `Send ${esc(a.symbol)} on Ethereum to this address. It shows here once it arrives.`}</p>`
+        + (least ? `<p class="hint">At this gas price the fee is ${esc(formatValue(fv, 6))} ${esc(a.symbol)} and can be at most 5% of an amount, so completing needs at least ${esc(formatValue(least, 6))} ${esc(a.symbol)} there.</p>` : '')
+        + (units ? `<div class="btns"><button type="button" class="pill primary" data-box-go ${BX.busy || least ? 'disabled' : ''}>Complete</button><button type="button" class="link" data-box-self ${BX.busy || least ? 'disabled' : ''}>Complete with my wallet</button></div>` : '');
+    return `<p class="k">From any wallet or exchange</p>${chips}${body}${BX.note ? `<p class="fine" role="status">${esc(BX.note)}</p>` : ''}<p class="fine">This is an ordinary Ethereum address, so what arrives there is public. Complete sends it in through a relay, which takes a small tip from it and does not name your Ethereum wallet.</p>`;
+  }
   async function loadReceive() {
     const b = binding();
-    if (!b || R.whole) return renderReceive();
+    if (!b || R.whole) { loadBoxes(); return renderReceive(); }
     try {
       R.whole = await b.address(); R.short = await b.shortAddress();
       R.qr = qrSvg(R.short, 220, 'QR code of your short Tacit V2 address');
     } catch (e) { R.err = String(e?.message || e).slice(0, 100); }
     renderReceive();
+    loadBoxes();
   }
   const inbox = () => (st.incoming || []).map((x) => ({ id: `${x.id || x.asset}:${x.value}`, a: assetOf(x.asset), v: BigInt(x.value || 0), when: x.acceptedAt || x.createdAt })).filter((x) => x.v > 0n);
   // published from this browser: the short address (and its QR code) can be looked up by a payer only then. Named so that a page whose storage is
@@ -575,11 +641,17 @@ export function mountApp(ctx) {
     const rows = inbox();
     R.fresh ||= new Set(); for (const x of rows) if (!R.seen.has(x.id)) R.fresh.add(x.id);
     const mine = R.whole ? `<p class="k">Your Tacit V2 address</p><div class="abox"><code id="r-whole">${esc(R.whole)}</code></div><div class="btns"><button type="button" class="pill primary" data-copy="whole">Copy address</button>${R.short && published() ? '<button type="button" class="link" data-copy="short">Copy short address</button>' : ''}</div>${R.short && published() ? `<div class="qr">${R.qr}</div><p class="fine">The QR code holds the short address; the full one is too long for a QR code.</p><p class="fine mono">${esc(R.short)}</p>` : '<p class="fine">A short address and its QR code work once your address is published, under How people pay you.</p>'}` : `<p class="hint">${S.key?.v2Root ? (R.err ? esc(R.err) : 'Reading your address…') : 'Connect and open your Tacit V2 account to see your address.'}</p>`;
-    paint(el, `<p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to the leaders you have switched on, which keep it in their address books: the short address can be paid by a wallet that asks one of them.</p><div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div></details>${S.key?.v2Root ? `<h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}` : ''}`);
+    paint(el, `<p class="hint">Share your address. People pay it from Tacit V2, and the payment goes into your private balance.</p>${mine}<details class="inner"><summary>How people pay you</summary><p>Your full address (about 1,254 bytes; it holds your post-quantum ML-KEM key) can be pasted straight into Send. The short address is a 32-byte fingerprint of it. A sender's wallet looks up the full address and checks it matches before paying. Publishing sends your address to the leaders you have switched on, which keep it in their address books: the short address can be paid by a wallet that asks one of them.</p><div class="btns"><button type="button" class="pill" data-publish${R.publishing ? ' disabled' : ''}>Publish my address</button></div></details>${S.key?.v2Root ? boxSection() : ''}${S.key?.v2Root ? `<h3 class="ph2">Incoming</h3>${rows.length ? `<ul class="llist">${rows.map((x) => `<li class="lrow"><div class="lmain"><div><b>${esc(x.a.symbol)} ${esc(formatValue(x.v, 6))}</b><small>Lands with the next block</small></div></div>${!R.fresh?.has(x.id) ? '' : '<span class="new">New</span>'}</li>`).join('')}</ul>` : '<p class="hint">Nothing incoming. Payments a leader has accepted show here until their block lands. Then they are in your private balance.</p>'}` : ''}`);
     for (const x of rows) R.seen.add(x.id);   // "New" stays on what arrived since the last visit for as long as this page is open (R.fresh)
     try { globalThis.localStorage?.setItem('tacit-v2-seen', JSON.stringify([...R.seen].slice(-100))); globalThis.localStorage?.removeItem('tacit-v2-dapp-seen'); } catch { /* not kept */ }
   }
   $('p-receive').addEventListener('click', async (e) => {
+    const ba = e.target.closest('[data-box-asset]');
+    if (ba) { BX.asset = Number(ba.dataset.boxAsset); BX.note = ''; renderReceive(); if (BX.at[BX.asset]) readBox(BX.asset).catch(() => {}); return; }
+    if (e.target.closest('[data-box-show]')) return showBox();
+    if (e.target.closest('[data-box-go]')) return completeBox(false);
+    if (e.target.closest('[data-box-self]')) return completeBox(true);
+    if (e.target.closest('[data-box-copy]')) { const x = BX.at[BX.asset]; if (x) { try { await navigator.clipboard.writeText(x.address); say('Copied.'); } catch { say('Select the address and copy it.'); } } return; }
     const c = e.target.closest('[data-copy]');
     if (c) { try { await navigator.clipboard.writeText(c.dataset.copy === 'whole' ? R.whole : R.short); say('Copied.'); } catch { say('Select the address and copy it.'); } return; }
     if (e.target.closest('[data-publish]')) {
@@ -596,12 +668,12 @@ export function mountApp(ctx) {
 
   // ---- keep the screens in step with the wallet ----------------------------------------------------------------------------------------------
   function renderAll() { renderOut(); if (tab === 'settings') for (const f of [renderSwaps, renderLeaders, renderForce]) { try { f(); } catch (e) { console.warn('settings panel', e); } } if (tab === 'receive') renderReceive(); }
-  setInterval(() => { if (document.hidden) return; renderLline(); if (tab === 'settings') { F.at = 0; loadForce(); } if (tab === 'withdraw' || tab === 'settings') loadSwaps(); if (tab === 'settings') for (const l of settings.leaders) if (l.on) check(l.url); }, 30000);
+  setInterval(() => { if (document.hidden) return; renderLline(); if (tab === 'settings') { F.at = 0; loadForce(); } if (tab === 'withdraw' || tab === 'settings') loadSwaps(); if (tab === 'receive') loadBoxes(); if (tab === 'settings') for (const l of settings.leaders) if (l.on) check(l.url); }, 30000);
   setInterval(() => { if (!document.hidden && tab === 'settings' && $('d-force').open) renderForce(); }, 1000);
   setInterval(() => { if (!document.hidden) verify(); }, 300000);
   let lastKey = null;
   // (keyed on the account itself: what was read for one account is never shown under another)
-  const sync = () => { const k = S.key?.v2Root || null; $('p-activity')?.classList.toggle('closed', !k); document.body.dataset.open = k ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = R.short = R.fresh = R.publishedNow = R.err = null; R.qr = ''; R.seen = new Set(); readSeen(); W.swapsAt = 0; W.swaps = []; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
+  const sync = () => { const k = S.key?.v2Root || null; $('p-activity')?.classList.toggle('closed', !k); document.body.dataset.open = k ? '1' : ''; if (k !== lastKey) { lastKey = k; R.whole = R.short = R.fresh = R.publishedNow = R.err = null; R.qr = ''; R.seen = new Set(); readSeen(); BX.at = {}; BX.note = ''; BX.asset = 1; W.swapsAt = 0; W.swaps = []; if (tab === 'receive') loadReceive(); } if (tab === 'withdraw') { renderOut(); loadSwaps(); } if (tab === 'receive') renderReceive(); };
   // Fees and spends come from a leader. With none switched on the card would blame "the node": say what is true, and give a one-click way to switch the house leader on.
   const NEUTRAL = 'Fees come from a leader. Turn one on.';
   const leaderOn = () => settings.leaders.find((l) => l.on);

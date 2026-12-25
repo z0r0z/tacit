@@ -1995,8 +1995,8 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
 }
 const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 // What the connected Ethereum wallet holds of what a deposit takes: ETH (a plain ETH deposit or one paid with ETH), the asset's token, or the stablecoin it is paid with.
-async function publicHeld(asset, kind, payToken) {
-  const who = owner(), c = configuredContracts();
+async function publicHeld(asset, kind, payToken, who = owner()) {
+  const c = configuredContracts();
   if (Number(asset) === 1 || isSwapKind(asset, kind) || kind === 'eth-wsteth') return { symbol: 'ETH', decimals: 18, have: BigInt(`0x${await readWordQuorum(MULTICALL3, `4d2301cc${addr(who)}`)}`) };
   const pay = payToken && STABLE_PAY.find((p) => p.key === payToken);
   const token = pay ? c[payToken] : `0x${(await readWordQuorum(c.chain, `${SEL.tokenOf}${assetWord(Number(asset))}`)).slice(24)}`;
@@ -3345,6 +3345,8 @@ function adapter(root) {
     balances: async () => balances(await use()),
     // what the connected Ethereum wallet holds of what a deposit pays with: { symbol, decimals, have } (token units)
     held: (asset, kind, payToken) => publicHeld(Number(asset), kind || null, payToken || null),
+    // what a deposit box (or any address) holds of an asset: { symbol, decimals, have }
+    boxHeld: (asset, address) => publicHeld(Number(asset), null, null, address),
     sendable: async (asset) => sendable(await use(), asset),
     // the fee limit a card checks before its button (`checkFee` above): the cap for an amount, and the smallest amount a fee passes on
     resolveName: (name) => resolveNameAddress(name),

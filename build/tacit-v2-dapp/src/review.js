@@ -57,6 +57,12 @@ export function reviewSpend(i) {
     rows.push(['Send', shown(i.amount, i.asset)], ['Fee', shown(i.fee, i.asset)], ['To', String(i.recipient || '')]);
     return review({ title: 'Review private send', rows, note: i.note || '', ok: 'Send' });
   }
+  if (i.kind === 'complete-box') {
+    // the relay's tip is paid from the box, in the asset's own smallest units (1e-10 of a value unit)
+    rows.push(['Moves in', shown(i.amount, i.asset)], ['Fee', `${shown(i.fee, i.asset)}, part of it`]);
+    if (BigInt(i.tip || 0) > 0n) rows.push(['Relay', `${shown(BigInt(i.tip) / 10_000_000_000n, i.asset, 8)}, from your deposit address`]);
+    return review({ title: 'Review deposit', rows, note: 'This moves what arrived at your deposit address into your private balance. Anything it does not use goes back to that address.', ok: 'Complete' });
+  }
   if (i.amount != null) rows.push(['Amount', shown(i.amount, i.asset)]);
   if (i.fee != null) rows.push(['Fee', shown(i.fee, i.asset)]);
   if (i.to) rows.push(['To', i.name ? `${i.name} → ${i.to}` : String(i.to)]);

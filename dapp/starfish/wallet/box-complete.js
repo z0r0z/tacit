@@ -20,7 +20,7 @@ export async function completeEthBox({ w, index, address, held, asset = 1, sym =
     const units = (held - q.tip) / UNIT;
     if (held <= q.tip || units <= 0n) throw said(`The box holds ${show(held)} ${sym} and the relay takes ${show(q.tip)}. It waits here until gas comes down.`);
     if (room != null && units * UNIT > room) throw said(`Starfish has room for ${show(room)} ${sym} right now. Your ${sym} waits in your box until there is room.`);
-    if (q.tip * 20n > held && (auto || !confirm(`Gas is high: the relay takes ${show(q.tip)} of the ${show(held)} ${sym} in your box. Continue?`))) throw said(`Your ${sym} stays in your box. Press again whenever you like.`);
+    if (q.tip * 20n > held && (auto || !(await confirm(`Gas is high: the relay takes ${show(q.tip)} of the ${show(held)} ${sym} in your box. Continue?`)))) throw said(`Your ${sym} stays in your box. Press again whenever you like.`);
     say('Proving on this device…');
     return w.completeBox(index, asset, units, { ...extra, onStage: (stage, info = {}) => onStage(stage, { ...info, relay: true }), tip: q.tip, tipTo: q.relay, submit: (data) => submit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) });
   }
@@ -29,7 +29,7 @@ export async function completeEthBox({ w, index, address, held, asset = 1, sym =
   if (units <= 0n) throw said('The box is empty.');
   if (room != null && units * UNIT > room) throw said(`Starfish has room for ${show(room)} ${sym} right now. Your ${sym} waits in your box until there is room.`);
   const why = self ? 'You chose to complete this from your connected wallet.' : `${down}\n\nYou can complete this from your connected wallet instead.`;
-  if (!confirm(`${why}\n\nThat wallet sends the transaction and pays its gas, so its address shows on this deposit. Waiting for the relay keeps it private. Continue with your wallet?`)) {
+  if (!(await confirm(`${why}\n\nThat wallet sends the transaction and pays its gas, so its address shows on this deposit. Waiting for the relay keeps it private. Continue with your wallet?`))) {
     throw said(self ? `Nothing was sent. Your ${sym} stays in your box.` : `${down} Your ${sym} stays in your box. Press again when the relay is back.`);
   }
   say('Proving on this device…');
