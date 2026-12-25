@@ -16,10 +16,10 @@ import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPass
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
 import { makeRescanGate } from '/rescan-gate.js?cb=69bb32ff';
 import { btcAddressOf, pubHexOf, elsewhere } from '/pub-address.js?cb=cb1da32d';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=1c295b88';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=c2efde8a';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
-import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=63f9421a';
+import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=582e49cb';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID, WALLETCONNECT_APPS } from '/walletconnect.js?cb=ee561a77';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
@@ -27,14 +27,14 @@ import { makeTacAirdrop, makeRpcCall } from '/tac-airdrop.js';
 import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVenues } from '/evm-trade-venues.js?cb=e517972e';
 import { parseRecipient } from '/confidential-payout.js?cb=6360255f';
 import { planMerge, planAll, planPick, countAll, opsCompared } from '/bridge-all.js?cb=45f85325';
-import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
+import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=e6c499d7';
 import { readLpS2, lpAprOf, lpPerUsd, readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
 import { PLACES, portfolio, byAsset, marketRows, starfishRows, tideRows, mergeReads } from '/portfolio.js?cb=519af5a7';
-import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=a9d5dc44';
+import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=390d3995';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
 import { recvLoad, recvSave, recvSee, recvRows, recvCsv } from '/chain-received.js';
@@ -42,7 +42,7 @@ import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeld
 import { rewardPop } from '/reward-pop.js?cb=a0245442';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { netPicker } from '/net-pick.js?cb=9229f173';
-import { PL, TILE, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, farmText, chipText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=700fc26f';
+import { PL, TILE, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, farmText, chipText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=d7a2c848';
 import { UNBOND_DUST, HARVEST_WORTH, worthHarvesting, unharvested, exitSaid, bFor, aFor, farmManager, farmControllerOf, ladder as xoLadder, feeShort as xoFeeShort } from '/farm-ops.js?cb=c5192cc4';
 import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from '/relay-outcome.js?cb=ad7c898d';
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=4ae8331f';
@@ -54,14 +54,14 @@ import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBri
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=ae939f76';
-import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
+import { mountActivityPreview } from '/activity-preview.js?cb=1dfe53e2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
 import { esploraGet, esploraBtcRoute } from '/esplora-route.js';
 // background voucher requests use their own route fetch with no direct path: a request the route cannot carry fails and waits for the next tick
 let quietRelayFetch = null;
 const noDirect = () => Promise.reject(new Error('background voucher requests go only by the private route'));
-// the plain URL, the one esplora-route.js (imported above) and the wallet's modules use, so the page runs one copy of the route and fetches it once
+// the plain URL, the one esplora-route.js (imported above), the Tide Pool's reader (spx/tide.js) and the wallet's modules use, so the page runs one copy of the route and fetches it once
 import('/private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 for (const l of document.querySelectorAll('link[rel="stylesheet"][media="print"]')) l.media = 'all';
@@ -198,6 +198,8 @@ const countIO = 'IntersectionObserver' in window && !matchMedia('(prefers-reduce
   ? new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { countIO.unobserve(e.target); runCount(e.target); } }, { threshold: 0.6 })
   : null;
 function countUp(el) { if (el && countIO && !COUNTED.has(el) && /\d/.test(el.textContent)) { COUNTED.add(el); countIO.observe(el); } }
+// A whole number with its commas, by hand: what the page writes while it starts does not wait for the browser's locale data (a first toLocaleString takes tens of milliseconds)
+const grp = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ',');
 const NFC = new Map(), DTFC = new Map();
 const nfmt = (o) => { const k = JSON.stringify(o); let f = NFC.get(k); if (!f) NFC.set(k, f = new Intl.NumberFormat('en-US', o)); return f; };
 const dfmt = (d, o) => { if (Number.isNaN(d.getTime())) return 'Invalid Date'; const k = JSON.stringify(o); let f = DTFC.get(k); if (!f) DTFC.set(k, f = new Intl.DateTimeFormat('en-GB', o)); return f.format(d); };
@@ -1806,13 +1808,13 @@ function paintAct() {
 function openAct() { renderAct(); const d = $('#sheet-act'); if (!d.open) d.showModal(); syncLink(); }
 document.addEventListener('click', (e) => {
   if (!e.target.closest?.('[data-act-key]')) return;
-  $('#sheet-act').close(); openSheet('wallet'); if (!S.key) getUx().catch(() => {});
+  $('#sheet-act').close(); openSheet('wallet'); if (!S.key) warmUx();
 });
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-act-finish]');
   if (!b) return;
   $('#sheet-act')?.close();
-  if (!S.key) { openSheet('wallet'); getUx().catch(() => {}); return; }
+  if (!S.key) { openSheet('wallet'); warmUx(); return; }
   const ps = (P.scan?.pending || []).filter((x) => x.ticker), p = ps.find((x) => x.sheet === b.dataset.actFinish) || ps[0];
   dashDo(p ? p.sheet : b.dataset.actFinish || 'tac');
 });
@@ -1824,7 +1826,7 @@ document.addEventListener('click', (e) => {
   const again = actGet(b.dataset.actResume)?.again;
   $('#sheet-act')?.close();
   if (!again) return;
-  if (!S.key) { openSheet('wallet'); getUx().catch(() => {}); return; }
+  if (!S.key) { openSheet('wallet'); warmUx(); return; }
   if (again.seg) XSEG[again.seg] = 'out';
   hxDraft({ mode: again.mode, amt: again.amt });
   openLink(again.link);
@@ -1832,7 +1834,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-act-again]');
   if (!b) return;
-  if (!S.key && !b.dataset.actAgain) { $('#sheet-act')?.close(); openSheet('wallet'); getUx().catch(() => {}); return; }
+  if (!S.key && !b.dataset.actAgain) { $('#sheet-act')?.close(); openSheet('wallet'); warmUx(); return; }
   busy(b, async () => {
     const label = b.textContent; b.textContent = 'Reading your balance…';
     try {
@@ -1881,7 +1883,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=b662c69a').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=e9c30c25').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -1900,7 +1902,7 @@ for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm
 const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, SEASON2, PTS2, season2Get, proofOk, wei2, loadSeason2, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=e69fae0e').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=4047e86e').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
 const walletStatusCopy = (title, subtitle, step) => html`
@@ -2460,7 +2462,7 @@ function walletProviders() {
   ];
   const matches = (wallet, brand) => wallet.rdns === brand.rdns || wallet.name === brand.name || (brand.alias && wallet.name === brand.alias);
   const detected = ethereum.map((w) => ({
-    name: w.name || 'Browser wallet', chain: 'eth', id: w.uuid, logo: brands.find((brand) => matches(w, brand))?.logo,
+    name: w.name || 'Browser wallet', chain: 'eth', id: w.uuid, logo: brands.find((brand) => matches(w, brand))?.logo, icon: w.icon,
   }));
   if (!ethereum.length && evm.hasBrowserWallet()) detected.push({ name: 'Browser wallet', chain: 'eth', id: 'injected' });
   const missing = brands.filter((brand) => !ethereum.some((w) => matches(w, brand)))
@@ -2491,6 +2493,9 @@ function walletSignIn(known, other) {
   const providerMark = (logo, fallback) => html`<span class="ws-provider-mark" aria-hidden="true">${logo ? html`<img src="/brand/wallets/${logo}.svg" alt="" width="22" height="22">` : fallback}</span>`;
   const remembered = [['known', known], ['other', other]].filter(([, wallet]) => wallet);
   if (openerOn(other) && !openerOn(known)) remembered.reverse();
+  // the Ethereum wallets this browser has are pressed from the first screen (one press to the wallet, not two); every other way is one more press on
+  const here = walletProviders().filter((w) => w.chain === 'eth' && w.id !== undefined).slice(0, 3);
+  const herMark = ({ name, logo, icon: own }) => logo ? html`<img src="/brand/wallets/${logo}.svg" alt="" width="22" height="22">` : /^data:image\//.test(own || '') ? html`<img src="${own}" alt="" width="22" height="22">` : icon('g-wallet');
   return html`<div class="opts" id="ws-in">
     ${returning ? html`<div class="ws-view" id="ws-remembered"${choosing ? '' : ' hidden'}>
       ${remembered.map(([method, wallet]) => {
@@ -2512,7 +2517,8 @@ function walletSignIn(known, other) {
       <button class="link ws-passkey" id="ws-other" type="button" aria-controls="ws-entry">Other ways to sign in</button>
     </div>` : ''}
     <div class="ws-view" id="ws-entry"${choosing || providers || help ? ' hidden' : ''}>
-      <button class="btn ws-action" id="ws-connect" type="button">${icon('g-wallet')} Connect a wallet <span aria-hidden="true">›</span></button>
+      ${here.map((w, i) => html`<button class="btn ${i ? 'ghost ' : ''}ws-action" type="button" data-in="eth" data-provider="${w.id}">${herMark(w)} Continue with ${w.name === 'Browser wallet' ? 'your browser wallet' : w.name} <span aria-hidden="true">›</span></button>`)}
+      <button class="btn ${here.length ? 'ghost ' : ''}ws-action" id="ws-connect" type="button">${icon('g-wallet')} ${here.length ? 'Other wallets' : 'Connect a wallet'} <span aria-hidden="true">›</span></button>
       ${pk ? html`<button class="btn ghost ws-action" type="button" data-in="new">${icon('i-key')} Create with a passkey</button>` : ''}
       <div class="ws-import">
         <button class="btn ghost ws-action" type="button" data-in="paste" aria-controls="ws-paste"${importing ? ' hidden' : ''}>${icon('g-import')} Import a Tacit private key</button>
@@ -3127,7 +3133,7 @@ function lockWallet() {
 }
 $('#wallet').onclick = (e) => {
   if (S.key) return acctMenu(!ACM.open, e.detail === 0);
-  openSheet('wallet', e); getUx().catch(() => {});
+  openSheet('wallet', e); warmUx();
 };
 $('#acct-pop').onclick = (e) => {
   const k = e.target.closest('[data-acct]')?.dataset.acct;
@@ -3211,7 +3217,7 @@ function pvReset() {
 }
 function pvAsk(c, chain, root) {
   if (!c.w) {
-    const w = c.w = new Worker('/spx/read-worker.js?cb=c76b1cce', { type: 'module' });
+    const w = c.w = new Worker('/spx/read-worker.js?cb=764a09a0', { type: 'module' });
     w.onmessage = ({ data: m }) => { const t = c.wait.get(m.id); c.wait.delete(m.id); if (t) m.ok ? t.ok(m.rows) : t.no(new Error(m.error)); };
     w.onerror = (e) => { e.preventDefault?.(); if (c.w === w) pvClose(c); };
   }
@@ -3716,7 +3722,7 @@ function openPortfolio(at = null) {
   if (dashId()) return;
   PF.want = Date.now();
   openSheet('wallet');
-  if (!S.key) getUx().catch(() => {});
+  if (!S.key) warmUx();
 }
 function openLink(h) {
   const [head, ...parts] = h.split('/');
@@ -3886,6 +3892,8 @@ const segSub = (name, cur, items) => segSubAll(name, cur, DEPOSITS_PAUSED ? item
 function wireSub(el, name, set) { $$(`[data-${name}]`, el).forEach((b) => b.onclick = () => { if (!running(sheetOf(b))) { set(b.getAttribute(`data-${name}`)); syncLink(); } }); }
 
 const warmPool = (() => { let on = false; return () => { if (on) return; on = true; for (const u of WARM_MODULES) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u })); }; })();
+// The pool code (dozens of files) is fetched once the sheet a press opened has been drawn: asked for inside the press, it held the sheet back.
+const warmUx = () => { requestAnimationFrame(() => setTimeout(() => getUx().catch(() => {}), 0)); };
 const getUx = lazy(async () => {
   warmPool();
   const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=d57f7439'), import('/confidential-deployments.js')]);
@@ -6625,7 +6633,7 @@ function loadHeld(force = false) {
     for (const c of order) { if (S.key?.pubHex !== pub) return; await idle(); await one(c).catch(() => {}); }
   })()];
   const sats = (async () => {
-    const X = await import('/sats/secret.js?cb=166c4812');
+    const X = await import('/sats/secret.js?cb=65b181b9');
     const pw = X.poolWalletFor(priv, 'mainnet'), [all] = await Promise.all([X.poolNotes(pw), Promise.race([withKey((t) => ({ looking: X.syncPendingShields(t, pw) }), pub).then((s) => s.looking).catch(() => {}), new Promise((r) => setTimeout(r, 2500))])]);
     const held = X.livePoolAssets().map((a) => { const v = X.pendingView(all, a.id, pw); return { ...a, value: v.live.filter((n) => strip(n.asset).toLowerCase() === a.id).reduce((t, n) => t + BigInt(n.value), 0n), joining: v.settling, joinLine: X.shieldLine(v.shields), refused: v.refused }; });
     if (S.key?.pubHex === pub) { HELD.sats = held; dashSoon(); }
@@ -8851,7 +8859,7 @@ function chainPct() {
   const y = TACP.yld;
   if (!y || y.young || !(y.apy > 0)) return '';
   const v = y.apy * 100;
-  return v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US');
+  return v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : grp(v);
 }
 setTimeout(chainYieldKick, 0);
 // The Tide Pool's pages (/tac/tide/, /spx/, /pepe/): each slot's yield a year, the figure each page's panel shows (the pair's swap fees over the last 7 days, plus what the
@@ -8859,11 +8867,11 @@ setTimeout(chainYieldKick, 0);
 // story and on the Deposit card's pools. What the pool paid, not a promise. With it, for the Deposit
 // card: what each slot holds (as ETH, half of a pair's liquidity; a slot with no pair in its own units) and the pool's spends so far.
 const TIDEY = { key: 'tacit-tide-yield-v3', ttl: 3 * 3600e3, p: null, v: null, slots: [[4, 'tac', 'TAC', '/tac/tide/'], [1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };      // TAC first: Tacit's own pair
-const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString('en-US'));
+const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : grp(a));
 async function tideYieldLoad() {
-  const [t, l] = await Promise.all([import('/spx/tide.js?cb=8ae8ae6d'), import('/spx/tide-lp.js?cb=9ec69dce')]);
+  const [t, l] = await Promise.all([import('/spx/tide.js?cb=388ab42a'), import('/spx/tide-lp.js?cb=60a610db')]);
   if (!(await t.tideLive().catch(() => false))) return null;
-  const c = t.chainOf(), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), apr = {}, fee = {}, eth = {}, units = {};
+  const c = l.onceReader(t.chainOf()), sel = await t.selectors(), slots = l.slotsOf(t.TIDE), apr = {}, fee = {}, eth = {}, units = {};      // (one look: what the slots share is asked once)
   let ids = TIDEY.slots.map(([id]) => id), spends = 0;
   try { ids = [...new Set([...ids, ...PL.filter((p) => p.at === 'tide').map((p) => p.id)])]; } catch { }      // the Deposit card's pools, declared further down the module
   await Promise.all([...ids.map(async (id) => {
@@ -8892,8 +8900,8 @@ function tideYieldKick() {
   if (TIDEY.p || TIDEY.v || !document.querySelector('#fms, #hero-pl-n, #hx')) return;
   try { const hit = JSON.parse(localStorage.getItem(TIDEY.key) || 'null'); if (hit?.apr && Date.now() - hit.at < TIDEY.ttl) { tideYieldShow(hit); return; } } catch { }
   if (navigator.connection?.saveData) return;
-  const go = () => { TIDEY.p = tideYieldLoad().then(tideYieldShow, () => {}); };
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500);
+  // (held from here on: the page and its card both ask before it is idle, and it is one reading)
+  TIDEY.p = new Promise((go) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500); }).then(tideYieldLoad).then(tideYieldShow, () => {});
 }
 if (hxTidePage()) CHY.p = Promise.resolve();      // the V1 chain's yield and these are figures of the front page's bands, which a Tide Pool page does not show: its panel reads its own slot's
 else setTimeout(tideYieldKick, 0);
@@ -11250,8 +11258,8 @@ function paintNums(p) {
   const els = $$('[data-nums]');
   for (const el of els) el.hidden = !p?.v;
   if (!p?.v) return;
-  for (const b of $$('[data-num]')) { const all = b.dataset.num === 'tx' ? txAll() : 0; b.textContent = all > 0 ? (TX_SHOWN = all.toLocaleString('en-US')) : p.v[b.dataset.num] ?? '—'; countUp(b); }
-  (window.requestIdleCallback || setTimeout)(() => { const asOf = `As of ${dfmt(new Date(p.at), { dateStyle: 'medium', timeStyle: 'short' })}`; for (const el of els) el.title = asOf; });
+  for (const b of $$('[data-num]')) { const all = b.dataset.num === 'tx' ? txAll() : 0; b.textContent = all > 0 ? (TX_SHOWN = grp(all)) : p.v[b.dataset.num] ?? '—'; countUp(b); }
+  (window.requestIdleCallback || setTimeout)(() => { const at = new Date(p.at), two = (n) => String(n).padStart(2, '0'), asOf = `As of ${dayFmt(p.at / 1000)}, ${two(at.getHours())}:${two(at.getMinutes())}`; for (const el of els) el.title = asOf; });
 }
 const LEADER = new Map();
 const leaderState = (base) => {
@@ -11296,10 +11304,10 @@ async function loadNums() {
     const was = v.txp || {}, now = { link: Number(r.link.settles) || 0, chain: onChain, beta, alpha, evm: Number(evm?.moves) || 0, tide: Number(TIDEY.v?.spends) || 0 };
     for (const k of Object.keys(now)) now[k] = Math.max(now[k], was[k] || 0);
     v.txp = now;
-    v.tx = Object.values(now).reduce((a, b) => a + b, 0).toLocaleString('en-US');
+    v.tx = grp(Object.values(now).reduce((a, b) => a + b, 0));
   }
   if (r.btc) v.cusd = fmt(r.btc.borrowed, 8, 0);
-  if (r.pts) v.pts = Number(r.pts.participants).toLocaleString('en-US') + (r.pts.full ? '+' : '');
+  if (r.pts) v.pts = grp(Number(r.pts.participants)) + (r.pts.full ? '+' : '');
   const p = { at: r.at, v };
   store.set(NUMS_KEY, p);
   paintNums(p);
@@ -11308,7 +11316,7 @@ async function loadNums() {
 const refreshNums = () => !$('[data-nums]') ? Promise.resolve() : loadNums().catch(() => { if (!store.get(NUMS_KEY)) paintNums(null); });
 if (!TACP.on && !hxSpxPage()) { if (store.get(NUMS_KEY)) paintNums(store.get(NUMS_KEY)); refreshNums(); }
 
-const TAPE = { key: '' };
+const TAPE = { key: '', near: false };
 const RECENT = { p: null, at: 0 };
 function readRecent() {
   if (RECENT.p && Date.now() - RECENT.at < 60e3) return RECENT.p;
@@ -11387,7 +11395,7 @@ function paintTape(d, rec, extra = []) {
   if (half > 0 && half < strip) fill(Math.ceil(strip / half));
   run.style.setProperty('--tape-s', `${Math.max(60, Math.round(run.scrollWidth / 2 / 24))}s`);
 }
-const refreshTape = () => !$('#tape') || document.documentElement.dataset.page ? Promise.resolve() : Promise.all([readStats().catch(() => null), readRecent(), readTapeExtra().catch(() => [])]).then(([d, rec, extra]) => paintTape(d, rec, extra)).catch(() => {});
+const refreshTape = () => !TAPE.near || !$('#tape') || document.documentElement.dataset.page ? Promise.resolve() : Promise.all([readStats().catch(() => null), readRecent(), readTapeExtra().catch(() => [])]).then(([d, rec, extra]) => paintTape(d, rec, extra)).catch(() => {});
 
 // The front page's card opens on Deposit: one amount, and the pools it can go into. Starfish, the V2 pool, takes ETH, TAC, DAI and wstETH (and dollars zapped into
 // DAI in the same transaction); the Tide Pool takes SPX/ETH and PEPE/ETH liquidity, each on its own page. The card picks the pool and the amount and says what each
@@ -11441,9 +11449,9 @@ function plStats() {
   return { by, sums, all: sums.sf + sums.tide + old, spends: txAll() };
 }
 const plGain = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
-const plApr = (a) => (a < 0.1 ? '<0.1%' : a < 10 ? `${a.toFixed(1)}%` : `${Math.round(a).toLocaleString('en-US')}%`);
+const plApr = (a) => (a < 0.1 ? '<0.1%' : a < 10 ? `${a.toFixed(1)}%` : `${grp(a)}%`);
 const plChip = (p, s) => (p.at === 'sf' ? (s?.gain ? `+${plGain(s.gain)}` : '') : s?.apr ? `${plApr(s.apr)} a year` : '');      // Starfish: gained since it opened; the Tide Pool: yield a year
-const plSum = (st) => [st.all >= 1000 ? `${usdK(st.all)} in the pools` : '', st.spends > 0 ? `${st.spends.toLocaleString('en-US')} private transactions` : ''].filter(Boolean);
+const plSum = (st) => [st.all >= 1000 ? `${usdK(st.all)} in the pools` : '', st.spends > 0 ? `${grp(st.spends)} private transactions` : ''].filter(Boolean);
 // What is known of each pool, in the card's words. A figure not read yet is the one this browser last read (tile.js keeps it six hours), or it is left out, never guessed;
 // and a tab's total waits for all of its pools, so it is not first shown short of one.
 let FIGS_KEPT = '';
@@ -11476,7 +11484,7 @@ function sfPaint() {
 // the amount in dollars, under it: a coin the page has no price for (SPX, PEPE) shows none
 function sfWorth() {
   const usd = Number(HX.sfAmt) * plUsd()[plPay()[0]];
-  sfPut($('#sf-usd'), usd > 0 ? `≈ $${usd >= 1000 ? Math.round(usd).toLocaleString('en-US') : usd.toFixed(2)}` : '');
+  sfPut($('#sf-usd'), usd > 0 ? `≈ $${usd >= 1000 ? grp(usd) : usd.toFixed(2)}` : '');
 }
 // The first screen's rows under its buttons are in the page (each opens the card on its pool); the figures are written here: the two under them, and the farm's yield.
 function plHero() {
@@ -11487,7 +11495,7 @@ function plHero() {
     if (t && n.textContent !== t) n.textContent = t;
     if (usd && st.all >= 1000) { usd.textContent = usdK(st.all); usd.parentElement.hidden = false; }
     // a source that answered after the "right now" count was written (the Tide Pool's) is added there too: one figure in both places
-    const tx = st.spends > 0 ? st.spends.toLocaleString('en-US') : '';
+    const tx = st.spends > 0 ? grp(st.spends) : '';
     if (tx && TX_SHOWN && tx !== TX_SHOWN) { TX_SHOWN = tx; for (const b of $$('[data-num="tx"]')) b.textContent = tx; }
     // the farm's row stands from the first paint, so nothing moves when its rate is read, and goes only when the season says the farm is over
     const f = heroFarm(), row = $('#hero-farm');
@@ -15880,7 +15888,7 @@ function hxPromoLeave() {
 function hxRemember() {
   if (!HX.recalled || SWC.promo === 'shown') return;
   const was = HX.placeAuto || HX;
-  try { localStorage.setItem(HX_MEM, JSON.stringify({ tab: HX.tab, flow: HX.flow, sfa: HX.sfa, sfp: HX.sfp, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick })); } catch { }
+  try { const now = JSON.stringify({ tab: HX.tab, flow: HX.flow, sfa: HX.sfa, sfp: HX.sfp, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick }); if (now !== HX.kept) localStorage.setItem(HX_MEM, HX.kept = now); } catch { }      // (what is there already is not written again)
   hxUrl();
 }
 const HX_QK = ['from', 'to', 'amt', 'private', 'from-at', 'to-at', 'pool'];
@@ -15915,7 +15923,7 @@ function hxRememberAmt() { try { sessionStorage.setItem(HX_AMT, JSON.stringify({
 function hxRecall() {
   HX.recalled = true;
   try {
-    const m = JSON.parse(localStorage.getItem(HX_MEM) || 'null');
+    const m = JSON.parse((HX.kept = localStorage.getItem(HX_MEM)) || 'null');
     if (m && typeof m === 'object') {
       if (HX_TABS.some(([k]) => k === m.tab) || (m.tab === 'starfish' && !DEPOSITS_PAUSED && !SPXP)) HX.tab = m.tab;
       HX.flow = HX.tab === 'starfish' ? 'shield' : HX.tab === 'swap' && ['shield', 'withdraw'].includes(m.flow) ? m.flow : null;
@@ -15995,7 +16003,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=315975ea').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=0980bba2').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -17027,7 +17035,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=98e68589')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=4cd3a635')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
@@ -17086,7 +17094,11 @@ if ($('#hx-body') && !hxShut()) {
 paintHx();
 if (TILE.live && HX.tab === 'starfish' && TILE.then) setTimeout(() => { if (TILE.then === 'withdraw') hxPickTab('withdraw'); else if (TILE.then === 'v1') hxV1Go(); else $('.coin[data-pk="sf-coin"]')?.click(); });
 paintHints();
-if (!TACP.on) refreshTape();
+// the tape stands under the story: its three reads, and its drawing, wait until the reader comes within a few screens of it
+if ($('#tape')) {
+  const near = () => { TAPE.near = true; if (!TACP.on) refreshTape(); }, at = $('#tape').closest('section') || $('#tape').parentElement;
+  if ('IntersectionObserver' in window) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); near(); } }, { rootMargin: '2400px 0px' }); io.observe(at); } else near();
+}
 loadTacPrice().catch(() => {});
 if ('IntersectionObserver' in window) { const io = new IntersectionObserver((es) => { for (const e of es) e.target.classList.toggle('rest', !e.isIntersecting); }); for (const el of $$('.tape, .wd, .tc-stage')) io.observe(el); }
 {
@@ -17291,7 +17303,7 @@ if (poolV2Enabled()) {
 // with its SPX/ETH and SPX/TAC liquidity and farm positions, moved in one press into the Tide Pool's SPX/ETH slot. The V1 steps are this page's own
 // (exitPosition, stepTakeOut, and a whole-note withdrawal through proveOr), each paid to a deposit box of the sign-in's Tide Pool keys (its v2 root,
 // as pool v2 takes it); the module holds the Tide Pool side. Drawn again when the sign-in changes.
-if (SPXP) import('/spx/tide.js?cb=8ae8ae6d').then(async (m) => {
+if (SPXP) import('/spx/tide.js?cb=388ab42a').then(async (m) => {
   tideCode().catch(() => {});      // on its way while the pool is asked
   // The panels open by themselves once the Tide Pool is on mainnet: its address is asked of Ethereum (through the private route) when the page opens and every 90 seconds
   // after, and until it has code and answers, nothing new is drawn (a browser with localStorage "tacit-tide" = "1" sees the move's plan alone).
@@ -17309,7 +17321,7 @@ if (SPXP) import('/spx/tide.js?cb=8ae8ae6d').then(async (m) => {
   }
 }).catch(() => {});
 // what the panel is made of: the sign-in's root, and the Join and Leave panel (null when it did not load: asked again when it is drawn)
-function tideCode() { return Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=f89b37dd').catch(() => null)]); }
+function tideCode() { return Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=4daf85bc').catch(() => null)]); }
 async function startTide(m) {
   if (TIDE_P.started) return;
   TIDE_P.started = true;
@@ -17368,7 +17380,7 @@ async function startTide(m) {
   let shownFor;
   // Join and Leave (any holder, not only V1): drawn once the pool is on chain
   let lpMount = ui?.mountTideLp || null;
-  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=f89b37dd')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: SPX/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for SPX.' }, lead: 'Pay in ETH or SPX: it becomes SPX/ETH liquidity, made private. It earns twice, from the pair\'s swap fees and from the pool\'s own fees on every spend and exit.' }); };
+  TIDE_P.lp = async () => { if (!m.deployed()) return; lpMount ||= (await import('/spx/tide-lp-ui.js?cb=4daf85bc')).mountTideLp; lpMount(lpPanel, host, { head: { tag: '// TIDE POOL :: SPX/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for SPX.' }, lead: 'Pay in ETH or SPX: it becomes SPX/ETH liquidity, made private. It earns twice, from the pair\'s swap fees and from the pool\'s own fees on every spend and exit.' }); };
   TIDE_P.look = () => { const k = `${S.key?.pubHex ?? ''}`; if (k !== shownFor) { shownFor = k; say(st, ''); } m.mountTide(panel, host); TIDE_P.lp().catch(() => {}); };
   TIDE_P.look();
   // drawn first, then put in the held place in one step, so nothing on the page moves twice
@@ -17378,7 +17390,7 @@ async function startTide(m) {
 // The PEPE page (/pepe/): the Tide Pool's PEPE/ETH slot is the page's one action, drawn by the same panel as /spx/ (/spx/tide-lp-ui.js, slot 2) in the hero's
 // place for it (#pepe-hold), once the Tide Pool is on mainnet (asked of Ethereum through the private route now and every 90 seconds until it is). No V1 tile
 // (its styles hide it) and no move from V1. Drawn again when the sign-in changes.
-if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=8ae8ae6d').then(async (m) => {
+if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=388ab42a').then(async (m) => {
   tideCode().catch(() => {});      // on its way while the pool is asked
   let started = false;
   const start = async () => {
@@ -17401,7 +17413,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=8a
 // The TAC Tide Pool page (/tac/tide/): the Tide Pool's TAC/ETH slot (slot 4: liquidity of Tacit's own Precision pool) is the page's one action, drawn by the same panel as
 // /spx/ and /pepe/ (/spx/tide-lp-ui.js) in the hero's place for it (#tac-tide-hold), once the Tide Pool is on mainnet (asked of Ethereum through the private route now and
 // every 90 seconds until it is). No V1 tile (its styles hide it) and no move from V1. Drawn again when the sign-in changes.
-if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?cb=8ae8ae6d').then(async (m) => {
+if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?cb=388ab42a').then(async (m) => {
   tideCode().catch(() => {});      // on its way while the pool is asked
   let started = false;
   const start = async () => {
@@ -17423,7 +17435,7 @@ if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?c
 }).catch(() => {});
 // The BOLD page (/bold/, bold/bold.js): BOLD in the Tide Pool's BOLD slot, entered and taken out directly. This page hands it the sign-in: its Tide Pool keys (the v2 root,
 // as pool v2 takes it) and the connected Ethereum wallet. Drawn again when the sign-in changes.
-if (document.documentElement.dataset.page === 'bold') import('/bold/bold.js?cb=94aebcb1').then(async (m) => {
+if (document.documentElement.dataset.page === 'bold') import('/bold/bold.js?cb=c22352e5').then(async (m) => {
   const [r, cr] = await Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js')]);
   const root = document.getElementById('bold-tide');
   if (!root) return;
