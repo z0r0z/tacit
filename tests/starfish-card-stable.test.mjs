@@ -96,7 +96,7 @@ t('choosing USDC lands DAI, shows the coin, the toggle and the swap quote with t
   type('100');
   await eventually(() => {
     const text = $('sfc-line')?.textContent ?? document.body.textContent;
-    assert.match(text, /You pay at most 10\d(\.\d+)? USDC/);
+    assert.match(text, /You pay\s*≈ 10\d(\.\d+)? USDC/);
     assert.match(text, /100 DAI lands private/);
     assert.match(text, /Fee .* DAI, added on top/);
     assert.match(text, /Price 1 USDC ≈ 0\.99\d+ DAI/);

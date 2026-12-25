@@ -252,7 +252,7 @@ test('DAI paid in USDC, sent and then refused by Ethereum: the row and its figur
   click(document.querySelector('#sf-card [data-asset="usdc"]'));
   click(document.querySelector('#sf-card [data-smode="out"]'));   // the 100 is what is had: the USDC follows
   type('100');
-  await eventually(() => assert.match($('sfc-line').textContent, /You pay at most 100\.\d+ USDC/), 20000);
+  await eventually(() => assert.match($('sfc-line').textContent, /You pay\s*≈ 100\.\d+ USDC/), 20000);
   const d = await start('100');
   await eventually(() => assert.equal(rows().length, 2));
   const li = rows()[1];

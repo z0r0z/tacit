@@ -739,6 +739,8 @@ const stablePay = () => (S.tab === 'deposit' && S.asset.id === 3 && !S.move && S
 const stablePaid = () => { const p = stablePay(), n = typed(); return p && n != null ? n * 10n ** BigInt(p.decimals) / 100_000_000n : null; };
 const stableKey = () => { const p = stablePay(); return p ? `${p.key}:${S.stableIn}:${typed()}:${withFee(typed() ?? 0n)}` : ''; };
 const STABLE_CUSHION = 50n;   // the wallet's 0.5% on the swap, in basis points
+// What a swap costs is an estimate here: the wallet sizes it a little over this (its reserve, its ceiling) and asks about the most it can cost.
+const PAY_TIP = 'An estimate. You confirm the most it can cost before anything is signed.';
 const payText = (pay, p) => (Number(pay) / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
 // The DAI (wei) an amount of the pay coin buys now: the zap's own Curve view for USDC and USDT, USDS at par, as the wallet sizes it.
 async function stableOut(p, amountIn) {
@@ -786,7 +788,7 @@ function stableLine(n, v, f) {
     const land = depositEstimate(q.out * (10_000n - STABLE_CUSHION) / 10_000n / 10_000_000_000n, f, false);
     return [['You get', land ? `\u2248 ${about(land)} DAI private` : 'too small after the fee', `You pay exactly ${payText(q.pay, p)} ${p.symbol} + gas. What lands is after the node fee and the 0.1% exit fee.`], price, ['Fee', `${feeText(v)} DAI`], lands()];
   }
-  return [['You pay', `at most ${payText(q.pay, p)} ${p.symbol} + gas`], price, ['Fee', `${feeText(v)} DAI, added on top`], lands(`${fmt(n)} DAI lands private`)];
+  return [['You pay', `\u2248 ${payText(q.pay, p)} ${p.symbol} + gas`, PAY_TIP], price, ['Fee', `${feeText(v)} DAI, added on top`], lands(`${fmt(n)} DAI lands private`)];
 }
 // Withdraw as: a stablecoin for DAI, plain ETH for wstETH (Uniswap's wstETH/WETH pool, unwrapped on the way out).
 // The wallet's route keys: 'eth' takes DAI to ETH, 'wsteth-eth' wstETH to ETH; `from` names the coin a thin pool leaves you with.
@@ -958,7 +960,7 @@ function swapLine() {
   if (S.swap?.key !== swapKey()) return 'Getting the ETH price\u2026';
   if (!S.swap.max) return 'No ETH price for this amount right now';
   const up = (S.swap.max + 99_999_999_999_999n) / 100_000_000_000_000n;
-  return `at most ${up / 10_000n}.${String(up % 10_000n).padStart(4, '0')} ETH + gas`;
+  return `\u2248 ${up / 10_000n}.${String(up % 10_000n).padStart(4, '0')} ETH + gas`;
 }
 // What was typed, read kindly: a comma as the decimal point, ".5" as 0.5 and "5." as 5.
 const amtText = () => $('sfc-amt').value.trim().replace(',', '.').replace(/^\./, '0.').replace(/\.$/, '');
@@ -1043,7 +1045,7 @@ function line() {
   if (S.tab === 'deposit') {
     // The fee quote does not include the room for a change in the share price.
     const change = ['Any change', 'back to your wallet', `A small reserve covers pool rate changes. When your deposit lands, any unused ${a.symbol} goes back to your Ethereum address as a refund or credit.`];
-    if (swapping()) return [['You pay', swapLine()], change, ['Fee', `${feeText(v)} ${a.symbol}, added on top`], lands(`${fmt(n)} ${a.symbol} lands private`, late)];
+    if (swapping()) return [['You pay', swapLine(), S.swap?.max ? PAY_TIP : ''], change, ['Fee', `${feeText(v)} ${a.symbol}, added on top`], lands(`${fmt(n)} ${a.symbol} lands private`, late)];
     if (n <= v) return `${feePart}, taken from the deposit`;
     return [privateValue(n, f, a.symbol), change, ['Fee', `${feeText(v)} ${a.symbol}`], lands()];
   }
