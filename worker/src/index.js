@@ -4327,7 +4327,9 @@ async function handleProverBoard(req, env, url, cors) {
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const claimPath = url.pathname === '/prover/community/claim', beatPath = url.pathname === '/prover/community/beat';
     const resultPath = !beatPath && !claimPath;
-    const rl = await (resultPath ? proveRateLimit : pollRateLimit)(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
+    // A held claim asked again by the server itself (server/claim-hold.mjs) is not charged: the machine's own request was.
+    const again = claimPath && req[Symbol.for('tacit.claim-held-again')] === true;
+    const rl = again ? { ok: true } : await (resultPath ? proveRateLimit : pollRateLimit)(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
     if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many asks, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     const worker = { name: `c-${b.miner.toLowerCase()}`, classes: ['public'], community: true, client: clientOf(queueSender(ip) || ip, env) };
     try {

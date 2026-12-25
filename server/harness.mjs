@@ -15,7 +15,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
 import { makeGuard, isMicro, snapshot, replay, replayConditional } from './guard.mjs';
-import { makeClaimHold, markIn } from './claim-hold.mjs';
+import { makeClaimHold, markIn, HELD_AGAIN } from './claim-hold.mjs';
 import { makeDiskGuard } from './disk-guard.mjs';
 import { ipBucket } from '../worker/src/ip-bucket.js';
 import { workerOf } from '../worker/src/prover-board.js';
@@ -438,7 +438,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
         if (!nodeRes.writableEnded) nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
       };
       // A poll that may be held has its body read whole first (a few hundred bytes), so the same request can be put to the worker again while it is held.
-      const held = direct && holds.takes(nodeReq.method, nodeReq.url);
+      const held = direct && holds.takes(nodeReq.method, nodeReq.url, nodeReq.headers['user-agent']);
       let body = null;
       if (held) {
         body = await readBody(nodeReq, bodyLimit);
@@ -454,15 +454,19 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       try {
         const counted = (fn) => (kvStats ? kvStats.run(`${nodeReq.method} ${kvStats.shapeOfPath(nodeReq.url)}`, fn) : fn());
         if (held) {
-          // Each ask is the request as it came, built again from the body that was read: to the worker it is the machine asking again.
-          const once = async () => snapshot(await counted(() => workerModule.fetch(toWebRequest(nodeReq, env, body), env, ctxFactory.makeCtx())));
+          // Each ask is the request as it came, built again from the body that was read: to the worker it is the machine asking again. The later ones are marked.
+          const once = async (again = false) => snapshot(await counted(() => {
+            const ask = toWebRequest(nodeReq, env, body);
+            if (again) ask[HELD_AGAIN] = true;
+            return workerModule.fetch(ask, env, ctxFactory.makeCtx());
+          }));
           const first = await once();
           adm.done();   // a place among the polls in flight is for an ask being answered, not for a request that waits
           // a claim is a few hundred bytes: a larger one is answered as it comes, so that what waits never keeps much
           const ans = body.length > HOLD_BODY_MAX ? first : await holds.hold(nodeRes, first, async () => {
             const turn = guard.admit(nodeReq.method, nodeReq.url);
             if (!turn.ok) return null;   // the service is behind: this ask is not made, as a machine told to come back later would not make it
-            try { return await once(); } finally { turn.done(); }
+            try { return await once(true); } finally { turn.done(); }
           });
           if (!ans) return;   // the client went away while its poll was held
           resp = replay(ans);

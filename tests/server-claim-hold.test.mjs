@@ -57,8 +57,10 @@ await test('off by default: no request is taken and an idle answer goes straight
 
 await test('only the fleet\'s claim is taken: not its other polls, not a token worker\'s claim, not a GET', () => {
   const h = makeClaimHold({ env: ON });
-  assert.equal(h.takes('POST', '/prover/community/claim'), true); assert.equal(h.takes('POST', '/prover/community/claim?x=1'), true);
-  for (const [m, u] of [['GET', '/prover/community/claim'], ['OPTIONS', '/prover/community/claim'], ['POST', '/prover/claim'], ['POST', '/prover/community/beat'], ['POST', '/prover/community/result'], ['POST', '/prover/pool/lease'], ['POST', '/prover/community/claim/x']]) assert.equal(h.takes(m, u), false, `${m} ${u}`);
+  assert.equal(h.takes('POST', '/prover/community/claim', 'tacit-fleet/1'), true); assert.equal(h.takes('POST', '/prover/community/claim?x=1', 'ureq/2.12.1'), true);
+  for (const agent of ['', undefined, 'curl/8.4.0', 'node', 'python-requests/2.31', 'my-tacit-fleet/1']) assert.equal(h.takes('POST', '/prover/community/claim', agent), false, `not held: ${agent}`);
+  assert.equal(makeClaimHold({ env: { ...ON, CLAIM_HOLD_AGENTS: 'mine/' } }).takes('POST', '/prover/community/claim', 'mine/2'), true);
+  for (const [m, u] of [['GET', '/prover/community/claim'], ['OPTIONS', '/prover/community/claim'], ['POST', '/prover/claim'], ['POST', '/prover/community/beat'], ['POST', '/prover/community/result'], ['POST', '/prover/pool/lease'], ['POST', '/prover/community/claim/x']]) assert.equal(h.takes(m, u, 'tacit-fleet/1'), false, `${m} ${u}`);
 });
 
 await test('held to the deadline: the worker is asked every four seconds, the last ask is at the deadline, and the machine gets the last empty answer', async () => {
@@ -74,7 +76,7 @@ await test('held to the deadline: the worker is asked every four seconds, the la
 await test('a hold that is not a whole number of asks ends on time with one last ask', async () => {
   const c = handClock(), h = makeClaimHold({ env: { ...ON, CLAIM_HOLD_MS: '10000' }, now: c.now, timers: c.timers, random: () => 0 });
   const at = []; const p = h.hold(res(), IDLE(), async () => { at.push(c.now() - 1_000_000); return IDLE(); });
-  await c.advance(10_000); assert.equal(isIdle(await p), true); assert.deepEqual(at, [4000, 8000, 10000]);
+  await c.advance(8000); assert.equal(isIdle(await p), true); assert.deepEqual(at, [4000, 8000]);   // a hold is a whole number of asks: none sooner than the pace
 });
 
 await test('a job goes back at the ask that finds it, and nothing more is asked', async () => {
@@ -148,12 +150,12 @@ await test('the hold is at most 30 s whatever is asked for (the fleet\'s client 
   assert.deepEqual([s.holdMs, s.askMs], [30_000, 250]);
 });
 
-await test('each hold and each wait between asks is cut by a random part, up to a quarter of the hold and a seventh of the wait', async () => {
+await test('the pace and the number of asks of each hold vary by a random part, the pace only upwards', async () => {
   const c = handClock(), h = makeClaimHold({ env: ON, now: c.now, timers: c.timers, random: () => 1 });
-  const at = [], start = c.now(); let done = null;
-  const p = h.hold(res(), IDLE(), async () => { at.push(c.now() - start); return IDLE(); }).then((a) => { done = a; });
-  await c.advance(14_999); assert.equal(done, null); await c.advance(1); await p;
-  assert.deepEqual(at.map(Math.round), [3400, 6800, 10200, 13600, 15000]);
+  const at = [], begun = c.now(); let done = null;
+  const p = h.hold(res(), IDLE(), async () => { at.push(Math.round(c.now() - begun)); return IDLE(); }).then((a) => { done = a; });
+  await c.advance(13_199); assert.equal(done, null); await c.advance(2); await p;
+  assert.deepEqual(at, [4400, 8800, 13200]);
 });
 
 await test('shutdown answers the held polls over a short spread, not all in one instant', async () => {
@@ -162,15 +164,9 @@ await test('shutdown answers the held polls over a short spread, not all in one 
   let answered = 0;
   for (let i = 0; i < 5; i++) h.hold(res(), IDLE(), async () => IDLE()).then(() => { answered++; });
   await c.advance(1000); letting = true; h.release(); letting = false;
-  await c.advance(149); assert.equal(answered, 0); await c.advance(1); assert.equal(answered, 1);
-  await c.advance(600); assert.equal(answered, 3); await c.advance(750); assert.equal(answered, 5);
+  await c.advance(499); assert.equal(answered, 0); await c.advance(1); assert.equal(answered, 1);
+  await c.advance(2000); assert.equal(answered, 3); await c.advance(2000); assert.equal(answered, 5);
   assert.equal(h.state().open, 0);
-});
-
-await test('asks paced faster than the route allows one address are said aloud', () => {
-  const said = []; const log = (m) => said.push(m);
-  makeClaimHold({ env: { CLAIM_HOLD_MS: '20000' }, log }); assert.equal(said.length, 0);
-  makeClaimHold({ env: { CLAIM_HOLD_MS: '20000', CLAIM_HOLD_ASK_MS: '1000' }, log }); assert.match(said.join(), /429/);
 });
 
 // --- only the newest process holds -------------------------------------------------------------
@@ -233,7 +229,7 @@ async function serve(extra = {}, { sealed = null, driver = createMemDriver() } =
   const asks = []; const w = { give: () => null };
   const worker = { fetch: async (req) => {
     const body = await req.text();
-    const ask = { path: new URL(req.url).pathname, body, ip: req.headers.get('CF-Connecting-IP'), ua: req.headers.get('user-agent'), type: req.headers.get('content-type'), at: Date.now() };
+    const ask = { path: new URL(req.url).pathname, body, ip: req.headers.get('CF-Connecting-IP'), ua: req.headers.get('user-agent'), type: req.headers.get('content-type'), at: Date.now(), again: req[Symbol.for('tacit.claim-held-again')] === true };
     asks.push(ask);
     const ans = w.give(ask, asks.length);
     if (ans instanceof Response) return ans;
@@ -243,7 +239,7 @@ async function serve(extra = {}, { sealed = null, driver = createMemDriver() } =
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   await server.claimHold.ready; await sleep(30);
   const base = `http://127.0.0.1:${server.address().port}`;
-  const claim = (name = 'm1', init = {}) => fetch(`${base}/prover/community/claim`, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'fleet/1', ...(init.headers || {}) }, body: JSON.stringify({ worker: name, programs: ['confidential'] }), signal: init.signal });
+  const claim = (name = 'm1', init = {}) => fetch(`${base}/prover/community/claim`, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'tacit-fleet/1', ...(init.headers || {}) }, body: JSON.stringify({ worker: name, programs: ['confidential'] }), signal: init.signal });
   const close = async () => { server.claimHold.release(); server.closeAllConnections?.(); await new Promise((r) => server.close(r)); };
   return { server, base, asks, w, claim, close };
 }
@@ -257,9 +253,25 @@ await test('through the real server: an idle claim is held, the worker is asked 
   assert.deepEqual([s.server.claimHold.state().held, s.server.claimHold.state().idle, s.server.claimHold.state().asks], [1, 1, s.asks.length - 1]);
   const one = s.asks[0];
   for (const a of s.asks) assert.deepEqual([a.path, a.body, a.ip, a.ua, a.type], [one.path, one.body, one.ip, one.ua, one.type]);
+  assert.deepEqual(s.asks.map((a) => a.again), s.asks.map((_, i) => i > 0), 'the asks made again are marked, the machine\'s own is not');
   assert.equal(one.body, '{"worker":"m1","programs":["confidential"]}'); assert.ok(one.ip);
   const gaps = s.asks.slice(1).map((a, i) => a.at - s.asks[i].at); assert.ok(gaps.slice(0, -1).every((g) => g >= 200), `the pace: ${gaps}`);   // (the last ask is at the deadline, so it may come sooner)
   await s.close();
+});
+
+await test('through the real server and the real route: a held machine that asks again at once is never refused, its limiter charged for its own asks only', async () => {
+  const { default: real, _pollBucketsClear } = await import('../worker/src/index.js');
+  _pollBucketsClear();
+  const driver = createMemDriver();
+  const env = { ...buildEnv(driver), CLAIM_HOLD_MS: '1000', CLAIM_HOLD_ASK_MS: '250', CLAIM_HOLD_WARM_MS: '0', CLAIM_HOLD_WATCH_MS: '100', SHED_LAG_MS: '100000' };
+  const server = createTacitServer({ workerModule: real, env, driver, ctxFactory: createCtxFactory(), sealed: null });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  await server.claimHold.ready; await sleep(30);
+  const claim = () => fetch(`http://127.0.0.1:${server.address().port}/prover/community/claim`, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'tacit-fleet/1' }, body: JSON.stringify({ miner: '0x' + '1'.repeat(40) }) });
+  // no pause between a machine's asks: with the asks made again charged too, the allowance of twenty was gone after a few holds
+  for (let i = 1; i <= 9; i++) { const r = await claim(), text = await r.text(); assert.deepEqual([i, r.status, text], [i, 200, '{}']); }
+  assert.ok(server.claimHold.state().asks >= 18, `asked again ${server.claimHold.state().asks} times`);
+  server.claimHold.release(); server.closeAllConnections?.(); await new Promise((r) => server.close(r));
 });
 
 await test('through the real server: a job that appears while a claim is held goes back at the next ask', async () => {
@@ -353,7 +365,7 @@ await test('a client that goes away in the middle of its body gives its place am
   const port = s.server.address().port;
   const cut = () => new Promise((resolve) => {
     const c = net.connect(port, '127.0.0.1', () => {
-      c.write('POST /prover/community/claim HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"worker":"a"');
+      c.write('POST /prover/community/claim HTTP/1.1\r\nHost: x\r\nUser-Agent: tacit-fleet/1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"worker":"a"');
       setTimeout(() => { c.destroy(); resolve(); }, 20);
     });
     c.on('error', () => resolve());
@@ -369,12 +381,22 @@ await test('the same for a held poll\'s body, which is read whole before the wor
   const s = await serve();
   const port = s.server.address().port;
   for (let i = 0; i < 80; i++) await new Promise((resolve) => {
-    const c = net.connect(port, '127.0.0.1', () => { c.write('POST /prover/community/claim HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{"w'); setTimeout(() => { c.destroy(); resolve(); }, 10); });
+    const c = net.connect(port, '127.0.0.1', () => { c.write('POST /prover/community/claim HTTP/1.1\r\nHost: x\r\nUser-Agent: tacit-fleet/1\r\nContent-Length: 100\r\n\r\n{"w'); setTimeout(() => { c.destroy(); resolve(); }, 10); });
     c.on('error', () => resolve());
   });
   await sleep(200); assert.equal(s.asks.length, 0, 'the worker was never asked for half a request');
   s.w.give = () => ({ jobId: 'j1' });
   const r = await s.claim('after'); assert.equal(r.status, 200); assert.deepEqual(await r.json(), { job: { jobId: 'j1' } });
+  await s.close();
+});
+
+await test('a client not known to wait is answered as it comes and never held: some give a request five seconds', async () => {
+  const s = await serve();
+  for (const ua of ['', 'curl/8.4.0', 'python-requests/2.31']) {
+    const t = Date.now(), r = await s.claim('x', { headers: { 'user-agent': ua } });
+    assert.equal(r.status, 200); assert.equal(await r.text(), '{}'); assert.ok(Date.now() - t < 700, `${ua}: took ${Date.now() - t}`);
+  }
+  assert.equal(s.asks.length, 3); assert.equal(s.server.claimHold.state().held, 0);
   await s.close();
 });
 
