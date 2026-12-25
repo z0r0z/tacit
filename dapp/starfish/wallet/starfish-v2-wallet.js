@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT, POST_UNCERTAIN, forceOutstanding, canReviewPost,
-} from '/starfish/wallet/starfish-v2.js?cb=8cd72e46';
+} from '/starfish/wallet/starfish-v2.js?cb=5e334625';
 import { addRow, commitRows, dropRow, markNotMade, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=21935999';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
@@ -1175,12 +1175,12 @@ function resendGuard(short, record, unsaved = false) {
   };
 }
 // What a send the leader took leaves cleared on its row.
-const TAKEN = { leader: null, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0 };
+const TAKEN = { leader: null, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0, posting: false, unanswered: false };
 // A spend the leader refuses when it is sent again stays saved (a later leader may take it, or it can be posted), is tried ever less often (a minute,
 // doubling to an hour), and is not shown as in line meanwhile (`standing`).
 function keepRefused(short, record, e) {
   const refusals = Number(record.refusals || 0) + 1, at = Date.now();
-  pendingPut(short, pendingInfo({ ...record, leader: null, refusals, refusedAt: at, retryAt: at + Math.min(60_000 * 2 ** (refusals - 1), 3_600_000) }, { status: 'refused', id: record.id, error: String(e.nodeReason || e.message || '').slice(0, 240) }));
+  pendingPut(short, pendingInfo({ ...record, leader: null, posting: false, unanswered: false, refusals, refusedAt: at, retryAt: at + Math.min(60_000 * 2 ** (refusals - 1), 3_600_000) }, { status: 'refused', id: record.id, error: String(e.nodeReason || e.message || '').slice(0, 240) }));
 }
 /// Sends a kept spend again. -> the leader's answer, or null after a failure that passes (the row records it, with when to try next); a refusal throws.
 async function resendRow(short, record, current) {
@@ -1465,6 +1465,16 @@ async function reconcilePending(wallet, options = {}) {
       record = { ...live, short };
     }
     if (String(record.id).startsWith('local:')) {
+      const at = options.now ?? Date.now();
+      if (!frozen && record.kind === 'send' && record.status === 'unsent' && record.posting === true && record.unanswered === true &&
+          !record.direct && !record.repeatSwap && !forceOutstanding(record) && !needsReview(short, record) &&
+          record.payload && at >= record.acceptedAt && at - record.acceptedAt < POST_WINDOW_MS &&
+          canRetry(short, record, at)) {
+        options.onStage?.('retrying', record);
+        const current = await repost(short, record, at);
+        if (current) out.push(current);
+        continue;
+      }
       out.push(recoveryInfo(short, record));
       continue;
     }   // never accepted by a leader: kept for "Force this spend"
@@ -1623,6 +1633,33 @@ async function reconcilePending(wallet, options = {}) {
   // (not kept with the row: whether the chain is frozen is the chain's, read again each pass)
   return out.map((x) => ({ ...heldPost(wallet, short, x), frozen }));
 }
+/// Sends a cut-off send again and keeps what the leader says. -> the row as it stands
+async function repost(short, record, at) {
+  const unchanged = resendGuard(short, record);
+  const saved = unchanged();
+  // The freeze read and stage callback can race a refusal or a direct post.
+  if (!saved || attemptKey({ ...saved, short }) !== attemptKey(record) || !canRetry(short, record, at)) {
+    return saved ? recoveryInfo(short, saved) : null;
+  }
+  try {
+    const reposted = await resendRow(short, record, unchanged), id = statusId(reposted?.id);
+    const live = id && unchanged(id);
+    if (live) {
+      const next = { id, ...TAKEN };
+      // Replace the draft in one write. A quota error must not drop its proof.
+      if (acceptDraft(short, live, next, reposted, true)) {
+        renameRow(activityStore(), short, record.id, id);
+        return next;
+      }
+    }
+  } catch (e) {
+    if (!unchanged()) return null;
+    if (e?.status === 400) keepRefused(short, record, e);
+    else pendingPut(short, { id: record.id, retryAt: Date.now() + 30_000 });
+  }
+  const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
+  return current ? pendingInfo(current) : null;
+}
 /// "Resend now": the row's wait is cleared and it is sent at once.
 async function resendNow(wallet, id) {
   const short = wallet.shortAddress();
@@ -1743,7 +1780,7 @@ function acceptDraft(short, draft, record, posted, kept) {
       (live.short && live.short !== short))) || rows.some(r => r !== live && r.id === record.id)) {
     throw said('The leader accepted the spend, but its saved proof changed. Check activity before sending again.');
   }
-  const accepted = { ...live, ...pendingInfo(record, posted) };
+  const accepted = { ...live, ...pendingInfo(record, posted), posting: false, unanswered: false };
   if (live) rows[index] = accepted;
   else rows.push(accepted);
   Object.assign(record, accepted);
@@ -1757,6 +1794,10 @@ async function postProof(payload, short, options) {
   // Retain the chosen route in the same write as the proof. Reopening a
   // cancelled direct post must not turn it into a leader submission.
   if (options.direct) { draft.direct = true; draft.activity = options.activity; }
+  else if (early && draft.kind === 'send' && !draft.repeatSwap) {
+    draft.posting = true;
+    draft.unanswered = true;
+  }
   const kept = early && pendingPut(short, pendingInfo(draft));
   if (draft.repeatSwap && !kept) throw said('Could not save the repeat withdrawal. No new withdrawal was posted. Check browser storage and wallet activity.');
   // "Skip leaders" (the card's direct post): the proven spend is saved above and no leader is asked. The caller goes on to `force`, the same call "Send it yourself" makes.
@@ -1765,6 +1806,8 @@ async function postProof(payload, short, options) {
     return { direct: true, id: localId, payload, acceptedAt: draft.acceptedAt, receipt: null, pending: { ...(options.pending || {}), id: localId, status: 'unsent', direct: true } };
   }
   const active = () => !draft.repeatSwap || repeatLive(short, draft);
+  const postKey = short + ':' + localId;
+  if (early) posting.add(postKey);
   let posted, lostReply = false;
   try {
     // a leader that is starting (503 "starting") or briefly unreachable gets the same bytes again after the wait it asks for (10 s by default),
@@ -1788,9 +1831,9 @@ async function postProof(payload, short, options) {
       if (active()) pendingPut(short, { id: localId, leader: 'paused', error: repeatPaused });
       throw said(repeatPaused, { cause: e });
     }
-    if (early && active()) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240) });
+    if (early && active()) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240), posting: false, unanswered: !!transientError(e) });
     throw e;
-  }
+  } finally { if (early) posting.delete(postKey); }
   if (!active()) throw said(repeatPaused);
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
   // a leader that answers without an id has not taken the spend: the copy kept above stays (for a resend or "Force this spend")
@@ -1799,7 +1842,7 @@ async function postProof(payload, short, options) {
       pendingPut(short, { id: localId, leader: 'paused', error: repeatPaused });
       throw said(repeatPaused);
     }
-    if (early) pendingPut(short, { id: localId, status: 'unsent', error: 'The leader answered without taking the spend.' });
+    if (early && active()) pendingPut(short, { id: localId, status: 'unsent', error: 'The leader answered without taking the spend.', posting: false, unanswered: false });
     throw said(options.pending?.kind === 'deposit' ? 'The leader answered without taking the deposit. Nothing was sent and nothing was taken: try again in a minute.' : 'The leader did not take the spend. It is saved here: send it again, or post it to Ethereum yourself.', { status: 502 });
   }
   const saved = early ? acceptDraft(short, draft, record, posted, kept) : short && pendingPut(short, pendingInfo(record, posted));
@@ -2197,8 +2240,23 @@ function depositRoomBps(asset, chain) {
 // The most a spend may pay as its fee, which the node names: the page refuses a quote above it. In value units (1e-8 of a token): 5% of the amount, and
 // at least a floor for each asset (ETH 0.005, wstETH 0.004, DAI 20; TAC has none: its price is the node's word too), or what the host names in
 // `maxTip` (units, an object by asset number, or a function of the asset and the amount); an `options.maxTip` of one call beats both. The fee shows as
-// the 'fee' stage before anything is proven.
+// the 'fee' stage before anything is proven. `feeCap` and `feeMinimum` are also what a card asks before its button is pressed.
 const MAX_TIP_BPS = 500n, TIP_FLOOR = { 1: 500_000n, 2: 0n, 3: 2_000_000_000n, 4: 400_000n };
+const namedTip = (asset, amount) => (typeof cfg.maxTip === 'function' ? cfg.maxTip(Number(asset), amount) : cfg.maxTip?.[Number(asset)]);
+export function feeCap(asset, amount, named = null) {
+  const set = named ?? namedTip(asset, amount);
+  if (set != null) return BigInt(set);
+  const share = BigInt(amount) * MAX_TIP_BPS / 10_000n, floor = TIP_FLOOR[Number(asset)] ?? 0n;
+  return share > floor ? share : floor;
+}
+// The smallest amount a fee of `units` passes on, rounded up to three figures: 0 when the asset's floor covers it, null when a host names the cap.
+export function feeMinimum(asset, units) {
+  const fee = BigInt(units);
+  if (namedTip(asset, fee) != null) return null;
+  if (fee <= (TIP_FLOOR[Number(asset)] ?? 0n)) return 0n;
+  const least = (fee * 10_000n + MAX_TIP_BPS - 1n) / MAX_TIP_BPS, digits = String(least).length, step = 10n ** BigInt(Math.max(0, digits - 3));
+  return (least + step - 1n) / step * step;
+}
 function defaultFeeCap(asset, amount) {
   const share = BigInt(amount) * MAX_TIP_BPS / 10_000n, floor = TIP_FLOOR[Number(asset)] ?? 0n;
   return share > floor ? share : floor;
@@ -2209,7 +2267,12 @@ function checkFee(terms, asset, fee, amount, options = {}) {
   const dynamic = override == null && typeof cfg.maxTip === 'function';
   const named = override ?? (dynamic ? cfg.maxTip(Number(asset), amount) : cfg.maxTip?.[Number(asset)]);
   const cap = named == null ? defaultFeeCap(asset, amount) : BigInt(named);
-  if (units > cap) throw new Error(`The node asks about ${units} units of its fee for this spend, more than this page pays (${cap}). Nothing was sent.`);
+  if (units > cap) {
+    const sym = tokenName(asset), shown = (u) => assetValue(asset, u, 6), least = named == null && !dynamic ? feeMinimum(asset, units) : null;
+    throw new Error(least
+      ? `The fee is ${shown(units)} ${sym} right now, more than 5% of this amount, so it was not paid. Use at least ${shown(least)} ${sym}, or try again when gas is cheaper. Nothing was sent.`
+      : `The fee is now ${shown(units)} ${sym}, more than the ${shown(cap)} ${sym} this allows. Try again. Nothing was sent.`);
+  }
   options.onStage?.('fee', { asset: Number(asset), shares: String(fee), units: String(units), cap: String(cap) });
   return { units, dynamic, useDefault: named == null };
 }
@@ -2376,7 +2439,10 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const more = swapMax != null ? `The swap and the deposit are one transaction, and ETH it does not need comes back in it. If this deposit is never picked up, it is returned to you in ${sym}, not ETH, after 7 days.`
     : stableMax != null ? (options.payExact != null ? 'The swap and the deposit are one transaction. Any DAI the swap returns above the deposit comes back to your wallet.' : `The swap and the deposit are one transaction, and ${payP.symbol} it does not need comes back as DAI. If this deposit is never picked up, it is returned to you in DAI, not ${payP.symbol}, after 7 days.`)
     : '';
-  await confirmSpend(options, { kind: 'deposit', uncertain: uncertainDeposit(wallet, asset), asset: sym, amount: String(value), fee: String(feeUnits), note, lands: String(terms.paidOut(shares - fee)), pay, more, places: few, exact: options.payExact == null });
+  // paid in the asset itself, the rows do not add up without saying what the rest is
+  const over = swapMax == null && stableMax == null ? value - terms.paidOut(shares - fee) - BigInt(feeUnits) : 0n;
+  const rest = over > 0n ? `What you pay is ${formatValue(over, 6)} ${sym} more than what lands and the fee: the pool\u2019s 0.1% withdrawal fee, paid ahead, and room in case the rate moves. The room that is not used comes back to your wallet when the block lands.` : '';
+  await confirmSpend(options, { kind: 'deposit', uncertain: uncertainDeposit(wallet, asset), asset: sym, amount: String(value), fee: String(feeUnits), note, lands: String(terms.paidOut(shares - fee)), pay, more: more || rest, places: few, exact: options.payExact == null });
   const refund = refundAddress();
   // (each attempt takes its own deposit nonce from the wallet's counter, which is fine: nothing has gone to Ethereum, and the body the transaction names is the last proof's)
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
@@ -2416,8 +2482,8 @@ async function submitDeposit(short, posted, asset, tx, submit = null, lp = false
 }
 const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 // What the connected Ethereum wallet holds of what a deposit takes: ETH (a plain ETH deposit or one paid with ETH), the asset's token, or the stablecoin it is paid with.
-async function publicHeld(asset, kind, payToken) {
-  const who = owner(), c = configuredContracts();
+async function publicHeld(asset, kind, payToken, who = owner()) {
+  const c = configuredContracts();
   if (Number(asset) === 1 || isSwapKind(asset, kind) || kind === 'eth-wsteth') return { symbol: 'ETH', decimals: 18, have: BigInt(`0x${await readWordQuorum(MULTICALL3, `4d2301cc${addr(who)}`)}`) };
   const pay = payToken && STABLE_PAY.find((p) => p.key === payToken);
   const token = pay ? c[payToken] : `0x${(await readWordQuorum(c.chain, `${SEL.tokenOf}${assetWord(Number(asset))}`)).slice(24)}`;
@@ -2721,16 +2787,27 @@ async function agreed(to, data) {
   if (!hit) throw new Error(quorumNeeded() === 1 ? 'The name could not be read from your Ethereum endpoint. Try again in a moment.' : 'The name could not be checked on two Ethereum endpoints. Try again in a moment.');
   return hit;
 }
-async function resolveWeiName(name) {
+// Where a name is read: its node, its registry (an .eth name's is its ENS resolver), and the selector that reads the address it points to.
+async function nameAt(name) {
   const node = weiNode(name);
-  const key = new TextEncoder().encode('tacit2');
   // text(bytes32,string) and resolve/addr: WNS and GNS answer the same selectors as an ENS resolver does for text
-  let reg = /\.gwei$/.test(name) ? GNS : WNS, ownerSel = '4f896d4f';
-  if (/\.eth$/.test(name)) {
-    reg = `0x${strip(await agreed(ENS, `0x0178b8bf${node}`)).slice(-40)}`;
-    if (/^0x0{40}$/.test(reg)) throw new Error(`${name} has no resolver on ENS.`);
-    ownerSel = '3b3b57de';
-  }
+  if (!/\.eth$/.test(name)) return { node, reg: /\.gwei$/.test(name) ? GNS : WNS, ownerSel: '4f896d4f' };
+  const reg = `0x${strip(await agreed(ENS, `0x0178b8bf${node}`)).slice(-40)}`;
+  if (/^0x0{40}$/.test(reg)) throw new Error(`${name} has no resolver on ENS.`);
+  return { node, reg, ownerSel: '3b3b57de' };
+}
+// The Ethereum address a name points to, as two endpoints say it: what a withdrawal to a name pays. It is shown in full before anything is sent.
+async function resolveNameAddress(raw) {
+  const name = String(raw || '').trim().toLowerCase();
+  if (!WEI_NAME.test(name)) throw said('Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name. Nothing was sent.');
+  const { node, reg, ownerSel } = await nameAt(name);
+  const out = strip(await agreed(reg, `0x${ownerSel}${node}`));
+  if (out.length < 64 || /^0{40}$/.test(out.slice(24, 64))) throw said(`${name} does not point to an Ethereum address. Nothing was sent.`);
+  return checksumAddress(`0x${out.slice(24, 64)}`);
+}
+async function resolveWeiName(name) {
+  const { node, reg, ownerSel } = await nameAt(name);
+  const key = new TextEncoder().encode('tacit2');
   const data = `0x59d1d43c${node}${word(64)}${word(key.length)}${strip(hex(key)).padEnd(64, '0')}`;
   const out = strip(await agreed(reg, data));
   let text = '';
@@ -2808,7 +2885,10 @@ async function prepareSend(wallet, asset, amount, recipient, options = {}) {
     if (onAlpha('chain')) throw said('This chain takes no direct post from here. Nothing was sent.');
     if (await chainFrozen()) throw said('The chain is frozen, so no spend can be posted to it. Nothing was sent.');
   }
-  const raw = String(recipient || '').trim();
+  let raw = String(recipient || '').trim();
+  // on a withdrawal a name stands for the Ethereum address it points to (on a send it stands for the Starfish address on it)
+  const named = options.ethereum && WEI_NAME.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
+  if (named) raw = await resolveNameAddress(named);
   const resolved = await resolveRecipient(raw), { terms } = await poolTerms(wallet, Number(asset));
   const feeQuote = await readV2Fee().catch(() => null), f = feeEntry(feeQuote, Number(asset));   // no leader answering: the chain's least fee, and the spend is kept for "Force this spend"
   const fee = BigInt(f.fee ?? terms.leastFee());
@@ -2839,14 +2919,15 @@ async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   }
   // Gift sweeps also recognise this refusal and can retry with a smaller amount.
   if (shares + fee > capacity.cover || value > capacity.send) throw said(`Not enough in two notes to cover this amount and the fee. ${note}`, { limitNote: dynamic ? null : note });
-  return { note, value, feeUnits, typed, raw, terms, shares, fee, resolved };
+  return { note, value, feeUnits, typed, raw, terms, shares, fee, resolved, named };
 }
 async function send(wallet, asset, amount, recipient, options = {}) {
-  const { note, value, feeUnits, typed, raw, terms, shares, fee, resolved } = await prepareSend(wallet, asset, amount, recipient, options);
+  const { note, value, feeUnits, typed, raw, terms, shares, fee, resolved, named } = await prepareSend(wallet, asset, amount, recipient, options);
   await confirmSpend(options, {
     kind: 'send', note, asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
     recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
     exit: typed,
+    ...(named ? { name: named } : {}),
     // Quote only this exit. The address may also collect an earlier refund.
     ...(typed ? { exitProceeds: String(terms.paidOut(shares)) } : {}),
   });
@@ -3627,7 +3708,8 @@ function mergeIntents(short, incoming, failure) {
 async function recoverIntents(wallet, { addresses = [] } = {}) {
   const c = requireCalls(), short = wallet.shortAddress();
   if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read Ethereum logs, so it cannot look for your swaps.');
-  const mine = new Set([owner(), ...addresses].filter((a) => /^0x[0-9a-f]{40}$/i.test(String(a || ''))).map((a) => String(a).toLowerCase()));
+  let me = null; try { me = owner(); } catch { /* a recovery-phrase account with no wallet connected: the typed address alone */ }
+  const mine = new Set([me, ...addresses].filter((a) => /^0x[0-9a-f]{40}$/i.test(String(a || ''))).map((a) => String(a).toLowerCase()));
   const logs = await cfg.getLogs({ address: c.calls, topics: [ANNOUNCED_TOPIC], fromBlock: `0x${CALLS_BORN_BLOCK.toString(16)}`, toBlock: 'latest' });
   const found = [];
   for (const l of logs || []) {
@@ -3716,6 +3798,8 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   const { terms } = await poolTerms(wallet, Number(asset));
   const value = BigInt(amount);
   if (value <= 0n || value >= 1n << 64n) throw new Error('Enter an amount between zero and the largest this wallet can send.');
+  // asked before anything is reviewed or saved (the spend checks it again, with the fee)
+  if (terms.bought(value, 0n) > BigInt(wallet.balance(Number(asset)))) throw said(`That is more than your private ${tokenName(asset)}. Nothing was sent.`);
   const proceeds = BigInt(terms.paidOut(terms.bought(value, 0n)));   // what the exit pays at the rate read now, in units
   // The router runs an intent only when its escrow holds at least `intent.amount` (else it reverts NotFunded until the deadline, or the exit asset is refunded early), and the exit pays at the
   // rate of the block it lands in, not the rate read here: the endpoints that were read may differ by POOL_AGREE_BPS (the dearest is taken), and a rate that moves, or a rounding unit, would make an
@@ -3739,7 +3823,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   const escrow = await escrowFor(intent);
   await confirmSpend(options, {
     kind: 'exit-and-call', asset: tokenName(asset), amount: String(value), exitProceeds: String(proceeds), intentAmount: String(asked), escrow, bounty: String(intent.bounty), deadline: String(intent.deadline),
-    calls: intent.calls.map((k) => ({ target: k.target, value: String(k.value), token: k.token, amount: String(k.amount), data: k.data })), outputs: intent.outTokens.map((t, n) => ({ token: t, min: String(intent.minOuts[n]) })), to: intent.to, refund: intent.refund, canceller: intent.canceller,
+    calls: intent.calls.map((k) => ({ target: k.target, value: String(k.value), token: k.token, amount: String(k.amount), data: k.data })), outputs: intent.outTokens.map((t, n) => ({ token: t, min: String(intent.minOuts[n]) })), ...(options.name ? { name: options.name } : {}), to: intent.to, refund: intent.refund, canceller: intent.canceller,
     swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
@@ -3747,7 +3831,9 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   if (!current()) throw new Error('Wallet changed before the withdrawal.');
   // Resolve the privacy choice before creating a draft. A refused or stale
   // prompt must not leave a withdrawal waiting for a block that will never come.
-  const me = String(owner() || '').toLowerCase(), linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
+  let me = '';
+  try { me = String(owner() || '').toLowerCase(); } catch { /* disconnected */ }
+  const linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
   let publish = options.announce;
   if (publish == null) publish = !linked ? true : typeof options.publishIntent === 'function' ? await options.publishIntent({ to: intent.to, refund: intent.refund, escrow }) : false;
   if (!current()) throw new Error('Wallet changed before the withdrawal.');
@@ -4056,6 +4142,8 @@ const intentToken = (intent) => (BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DA
 async function exitToStable(wallet, amount, key, to, options = {}) {
   if (!ETH_OUT[key]) outTokenOf(key);
   to = String(to || '').trim();
+  const named = WEI_NAME.test(to.toLowerCase()) ? to.toLowerCase() : null;
+  if (named) { to = await resolveNameAddress(named); options = { ...options, name: named }; }
   if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error('Enter an Ethereum address. Nothing was sent.');
   if (/^0x0{40}$/i.test(to)) throw new Error('That is the zero address: nothing sent to it can be taken out. Nothing was sent.');
   // the same checks as a plain withdrawal: a mistyped checksum, or one of Starfish's own contracts or tokens, is refused before anything is proven
@@ -4421,7 +4509,13 @@ function adapter(root) {
     spendBalances: async quote => balances(await use(), quote),
     // what the connected Ethereum wallet holds of what a deposit pays with: { symbol, decimals, have } (token units)
     held: (asset, kind, payToken) => publicHeld(Number(asset), kind || null, payToken || null),
+    // what a deposit box (or any address) holds of an asset: { symbol, decimals, have }
+    boxHeld: (asset, address) => publicHeld(Number(asset), null, null, address),
     sendable: async (asset) => sendable(await use(), asset),
+    // the fee limit a card checks before its button (`checkFee` above): the cap for an amount, and the smallest amount a fee passes on
+    resolveName: (name) => resolveNameAddress(name),
+    feeLimit: (asset, amount) => feeCap(asset, amount),
+    feeMinimum: (asset, units) => feeMinimum(asset, units),
     // what an exit of `value` units of an asset pays out (the wallet's own arithmetic at the pool's rate now), for a page that fixes a payout's floor before it asks for the exit
     exitPays: async (asset, value) => { const { terms } = await poolTerms(await use(), Number(asset)); try { return BigInt(terms.paidOut(terms.bought(BigInt(value), 0n))); } finally { terms.free?.(); } },
     notes: async () => json((await use()).notes()),
@@ -4498,7 +4592,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { trimExit, exitSaltOf, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, tokenPermits, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, releaseWithdrawal, reviewForce, sendLocked, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, publishSwap, intentStatus, refreshIntent, settleIntent, hasUncertainDeposit, uncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, balances, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { standing, resolveNameAddress, trimExit, exitSaltOf, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, tokenPermits, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, releaseWithdrawal, reviewForce, sendLocked, standing, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, publishSwap, intentStatus, refreshIntent, settleIntent, hasUncertainDeposit, uncertainDeposit, reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, balances, send, combine, combinePlan, notesOf, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

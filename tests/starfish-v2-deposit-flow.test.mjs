@@ -580,7 +580,7 @@ for (const failure of [new Error('Request was rejected'), new TypeError('Failed 
   const ctx = {
     S: { address: OWNER, fee: { assets: [{ asset: 1 }] } }, provider: () => injected,
     formatValue: String, feeShown: () => 100n, landing: () => ({ id: 1 }),
-    confirm: text => { prompts.push(text); return false; },
+    askYes: text => { prompts.push(text); return false; }, confirm: text => { prompts.push(text); return false; },
   };
   const confirm = runInNewContext(slice('function confirmSpend(', 'async function ethToWsteth') + '; confirmSpend', ctx);
   for (const kind of ['deposit', 'complete-box']) {
@@ -602,7 +602,7 @@ for (const failure of [new Error('Request was rejected'), new TypeError('Failed 
   for (const failure of ['funding', 'network', 'submit']) {
     reset();
     const events = [];
-    const appSend = runInNewContext(entry.slice(entry.indexOf('async function sendTx('), entry.indexOf('async function receiptVote(')) + '; sendTx', {
+    const appSend = runInNewContext(entry.slice(entry.indexOf('async function onEthereum('), entry.indexOf('async function receiptVote(')) + '; sendTx', {
       S: { address: OWNER }, WRONG_NETWORK: 'Switch your wallet to Ethereum mainnet. Nothing was sent.',
       fundingWallet: async () => { events.push('funding'); if (failure === 'funding') throw Error('offline'); },
       ensureMainnet: async () => { events.push('network'); return failure !== 'network'; },

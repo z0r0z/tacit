@@ -160,7 +160,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
       options.onStage('accepted', { ...second, uncertain: false });
       return new Promise(r => { next.landed = () => { options.onStage('landed', { ...second, receipt: { status: 'landed', id: 'second', height: 8 } }); r({ receipt: { status: 'landed', id: 'second', height: 8 } }); }; });
     },
-    freeze: async () => {}, // enables Deposit again when it ends
+    // Simulate a reopened form directly. Freeze now refuses to interrupt a busy wallet.
     reviewDeposit: async id => { stored = stored.map(r => (r.id === id ? { ...r, reviewed: true } : r)); },
   };
   const open = async rows => {
@@ -203,7 +203,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
 
   // A newer deposit owns the card. The older one is still known to be in its prompt, and its lost reply still counts.
   m = await open([]);
-  await m.go(); m.press('data-v2-freeze'); await tick(); await m.go();
+  await m.go(); m.ui.state.busy = false; await tick(); await m.go();
   assert.equal(deposits, 2);
   proved(); await tick(); await m.read();
   assert.doesNotMatch(m.html(), /Deposit recovery|may have been sent/);
@@ -213,7 +213,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
 
   // The same, with a read that began before the older one was saved.
   m = await open([]);
-  await m.go(); m.press('data-v2-freeze'); await tick(); await m.go();
+  await m.go(); m.ui.state.busy = false; await tick(); await m.go();
   gated = true; read = m.read(); proved(); await tick(); reply(); await tick();
   answers[0](); await read; await tick();
   assert.match(m.html(), /data-v2-reclaim="second"/);
@@ -222,7 +222,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   // If the card shows the older deposit, its ending changes the card.
   for (const lost of [true, false]) {
     m = await open([]);
-    await m.go(); proved(); await tick(); m.press('data-v2-freeze'); await tick();
+    await m.go(); proved(); await tick(); m.ui.state.busy = false; await tick();
     next = async () => { throw Object.assign(new Error('You cancelled.'), { said: true }); };
     await m.go(); await m.read();
     if (lost) reply(); else cancel();
@@ -309,7 +309,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
 
   // An older deposit's lost reply is listed, but does not take the card from a newer deposit.
   m = await open([]);
-  await m.go(); m.press('data-v2-freeze'); await tick();
+  await m.go(); m.ui.state.busy = false; await tick();
   next = async options => { options.onStage('wallet', { ...second, id: 'third' }); return new Promise(() => {}); };
   await m.go(); proved(); await tick(); reply(); await tick();
   assert.match(m.html(), /Nothing moves until you do/);

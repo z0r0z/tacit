@@ -198,7 +198,7 @@ test('the card says why a refund is offered and what an unreadable history needs
   const api = { intents: async () => w.intentsRead(owner), intentStatus: (r, live) => w.refreshIntent(owner, r, live) };
   const S = { root: {}, swaps: [], tab: 'withdraw' };
   const panel = runInNewContext(section + '\n({refresh() { swapsAt = 0; swapsFetch(); }})', {
-    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+    S, PAYS_NAME: /[.]eth$/, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
   });
   const text = async () => { panel.refresh(); await new Promise(resolve => setTimeout(resolve, 20)); return box.textContent; };
   try {
@@ -289,7 +289,7 @@ test('funded rows precede legacy history, page reads stay bounded and retries ne
     settleIntent: async (row, act, reviewed) => { sends++; assert.equal(row.escrow, '7'); assert.equal(act, 'refund'); assert.equal(reviewed, true); },
   };
   const panel = runInNewContext(section + '\n({paintSwaps, runSwap, refresh() { swapsAt = 0; swapsFetch(); }})', {
-    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+    S, PAYS_NAME: /[.]eth$/, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
     confirm: () => consent, say() {}, paint() {},
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -392,7 +392,7 @@ test('saved swaps lead pending receipts, confirming a page never skips older fun
     },
   };
   const panel = runInNewContext(section + '\n({paintSwaps, refresh() { swapsAt = 0; swapsFetch(); }})', {
-    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+    S, PAYS_NAME: /[.]eth$/, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));
   const button = text => Array.from(box.querySelectorAll('button')).find(b => b.textContent === text);
@@ -439,7 +439,7 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
     },
   };
   const panel = runInNewContext(section + '\n' + stage + '\n({paintSwaps, onStage, refresh() { swapsAt = 0; swapsFetch(); }})', {
-    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+    S, PAYS_NAME: /[.]eth$/, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
     t: 'withdraw', fl: null, mine: 1, flow: 1, flowDone: false, stale: () => false, swapRoot: S.root, so: {}, stableOutPick: () => ({}),
     say() {}, balances() {}, free() { panel.paintSwaps(); },
   });
@@ -544,7 +544,7 @@ test('page one rotates stale rows fairly and keeps observed funded swaps in view
     },
   };
   const panel = runInNewContext(section + '\n({resetSwaps, hintCount: () => swapChecks.size, refresh() { swapsAt = 0; swapsFetch(); }})', {
-    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+    S, PAYS_NAME: /[.]eth$/, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
   });
   async function refresh() {
     reads = [];
@@ -642,7 +642,7 @@ test('Withdraw can restore an empty browser, page seven swaps and ignore a late 
     recoverIntents: () => new Promise(resolve => { release = resolve; }),
   };
   const panel = runInNewContext(section + '\n({paintSwaps, swapTool, resetSwaps})', {
-    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String, plain: String,
+    S, PAYS_NAME: /[.]eth$/, wallet: () => api, document, $: id => document.getElementById(id), fmt: String, plain: String,
     say: text => messages.push(text),
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -675,7 +675,8 @@ test('withdrawal card passes consent and saves the local backup before a lost re
   const S = { root: {} }, recorded = [];
   assert.ok(start >= 0 && code.includes('w.exitToStable('));
   const context = { S, swapRoot: S.root, stale: () => false, t: 'withdraw', so: {key:'bold'},
-    amount: 1n, to: 'recipient', options: {}, publishIntent: () => false, saveSwapsFile: text => recorded.push(text),
+    kind: 'send', direct: false, onStage() {}, fl: null, sp: null,
+    amount: 1n, to: 'recipient', publishIntent: () => false, saveSwapsFile: text => recorded.push(text),
     w: { async exitToStable(amount, key, to, options) {
       assert.equal(options.current(), true);
       assert.equal(await options.publishIntent({to}), false);

@@ -1,7 +1,7 @@
 // Tacit V2 (Starfish) wallet, one file. The wallet, the proofs and every key run in this page; this file talks to Ethereum nodes you choose and, to send a
 // spend, to a leader node you choose. Blocks are read from Ethereum's own logs by default, so a leader node cannot hide, add or change a block here.
 // first: on a shared origin the wallet's storage is this page's memory (sealed once the wallet is open), before any wallet code runs
-import { SHARED_ORIGIN, openSealed, closeSealed, flushSealed, storageState, exportRecords } from './shared-store.js';
+import { SHARED_ORIGIN, RECORDS as KEEPERS, openSealed, closeSealed, flushSealed, storageState, exportRecords } from './shared-store.js';
 import { forget } from '/starfish/wallet/remember.js';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js';
@@ -9,7 +9,7 @@ import { createV2Ui, formatValue, V2_CONTRACTS, V2_NODE_URL } from '/starfish/wa
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js';
 import { askPhrase } from './phrase.js';
 import { makeLineage } from './lineage.js';
-import { jsonRpc, crossRead } from './rpc.js';
+import { jsonRpc, crossRead, onlyBacking } from './rpc.js';
 import { readRegistry } from './registry.js';
 import { HOUSE, goodLeader, cleanLeaders, makeRouter } from './leaders.js';
 import { mountApp } from './app.js';
@@ -63,7 +63,6 @@ const onLeaders = () => settings.leaders.filter((l) => l.on);
 
 // ---- Ethereum reads -----------------------------------------------------------------------------------------------------------------------
 const rpc = jsonRpc(endpoints);
-const each = () => endpoints().map((u) => jsonRpc(() => [u]));
 const callData = (to, data) => [{ to, data }, 'latest'];
 const read = (to, data) => rpc('eth_call', callData(to, data));
 const landing = V2_CONTRACTS.chain.toLowerCase();
@@ -91,6 +90,12 @@ const NOT_HERE = () => Object.assign(new Error('Cancelled. Nothing was signed.')
 // the page's own endpoints and the ones the user typed are trusted: the registry's can add a witness, never make up a quorum alone.
 // With every endpoint one the user typed, one is enough (the badge says so).
 const trustedRpcs = () => new Set(settings.rpcs);
+// Each endpoint's answer to one call, for the wallet's own count (an escrow or a rate only the registry's endpoints name is never taken)
+async function readEach(to, data) {
+  const urls = endpoints();
+  const got = await Promise.allSettled(urls.map((u) => jsonRpc(() => [u])('eth_call', callData(to, data))));
+  return onlyBacking(urls, trustedRpcs(), got.map((r) => (r.status === 'fulfilled' ? r.value : null)));
+}
 // One endpoint is enough with the page's own list (Tacit's node, or a public fallback when it is down; another answer from any of them still stops
 // the badge), or when the user asks for it (Settings: "Trust only my own node") and typed exactly one, with no other endpoint asked
 const ownSolo = () => !!settings.trustOwn && settings.rpcs.length === 1 && endpoints().length === 1;
@@ -141,6 +146,13 @@ globalThis.__tacitV2.routeFetch = async (url, init) => {
 };
 
 // ---- the wallet ---------------------------------------------------------------------------------------------------------------------------
+// Enter in the card's amount or recipient presses the button under it (it opens the review sheet, as a press does)
+$('card').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing || !e.target.matches?.('#v2-amount, #v2-recipient')) return;
+  e.preventDefault();
+  const b = document.querySelector(document.body.dataset.outOn ? '#card [data-out-go]' : '#card [data-v2-go]');
+  if (b && !b.disabled) b.click();
+});
 // WalletConnect sits in the wallet list next to the browser's own wallets; it reaches its relay only once picked
 const wc = makeWcProvider({ read: (m, p) => rpc(m, p), status: (t) => say(t) });
 // the relay's client rejects, with no one waiting, when its connection drops: the wallet row's own message says it, so the browser's console is not told it twice
@@ -193,12 +205,25 @@ async function ensureMainnet() {
   try { await provider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] }); } catch { /* the wallet said no, or cannot switch */ }
   return (await readChain()) === 1;
 }
-// a press that starts a proof or a transaction waits for mainnet first (the press is let through again once the wallet is on it)
+// a press that starts a proof or a transaction waits for mainnet first. It is let through again once the wallet is on it, and only if it still means
+// the same thing: the tab, the card's form and the button's words as they were.
+const meant = (b) => JSON.stringify([document.querySelector('[data-tab][aria-selected="true"]')?.dataset.tab, ui.state.mode, ui.state.asset?.id, ui.state.amount, ui.state.recipient, b?.textContent?.trim(), b?.dataset.swap, b?.dataset.act]);
+let switching = false;
 document.addEventListener('click', (e) => {
   const go = e.target.closest?.('[data-v2-go],[data-out-go],[data-swap]');
   if (!go || !S.address || S.chainId == null || S.chainId === 1 || go.__onMainnet) return;
   e.preventDefault(); e.stopPropagation();
-  ensureMainnet().then((ok) => { if (!ok) return say(WRONG_NETWORK); say(''); go.__onMainnet = true; go.click(); go.__onMainnet = false; });
+  if (switching) return;   // the wallet is being asked already
+  switching = true;
+  // the card can draw itself again while the wallet asks: the press goes on through the button that is on the page then
+  const again = go.hasAttribute('data-swap') ? `[data-swap="${go.getAttribute('data-swap')}"]` : go.hasAttribute('data-out-go') ? '[data-out-go]' : '#card [data-v2-go]', was = meant(go);
+  say('Confirm the switch to Ethereum in your wallet.');
+  ensureMainnet().then((ok) => {
+    if (!ok) return say(WRONG_NETWORK);
+    const b = go.isConnected ? go : document.querySelector(again);
+    if (!b || meant(b) !== was) return say('Switched to Ethereum. Press again when you are ready.');
+    say(''); b.__onMainnet = true; b.click(); b.__onMainnet = false;
+  }).finally(() => { switching = false; });
 }, true);
 // A recovery-phrase account has no wallet until something is paid from one: the wallet is asked for then (it pays, the account stays the words').
 async function fundingWallet() {
@@ -210,23 +235,30 @@ async function fundingWallet() {
   S.provider = evm.provider();
   paint();
 }
-async function sendTx({ to, data, value = 0n, onWalletPhase }) {
-  onWalletPhase?.('prepare');
+// Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
+async function onEthereum() {
   await fundingWallet();
   const p = provider();
   if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
   if (!(await ensureMainnet())) throw new Error(WRONG_NETWORK);
+  return p;
+}
+async function sendTx({ to, data, value = 0n, onWalletPhase }) {
+  onWalletPhase?.('prepare');
+  const p = await onEthereum();
   const params = [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }];
   onWalletPhase?.('submit');
   return p.request({ method: 'eth_sendTransaction', params });
 }
-// A receipt asked of every endpoint: mined if any shows it mined; refused only when two show it refused and none mined (one endpoint alone is not believed).
+// A receipt asked of every trusted endpoint (not the registry's): mined if any shows it mined; refused only when two show it refused and none mined
+// (one endpoint alone is not believed).
 async function receiptVote(hash) {
-  const got = (await Promise.allSettled(each().map((r) => r('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' ? x.value : null)).filter(Boolean);
+  const urls = [...trustedRpcs()];
+  const got = (await Promise.allSettled(urls.map((u) => jsonRpc(() => [u])('eth_getTransactionReceipt', [hash])))).map((x) => (x.status === 'fulfilled' ? x.value : null)).filter(Boolean);
   const mined = got.find((r) => r.status === '0x1');
   if (mined) return { state: 'mined', receipt: mined };
   const refused = got.filter((r) => r.status !== '0x1');
-  if (refused.length >= Math.min(2, endpoints().length)) return { state: 'reverted', receipt: refused[0] };
+  if (refused.length >= Math.min(2, urls.length)) return { state: 'reverted', receipt: refused[0] };
   return { state: null };
 }
 async function waitTx(hash) {
@@ -246,7 +278,7 @@ configureV2Wallet({
   txStatus: async (hash) => (await receiptVote(hash)).state,
   keccak: keccak_256,
   read,
-  readEach: async (to, data) => (await Promise.allSettled(each().map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+  readEach,
   // two endpoints must agree on a read, except where the person turned on "Trust only my own node" and typed exactly one: that one is then enough
   quorum: () => (ownSolo() ? 1 : 2),
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
@@ -254,15 +286,21 @@ configureV2Wallet({
   getLogs,
   sendTx,
   waitTx,
-  signErc2612: async (p) => { await fundingWallet(); const { v, r, s } = await evm.signErc2612({ ...p, owner: p.owner || S.address, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-  signTypedData: async (typed, who) => { await fundingWallet(); return provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }); },
+  signErc2612: async (p) => { const w = await onEthereum(); const { v, r, s } = await evm.signErc2612({ ...p, owner: p.owner || S.address, provider: w }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+  signTypedData: async (typed, who) => (await onEthereum()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
 });
 
+// Accounts opened so far this visit: an answer for a signature asked before one opened (24 words, or an earlier signature) is dropped, so the account on
+// screen is never swapped under the reader
+let opened = 0;
 async function open({ signal, onStep } = {}) {
+  const before = opened;
   if (!(await hostOk())) throw NOT_HERE();
   const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
+  if (before !== opened) return;
+  opened++;
   S.key = { mode: 'eth', v2Root: root };
   const kept = await openSealed(root).catch(() => 'memory');
   if (kept === 'opener') say('Another page opened this one and can reach it, so your wallet\'s records are kept only while this page is open. Open the file in a tab of its own to keep them.');
@@ -273,6 +311,7 @@ async function openPhrase({ start } = {}) {
   if (!(await hostOk())) { say('Cancelled. Nothing was opened.'); return false; }
   const got = await askPhrase({ start });
   if (!got) return false;
+  opened++;
   S.key = { mode: 'phrase', v2Root: got.root };
   const kept = await openSealed(got.root).catch(() => 'memory');
   if (kept === 'opener') say('Another page opened this one and can reach it, so your records are kept only while this page is open. Open the file in a tab of its own to keep them.');
@@ -303,7 +342,8 @@ async function connect() {
     S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
-    S.key = { mode: 'eth' };
+    // (`signing`: this press is asking for the signature, so the card does not offer to ask a second time)
+    S.key = { mode: 'eth', signing: true };
     paint();
     await readChain();
     try { S.provider?.on?.('chainChanged', (c) => { S.chainId = Number(BigInt(c)); }); } catch { /* the wallet has no events */ }
@@ -311,11 +351,12 @@ async function connect() {
     await open();
     paint(); readNow();
   } catch (e) { console.error('starfish connect:', e); say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }
+  if (S.key?.signing) S.key = { mode: 'eth' };
   paint();
 }
 const ui = createV2Ui({
   confirmSpend: reviewSpend,
-  confirmPost: ({ fee, bytes }) => review({ title: 'Post your spend to Ethereum?', ok: 'Post to Ethereum', rows: [['What', `Your spend, ${Math.round(Number(bytes) / 1000)} KB of data, posted straight to the Starfish contract`], ['Escrow', fee ? `${formatValue(BigInt(fee) / 10n ** 10n, 8)} ETH, held for the leader that lands the block taking it` : 'None'], ['Also', 'Network gas, paid from your connected wallet']], note: 'Posting makes the spend public and links it to your Ethereum address. A block must then take your spend, in order. This does not move your funds by itself.' }),
+  confirmPost: ({ fee, bytes, what }) => review({ title: 'Post your spend to Ethereum?', ok: 'Post to Ethereum', rows: [...(what ? [['Spend', what]] : []), ['What', `Your spend, ${Math.round(Number(bytes) / 1000)} KB of data, posted straight to the Starfish contract`], ['Escrow', fee ? `${formatValue(BigInt(fee) / 10n ** 10n, 8)} ETH, held for the leader that lands the block taking it` : 'None'], ['Also', 'Network gas, paid from your connected wallet']], note: 'A block must then take your spend, in order. This does not move your funds by itself.' }),
   confirmAnyway: (reason) => review({ title: 'Post it to Ethereum anyway?', ok: 'Post anyway', danger: true, rows: [['The node said', String(reason || '')]], note: 'This page could not check that the spend\'s notes are unspent. Posting costs Ethereum gas even if the spend cannot land.' }),
   getWallet: () => S.key,
   getAddress: async () => { await fundingWallet().catch(() => {}); return S.address; },
@@ -342,7 +383,8 @@ function paint() {
   // the header button: Connect wallet, then Sign to open, then the connected address with a dot (pressing it offers to disconnect)
   const cb = $('connect'), open = !!S.key?.v2Root;
   cb.classList.toggle('is-on', open);
-  if (open) { const d = document.createElement('i'), t = document.createElement('span'); d.className = 'cdot'; d.setAttribute('aria-hidden', 'true'); t.textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : 'Phrase account'; cb.replaceChildren(d, t); cb.title = 'Open. Press to close it.'; cb.setAttribute('aria-label', S.address ? `Connected as ${S.address}. Press to disconnect.` : 'Opened with a recovery phrase. Press to close it.'); }
+  // (a phrase account is not its paying wallet, whose address is not shown as the account's)
+  if (open) { const d = document.createElement('i'), t = document.createElement('span'), phrase = S.key.mode === 'phrase'; d.className = 'cdot'; d.setAttribute('aria-hidden', 'true'); t.textContent = !phrase && S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : 'Phrase account'; cb.replaceChildren(d, t); cb.title = 'Open. Press to close it.'; cb.setAttribute('aria-label', !phrase && S.address ? `Connected as ${S.address}. Press to disconnect.` : 'Opened with a recovery phrase. Press to close it.'); }
   else {
     if (S.address) cb.textContent = 'Sign to open';
     else { const w = document.createElement('span'); w.className = 'wide'; w.textContent = ' wallet'; cb.replaceChildren('Connect', w); }
@@ -351,18 +393,19 @@ function paint() {
   ui.render({ root: $('card'), accountRoot: $('acct') });
   globalThis.__tacitApp?.after?.();
 }
-// What this device holds for an account: plain activity, which can go at any time, and records that may still be needed to get money back
-// (a spend waiting for a block, a swap to finish, a refund box, an exodus payout, the counters that keep fresh notes fresh).
-const KEEPERS = /^tacit-v2-(pending|intents|box|exodus-payout|counters):/;
+// What this device holds for an account: plain activity, which can go at any time, and records that may still be needed (shared-store.js).
 function deviceData() {
   const ls = globalThis.localStorage, keys = [];
   for (let i = 0; ls && i < ls.length; i++) { const k = ls.key(i); if (/^tacit-v2-/.test(k)) keys.push(k); }
-  const open = keys.filter((k) => /^tacit-v2-(pending|intents|exodus-payout):/.test(k) && (() => { try { const v = JSON.parse(ls.getItem(k)); return Array.isArray(v) ? v.some((r) => !/landed|done|refunded|finished/i.test(String(r?.status || ''))) : !!v; } catch { return true; } })());
-  return { keys, open };
+  // how many unfinished spends and swaps a key holds (one key holds all of an account's)
+  const unfinished = (k) => { try { const v = JSON.parse(ls.getItem(k)); return Array.isArray(v) ? v.filter((r) => !/landed|done|refunded|finished/i.test(String(r?.status || ''))).length : v ? 1 : 0; } catch { return 1; } };
+  const open = keys.filter((k) => /^tacit-v2-(pending|intents|exodus-payout):/.test(k) && unfinished(k) > 0);
+  return { keys, open, count: open.reduce((n, k) => n + unfinished(k), 0) };
 }
 function clearDevice(all) {
   const ls = globalThis.localStorage, { keys } = deviceData();
-  for (const k of keys) if (all || !KEEPERS.test(k)) ls.removeItem(k);
+  // (your endpoints and leaders are this page's settings, not the account's: clearing an account leaves them, as Settings → Reset removes them)
+  for (const k of keys) if (k !== STORE && (all || !KEEPERS.test(k))) ls.removeItem(k);
   for (const db of ['tacit-starfish-scan', 'tacit-starfish-wallet']) try { indexedDB.deleteDatabase(db); } catch { /* none here */ }
 }
 function backupFile() {
@@ -372,16 +415,16 @@ function backupFile() {
   a.download = `tacit-v2-records-${Date.now()}.json`; document.body.append(a); a.click(); a.remove();
 }
 function disconnectSheet() {
-  const { open } = deviceData();
+  const { open, count } = deviceData();
   // the same sheet as every other question the page asks: a dialog, closed by Cancel, Escape or a press outside it
   const sheet = document.createElement('dialog'); sheet.className = 'review';
   const box = document.createElement('div'); box.className = 'rbox';
   const p = document.createElement('h2'); p.className = 'rtitle'; p.textContent = 'Disconnect and clear this device?';
   const fine = document.createElement('p'); fine.className = 'rnote';
-  fine.textContent = open.length ? `Your activity list is cleared. ${open.length} record${open.length === 1 ? '' : 's'} of spends or swaps not finished yet ${open.length === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
+  fine.textContent = open.length ? `Your activity list is cleared. ${count} record${count === 1 ? '' : 's'} of spends or swaps not finished yet ${count === 1 ? 'is' : 'are'} kept, so you can still force or refund them; tick below to clear them too. Your notes are on Ethereum and come back when you sign in again.` : 'Your activity list and everything this page kept for this account are cleared. Your notes are on Ethereum and come back when you sign in again.';
   const lab = document.createElement('label'); lab.className = 'rnote';
   const all = document.createElement('input'); all.type = 'checkbox';
-  lab.append(all, ' Also clear unfinished spends, swaps and refund boxes');
+  lab.append(all, ' Also clear unfinished spends, swaps and refund boxes (saved to a file first; Settings → Swaps → Restore a backup reads it back)');
   const go = document.createElement('button'); go.type = 'button'; go.className = 'pill go danger'; go.textContent = 'Disconnect and clear';
   const keepBtn = document.createElement('button'); keepBtn.type = 'button'; keepBtn.className = 'pill'; keepBtn.textContent = 'Disconnect, keep activity';
   const no = document.createElement('button'); no.type = 'button'; no.className = 'pill'; no.textContent = 'Cancel';

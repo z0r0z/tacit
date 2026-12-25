@@ -163,8 +163,10 @@ test('main-site card: a quiet hidden link, shown only for Send and Withdraw to a
   assert.match(card, /function directOn\(\) \{ return !S\.move && directAvailable\(\{ mode: \(S\.tab === 'send' \|\| S\.tab === 'withdraw'\) && !stableOutPick\(\) \? 'send' : S\.tab, alpha: V2_ALPHA, frozen: S\.frozen === true \}\); \}/);
   assert.match(card, /\$\('sfc-direct'\)\.hidden = !\(S\.root && directOn\(\)\)/);
   // the same wallet calls as the existing path: send (told to skip leaders), then `force` with the direct confirm
-  assert.match(card, /options = \{ kind, onStage, confirm: info => !stale\(\) && confirmSpend\(info\), \.\.\.\(direct === true \? \{ direct: true \} : \{\}\) \}/);
-  assert.match(card, /await w\.force\(r\.payload, \{ direct: true, confirmPost: \(info\) => !stale\(\) && confirm\(directConfirmText\(info\)\) \}\)/);
+  assert.match(card, /const current = \(\) => swapRoot === S.root && !stale\(\)/);
+  assert.match(card, /const approve = async info => current\(\) && \(await confirmSpend\(info\)\) === true && current\(\)/);
+  assert.match(card, /options = \{ kind, onStage, confirm: approve, \.\.\.\(direct === true \? \{ direct: true \} : \{\}\) \}/);
+  assert.match(card, /await w\.force\(r\.payload, \{ direct: true, confirmPost: async info => current\(\) && \(await askYes\(directConfirmText\(info\)\)\) === true && current\(\) \}\)/);
   assert.match(card, /w\.frozen\?\.\(\)/);
 });
 

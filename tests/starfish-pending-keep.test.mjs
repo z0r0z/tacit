@@ -84,3 +84,56 @@ test('a send that could not be stored can still retry in the open tab', async ()
     assert.deepEqual(rows(), []);
   } finally { localStorage.setItem = set; }
 });
+
+test('a send cut off by a reload goes again with the same bytes while fresh, never once old, never if it was to skip leaders', async () => {
+  let sent = [];
+  answer = { spend: () => reply(200, { id: 'dd44', status: 'queued' }), receipt: null };
+  const real = globalThis.__tacitV2.routeFetch;
+  globalThis.__tacitV2.routeFetch = (url, init) => { if (String(url).endsWith('/spend')) sent.push(init.body); return real(url, init); };
+  const cut = (over) => { store = new Map(); sent = []; store.set('tacit-v2-pending:cafe', JSON.stringify([{ id: 'local:cut', kind: 'send', payload, short: 'cafe', status: 'unsent', posting: true, unanswered: true, acceptedAt: Date.now() - 1_000, ...over }])); };
+  cut({});
+  await T.reconcilePending(wallet);
+  assert.equal(sent.length, 1);
+  assert.equal(JSON.parse(sent[0]).payload, payload);
+  assert.deepEqual(rows().map((r) => [r.id, r.posting, r.unanswered]), [['dd44', false, false]]);
+  for (const over of [{ acceptedAt: Date.now() - 3_600_000 }, { posting: false, direct: true, unanswered: false }]) {
+    cut(over);
+    await T.reconcilePending(wallet);
+    assert.equal(sent.length, 0, 'not sent');
+    assert.deepEqual(rows().map((r) => r.id), ['local:cut'], 'and kept');
+  }
+  globalThis.__tacitV2.routeFetch = real;
+});
+
+test('overlapping reload checks submit the same saved send only once per wallet', async () => {
+  const row = { id: 'local:overlap', kind: 'send', payload, short: 'cafe', status: 'unsent',
+    posting: true, unanswered: true, acceptedAt: Date.now() - 1000 };
+  store = new Map([['tacit-v2-pending:cafe', JSON.stringify([row])]]);
+  let posts = 0, release;
+  const pending = new Promise(resolve => { release = resolve; });
+  answer = { receipt: null, spend: () => { posts++; return pending; } };
+  const first = T.reconcilePending(wallet);
+  await new Promise(resolve => setImmediate(resolve));
+  const second = T.reconcilePending(wallet);
+  await new Promise(resolve => setImmediate(resolve));
+  release(reply(200, { id: 'dd55', status: 'queued' }));
+  await Promise.all([first, second]);
+  assert.equal(posts, 1);
+  assert.deepEqual(rows().map(r => r.id), ['dd55']);
+});
+
+test('reload cannot override a direct post or refusal saved during the retry notification', async () => {
+  const key = 'tacit-v2-pending:cafe';
+  const row = { id: 'local:changed', kind: 'send', payload, short: 'cafe', status: 'unsent',
+    posting: true, unanswered: true, acceptedAt: Date.now() - 1000 };
+  for (const patch of [{ direct: true }, { status: 'refused', posting: false }]) {
+    store = new Map([[key, JSON.stringify([row])]]);
+    let posts = 0;
+    answer = { receipt: null, spend: () => { posts++; return reply(200, { id: 'dd56' }); } };
+    await T.reconcilePending(wallet, { onStage(stage) {
+      if (stage === 'retrying') store.set(key, JSON.stringify([{ ...row, ...patch }]));
+    } });
+    assert.equal(posts, 0);
+    assert.deepEqual(rows(), [{ ...row, ...patch }]);
+  }
+});

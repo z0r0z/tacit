@@ -202,7 +202,7 @@ test('combining prices the two largest notes, confirms the numeric fee and keeps
   const prompts = [];
   await assert.rejects(W.combine(wallet, 3, { confirm(info) { prompts.push(info); return false; } }), /Cancelled/);
   assert.deepEqual(prompts, [{ kind: 'combine', asset: 'DAI', amount: '1096902000', fee: '1998000', notes: 3, after: 2 }]);
-  await assert.rejects(W.combine(wallet, 3, { maxTip: 1997999n, confirm() { assert.fail('above the fee cap'); } }), /more than this page pays/);
+  await assert.rejects(W.combine(wallet, 3, { maxTip: 1997999n, confirm() { assert.fail('above the fee cap'); } }), /more than the [\d.]+ (?:DAI|TAC) this allows/);
   assert.deepEqual(calls.filter(Array.isArray), []);
   await assert.rejects(W.combine(wallet, 3, { confirm: () => true }), /stop at build/);
   assert.deepEqual(calls.filter(Array.isArray), [['send', 1098000000n, 2000000n]]);
@@ -264,7 +264,7 @@ test('card and wallet show the limit separately from the net exit quote', async 
   const load = (file, name) => {
     const src = readFileSync(new URL('../dapp/starfish/' + file, import.meta.url), 'utf8');
     const start = src.indexOf('function ' + name + '(');
-    return runInNewContext('(' + src.slice(start, src.indexOf('\n}', start) + 2) + ')', { formatValue, confirm: text => text, reloadAdvice: name === 'plain' ? load(file, 'reloadAdvice') : undefined });
+    return runInNewContext('(' + src.slice(start, src.indexOf('\n}', start) + 2) + ')', { formatValue, askYes: text => text, confirm: text => text, reloadAdvice: name === 'plain' ? load(file, 'reloadAdvice') : undefined });
   };
   const card = load('card.js', 'confirmSpend'), plain = load('card.js', 'plain');
   const walletConfirm = load('wallet/starfish-v2.js', 'confirmV2Spend');
@@ -327,13 +327,13 @@ test('Tide applies its slot fee floor to the requested amount and falls back whe
   const stop = { confirm: () => false };
   try {
     assert.equal(feeCap(2, 900000000n), undefined);
-    await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /more than this page pays/);
+    await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /more than the [\d.]+ (?:DAI|TAC) this allows/);
     // This fixture's fee costs 99,900,000 value units, above 5% of the amount.
     unitWorth[2] = { sample: 99900000n, wei: FEE_CAP_WEI };
     assert.equal(feeCap(2, 3000000000n), 150000000n);
     await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /Cancelled/);
     unitWorth[2].sample--;
-    await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /more than this page pays/);
+    await assert.rejects(W.send(wallet, 2, 900000000n, priv, stop), /more than the [\d.]+ (?:DAI|TAC) this allows/);
   } finally {
     delete unitWorth[2];
     W.configure({ maxTip: undefined });
@@ -355,7 +355,7 @@ for (const to of [priv, eth]) {
     assert.equal(stages.filter(s => s === 'fee').length, 1);
     assert.equal(calls.filter(c => c === 'fee').length, 1);
     assert.ok(!calls.some(Array.isArray));
-    await assert.rejects(W.send(wallet, 2, 900000000n, to), /more than this page pays/);
+    await assert.rejects(W.send(wallet, 2, 900000000n, to), /more than 5% of this amount/);
   });
 }
 
@@ -885,8 +885,8 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
       return;
     }
     const forced = [], reviews = [];
-    const confirmPost = () => true;
-    const binding = { force: async (payload, options) => { reviews.push(options.confirmPost); forced.push(payload); return {}; },
+    const confirmPost = info => { reviews.push(info.fee); return true; };
+    const binding = { force: async (payload, options) => { assert.equal(await options.confirmPost({ fee: 42n }), true); forced.push(payload); return {}; },
       pending: opts => W.reconcilePending(wallet, opts),
       releaseWithdrawal: (p, confirm) => W.releaseWithdrawal(wallet, p, confirm) };
     const open = async () => {
@@ -959,7 +959,7 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
     reopened.press('data-v2-force');
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(forced, [spendBytes(74, 0)]);
-    assert.deepEqual(reviews, [confirmPost], 'the duplicate warning does not replace escrow review');
+    assert.deepEqual(reviews, [42n], 'the duplicate warning does not replace escrow review');
     landed = true;
     assert.equal((await W.reconcilePending(wallet)).find(r => r.id === row.id).status, 'landed');
     // After a scan retires the replacement, the original is the only row left.
@@ -971,7 +971,7 @@ for (const mode of ['repeat', 'legacy', 'first', 'ordinary']) {
     alone.press('data-v2-force');
     assert.match(warnings[2], /Both payments could go through/);
     assert.deepEqual(forced, [spendBytes(74, 0)]);
-    assert.deepEqual(reviews, [confirmPost], 'the duplicate warning does not replace escrow review');
+    assert.deepEqual(reviews, [42n], 'the duplicate warning does not replace escrow review');
     assert.equal(posts, 0);
   });
 }

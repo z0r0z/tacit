@@ -53,8 +53,9 @@ const REF_TS = BigInt(Math.floor(Date.now() / 1000));
 const baseRpc = chain.rpc;
 // what the zap pays for `amount` wrapper base units, in proportion, at the fake pair's reserves: the 3e11 units that are its 0.3 LP are 20,000,000 SPX, or 4,000 ETH, with the other side swapped
 const zapPays = (data) => { const amount = BigInt('0x' + data.slice(10, 74)), kind = BigInt('0x' + data.slice(74, 138)), all = 3n * 10n ** 21n; return '0x' + word(kind === 2n ? amount * 2n * 10n ** 15n / all : kind === 1n ? amount * 4000n * 10n ** 18n / all : amount / 10n ** 4n); };
+let quoteGate = null;   // while set, the zap's quote does not answer: the rate every figure is drawn in is still on its way
 chain.rpc = async (m, p) => {
-  if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); return zapPays(p[0].data); }
+  if (m === 'eth_call' && p[0].data.startsWith('0x' + sel.quoteOut)) { reads.push([m]); quoteTags.push(BigInt(p[1])); if (quoteGate) await quoteGate; return zapPays(p[0].data); }
   if (!yieldOn && m === 'eth_blockNumber') { reads.push([m]); return '0x' + HEAD.toString(16); }
   if (!yieldOn && m === 'eth_getBlockByNumber') { reads.push([m]); return { timestamp: '0x' + (REF_TS + BigInt(p[0]) - REF).toString(16) }; }   // a block's time is fixed: 1 s a block from the reference block's
   if (m === 'eth_getLogs') { duringSearch?.(); reads.push([m]); const want = p[0].topics[1].map((x) => BigInt(x)); return logsNow.filter((l) => want.includes(BigInt(l.topics[1]))); }
@@ -711,6 +712,86 @@ await check('SETTLE stays with the original Tacit and Ethereum accounts through 
   }
 });
 
+await check('a deposit whose block is already followed is not put back to "Ethereum has your deposit" when the wallet says, later, that it is mined', async () => {
+  await landAll(); btn(root, 'ENTER').click(); await tick();
+  const zap = wallet.zapDeposit; let mined;
+  // the wallet has sent the deposit and still waits for Ethereum's receipt, which the wait reads too (every few seconds) and can see first
+  wallet.zapDeposit = async (id, units, o) => { const rid = '7a'.repeat(32); o.onStage?.('wallet', { id: rid }); o.onStage?.('sent', { id: rid, txHash: '0x' + 'ce'.repeat(32) }); await new Promise((r) => { mined = r; }); o.onStage?.('accepted', { id: rid }); return { ok: true }; };
+  nodeSays.receipt = { status: 'queued', expectedHeight: 1 }; txStatus = '0x1';
+  type(root.querySelector('input[aria-label="Amount to pay"]'), '1'); await sleep(500); await tick();
+  btn(root, 'ENTER THE POOL').click(); await tick();
+  assert.equal(waitOf(root).dataset.stage, 'proving', 'the wait read the deposit mined and with the leader');
+  assert.equal(lunaSeen.at(-1), 'proving', `the steps are on the proof (handed ${lunaSeen.slice(-4).join(',')})`);
+  mined(); await tick();
+  assert.equal(lunaSeen.at(-1), 'proving', `and the wallet's own word that it is mined does not put them back to step 1 (handed ${lunaSeen.slice(-4).join(',')})`);
+  wallet.zapDeposit = zap; await landAll();
+});
+await check('the page opens on the token figure: what is arriving is never drawn in LP or as the pair first, and the LP it is held as is there to open', async () => {
+  const pub = 'pubkey0123456789abcdef', rateKey = Object.keys(globalThis.localStorage).find((k) => k.startsWith('tacit-tide-rate:'));
+  assert.ok(rateKey, 'the rate this visit read is kept for the next');
+  const pos = (r) => text(r.querySelector('.tl-pos') || r);
+  const mount = async () => { const r = document.createElement('div'); document.body.append(r); UI.mountTideLp(r, host); await tick(); return r; };
+  await landAll();
+  T.followSpend(pub, 'join', { id: '9b'.repeat(32), txHash: '0x' + 'ab'.repeat(32) }, { units: '4985', slot: 1 });
+  let open; quoteGate = new Promise((r) => { open = r; });
+  // a first visit (nothing kept), keys not open, the rate still on its way: no figure yet, and none in LP or as the pair in its place
+  globalThis.localStorage.removeItem(rateKey); hasRoot = false;
+  const a = await mount();
+  assert.match(pos(a), /YOUR DEPOSIT, ON ITS WAY ?≈ … SPX/, `said: ${pos(a)}`); assert.match(pos(a), /Arriving with the next block\./);
+  assert.match(pos(a), /This deposit alone\. What you already hold in the pool is encrypted: it shows once your keys are open, below\./, 'a deposit on its way is not called the balance while the keys are shut');
+  assert.doesNotMatch(pos(a), / LP|ETH/, 'no LP shares and no pair to turn into SPX a moment later');
+  open(); quoteGate = null; await tick(); await tick();
+  assert.match(pos(a), /YOUR DEPOSIT, ON ITS WAY ?≈ [\d,.]+ SPX/); assert.match(pos(a), /≈ [\d,.]+ SPX arriving with the next block\./);
+  assert.match(pos(a), /What it is held as ?≈ [\d,.]+ SPX \+ [\d,.]+ ETH in the Uniswap SPX\/ETH pool, as ≈ [\d.]+ LP once it lands\./, 'the LP it comes to is said where the pair is');
+  assert.ok(globalThis.localStorage.getItem(rateKey), 'and the rate is kept again');
+  // the next visit starts from the kept rate: the figure is there before this visit's is read
+  quoteGate = new Promise((r) => { open = r; });
+  const b = await mount();
+  assert.match(pos(b), /YOUR DEPOSIT, ON ITS WAY ?≈ [\d,.]+ SPX/, `said: ${pos(b)}`); assert.doesNotMatch(pos(b), /≈ … SPX|≈ [\d.]+ LP(?! once)/);
+  open(); quoteGate = null; hasRoot = true; await tick(); await landAll();
+});
+await check('SEND and EXIT say what is held, in SPX, where the amount is chosen; an exit shows an estimate at once while its plan is worked out; RECEIVE has the pool address to copy too', async () => {
+  await landAll(); m.refresh(); await tick();
+  const have = (pane) => { const p = pane.querySelector('.tl-have'); return p && !p.hidden ? p.textContent : ''; };
+  btn(root, 'SEND').click(); await tick();
+  const sendPane = root.querySelector('input[aria-label="Tide Pool address to send to"]').closest('.tl-pane');
+  assert.match(have(sendPane), /^You hold ≈ [\d,.]+ SPX\. Up to ≈ [\d,.]+ SPX can go in one send: the leader’s fee comes out of your balance too\.$/, `said: ${have(sendPane)}`);
+  // a balance in more pieces than one spend takes (the wallet's own `sendable`): the hint says why 100% is less than what is held
+  const sendable = wallet.sendable; wallet.sendable = async () => ({ send: 400n, partial: true, count: 3 }); m.refresh(); await tick();
+  assert.match(have(sendPane), /^You hold ≈ [\d,.]+ SPX\. Up to ≈ [\d,.]+ SPX can go in one send: it takes the two largest of the 3 pieces your balance is in, less the leader’s fee\.$/, `said: ${have(sendPane)}`);
+  // one spend that moves everything: one figure, no second sentence
+  wallet.sendable = async () => ({ send: 10n ** 15n }); m.refresh(); await tick();
+  assert.match(have(sendPane), /^You hold ≈ [\d,.]+ SPX\.$/, `said: ${have(sendPane)}`);
+  wallet.sendable = async () => ({ send: 100_000n }); m.refresh(); await tick();
+  // EXIT: the same hint, and an estimate the moment a share is pressed, while the plan (a quote at a reference block, the key's search, the box) is still out
+  btn(root, 'EXIT').click(); await tick(); choose('kind', 'token'); await tick();
+  const amt = root.querySelector('input[aria-label="Amount to take out, in SPX"]'), pane = amt.closest('.tl-pane');
+  assert.match(have(pane), /^You hold ≈ [\d,.]+ SPX\. Up to ≈ [\d,.]+ SPX can go in one exit: /, `said: ${have(pane)}`);
+  assert.match(text(pane), /YOU GET, AT LEAST ?[\d,.]+ SPX/); assert.doesNotMatch(text(pane), /YOU GET, ABOUT/);
+  let open; quoteGate = new Promise((r) => { open = r; });
+  btn(pane, '25%').click(); await sleep(30);
+  assert.match(text(pane), /YOU GET, ABOUT ?≈ [\d,.]+ SPX ?Working out the exact amount/, `said: ${text(pane)}`); assert.doesNotMatch(text(pane), /YOU GET, AT LEAST/);
+  assert.ok(btn(pane, 'WORKING OUT THE AMOUNT…')?.disabled, 'nothing can be sent on an estimate');
+  choose('kind', 'eth'); await sleep(30);
+  assert.match(text(pane), /YOU GET, ABOUT ?≈ [\d,.]+ SPX worth of ETH/, `said: ${text(pane)}`);
+  choose('kind', 'token'); await sleep(30);
+  open(); quoteGate = null; await tick(); await tick();
+  assert.match(text(pane), /YOU GET, AT LEAST ?[\d,.]+ SPX/); assert.doesNotMatch(text(pane), /YOU GET, ABOUT|Working out/); assert.equal(btn(pane, 'EXIT THE POOL').disabled, false);
+  btn(pane, '100%').click(); await tick(); await tick();
+  // RECEIVE: the pool address (for a send inside the pool) beside the receiving address (for a payment on Ethereum), each with its own copy button
+  const copied = []; Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (t) => { copied.push(t); } }, configurable: true });
+  const a = (x) => '0x' + x.repeat(20); fake.inbox = { next: { n: T.INBOX + 1, address: a('b2') }, arrived: [], tip: null };
+  btn(root, 'RECEIVE').click(); await tick();
+  const recv = root.querySelector('.tl-inbox').closest('.tl-pane');
+  assert.match(text(recv), /YOUR RECEIVING ADDRESS/); assert.match(text(recv), /YOUR POOL ADDRESS, FOR PRIVATE SENDS/);
+  if (!recv.querySelector('.tl-pool')) { assert.match(text(recv), /Showing it tells the pool’s node this address\./); btn(recv, 'SHOW MY POOL ADDRESS').click(); await tick(); }
+  assert.equal(recv.querySelector('.tl-pool').textContent, 'tacit2:' + 'ab'.repeat(32)); assert.match(text(recv), /Someone already in the pool can send to it from their SEND tab/);
+  btn(recv, 'COPY THE POOL ADDRESS').click(); await sleep(30); btn(recv, 'COPY THE ADDRESS').click(); await sleep(30);
+  assert.deepEqual(copied, ['tacit2:' + 'ab'.repeat(32), a('b2')]);
+  // a closed pane keeps nothing of the wallet it was drawn for
+  btn(root, 'ENTER').click(); await tick(); assert.equal(recv.childElementCount, 0);
+  wallet.sendable = sendable; m.refresh(); await tick();
+});
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
   assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));

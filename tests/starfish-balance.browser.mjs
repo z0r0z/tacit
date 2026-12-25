@@ -184,8 +184,8 @@ try {
       assert.match(await notice(), /Confirm the deposit/);
     };
     await submit();
-    page.once('dialog', dialog => dialog.accept());
     await page.click('#sfc-who');
+    await page.click('.tacit-ask .ask-yes');
     assert.equal(await notice(), '');
     await page.evaluate(() => deposits[0].accept());
     assert.equal(await notice(), '');
@@ -435,7 +435,7 @@ try {
           merges++;
           if (window.holdMerge) await new Promise(resolve => { window.continueMerge = resolve; });
           onStage('restarting', { before: true });
-          if (confirm({ kind: 'combine', asset: 'ETH', amount: '199000000', fee: '1000000', notes: 4, after: 3 })) throw Error('unexpected consent');
+          if (await confirm({ kind: 'combine', asset: 'ETH', amount: '199000000', fee: '1000000', notes: 4, after: 3 })) throw Error('unexpected consent');
           throw Error('Cancelled. Nothing was sent.');
         };
       });
@@ -484,7 +484,7 @@ try {
         window.confirm = text => { prompts.push(text); return prompts.length === 1; };
         mockWallet.frozen = async () => false;
         mockWallet.send = async (id, units, recipient, opts) => {
-          if (!opts.direct || !opts.confirm({ kind: 'send', asset: 'ETH', amount: String(units), fee: '100', recipient, exit: true, exitProceeds: '99900000' })) throw Error('Expected a direct withdrawal');
+          if (!opts.direct || !await opts.confirm({ kind: 'send', asset: 'ETH', amount: String(units), fee: '100', recipient, exit: true, exitProceeds: '99900000' })) throw Error('Expected a direct withdrawal');
           return { direct: true, payload: 'test proof' };
         };
         mockWallet.force = async (payload, opts) => {

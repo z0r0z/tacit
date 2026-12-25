@@ -1,15 +1,23 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
-import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=531b4c28';
+import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { makeEvmWallet } from '/evm-wallet.js?cb=c0fab6e3';
+import { makeEvmWallet } from '/evm-wallet.js?cb=63f9421a';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=8cd72e46';
-import { configureV2Wallet, depositReceiptFrom, minedTxStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=c304c89b';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=5e334625';
+import { configureV2Wallet, depositReceiptFrom, minedTxStatus } from '/starfish/wallet/starfish-v2-wallet.js?cb=7dfaf330';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
+// A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
+// place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
+const askYes = (text, opts) => {
+  const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
+  if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+};
+const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
@@ -27,7 +35,7 @@ const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHe
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=976621ef').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=42159f77').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 // Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
@@ -115,7 +123,7 @@ function paint() {
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=eb7c5ebf')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=e2a32843')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
@@ -127,13 +135,11 @@ if (V2_ALPHA) {
 }
 $('connect').addEventListener('click', () => {
   if (!S.key?.v2Root) return connect();
-  if (!confirm('Disconnect this wallet from Starfish on this device?')) return;
-  forget();
-  location.reload();
+  whenYes(askYes('Disconnect this wallet from Starfish on this device?', { ok: 'Disconnect', danger: true }), () => { forget(); location.reload(); });
 });
 window.addEventListener('tacit:evm-accounts', (e) => {
-  const a = e.detail?.accounts?.[0];
-  if (a && String(a).toLowerCase() === S.address) return;
+  const shown = (e.detail?.accounts || []).map((x) => String(x).toLowerCase()), a = shown[0];
+  if (S.address && shown.includes(S.address)) return;                     // the wallet still shows the site this account, whichever it has in front
   if (S.key) { if (a || !stillConnected()) forget(); location.reload(); }
 });
 paint();

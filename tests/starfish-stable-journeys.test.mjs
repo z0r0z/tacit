@@ -142,7 +142,7 @@ function journey(key) {
       ...v2, S, $, document, wallet: () => w, reads: { reverted: new Set() },
       landing: () => S.asset, landsPrivate: () => null, warmCheer: noop, paintActs: noop, settleFlights: noop, walletPrompts: {checkedPrompt: noop}, paint: noop, balances: noop, cheer: noop,
       zapping: () => false, swapping: () => false, plain: e => e.message, messages, RECOVERY: "/starfish/wallet/#deposit-recovery",
-      fmt: v2.formatValue, setTimeout, confirm: text => { prompts.push(text); return chain.accept && !text.startsWith('Publish'); },
+      fmt: v2.formatValue, setTimeout, askYes: text => { prompts.push(text); return chain.accept && !text.startsWith('Publish'); }, confirm: text => { prompts.push(text); return chain.accept && !text.startsWith('Publish'); },
     });
     async function action() {
       view.swapsFetch();

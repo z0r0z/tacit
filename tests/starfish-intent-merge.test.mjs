@@ -259,8 +259,8 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
       continue;
     }
     if (['empty','three','short'].includes(mode)) {
-      await assert.rejects(exit(), mode === 'empty' ? /0 DAI privately/ : mode === 'short' ? /more than your private DAI/ : /Not enough in two notes/);
-      assert.deepEqual(events, ['consent']);
+      await assert.rejects(exit(), mode === 'empty' || mode === 'short' ? /more than your private DAI/ : /Not enough in two notes/);
+      assert.deepEqual(events, mode === 'empty' ? [] : ['consent'], mode);
       assert.deepEqual(rows(), []);
       continue;
     }
