@@ -383,6 +383,9 @@ function forceButtons(progress) {
 }
 
 const REFUSAL = 'The leader did not accept this. Check your private balance before you try again.';
+// no answer was had (the page was reloaded or closed while sending, or no leader replied): it is not said to have been refused
+const unconfirmed = (x) => x?.status === 'unsent' && x.unanswered === true;
+const UNCONFIRMED = 'No answer from a leader was recorded for this one, so it may or may not have been taken. Check your private balance before you send it again.';
 // a spend whose effects (its nullifiers and outputs) are in a block this leader did not build: another Starfish leader's block took it in
 const effectsText = (receipt) => `Landed${receipt?.height != null ? ` in block ${receipt.height}` : ''} (a block by another Starfish leader).`;
 
@@ -428,6 +431,10 @@ function progressPanel(label, progress, ctx = null) {
     }
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
+  } else if (progress.stage === 'refused' && unconfirmed(progress)) {
+    title = 'Not confirmed';
+    detail = UNCONFIRMED;
+    if (progress.payload) force = `<button type="button" class="v2-link" data-v2-resend>Send it again</button>${forceButtons(progress)}`;
   } else if (progress.stage === 'refused') {
     title = 'Not accepted';
     const why = String(progress.receipt?.error || progress.error || '').trim();
@@ -555,9 +562,9 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   globalThis.addEventListener?.('tacit:v2-post', (e) => { const d = e?.detail; if (d && Number(d.of) > 1) { ui.leaders = { taken: Number(d.taken) || 0, of: Number(d.of) }; if (ui.progress) render(); } });
   if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (!document.hidden && signedIn() && Date.now() - ui.readAt > 20_000) { ui.readAt = 0; refresh(); } schedulePoll(); });
   // the card a waiting row is shown on
-  const progressOf = (next) => ({ ...next, ...(next.forced && next.forcedOutcome !== 'reverted' && next.status !== 'landed' ? { txHash: next.forcedTx } : {}), stage: next.status === 'landed' ? 'landed' : next.forced && next.forcedOutcome !== 'reverted' ? 'forced' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) });
+  const progressOf = (next) => ({ ...next, ...(next.forced && next.forcedOutcome !== 'reverted' && next.status !== 'landed' ? { txHash: next.forcedTx } : {}), stage: next.status === 'landed' ? 'landed' : next.forced && next.forcedOutcome !== 'reverted' ? 'forced' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'unsent' && next.direct ? 'direct' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) });
   // Only one card shows: every other spend still waiting is listed under it, so none is out of reach (a deposit to take back, a spend to post yourself).
-  const rowState = (x) => (x.forced && x.forcedOutcome !== 'reverted' ? 'posted to Ethereum' : x.status === 'refused' || x.status === 'unsent' ? 'not accepted' : x.kind === 'deposit' && x.onChain === true && (x.reclaimNow || (Number(x.reclaimAt) > 0 && Date.now() / 1000 >= Number(x.reclaimAt))) ? 'you can take it back' : x.kind === 'deposit' && x.onChain === false && !x.txHash ? 'waiting for Ethereum' : 'waiting for a block');
+  const rowState = (x) => (x.forced && x.forcedOutcome !== 'reverted' ? 'posted to Ethereum' : x.status === 'landed' ? 'landed' : x.status === 'unsent' && x.direct ? 'not posted yet' : unconfirmed(x) ? 'not confirmed' : x.status === 'refused' || x.status === 'unsent' ? 'not accepted' : x.kind === 'deposit' && x.onChain === true && (x.reclaimNow || (Number(x.reclaimAt) > 0 && Date.now() / 1000 >= Number(x.reclaimAt))) ? 'you can take it back' : x.kind === 'deposit' && x.onChain === false && !x.txHash ? 'waiting for Ethereum' : 'waiting for a block');
   const waitingList = () => {
     const rows = ui.pending.filter((x) => String(x.id) !== String(ui.progress?.id ?? ''));
     if (!rows.length) return '';
@@ -610,7 +617,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
           ui.progress = progressOf(next);
           // a result the visitor has just been shown (a refusal, a reclaim) stays readable until their next action: only a landing replaces it
           if (!keeping() || ui.progress.stage === 'landed') {
-            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : ui.progress.stage === 'forced' ? 'Posted to Ethereum. A block must now take it.' : ui.progress.frozen ? 'The chain is frozen.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+            ui.status = ui.progress.stage === 'refused' ? 'error:' + (unconfirmed(ui.progress) ? UNCONFIRMED : REFUSAL) : `info:${ui.progress.stage === 'landed' ? 'The leader says it landed. Confirming on Ethereum…' : ui.progress.stage === 'forced' ? 'Posted to Ethereum. A block must now take it.' : ui.progress.frozen ? 'The chain is frozen.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
             if (ui.progress.stage === 'landed') ui.keepStatus = 0;
           }
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {

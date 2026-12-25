@@ -1076,14 +1076,16 @@ const resendDelay = (tries) => (tries <= 0 ? 0 : Math.min(15_000 * 2 ** (tries -
 const askedWait = (e, fallback) => (Number(e?.retryAfter) > 0 ? Math.min(Math.max(Number(e.retryAfter) * 1000, 1_000), 60_000) : fallback);
 /// How long a new spend is resent to a leader that is starting before the page gives up (a leader replaying its queue took about 2.5 minutes).
 const POST_WINDOW_MS = 5 * 60_000;
+// Rows kept before a leader was asked whose post this page is still making
+const posting = new Set();
 const STALLED_MS = 15 * 60_000;
 // What a send the leader took leaves cleared on its row.
-const TAKEN = { leader: null, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0 };
+const TAKEN = { leader: null, tries: 0, retryAt: 0, refusals: 0, refusedAt: 0, posting: false, unanswered: false };
 // A spend the leader refuses when it is sent again stays saved (a later leader may take it, or it can be posted), is tried ever less often (a minute,
 // doubling to an hour), and is not shown as in line meanwhile (`standing`).
 function keepRefused(short, record, e) {
   const refusals = Number(record.refusals || 0) + 1, at = Date.now();
-  pendingPut(short, pendingInfo({ ...record, leader: null, refusals, refusedAt: at, retryAt: at + Math.min(60_000 * 2 ** (refusals - 1), 3_600_000) }, { status: 'refused', id: record.id, error: String(e.nodeReason || e.message || '').slice(0, 240) }));
+  pendingPut(short, pendingInfo({ ...record, leader: null, posting: false, unanswered: false, refusals, refusedAt: at, retryAt: at + Math.min(60_000 * 2 ** (refusals - 1), 3_600_000) }, { status: 'refused', id: record.id, error: String(e.nodeReason || e.message || '').slice(0, 240) }));
 }
 /// Sends a kept spend again. -> the leader's answer, or null after a failure that passes (the row records it, with when to try next); a refusal throws.
 async function resendRow(short, record) {
@@ -1217,7 +1219,17 @@ async function reconcilePending(wallet, options = {}) {
     // only the wallet's own scan of checked blocks lets a row go: a leader saying "landed" (or dropping the receipt) cannot delete the copy a forced send needs
     if (seen(record)) { pendingDrop(short, record.id); options.onStage?.('landed', { ...record, seen: true }); continue; }
     if (record.forcedTx && !record.forcedOutcome) record.forcedOutcome = await forcedOutcomeNow(short, record);
-    if (String(record.id).startsWith('local:')) { out.push(pendingInfo(record)); continue; }   // never accepted by a leader: kept for "Force this spend"
+    if (String(record.id).startsWith('local:')) {
+      // a send cut off by a reload has no answer. While it is still fresh the same bytes go again (a node that had them answers from its receipt)
+      const at = options.now || Date.now();
+      if (record.posting && record.payload && !posting.has(record.id) && at - Number(record.acceptedAt) < POST_WINDOW_MS && at >= Number(record.retryAt || 0)) {
+        options.onStage?.('retrying', record);
+        const current = await repost(short, record);
+        if (current) out.push(current);
+        continue;
+      }
+      out.push(pendingInfo(record)); continue;   // never accepted by a leader: kept for "Force this spend"
+    }
     const receipt = await readReceipt(record.id);
     if (receipt?.status === 'landed') {
       pendingPut(short, pendingInfo(record, receipt));
@@ -1289,6 +1301,15 @@ async function reconcilePending(wallet, options = {}) {
   }
   // (not kept with the row: whether the chain is frozen is the chain's, read again each pass)
   return out.map((x) => ({ ...x, frozen }));
+}
+/// Sends a cut-off send again and keeps what the leader says. -> the row as it stands
+async function repost(short, record) {
+  try {
+    const reposted = await resendRow(short, record), id = statusId(reposted?.id);
+    if (id) { pendingDrop(short, record.id); pendingPut(short, pendingInfo({ ...record, id, ...TAKEN }, reposted)); return pendingInfo({ ...record, id, ...TAKEN }, reposted); }
+  } catch (e) { if (e?.status === 400) keepRefused(short, record, e); else pendingPut(short, { id: record.id, retryAt: Date.now() + 30_000 }); }
+  const current = pendingRead(short).find((x) => String(x.id) === String(record.id));
+  return current ? pendingInfo(current) : null;
 }
 /// "Resend now": the row's wait is cleared and it is sent at once.
 async function resendNow(wallet, id) {
@@ -1368,7 +1389,9 @@ async function announce(spent, options = {}, wait = true) {
   // The proven spend is kept BEFORE any leader is asked: if every leader refuses or none answers, its bytes are what "Force this spend" sends.
   // (A deposit's bytes are kept only once its Ethereum transaction is out: before that there is nothing to force or reclaim.)
   const localId = `local:${payload.slice(0, 16)}${Date.now().toString(36)}`, early = short && options.pending?.kind !== 'deposit';
-  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent' }));
+  // (`posting`: a leader is being asked. A row still saying so once no page is posting it was cut off by a reload: see reconcilePending)
+  if (early) pendingPut(short, pendingInfo({ id: localId, payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}), status: 'unsent', ...(options.direct ? { direct: true } : { posting: true, unanswered: true }) }));
+  if (early && !options.direct) posting.add(localId);
   // "Skip leaders" (the card's direct post): the proven spend is saved above and no leader is asked. The caller goes on to `force`, the same call "Send it yourself" makes.
   if (options.direct) {
     if (!early || !pendingRead(short).some((x) => String(x.id) === localId)) throw said('This browser could not save the spend, so nothing was posted. Enable browser storage and try again.');
@@ -1393,13 +1416,13 @@ async function announce(spent, options = {}, wait = true) {
   }
   catch (e) {
     if (transientError(e) && options.pending?.kind === 'deposit') e = said('The leader is restarting and did not answer in time. Nothing was sent and nothing was taken: try again in a minute.', { cause: e, status: e?.status });
-    if (early) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240) });
+    if (early) pendingPut(short, { id: localId, status: e?.status === 400 ? 'refused' : 'unsent', error: String(e?.nodeReason || e?.message || e).slice(0, 240), posting: false, unanswered: !!transientError(e) });
     throw e;
   }
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
   // a leader that answers without an id has not taken the spend: the copy kept above stays (for a resend or "Force this spend")
   if (!record.id) {
-    if (early) pendingPut(short, { id: localId, status: 'unsent', error: 'The leader answered without taking the spend.' });
+    if (early) pendingPut(short, { id: localId, status: 'unsent', error: 'The leader answered without taking the spend.', posting: false, unanswered: false });
     throw said(options.pending?.kind === 'deposit' ? 'The leader answered without taking the deposit. Nothing was sent and nothing was taken: try again in a minute.' : 'The leader did not take the spend. It is saved here: send it again, or post it to Ethereum yourself.', { status: 502 });
   }
   if (record.id && short) {
