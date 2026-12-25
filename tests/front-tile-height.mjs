@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -45,7 +46,7 @@ try {
     // that swap's height is held instead, which tests/front-promo.mjs measures)
     await page.addInitScript(() => { try { localStorage.setItem('tacit-hx-promo-off-v1', '1'); } catch { } });
     await page.addInitScript(() => { window.__held = 0; new MutationObserver(() => { const e = document.querySelector('#hx'); if (e && !window.__held) window.__held = Math.round(e.getBoundingClientRect().height); }).observe(document, { childList: true, subtree: true }); });
-    await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'commit' });
+    await openCard(page); await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'commit' });
     await page.waitForSelector('#hx-swap #amt, #sf-amt', { state: 'visible', timeout: 60000 });   // Shield opens on Starfish beta's panel; the swap card is the other tabs'
     await sleep(1500);
     const m = await page.evaluate(() => ({ held: window.__held, settled: Math.round(document.querySelector('#hx').getBoundingClientRect().height) }));

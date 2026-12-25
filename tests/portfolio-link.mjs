@@ -68,14 +68,14 @@ try {
       await page.click('#ws-in [data-in="paste"]');
       await page.fill('#ws-hex', KEY);
       await page.click('#ws-in [data-in="key"]');
-      await page.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
+      await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
       await page.waitForFunction(() => document.querySelectorAll('#ppg-body [data-pf-open]').length > 0 && !document.querySelector('dialog.sheet[open]'), null, { timeout: 30000 }).catch(() => {});
       s = await state(page);
       ok(s.view === 'portfolio' && !s.sheets && s.hash === '#portfolio', `once the key is open the page is there, the sheet gone, the address its link (${s.hash}, sheets ${s.sheets || 'none'})`);
       const cards = await page.$$eval('#ppg-body h2, #ppg-body [role="heading"]', (es) => es.map((e) => e.textContent.trim()));
       ok(['eth', 'tac'].every((a) => s.assets.includes(a)) && ['Total', 'Assets', 'Needs you', 'Positions', 'Rewards'].every((h) => cards.includes(h)), `it lists what the key holds by asset, with its cards (${s.assets.join(', ')} | ${cards.join(', ')})`);
       const tags = await page.$$eval('#ppg-body [data-pf-open="tac"] .ppg-tag', (es) => es.map((e) => e.textContent.trim()));
-      ok(tags.length >= 1 && tags.every((t) => /Private|Public/.test(t)), `and each asset says which places it is in (${tags.join(' | ')})`);
+      ok(tags.length >= 1 && tags.every((t) => /V1 pool|Public/.test(t)), `and each asset says which places it is in (${tags.join(' | ')})`);
 
       // an asset opens to a row for each place, and a row opens its own sheet over the page
       await page.click('#ppg-body [data-pf-open="eth"]');
@@ -130,7 +130,7 @@ try {
     await page.goto(BASE + '/vault/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector(headLink, { timeout: 30000 });
     const first = await page.$eval('.sn > a', (a) => `${a.textContent.trim()}:${a.getAttribute('href')}`).catch(() => '');
-    ok(first === 'Portfolio:/#portfolio', `the header's first section on another page is Portfolio (${first})`);
+    ok(first === 'Home:/', `the header's first section on another page is Home (${first})`);
     await page.click(headLink);
     await page.waitForURL((u) => new URL(u).pathname === '/', { timeout: 30000 }).catch(() => {});
     const sheet = await page.waitForSelector('#sheet-wallet[open] #ws-in', { timeout: 30000 }).then(() => true, () => false);

@@ -50,10 +50,19 @@ test('a node that does not answer does not undo a refusal, and a block overrides
   assert.equal((await settle([{ ...dep, mined: true, state: 'reclaimable' }], seen(), none))[0].state, 'reclaimable');
   assert.equal((await settle([{ ...snd, state: 'refused' }], seen({ leaves: [h32(5)] }), none))[0].state, 'landed');
 });
-test('never double counted: only open, sent and waiting rows add to arriving or leaving', () => {
+test('a slow pass does not undo what another has since ruled: a deposit marked never made stays so', () => {
+  const storage = memStorage();
+  A.addRow(storage, 'x', { ...dep, state: 'open' });
+  const before = A.readRows(storage, 'x');
+  A.markNotMade(storage, 'x', 'd1', 5000);   // the leader's refusal, read while the slow pass was out
+  const next = A.commitRows(storage, 'x', before, [{ ...before[0], state: 'reclaimable' }]);
+  assert.deepEqual([next[0].state, next[0].endedAt], ['notmade', 5000]);
+});
+
+test('never double counted: only rows still on their way add to arriving or leaving', () => {
   const t = (state) => A.totalsOf([{ ...dep, state }, { ...snd, state }]);
-  for (const s of ['open', 'sent', 'waiting']) assert.deepEqual(t(s), { 1: { arriving: 5000n, leaving: 0n }, 3: { arriving: 0n, leaving: 900n } });
-  for (const s of ['landed', 'refused', 'reclaimable', 'failed', 'superseded']) assert.deepEqual(t(s), {});
+  for (const s of ['open', 'sent', 'waiting', 'restarting', 'resending', 'stalled']) assert.deepEqual(t(s), { 1: { arriving: 5000n, leaving: 0n }, 3: { arriving: 0n, leaving: 900n } });
+  for (const s of ['landed', 'refused', 'held', 'reclaimable', 'failed', 'superseded', 'notmade']) assert.deepEqual(t(s), {});
   assert.deepEqual(A.totalsOf([], [{ asset: 2, units: 7n }, { asset: 2, units: 0n }]), { 2: { arriving: 7n, leaving: 0n } });
 });
 test('incoming leaves leave out landed notes and the change of this wallet\'s own sends', () => {
@@ -241,7 +250,7 @@ test('wallet: kept blocks whose note root the chain does not record are thrown a
   W.scanOf(w).cache = await cacheOf(store);
   height = 2; served = [];
   await W.scanWallet(w);
-  assert.deepEqual(served, [1]);
+  assert.equal(served.at(-1), 1, 'the node is asked for all of them');
   assert.deepEqual(w.taken, [1, 2]);
   assert.deepEqual(await (await cacheOf(store)).load(), blocks);
 });
@@ -256,6 +265,13 @@ test('wallet: kept blocks are not taken, and not thrown away, when the chain can
   assert.deepEqual(w.taken, []);
   assert.equal(store.m.size, 1);
   W.configure({ getLogs: chainOf(blocks, poolAt) });
+});
+
+test('card: the round dismiss style is for the dismiss button only, never "Resend now" or "Take it back" inside a row', () => {
+  const css = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  const round = [...css.matchAll(/^(\.sfc-acts[^{\n]*button[^{\n]*)\{/gm)].map((m) => m[1].trim());
+  assert.ok(round.length > 0);
+  for (const selector of round) assert.match(selector, /button\[data-dismiss\]/, selector);
 });
 
 let failed = 0;

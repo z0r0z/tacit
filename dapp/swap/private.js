@@ -1,4 +1,4 @@
-import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=98e2e1c2';
+import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=22dfa8d5';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { wrapEth, wrapFirst, wrapCalldata, settle, relayState, relayStopped, relayWords } from '/teth/wrap.js?cb=3d94e6c3';
 import { wrapQuote, WRAP_TIP } from '/teth/read.js?cb=45b62e89';
@@ -51,7 +51,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
 
   function reset() { held = null; heldP = null; busy.clear(); }
   function lock() { if (!session) key.lock(); forgetUx(); reset(); }
-  function open(why = 'Open your Tacit wallet to swap privately. It stays open in this tab only, until you close it, lock it, or leave the site idle for 30 minutes.') {
+  function open(why = 'Open your Tacit wallet to swap privately. It stays open in your tacit.finance tabs, until you close them, lock it, or leave the site idle for 30 minutes.') {
     if (key.unlocked) return Promise.resolve();
     return (opening ||= (openKey ? openKey(why) : signInSheet(key, { pick, why })).then(() => { held = null; onKey(''); }).finally(() => { opening = null; }));
   }

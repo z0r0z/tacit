@@ -1,8 +1,10 @@
 (function () {
+  // the sidebar left as its narrow rail (chrome.js keeps it so): said before the first paint, for a page that keeps the sidebar's room until it is drawn (spx/spx.css)
+  try { if (localStorage.getItem('tacit-sidebar') === 'icon') document.documentElement.dataset.rail = 'icon'; } catch (e) {}
   var CLASSIC = '/classic.html';
   var TABS = ['wallet', 'holdings', 'transfer', 'discover', 'market', 'pool', 'farms', 'etch', 'factory', 'drops', 'claim',
     'about', 'mixer', 'confidential-pool', 'otc', 'cdp', 'csend', 'cswap', 'earn', 'points'];
-  var PAGES = ['sats', 'secret-sats', 'ceremony', 'tacit-v1', 'tac', 'trade', 'trade/tac', 'teth', 'cbtc', 'vault', 'pay', 'weld/stats', 'weld/keeper', 'pay/eth', 'swap', 'assets', 'rewards', 'bridge', 'discord', 'farm', 'spx',
+  var PAGES = ['sats', 'secret-sats', 'ceremony', 'tacit-v1', 'tac', 'trade', 'trade/tac', 'teth', 'cbtc', 'vault', 'pay', 'stats', 'weld/keeper', 'pay/eth', 'swap', 'assets', 'rewards', 'bridge', 'discord', 'farm', 'spx', 'pepe', 'bold', 'tac/tide',
     'govern', 'gov', 'etch', 'nodes', 'fast', 'btc', 'help', 'build', 'shop', 'vanity', 'face', 'tasks', 'relay', 'splitter', 'recover', 'prove', 'chain', 'praxis', 'praxis/signet', 'starfish', 'starfish/docs', 'starfish/wallet', 'starfish/app', 'zombi', 'docs/btc', 'docs/chain'];
   var CLASSIC_HASH = /^#(?:(?:tab|recv|claim|dclaim|gate|tacit-invoice|amm)=|amm-?ceremony$)/;
   var CLASSIC_QUERY = ['ceremony', 'coordinator', 'amm', 'ammceremony'];
@@ -21,12 +23,13 @@
     if (seg === 'trade') return away('/trade/tac/' + q + h);
     if (seg === 'trade/teth') return away('/teth/' + q + h);
     if (seg === 'trade/cbtc') return away('/cbtc/' + q + h);
+    if (seg === 'weld/stats') return away('/stats/' + q + h);
     if (seg === 'mine') return away('/prove/' + q + h);
     if (seg === 'vault/tac') return away('/vault/' + q + h);
     if (seg === 'vault/btc') return away('/vault/' + q + (h && h !== '#' ? h : '#btc'));
     if (PAGES.indexOf(seg) !== -1 && !/\/$/.test(path)) return away('/' + seg + '/' + q + h);
     if (seg === 'classic') return away(CLASSIC + q + h);
-    if (seg === 'tac' || seg === 'spx') return;
+    if (seg === 'tac' || seg === 'tac/tide' || seg === 'spx' || seg === 'pepe' || seg === 'bold') return;
     if (TABS.indexOf(seg) !== -1) {
       if (h) return away(CLASSIC + q + h);
       var qs = new URLSearchParams(q), aid = qs.get('aid') || '', lane = qs.get('lane') || '', tab = '#tab=' + seg;
@@ -44,14 +47,16 @@
     // the front page is cross-origin isolated (threaded proving) only when served at '/': from any other path it loads '/' itself
     if (path !== '/' && window.crossOriginIsolated === false) return away(front);
     if (path !== '/') window.history.replaceState(null, '', front);
-    // The card on the plain address opens on the Bitcoin and ETH swap (front/main.js hxPromoStart), which is taller than the card's skeleton: the height is held
-    // from the first paint, so nothing under the card moves when it is drawn. The page's module lets it go if it opens the card on something else.
+    // The card on the plain address opens on Deposit (Starfish and the Tide Pool), which is taller than the card's skeleton: the height is held from the first
+    // paint, so nothing under the card moves when it is drawn. The page's module lets it go once the card is drawn, or if it opens on something else.
+    // New Bitcoin and ETH swaps wait for Tacit V2 (swap/atomic.js PAUSED), so the card no longer opens on that swap for a newcomer (front/main.js hxPromoStart);
+    // only a test of the live lane, which sets __TACIT_PAIR_SWAPS__, still sees it and its held height.
     try {
       if (loc.pathname === '/' && !loc.hash && !/[?&](from|to|private)=/.test(loc.search)) {
         var card = JSON.parse(window.localStorage.getItem('tacit-hx-card-v1') || 'null');
-        if (!window.localStorage.getItem('tacit-hx-promo-off-v1')) {
+        if (window.__TACIT_PAIR_SWAPS__ === 'on' && !window.localStorage.getItem('tacit-hx-promo-off-v1')) {
           if (!card || ['bridge', 'send', 'earn', 'borrow', 'private'].indexOf(card.tab) === -1) document.documentElement.setAttribute('data-hx-first', 'lane');
-        // past the promo the card opens on Shield, Starfish beta's panel, unless it was left elsewhere or on the V1 pool's shield this visit: its height is held the same way
+        // the card opens on Deposit unless it was left elsewhere, or on the V1 pool's shield this visit
         } else if ((!card || card.tab === 'starfish' || (card.tab === 'swap' && card.flow === 'shield')) && window.sessionStorage.getItem('tacit-hx-v1') !== '1') {
           document.documentElement.setAttribute('data-hx-first', 'starfish');
         }
@@ -64,15 +69,25 @@
       root.setAttribute('data-hx-first', 'earn');
       ['pointerdown', 'keydown'].forEach(function (ev) { document.addEventListener(ev, free, { once: true, capture: true }); });
     }
+    // the front page keeps its card shut behind its buttons; a link to the card, or with a swap in it, opens it before the first paint
+    if (loc.pathname === '/' && (/^#(?:card=|(?:shield|earn)\/)/.test(loc.hash) || /[?&](?:from|to|private|amt|amount)=/.test(loc.search) || (!loc.hash && history.state && history.state.hx))) document.documentElement.classList.add('hx-on');
+    // at its top the front page wears the top menu; scrolled, the side one (front/menu.js). Not on the app's own views, which are links with a hash
+    if (loc.pathname === '/' && (!loc.hash || loc.hash === '#' || /^#(?:card=|(?:shield|earn)\/)/.test(loc.hash))) document.documentElement.setAttribute('data-menu', 'top');
+    // its buttons open it at once, whatever has loaded; the page's module takes up what was asked when it is there
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('.hero-go [data-hx]');
+      if (b) { window.__hxAsk = b.getAttribute('data-hx'); document.documentElement.classList.add('hx-on'); }
+      else if (window.__hxAsk && e.target.closest && e.target.closest('#hero-x')) { window.__hxAsk = null; document.documentElement.classList.remove('hx-on'); }      // shut again before the module was here
+    }, true);
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {
       var pre = document.createElement('link');
-      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=bc08c293';
+      pre.rel = 'modulepreload'; pre.href = '/front/sheets.js?cb=e69fae0e';
       document.head.appendChild(pre);
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement('link');
-        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=eda4623e';
+        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=9d2873ca';
         document.head.appendChild(tac);
       }
     }

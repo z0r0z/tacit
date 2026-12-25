@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -56,7 +57,7 @@ async function open({ refuseStorage = false, holdOthers = false, drop = null, st
   s.page.on('framenavigated', (f) => { if (f === s.page.mainFrame()) s.navs++; });
   return s;
 }
-const go = (s) => s.page.goto(BASE + '/', { waitUntil: 'commit' });
+const go = async (s) => (await openCard(s.page), s.page).goto(BASE + '/', { waitUntil: 'commit' });
 const drawn = (s, t = 30000) => s.page.waitForSelector(TILE, { timeout: t });
 const skeleton = (s) => s.page.evaluate(() => !!document.querySelector('#hx-body > .hx-sk'));
 const line = (s) => s.page.evaluate((sel) => { const e = document.querySelector(sel); return e ? { text: e.querySelector('span')?.textContent, button: e.querySelector('button')?.textContent, role: e.getAttribute('role') } : null; }, LINE);

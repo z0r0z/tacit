@@ -2,7 +2,7 @@
 // The pool is the Precision pool's own form (trade/farm.js, as /trade/tac/ and /rewards/ mount it): ETH and TAC go into the pool, its shares land in the wallet, and season 2's
 // points program pays the wallet for holding them, so nothing is staked and nothing is claimed. Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js), so the
 // APR is the same on each.
-import { makeConnect } from '/trade/connect.js?cb=19feee56';
+import { makeConnect } from '/trade/connect.js?cb=3320f6be';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';

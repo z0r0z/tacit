@@ -104,8 +104,9 @@ export function v2Enabled() {
   return true;   // this module is loaded only by /starfish/wallet/
 }
 
+// A page that holds another deployment's wallet (the SPX page's TidePool) names that deployment's node; every other page asks Starfish beta's.
 export function v2NodeUrl() {
-  return V2_NODE_URL;
+  return globalThis.__tacitV2?.nodeUrl || V2_NODE_URL;
 }
 
 // Only a node on this machine (development) is fetched directly; any other host goes through the v2-specific route or not at all.
@@ -415,6 +416,11 @@ function progressPanel(label, progress, ctx = null) {
       const at = blockFor(progress.receipt, ctx.state);
       title = at ? `The leader is building block ${at}` : 'The leader is building the block';
       detail = `${facts.join(' ')} It is final once Ethereum has taken the block.`.trim();
+    }
+    // no transaction is known for it and the contract holds no deposit: it may never have been sent, so it is not said to be in line
+    if (progress.kind === 'deposit' && !progress.txHash && progress.onChain === false && !building) {
+      title = 'Waiting for your deposit on Ethereum';
+      detail = 'Ethereum does not show this deposit yet. If your wallet never sent it, this clears by itself after an hour and nothing is taken.';
     }
     if (progress.kind === 'deposit' && progress.txHash && waited >= 15 && (progress.leader || ['missing', 'unreachable'].includes(progress.receipt?.status))) {
       title = 'Waiting for a block';
@@ -798,7 +804,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     // a small secondary link, only where a spend is made: a send or a withdraw, with the account open, on a chain that takes forced entries
     const directLink = signed && hasRoot() && binding() && directAvailable({ mode: ui.mode, alpha: V2_ALPHA, frozen: directFrozen() }) ? `<button type="button" class="v2-link v2-direct" data-v2-direct ${ui.busy || blocked ? 'disabled' : ''}>${esc(DIRECT_LABEL)}</button>` : '';
     // the progress card says these itself
-    const echoed = ui.progress && /^info:Accepted, landing in|^error:The node refused this submission/.test(ui.status);
+    const echoed = ui.progress && /^info:Accepted, landing in/.test(ui.status) || (ui.progress?.stage === 'refused' && ui.status === 'error:' + REFUSAL);
     const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress, { state: ui.state, fee: ui.fee, leaders: ui.leaders }) : '';
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;

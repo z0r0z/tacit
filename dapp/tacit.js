@@ -48744,6 +48744,25 @@ function _consumeGateUrlHash() {
   _showDiscordGateModal(nonce);
 }
 
+async function _showDiscordGateAccount(nonce) {
+  const el = document.getElementById('dgate-who');
+  if (!el) return;
+  const show = (name) => {
+    const who = document.createElement(name ? 'b' : 'span');
+    who.textContent = name || 'this link was made for';
+    el.replaceChildren('The role goes to the Discord account ', who, '. If that is not your account, close this window: it goes to that account whoever verifies.');
+  };
+  el.dataset.nonce = nonce;
+  show('…');
+  let name = '';
+  try {
+    const r = await fetch(`${WORKER_BASE}/discord/gate/${nonce}`, { signal: AbortSignal.timeout(15e3) });
+    const j = r.ok ? await r.json() : null;
+    if (typeof j?.username === 'string') name = j.username;
+  } catch { /* said without the name */ }
+  if (el.dataset.nonce === nonce) show(name);
+}
+
 async function _showDiscordGateModal(nonce) {
   const modal = document.getElementById('discord-gate-modal');
   if (!modal) return;
@@ -48755,6 +48774,8 @@ async function _showDiscordGateModal(nonce) {
 
   btnEl.style.display = 'none';
   statusEl.style.color = '';
+  // whose account the link is for, shown before anything is signed
+  const named = _showDiscordGateAccount(nonce);
   statusEl.textContent = 'Unlocking wallet…';
   try { await ensurePrivkey(); }
   catch (e) {
@@ -48773,6 +48794,7 @@ async function _showDiscordGateModal(nonce) {
     return;
   }
 
+  await named;
   statusEl.textContent = 'TAC balance OK. Click Verify to prove your holdings.';
   btnEl.style.display = 'inline-block';
   btnEl.disabled = false;
