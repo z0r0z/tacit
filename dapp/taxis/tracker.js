@@ -28,7 +28,7 @@ export function fmtEth(wei, dp = 4, mode = 'floor') {
 
 // the reader: the route and the node list, loaded on first use (dynamic, so a failure to load stays inside the reader)
 export async function makeRpc(urls = RPC_URLS) {
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=10220310'), import('/json-rpc.js?cb=03f17406')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=823e0689'), import('/json-rpc.js?cb=03f17406')]);
   return jsonRpc(urls, walletRpcFetch(1));
 }
 
