@@ -1,7 +1,7 @@
 // The BOLD page (/bold/): BOLD held in the Tide Pool's BOLD slot (slot 3), which holds the token itself: no wrapper, no zap, no swap and no price in between.
 //   ENTER  the connected wallet pays the slot's deposit zap (LpDepositZap, deployed for slot 3 on 12-24, verified) exactly the deposit: by BOLD's own EIP-2612 permit (a
 //          signature, no approval transaction), or by Permit2 or one exact approval when the wallet must; the zap hands it to the chain's `deposit`. A leader takes it into
-//          a block; until one does it is the depositor's, and goes back after 7 days.
+//          a block; until one does it is the depositor's, and goes back after 7 days, or at once when the pool's rate has outrun it.
 //   SEND   a private spend to another Tide Pool address (tacit2:), inside the pool: nothing shows on Ethereum.
 //   RECEIVE  an Ethereum address of the reader's own keys (a TideBoxes box of slot 3) that anyone can send BOLD to; one press deposits what arrived, by the relay, paid from it.
 //   EXIT   a private spend to an Ethereum address: the block that takes it in pays that address in BOLD as it lands. No box, nothing to settle.
@@ -12,8 +12,8 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=bc12348b';
-import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=f77b4f5f';
+import { TIDE, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight } from '/spx/tide.js?cb=9aee82ea';
+import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=f47d1c89';
 
 export const SLOT = 3;
 export const BOLD = String(TIDE.slots?.[SLOT]?.token || '').toLowerCase();
@@ -191,6 +191,7 @@ export function mountBold(root, host) {
   const m = { host, look: () => look(), state: S };
   root.__bold = m;
   const h = () => m.host;
+  const seen = () => `${h().pub() || ''}|${h().address() || ''}`;
   const ask = (text) => Promise.resolve(globalThis.confirm(`${text}\n\nContinue?`));
   const say = (t) => { S.msg = t || ''; sayP.textContent = S.msg; };
 
@@ -208,26 +209,62 @@ export function mountBold(root, host) {
   };
 
   // ---- reads ----
+  // One look at the pool: its parts are read side by side, and each is drawn as it lands, so what the pool holds and what the reader holds never wait on the yield's week of history.
+  // what is on the panel belongs to one sign-in and account: when either changes, nothing of the last one is left on it
+  function switched() {
+    const k = seen();
+    if (k === S.seen) return false;
+    if (S.seen) Object.assign(S, { addr: '', held: null, mine: null, max: 0n, refunds: [], refundsAt: 0, inbox: null, inboxAt: 0, inErr: '' });
+    S.seen = k;
+    return true;
+  }
   async function look() {
     if (S.busy) return paint();
+    switched();
     try {
       S.sel ||= await selectors();
-      const c = chainOf();
-      const [state, pool] = await Promise.all([readPoolState({ sel: S.sel }).catch(() => ({})), poolOf(c, S.sel)]);
-      S.height = state.height ?? null; S.deposits = state.deposits ?? null; S.pool = pool;
-      if (Date.now() - S.ruleAt > 600e3) { S.ruleAt = Date.now(); S.rule = await ruleApr({ c, dep: TIDE, slot: { id: SLOT }, sel: S.sel }).catch(() => null); }
-      S.held = h().address() ? await boldHeld(c, h().address()).catch(() => null) : null;
-      if (h().pub() && h().root()) {
-        const w = await wallet();
-        const [b, s] = await Promise.all([w.balances(), w.sendable(SLOT).catch(() => ({ send: 0n }))]);
-        S.mine = BigInt(b?.[SLOT] || 0); S.max = BigInt(s?.send || 0n);
-        // what has been paid to the reader's receiving addresses: each look while Receive is open, every five minutes otherwise
-        if (TIDE.boxes && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) { S.inboxAt = Date.now(); await readInbox(w, c, SLOT).then((x) => { S.inbox = x; S.inErr = ''; }).catch(() => { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }); }
-        if (Date.now() - S.refundsAt > 60e3) { S.refundsAt = Date.now(); S.refunds = await w.pending().then((rows) => refundRows(rows).filter((r) => isInbox(r.refund) || (!!h().address() && r.refund === lc(h().address())))).catch(() => S.refunds); }
-      } else { S.mine = null; S.max = 0n; S.refunds = []; S.inbox = null; S.inboxAt = 0; }
-      S.readFail = false;
+      const c = chainOf(), parts = await Promise.allSettled([lookPool(c), lookYield(c), lookHeld(c), lookMine(c)]);
+      S.readFail = parts.some((x) => x.status === 'rejected');
     } catch { S.readFail = true; }
     paint();
+  }
+  async function lookPool(c) {
+    const [state, pool] = await Promise.all([readPoolState({ sel: S.sel }).catch(() => ({})), poolOf(c, S.sel)]);
+    S.height = state.height ?? null; S.deposits = state.deposits ?? null; S.pool = pool;
+    paint();
+  }
+  async function lookYield(c) {
+    if (Date.now() - S.ruleAt <= 600e3) return;
+    S.ruleAt = Date.now();
+    S.rule = await ruleApr({ c, dep: TIDE, slot: { id: SLOT }, sel: S.sel }).catch(() => null);
+    paint();
+  }
+  // a look's answers belong to the sign-in and account that asked: one that was locked or changed meanwhile gets nothing of them, whichever part of the look is drawn next
+  const stillHere = () => { const who = seen(); return () => seen() === who; };
+  async function lookHeld(c) {
+    const same = stillHere(), held = h().address() ? await boldHeld(c, h().address()).catch(() => null) : null;
+    if (!same()) return;
+    S.held = held; paint();
+  }
+  async function lookMine(c) {
+    const same = stillHere();
+    if (!(h().pub() && h().root())) { S.mine = null; S.max = 0n; S.refunds = []; S.inbox = null; S.inboxAt = 0; return; }
+    const w = await wallet();
+    const [b, s] = await Promise.all([w.balances(), w.sendable(SLOT).catch(() => ({ send: 0n }))]);
+    if (!same()) return;
+    S.mine = BigInt(b?.[SLOT] || 0); S.max = BigInt(s?.send || 0n); paint();
+    // what has been paid to the reader's receiving addresses: each look while Receive is open, every five minutes otherwise
+    if (TIDE.boxes && w.boxAt && (S.tab === 'receive' || Date.now() - S.inboxAt > 300e3)) {
+      S.inboxAt = Date.now();
+      const inbox = await readInbox(w, c, SLOT).catch(() => null);
+      if (!same()) return;
+      if (inbox) { S.inbox = inbox; S.inErr = ''; } else { S.inboxAt = 0; S.inErr = 'Your receiving address could not be read just now. This page keeps trying.'; }
+    }
+    if (Date.now() - S.refundsAt > 60e3) {
+      S.refundsAt = Date.now();
+      const refunds = await w.pending().then((rows) => refundRows(rows).filter((r) => isInbox(r.refund) || (!!h().address() && r.refund === lc(h().address())))).catch(() => S.refunds);
+      if (same()) S.refunds = refunds;
+    }
   }
 
   // ---- what is in flight ----
@@ -427,7 +464,7 @@ export function mountBold(root, host) {
     // deposits no block has taken in: shown after an hour, with a way back once the chain allows it
     const nowSecs = Math.floor(Date.now() / 1000), waiting = S.refunds.filter((r) => r.now || (r.madeAt && nowSecs - r.madeAt > 3600));
     refundBox.replaceChildren(...(waiting.length ? [el('div', { class: 'bd-refunds' }, el('p', { class: 'bd-lab' }, 'Deposits waiting for a block'), ...waiting.map((r) => el('div', { class: 'bd-refund' },
-      el('span', {}, `${boldText(r.units, 2)} BOLD ${r.now ? `was not taken in by a block. It can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'}.` : `is waiting for a block. If none takes it, it can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'} from ${new Date(r.at * 1000).toLocaleDateString()}.`}`),
+      el('span', {}, `${boldText(r.units, 2)} BOLD ${r.now ? `was not taken in by a block. It goes back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'}, usually on its own within a few minutes. You can also send it back now.` : `is waiting for a block. If none takes it, it can go back to your ${isInbox(r.refund) ? 'receiving address' : 'wallet'} from ${new Date(r.at * 1000).toLocaleDateString()}.`}`),
       r.now ? el('button', { type: 'button', class: 'bd-link', disabled: S.busy, onclick: () => doReclaim(r) }, isInbox(r.refund) ? 'Send it back' : 'Send it back to my wallet') : null)))] : []));
     sayP.textContent = S.msg;
   }
@@ -442,11 +479,10 @@ export function mountBold(root, host) {
       globalThis.history?.replaceState?.(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash || ''}`);
     }
   } catch { /* an address that cannot be read: the form opens empty */ }
+  S.seen = seen();
   paint(); look(); tickWaits();
   // the sign-in and the connected account are the page's: a change of either is drawn without waiting for the next read
-  const seen = () => `${h().pub() || ''}|${h().address() || ''}`;
-  S.seen = seen();
-  setInterval(() => { if (document.hidden) return; const k = seen(); if (k !== S.seen) { S.seen = k; S.addr = ''; look(); tickWaits(); } }, 1500);
+  setInterval(() => { if (document.hidden) return; if (switched()) { look(); tickWaits(); } }, 1500);
   setInterval(() => { if (!document.hidden && !S.busy) look(); }, READ_EVERY);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { look(); tickWaits(); } });
   return m;
