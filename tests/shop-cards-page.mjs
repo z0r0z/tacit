@@ -394,7 +394,7 @@ try {
   await until(b, () => document.querySelector('#cards .kc[data-kind="zorgz"] .kcthumb img.art'), null, 20000);
   ok(await b.$eval('#cards .kc[data-kind="zorgz"] .kcthumb img.art', (img) => /^data:image\/svg\+xml/.test(img.getAttribute('src') || '')), 'the zOrgz filter draws its preview locally, with no network wait');
   await until(b, () => /Top 0\.1%/.test(document.querySelector('#cards')?.textContent || ''), null, 60000);
-  const rankOfTile = async (nm) => b.$$eval('#cards .card', (a, n) => { const e = a.find((c) => c.querySelector('.cname b')?.textContent.trim() === n)?.querySelector('.rank'); return e ? `${e.textContent.trim()} | ${e.title.match(/rank ([\d,]+ of [\d,]+)/)?.[1]}` : ''; }, nm);
+  const rankOfTile = async (nm) => b.$$eval('#cards .card', (a, n) => { const e = a.find((c) => c.querySelector('.cname b')?.textContent.trim() === n)?.querySelector('.rank'); return e ? `${e.textContent.trim()} | ${e.title.match(/rank ([\d,]+ of [\d,]*\d)/)?.[1]}` : ''; }, nm);
   ok((await rankOfTile('zOrg #3')) === 'Top 0.1% | 12 of 10,000' && (await rankOfTile('Zorgified #1410')) === 'Top 7% | 5 of 73' && (await rankOfTile('zOrg #4')) === 'Rank 5,000 | 5,000 of 10,000' && (await rankOfTile(`Zombi #${zid}`)) === '', `each card shows its rarity in its group, the rarest tenth as a share, and an unranked one shows none (${await rankOfTile('zOrg #3')}; ${await rankOfTile('Zorgified #1410')})`);
   await b.selectOption('#csort', 'rare');
   const rareOrder = await b.$$eval('#cards .card .cname b', (a) => a.map((x) => x.textContent.trim()));
@@ -722,6 +722,7 @@ try {
 } catch (e) {
   fails++; console.log('FAIL   ' + (e?.stack || e));
   if (r1) console.log('  #mine:', JSON.stringify(await r1.page.evaluate(() => document.querySelector('#mine')?.textContent.replace(/\s+/g, ' ').slice(0, 300))).slice(0, 400));
+  for (const r of [r1, r2]) if (r) console.log('  #cnote:', JSON.stringify(await r.page.evaluate(() => document.querySelector('#cnote')?.textContent || '').catch(() => '')).slice(0, 300), '· last sent:', JSON.stringify((r.walletLog?.sends || []).slice(-2).map((x) => [x.to, String(x.data).slice(0, 10)])));
   for (const r of [r1, r2]) if (r) console.log('  page errors:', JSON.stringify([...r.errors, ...r.blocked]).slice(0, 1500));
 } finally {
   for (const r of [r0, r1, r2, r3]) await r?.browser.close().catch(() => {});

@@ -1660,20 +1660,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // ── asking for a collection to be added (contracts/src/CollectionRequests.sol) ──
   const reqSay = (text, bad = false) => { C.req.note = text; C.req.bad = bad; };
   let reqGen = 0;
-  // Reads, never the wallet: whether the address is a contract, whether it already has an open request, whether the shop already sells it, and whether it says it is an
-  // ERC-721. `reqGen` drops the answer to a check an address typed over before it came back.
+  // Reads, never the wallet: whether the address is a contract, whether it already has an open request, whether a shop already sells it, and whether it says it is an
+  // ERC-721. Every open shop is asked: the request contract refuses what the first shop sells, and new listings go to the newest. The multisig that decides owns them all, and allows
+  // an accepted collection in the newest itself. `reqGen` drops the answer to a check an address typed over before it came back.
   async function checkReqAddr() {
     const addr = C.req.addr.trim();
     const gen = ++reqGen;
     if (!isAddress(addr)) { C.req.status = addr ? { kind: 'invalid', msg: 'That is not a valid Ethereum address.' } : null; C.req.checking = false; render(true); return; }
     C.req.checking = true; C.req.status = null; render(true);
     try {
-      const [code, already, openAll, reqRaw, feeRaw] = await Promise.all([rpc('eth_getCode', [addr, 'latest']), call(SHOP, shopAllowedData(addr)), call(SHOP, shopOpenData()), call(COLLECTION_REQUESTS, requestsData(addr)), call(COLLECTION_REQUESTS, feeData())]);
+      const [code, reqRaw, feeRaw, ...sold] = await Promise.all([rpc('eth_getCode', [addr, 'latest']), call(COLLECTION_REQUESTS, requestsData(addr)), call(COLLECTION_REQUESTS, feeData()), ...SHOPS.flatMap((s) => [call(s, shopAllowedData(addr)), call(s, shopOpenData())])]);
       if (gen !== reqGen) return;
       if (!code || code === '0x') { C.req.status = { kind: 'invalid', msg: 'That address has no contract on it.' }; return; }
       const req = decodeRequest(reqRaw);
       if (req && (req.state === 'pending' || req.state === 'accepted')) { C.req.status = { kind: 'open', state: req.state, at: req.at, paid: req.paid, mine: !!W.account && sameAddress(W.account, req.requester) }; return; }
-      if (decodeBool(already) === true || decodeBool(openAll) === true) { C.req.status = { kind: 'alreadySold' }; return; }
+      if (sold.some((x) => decodeBool(x) === true)) { C.req.status = { kind: 'alreadySold' }; return; }
       let is721 = false;
       try { is721 = decodeBool(await call(addr, supportsErc721Data())) === true; } catch { /* not an ERC-721 (or asks nothing back): the same refusal */ }
       if (gen !== reqGen) return;
@@ -1758,18 +1759,18 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (st?.kind === 'open') {
       const when = new Date(st.at * 1000).toLocaleDateString();
       const left = st.state === 'pending' ? reclaimableIn(st.at) : 0;
-      const label = { pending: 'Pending review', accepted: 'Accepted — it should appear in the shop soon', declined: 'Declined (you can ask again)', reclaimed: 'Reclaimed (you can ask again)' }[st.state] || st.state;
+      const label = { pending: 'Pending review', accepted: 'Accepted: it should be in the shop soon', declined: 'Declined (you can ask again)', reclaimed: 'Reclaimed (you can ask again)' }[st.state] || st.state;
       const tail = st.state === 'pending' && st.mine
         ? (left > 0 ? ` You can reclaim your ${esc(amountText(st.paid))} TAC once the review window passes, in ${untilText(BigInt(Math.floor(Date.now() / 1000) + left))}.`
           : ` The review window has passed: <button class="linkbtn" type="button" id="reqreclaim" ${R.busy ? 'disabled' : ''}>reclaim your ${esc(amountText(st.paid))} TAC</button>.`) : '';
       body = `<p class="cnote">${esc(label)}, asked ${esc(when)}.${tail}</p>`;
     } else if (st?.kind === 'ready') {
       body = `<label class="to"><span>A short note for whoever reviews it (optional)</span><textarea id="reqmemo" maxlength="512" rows="2" placeholder="A link, a contact…">${esc(R.memo)}</textarea></label>
-        <button class="btn" type="submit" id="reqgo" ${R.busy ? 'disabled' : ''}>${R.busy ? 'Asking…' : `Ask for it — ${esc(amountText(st.fee))} TAC`}</button>`;
+        <button class="btn" type="submit" id="reqgo" ${R.busy ? 'disabled' : ''}>${R.busy ? 'Asking…' : `Ask for it · ${esc(amountText(st.fee))} TAC`}</button>`;
     }
     return `<form class="sellform" id="reqform" novalidate>
       <h3 tabindex="-1">Don't see a collection?</h3>
-      <p class="note">Ask for it to be added here. The fee is paid back if it is declined, or if 90 days pass with no answer.</p>
+      <p class="note">Ask for it to be added here. The fee pays for the review, and goes to the TAC reserve if the answer is yes. It comes back if the answer is no (unless the request is spam), or after 90 days with no answer.</p>
       <label class="to"><span>Collection contract address</span><input id="reqaddr" inputmode="text" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(R.addr)}"></label>
       ${body}
       ${R.note ? `<p class="cnote${R.bad ? ' bad' : ''}">${esc(R.note)}</p>` : ''}

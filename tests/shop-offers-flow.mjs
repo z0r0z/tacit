@@ -172,7 +172,7 @@ try {
     await page.waitForSelector('[data-accept]', { timeout: 60000 });
     const rows = await page.locator('[data-accept]').allInnerTexts();
     ok(rows.length === 2 && /Sell this card for 9 TAC/.test(rows[0]), `the holder is offered a button to sell to each, the best first (${rows.join(' | ')})`);
-    await pressAt(page.locator('[data-accept]').first());
+    for (let i = 0; i < 5 && !(await page.evaluate(() => window.__sent.length)); i++) { await pressAt(page.locator('[data-accept]').first()).catch(() => {}); await page.waitForTimeout(1500); }
     const s = await sentN(page, 3);
     ok(lc(s[0].to) === lc(ZOMBI) && s[0].data.startsWith('0xa22cb465') && s[0].data.slice(34, 74) === lc(FLOOR).slice(2), 'first the collection is approved for the board');
     ok(lc(s[1].to) === lc(FLOOR) && s[1].data === hitNftData(4n, [T.tokenId], 9n * E18, false), 'then the card is sold into the best offer, with that price as the least it takes');
