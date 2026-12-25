@@ -176,11 +176,11 @@ h1 { margin: 0; font: 400 clamp(72px, 8vw, 116px)/.96 var(--serif); letter-spaci
 .sfc-bal li[data-bal] { display: none; }
 .sfc-bal[data-at="1"] [data-bal="1"], .sfc-bal[data-at="2"] [data-bal="2"], .sfc-bal[data-at="3"] [data-bal="3"], .sfc-bal[data-at="4"] [data-bal="4"] { display: inline; }
 .sfc-bal svg { display: none; }
-.sfc-bal .sfc-yours { margin-right: 6px; color: var(--mute); }
-.sfc-bal li > span > span { margin-right: 9px; }
+.sfc-bal .sfc-yours { margin-right: 2px; color: var(--mute); }
+.sfc-bal li > span > span { margin-right: 5px; }
 .sfc-bal b { font-weight: 500; overflow-wrap: anywhere; }
 .sfc-bal i { font-style: normal; }
-.sfc-bal small { display: inline-block; margin-right: 9px; font-size: 13px; color: var(--mute); }
+.sfc-bal small { display: inline-block; margin-right: 5px; font-size: 13px; color: var(--mute); }
 .sfc-bal small[data-earned] { color: var(--kem); }
 .sfc-bal small[data-arriving]::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; vertical-align: 2px; border-radius: 50%; background: var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
 .sfc-bal b.sfc-load { display: inline-block; width: 58px; height: 10px; vertical-align: -1px; border-radius: 6px; background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 7%, transparent) 30%, color-mix(in srgb, var(--ink) 17%, transparent) 50%, color-mix(in srgb, var(--ink) 7%, transparent) 70%) 0 0 / 220% 100%; animation: sfc-load 1.25s linear infinite; }
@@ -442,7 +442,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .pqpoints li, .pqpoints li + li { padding: 16px 0; border-left: 0; border-top: 1px solid var(--hair); } .pqpoints span { max-width: none; }
   .sfe-l, .sfc-caps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 16px; } .sfc-caps { gap: 0 16px; } .sfc-caps[data-wait] { min-height: 66px; } .sfe-l b, .sfc-boost .bx strong { font-size: 36px; }
   .sfe-n { grid-template-columns: minmax(0, 1fr); } .sfc-boost, .sfc-yp { grid-column: 1; } .sfc-boost { grid-row: 2; } .sfc-yp { grid-row: 1; }
-  .live { grid-template-columns: minmax(0, 1fr); } .live-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 142px; } .live-nums > div:nth-child(3) { grid-column: 1; } .live-nums > div:nth-child(4) { grid-column: 2; }
+  /* (two of the figures come once the tracker has read the chain: their row's room is kept under the link, where it is no gap) */
+  .live { grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 225px; } .live-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); } .live-nums > div:nth-child(3) { grid-column: 1; } .live-nums > div:nth-child(4) { grid-column: 2; }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .facts article, .facts article + article { padding: 20px 0 14px; border-left: 0; } .facts article + article { border-top: 1px solid var(--hair); }
   footer { justify-content: flex-start; gap: 8px 20px; }

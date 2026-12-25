@@ -340,7 +340,7 @@ function balanceRow(a) {
   if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
   if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
   const have = S.balances?.[a.id] != null ? BigInt(S.balances[a.id]) : S.balances ? 0n : null;
-  return `<li data-bal="${a.id}"><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span>${have != null ? `<b>${have + coming > 0n ? fmt(have + coming) : '0'}</b>` : '<b class="sfc-load" role="img" aria-label="Loading"></b>'} <i>${a.symbol}</i></span>${small.join('')}</span></li>`;
+  return `<li data-bal="${a.id}"><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span>${have != null ? `<b>${have + coming > 0n ? fmt(have + coming) : '0'}</b>` : '<b class="sfc-load" role="img" aria-label="Loading"></b>'} <i>${a.symbol}</i></span>${small.map((x) => ` ${x}`).join('')}</span></li>`;
 }
 // What is on its way in for an asset, in value units: the wallet's own count, and a deposit whose transaction is out but which the wallet has not read back yet.
 function landingOf(id) {
@@ -355,7 +355,8 @@ function paintBal(bal) {
   $('sfc-word').hidden = $('sfc-sum').hidden = !!S.root;
   if (!S.root) { bal.dataset.html = ''; for (const k of Object.keys(figures)) delete figures[k]; return; }
   bal.dataset.at = String(landing().id);   // (the style shows the chosen coin's row; the tray holds what there is of each)
-  const html = '<li class="sfc-yours"><span>Private balance</span></li>' + V2_ASSETS.map(balanceRow).join('');
+  // (spaces between the pieces: they are read out, and copied, as words apart)
+  const html = '<li class="sfc-yours"><span>Private balance</span></li> ' + V2_ASSETS.map(balanceRow).join('');
   if (bal.dataset.html === html) return;
   bal.dataset.html = html; bal.innerHTML = html;
   for (const li of bal.querySelectorAll('[data-bal]')) {
