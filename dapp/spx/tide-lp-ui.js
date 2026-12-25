@@ -38,6 +38,11 @@ const EXTRA = `
 .tide.tide-lp .tl-pos .tl-more > summary { color: inherit; }
 .tide.tide-lp .tl-more[open] > summary { margin-bottom: 8px; }
 @media (max-width: 480px) { .tide.tide-lp .tl-tabs button { padding: 10px 4px; letter-spacing: .06em; } }
+/* A box with nothing in it takes no room. Each empty one still took the panel's gap: 28px of blank between the amount and the button, as much under the button, 14px over the tabs. */
+.tide.tide-lp .td-in > div:not([class]):empty, .tide.tide-lp .tl-pane > div:not([class]):empty, .tide.tide-lp .tl-pane > .tl-hold:empty { display: none; }
+/* On a phone the page's own heading and first line stand right over the panel and say what its strip says, so the strip is kept for a screen reader's outline and not drawn:
+   the amount field comes up into the first screen. */
+@media (max-width: 759px) { .tide.tide-lp .td-sea { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); border: 0; } }
 .tide.tide-lp .tl-tabs button { position: relative; }
 .tide.tide-lp .tl-tabs button[data-new]::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--magenta); }
 .tide.tide-lp details.td-boxes:not([open]) { padding: 0; background: none; border: 0; }
