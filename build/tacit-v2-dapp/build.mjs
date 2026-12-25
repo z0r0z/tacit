@@ -35,6 +35,12 @@ const TRANSFORMS = {
     return must(t, "let styled = typeof document === 'undefined';", 'let styled = true;', 'inline stylesheet');
   },
   [join(DAPP, 'vendor', 'bip39-english.js')]: packWords,
+  // the private route carries only the deposit-address relay here: the addresses of the services this file never calls are not carried
+  [join(DAPP, 'private-route.js')]: (t) => {
+    t = must(t, "keeper: 'https://tacit-evm-pool-keepers.onrender.com',", "keeper: '',", 'no keeper address');
+    t = must(t, "rpc: { url: 'https://tacit-evm-pool-rpc.onrender.com',", "rpc: { url: '',", 'no read gateway address');
+    return must(t, "btcPool: { url: 'https://tacit-btc-pool-relay-mainnet.onrender.com',", "btcPool: { url: '',", 'no Bitcoin relay address');
+  },
   [join(WALLET, 'starfish-v2-wallet.js')]: (t) => {
     t = must(t, 'initWasm().then(', 'initWasm({ module_or_path: globalThis.__tacitWasm }).then(', 'wasm from memory');
     t = must(t, '  V2_ALPHA, V2_ASSETS,', '  V2_ASSETS,', 'alpha flag import');
