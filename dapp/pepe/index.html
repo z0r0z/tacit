@@ -14,8 +14,9 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=9a2cf4e2"></script>
+<script src="/front-route.js?cb=5a218129"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
+<link rel="preload" href="/front/wallet.css?cb=044f2af8" as="style">
 <link rel="preload" href="/pepe/pepe.css?cb=1d97894e" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -35,11 +36,12 @@
 <meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<!-- preload-roots: /lander/lander.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
+<!-- preload-roots: /lander/lander.js /lander/worker.js /front/tile.js /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/lander/lander.js?cb=8cfae66e">
+<link rel="modulepreload" href="/lander/lander.js?cb=7ea0562e">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
-<link rel="modulepreload" href="/front/main.js?cb=43dde98c">
+<link rel="modulepreload" href="/front/tile.js?cb=5e88728b">
+<link rel="modulepreload" href="/front/main.js?cb=4e7b5acc">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -479,6 +481,13 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
+/* The card's Deposit side is in the page (front/tile.js, by the build) and shows from the first paint where the card opens on it (data-hx-first, front-route.js); where it opens
+   on something else the stand-in above shows until front/main.js draws that. Neither shows before the swap card's sheet, which dresses the card, is there: that sheet ends the wait
+   (swap/card.css, last line), and so do three seconds without it. */
+html[data-hx-first="starfish"] #hx-body > .hx-sk { display: none; }
+html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > :not(.hx-sk) { display: none; }
+@keyframes hx-dress { from { visibility: hidden; } to { visibility: visible; } }
+#hx-body { animation: hx-dress 0s 3s backwards; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
 .hx-sk .t { height: 24px; margin: 0 -8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .hx-sk .f { height: 130px; }
@@ -2700,9 +2709,10 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 }
 #mh-action-menu button[data-due]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
 </style>
-<link rel="stylesheet" href="/front/wallet.css?cb=044f2af8">
-<!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
-<link rel="stylesheet" href="/swap/card.css?cb=b9646586" media="print">
+<!-- two sheets the first paint does not wait for: the wallet's sheets (shut until asked for), and the swap card's parts, which the hero tile is drawn with (after the page's
+     own styles). Each is asked for early and applied as soon as it is here (front-route.js) -->
+<link rel="stylesheet" href="/front/wallet.css?cb=044f2af8" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=36a90044" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -3320,6 +3330,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
     </div>
     <section class="hx" id="hx" aria-label="Deposit into Starfish or the Tide Pool"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
+    <script type="module" src="/front/tile.js?cb=5e88728b" async></script>
     <p class="fback" id="hx-fback" hidden></p>
     <div class="proof-row">
       <a class="proof" href="/stats/" title="All stats">
@@ -3630,8 +3641,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/lander/lander.js?cb=8cfae66e"></script>
-<script type="module" src="/front/main.js?cb=43dde98c"></script>
+<script type="module" src="/lander/lander.js?cb=7ea0562e"></script>
+<script type="module" src="/front/main.js?cb=4e7b5acc"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=d127d8b3"></script>
 <script type="module" src="/front/coins.js?cb=75022b6a"></script>
