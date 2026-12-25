@@ -38,7 +38,8 @@ Step by step: [docs/STARFISH-SELF-HOST.md](../../docs/STARFISH-SELF-HOST.md). Th
   file made with the wrong one is never written: build from a checkout where only the root's `npm ci` was run.
 * **One script, named by its hash.** The page's content security policy is `default-src 'none'; script-src 'sha256-…' 'wasm-unsafe-eval'; …`, naming
   the one script in the file. The build prints that hash ("the CSP hash"), and the page shows the hash of the script that is running under "Verify this
-  file". `connect-src` allows `https:` (the endpoints below), `http://localhost`, `http://127.0.0.1` and `wss://relay.walletconnect.org` / `.com`.
+  file". `connect-src` allows `https:` (the endpoints below), `http://localhost`, `http://127.0.0.1`, `wss://relay.walletconnect.org` / `.com` and the three
+  Nostr relays of the deposit address row below.
   Nothing else may load: no image, font or frame from a host.
 * **IPFS.** `pin.sh` pins the built file on Filebase, reads it back through the public gateway, checks its SHA-256 against `dist/SHA256SUMS`, and writes the
   CID and gateway address to `dist/IPFS` (the record of this build's pin: the download page shows it, and a test holds the docs page to it). The CID is the file's
@@ -60,6 +61,7 @@ lists survive a new copy of the page.
 | Leaders | the house leader, `https://api.tacit.finance/v2-beta`, switched on | takes your spends and puts them in blocks; quotes fees | Settings, Leaders: add any number, each with an on switch; switch the house leader off. Your own: [run your own leader](../../docs/STARFISH-SELF-HOST.md#run-your-own-leader) |
 | Block source | the landing contract's own `Published` logs | the blocks, rebuilt from Ethereum | Settings: a leader as the source instead (its blocks are checked against the same records) |
 | WalletConnect | `wss://relay.walletconnect.org` / `.com` | only when you connect a phone wallet | a browser wallet needs no relay |
+| Deposit address relay | Tacit's forwarders, `https://tacit-evm-pool-forwarder.onrender.com` and `-2`; if neither answers, `wss://relay.primal.net`, `wss://nos.lol`, `wss://offchain.pub` | only when you complete a deposit made to your deposit address: it asks the relay's fee and hands it the proof, without the relay seeing your address | "Complete with my wallet" sends it yourself instead, through your endpoints |
 | Host check | the same endpoints | on a host the page does not know, reads which tacit.wei version serves it, to decide whether to ask before sign-in | nothing to set |
 
 No endpoint is asked for code: everything the page runs is in the file. A leader sees what you send it (a spend, a fee request). The
@@ -85,6 +87,8 @@ No endpoint is asked for code: everything the page runs is in the file. A leader
   sealed (AES-GCM, under a key made from your wallet's root) into one entry of the shared storage: a reload brings them back, and another page sees only
   ciphertext. Settings that decide whom to trust (endpoints, leaders) are not read back from shared storage. While another page holds a handle on this
   one (`window.opener`), no key is made and nothing is sealed.
+* **Light or dark.** The page follows your system until you press the button in the header. That choice is kept in this browser, on a shared origin too
+  (`tacit-v2-dapp-theme`): it is read back only as "light" or "dark" and decides nothing else.
 * **Backups.** "Disconnect and clear" with unfinished records saves them to a file first. Settings and swap records can be saved to files. The account
   itself needs only the wallet or the 24 words: balances are rebuilt from Ethereum.
 * The wallet does not run inside a frame, and a browser keeps its cryptography from a plain `http://` address on a network: use a file, localhost or https.
@@ -142,6 +146,7 @@ zap relies on the DEX pools it swaps through.
 * `src/rpc.js` a small JSON-RPC reader over the endpoint list, and a cross-checked read (`crossRead`).
 * `src/registry.js` reads the on-chain registry. `src/leaders.js` probes leaders and posts a spend to every leader that is on.
 * `src/lineage.js` which tacit.wei version serves the page, and whether this host is one to sign in on. `src/shared-store.js` private and shared origins.
+* `src/theme.js` the light or dark switch.
 * `src/phrase.js` the 24-word sign-in. `src/wc.js` WalletConnect. `src/review.js` the sheet that asks before anything is proven or sent.
 * `src/app.js` the tabs, Receive, Leaders, Force, Withdraw-as-stable and the verification badge.
 * `template.html`, `dapp.css` the page. `build.mjs` the build. `publish.mjs` copies the built file to the site's download folder.

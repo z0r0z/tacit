@@ -14,9 +14,10 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
 const { withdrawRecipient, classifyRecipient } = await import('../dapp/starfish/wallet/starfish-v2.js');
 
-test('withdraw-only: 0x passes, anything private is pointed to Send', () => {
+test('withdraw-only: 0x and names pass, anything private is pointed to Send', () => {
   assert.equal(withdrawRecipient('0x' + '12'.repeat(20)).kind, 'ethereum');
-  for (const x of ['alice.wei', 'tacit2:' + 'ab'.repeat(32), 'nonsense']) {
+  for (const x of ['alice.wei', 'alice.gwei', 'sub.alice.eth']) assert.equal(withdrawRecipient(x).kind, 'ethereum-name', x);
+  for (const x of ['alice.com', 'tacit2:' + 'ab'.repeat(32), 'nonsense']) {
     const r = withdrawRecipient(x);
     assert.equal(r.kind, 'unknown', x);
     assert.match(r.label, /use Send/);

@@ -153,7 +153,12 @@ export function footHtml(label = 'tacit.finance · mainnet', id = '') {
 const token = (dapp, file) => createHash('sha256').update(readFileSync(join(dapp, file))).digest('hex').slice(0, 8);
 // A stylesheet link is a request the first paint waits for, and it queues behind the page's preloads (fonts, modules).
 // `<!-- chrome:head:begin inline -->` inlines the fallback navigation. Only desktop preloads sidebar styles.
-export const headHtml = (dapp, inline = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
+// `early` adds /side-early.js, which names the side menu's width before the first paint so its place is kept (chrome.css): a script the parser waits for, small
+// and kept by its token. A page that keeps the place its own way goes without it: the front page and the pages made from it (front-route.js names the rail and
+// their own sheets keep the room, since the front page's layout reads the menu's width), and /rewards/ (a line in its own head says the same).
+export const headHtml = (dapp, inline = false, early = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n${early ? `<script src="/side-early.js?cb=${token(dapp, 'side-early.js')}"></script>\n` : ''}<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
+// a page whose own head already settles the side menu's place before the first paint
+const SAYS_SIDE = /<script[^>]+src="\/front-route\.js[^"]*"|dataset\.side\s*=/;
 
 // The pages that are a section's view by their path alone, and the view. The view's mark (<html data-sec>) and the section's head (the name, its
 // line, the tabs, the view's own line) are stamped into these, so the page is cut to the view and the head is there from the first paint:
@@ -191,7 +196,8 @@ export function chromePage(text, rel, dapp) {
   for (const name of ['nav', 'foot', 'head']) if (!BLOCK(name).test(out)) throw new Error(`${rel} has no chrome:${name} markers`);
   out = out.replace(BLOCK('nav'), (m, ind, begin) => block('nav', ind, begin, navHtml(key)));
   out = out.replace(BLOCK('foot'), (m, ind, begin, params) => block('foot', ind, begin, `${footHtml(attr(params, 'label'), attr(params, 'id'))}\n${barHtml(key)}`));
-  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params))));
+  const early = !SAYS_SIDE.test(out.replace(BLOCK('head'), ''));
+  out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params), early)));
   out = out.replace(BLOCK('home-glyphs'), (m, ind, begin) => block('home-glyphs', ind, begin,
     ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k]}</symbol>`).join('\n')));
   const sec = SEC_PAGES[rel], HTML = /<html lang="en"(?: data-sec="[^"]*")?>/;

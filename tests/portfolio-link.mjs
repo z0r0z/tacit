@@ -51,7 +51,9 @@ async function fresh() {
 const atPortfolio = (page) => page.waitForFunction(() => document.documentElement.dataset.view === 'portfolio' && !!document.querySelector('#ppg-body .ppg-card'), null, { timeout: 30000 }).then(() => true, () => false);
 const state = (page) => page.evaluate(() => ({ view: document.documentElement.dataset.view || '', hash: location.hash, title: document.title, sheets: [...document.querySelectorAll('dialog.sheet[open]')].map((d) => d.id).join(','),
   assets: [...document.querySelectorAll('#ppg-body [data-pf-open]')].map((b) => b.dataset.pfOpen), hero: !!document.querySelector('.hero')?.getClientRects().length }));
-const headLink = '.sn > a[href="/#portfolio"]';
+// On a wide window the mark and the Portfolio entry are the header's at the front page's top and the side menu's on every other view and page: whichever is shown
+const headLink = '.sn > a[href="/#portfolio"]:visible, #tacit-sidebar a[href="/#portfolio"]:visible';
+const brand = 'header.top a.brand:visible, #tacit-sidebar a.brand:visible';
 
 try {
   // signed out: the page's signed-out self, the Wallet sheet over it, then the page filled once a key is open
@@ -95,7 +97,7 @@ try {
 
       // the mark leaves it; the header's entry opens it, twice
       for (const [i, word] of [[1, 'the header\'s Portfolio opens the page and marks itself'], [2, 'and does it again once the page was left']]) {
-        await page.click('header.top a.brand');
+        await page.click(brand);
         await page.waitForFunction(() => !document.documentElement.dataset.view, null, { timeout: 10000 }).catch(() => {});
         const left = await state(page);
         await page.click(headLink);
@@ -105,7 +107,7 @@ try {
       }
 
       // the front page keeps the totals and the way in, not the rows
-      await page.click('header.top a.brand');
+      await page.click(brand);
       await page.waitForFunction(() => !document.documentElement.dataset.view, null, { timeout: 10000 }).catch(() => {});
       await page.waitForSelector('#dash-go button.all', { timeout: 15000 }).catch(() => {});      // (the strip is drawn on the next frame)
       const strip = await page.evaluate(() => ({ shown: !document.querySelector('#dash').hidden, rows: document.querySelectorAll('#dash .wb-go, #dash li').length, go: [...document.querySelectorAll('#dash-go button')].map((b) => b.textContent.trim()) }));

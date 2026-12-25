@@ -128,6 +128,14 @@ export function deadEnds() {
 const lc = (x) => String(x).toLowerCase();
 const word = (x) => BigInt(x).toString(16).padStart(64, '0');
 const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
+/// A yes or no, asked in the page's own sheet (/ask.js) in place of the browser's "tacit.finance says" box. Where `confirm` is not the browser's own (a test's, an
+/// embedder's) or there is no page to draw on, that is asked as before and its answer comes back at once; in a page the answer is a promise. Callers await it.
+const BROWSERS_OWN = /\{\s*\[native code\]\s*\}\s*$/;
+export function askYes(text, opts) {
+  const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
+  if (!globalThis.document?.body || typeof c !== 'function' || !BROWSERS_OWN.test(Function.prototype.toString.call(c))) return native();
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
+}
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // What a person is told of a failure: the sentence the page or the wallet made for them, or one of ours; never a status line, a parser's complaint, a JSON-RPC body, a
@@ -392,7 +400,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=fdbbff1e')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=ba955b78')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -878,7 +886,7 @@ export function mountTide(root, host) {
     S.off = new Set(all.filter((x) => x !== id));
     try { await go(); } finally { S.off = new Set(); look(); }
   };
-  const askMove = (x) => globalThis.confirm(x.kind === 'tip'
+  const askMove = (x) => askYes(x.kind === 'tip'
     ? `The relay's fee for the last step is ${(Number(x.tip * 10_000n / (x.made || 1n)) / 100).toFixed(2)}% of what is in your box, more than a twentieth of it. Continue?`
     : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the last step and pay its gas.\n\nThat transaction is public: it shows ${x.from || 'your account'} with this box (${x.box}). For a move nobody can tie to you, wait for the relay${x.relayDown ? ' (press again later)' : ''}, or send it from an account of its own. Continue?`);
   // a box action: one at a time, with the panel's own status line, and the boxes read again after it
@@ -902,13 +910,13 @@ export function mountTide(root, host) {
   const takeOut = (b) => act(async () => {
     const to = m.host.address(), count = [b.wrapped, b.lp, b.spx, b.eth].filter((x) => x > 0n).length;
     if (!to) throw said('Connect an Ethereum wallet to take it out.');
-    if (!globalThis.confirm(`This sends what box ${b.address} holds to your connected account ${to}: ${count} transaction${count === 1 ? '' : 's'} from your wallet, each paying its own gas.\n\nThey are public: they show your account with this box. Continue?`)) throw said('Nothing was sent.');
+    if (!(await askYes(`This sends what box ${b.address} holds to your connected account ${to}: ${count} transaction${count === 1 ? '' : 's'} from your wallet, each paying its own gas.\n\nThey are public: they show your account with this box. Continue?`))) throw said('Nothing was sent.');
     await takeOutBox({ wallet: await walletNow(), b, to, say });
     say(`Taken out to ${shortAddr(to)}.${b.wrapped > 0n ? ' The Tide Pool LP token unwraps to SPX/ETH LP on its own contract.' : ''}`);
   });
   const sendBack = (r) => act(async () => {
     if (!m.host.address()) throw said('Connect an Ethereum wallet to send it back.');
-    if (!globalThis.confirm(`Your connected wallet sends the deposit back to its box (${r.refund}) and pays the gas.\n\nThat transaction is public: it shows your account with this deposit and its box. Continue?`)) throw said('Nothing was sent.');
+    if (!(await askYes(`Your connected wallet sends the deposit back to its box (${r.refund}) and pays the gas.\n\nThat transaction is public: it shows your account with this deposit and its box. Continue?`))) throw said('Nothing was sent.');
     const out = await (await walletNow()).reclaim(r.id);
     say(out?.outcome === 'mined' ? 'Back in its box: move it in again below.' : 'Sent. It shows in its box once Ethereum confirms it.');
   });
