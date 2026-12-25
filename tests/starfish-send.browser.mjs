@@ -27,7 +27,11 @@ const mocks = {
     import { addRow, readRows, settleRows, commitRows, totalsOf } from '/starfish/wallet/activity.js';
     export function configureV2Wallet() {}
     export function depositReceiptFrom() { throw Error('Unexpected deposit receipt in a send'); }
-    export function minedTxStatus() { throw Error('Unexpected transaction status in a send'); }
+    export function minedTxStatus() {
+      // Preserve evidence across reload even if the caller catches the error.
+      sessionStorage.statusCalls = Number(sessionStorage.statusCalls || 0) + 1;
+      throw Error('Unexpected transaction status in a send');
+    }
     const short = 'test-wallet', leaf = '12'.repeat(32);
     let scannedId;
     const wallet = {
@@ -181,6 +185,8 @@ async function journey(browser, width, full, withdraw, outcome) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'terminal state overflow');
   assert.deepEqual(dialogs, [dialogs[0], dialogs[0]]);
   assert.deepEqual(await trace(page), { attempts: [spend, spend], posts: 1 });
+  assert.equal(await page.evaluate(() => Number(sessionStorage.statusCalls || 0)), 0,
+    'unexpected transaction status read');
   assert.deepEqual(errors, []);
   await ctx.close();
   console.log(width, full ? 'wallet' : 'card', withdraw ? 'withdraw' : 'send', outcome);

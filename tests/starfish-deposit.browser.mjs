@@ -46,6 +46,7 @@ const mocks = {
         const rows = commitRows(localStorage, short, before, settled);
         const balances = { 1: '0', 2: '0', 3: '0', 4: '0' };
         if (window.landed) balances[before[0].asset] = '39760200';
+        if (rows.length) window.journalRead = true;
         return { rows, totals: totalsOf(rows), balances };
       },
     };
@@ -96,6 +97,9 @@ async function journey(browser, width, asset, revert = false) {
   assert.equal(await row.count(), 0);
   assert.equal(await amount.inputValue(), '0.4');
 
+  // Cancelling the fee prompt must release the navigation lock.
+  assert.ok(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))),
+    'cancelled deposit still blocks navigation');
   await page.evaluate(() => { window.changedFee = false; });
   await go.click();
   await page.locator('#sfc-say').filter({ hasText: 'Deposit sent' }).waitFor();
@@ -113,6 +117,11 @@ async function journey(browser, width, asset, revert = false) {
     assert.equal(await row.locator('a').getAttribute('href'), 'https://etherscan.io/tx/' + hash);
     await arriving();
   }
+  await pending();
+  // Let the card read the journal while its optimistic row still exists.
+  // Both sources must represent one deposit, counted once before reload.
+  await page.clock.fastForward(61000);
+  await page.waitForFunction(() => window.journalRead);
   await pending();
   // Explicitly leave the locked page while the original deposit is unresolved.
   reloading = true;
