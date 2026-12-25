@@ -56,27 +56,29 @@ const CLAUSE = /^(it|its|they|their|this|that|these|those|the|a|an|your|you|we|o
 
 /// What a confirmation's words become on the sheet: { title, parts: [{ p } | { k, v, wide }], ok }. Pure, so a test reads it without a page.
 export function layOut(text, { title = null, ok = null } = {}) {
-  let paras = String(text ?? '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+  // every line is set on its own: a blank line parts paragraphs, and a line break inside one parts its lines (a title, then "Fee: …", then "To: …")
+  let lines = String(text ?? '').split(/\n/).map((s) => s.trim()).filter(Boolean);
   let asked = false;
-  // a closing "Continue?" is what the button says: on a line of its own, or ending the last paragraph
-  if (paras.length > 1 && /^continue\?$/i.test(paras.at(-1))) { paras.pop(); asked = true; }
-  else if (paras.length && /[.!?:)]\s+Continue\?$/.test(paras.at(-1))) { paras[paras.length - 1] = paras.at(-1).replace(/\s+Continue\?$/, ''); asked = true; }
+  // a closing "Continue?" is what the button says: on a line of its own, or ending the last line
+  if (lines.length > 1 && /^continue\?$/i.test(lines.at(-1))) { lines.pop(); asked = true; }
+  else if (lines.length && /[.!?:)]\s+Continue\?$/.test(lines.at(-1))) { lines[lines.length - 1] = lines.at(-1).replace(/\s+Continue\?$/, ''); asked = true; }
+  const question = /\?$/.test(lines.at(-1) || '');
   let head = title;
-  if (!head && paras.length) {
-    // the opening sentence, when it is short, is the heading; what follows it in its paragraph stays as the first lines
-    const first = paras[0], cut = first.search(/[.!?](\s|$)/), sentence = cut < 0 ? first : first.slice(0, cut + 1), rest = cut < 0 ? '' : first.slice(cut + 1).trim();
-    if (sentence.length <= HEADING_MAX && !/\n/.test(sentence) && (rest || paras.length > 1)) { head = sentence.replace(/[.:]$/, ''); paras = rest ? [rest, ...paras.slice(1)] : paras.slice(1); }
+  if (!head && lines.length) {
+    // the opening sentence, when it is short and more follows it, is the heading; what follows it on its line stays as the first words
+    const first = lines[0], cut = first.search(/[.!?](\s|$)/), sentence = cut < 0 ? first : first.slice(0, cut + 1), rest = cut < 0 ? '' : first.slice(cut + 1).trim();
+    if (sentence.length <= HEADING_MAX && (rest || lines.length > 1)) { head = sentence.replace(/[.:]$/, ''); lines = rest ? [rest, ...lines.slice(1)] : lines.slice(1); }
   }
   // a row is a short label and what it comes to: one token (an address), or a short figure. A sentence that happens to hold a colon ("They are public: they show…")
   // is not one: its second half has no figure, or opens as a clause does
-  const parts = paras.map((p) => {
-    const m = /^([A-Z][^:.\n]{1,28}):\s+(\S[^\n]*)$/.exec(p);
+  const parts = lines.map((p) => {
+    const m = /^([A-Z][^:.]{1,28}):\s+(\S.*)$/.exec(p);
     if (!m) return { p };
     const v = m[2].trim(), one = !/\s/.test(v.replace(/[.,]$/, ''));
     const figure = /\d/.test(v) && v.length <= VALUE_MAX && !CLAUSE.test(v);
     return one || figure ? { k: m[1], v, wide: one && v.length > 34 } : { p };
   });
-  return { title: head || 'Confirm', parts, ok: ok || (asked ? 'Continue' : 'OK') };
+  return { title: head || 'Confirm', parts, ok: ok || (asked ? 'Continue' : question ? 'Yes' : 'OK') };
 }
 
 function wear(doc) {

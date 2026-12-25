@@ -18,7 +18,17 @@ test('one paragraph: a short question that goes on gives the heading; a lone sen
   const a = layOut('Forget this exit here? Only do this once it has been paid. The box and its funds are not touched.', { ok: 'Forget it' });
   assert.equal(a.title, 'Forget this exit here?'); assert.deepEqual(a.parts, [{ p: 'Only do this once it has been paid. The box and its funds are not touched.' }]); assert.equal(a.ok, 'Forget it');
   const b = layOut('Disconnect this wallet from Starfish on this device?');
-  assert.equal(b.title, 'Confirm'); assert.deepEqual(b.parts, [{ p: 'Disconnect this wallet from Starfish on this device?' }]); assert.equal(b.ok, 'OK');
+  assert.equal(b.title, 'Confirm'); assert.deepEqual(b.parts, [{ p: 'Disconnect this wallet from Starfish on this device?' }]); assert.equal(b.ok, 'Yes', 'a question with no "Continue?" is answered Yes');
+  assert.equal(layOut('Your TAC stays in your box.').ok, 'OK');
+});
+test('lines apart by a single break are set one by one: a title, its figures as rows, a note', () => {
+  const laid = layOut(['Withdraw 1.5 ETH to Ethereum', 'About 1.4985 ETH lands on Ethereum, after the 0.1% exit fee.', 'Fee: 0.0004 ETH', 'To: 0x' + '5a'.repeat(20), '', 'Continue?'].join('\n'));
+  assert.equal(laid.title, 'Withdraw 1.5 ETH to Ethereum'); assert.equal(laid.ok, 'Continue');
+  assert.deepEqual(laid.parts, [{ p: 'About 1.4985 ETH lands on Ethereum, after the 0.1% exit fee.' }, { k: 'Fee', v: '0.0004 ETH', wide: false }, { k: 'To', v: '0x' + '5a'.repeat(20), wide: true }]);
+  const send = layOut(['Send 1 ETH privately', 'Fee: 0.001 ETH', 'From your private balance: about 1.001 ETH', 'To: tacit2:' + 'cd'.repeat(32), '', 'Continue?'].join('\n'));
+  assert.deepEqual(send.parts.map((x) => x.k), ['Fee', 'From your private balance', 'To']);
+  const box = layOut('Send 5 TAC from your box to\n0x' + '5a'.repeat(20) + '\n\nThis is a public transfer, and your connected wallet pays the gas.');
+  assert.equal(box.title, 'Send 5 TAC from your box to'); assert.deepEqual(box.parts, [{ p: '0x' + '5a'.repeat(20) }, { p: 'This is a public transfer, and your connected wallet pays the gas.' }]); assert.equal(box.ok, 'OK');
 });
 test('a "Continue?" ending the last paragraph is the button too, and no word of the text is lost otherwise', () => {
   const laid = layOut('The relay\'s fee is 6.20% of what arrived, more than a twentieth of it. Continue?');

@@ -10,7 +10,7 @@ const show = (wei) => { const s = (Number(wei) / 1e18).toFixed(6).replace(/0+$/,
 /// w: the wallet (completeBox). index: the box's index in it. address: the box. held: what it holds now, in wei.
 /// quote(): the relay's { relay, tip } or a throw. submit(data, { onSent }): hands the signed call to the relay, answers its transaction hash.
 /// room: wei Starfish takes now, or null. self: complete from the connected wallet (asks first). auto: never ask, so a relay that is down just ends it.
-/// confirm(text): true to go on. spend: the wallet's own question before it proves (optional). → what the wallet's completeBox answers.
+/// confirm(text): true to go on (the answer may be a promise). spend: the wallet's own question before it proves (optional). → what the wallet's completeBox answers.
 export async function completeEthBox({ w, index, address, held, asset = 1, sym = 'ETH', quote, submit, room = null, self = false, auto = false, confirm = () => false, spend = null, say = () => {}, onStage = () => {}, read = undefined }) {
   held = BigInt(held);
   let q = null, down = '';

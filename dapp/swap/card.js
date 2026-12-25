@@ -22,6 +22,14 @@ import { aprText, readPrecision, readSpot, privateFarms } from '/trade/farm-read
 import { SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
 import { netPicker } from '/net-pick.js?cb=9229f173';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
+// A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
+// place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
+const askYes = (text, opts) => {
+  const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
+  if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
+  return import('/ask.js?cb=00000000').then((m) => m.ask(text, opts), native);
+};
+const whenYes = (answer, fn) => { if (answer === true) fn(); else if (answer && typeof answer.then === 'function') answer.then((yes) => { if (yes) fn(); }, () => {}); };
 
 const CHAINLINK = { eth: '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', btc: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c' };
 const PRECISION_POOL = '0x0155358241411dB868BA714aE7c83A27087e3D6E';
@@ -2066,7 +2074,10 @@ async function laterSwap(id, via = 'relay') {
   let shown = LATER.offers[id];
   if (!p || S.busy || !shown) return;
   if (p.state !== 'waiting') { delete LATER.offers[id]; paintSteps(); return; }
-  if (via === 'self' && !confirm('This wallet pays for the swap out and is seen sending it. Send it from this wallet?')) return;
+  if (via === 'self') {
+    if (!(await askYes('This wallet pays for the swap out and is seen sending it. Send it from this wallet?', { ok: 'Send from this wallet' }))) return;
+    if (S.busy || !LATER.offers[id]) return;   // the sheet does not hold the page still as the browser's box did: what was true when it opened is checked again
+  }
   const slip = S.slip;
   S.busy = true; S.note = ''; paintQuote();
   let again = false;
@@ -2139,7 +2150,10 @@ function stepsClick(e) {
   if (no) { delete LATER.offers[no.dataset.laterNo]; say(''); paintSteps(); }
   if (c) laterCheck(c.dataset.laterCheck);
   if (s) laterOffer(s.dataset.laterSelf, 'self');
-  if (f && (!f.dataset.ask || confirm((() => { const pl = plans().find((p) => p.id === f.dataset.laterForget); return pl?.boxed && pl.boxIntent && !pl.reclaimedAt && pl.state === 'stopped' ? 'Remove this swap? Its deposit box may still hold ETH, and this record is what sends it back from here. Removing it means that can no longer be done on this page.' : pl?.held ? 'Remove this plan? The balance stays in the pool, yours.' : pl?.hop ? `Remove this plan? Its deposit stays in your private ${pl.hop.sym} balance.` : 'Remove this plan? Its deposit stays in your private ETH balance, on the private ETH page.'; })()))) { try { localStorage.setItem(PLANS_KEY, JSON.stringify(plans().filter((p) => p.id !== f.dataset.laterForget))); } catch { } paintSteps(); }
+  if (f) {
+    const id = f.dataset.laterForget, drop = () => { try { localStorage.setItem(PLANS_KEY, JSON.stringify(plans().filter((p) => p.id !== id))); } catch { } paintSteps(); };
+    if (!f.dataset.ask) drop(); else whenYes(askYes((() => { const pl = plans().find((p) => p.id === id); return pl?.boxed && pl.boxIntent && !pl.reclaimedAt && pl.state === 'stopped' ? 'Remove this swap? Its deposit box may still hold ETH, and this record is what sends it back from here. Removing it means that can no longer be done on this page.' : pl?.held ? 'Remove this plan? The balance stays in the pool, yours.' : pl?.hop ? `Remove this plan? Its deposit stays in your private ${pl.hop.sym} balance.` : 'Remove this plan? Its deposit stays in your private ETH balance, on the private ETH page.'; })(), { ok: 'Remove', danger: true }), drop);
+  }
 }
 
 async function exitPool(k) {
