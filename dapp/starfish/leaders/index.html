@@ -167,6 +167,8 @@ button { font: 500 12px/1.4 var(--mono); letter-spacing: .04em; padding: 6px 12p
 button:hover { border-color: var(--ink); }
 button.go { background: var(--ink); color: var(--card); border-color: var(--ink); }
 input[type=text], input[type=number], input[type=url] { font: 13px/1.4 var(--mono); padding: 9px 12px; border: 1px solid var(--hair-2); border-radius: 10px; background: var(--paper); color: var(--ink); width: 100%; min-width: 0; }
+/* A text field under 16px makes iOS zoom the page in when it is focused, and leave it zoomed: on a touch screen they are 16px. */
+@media (pointer: coarse) { input[type=text], input[type=number], input[type=url] { font-size: 16px; } }
 input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 label { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); margin-bottom: 6px; }
 .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
