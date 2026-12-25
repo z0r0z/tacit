@@ -8710,7 +8710,7 @@ function hintGo(id) {
 }
 const farmSlug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 function paintFarmChips(pools) {
-  const el = $('#fms'), chips = pools.filter(({ p }) => !p.idle && String(p.reserves?.assetA).toLowerCase() === CETH_ID && Number(p.reserves?.lpTotalShares)).map(({ p, apr }) => ({
+  const chips = pools.filter(({ p }) => !p.idle && String(p.reserves?.assetA).toLowerCase() === CETH_ID && Number(p.reserves?.lpTotalShares)).map(({ p, apr }) => ({
     spec: `p${p.pid}`, poolId: p.poolId, href: `/farm/#${farmSlug(pairName(p.pair))}`, name: pairName(p.pair), apr, kind: 'private farm',
     impact: zapImpact(p, Number(HINT_ETH), { split: true }), off: offMarket(poolVsMarket(p)?.ratio),
     icons: farmIcons(p) }));
@@ -8721,11 +8721,8 @@ function paintFarmChips(pools) {
   const best = chips.find((c) => c.poolId && !c.off);
   HINT_POOL = hintFarm(pools) || (best ? { spec: best.spec, poolId: best.poolId, apr: best.apr, icons: best.icons, name: best.name } : null);
   paintHints();
-  if (!el) return;
-  FMS_SHOWN = chips.filter((c) => !c.off);
   fmsPaint();
 }
-let FMS_SHOWN = [];
 // Season 2's TAC/ETH pool: its LP shares earn TAC in points with no staking. The rate is the program's daily pot over the dollars the pool holds (read from the chain here,
 // where the Precision pool's reserves already are), read a minute at a time.
 const LPS2 = { lp: null, at: 0 };
@@ -8757,9 +8754,8 @@ function sfpApr() {
   const x = FARM.precision;
   return SFP.v && x?.tacEth ? sfPointsRate(SFP.v, x.tacEth) : null;
 }
-// The V2 pool (Starfish): one chip for each asset it takes, with what a share of it has gained since the pool opened (its fees stay in the pool, so a share is worth more over
-// time: the same figure the Starfish page's Earn rows show), linking to that asset's own Shield on the Starfish page. Not annualized: the pool is days old.
-const SF_CHIPS = [['eth', 1, 'ETH', 1e5], ['tac', 2, 'TAC', 1e8], ['dai', 3, 'DAI', 1e8], ['wsteth', 4, 'wstETH', 1e5]];
+// What a share of a Starfish pool has gained since the pool opened: its fees stay in the pool, so a share is worth more over time (the figure the Starfish page's Earn rows
+// show). Not annualized: the pools are days old.
 function sfGain(id, virtual) {
   let p = null;
   try { p = SF.state?.pools?.find((x) => Number(x.asset) === id); } catch { return null; }   // SF is declared further down the module
@@ -8767,24 +8763,31 @@ function sfGain(id, virtual) {
   const v = BigInt(virtual), price = Number((BigInt(p.pool) + v) * 10n ** 9n / (BigInt(p.shares) + v)) / 1e9;
   return (price - 1) * 100;
 }
-function sfChips() {
-  try { sfRead(); } catch { return ''; }
-  sfpRead();
-  const rows = SF_CHIPS.map(([k, id, sym, v]) => { const g = sfGain(id, v); return [k, sym, g > 0 ? g : null]; });   // a pool with no fees yet shows a dash, not 0%
-  if (rows.every(([, , g]) => g == null)) return '';
-  const pts = sfpApr();
-  const pct = (g) => (g < 0.0001 ? '<0.0001%' : g < 0.01 ? `${g.toPrecision(2)}%` : `${g.toFixed(2)}%`);
-  return html`<span class="fms-grp"><span class="fms-g" title="What a share of each Starfish pool has gained since the pool opened, from fees that stay in the pool">TAC rollup v2 (Starfish)<span class="fms-w">gained since it opened</span></span>${rows.map(([k, sym, g]) => html`<a href="/starfish/?asset=${k}" title="${sym} in TAC rollup v2 (Starfish): a share of its pool is worth ${g == null ? 'the same as at the start' : `${pct(g)} more than when the pool opened`}, from the fees that stay in the pool. Opens the Starfish Shield for ${sym}"><span class="pair">${icoHtml(`tk-${k}`)}</span><small>${sym}</small><b class="num">${g == null ? '–' : `+${pct(g)}`}</b></a>`)}${pts == null ? '' : html`<a href="/starfish/" class="fms-pts" title="Starfish points: every ETH put into a Starfish pool earns points, and season 2 pays TAC for them each day. A new deposit comes back as about ${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}% of its value in TAC over the ${pts.days} days its points unlock (a pace of about ${Math.round(pts.apr)}% a year), at today’s deposits and prices. The pool’s own gain above is on top."><b class="num">≈${pts.total >= 10 ? Math.round(pts.total) : pts.total.toFixed(1)}%</b><small>in points · ${pts.days}d</small></a>`}</span>`;
+// The bands under the story: what each coin's pool pays, under the coin ([data-vf], the Deposit card's own figure), and beside TAC a row for each place it can be put (#fms).
+// Drawn again by every read that answers; what is not read yet is left out.
+function bandFig(p, s) {
+  if (p.at === 'sf') return s.gain ? html`<b class="num">+${plGain(s.gain)}</b> since launch` : '';
+  return s.apr ? html`<b class="num">${plApr(s.apr)}</b> a year` : p.solo ? 'A dollar coin' : '';
 }
-// a labelled group of chips: nothing drawn for a group with no chip
-const fmsGrp = (label, chips) => ((Array.isArray(chips) ? chips.length : chips) ? html`<span class="fms-grp"><span class="fms-g">${label}</span>${chips}</span>` : '');
+function tacRows(by) {
+  const farm = heroFarm(), chain = chainPct();
+  return [
+    by.tac?.gain && ['/starfish/?asset=tac', 'In Starfish', html`+${plGain(by.tac.gain)} <i>since launch</i>`, 'TAC in Starfish: a share of its pool is worth this much more than when the pool opened, from the fees that stay in it'],
+    by.taclp?.apr && ['/tac/tide/', 'In the Tide Pool, with ETH', html`${plApr(by.taclp.apr)} <i>a year</i>`, 'TAC/ETH liquidity in the Tide Pool: the pair’s swap fees over the last 7 days, plus what the pool’s own rules add. What the pool paid, not a promise'],
+    farm && ['/farm/', 'In the farm, with ETH', html`${plApr(farm.apr)} <i>a year in points</i>`, 'TAC/ETH pool: hold its LP shares in your wallet, not staked anywhere, and earn TAC in points every day. The rate moves as liquidity comes and goes'],
+    chain && ['/tac/#private', 'On the V1 chain', html`${chain}% <i>a year</i>`, 'TAC shielded on TAC rollup v1 earns a share of every fee on it, no lock: the past 7 days’ fees over today’s pool, compounded. What the chain paid, not a promise'],
+  ].filter(Boolean);
+}
 function fmsPaint() {
-  const el = $('#fms'), shown = FMS_SHOWN;
-  if (!el) return;
-  const view = html`${fmsGrp('Tide Pool', tideChips())}${fmsGrp('TAC rollup v1', chainChip())}${fmsGrp('Precision pool', shown.map((c) => html`<a href="${c.href}" title="${c.tip || `${c.name}, ${c.kind}: put ETH in with one transaction`}${c.off ? `. Off the market: its price for the other coin is ${pctFmt(c.off.gap * 100)} ${c.off.dear ? 'above' : 'below'} the market’s, and a zap swaps half of the deposit at it. Adding both coins together swaps nothing` : c.impact >= 0.05 ? `. A small pool: a ${HINT_ETH} ETH deposit moves its price ${pctFmt(c.impact * 100)}` : ''}"><span class="pair">${c.icons.map((i) => icoHtml(i))}</span><b class="num">${c.apr >= 10000 ? '10,000+' : Math.round(c.apr).toLocaleString('en-US')}%</b><small>${c.unit || 'APR'}${c.off ? html` · <i class="fms-thin fms-off">off the market</i>` : c.impact >= 0.05 ? html` · <i class="fms-thin">small pool</i>` : ''}</small></a>`))}${sfChips()}`;
-  if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
-  el.classList.toggle('on', shown.length > 0 || !!chainChip() || !!view.s.includes('fms-g'));
   plHero();
+  const el = $('#fms');
+  if (!el) return;
+  let by;
+  try { by = plStats().by; } catch { return; }      // SF and TIDEY are declared further down the module: a read that answers before they are waits for the next
+  for (const e of $$('[data-vf]')) { const p = PL.find((x) => x.k === e.dataset.vf), v = p ? bandFig(p, by[p.k]) : '', h = v?.s ?? v; if (e.__h !== h) { e.__h = h; mount(e, html`${v}`); } }
+  const rows = tacRows(by), view = html`${rows.map(([href, name, fig, tip]) => html`<a href="${href}" title="${tip}"><span>${name}</span><b class="num">${fig}</b></a>`)}`;
+  if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
+  el.classList.toggle('on', rows.length > 0);
 }
 const CHY = { key: 'tacit-chain-yield-v1', ttl: 6 * 3600e3, day: 7200, pages: 12, unit: 100000000n, p: null };
 function chainYieldOf(hist, headEth) {
@@ -8843,16 +8846,17 @@ function chainYieldKick() {
   const go = () => { CHY.p = chainYieldLoad().then(set, () => {}); };
   if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500);
 }
-function chainChip() {
+/** The V1 chain's yield a year, in words; '' until it is read, or while the chain is too young to say. */
+function chainPct() {
   const y = TACP.yld;
   if (!y || y.young || !(y.apy > 0)) return '';
-  const v = y.apy * 100, t = v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US');
-  return html`<a href="/tac/#private" class="fms-chain" title="TAC rollup v1 (the Tacit chain): TAC shielded there earns a share of every fee on it, no lock. ${t}% a year is the past 7 days’ fees over today’s pool, compounded: what the chain paid, not a promise"><span class="pair">${icoHtml('tk-tac')}</span><b class="num">${t}%</b><small>APY</small></a>`;
+  const v = y.apy * 100;
+  return v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US');
 }
 setTimeout(chainYieldKick, 0);
 // The Tide Pool's pages (/tac/tide/, /spx/, /pepe/): each slot's yield a year, the figure each page's panel shows (the pair's swap fees over the last 7 days, plus what the
-// pool's own rules add once blocks have landed). Read once the page is idle, through the private route, kept three hours, and shown as the first chips under
-// "What it pays right now", on each page's tile under "What you can hold" and on the Deposit card's pools. What the pool paid, not a promise. With it, for the Deposit
+// pool's own rules add once blocks have landed). Read once the page is idle, through the private route, kept three hours, and shown under each pair in the bands after the
+// story and on the Deposit card's pools. What the pool paid, not a promise. With it, for the Deposit
 // card: what each slot holds (as ETH, half of a pair's liquidity; a slot with no pair in its own units) and the pool's spends so far.
 const TIDEY = { key: 'tacit-tide-yield-v3', ttl: 3 * 3600e3, p: null, v: null, slots: [[4, 'tac', 'TAC', '/tac/tide/'], [1, 'spx', 'SPX', '/spx/'], [2, 'pepe', 'PEPE', '/pepe/']] };      // TAC first: Tacit's own pair
 const tidePct = (a) => (a < 0.1 ? '<0.1' : a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString('en-US'));
@@ -8881,27 +8885,17 @@ async function tideYieldLoad() {
 function tideYieldShow(v) {
   if (!v?.apr) return;
   TIDEY.v = v;
-  for (const b of document.querySelectorAll('[data-tide-apr]')) {
-    const a = Number(v.apr[b.dataset.tideApr]);
-    b.textContent = Number.isFinite(a) && a > 0 ? `≈ ${tidePct(a * 100)}% a year` : '';
-  }
   fmsPaint();
   try { sfPaint(); } catch { }
 }
 function tideYieldKick() {
-  if (TIDEY.p || TIDEY.v || !document.querySelector('#fms, [data-tide-apr], #hero-pl-n, #hx')) return;
+  if (TIDEY.p || TIDEY.v || !document.querySelector('#fms, #hero-pl-n, #hx')) return;
   try { const hit = JSON.parse(localStorage.getItem(TIDEY.key) || 'null'); if (hit?.apr && Date.now() - hit.at < TIDEY.ttl) { tideYieldShow(hit); return; } } catch { }
   if (navigator.connection?.saveData) return;
   const go = () => { TIDEY.p = tideYieldLoad().then(tideYieldShow, () => {}); };
   if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500);
 }
-function tideChips() {
-  let v, rows;
-  try { v = TIDEY.v; rows = v ? TIDEY.slots.filter(([id]) => Number(v.apr?.[id]) > 0) : []; } catch { return ''; }   // TIDEY is declared further down the module
-  if (!rows.length) return '';
-  return rows.map(([id, k, sym, href]) => { const t = tidePct(v.apr[id] * 100); return html`<a href="${href}" title="${sym}/ETH liquidity in the Tide Pool, the quantum-resistant privacy pool: ${t}% a year is the pair's swap fees over the last 7 days plus what the pool's own rules add. What the pool paid, not a promise"><span class="pair">${icoHtml(`tk-${k}`)}</span><b class="num">${t}%</b><small>APR · ${sym}</small></a>`; });
-}
-if (hxTidePage()) CHY.p = Promise.resolve();      // the Tacit chain's yield and these are chips of the live rows, which a Tide Pool page does not show: its panel reads its own slot's
+if (hxTidePage()) CHY.p = Promise.resolve();      // the V1 chain's yield and these are figures of the front page's bands, which a Tide Pool page does not show: its panel reads its own slot's
 else setTimeout(tideYieldKick, 0);
 function zapEntryOf(p, eth, { split = true } = {}) {
   const x = FARM.precision, half = eth / 2, side = Number(p.reserves?.reserveA || 0) / 1e8 + (split && zapTkB(p) === 'TAC' && x?.value ? Number(x.value) / 2e18 : 0);
@@ -11483,26 +11477,19 @@ function sfPaint() {
   v1?.classList.toggle('has', held.length > 0);
   put(v1, v1Html(held));
 }
-// The first screen's line under its buttons: the pools' coins, each opening the card on it, and the two figures. Its coins are in the page; the figures are written here.
+// The first screen's rows under its buttons are in the page (each opens the card on its pool); the figures are written here: the two under them, and the farm's yield.
 function plHero() {
   const n = $('#hero-pl-n');
   if (!n) return;
   try {      // HX, SF and the icons are declared further down the module: a read that answers before they are waits for the next
-    if (!n.__all) { n.__all = true; for (const p of PL) { const row = $(`#hero-pl [data-plr="${p.at}"]`); if (row && !$(`[data-hx="pool:${p.k}"]`, row)) row.insertAdjacentHTML('beforeend', html`<button type="button" data-hx="pool:${p.k}">${hxIco(p.ic)}${p.sym}</button>`.s); } }
-    const st = plStats(), t = plSum(st, true).join(' · ');
+    const st = plStats(), t = plSum(st, true).join(' · '), usd = $('#lv-usd');
     if (t && n.textContent !== t) n.textContent = t;
+    if (usd && st.all >= 1000) { usd.textContent = usdK(st.all); usd.parentElement.hidden = false; }
     // a source that answered after the "right now" count was written (the Tide Pool's) is added there too: one figure in both places
     const tx = st.spends > 0 ? st.spends.toLocaleString('en-US') : '';
     if (tx && TX_SHOWN && tx !== TX_SHOWN) { TX_SHOWN = tx; for (const b of $$('[data-num="tx"]')) b.textContent = tx; }
-  } catch { n.__all = false; }
-  try {
-    const row = $('#hero-pl [data-plr="farm"]'), fig = $('#hero-farm-n'), more = $('#hero-farm-f'), f = row && fig ? heroFarm() : null;
-    if (row && fig) {
-      const t = f ? `${f.apr >= 10000 ? '10,000+' : Math.round(f.apr).toLocaleString('en-US')}% APR in points` : '', t2 = f && f.fee >= 0.1 ? `+ ${tidePct(f.fee)}% fees` : '';      // the fees are left out where the line is short (a phone)
-      if (fig.textContent !== t) fig.textContent = t;
-      if (more && more.textContent !== t2) more.textContent = t2;
-      row.hidden = !t;
-    }
+    const f = heroFarm(), row = $('#hero-farm');
+    if (f && row) { $('#hero-farm-n').textContent = `${plApr(f.apr)} a year in points`; row.hidden = false; }
   } catch { }
 }
 // The TAC/ETH pool's farm, for the first screen's line: what its LP shares earn a year in points (the season's daily pot over the pool's dollars, as the farm page has it) and in the
