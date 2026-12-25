@@ -1,7 +1,7 @@
 // The Tide Pool's Join and Leave panel on the SPX page (dapp/spx/tide-lp.js holds the logic; dapp/spx/tide.js the deployment, the wallet and the move from V1).
 // Opened by front/main.js only once the Tide Pool is on chain. Every read that names the reader's account or amounts goes through the private route (tide.js `chainOf`).
 // SPX/ETH is the one slot shown; the others are built the same way and appear only where the reader has a balance in them. A page for another slot names it (`slot`).
-import { spendSession, TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, askYes, refundsOf } from '/spx/tide.js?cb=3195e266';
+import { spendSession, TIDE, TIDE_ASSETS, depositRoom, chainOf, loadWallet, ensureStyle, selectors, deployed, sigText, amountText, plainError, el, mountWait, followSpend, readPoolState, lunaShow, refreshDeposits, reviewControls, openMove, moveState, lunaStop, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, nodeGet, unitWorth, askYes, refundsOf } from '/spx/tide.js?cb=81140b21';
 import { slotsOf, shown, onceReader, quoteJoin, join, joinLp, swapFeeApr, ruleApr, poolTotal, lpWorth, sendPrivate, unitsForToken, quoteAt, refBlock, screenPoolAddress, lpZapLive, lpHolding, planLeave, leave, REF_MOD, readExits, writeExits, saveFoundExits, exitTerms, canSettle, settle, recoverExits, logsOf, fromKey, nextSaltIndex, positions, lpPerUnitOf, joinWarnings, parseUnits, shareOf, askText, stateText, ensureMainnet, KIND, UNIT, PERMIT2 } from '/spx/tide-lp.js?cb=9ec69dce';
 
 const EXTRA = `
@@ -507,13 +507,14 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the sweep and pay its gas.\n\nThat transaction is public: it ties ${x.from || 'your account'} to this address (${x.box}). To keep them apart, cancel and try again once the relay answers.\n\nContinue?`);
   const freshBox = async (w, b) => { const x = (await readInbox(w, chainOf(), main.id)).arrived.find((y) => y.address === b.address); if (!x) throw said('That address holds nothing now. Nothing was sent.'); return x; };
   const doSweep = (b) => act(async () => {
+    const { pub, confirm, checkSession } = spendSession(h, askSweep);
     const w = await walletNow();
     say('Reading what arrived…');
     const x = await freshBox(w, b);
     await nodePreflight();
     try {
-      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm: askSweep, c: chainOf(), slot: main.id,
-        onAccepted: (info) => { followSpend(h().pub(), 'join', info, { units: String(netOf(x)), back: 'your receiving address', slot: main.id }); paint(); } });
+      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm, checkSession, c: chainOf(), slot: main.id,
+        onAccepted: (info) => { followSpend(pub, 'join', info, { units: String(netOf(x)), back: 'your receiving address', slot: main.id }); paint(); } });
     } finally { S.inboxAt = 0; }
     say('Swept into the pool. It is in your position once the next block takes it in.');
   });

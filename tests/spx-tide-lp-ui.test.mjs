@@ -522,6 +522,25 @@ await check('RECEIVE: an address to be paid at, what arrived, and one press that
   btn(root, 'SWEEP INTO THE POOL').click(); await tick();
   assert.equal(fake.swept.length, 1); assert.equal(fake.swept[0].n, T.INBOX); assert.equal(fake.swept[0].box, a('b1'));
   assert.match(text(root), /Swept into the pool\./);
+  const sweep = fake.swept[0], owner = who, original = globalThis.confirm, address = host.address;
+  for (const change of [() => { who = 'another'; }, () => { hasRoot = false; },
+    () => { signed = false; }, () => { host.address = () => a('23'); }]) {
+    globalThis.confirm = () => { queueMicrotask(change); return true; };
+    try {
+      await assert.rejects(async () => sweep.confirm({ kind: 'self', from: ME, box: box.address }), /wallet changed/i);
+      assert.throws(() => sweep.checkSession(), /wallet changed/i);
+    } finally {
+      globalThis.confirm = original; who = owner; signed = hasRoot = true; host.address = address;
+    }
+  }
+  const id = 'ab'.repeat(32);
+  assert.equal(await sweep.confirm({ kind: 'tip', tip: 1n, made: 15n }), true);
+  try {
+    who = 'another';
+    sweep.onAccepted({ id });
+    assert.ok(L.readWaits(owner, globalThis.localStorage).some(x => x.id === id));
+    assert.ok(!L.readWaits(who, globalThis.localStorage).some(x => x.id === id));
+  } finally { who = owner; await landAll(); }
   btn(root, 'ENTER').click(); await tick(); fake.inbox = { next: fake.inbox.next, arrived: [], tip: null };
 });
 await check('a deposit sent from this account that no block took in comes back to the account: shown once it is an hour old, sendable once it may go back', async () => {

@@ -147,6 +147,29 @@ await check('with "Private SPX" left out, only the SPX the liquidity steps freed
   await M.runMove(r.args);
   assert.ok(!r.side.ran.some((x) => x[0] === 'withdraw' && x[1] === 100_000n), 'the note held before the move stays');
 });
+await check('Move rejects a changed sender during approval or the subsequent price read', async () => {
+  for (const stage of ['approval', 'price']) {
+    const r = await runOnce();
+    let sender = r.side.address(), approved = false;
+    const host = { pub: () => 'first', address: () => sender, root: () => true };
+    const change = () => { sender = '0x' + '55'.repeat(20); };
+    const read = r.c.read;
+    r.c.read = async (...args) => {
+      if (approved && stage === 'price') change();
+      return read(...args);
+    };
+    const session = M.spendSession(() => host, async () => {
+      approved = true;
+      if (stage === 'approval') change();
+      return true;
+    });
+    await assert.rejects(M.runMove({ ...r.args, ...session }), /wallet changed/i);
+    assert.ok(approved);
+    assert.equal(r.signed.length, 0);
+    assert.ok(!r.job.submitted);
+  }
+});
+
 await check('the reader turning down the self-sent completion signs nothing', async () => {
   const r = await runOnce({ confirm: async () => false });
   await assert.rejects(M.runMove(r.args), /wait in your box/);

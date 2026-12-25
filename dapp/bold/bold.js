@@ -12,7 +12,7 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { spendSession, TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, askYes } from '/spx/tide.js?cb=3195e266';
+import { spendSession, TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, askYes } from '/spx/tide.js?cb=81140b21';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=9ec69dce';
 
 export const SLOT = 3;
@@ -329,12 +329,13 @@ export function mountBold(root, host) {
   const askSweep = (x) => ask(x.kind === 'tip' ? `The relay's fee is ${(Number(x.tip * 10_000n / (x.made || 1n)) / 100).toFixed(2)}% of what arrived, more than a twentieth of it.`
     : `${x.relayDown ? 'The relay is not answering right now. ' : ''}Your connected wallet can send the sweep and pay its gas.\n\nThat transaction is public: it ties ${x.from || 'your account'} to this address (${x.box}). To keep them apart, cancel and try again once the relay answers.`);
   const doSweep = (b) => act(async () => {
+    const { pub, confirm, checkSession } = spendSession(h, askSweep);
     const w = await wallet();
     say('Reading what arrived…');
     const x = await freshBox(w, b);
     await nodePreflight();
     try {
-      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm: askSweep, c: chainOf(), slot: SLOT, onAccepted: (info) => follow(h().pub(), 'join', info, { units: String(unitsFor(x.made, S.inbox?.tip ?? 0n)) }) });
+      await completeInto({ host: h(), wallet: w, n: x.n, box: x.address, b: x, say, confirm, checkSession, c: chainOf(), slot: SLOT, onAccepted: (info) => follow(pub, 'join', info, { units: String(unitsFor(x.made, S.inbox?.tip ?? 0n)) }) });
     } finally { S.inboxAt = 0; }
     say('Swept into the pool. It is yours privately once the next block takes it in.');
   });

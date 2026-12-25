@@ -144,10 +144,10 @@ export function spendSession(host, ask) {
   const check = () => {
     const h = host();
     if (!pub || h.pub() !== pub || h.address() !== address || !h.root()) {
-      throw said('Wallet changed or locked. Check the active wallet and try again. Nothing was sent.');
+      throw said('Wallet changed or locked. This step stopped. Check the original wallet and any earlier steps before continuing.');
     }
   };
-  return { pub, confirm: async info => {
+  return { pub, checkSession: check, confirm: async info => {
     check();
     const yes = await ask(info);
     if (yes) check();
@@ -502,7 +502,7 @@ export function loadWallet(host) {
 //
 // say(text) narrates; mark(id, state) moves the step list ('now' | 'done' | 'skipped'); save(job) keeps the record. Each step is done once:
 // pressed again after a reload, the move goes on from the first step not done.
-export async function runMove({ host, wallet, job, say = () => {}, mark = () => {}, save = () => {}, confirm = () => true, c = chainOf(), waitMs = 180e3, pollMs = 5000, onAccepted = () => {} }) {
+export async function runMove({ host, wallet, job, say = () => {}, mark = () => {}, save = () => {}, confirm = () => true, checkSession = () => {}, c = chainOf(), waitMs = 180e3, pollMs = 5000, onAccepted = () => {} }) {
   if (job.dep && deployed() && job.dep !== [lc(TIDE.boxes || ''), lc(TIDE.chain || '')].join(':')) throw said('This move was started on another Tide Pool deployment. Nothing was sent. Clear it and start again.');
   if (deployed() && wallet?.boxAt && lc(await wallet.boxAt(MOVE_BASE + job.n, TIDE.asset)) !== lc(job.box)) throw said('This move\'s box is not the one this wallet derives now. Nothing was sent.');
   const done = new Set(job.done), sent = new Set(job.sent), kinds = new Set(job.kinds || []);
@@ -513,6 +513,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
       if (sent.has(n.key)) continue;
       const fee = BigInt(await host.feeOf(n.note));
       if (BigInt(n.units) <= fee) { left++; continue; }
+      checkSession();
       await host.withdraw(n.note, job.box, (t) => say(`${what}: ${t}`));
       sent.add(n.key); job.sent = [...sent]; kinds.add(what === 'SPX' ? 'spx' : 'eth'); job.kinds = [...kinds]; save(job);
     }
@@ -520,6 +521,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
   };
   for (const s of job.steps) {
     if (done.has(s.id)) { mark(s.id, 'done'); continue; }
+    checkSession();
     mark(s.id, 'now');
     if (s.kind === 'farm') {
       const out = await host.exitFarm(s, say);
@@ -544,7 +546,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
       if (!landed(b)) throw said(!(b.eth > 0n || b.spx > 0n || b.lp > 0n || b.wrapped > 0n) ? 'Your box holds nothing yet. The withdrawals may still be landing: press again in a minute.' : 'One of your withdrawals has not landed in the box yet. Press again in a minute.');
       try {
         // `submitted` is kept once the proof is made, i.e. once a completion may have gone out
-        job.units = String(await completeInto({ host, wallet, n: job.n, box: job.box, b, say, confirm, c, onAccepted, onProof: () => { job.submitted = true; save(job); } }));
+        job.units = String(await completeInto({ host, wallet, n: job.n, box: job.box, b, say, confirm, checkSession, c, onAccepted, onProof: () => { job.submitted = true; save(job); } }));
       } catch (e) {
         // an answer that never came back (the relay's wait ran out) may still have been mined: the box then holds only the sliver a completion leaves, and
         // asking again can only fail. Rather than wedge the job, finish it: what is left shows under "Left in your boxes"
@@ -560,7 +562,7 @@ export async function runMove({ host, wallet, job, say = () => {}, mark = () => 
 /// Completes box MOVE_BASE + n (address `box`, holding `b`) into a deposit of what it makes, less ROOM_BPS and the relay's tip; its refund is the box
 /// itself. The relay sends it and is paid from the box; with no relay answering, the reader's own wallet can, once told what that shows. -> units
 const PRICE_MARK = '1fa8f8cf';   // priceMark(bytes32)
-export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, c = chainOf(), onProof = () => {}, onAccepted = () => {}, slot = TIDE.asset }) {
+export async function completeInto({ host, wallet, n, box, b, say = () => {}, confirm = () => true, checkSession = () => {}, c = chainOf(), onProof = () => {}, onAccepted = () => {}, slot = TIDE.asset }) {
   const made = await boxMakes(b, c, slot);
   if (!made) throw said('This box holds nothing to move.');
   const q = TIDE.relay ? await relayQuote(slot).catch(() => null) : null;
@@ -574,6 +576,8 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
   say(owed ? 'No relay fee this time: your last deposit came back. Proving the deposit on this device…' : 'Proving the deposit on this device…');
   const priceMark = BigInt(await c.read(TIDE.boxes, '0x' + PRICE_MARK + BigInt(slot).toString(16).padStart(64, '0')));
+  // The price read can outlive the approval, including on the no-prompt relay path.
+  checkSession();
   await wallet.completeBox(MOVE_BASE + n, slot, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
     refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1, priceMark,
@@ -944,10 +948,12 @@ export function mountTide(root, host) {
     S.busy = true; say(''); paint();
     const h = m.host;
     try {
+      const { pub, confirm, checkSession } = spendSession(() => m.host, askMove);
       let root2 = h.root();
       if (!root2 && h.canResign()) { say('Sign once to open your Tide Pool keys.'); await h.resign({ onStep: say }); root2 = h.root(); }
       if (!root2) throw said('This sign-in gives no Tide Pool keys. Sign in with an Ethereum wallet or a passkey.');
-      const factory = await loadWallet(h), w = factory.forRoot(root2), pub = h.pub();
+      const factory = await loadWallet(h), w = factory.forRoot(root2);
+      checkSession();
       let job = readJob(pub);
       if (!job) {
         const plan = planMove(await h.holdings(), undefined, pick);
@@ -957,6 +963,7 @@ export function mountTide(root, host) {
         await nodePreflight();
         const { next } = await scanBoxes(w);
         job = newJob(next.n, next.address, plan, (await h.ethNotes()).map((n) => n.key), pick('spx') ? [] : (await h.spxNotes()).map((n) => n.key));
+        checkSession();
         writeJob(pub, job);
       }
       S.job = job; paint();
@@ -965,7 +972,7 @@ export function mountTide(root, host) {
         host: h, wallet: w, job, say,
         mark: (id, st) => { S.marks[id] = st; const li = [...root.querySelectorAll('li[data-id]')].find((x) => x.dataset.id === id); if (li) li.dataset.s = st; },
         save: (j) => writeJob(pub, j),
-        confirm: askMove,
+        confirm, checkSession,
         onAccepted: (info) => followSpend(pub, 'move', info),
       });
       S.done = job; writeJob(pub, null); S.job = null;
@@ -998,7 +1005,8 @@ export function mountTide(root, host) {
     return (await loadWallet(h)).forRoot(r);
   };
   const moveIn = (b) => act(async () => {
-    const units = await completeInto({ host: m.host, wallet: await walletNow(), n: b.n, box: b.address, b, say, confirm: askMove, onAccepted: (info) => followSpend(m.host.pub(), 'move', info) });
+    const { pub, confirm, checkSession } = spendSession(() => m.host, askMove);
+    const units = await completeInto({ host: m.host, wallet: await walletNow(), n: b.n, box: b.address, b, say, confirm, checkSession, onAccepted: (info) => followSpend(pub, 'move', info) });
     say(`Moved in: ${worthText(await lpWorth(units * UNIT / TIDE.scale).catch(() => null), units * UNIT)}. Its progress shows below.`);
   });
   const takeOut = (b) => act(async () => {
