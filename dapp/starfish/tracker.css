@@ -129,7 +129,7 @@
 .sft-skeleton-value { width: 74%; height: 38px; margin-bottom: 6px; }
 .sft-skeleton-value.short { width: 58%; }
 .sft-loading-strip { overflow: hidden; }
-.sft-loading-block { min-height: 118px; animation: sft-shimmer 1.8s ease-in-out infinite; }
+.sft-loading-block { min-height: 118px; }
 .sft-loading-block::after { display: none; }
 .sft-loading-block:nth-child(2), .sft-loading-row:nth-child(2) { animation-delay: .2s; }
 .sft-loading-block:nth-child(3), .sft-loading-row:nth-child(3) { animation-delay: .4s; }

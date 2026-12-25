@@ -552,7 +552,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const styles = () => {
     if (styled) return true;
     let link = document.querySelector?.('link[data-v2-css]');
-    if (link?.sheet) { styled = true; return true; }
+    if (link?.sheet || link?.hasAttribute('data-in-page')) { styled = true; return true; }      // (in the page's own HTML, beside the first view of the card: nothing to wait for)
     if (!link) {
       link = document.createElement('link'); link.rel = 'stylesheet'; link.href = V2_CSS; link.setAttribute('data-v2-css', '');
       const done = () => { styled = true; render(); };

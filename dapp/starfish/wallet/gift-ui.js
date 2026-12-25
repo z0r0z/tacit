@@ -3,7 +3,7 @@
 //
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
-import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
+import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=d9b667d8';
 import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=27956f9f';
 
 const CSS = `
@@ -137,6 +137,7 @@ function tokenPick({ get, set }) {
   const paint = (busy) => {
     const a = now();
     ico.firstChild.setAttribute('href', `#tk-${a.key}`);
+    node.closest('.sfc-tile')?.setAttribute('data-coin', a.key);      // (the breath of its colour behind it)
     sym.textContent = a.symbol;
     for (const o of opts) o.setAttribute('aria-selected', String(o.dataset.giftAsset === a.key));
     coin.disabled = !!busy;

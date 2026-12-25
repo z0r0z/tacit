@@ -113,12 +113,15 @@ if (!doc.getElementById('hw')) {
     }
     return false;
   };
-  let lastY = scrollY, upFrom = scrollY, ticking = false, typing = false;
+  // (nothing of the page is measured on a wide window, where the button always stands whole, nor while the page starts: the first look is in the frame after)
+  let lastY = null, upFrom = 0, ticking = false, typing = false;
   const tuck = () => {
     ticking = false;
+    if (!phone.matches) { root.classList.remove('hw-tuck', 'hw-peek'); lastY = null; return; }
     const y = scrollY, end = doc.documentElement.scrollHeight - innerHeight - 80;
+    if (lastY == null) lastY = upFrom = y;
     if (y > lastY) upFrom = y;
-    const free = !phone.matches || isOpen() || doc.activeElement === btn;      // (wide, open, or reached by the keyboard: where it is, whole)
+    const free = isOpen() || doc.activeElement === btn;      // (open, or reached by the keyboard: where it is, whole)
     const away = !free && (typing || !(y < 160 || y >= end || upFrom - y > 40));
     root.classList.toggle('hw-tuck', away);
     root.classList.toggle('hw-peek', !free && !away && covers());

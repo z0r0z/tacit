@@ -53,6 +53,7 @@ dialog#sheet-wallet[data-wallet-fits] { overflow: clip; }
 #ws-in .ws-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 #sheet-wallet #ws-in .ws-action { min-height: 48px; margin: 0; justify-content: flex-start; text-align: start; }
 #ws-in :is(.ws-action, .ws-import #ws-paste) > svg { flex: none; width: 21px; height: 21px; }
+#ws-in .ws-action > img { flex: none; width: 22px; height: 22px; object-fit: contain; border-radius: 5px; }
 #ws-in .ws-action > span { margin-inline-start: auto; }
 #ws-providers .ws-provider { display: grid; grid-template-columns: 27px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: 8px 12px; border-radius: var(--wallet-row-radius); text-align: start; }
 #ws-providers .ws-provider svg { display: block; width: 18px; height: 18px; }
