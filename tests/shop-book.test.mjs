@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, SORTS, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
+import { askLevels, bidLevels, spreadOf, pctOver, paysAt, meetsAt, placeOf, depthOf, depthAt, timelineOf, spanText, searchHit, facetsOf, passTraits, sortBy, SORTS, wholeRows, feedOf, salesIn, barsOf, routeOf, hashOf } from '../dapp/shop/book-core.js';
 import { floorOffers, priceAt } from '../dapp/shop/offers.js';
 
 const E = 10n ** 18n, T = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n, NOW = 1_800_000_000;
@@ -101,6 +101,21 @@ test('the orders of the shelf keep the cheaper first among equals', () => {
   assert.deepEqual(ids(sortBy(l, 'cheap')), [1, 2, 3]); assert.deepEqual(ids(sortBy(l, 'dear')), [3, 2, 1]); assert.deepEqual(ids(sortBy(l, 'new')), [2, 3, 1]); assert.deepEqual(ids(sortBy(l, 'soon')), [2, 1, 3]);
   assert.deepEqual(ids(sortBy(l, 'rare', { share: (x) => ({ 1: Infinity, 2: 0.5, 3: 0.1 })[Number(x.listing.tokenId)] })), [3, 2, 1]);
   assert.deepEqual(ids(sortBy(l, 'rare')), [1, 2, 3], 'before the ranks are read: as they were'); assert.deepEqual(ids(l), [1, 2, 3], 'the list given is not touched');
+  assert.deepEqual(ids(sortBy([l[2], l[0], l[1]], 'num')), [1, 2, 3], 'by number'); assert.ok(SORTS.some(([k]) => k === 'num'));
+});
+
+test('a whole collection: every card in its place by rarity or number, the ones for sale first by price', () => {
+  const l = [ask(3, 0, { id: 12 }), ask(5, 0, { id: 2 })], ids = ['1', '2', '3', '12', '100'], rank = (n) => ({ 1: 4, 2: 1, 3: 2, 12: 5, 100: 2 })[n] ?? null, keep = new Map();
+  const nums = (rows) => rows.map((r) => (r.bare ? `${r.t}` : `${r.listing.tokenId}*`));
+  assert.deepEqual(nums(wholeRows(ids, l, { c: Z, how: 'num', rank, keep })), ['1', '2*', '3', '12*', '100'], 'by number, as numbers and not as text');
+  assert.deepEqual(nums(wholeRows(ids, l, { c: Z, how: 'rare', rank, keep })), ['2*', '3', '100', '1', '12*'], 'rarest first, equal ranks by number');
+  assert.deepEqual(nums(wholeRows(ids, l, { c: Z, how: 'cheap', rank, keep })), ['12*', '2*', '3', '100', '1'], 'for sale first as the shelf had them, the rest rarest first');
+  assert.deepEqual(nums(wholeRows(ids, l, { c: Z, how: 'dear', rank: () => null, keep })), ['12*', '2*', '1', '3', '100'], 'before the ranks are read: the rest by number');
+  const a = wholeRows(ids, l, { c: Z.toUpperCase().replace('0X', '0x'), how: 'num', rank, keep }), b = wholeRows(ids, [], { c: Z, how: 'num', rank, keep });
+  assert.equal(a[0], b[0], 'a card is the same row at every drawing'); assert.deepEqual(a[0], { id: `${Z}:1`, bare: true, c: Z, t: '1' }); assert.equal(a[1], l[1], 'a card for sale is its listing');
+  assert.equal(b[1].bare, true, 'and a bare row again once it is not'); assert.equal(b.length, 5);
+  assert.deepEqual(nums(wholeRows(['1'], [ask(1, 0, { id: 7 })], { c: Z, how: 'num' })), ['1', '7*'], 'a card for sale the table does not know is still there');
+  assert.deepEqual(wholeRows([], [], { c: Z }), []); assert.deepEqual(wholeRows(null, null, { c: Z, how: 'rare' }), []);
 });
 
 test('the feed: sales, listings and offers together, newest first; a listing with no block yet has no time to be told at', () => {
@@ -119,7 +134,9 @@ test('what traded: one currency at a time, and the bars add up to the points', (
 
 test('the address of a view reads back as the view', () => {
   const kinds = ['all', 'zombi', 'wns', 'vanity'];
-  for (const v of [{ kind: 'all', pane: 'items', id: null }, { kind: 'zombi', pane: 'book', id: null }, { kind: 'all', pane: 'book', id: null }, { kind: 'zombi', pane: 'items', id: '884' }, { kind: 'all', pane: 'yours', id: null }, { kind: 'wns', pane: 'items', id: null }, { kind: 'vanity', pane: 'items', id: null }]) assert.deepEqual(routeOf(hashOf(v), kinds), v, hashOf(v) || '(none)');
+  for (const v of [{ kind: 'all', pane: 'items', id: null }, { kind: 'zombi', pane: 'book', id: null }, { kind: 'all', pane: 'book', id: null }, { kind: 'zombi', pane: 'items', id: '884' }, { kind: 'all', pane: 'yours', id: null }, { kind: 'wns', pane: 'items', id: null }, { kind: 'vanity', pane: 'items', id: null }, { kind: 'zombi', pane: 'items', id: null, whole: true }]) assert.deepEqual(routeOf(hashOf(v), kinds), { whole: false, ...v }, hashOf(v) || '(none)');
+  assert.equal(hashOf({ kind: 'zombi', whole: true }), '#zombi/all'); assert.equal(hashOf({ kind: 'zombi', pane: 'book', whole: true }), '#zombi/book', 'the whole collection is a way to see its cards, not its book');
+  assert.equal(hashOf({ kind: 'all', whole: true }), '', 'and of one collection only'); assert.equal(routeOf('#all/all', kinds).whole, false); assert.equal(hashOf({ kind: 'zombi', id: '884', whole: true }), '#zombi/884');
   assert.equal(hashOf({ kind: 'vanity', pane: 'items', id: null }), '#vanity/items', 'plain #vanity is the Addresses tab');
   for (const h of ['', '#cards', '#nonsense', '#zombi/nonsense', '#all/884', '#%E0%A4%A']) { const r = routeOf(h, kinds); assert.equal(r.id, null, h); assert.equal(r.pane, 'items', h); }
 });

@@ -147,7 +147,7 @@ export function facetsOf(rows, cur = 'tac') {
 // `picked`: { trait: [values] }: one of the values of each trait picked
 export const passTraits = (attributes, picked) => Object.entries(picked || {}).every(([t, vs]) => !vs.length || (attributes || []).some((a) => String(a.trait_type) === t && vs.includes(String(a.value))));
 
-export const SORTS = [['cheap', 'Price: low to high'], ['dear', 'Price: high to low'], ['rare', 'Rarest first'], ['new', 'Newest first'], ['soon', 'Ending soon']];
+export const SORTS = [['cheap', 'Price: low to high'], ['dear', 'Price: high to low'], ['rare', 'Rarest first'], ['num', 'Number'], ['new', 'Newest first'], ['soon', 'Ending soon']];
 // `list` arrives cheapest first (cards.js sortCards, which knows how a TAC price and an ETH price compare); each order keeps that among equals
 export function sortBy(list, how, { share = () => Infinity } = {}) {
   const a = [...list];
@@ -155,7 +155,23 @@ export function sortBy(list, how, { share = () => Infinity } = {}) {
   if (how === 'rare') return a.sort((x, y) => { const p = share(x), q = share(y); return p === q ? 0 : p - q; });
   if (how === 'new') return a.sort((x, y) => (y.block || 0) - (x.block || 0));
   if (how === 'soon') return a.sort((x, y) => (x.listing.expiry < y.listing.expiry ? -1 : x.listing.expiry > y.listing.expiry ? 1 : 0));
+  if (how === 'num') return a.sort((x, y) => (x.listing.tokenId < y.listing.tokenId ? -1 : x.listing.tokenId > y.listing.tokenId ? 1 : 0));
   return a;
+}
+
+// ── a whole collection, not only what is for sale ──
+// Every card of one group as the rows the shelf draws. `ids`: the numbers the group has (its rank table's, as strings); `listed`: its cards for sale, already in the order the
+// shelf shows them. A card for sale is its listing's own row; any other is a bare one, { id: `${c}:${n}`, bare: true, c, t: n }, kept in `keep` so the same card is the same
+// row at every drawing. By rarity and by number every card stands in its own place; a price or a time is something only a listing has, so in those orders the cards for sale
+// come first, as they were, and the rest follow rarest first. `rank(n)`: the card's rank, or null before the ranks are read.
+export function wholeRows(ids, listed, { c, how = 'cheap', rank = () => null, keep = new Map() } = {}) {
+  const on = new Map((listed || []).map((x) => [String(x.listing.tokenId), x])), col = String(c).toLowerCase();
+  const bare = (n) => { let r = keep.get(n); if (!r) keep.set(n, r = { id: `${col}:${n}`, bare: true, c: col, t: n }); return r; };
+  const byNum = (a, b) => (a.length - b.length) || (a < b ? -1 : a > b ? 1 : 0);                 // (numbers as text: the shorter is the smaller)
+  const byRank = (a, b) => { const p = rank(a) ?? Infinity, q = rank(b) ?? Infinity; return p === q ? byNum(a, b) : p - q; };
+  const all = [...new Set([...(ids || []).map(String), ...on.keys()])];
+  if (how === 'rare' || how === 'num') return all.sort(how === 'num' ? byNum : byRank).map((n) => on.get(n) || bare(n));
+  return [...(listed || []), ...all.filter((n) => !on.has(n)).sort(byRank).map(bare)];
 }
 
 // ── what happened, newest first ──
@@ -189,18 +205,19 @@ export function barsOf(points, key = 'volTac', max = 40) {
   return out;
 }
 
-// ── where the page is, in its address: `#zombi`, `#zombi/book`, `#yours`, `#zombi/884` (a card's page) ──
+// ── where the page is, in its address: `#zombi`, `#zombi/book`, `#yours`, `#zombi/884` (a card's page), `#zombi/all` (every card of the collection, not only those for sale) ──
 export const PANES = ['items', 'book', 'activity', 'yours'];
 export function routeOf(hash, kinds) {
-  const parts = String(hash || '').replace(/^#/, '').split('/').map((s) => { try { return decodeURIComponent(s); } catch { return ''; } }), out = { kind: 'all', pane: 'items', id: null };
+  const parts = String(hash || '').replace(/^#/, '').split('/').map((s) => { try { return decodeURIComponent(s); } catch { return ''; } }), out = { kind: 'all', pane: 'items', id: null, whole: false };
   if (parts[0] === 'yours') return { ...out, pane: 'yours' };
   if (kinds.includes(parts[0])) out.kind = parts[0]; else if (parts[0] && parts[0] !== 'cards') return out;
-  if (PANES.includes(parts[1])) out.pane = parts[1]; else if (/^\d{1,78}$/.test(parts[1] || '') && out.kind !== 'all') out.id = parts[1];
+  if (PANES.includes(parts[1])) out.pane = parts[1]; else if (/^\d{1,78}$/.test(parts[1] || '') && out.kind !== 'all') out.id = parts[1]; else if (parts[1] === 'all' && out.kind !== 'all') out.whole = true;
   return out;
 }
-export function hashOf({ kind = 'all', pane = 'items', id = null } = {}) {
+export function hashOf({ kind = 'all', pane = 'items', id = null, whole = false } = {}) {
   if (id !== null && kind !== 'all') return `#${kind}/${id}`;
   if (pane === 'yours') return '#yours';
   if (kind === 'all') return pane === 'items' ? '' : `#all/${pane}`;
+  if (whole && pane === 'items') return `#${kind}/all`;
   return pane === 'items' && kind !== 'vanity' ? `#${kind}` : `#${kind}/${pane}`;            // (#vanity alone is the shop's other tab, from before there were these)
 }
