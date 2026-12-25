@@ -131,6 +131,10 @@ if (!doc.getElementById('hw')) {
   doc.addEventListener('focusout', () => { typing = false; setTimeout(soon, 0); });      // (a move to the next field says so again in its own focusin)
   // a page draws its buttons a moment after it loads: look again when its height changes
   try { new ResizeObserver(soon).observe(doc.documentElement); } catch { }
+  // A page that draws a panel into room it held (a form arriving where a placeholder stood) changes what is under the button without changing its own size or being scrolled:
+  // looked at again a few times while a page settles, and when the tab comes back.
+  for (const ms of [700, 1600, 3200, 6000, 11000]) setTimeout(soon, ms);
+  doc.addEventListener('visibilitychange', () => { if (!doc.hidden) soon(); });
   btn.addEventListener('focus', () => root.classList.remove('hw-tuck', 'hw-peek'));      // (reached by the keyboard, it is shown whole)
   btn.addEventListener('blur', soon);
 
