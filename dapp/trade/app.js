@@ -18,7 +18,7 @@ import { makeConnect, UserStopped } from '/trade/connect.js?cb=7076fafe';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=24f0dba5';
 import { mountLimit } from '/trade/limit.js?cb=54dc6bb6';
-import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
+import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { count as metric, SOURCES } from '/metrics.js?cb=48a20c0d';
@@ -1749,7 +1749,6 @@ if (FROM_LINK.lane === 'btc') metric('lane_btc_link', { once: true });
 renderQuote(null); renderVenues(null); renderControls(); renderAbout(); renderLanes();
 const loads = [loadChain().then(paintSoon), loadTapes().then(paintSoon), loadBitcoin().then(paintSoon), loadBoards().then(paintSoon)];
 loads[0].then(() => loadRange().then(renderBook, renderBook), () => { D.rangeDone = true; });
-setTimeout(warmFormatters, 0);
 Promise.allSettled(loads).then((rs) => {
   D.readAt = now();
   if (rs.every((r) => r.status === 'rejected')) $('#chart').innerHTML = '<p class="chart-empty">Could not read the pools. Try again in a moment.</p>';
