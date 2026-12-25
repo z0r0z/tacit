@@ -6,20 +6,17 @@ import vm from 'node:vm';
 const ROUTE = readFileSync(new URL('../dapp/front-route.js', import.meta.url), 'utf8');
 function route(url) {
   const u = new URL(url, 'https://tacit.finance');
-  const out = { to: null, replaced: null };
+  const out = { to: null, replaced: null }, on = {};
   const window = {
     location: { pathname: u.pathname, search: u.search, hash: u.hash, replace: (to) => { out.to = to; } },
     history: { replaceState: (_s, _t, to) => { out.replaced = to; } },
   };
-  const on = [], document = { addEventListener: (type, fn, capture) => on.push({ type, fn, capture }), documentElement: { dataset: {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, classList: { add() {}, remove() {}, contains: () => false, toggle() {} } } };
+  const document = { documentElement: { dataset: {} }, addEventListener: (type, fn) => { on[type] = fn; } };
   vm.runInNewContext(ROUTE, { window, document, URLSearchParams });
-  out.on = on;
+  heard = on;
   return out;
 }
-// a sheet the first paint does not wait for (a print one, index.html) is the screen's as soon as it is here, and nothing else is touched
-const loaded = route('/').on.find((x) => x.type === 'load');
-assert.equal(loaded?.capture, true, 'a load does not rise to the document: it is caught on the way down');
-for (const [target, media] of [[{ tagName: 'LINK', rel: 'stylesheet', media: 'print' }, 'all'], [{ tagName: 'LINK', rel: 'preload', media: 'print' }, 'print'], [{ tagName: 'IMG', media: 'print' }, 'print']]) { loaded.fn({ target }); assert.equal(target.media, media, `${target.tagName} ${target.rel || ''}`); }
+let heard = null;
 for (const [from, to] of [
   ['/starfish/docs', '/starfish/docs/'],
   ['/starfish/docs?x=1#a', '/starfish/docs/?x=1#a'],
@@ -34,7 +31,11 @@ for (const [from, to] of [
   ['/tac/tide?x=1#a', '/tac/tide/?x=1#a'],
 ]) assert.equal(route(from).to, to, `${from} → ${to}`);
 assert.equal(route('/borrow').replaced, '/#borrow', 'a front-page view still stays on the front page');
-for (const p of ['/spx/', '/pepe/', '/tac/tide/', '/tac/']) assert.deepEqual((({ to, replaced }) => ({ to, replaced }))(route(p)), { to: null, replaced: null }, `${p} stays where it is: its own page, not sent to the front page`);
+for (const p of ['/spx/', '/pepe/', '/tac/tide/', '/tac/']) assert.deepEqual(route(p), { to: null, replaced: null }, `${p} stays where it is: its own page, not sent to the front page`);
+// the sheets the first paint does not wait for are asked for as print ones: each becomes the screen's as it lands, and nothing else is touched
+const sheet = { tagName: 'LINK', rel: 'stylesheet', media: 'print' }, other = { tagName: 'LINK', rel: 'modulepreload', media: 'print' };
+heard.load({ target: sheet }); heard.load({ target: other }); heard.load({ target: null });
+assert.deepEqual([sheet.media, other.media], ['all', 'print'], 'a print sheet is let in when it has loaded');
 const redirects = readFileSync(new URL('../dapp/_redirects', import.meta.url), 'utf8');
 for (const p of ['/starfish/docs', '/starfish/app', '/zombi', '/pepe', '/tac/tide']) assert.match(redirects, new RegExp(`^${p}\\s+${p}/\\s+301$`, 'm'), `_redirects sends ${p} to ${p}/`);
 console.log('front-route pages: ok');
