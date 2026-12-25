@@ -3,7 +3,7 @@
 // Real compact card, quote, activity journal and polling. Stand-ins for the
 // account, deposit builder and chain observations. No proofs or transactions.
 import assert from 'node:assert/strict';
-import { launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
+import { emptySession, launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
 
 const hash = '0x' + '11'.repeat(32);
 // For 0.4 units at parity, reserve 0.001 for price movement and
@@ -13,10 +13,7 @@ const mocks = {
   '/starfish/tracker.js': '',
   '/starfish/glyphs.js': '',
   '/json-rpc.js': `export const jsonRpc = () => async () => '1000000000000000000';`,
-  '/starfish/wallet/remember.js': `
-    export function keep() {}
-    export function forget() {}
-    export async function recall() { return null; }`,
+  '/starfish/wallet/remember.js': emptySession,
   '/evm-wallet.js': `
     import { guardProvider } from '/wallet-prompts.js';
     const provider = guardProvider({ request() { throw Error('Unexpected wallet request'); } });
@@ -38,7 +35,7 @@ const mocks = {
         localStorage.calls = JSON.stringify([...calls, { asset, amount: String(amount), kind }]);
         const txHash = '${hash}';
         addRow(localStorage, short, { id: 'one', kind: 'deposit', asset, units: '39760200', at: Date.now(), txHash, marks: { body } });
-        onStage('accepted', { txHash });
+        onStage('sent', { id: 'one', txHash });
         // The page will be reloaded before the original call gets an answer.
         return new Promise(() => {});
       },
@@ -47,7 +44,8 @@ const mocks = {
         const seen = { deposits: new Set(window.landed ? [body] : []) };
         const settled = await settleRows(before, seen, { txStatus: () => window.statusFromChain });
         const rows = commitRows(localStorage, short, before, settled);
-        const balances = window.landed ? { [before[0].asset]: '39760200' } : {};
+        const balances = { 1: '0', 2: '0', 3: '0', 4: '0' };
+        if (window.landed) balances[before[0].asset] = '39760200';
         return { rows, totals: totalsOf(rows), balances };
       },
     };
@@ -63,12 +61,20 @@ async function journey(browser, width, asset, revert = false) {
   }, symbols);
   const page = await ctx.newPage(), errors = [], dialogs = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+  let reloading = false, unloadWarnings = 0;
+  page.on('dialog', async dialog => {
+    if (reloading && dialog.type() === 'beforeunload') {
+      unloadWarnings++;
+      return dialog.accept();
+    }
+    dialogs.push(dialog.message());
+    await dialog.dismiss();
+  });
   await page.clock.install();
   await page.goto(origin + '/starfish/');
   const go = page.locator('#sfc-go'), amount = page.locator('#sfc-amt');
   const balance = page.locator('#sfc-bal li').filter({ has: page.getByText(symbol, { exact: true }) });
-  const row = page.locator('#sfc-acts li');
+  const row = page.locator('#sfc-acts > li');
   const calls = () => page.evaluate(() => JSON.parse(localStorage.calls || '[]'));
   await go.click();
   await balance.waitFor();
@@ -95,36 +101,51 @@ async function journey(browser, width, asset, revert = false) {
   await page.locator('#sfc-say').filter({ hasText: 'Deposit sent' }).waitFor();
   assert.equal(await amount.inputValue(), '');
   const expected = [{ asset, amount: '40000000', kind: null }];
+  // The displayed total includes arrivals. The Send tab must still exclude them.
+  async function arriving() {
+    assert.equal(await balance.locator('b').innerText(), '0.397602');
+    assert.equal(await balance.locator('[data-arriving]').innerText(), '0.397602 arriving');
+  }
   async function pending() {
     assert.deepEqual(await calls(), expected);
-    await page.locator('#sfc-acts li[data-state="sent"] [data-t0]').waitFor();
+    await page.locator('#sfc-acts > li[data-state="sent"] [data-t0]').waitFor();
     assert.equal(await row.count(), 1);
     assert.equal(await row.locator('a').getAttribute('href'), 'https://etherscan.io/tx/' + hash);
-    assert.equal(await balance.locator('b').innerText(), '0');
-    assert.match(await balance.innerText(), /0\.397602 arriving/);
+    await arriving();
   }
   await pending();
+  // Explicitly leave the locked page while the original deposit is unresolved.
+  reloading = true;
   await page.reload();
+  reloading = false;
+  assert.equal(unloadWarnings, 1);
   await go.click();
   await pending();
+
+  await page.click('[data-tab="send"]');
+  await page.click('#sfc-coin');
+  await page.click(`#sfc-menu [data-asset="${symbol.toLowerCase()}"]`);
+  const available = page.locator('#sfc-avail');
+  assert.equal(await available.innerText(), `Spendable now 0 ${symbol} · 0.397602 still arriving`);
 
   // Mining alone cannot establish private credit. Advance only the card's clock.
   await page.evaluate(revert => { window.statusFromChain = revert ? 'reverted' : 'mined'; }, revert);
   await page.clock.fastForward(16000);
   if (revert) {
-    await page.locator('#sfc-acts li[data-state="failed"]').waitFor();
+    await page.locator('#sfc-acts > li[data-state="failed"]').waitFor();
     assert.match(await row.innerText(), /Nothing was deposited/);
     assert.equal(await balance.locator('b').innerText(), '0');
   } else {
-    await page.locator('#sfc-acts li[data-state="waiting"] [data-t0]').waitFor();
-    assert.equal(await balance.locator('b').innerText(), '0');
-    assert.match(await balance.innerText(), /0\.397602 arriving/);
+    await page.locator('#sfc-acts > li[data-state="waiting"] [data-t0]').waitFor();
+    await arriving();
+    assert.equal(await available.innerText(), `Spendable now 0 ${symbol} · 0.397602 still arriving`);
     await page.evaluate(() => { window.landed = true; });
     await page.clock.fastForward(16000);
-    await page.locator('#sfc-acts li[data-state="landed"] [data-done]').waitFor();
+    await page.locator('#sfc-acts > li[data-state="landed"] [data-done]').waitFor();
     assert.equal(await balance.locator('b').innerText(), '0.397602');
     assert.match(await row.innerText(), /refund address/);
   }
+  assert.equal(await available.innerText(), `Private balance ${revert ? '0' : '0.397602'} ${symbol}`);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'terminal state overflow');
   assert.equal(await row.locator('[data-t0]').count(), 0);
   assert.doesNotMatch(await balance.innerText(), /arriving/);

@@ -7,6 +7,13 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'p
 const dapp = fileURLToPath(new URL('../../dapp/', import.meta.url));
 export const origin = 'https://starfish.test';
 
+// No sealed session in these journeys. Mirror the shared sign-in marker on reload.
+export const emptySession = `
+  export function keep() {}
+  export function forget() {}
+  export async function recall() { return null; }
+  export const stillConnected = () => !!localStorage.getItem('tacit-trade-wallet');`;
+
 export function launchChrome() {
   return chromium.launch({ channel: process.env.CHANNEL || 'chrome' });
 }

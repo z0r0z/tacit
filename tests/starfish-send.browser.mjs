@@ -3,7 +3,7 @@
 // Real compact card, full wallet UI and activity journal. Stand-ins for the
 // account, spend builder and chain observations. No proofs or transactions.
 import assert from 'node:assert/strict';
-import { launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
+import { emptySession, launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
 
 const mocks = {
   '/starfish/tracker.js': '',
@@ -13,10 +13,7 @@ const mocks = {
     export const apiFetch = () => async url => Response.json(url.endsWith('/fee') ? { assets } : {});`,
   '/starfish/glyphs.js': '',
   '/json-rpc.js': `export const jsonRpc = () => async () => '1000000000000000000';`,
-  '/starfish/wallet/remember.js': `
-    export function keep() {}
-    export function forget() {}
-    export async function recall() { return null; }`,
+  '/starfish/wallet/remember.js': emptySession,
   '/evm-wallet.js': `
     import { guardProvider } from '/wallet-prompts.js';
     const provider = guardProvider({ request() { throw Error('Unexpected wallet request'); } });
@@ -24,11 +21,13 @@ const mocks = {
       connect: async () => ({ address: 'ab'.repeat(20) }),
       deriveV2Root: async () => ({}),
       provider: () => provider,
+      onLate() {}, // No delayed provider connection in this fixture.
     });`,
   '/starfish/wallet/starfish-v2-wallet.js': `
     import { addRow, readRows, settleRows, commitRows, totalsOf } from '/starfish/wallet/activity.js';
     export function configureV2Wallet() {}
     export function depositReceiptFrom() { throw Error('Unexpected deposit receipt in a send'); }
+    export function minedTxStatus() { throw Error('Unexpected transaction status in a send'); }
     const short = 'test-wallet', leaf = '12'.repeat(32);
     let scannedId;
     const wallet = {
@@ -160,8 +159,8 @@ async function journey(browser, width, full, withdraw, outcome) {
     await page.click('[data-v2-refresh]');
     await progress.filter({ hasText: outcome === 'landed' ? /^Landed$/ : /^Not accepted$/ }).waitFor();
   } else {
-    const row = page.locator('#sfc-acts li');
-    const wait = state => page.locator(`#sfc-acts li[data-state="${state}"]`).waitFor();
+    const row = page.locator('#sfc-acts > li');
+    const wait = state => page.locator(`#sfc-acts > li[data-state="${state}"]`).waitFor();
     await wait('waiting');
     assert.equal(await amount.inputValue(), '');
     await page.reload();

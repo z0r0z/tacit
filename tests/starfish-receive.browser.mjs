@@ -3,7 +3,7 @@
 // Drive the real Receive card and box-complete.js up to the wallet handoff.
 // Each attempt sees the same funded box. No proof, signing or broadcast.
 import assert from 'node:assert/strict';
-import { launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
+import { emptySession, launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
 
 const relay = '0x' + '66'.repeat(20);
 const symbols = ['ETH', 'TAC', 'DAI', 'wstETH'];
@@ -22,10 +22,7 @@ const mocks = {
       }
       return '0';
     };`,
-  '/starfish/wallet/remember.js': `
-    export function keep() {}
-    export function forget() {}
-    export async function recall() { return null; }`,
+  '/starfish/wallet/remember.js': emptySession,
   '/evm-wallet.js': `
     import { guardProvider } from '/wallet-prompts.js';
     const provider = guardProvider({ request() { throw Error('Unexpected wallet request'); } });
