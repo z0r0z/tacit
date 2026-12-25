@@ -2,7 +2,7 @@
 // so it is not asked on every read; it is still asked when nothing else is left.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { jsonRpc, readEach } from '../build/tacit-v2-dapp/src/rpc.js';
+import { jsonRpc, readEach, onlyBacking } from '../build/tacit-v2-dapp/src/rpc.js';
 
 const ok = (result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1, result }) });
 
@@ -25,4 +25,13 @@ test('when every endpoint is set aside, they are all asked again', async () => {
   await assert.rejects(rpc('eth_blockNumber'));
   await assert.rejects(rpc('eth_blockNumber'));
   assert.equal(n, 4);
+});
+
+test('an endpoint only the registry lists can back a trusted answer, never outvote it or stand in for it', () => {
+  const urls = ['https://a.example/', 'https://b.example/', 'https://x.example/', 'https://y.example/', 'https://z.example/'];
+  const trusted = new Set(urls.slice(0, 2)), good = '0x' + '11'.repeat(32), evil = '0x' + '22'.repeat(32);
+  assert.deepEqual(onlyBacking(urls, trusted, [good, good, evil, evil, evil]), [good, good, null, null, null]);
+  assert.deepEqual(onlyBacking(urls, trusted, [good, null, good, evil, null]), [good, null, good, null, null]);
+  assert.deepEqual(onlyBacking(urls, trusted, [null, null, evil, evil, evil]), [null, null, null, null, null]);
+  assert.deepEqual(onlyBacking(urls, trusted, [good, evil, evil, evil, evil]), [good, evil, null, null, null]);
 });

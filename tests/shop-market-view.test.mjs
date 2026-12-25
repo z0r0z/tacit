@@ -276,3 +276,16 @@ test('axisEnds: the first and last time of the points in UTC, nothing for no poi
   const lo = M.lineFor([pt(2, 5), pt(1, 5)], 'floorTac', { w: 600, h: 100, flatAt: 0.4 });
   assert.ok(lo.dots.every((q) => q.y === 40), 'flatAt sets the height of a level line');
 });
+
+test('a group inside a collection (Zorgified beside Zombis): its own row, its own figures, and a table line for each', () => {
+  const g = (key, name, tac, n) => ({ key, name, floor: { tac: W(tac), eth: null }, listed: n, sales24h: { count: 0, tac: '0', eth: '0' }, sales7d: { count: n, tac: W(n), eth: '0' }, salesAll: { count: n, tac: W(n), eth: '0' }, last: null });
+  const d = M.cleanMarket({ ok: true, collections: [ROW({ groups: [g('zombi', 'Zombis', 4, 40), g('zorgified', 'Zorgified', 102, 9), null, { key: 7 }] }), ROW({ c: '0x' + '2'.repeat(40), key: 'zorgz', name: 'zOrgz' })] });
+  assert.equal(d.collections[0].groups.length, 2, 'a bad group is dropped');
+  const zo = M.rowFor(d, 'zorgified'), zi = M.rowFor(d, 'zombi');
+  assert.deepEqual([zo.key, zo.name, zo.c, zo.floor.tac, zo.listed, zo.salesAll.count, zo.group, zo.part], ['zorgified', 'Zorgified', '0x' + '1'.repeat(40), W(102), 9, 9, 'zorgified', true]);
+  assert.deepEqual([zi.key, zi.floor.tac, zi.salesAll.count, zi.part], ['zombi', W(4), 40, false], 'the main group keeps the collection\'s own history');
+  assert.deepEqual(M.tableRows(d.collections).map((r) => [r.key, r.name, !!r.part]), [['zombi', 'Zombis', false], ['zorgified', 'Zorgified', true], ['zorgz', 'zOrgz', false]]);
+  const old = M.cleanMarket({ ok: true, collections: [ROW()] });
+  assert.deepEqual([M.rowFor(old, 'zorgified').key, M.rowFor(old, 'zorgified').group], ['zombi', undefined], 'an answer without groups: the collection\'s row, as before');
+  assert.equal(M.totals(d.collections).listed, 98, 'the totals count each collection once, not its groups again');
+});

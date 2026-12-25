@@ -51,7 +51,7 @@ export async function recall(getEvm) {
   const r = await read();
   if (!r) return null;
   const evm = await getEvm();
-  const c = await evm.holding().catch(() => null);
+  const c = await evm.holding({ expect: r.address }).catch(() => null);   // the account it was kept for, when the wallet still shows it, whichever it has in front
   if (!c?.address) return null;
   const address = '0x' + lc(c.address).replace(/^0x/, '');
   if (address !== r.address) return null;

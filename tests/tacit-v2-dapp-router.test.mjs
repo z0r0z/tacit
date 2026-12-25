@@ -39,7 +39,8 @@ test('a spend fan-out: taken beats starting, starting beats refused', async () =
   r = await router({ 'a.example': async () => res(400, { error: 'no' }), 'b.example': async () => res(503, { error: 'starting', retryAfter: 10 }) }).route('/spend', post);
   assert.equal(r.status, 503, 'a starting leader will be asked again');
 });
-test('a leader that hangs is given up on, and the next one answers', async () => {
+test('a leader that hangs is given up on, and the next one answers', async (t) => {
+  const alive = setInterval(() => {}, 1000); t.after(() => clearInterval(alive));   // the router's time limit alone does not keep Node running
   const hang = (url, init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(init.signal.reason)));
   const { route } = router({ 'a.example': hang, 'b.example': async () => res(200, { height: 5 }) }, { timeoutMs: 60 });
   const t0 = Date.now(), r = await route('/state');
@@ -47,4 +48,25 @@ test('a leader that hangs is given up on, and the next one answers', async () =>
   assert.ok(Date.now() - t0 < 2000);
   const post = await router({ 'a.example': hang, 'b.example': async () => res(200, { id: 'y' }) }, { timeoutMs: 60 }).route('/spend', { method: 'POST', body: '{}' });
   assert.equal(post.status, 200, 'the fan-out does not wait on the hung leader');
+});
+
+test('a published address goes to every leader that is on, and one taking it is enough', async () => {
+  const { route, seen } = router({ 'a.example': async () => res(503, {}), 'b.example': async () => res(200, { ok: true }) });
+  const r = await route('/address', { method: 'POST', body: '{}' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(seen.sort(), ['https://a.example/address', 'https://b.example/address']);
+});
+test('a published address, or a refusal, is not lost to a leader that hangs', async (t) => {
+  const alive = setInterval(() => {}, 1000); t.after(() => clearInterval(alive));
+  const hang = (url, init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(init.signal.reason)));
+  // (a body that dies with its request, as a browser's does)
+  const slowBody = (status, body) => (url, init) => Promise.resolve(Object.assign(new Response(null, { status }), { arrayBuffer: () => (init.signal.aborted ? Promise.reject(init.signal.reason) : Promise.resolve(new TextEncoder().encode(JSON.stringify(body)).buffer)) }));
+  const t0 = Date.now();
+  const sent = await router({ 'a.example': hang, 'b.example': slowBody(200, { ok: true }) }, { timeoutMs: 2000 }).route('/address', { method: 'POST', body: '{}' });
+  assert.ok(Date.now() - t0 < 1000, 'the hung leader is not waited for');
+  assert.deepEqual(await sent.json(), { ok: true });
+  const refused = await router({ 'a.example': hang, 'b.example': slowBody(400, { error: 'spent already' }) }, { timeoutMs: 60 }).route('/spend', { method: 'POST', body: '{}' });
+  await new Promise((ok) => setTimeout(ok, 80));
+  assert.equal(refused.status, 400);
+  assert.deepEqual(await refused.json(), { error: 'spent already' });
 });

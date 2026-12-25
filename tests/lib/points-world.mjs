@@ -75,8 +75,12 @@ export function world() {
     }
     const u = new URL(url);
     let m;
-    if ((u.origin === S1_HOST || u.origin === API) && (m = u.pathname.match(/^\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(w.s1[m[1]], init);
-    if (u.origin === API && (m = u.pathname.match(/^\/s2\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(w.s2[m[1]], init);
+    // /claim?chain=0, as the service answers it: the proof without its own read of the distributor, so the two amounts that need the read are null.
+    // (w.flagIgnored: a service from before the flag, which answers in full.)
+    const asked = (spec, kind) => (kind === 'claim' && u.searchParams.get('chain') === '0' && !w.flagIgnored && spec?.body && typeof spec.body === 'object' && !Array.isArray(spec.body) && 'claimedWei' in spec.body
+      ? { ...spec, body: { ...spec.body, claimedWei: null, unclaimedWei: null } } : spec);
+    if ((u.origin === S1_HOST || u.origin === API) && (m = u.pathname.match(/^\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(asked(w.s1[m[1]], m[1]), init);
+    if (u.origin === API && (m = u.pathname.match(/^\/s2\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(asked(w.s2[m[1]], m[1]), init);
     return reply({ status: 404 }, init);
   };
   // the chain, as a page's own `call({ to, data, from })` reads it: the result, or a revert with its data (code 3, as the rewards page reports one)

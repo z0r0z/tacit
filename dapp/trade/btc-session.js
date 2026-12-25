@@ -8,7 +8,7 @@
 import { makeEvmAccount } from '/evm-account.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=1c295b88';
 
-const TACIT_URL = '/tacit.js?cb=68c1b647', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=c0fab6e3';
+const TACIT_URL = '/tacit.js?cb=68c1b647', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=63f9421a';
 const DEPS_URL = '/vendor/tacit-deps.min.js', PRF_URL = '/prf-wallet.js';
 const RECORD = 'tacit-trade-id-v1';                                           // how this page last opened a key: public data only
 const KNOWN_IDS = [RECORD, 'tacit-tac-id-v1', 'tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-pay-id-v1'];
@@ -129,7 +129,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
   const open = {
     async eth(k, pick, { wc = false, onStep, signal } = {}) {
       await load();
-      const id = await evm.deriveIdentity({ pick, expect: k?.address, wc, onStep, signal });
+      const id = await evm.deriveIdentity({ pick, expect: k?.address, wc, onStep, signal, follow: !!signal });   // with a cancel to hand, a wallet on another account is waited for
       live(signal);
       await setKey({ mode: 'eth', priv: id.priv, pubHex: k?.pubHex || id.pubHex, address: '0x' + lc(id.address).replace(/^0x/, '') });
     },
@@ -173,8 +173,8 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
   // page of the site.
   addEventListener('tacit:evm-accounts', (e) => {
     if (key?.mode !== 'eth') return;
-    const a = lc((e.detail?.accounts || [])[0]);
-    if (a && a === lc(key.address)) return;
+    const shown = (e.detail?.accounts || []).map(lc), a = shown[0];
+    if (shown.includes(lc(key.address))) return;                         // the wallet still shows the site the account that opened the key, whichever it has in front
     const why = `Your wallet ${a ? 'switched accounts' : 'locked'}, so the Tacit key opened with it was locked. Open it again to continue.`;
     tabKeyClear();
     if (moved) moved(why); else { forget(); emit(); }
@@ -192,7 +192,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
     await load();
     if (kept.mode === 'eth') {
       if (!lateOn) { lateOn = true; evm.onLate(adopt); }
-      const c = await evm.holding();
+      const c = await evm.holding({ expect: kept.address });
       if (c && '0x' + lc(c.address) !== lc(kept.address)) { if (!key) tabKeyClear(); return; }
       if (!c) return;
     }

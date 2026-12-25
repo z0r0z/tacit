@@ -16,8 +16,8 @@
 <meta property="og:description" content="TAC’s price on Ethereum and Bitcoin, and the best way to trade it.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script>
 // The TAC page's first reads of the chain, sent from the head of the page as it is read rather than once the page's modules have loaded and run
@@ -57,7 +57,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=47ef8462">
+<link rel="modulepreload" href="/trade/app.js?cb=e4838c4a">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -234,6 +234,41 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .p-farm { content-visibility: auto; contain-intrinsic-size: auto 760px; }
 .p-info { content-visibility: auto; contain-intrinsic-size: auto 420px; }
 @media (max-width: 980px) { .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "ticket" "chart" "farm" "depth" "info"; } .side { display: contents; } .p-ticket { grid-area: ticket; } .p-farm { grid-area: farm; } }
+/* TAC's page: the price is the first cell of the chart's column, so the trade form starts beside it at the top of the page and is whole on a laptop's first screen
+   (it began under the price, and its button was at or under the fold). The price is a size smaller to sit beside its figures in that column. */
+.grid > .hero { grid-area: hero; min-width: 0; padding-bottom: 4px; }
+@media (min-width: 981px) {
+  .grid.side-info.hero-in { grid-template-areas: "hero side" "chart side" "depth side"; grid-template-rows: auto auto 1fr; }
+  .grid.hero-in > .hero h1 { font-size: clamp(46px, 5vw, 64px); }
+  .grid.hero-in > .hero > div { column-gap: 24px; }
+  .grid.hero-in > .hero .st { padding: 0 16px; } .grid.hero-in > .hero .st:first-child { padding-left: 0; }
+}
+/* where the column is too narrow for the price and all its figures on one line (a 1280px screen with the side menu open), the changes sit beside the price and the figures go under it in one row:
+   they wrapped to two rows beside the price, and the block grew by a third. The block is its own layer, over the panels, so its list of prices on each chain still opens over the chart. */
+@media (min-width: 981px) {
+  .grid.hero-in > .hero { container: tac-hero / inline-size; z-index: 5; }
+  @container tac-hero (max-width: 700px) {
+    .hero > div { column-gap: 20px; grid-template-rows: auto auto minmax(38px, auto) auto; }
+    .hero > div > #px-sub { display: contents; }
+    .hero > div > h1 { grid-row: 2; min-width: 0; }
+    .hero > div > #px-sub > :first-child { grid-column: 2; grid-row: 2; align-self: center; }
+    .hero > div > #px-sub > .stats { grid-column: 1 / -1; grid-row: 3; margin-top: 14px; }
+    .hero > div > .hints { grid-column: 1 / -1; grid-row: 4; margin-top: 6px; }
+  }
+}
+@media (max-width: 980px) { .grid.hero-in { grid-template-areas: "hero" "ticket" "chart" "farm" "depth" "info"; } }
+/* a phone: the price and how it moved, then the trade form, then the pool's figures: the amount is on the first screen (the figures stood over the form and pushed it under the fold).
+   The price block's parts become cells of the page's own column, so the form can sit between them. */
+@media (max-width: 760px) {
+  .grid.hero-in { grid-template-areas: "price" "chgs" "ticket" "stats" "hints" "chart" "farm" "depth" "info"; grid-template-rows: auto minmax(25px, auto) auto minmax(82px, auto); row-gap: 12px; }
+  .grid.hero-in > .hero, .grid.hero-in > .hero > div, .grid.hero-in #px-sub { display: contents; }
+  .grid.hero-in #px-h { grid-area: price; }
+  .grid.hero-in #px-sub > :first-child { grid-area: chgs; align-self: center; }
+  .grid.hero-in #px-sub > .stats { grid-area: stats; align-self: start; padding: 4px 6px 0; }
+  .grid.hero-in #hints { grid-area: hints; position: relative; margin: -6px 6px 0; }
+  .grid.hero-in #hints .hints-pop { margin-top: 4px; }
+  .grid.hero-in > .panel { margin-top: 2px; }
+}
 .panel { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; min-width: 0; }
 @media (max-width: 480px) { .panel { padding: 18px 14px; } }
 .eyebrow { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 400; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); margin: 0 0 12px; }
@@ -370,6 +405,10 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .ack { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; cursor: pointer; }
 .ack input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
 .kv b.err { color: var(--down); }
+/* The button stands right under what you get, and stays there: the trade's details (route, price, the least you get, fee, slippage) are drawn under it. They stood over it, and an
+   amount typed pushed the button down by a third of a screen, off a laptop's. A loss that has to be accepted first is still asked over the button. */
+#go ~ #route:not(:empty) { margin-top: 14px; padding-top: 9px; border-top: 1px solid var(--hair); }      /* (only where the details follow the button: the tETH and cBTC pages wear this sheet too) */
+#ack-slot:empty { display: none; }
 .slip { margin: 8px 0 0; }
 .cmp { margin: 14px 0 0; border-top: 1px solid var(--hair); padding-top: 10px; }
 .cmp > summary { cursor: pointer; list-style: none; font-size: 12px; color: var(--mute); display: flex; align-items: center; gap: 6px; padding: 4px 0; }
@@ -487,9 +526,23 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 :root .bm .bm-warnbadge { border-radius: 6px; }
 :root .bm-modal .bm-card { border-color: var(--hair-2); border-radius: 16px; box-shadow: var(--lift); }
 :root .bm .bm-go:disabled { background: color-mix(in srgb, var(--ink) 6%, transparent) !important; }   /* a bar that can be seen while it waits for an amount */
+/* The sheet's form reads as the page's own: Buy and Sell are the page's raised pill (they were filled green and red, in capitals), the main button the page's (ink on paper, sentence case),
+   so a trade on Bitcoin looks like a trade on Ethereum. The side still shows in the button's words. */
+:root .bm .bm-sides button { min-height: 38px; padding: 4px 0; font: 500 13.5px/1.2 var(--mono); letter-spacing: 0; text-transform: none; color: var(--mute); transition: background .15s, color .15s; }
+:root .bm .bm-sides button[aria-selected="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+:root .bm .bm-ticket .bm-go, :root .bm-mfoot .bm-go { min-height: 52px; margin-top: 14px; border-radius: 14px; font: 500 14px/1.2 var(--mono); letter-spacing: 0; text-transform: none; }
+:root .bm .bm-ticket .bm-go:not(:disabled), :root .bm-card .bm-mfoot .bm-go:not(:disabled) { color: var(--card); background: var(--ink); }
+:root .bm .bm-ticket .bm-go:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)) !important; }
+:root .bm .bm-label { font-size: 12.5px; letter-spacing: 0; text-transform: none; color: var(--mute); }
+:root .bm .bm-fine { font-size: 11.5px; line-height: 1.5; }
+@media (pointer: coarse) { :root .bm .bm-sides button { min-height: 40px; } }
 /* White on the buy and sell colours cannot be read in the dark, where both are light: the field's colour reads on them in either. */
-:root .bm .bm-sides button[aria-selected="true"], :root .bm .bm-warnbadge { color: var(--field); }
+:root .bm .bm-warnbadge { color: var(--field); }
 :root .bm .bm-svg .tag text { fill: var(--field); }
+/* Opened from TAC's page the sheet is the trade form and its book: the page under it already shows the price, the chart and the trades, and the form was a screen down on a phone. */
+:root .bm-lean .bm-top, :root .bm-lean .bm-head, :root .bm-lean .bm-chart, :root .bm-lean .bm-trades { display: none; }
+:root .bm-lean .bm-lane { padding-top: 10px; }
+.bsheet.wide:has(.bm-lean) .bsheet-in { width: min(940px, 100%); }
 .bsheet .bm-skin > :is(.note, .err):only-child { margin: 0; padding: 12px 16px 20px; }         /* the line shown while the market loads, or cannot, keeps the sheet's margin */
 .chips { display: flex; gap: 6px; margin: 8px 0 0; min-height: 30px; }
 .flipline { display: flex; justify-content: center; margin: 8px 0 -10px; }
@@ -522,14 +575,17 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 #btc-ticket { display: none; } .p-ticket.on-btc #btc-ticket { display: block; }
 /* the Limit tab: its own price, terms and button take the place of the market route */
 #tk-type { margin-bottom: 10px; } #limit { margin-top: 4px; } #limit[hidden] { display: none; }
-.p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
+/* Market or Limit sits on the form's heading line, at its right: one row fewer between the heading and the amount */
+.tk-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; margin: -4px 0 10px; }
+.tk-top > .eyebrow { margin: 0; } .tk-top > #tk-type { flex: none; margin: 0; }
+.p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #ack-slot, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
 .lim-px { margin-bottom: 6px; } .lim-px input { font-size: 22px; } .lim-part { margin-top: 10px; }
 .p-ticket.on-btc #tk-type { display: none; }
-.p-ticket.on-btc > :not(h2):not(#tk-venue):not(#btc-ticket):not(#stk-alt) { display: none !important; }
+.p-ticket.on-btc > :not(h2):not(.tk-top):not(#tk-venue):not(#btc-ticket):not(#stk-alt) { display: none !important; }
 /* The venue switch at the top of the ticket (Ethereum | Bitcoin): across the ticket, with the chart's buttons' look, and on a phone, where the ticket comes first, it is what shows Bitcoin is there */
 #tk-venue { display: grid; grid-auto-columns: minmax(0, 1fr); margin: 0 0 14px; } #tk-venue[hidden] { display: none; } #tk-venue button { min-height: 34px; } @media (pointer: coarse) { #tk-venue button { min-height: var(--tap); } }
 #btc-ticket .bt { margin: 0 0 16px; display: grid; gap: 12px; } #btc-ticket .bt > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-#btc-ticket .bt dt { font-size: 12.5px; color: var(--mute); } #btc-ticket .bt dd { margin: 0; text-align: right; min-width: 0; }
+#btc-ticket .bt dt { flex: none; font-size: 12.5px; color: var(--mute); white-space: nowrap; } #btc-ticket .bt dd { margin: 0; text-align: right; min-width: 0; }
 #btc-ticket .bt dd b { display: block; font-size: 18px; font-weight: 500; color: var(--ink); } #btc-ticket .bt .mute dd b { font-size: 14px; font-weight: 400; color: var(--mute); }
 #btc-ticket .bt dd small { display: block; font-size: 11.5px; color: var(--mute); line-height: 1.4; }
 #btc-ticket .btn { width: 100%; } #btc-ticket .bt-hint { margin: 0 0 10px; font-size: 12.5px; color: var(--mute); } #btc-ticket .bt-note { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--mute); } #btc-ticket .bt-note .linkbtn { color: var(--ink); }
@@ -588,7 +644,22 @@ header.top { position: relative; z-index: 30; container: top / inline-size; }
    and, where the sections are named, the same place for them whatever the page's label beside the mark */
 header.top { padding-top: 22px; padding-bottom: 8px; }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
-header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* (its row is a button's height whether or not the page has one, or has shown it yet: a wallet button a script reveals a moment later (Connect) pushed the page
+   down by its height, and a page without one began higher than its neighbours) */
+header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 40px; }
+/* the side menu's place, kept from the first paint on a wide screen (/side-early.js says its width before the page is drawn; the front page, the pages made from
+   it and /rewards/ keep the place their own way). chrome.js draws the menu a moment later: without this the whole page jumped right when it came, and up where the header holds no button.
+   The header is laid out here exactly as the menu's own sheet lays it out (sidebar.css, :root[data-sidebar]), so nothing moves when that sheet takes over;
+   220px and 64px are that sheet's --ts-expanded and its rail. Change the two together. */
+@media (min-width: 960px) {
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) { padding-left: 220px; }
+  :root[data-room="icon"]:not([data-sidebar], [data-menu="top"]) { padding-left: 64px; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .brand,
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .sn > :not(.sa) { display: none !important; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .sn { flex: none; min-width: 0; width: auto; margin-left: auto; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .top-r { flex: 1; min-width: 0; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top { width: 100%; margin-inline: auto; }
+}
 
 /* the sections: six in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
    the sections are the bar at the foot of the window */
@@ -685,6 +756,7 @@ header.top .chip:active { transform: scale(.97); }
 header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 @container top (max-width: 480px) { header.top .chip { padding: 0 12px 0 11px; } header.top .chip.act { padding: 0; } }
 @media (pointer: coarse) { .sn > a, .sn summary, header.top .chip, footer.sf nav a { height: var(--tap, 44px); } }
+@media (pointer: coarse) { header.top .top-r { min-height: var(--tap, 44px); } }
 /* Touch, on every page that wears this: a quick double tap on a control does not zoom the page, and a text button takes a press a thumb can land (its box does not
    change: the target reaches past it). */
 @media (pointer: coarse) {
@@ -772,14 +844,14 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
-/* the More page: a tile for each page, under the menu's own groups. The first group is what a phone's bar has no room for; wider, the menu beside it has those */
+/* the More page: a tile for each page, under the menu's own groups. The first group is the sections with no entry of their own in the header, the side menu or the
+   phone's bar (the bridge and borrowing): the menu is where they are at every width */
 .sh-g { margin-top: 22px; } .sh-g h2 { margin: 0 0 8px; font: 500 13px/1.4 var(--sans, var(--mono)); letter-spacing: 0; color: var(--mute); }
 .sh-g ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sh-g a { height: 100%; box-sizing: border-box; display: grid; grid-template-columns: 22px minmax(0, 1fr); align-content: center; align-items: center; gap: 2px 14px; padding: 13px 16px; color: var(--ink); background: var(--card); border: 1px solid var(--hair); border-radius: 14px; font: 400 14px/1.3 var(--sans, var(--mono)); text-decoration: none; transition: border-color .18s ease, background-color .18s ease; }
 .sh-g svg { grid-row: 1 / span 2; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); transition: color .18s ease; } .sh-g svg.fill { fill: currentColor; stroke: none; }
 .sh-g b { font-weight: 500; } .sh-g small { grid-column: 2; font-size: 12.5px; color: var(--mute); }
 @media (hover: hover) { .sh-g a:hover { border-color: var(--hair-2, var(--mute)); background: color-mix(in srgb, var(--ink) 4%, var(--card)); } .sh-g a:hover svg { color: var(--orange); } }
-@media (hover: hover) and (min-width: 540px) { .sh-g.sh-ph { display: none; } }
 @media (max-width: 900px) { .sh-g ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .sh-g { margin-top: 16px; } .sh-g a { grid-template-columns: 18px minmax(0, 1fr); align-content: start; gap: 4px 8px; padding: 11px 12px; } .sh-g svg { grid-row: auto; width: 18px; height: 18px; } .sh-g small { grid-column: 1 / -1; font-size: 12px; } .sh-g li:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 /* in Graphite the sections' words are set in the grotesk, as the header's are; a page that has no --sans keeps its own face */
@@ -818,6 +890,8 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
   background: var(--card); border: 1px solid var(--hair-2, var(--hair)); border-radius: 16px;
   box-shadow: 0 24px 48px -26px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.06);
   transform-origin: 100% 0; animation: sm-in .16s ease-out;
+  /* a short window: the panel ends above the window's foot and scrolls in itself */
+  max-height: calc(100vh - 90px); max-height: calc(100svh - 90px); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
 @keyframes sm-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
@@ -829,7 +903,6 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
-@media (hover: hover) { @container top (min-width: 540px) { .sm-p .pr { display: none; } } }
 @media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
 /* The glyph layer (glyphs.js). The field is fixed behind a page, so it is there wherever the page is scrolled to. It is behind everything, so a
    page's ground has to be on <html> for it to be seen: <body> keeps its own pattern and gives up only its colour. The menu's panel has Tacit's mark struck
@@ -908,8 +981,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=b06bf4e7">
-<script type="module" src="/chrome.js?cb=6d399d1f"></script>
+<script src="/side-early.js?cb=c9c8c079"></script>
+<link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
+<script type="module" src="/chrome.js?cb=a273e46b"></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -971,22 +1045,20 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
   <!-- chrome:sec:begin -->
-  <div class="sh" id="sec-head" data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and your notes.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price" aria-current="page">Price</a><a href="/trade/tac/orders/" data-v="orders">Orders</a><a href="/starfish/?asset=tac" data-v="shield">Shield</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/tac/?v=notes&amp;in=tac#bridge" data-v="notes">Manage</a><a href="/govern/?in=tac" data-v="vote">Vote</a></nav><p class="sh-n">TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book.</p></div>
+  <div class="sh" id="sec-head" data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and voting.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price" aria-current="page">Price</a><a href="/trade/tac/orders/" data-v="orders">Orders</a><a href="/starfish/?asset=tac" data-v="shield">Shield</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/govern/?in=tac" data-v="vote">Vote</a></nav><p class="sh-n">TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book.</p></div>
   <!-- chrome:sec:end -->
 
-  <section class="hero" aria-labelledby="px-h">
-    <div>
-      <nav class="assets" aria-label="Asset"><a href="/trade/tac/" aria-current="page"><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</a><a href="/teth/"><svg class="tk xs" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</a><a href="/cbtc/"><svg class="tk xs" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</a></nav>
-      <h1 id="px-h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span class="sr">TAC price </span><span id="px-usd" class="num">TAC</span></h1>
-      <div class="sub tac" id="px-sub"><span class="mute">Reading the pools…</span></div>
-      <noscript><p class="note">Prices, charts and trading on this page need JavaScript.</p></noscript>
-      <details class="hints" id="hints"><summary class="hs" id="hints-sum">Prices on each chain</summary>
-        <div class="hints-pop"><div class="lanes" id="lanes" role="group" aria-label="TAC’s price in each place it trades"></div><p class="gapnote" id="gapnote"></p></div>
-      </details>
-    </div>
-  </section>
-
-  <div class="grid side-info">
+  <div class="grid side-info hero-in">
+    <section class="hero" aria-labelledby="px-h">
+      <div>
+        <h1 id="px-h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span class="sr">TAC price </span><span id="px-usd" class="num">TAC</span></h1>
+        <div class="sub tac" id="px-sub"><span class="mute">Reading the pools…</span></div>
+        <noscript><p class="note">Prices, charts and trading on this page need JavaScript.</p></noscript>
+        <details class="hints" id="hints"><summary class="hs" id="hints-sum">Prices on each chain</summary>
+          <div class="hints-pop"><div class="lanes" id="lanes" role="group" aria-label="TAC’s price in each place it trades"></div><p class="gapnote" id="gapnote"></p></div>
+        </details>
+      </div>
+    </section>
     <section class="panel p-chart" aria-labelledby="chart-h">
       <h2 class="eyebrow" id="chart-h"><span class="pairtk" id="chart-pair"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg></span><span id="chart-name">TAC / ETH · Precision pool</span></h2>
       <div class="bar">
@@ -1005,13 +1077,15 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <div class="side">
     <section class="panel p-ticket" aria-labelledby="tk-h">
-      <h2 class="eyebrow" id="tk-h"><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg><span id="tk-title">Trade TAC</span></h2>
+      <div class="tk-top">
+        <h2 class="eyebrow" id="tk-h"><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg><span id="tk-title">Trade TAC</span></h2>
+        <div class="seg sm" id="tk-type" role="group" aria-label="Order type"><button type="button" data-type="market" aria-pressed="true">Market</button><button type="button" data-type="limit" aria-pressed="false">Limit</button></div>
+      </div>
       <div class="seg" id="tk-venue" role="group" aria-label="Where to trade">
         <button type="button" data-venue="eth" aria-pressed="true"><svg class="tk xs" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum</button>
         <button type="button" data-venue="btc" aria-pressed="false"><svg class="tk xs" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</button>
       </div>
       <div id="btc-ticket" aria-live="polite"></div>
-      <div class="seg" id="tk-type" role="group" aria-label="Order type"><button type="button" data-type="market" aria-pressed="true">Market</button><button type="button" data-type="limit" aria-pressed="false">Limit</button></div>
       <div class="seg big" id="side-seg" role="group" aria-label="Buy or sell">
         <button type="button" data-side="buy" aria-pressed="true">Buy TAC</button>
         <button type="button" data-side="sell" aria-pressed="false">Sell TAC</button>
@@ -1024,10 +1098,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div id="limit" hidden></div>
       <div class="lbl getrow"><span>You get about</span><span class="mute" id="out-usd"></span></div>
       <div class="get"><b id="out" class="ph">0.00</b><span class="u" id="out-unit"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>
-      <div id="route"></div>
+      <div id="ack-slot"></div>
       <button class="btn" id="go" type="button">Connect wallet</button>
       <div class="status" id="status" role="status"></div>
       <p class="note" id="tk-note"></p>
+      <div id="route"></div>
       <p class="btc-alt" id="btc-alt"><svg class="tk xs" aria-hidden="true"><use href="#c-btc"/></svg><span>Or buy TAC for sats on the Bitcoin order book. <button type="button" class="linkbtn" data-btc-alt="buy">Buy on Bitcoin →</button></span></p>
       <p class="btc-alt" id="stk-alt"><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg><span>Stake TAC privately on the Tacit chain and it earns from every payment. <a class="linkbtn" href="/tac/">Stake TAC →</a></span></p>
       <details class="cmp" id="cmp" hidden><summary id="cmp-sum">Compare routes</summary>
@@ -1092,6 +1167,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=47ef8462"></script>
+<script type="module" src="/trade/app.js?cb=e4838c4a"></script>
 </body>
 </html>

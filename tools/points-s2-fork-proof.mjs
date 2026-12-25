@@ -232,8 +232,37 @@ async function main() {
       const st = await state(d);
       note(`${name}: root ${st.root.slice(0, 18)}…, totalAllocated ${tac(st.total)}, totalClaimed ${tac(st.claimed)}, holds ${tac(st.held)}, rootSetter ${await rd(d, 'rootSetter')}, root deadline ${await rd(d, 'ROOT_UPDATE_DEADLINE')}`);
     }
+    // The second distributor was empty when this proof was written. Season 2 began on 2026-12-22 and it now holds a root, an allocation and TAC, so on the fork (and only
+    // there) it is put back as it was deployed: its root, its allocation and its claimed total are zeroed in storage, each word checked first against the contract's own
+    // getter so that a layout other than the one assumed stops the proof, and the TAC it holds goes to the multisig. The accounts the scenarios pay are made at run
+    // time, so nothing was ever claimed for them.
+    {
+      const live2 = await state(S2);
+      if (BigInt(live2.root) !== 0n || live2.total !== 0n || live2.claimed !== 0n || live2.held !== 0n) {
+        const word = async (slot) => BigInt(await rpc('eth_getStorageAt', [S2, V.toHex(slot), 'latest']));
+        const slots = [[1, BigInt(live2.root), 'root'], [2, live2.total, 'totalAllocated'], [3, live2.claimed, 'totalClaimed']];
+        for (const [slot, want, name] of slots) if ((await word(slot)) !== want) throw new Error(`season 2 distributor: storage word ${slot} is not ${name}: the layout is not the one this proof assumes`);
+        for (const [slot] of slots) await rpc('anvil_setStorageAt', [S2, V.toHex(slot), '0x' + '0'.repeat(64)]);
+        if (live2.held > 0n) {
+          await rpc('anvil_setBalance', [S2, V.toHex(10n ** 18n)]);                       // gas for the one transfer below, on the fork
+          await rpc('anvil_impersonateAccount', [S2]);
+          const out = V.encodeFunctionData({ abi: ERC20, functionName: 'transfer', args: [OPS, live2.held] });
+          let r;
+          try { r = await tx(S2, TAC_TOKEN, out); }
+          catch (e) {
+            if (!/code|sender/i.test(e.message)) throw e;                                  // EIP-3607: a sender with code is refused; its code is set aside for the one transfer
+            const code2 = await rpc('eth_getCode', [S2, 'latest']);
+            await rpc('anvil_setCode', [S2, '0x']);
+            try { r = await tx(S2, TAC_TOKEN, out); } finally { await rpc('anvil_setCode', [S2, code2]); }
+          }
+          await rpc('anvil_stopImpersonatingAccount', [S2]);
+          if (r.status !== '0x1') throw new Error('season 2 distributor: its TAC could not be moved out on the fork');
+        }
+        note(`season 2 has begun since this proof was written: on the fork its distributor is put back as deployed (root ${live2.root.slice(0, 18)}…, ${tac(live2.total)} allocated and ${tac(live2.claimed)} claimed zeroed, ${tac(live2.held)} sent to the multisig)`);
+      }
+    }
     const st2 = await state(S2);
-    check(st2.root === '0x' + '0'.repeat(64) && st2.total === 0n && st2.held === 0n, 'the second distributor starts empty: root 0, nothing allocated, no TAC');
+    check(st2.root === '0x' + '0'.repeat(64) && st2.total === 0n && st2.claimed === 0n && st2.held === 0n, 'the second distributor starts empty: root 0, nothing allocated, nothing claimed, no TAC');
     const liveS1 = await state(S1);
 
     // ── the fork's own changes, made as the guardian: the run-time key becomes both distributors' root setter ──

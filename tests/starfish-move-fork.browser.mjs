@@ -16,6 +16,7 @@ import { extname, join } from 'node:path';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
 import { parseSendLink } from '../dapp/confidential-send-link.js';
 import { MOVE_TO_BETA_OPEN } from '../dapp/starfish/wallet/config.js';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -149,6 +150,7 @@ async function open(ctx, path) {
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(String(e)));
   page.on('dialog', (d) => { page.lastDialog = d.message(); d.accept(); });
+  await answerAsks(page, { accept: true, onText: (t) => { page.lastDialog = t; } });   // the page asks in its own sheet (ask.js): answered yes, its words kept like a dialog's
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
   return page;
 }

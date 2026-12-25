@@ -30,7 +30,7 @@ export function review({ title, rows = [], note = '', ok = 'Confirm', cancel = '
     document.body.append(d);
     open = d;
     d.showModal();
-    yes.focus();
+    (danger ? no : yes).focus();   // Enter must not reset settings or post a spend the node refused
   });
 }
 
@@ -50,15 +50,21 @@ export function reviewSpend(i) {
   if (i.kind === 'send' && i.exit) {
     rows.push(['Withdraw', shown(i.amount, i.asset, 8)]);
     if (i.exitProceeds != null) rows.push(['Arrives', `${shown(i.exitProceeds, i.asset, 8)} (after the 0.1% withdrawal fee)`]);
-    rows.push(['Fee', `${shown(i.fee, i.asset, 8)} from your private balance`], ['To', String(i.recipient || '')]);
+    rows.push(['Fee', `${shown(i.fee, i.asset, 8)} from your private balance`], ['To', i.name ? `${i.name} → ${i.recipient}` : String(i.recipient || '')]);
     return review({ title: 'Review withdrawal', rows, note: i.note || '', ok: 'Withdraw' });
   }
   if (i.kind === 'send') {
     rows.push(['Send', shown(i.amount, i.asset)], ['Fee', shown(i.fee, i.asset)], ['To', String(i.recipient || '')]);
     return review({ title: 'Review private send', rows, note: i.note || '', ok: 'Send' });
   }
+  if (i.kind === 'complete-box') {
+    // the relay's tip is paid from the box, in the asset's own smallest units (1e-10 of a value unit)
+    rows.push(['Moves in', shown(i.amount, i.asset)], ['Fee', `${shown(i.fee, i.asset)}, part of it`]);
+    if (BigInt(i.tip || 0) > 0n) rows.push(['Relay', `${shown(BigInt(i.tip) / 10_000_000_000n, i.asset, 8)}, from your deposit address`]);
+    return review({ title: 'Review deposit', rows, note: 'This moves what arrived at your deposit address into your private balance. Anything it does not use goes back to that address.', ok: 'Complete' });
+  }
   if (i.amount != null) rows.push(['Amount', shown(i.amount, i.asset)]);
   if (i.fee != null) rows.push(['Fee', shown(i.fee, i.asset)]);
-  if (i.to) rows.push(['To', String(i.to)]);
+  if (i.to) rows.push(['To', i.name ? `${i.name} → ${i.to}` : String(i.to)]);
   return review({ title: 'Review', rows, note: i.note || '' });
 }

@@ -74,7 +74,8 @@ function shown(b, now, { tac, sells }) {
   const q = lc(b.quote), eth = q === lc(WETH);
   if (!eth && q !== lc(tac)) return null;
   const pays = proceedsFor(b, now);
-  return pays > 0n ? { id: b.id, bidder: b.bidder, collection: b.token, eth, pays, startPrice: b.startPrice, endPrice: b.endPrice, climbs: b.endPrice > b.startPrice, start: b.startTime, expiry: b.startTime + b.duration, remaining: b.remaining, ids: b.ids, anyId: b.ids.length === 0 } : null;
+  return pays > 0n ? { id: b.id, bidder: b.bidder, collection: b.token, eth, pays, startPrice: b.startPrice, endPrice: b.endPrice, climbs: b.endPrice > b.startPrice, start: b.startTime, expiry: b.startTime + b.duration, remaining: b.remaining, ids: b.ids, anyId: b.ids.length === 0,
+    startEach: b.startPrice / b.initial, endEach: b.endPrice / b.initial } : null;      // (the board's prices are for all the cards a bid wants: what one card is paid is its share)
 }
 // TAC offers first, then ETH ones (an amount of one is not an amount of the other), the best payment first within each, the older bid first among equals
 const byPays = (a, b) => (a.eth !== b.eth ? (a.eth ? 1 : -1) : a.pays !== b.pays ? (a.pays > b.pays ? -1 : 1) : a.id < b.id ? -1 : 1);
@@ -96,6 +97,8 @@ export function floorBest(bids, { now, tac, sells }) {
   }
   return out;
 }
+// Every floor bid standing on one collection, best payment first within each currency: the buying side of its order book
+export const floorOffers = (bids, collection, { now, tac, sells }) => (bids || []).filter((b) => b.ids.length === 0 && lc(b.token) === lc(collection)).map((b) => shown(b, now, { tac, sells })).filter(Boolean).sort(byPays);
 // What a wallet has open: its own live bids (to cancel), newest first
 export const mineOpen = (bids, who, now) => (bids || []).filter((b) => b.isNFT && lc(b.bidder) === lc(who) && b.bidder !== ZERO && b.remaining > 0n && now < b.startTime + b.duration).sort((a, b) => (a.id < b.id ? 1 : -1));
 

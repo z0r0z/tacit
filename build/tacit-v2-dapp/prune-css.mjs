@@ -1,6 +1,7 @@
 // Drops, from esbuild-minified CSS, the selectors whose class, id or attribute names appear nowhere in the page's HTML or script. A name counts as present when it
 // occurs anywhere in that text, even inside a longer word, so a name the script builds from two pieces is kept only if the whole name is written out somewhere:
-// the build prints what it drops (CSS_DROPPED=1) so that can be read.
+// the build prints what it drops (CSS_DROPPED=1) so that can be read. A data- attribute also counts when the script sets it through `dataset` (dataset.outOn is
+// data-out-on), and keyframes stay when an animation in the style sheet names them.
 // pruneCss(css, haystack) -> { css, dropped: [selector, ...] }
 const names = (sel) => {
   const out = [];
@@ -43,12 +44,14 @@ function blocks(css) {   // [{ head, body }] at one level (a declaration list ha
 }
 export function pruneCss(css, haystack) {
   const dropped = [];
-  const held = (n) => haystack.includes(n);
+  const camel = (n) => n.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  const held = (n) => haystack.includes(n) || (/^data-[a-z]/.test(n) && new RegExp(`dataset(?:\\.|\\[["'\`])${camel(n)}(?![\\w$])`).test(haystack));
+  const animates = (n) => new RegExp(`animation(?:-name)?\\s*:[^;{}]*(?<![\\w-])${n}(?![\\w-])`).test(css);
   const run = (text) => blocks(text).map(({ head, body }) => {
     if (body == null) return head;
     if (head.startsWith('@')) {
       if (/^@(media|supports|container|layer)/.test(head)) { const inner = run(body); return inner ? `${head}{${inner}}` : ''; }
-      if (/^@(-webkit-)?keyframes\s+/.test(head)) { const n = head.replace(/^@(-webkit-)?keyframes\s+/, '').trim(); if (!held(n)) { dropped.push(head); return ''; } }
+      if (/^@(-webkit-)?keyframes\s+/.test(head)) { const n = head.replace(/^@(-webkit-)?keyframes\s+/, '').trim(); if (!held(n) && !animates(n)) { dropped.push(head); return ''; } }
       return `${head}{${body}}`;
     }
     const keep = splitTop(head, ',').filter((s) => { const ok = names(s).every(held); if (!ok) dropped.push(s); return ok; });

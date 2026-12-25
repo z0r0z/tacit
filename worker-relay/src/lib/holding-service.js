@@ -12,7 +12,7 @@
 //        chains: [{ chainId, deployBlock, confirmations?, span?, maxSpan? }] }
 // clients: { [chainId]: viem public client }. hash: Poseidon. groth16: { verify }.
 import { makeBlockAtOrBefore } from './block-at-time.js';
-import { poolStateAt, emptyRootOf, isZero, HoldingStateError } from './holding-state.js';
+import { poolStateAt, poolFold, emptyRootOf, isZero, HoldingStateError } from './holding-state.js';
 import { scanHoldingChain } from './holding-scan.js';
 import { rootSizeOf, poolState, poolAssetOf } from './evm-pool-snapshot-chain.js';
 import { smtRootAsync } from './evm-pool-snapshot.js';
@@ -46,11 +46,37 @@ export function createHolding({ store, cfg, clients, hash, groth16, nowSec = () 
     return assets.get(chainId);
   }
 
-  // Checks the stored events through the scan cursor whole against the pool itself: unbroken from its first insertion (so none
+  // Checks the stored events through the scan cursor against the pool itself: unbroken from its first insertion (so none
   // is missing from the middle) and ending at the root and leaf count the pool reports at that block (so none is missing from
   // the end). The pool's balance is not used: ETH sent to a contract without a call can raise it, and would stop the reward for good.
   // A hole or a reorg deeper than the confirmations is healed by forgetting everything after the last block that was verified and
   // reading it again; a node that cannot answer for the block yet is waited on.
+  //
+  // The events are folded whole the first time, after anything was forgotten, and once every cfg.wholeCheckSecs. In between, a check
+  // goes on from the leaf count and root the last one reached and folds only the events read since: the events up to a block that
+  // was verified do not change (the scan adds only after its cursor, and only a failed check removes any), so this gives the same
+  // root and leaf count as folding them all, and the comparison with the pool is the same one. What only a whole fold sees is a
+  // note spent twice across the stretches, which is why it still runs, and why a snapshot is drawn from a whole fold of its own.
+  // A whole fold that fails forgets everything after the last block a whole fold verified (the store keeps it), not after the
+  // last block verified: the event at fault may be in a stretch that was only gone on from.
+  // Base's pool (306,574 leaves and 603,816 spent notes on 2026-12-25) took about 4.5 s to fold whole, on every turn of the
+  // loop, and the service answers nothing while it folds: the whole fold is also read a page at a time, with room between pages
+  // for requests to be answered.
+  const reached = new Map();      // chainId -> { block, root, size, wholeAt }: what the stored events gave at the last block verified
+  const wholeCheckSecs = cfg.wholeCheckSecs ?? 3600, checkPage = cfg.checkPage ?? 1000;
+  const breathe = () => new Promise((resolve) => setImmediate(resolve));
+  async function eventsStateAt(chainId, through, from) {
+    const fold = poolFold({ emptyRoot, from, list: false });
+    let afterBlock = from ? from.block : -1, afterLogIndex = from ? Number.MAX_SAFE_INTEGER : -1;
+    for (;;) {
+      const rows = store.holdingEventsPage(chainId, { afterBlock, afterLogIndex, throughBlock: through, limit: checkPage });
+      for (const e of rows) fold.add(e);
+      if (rows.length < checkPage) break;
+      ({ block: afterBlock, logIndex: afterLogIndex } = rows[rows.length - 1]);
+      await breathe();
+    }
+    return fold.state();
+  }
   async function verifyThrough(chain) {
     const { chainId } = chain, cursor = store.loadHoldingCursor(chainId);
     if (cursor === null) return;
@@ -58,9 +84,11 @@ export function createHolding({ store, cfg, clients, hash, groth16, nowSec = () 
     if (verified !== null && verified >= cursor) return;
     const client = clients[chainId];
     if (Number(await client.getBlockNumber()) - cursor > confirmationsOf(chain) + TAIL_SLACK) return;       // still catching up: a node keeps recent state only
-    let mismatch = null;
+    const have = reached.get(chainId);
+    const from = have && have.block === verified && nowSec() - have.wholeAt < wholeCheckSecs ? have : null;
+    let mismatch = null, state = null;
     try {
-      const state = poolStateAt({ events: store.holdingEventsIter(chainId, cursor), ordered: true, block: cursor, hash, emptyRoot, nfRoot: false });
+      state = await eventsStateAt(chainId, cursor, from);
       const at = await poolState(client, cursor, cfg.pool);
       if (at.root !== state.root || at.nextIndex !== state.size) mismatch = `the pool reports root ${at.root.toString(16)} with ${at.nextIndex} leaves, the events give ${state.root.toString(16)} with ${state.size}`;
     } catch (err) {
@@ -68,12 +96,15 @@ export function createHolding({ store, cfg, clients, hash, groth16, nowSec = () 
       mismatch = err.message;
     }
     if (mismatch) {
-      const back = verified ?? chain.deployBlock - 1;
+      const back = (from ? null : store.loadHoldingWhole(chainId)) ?? verified ?? chain.deployBlock - 1;
       log(`holding chain ${chainId}: the events read through block ${cursor} do not agree with the pool (${mismatch}); reading again from block ${back + 1}`);
+      reached.delete(chainId);                        // the next check folds whole
       store.rewindHolding(chainId, back);
       return;
     }
     store.saveHoldingVerified(chainId, cursor);
+    if (!from) store.saveHoldingWhole(chainId, cursor);
+    reached.set(chainId, { block: cursor, root: state.root, size: state.size, wholeAt: from ? from.wholeAt : nowSec() });
   }
 
   // The day's randomness: the prevRandao of the 32 Ethereum blocks ending at the last one at or before the moment the day's delay

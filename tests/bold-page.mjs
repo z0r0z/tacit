@@ -7,7 +7,7 @@
 //   browser, no wallet: at 1280, 820 and 390 the page stays at /bold/, reads the pool (block height, BOLD in the pool), nothing scrolls sideways, no script error and no CSP
 //   violation, the front page's own parts are hidden, the tabs switch.
 //   browser, a stand-in sign-in (a wallet object that proves and sends nothing, an Ethereum wallet that refuses every transaction): the private balance shows; Send and Exit
-//   ask first (the browser's confirm, dismissed here) and nothing is sent; an exit to the BOLD token is refused before the wallet is asked; Enter reads the account's BOLD
+//   ask first (the page's own sheet, answered no here) and nothing is sent; an exit to the BOLD token is refused before the wallet is asked; Enter reads the account's BOLD
 //   and refuses an account with none before anything is asked; a deposit no block took in offers to go back, and asks first; the Tide Pool address shows.
 //   Screenshots go to $SHOTS (default /Users/z/fv-work/previews/bold-page).
 //
@@ -17,6 +17,7 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { frontPage } from './lib/front-page.mjs';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const SHOTS = process.env.SHOTS || '/Users/z/fv-work/previews/bold-page';
@@ -137,6 +138,7 @@ try {
   await live(p);
   const dialogs = [];
   p.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
+  await answerAsks(p, { accept: false, onText: (t) => dialogs.push(t) });   // the page asks in its own sheet (ask.js): answered no, its words kept like a dialog's
   await p.evaluate(({ ME }) => {
     const calls = window.__boldCalls;
     const provider = { request: async ({ method }) => { calls.push(['provider', method]); if (method === 'eth_chainId') return '0x1'; throw Object.assign(new Error('User rejected the request.'), { code: 4001 }); } };

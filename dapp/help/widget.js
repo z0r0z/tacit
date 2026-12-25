@@ -36,8 +36,14 @@ const CSS = `
   @supports (height: 100dvh) { .hw-p { height: min(84dvh, 680px); } }
 }
 /* on a phone the round button would sit over whatever scrolls under it (a card's close button, a row's end): it steps aside while the page
-   scrolls down and comes back on a scroll up, at the top and at the end of the page */
-@media (max-width: 560px) { .hw.hw-tuck .hw-b { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; transition: transform .25s ease, opacity .2s; } }
+   scrolls down and comes back on a scroll up, at the top and at the end of the page. Where its place is over a button, a link or a field of the page it
+   comes back only half way, a tab at the window's edge that still opens the help desk (.hw-peek); and while a field is being typed in, when the
+   keyboard would lift it onto the form, it is aside */
+@media (max-width: 560px) {
+  .hw.hw-tuck .hw-b { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; transition: transform .25s ease, opacity .2s; }
+  .hw.hw-peek .hw-b { transform: translateX(42px); opacity: .82; transition: transform .25s ease, opacity .2s; }
+  .hw.hw-peek .hw-b svg { transform: translateX(-9px) scale(.8); }
+}
 @media print { .hw { display: none; } }
 `;
 
@@ -92,20 +98,47 @@ if (!doc.getElementById('hw')) {
   doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen()) close(); });
   addEventListener('message', (e) => { if (e.origin === location.origin && e.source === frame?.contentWindow && e.data === 'tacit-help-close') close(); });
 
-  // phone: step aside on a scroll down (see .hw-tuck), back on a scroll up of a little, near the top, near the end, or while the panel is open
+  // phone: step aside on a scroll down (see .hw-tuck), back on a scroll up of a little, near the top, near the end, or while the panel is open;
+  // back only half way where its place is over something of the page's that can be pressed or typed in (.hw-peek), and aside while a field of the page has the focus
   const phone = matchMedia('(max-width: 560px)');
-  let lastY = scrollY, upFrom = scrollY, ticking = false;
+  const PRESSED = 'a[href], button, input, select, textarea, summary, label, [role="button"], [role="tab"], [role="switch"], [contenteditable]';
+  const FIELD = 'input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"]), textarea, select, [contenteditable]';
+  // (the launcher's own box is where it rests: a transform does not move it, so this reads the same whether the button is aside or not)
+  const covers = () => {
+    const r = root.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    for (const [x, y] of [[r.left + 6, r.top + 6], [r.right - 6, r.top + 6], [r.left + 6, r.bottom - 6], [r.right - 6, r.bottom - 6], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]]) {
+      const under = doc.elementsFromPoint(x, y).find((e) => !root.contains(e));
+      if (under?.closest(PRESSED)) return true;
+    }
+    return false;
+  };
+  let lastY = scrollY, upFrom = scrollY, ticking = false, typing = false;
   const tuck = () => {
     ticking = false;
     const y = scrollY, end = doc.documentElement.scrollHeight - innerHeight - 80;
     if (y > lastY) upFrom = y;
-    const show = !phone.matches || isOpen() || y < 160 || y >= end || upFrom - y > 40;
-    root.classList.toggle('hw-tuck', !show);
+    const free = !phone.matches || isOpen() || doc.activeElement === btn;      // (wide, open, or reached by the keyboard: where it is, whole)
+    const away = !free && (typing || !(y < 160 || y >= end || upFrom - y > 40));
+    root.classList.toggle('hw-tuck', away);
+    root.classList.toggle('hw-peek', !free && !away && covers());
     lastY = y;
   };
-  addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(tuck); } }, { passive: true });
-  btn.addEventListener('focus', () => root.classList.remove('hw-tuck'));
+  const soon = () => { if (!ticking) { ticking = true; requestAnimationFrame(tuck); } };
+  addEventListener('scroll', soon, { passive: true });
+  addEventListener('resize', soon, { passive: true });
+  doc.addEventListener('focusin', (e) => { typing = !root.contains(e.target) && !!e.target.closest?.(FIELD); soon(); });
+  doc.addEventListener('focusout', () => { typing = false; setTimeout(soon, 0); });      // (a move to the next field says so again in its own focusin)
+  // a page draws its buttons a moment after it loads: look again when its height changes
+  try { new ResizeObserver(soon).observe(doc.documentElement); } catch { }
+  // A page that draws a panel into room it held (a form arriving where a placeholder stood) changes what is under the button without changing its own size or being scrolled:
+  // looked at again a few times while a page settles, and when the tab comes back.
+  for (const ms of [700, 1600, 3200, 6000, 11000]) setTimeout(soon, ms);
+  doc.addEventListener('visibilitychange', () => { if (!doc.hidden) soon(); });
+  btn.addEventListener('focus', () => root.classList.remove('hw-tuck', 'hw-peek'));      // (reached by the keyboard, it is shown whole)
+  btn.addEventListener('blur', soon);
 
   (doc.body || doc.documentElement).append(root);
+  soon();
   window.tacitHelp = { open, close };
 }

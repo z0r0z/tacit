@@ -13,6 +13,7 @@ import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { register } from 'node:module';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 
 secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, secp.etc.concatBytes(...m));
 const FILE = process.env.DAPP_FILE || fileURLToPath(new URL('../build/tacit-v2-dapp/dist/tacit-v2.html', import.meta.url));
@@ -179,6 +180,7 @@ const page = await ctx.newPage();
 page.on('pageerror', (e) => log.errors.push(String(e.stack || e.message || e).split('\n').slice(0, 3).join(' | ')));
 page.on('console', (m) => { const t = m.text(); if (/Content.Security.Policy|Refused to/i.test(t)) log.csp.push(t.slice(0, 200)); else if (m.type() === 'error' && process.env.VERBOSE) console.log('   console error:', t.slice(0, 200)); });
 page.on('dialog', (d) => { log.dialogs.push(d.message().replace(/\s+/g, ' ')); d.accept(); });
+await answerAsks(page, { accept: true, onText: (t) => log.dialogs.push(t.replace(/\s+/g, ' ')) });   // a yes or no asked in the page's own sheet (ask.js)
 // the page asks with its own review sheet: its text is recorded like a dialog's and Confirm is pressed
 const reviewer = setInterval(async () => {
   try {
@@ -319,7 +321,7 @@ W.configure({
 });
 W.setScanner(async () => ({ incoming: [] }));
 W.setSpender(async (_w, _asset, _value, escrow, opts) => { await opts.beforePost?.(); return { id: 'fork-stand-in', escrow }; });
-const fakeWallet = { shortAddress: () => 'f0f0f0f0', height: () => 0 };
+const fakeWallet = { shortAddress: () => 'f0f0f0f0', height: () => 0, balance: () => 1n << 62n };
 const UNIT = 10n ** 10n, outs = [];
 // ETH is paid to a fresh address, so the gas the Finish swap costs the connected wallet does not blur what arrived
 const ETH_TO = '0x' + '5a'.repeat(20);

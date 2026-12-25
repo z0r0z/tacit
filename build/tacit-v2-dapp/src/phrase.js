@@ -36,15 +36,16 @@ export function askPhrase({ start = 'open' } = {}) {
       const go = btn('Open', 'pill go'), make = btn('Make new words instead', 'v2-link'), no = btn('Cancel');
       go.addEventListener('click', () => { try { finish({ root: phraseToRoot(ta.value), created: false }); } catch (e) { err.textContent = e.message; ta.focus(); } });
       ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) go.click(); });
-      make.addEventListener('click', makeView);
+      make.addEventListener('click', () => makeView());
       no.addEventListener('click', () => d.close());
       const row = el('div', 'rbtns'); row.append(no, go);
       box.append(ta, err, row, make);
       ta.focus();
     };
 
-    const makeView = () => {
-      const root = freshRoot(), words = rootToPhrase(root).split(' ');
+    // `kept`: the words already shown, which "Show the words again" must show, not new ones
+    const makeView = (kept) => {
+      const root = kept?.root || freshRoot(), words = kept?.words || rootToPhrase(root).split(' ');
       box.replaceChildren();
       box.append(el('h2', 'rtitle', 'Your new recovery phrase'));
       box.append(el('p', 'rnote', 'Write these 24 words down, in order, and keep them offline. Anyone with them owns this account, and nobody can recover them for you. Never type them into a wallet app.'));
@@ -72,7 +73,7 @@ export function askPhrase({ start = 'open' } = {}) {
         if (bad) { err.textContent = `Word ${bad[0]} does not match. Check your copy.`; bad[1].focus(); return; }
         finish({ root, created: true });
       });
-      back.addEventListener('click', makeView);
+      back.addEventListener('click', () => makeView({ root, words }));
       const row = el('div', 'rbtns'); row.append(back, go);
       box.append(err, row);
       inputs[0][1].focus();

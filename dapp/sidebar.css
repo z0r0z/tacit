@@ -22,6 +22,11 @@
   color:var(--ink);
   font:14px/1.4 NavSans,sans-serif; text-align:left;
 }
+/* its place is kept from the first paint (chrome.css): it comes in there, not all at once */
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes ts-in { from { opacity:0 } }
+  #tacit-sidebar { animation:ts-in 160ms ease backwards }
+}
 #tacit-sidebar .ts-head { display:flex; align-items:center; justify-content:space-between; padding:0 14px 0 22px; min-height:76px }
 #tacit-sidebar .brand { display:flex; gap:8px; align-items:center; color:inherit; text-decoration:none }
 #tacit-sidebar .brand b { font:italic 30px/1 NavSerif,serif }

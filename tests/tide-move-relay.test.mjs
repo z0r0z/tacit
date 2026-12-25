@@ -3,7 +3,7 @@
 //   node tests/tide-move-relay.test.mjs
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { makeTideMove, readLpWei, planSweep, TIDE_CARRIED, SPX_PAIR, PEPE_PAIR, TAC_POOL, WETH, SCALE, FEE_SLOTS, BOLD, V2_ROUTER, V3_ROUTER } from '../server/tide-move.mjs';
+import { makeTideMove, readLpWei, planSweep, TIDE_CARRIED, SPX_PAIR, PEPE_PAIR, TAC_POOL, WETH, SCALE, FEE_SLOTS, BOLD, V2_ROUTER, V3_ROUTER, RECLAIMED_TOPIC, COMPLETED_TOPIC } from '../server/tide-move.mjs';
 import { SEL_COMPLETE, idOf } from '../server/starfish-move.mjs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
 
@@ -20,7 +20,7 @@ let relay;
 const call = ({ asset = 1, tip, tipTo = relay, validUntil = SECS + 1800 } = {}) =>
   `0x${SEL_COMPLETE}${w(asset)}${w('0x' + '22'.repeat(20))}${w(5)}${w(5)}${w(7)}${w('0x' + '33'.repeat(20))}${w(tip)}${w(tipTo)}${w(validUntil)}${w(320)}${w(65)}${'ab'.repeat(65)}${'00'.repeat(31)}`;
 
-function setup({ env = {}, estimate = 900_000n, base = GWEI / 2n, pair = PAIR_READS, reads = {} } = {}) {
+function setup({ env = {}, estimate = 900_000n, base = GWEI / 2n, pair = PAIR_READS, reads = {}, logs = [], head = 20_000n } = {}) {
   const sent = [], to = [];
   const rpc = async (method, params) => {
     if (method === 'eth_estimateGas') { to.push(params[0].to); return '0x' + estimate.toString(16); }
@@ -29,6 +29,8 @@ function setup({ env = {}, estimate = 900_000n, base = GWEI / 2n, pair = PAIR_RE
     if (method === 'eth_getTransactionCount') return '0x0';
     if (method === 'eth_getBalance') return '0x' + E18.toString(16);
     if (method === 'eth_getTransactionReceipt') return null;
+    if (method === 'eth_blockNumber') return '0x' + head.toString(16);
+    if (method === 'eth_getLogs') { if (!Array.isArray(logs)) throw new Error('no logs'); return logs.filter((l) => l.address === params[0].address && params[0].topics.every((t, i) => t == null || l.topics[i] === t)); }
     if (method === 'eth_call' && reads[params[0].to]) return reads[params[0].to](params[0].data);
     if (method === 'eth_call') { assert.equal(params[0].to, SPX_PAIR); const r = pair[params[0].data]; if (r) return r; throw new Error('no read'); }
     throw new Error(method);
@@ -111,7 +113,53 @@ await check('a ceiling caps what the LP is valued at, so a pushed pair cannot sh
   const capped = BigInt((await s.ask('GET', '/tide-move/quote')).body.tip), free = BigInt((await setup().ask('GET', '/tide-move/quote')).body.tip);
   assert.ok(capped > free * 19n / 10n, `${capped} vs ${free}`);
 });
+// a box this relay was tipped to complete, whose deposit then came back, goes once more with no tip
+const POOL = '0x' + 'c0'.repeat(20), BOX = '0x' + 'bb'.repeat(20), PAID = 5n * 10n ** 13n, topic = (x) => '0x' + w(x);
+const boxReads = { [BOXES]: (d) => '0x' + w(d.length > 10 ? BOX : POOL) };          // boxOf(asset, owner), and CHAIN()
+const completed = (tip, by = () => relay) => ({ address: BOXES, topics: [COMPLETED_TOPIC, topic(BOX), topic(7)], get data() { return '0x' + w(by()) + w(tip); } });
+const cameBack = (asset = 1) => ({ address: POOL, topics: [RECLAIMED_TOPIC, topic(asset), topic(BOX)], data: '0x' + w(5) });
+await check('a box whose paid completion came back is completed once more with no tip, and only once', async () => {
+  const s = setup({ reads: boxReads, logs: [completed(PAID), cameBack()] });
+  assert.deepEqual((await s.ask('GET', `/tide-move/owed-1/${BOX}`)).body, { owed: true });
+  const r = await s.post(call({ tip: 0 }));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.state, 'sent');
+  assert.deepEqual(s.to, [BOXES]);
+  assert.equal(s.sent.length, 1);
+  assert.deepEqual((await s.ask('GET', `/tide-move/owed-1/${BOX}`)).body, { owed: false }, 'not again until its event can have been read');
+});
+await check('nothing is free without a deposit that came back, beyond one for each paid one, for another relay\'s tip, another slot, or when switched off', async () => {
+  const owed = async (logs, env) => (await setup({ reads: boxReads, logs, env }).ask('GET', `/tide-move/owed-1/${BOX}`)).body.owed;
+  assert.equal(await owed([completed(PAID)]), false, 'nothing came back');
+  assert.equal(await owed([cameBack()]), false, 'never paid');
+  assert.equal(await owed([completed(PAID), completed(0), cameBack(), cameBack()]), false, 'one free send for one paid');
+  assert.equal(await owed([completed(PAID), completed(0), completed(PAID), cameBack(), cameBack()]), true, 'paid again and back again');
+  assert.equal(await owed([completed(PAID, () => '0x' + '44'.repeat(20)), cameBack()]), false, 'the tip went to someone else');
+  assert.equal(await owed([completed(PAID), cameBack(2)]), false, 'another slot\'s deposit');
+  assert.equal(await owed([completed(PAID), cameBack()], { TIDE_MOVE_FREE_PER_DAY: '0' }), false, 'switched off');
+  assert.equal(await owed([completed(PAID), cameBack()], { TIDE_MOVE_FREE_PER_DAY: '3' }), true);
+  const s = setup({ reads: boxReads, logs: [completed(PAID)] }), r = await s.post(call({ tip: 0 }));
+  assert.equal(r.status, 402); assert.equal(s.sent.length, 0);
+  assert.equal((await s.ask('GET', `/tide-move/owed-5/${BOX}`)).status, 404);
+  assert.equal((await s.ask('GET', '/tide-move/owed-1/0xnope')).status, 404);
+});
+await check('a relay that cannot read the events gives nothing away, and still sends a paid completion', async () => {
+  const s = setup({ reads: boxReads, logs: null });
+  const a = await s.ask('GET', `/tide-move/owed-1/${BOX}`);
+  assert.equal(a.status, 200); assert.deepEqual(a.body, { owed: false });
+  assert.equal((await s.post(call({ tip: 0 }))).status, 402);
+  const tip = BigInt((await s.ask('GET', '/tide-move/quote')).body.tip) * 2n;
+  assert.equal((await s.post(call({ tip }))).body.state, 'sent');
+  assert.equal(s.sent.length, 1);
+});
+await check('the day\'s free sends are counted across boxes', async () => {
+  const s = setup({ reads: boxReads, logs: [completed(PAID), cameBack()], env: { TIDE_MOVE_FREE_PER_DAY: '1' } });
+  assert.equal((await s.post(call({ tip: 0 }))).body.state, 'sent');
+  const other = '0x' + 'cc'.repeat(20);
+  assert.deepEqual((await s.ask('GET', `/tide-move/owed-1/${other}`)).body, { owed: false });
+});
 await check('the private route carries it, and only these', () => {
+  assert.ok(TIDE_CARRIED[0][1].test(`/tide-move/owed-1/${BOX}`) && !TIDE_CARRIED[0][1].test(`/tide-move/owed-1/${BOX}/x`) && !TIDE_CARRIED[0][1].test('/tide-move/owed-1/'));
   for (const [m, re] of TIDE_CARRIED) assert.ok(API_CARRIED.some(([m2, re2]) => m2 === m && String(re2) === String(re)));
   assert.ok(TIDE_CARRIED[0][1].test('/tide-move/quote') && !TIDE_CARRIED[0][1].test('/tide-move/quote-eth'));
 });

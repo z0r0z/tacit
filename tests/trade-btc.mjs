@@ -18,6 +18,13 @@ const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixt
 const WEB = 22000 + Math.floor(Math.random() * 900);
 const LAUNCH = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {};      // a machine without the bundled browser points at its own
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
+// The key's coins are asked about through the private route on a page that names an API gateway (dapp/esplora-route.js): sealed to that gateway and sent to a forwarder, never to an
+// explorer. No forwarder is stood in for here, so the page is served the route module with no API gateway named, and it reads the explorers this test answers (as tests/dash-bitcoin-tac.mjs
+// does). What the road itself carries is tested in tests/esplora-route.test.mjs and tests/chain-main-*.test.mjs.
+const ROUTE_SRC = readFileSync(join(DAPP, 'private-route.js'), 'utf8'), ROUTE_API = /(api: \{ url: 'https:\/\/api\.tacit\.finance', id: 'a', gateway: ')[0-9a-f]{66}'/;
+if (!ROUTE_API.test(ROUTE_SRC)) { console.log('FAIL   dapp/private-route.js no longer names its API gateway the way this stand-in expects'); process.exit(1); }
+const ROUTE_JS = ROUTE_SRC.replace(ROUTE_API, "$1'");
+const fileOf = (p) => (p === '/private-route.js' ? ROUTE_JS : null);
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let f = join(DAPP, p);
@@ -25,7 +32,7 @@ const server = http.createServer((req, res) => {
   if (!existsSync(f) && !extname(p)) f = join(DAPP, 'index.html');
   if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' });
-  res.end(readFileSync(f));
+  res.end(fileOf(p) ?? readFileSync(f));
 }).listen(WEB);
 const done = () => server.close();
 
@@ -124,7 +131,7 @@ async function openPage(viewport, { wallet = false, hash = '#btc=on', query = ''
       if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');
       if (!existsSync(f) && !extname(pth)) f = join(DAPP, 'index.html');
       if (!existsSync(f)) return route.fulfill({ status: 404, body: 'not found' });
-      return route.fulfill({ status: 200, contentType: TYPES[extname(f)] || 'application/octet-stream', body: readFileSync(f) });
+      return route.fulfill({ status: 200, contentType: TYPES[extname(f)] || 'application/octet-stream', body: fileOf(pth) ?? readFileSync(f) });
     });
   }
   await page.goto(`${live ? 'https://tacit.finance' : `http://127.0.0.1:${WEB}`}/trade/tac/${query}${hash}`);

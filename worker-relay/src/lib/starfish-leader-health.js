@@ -38,3 +38,22 @@ export function starfishLeaderVerdict({ name, leader, chain, waiting = [], now, 
   }
   return out;
 }
+
+// Who leads a pool's turns, read from the contract its landing contract names (`TURNS`).
+//   turns    { house, proposed, goneFrom, seats }: the house, an address it has proposed to take over (zero: none), the epoch its standing seats
+//            end from (0: they stand), and the seats in the draw besides its own; null when unread
+//   expect   { house, seats }: the house this deployment's leader lands from, and the seats it knows of
+// → [{ level, msg, extra }]. Each difference is a page: the leader's blocks then land on another account's turn. Once a change is meant, name it
+// in the watch's settings (leader-watch.js).
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+export function turnsVerdict({ name, turns, expect = {} }) {
+  const out = [];
+  if (!turns) return out;
+  const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+  const extra = { house: turns.house, proposed: turns.proposed, goneFrom: Number(turns.goneFrom || 0), seats: Number(turns.seats || 0) };
+  if (expect.house && !same(turns.house, expect.house)) out.push({ level: 'critical', msg: `${name}: the house of its turns is ${turns.house}, not ${expect.house}`, extra });
+  if (turns.proposed && !same(turns.proposed, ZERO_ADDR)) out.push({ level: 'critical', msg: `${name}: the house of its turns has proposed ${turns.proposed} to take over`, extra });
+  if (Number(turns.goneFrom || 0) !== 0) out.push({ level: 'critical', msg: `${name}: the house's standing seats end from epoch ${Number(turns.goneFrom)}`, extra });
+  if (expect.seats != null && Number(turns.seats || 0) > Number(expect.seats)) out.push({ level: 'critical', msg: `${name}: ${Number(turns.seats)} seats are in its draw besides the house's, ${Number(expect.seats)} known`, extra });
+  return out;
+}

@@ -266,3 +266,22 @@ test('edge cache: second GET is a hit and the handler is not run; key ignores pa
   assert.equal(edgeKey(U('/p?a=2&a=1')).url, edgeKey(U('/p?a=1&a=2')).url);
   assert.notEqual(edgeKey(U('/p?a=1')).url, edgeKey(U('/p?a=2')).url);
 });
+
+test('groups inside a collection (Zombis and Zorgified): figures and an hourly history of their own, the collection\'s as they were', async () => {
+  const HY = 1_000_000, GROUPS = [{ key: 'zombi', name: 'Zombis', has: (id) => Number(id) < HY }, { key: 'zorgified', name: 'Zorgified', has: (id) => Number(id) >= HY }];
+  const cols = COLS.map((c) => (c.address === ZOMBI ? { ...c, groups: GROUPS } : c));
+  const st = { listings: [L(ZOMBI, 1, 4n * E18), L(ZOMBI, HY + 7, 102n * E18), L(ZOMBI, HY + 8, 0n, E18), L(ZORGZ, 7, 69n * E18)],
+    rows: [row(NOW - 40 * D, ZOMBI, HY + 9, E18 / 20n, 1), row(NOW - 3 * D, ZOMBI, 2, 5n * E18), row(NOW - 3600, ZOMBI, 3, 3n * E18), row(NOW - 200, ZORGZ, 9, 60n * E18), row(NOW - 100, ZOMBI, 4, 4n * E18)] };
+  const plain = await mk(st).m.view(), t = mk(st, memKv(), { collections: cols }), v = await t.m.view(), z = v.collections[0];
+  const { groups, ...whole } = z;
+  assert.deepEqual(whole, plain.collections[0], 'the collection as a whole reads as it did');
+  assert.ok(!('groups' in v.collections[1]) && !('groups' in plain.collections[0]));
+  assert.deepEqual(groups.map((g) => [g.key, g.name, g.listed, g.floor.tac, g.floor.eth, g.salesAll.count, g.sales7d.count, g.last.id]),
+    [['zombi', 'Zombis', 1, (4n * E18).toString(), null, 3, 3, '4'], ['zorgified', 'Zorgified', 2, (102n * E18).toString(), E18.toString(), 1, 0, String(HY + 9)]]);
+  assert.equal(groups[0].salesAll.count + groups[1].salesAll.count, z.salesAll.count, 'every sale is in one group');
+  await t.m.tick();
+  const h = await t.m.history(ZOMBI, 7), g = await t.m.history(ZOMBI, 7, 'zorgified');
+  assert.equal(h.points.at(-1).floorTac, (4n * E18).toString()); assert.equal(h.points.at(-1).listed, 3); assert.equal(h.points.at(-1).sales, 1, 'this hour\'s sales are all counted, with a group\'s copies beside them');
+  assert.deepEqual([g.g, g.points.at(-1).floorTac, g.points.at(-1).listed, g.points.at(-1).sales], ['zorgified', (102n * E18).toString(), 2, 0]);
+  assert.match((await t.m.history(ZOMBI, 7, 'nope')).error, /not a group/); assert.match((await t.m.history(ZORGZ, 7, 'zorgified')).error, /not a group/);
+});

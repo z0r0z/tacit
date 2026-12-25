@@ -38,6 +38,9 @@ import { createBtcHold, btcHoldReaders, backPayCfg } from './lib/points-btchold-
 import { chainBinding } from './lib/points-btchold.js';
 import { createBtcPool, btcPoolReaders } from './lib/points-btcpool.js';
 import { makeLoopWatchdog } from './lib/loop-watchdog.js';
+import { makeLoopHoldWatch, routeOf } from './lib/loop-hold.js';
+import { makeTreeMemo } from './lib/points-tree-memo.js';
+import { makeClaimView } from './lib/points-claim-view.js';
 import { makeStageRunner } from './lib/stage-runner.js';
 import { parseLpSchedule, parseLpPools, parseLpSettings, parseLpFarms } from './lib/points-lp.js';
 import { checkJob, stepChain } from './lib/points-tasks.js';
@@ -59,7 +62,6 @@ import { parseBoostTiers, openTacBoost, scanTacTransfers } from './lib/tac-holde
 import { build as buildMerkleTree, formatTac, rewardEntries } from './lib/points-merkle.js';
 import { factoryListsPool } from './lib/pool-registry.js';
 import { wethPaidIntoPool, readPoolFeePpm, feeWeightOfLegs } from './lib/pool-swap-input.js';
-import { makeTtlCache } from './lib/ttl-cache.js';
 import { withReadCache } from './lib/read-cache-front.js';
 import { parseUrl, badRequest } from './lib/safe-url.js';
 import {
@@ -186,8 +188,15 @@ const readBondLock = async (outpoint) => {
 const CLAIMED_ABI = [
   { type: 'function', name: 'claimed', stateMutability: 'view', inputs: [{ name: 'account', type: 'address' }], outputs: [{ type: 'uint256' }] },
 ];
-// What /claim says the distributor shows as claimed is read once per ten seconds per account, whoever asks: each GET is otherwise a call to the RPC the scanners share.
-const claimedCache = makeTtlCache({ ttlMs: 10_000, max: 2000 });
+// What /claim answers (lib/points-claim-view.js). What the distributor shows as claimed is read once per ten seconds per account, whoever asks, and only for an
+// account with something published: each read is a call to the RPC the scanners share. Made when the HTTP server starts, which has the store.
+const claimViewFor = (store) => makeClaimView({
+  claimFor: (address) => store.claimFor(address), // { cumulativeAmount, proof } | null
+  readClaimed: (address) => publicClient.readContract({ address: ADDR.pointsDistributor, abi: CLAIMED_ABI, functionName: 'claimed', args: [address] }),
+  distributor: ADDR.pointsDistributor || null, ttlMs: 10_000, max: 2000, log,
+});
+// Says when the process could run nothing for half a second or more, and what it was doing (lib/loop-hold.js): the loop's stages and the requests share one thread.
+const loopHolds = makeLoopHoldWatch({ minMs: Number(process.env.POINTS_LOOP_HOLD_MS) || 500, log });
 
 // Built once at startup, reused for every settle cycle. null when publishing isn't configured yet (no
 // POINTS_ROOT_SETTER_KEY) — settleCycle still folds days into the local reward ledger either way; only the
@@ -1485,6 +1494,8 @@ export function dayBudgetWei(dayIndex) {
   return cumulativeTargetWei(dayIndex + 1) - cumulativeTargetWei(dayIndex);
 }
 
+// The settlement asks for the tree on every turn of the loop; it is built again only when the ledger's amounts have changed (lib/points-tree-memo.js).
+const rewardTree = makeTreeMemo({ build: (rewards) => buildRewardTree(rewards) });
 export function buildRewardTree(rewards) {
   return buildMerkleTree(rewardEntries(rewards));
 }
@@ -1693,10 +1704,11 @@ export async function settleCycle(store, coverage = null) {
 
   const rewards = store.allRewards();
   if (!rewards.length) return;
-  const tree = buildRewardTree(rewards);
-  if (tree.root === state.publishedRoot) return; // nothing new since the last successful publish
+  const pending = rewardTree.of(rewards);
+  if (pending.root === state.publishedRoot) { rewardTree.release(); return; } // nothing new since the last successful publish
   // A change to history that is already published (a task credit, a late credit) waits for the interval, so a run of them is one root.
   if (!mayPublishRoot({ nowSec, lastPublishSec: rootPublished.atSec, minIntervalSecs: CFG.pointsRootMinIntervalSecs, settledDay: state.lastSettledDay, publishedThroughDay: rootPublished.throughDay })) return;
+  const tree = pending.tree();
 
   const totalWei = BigInt(tree.totalWei);
   const [balance, totalClaimed] = await Promise.all([
@@ -1819,6 +1831,7 @@ function startHttp(store, evmState) {
     const startDay = Math.floor(CFG.pointsProgramStartSec / 86400), todayDay = Math.floor(Date.now() / 1000 / 86400);
     return memo(`today:${todayDay}`, () => dayShares(counted.rows(todayDay), dayBudgetWei(todayDay - startDay), rateCapForDay(rateCapSchedule, todayDay), groupsFor(todayDay)));
   };
+  const claimView = claimViewFor(store);
   const history = dayHistory({
     dayRowsFor: (d) => sharedRows(d),
     budgetFor: (d) => dayBudgetWei(d - Math.floor(CFG.pointsProgramStartSec / 86400)),
@@ -1912,6 +1925,8 @@ function startHttp(store, evmState) {
           tacBoostLastScannedBlock: tacBoost ? String(tacBoost.coveredThrough()) : null,
           // Same, for the Z-share holder boost.
           zShareBoostLastScannedBlock: zShareBoost ? String(zShareBoost.coveredThrough()) : null,
+          // When the process could run nothing for half a second or more since it started, and what it was doing (lib/loop-hold.js): routes only, no address.
+          loop: loopHolds.report(),
         }));
         return;
       }
@@ -2130,9 +2145,14 @@ function startHttp(store, evmState) {
         const startDay = Math.floor(CFG.pointsProgramStartSec / 86400);
         const todayDay = Math.floor(Date.now() / 1000 / 86400);
         const lastSettledDay = store.loadSettleState()?.lastSettledDay ?? startDay - 1;
+        // The program's days and no further: a day after its last one pays nothing and is never settled, so each was read afresh on every request
+        // (half a second a day, four days after the first season ended, and one more each day).
+        const throughDay = CFG.pointsProgramDays > 0 ? Math.min(todayDay, startDay + CFG.pointsProgramDays - 1) : todayDay;
+        // the settled days not split yet (all of them after a start, if the pass begun at the start has not finished) are split with pauses between them
+        await history.warm({ fromDay: startDay, throughDay, lastSettledDay });
         res.end(JSON.stringify({
           address: daysMatch[1].toLowerCase(), startDay, programDays: CFG.pointsProgramDays, today: todayDay, lastSettledDay,
-          ...history(daysMatch[1], { fromDay: startDay, throughDay: todayDay, lastSettledDay }),
+          ...history(daysMatch[1], { fromDay: startDay, throughDay, lastSettledDay }),
         }));
         return;
       }
@@ -2143,29 +2163,8 @@ function startHttp(store, evmState) {
       // right now and how much of it hasn't been picked up yet.
       const claimMatch = url.pathname.match(/^\/claim\/(0x[0-9a-fA-F]{40})$/);
       if (claimMatch) {
-        const address = claimMatch[1];
-        const claim = store.claimFor(address); // { cumulativeAmount, proof } | null
-        const cumulativeAmount = claim?.cumulativeAmount ?? '0';
-        let claimedWei = '0';
-        if (ADDR.pointsDistributor) {
-          try {
-            const onChain = await claimedCache.get(address.toLowerCase(), () => publicClient.readContract({
-              address: ADDR.pointsDistributor, abi: CLAIMED_ABI, functionName: 'claimed', args: [address],
-            }));
-            claimedWei = onChain.toString();
-          } catch (err) {
-            log(`/claim read failed for ${address}:`, err?.message || err); // report 0 claimed rather than fail the response over a transient RPC hiccup
-          }
-        }
-        const unclaimedWei = (BigInt(cumulativeAmount) > BigInt(claimedWei) ? BigInt(cumulativeAmount) - BigInt(claimedWei) : 0n).toString();
-        res.end(JSON.stringify({
-          address,
-          distributor: ADDR.pointsDistributor || null,
-          cumulativeAmount,
-          claimedWei,
-          unclaimedWei,
-          proof: claim?.proof ?? null,
-        }));
+        // ?chain=0: a client that reads the distributor itself is given the proof without the service's own read of it (claimedWei and unclaimedWei null).
+        res.end(JSON.stringify(await claimView(claimMatch[1], { chain: url.searchParams.get('chain') !== '0' })));
         return;
       }
       // Monitoring view of the reward settlement itself — separate from /points, which is real-time. A day's
@@ -2222,9 +2221,25 @@ function startHttp(store, evmState) {
       res.end(JSON.stringify({ error: res.statusCode === 500 ? 'internal error' : String(err?.message || err) }));
     }
   };
-  const server = createServer(withReadCache(handleRequest, { parse: (req) => parseUrl(req, 'http://localhost'), ttlMs: CFG.pointsReadCacheMs }));
+  const answer = withReadCache(handleRequest, { parse: (req) => parseUrl(req, 'http://localhost'), ttlMs: CFG.pointsReadCacheMs });
+  const server = createServer((req, res) => {
+    const leave = loopHolds.enter(routeOf(req.url));
+    res.once('close', leave);
+    return answer(req, res);
+  });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000; server.maxConnections = 1000;
   server.listen(CFG.pointsHttpPort, () => log(`http listening on :${CFG.pointsHttpPort}`));
+  // The settled days' splits, which /points/<address>/days answers from, are made now, a day at a time between requests, and not all at once by the first to ask.
+  if (CFG.pointsProgramStartSec) {
+    const startDay = Math.floor(CFG.pointsProgramStartSec / 86400), todayDay = Math.floor(Date.now() / 1000 / 86400);
+    const throughDay = CFG.pointsProgramDays > 0 ? Math.min(todayDay, startDay + CFG.pointsProgramDays - 1) : todayDay;
+    const lastSettledDay = store.loadSettleState()?.lastSettledDay ?? startDay - 1;
+    const t0 = Date.now();
+    history.warm({ fromDay: startDay, throughDay, lastSettledDay }).then(
+      () => log(`points by day: ${Math.max(0, Math.min(throughDay, lastSettledDay) - startDay + 1)} settled day(s) split in ${Math.round((Date.now() - t0) / 1000)} s`),
+      (err) => log('points by day: the settled days were not split ahead:', err?.message || err),
+    );
+  }
 }
 
 // Task rewards (lib/points-tasks-service.js): off unless POINTS_TASKS_BUDGET_WEI and POINTS_TASKS_END_SEC are set. The jobs are
@@ -2508,8 +2523,9 @@ async function main() {
 
   // One loop runs every scanner, the daily settlement and every campaign's payout in turn, so a call that never answers would hold all of them back
   // (it went quiet for an hour on 2026-11-14 and a day's payout waited). Each stage says it has begun; one that runs past POINTS_STALL_SECS restarts the service.
-  const wd = makeLoopWatchdog({ limitMs: CFG.pointsStallSecs * 1000, warnMs: 5 * 60_000, onSlow: ({ stage, idleMs }) => log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min`), onStall: ({ stage, idleMs }) => { log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min: restarting the service`); process.exit(1); } });
+  const wd = makeLoopWatchdog({ limitMs: CFG.pointsStallSecs * 1000, warnMs: 5 * 60_000, onStage: (name) => loopHolds.stage(name), onSlow: ({ stage, idleMs }) => log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min`), onStall: ({ stage, idleMs }) => { log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min: restarting the service`); process.exit(1); } });
   wd.start();
+  loopHolds.start();
   // Each stage below runs through `stage`: one that is still running after POINTS_STAGE_BUDGET_SECS is left to finish and the loop goes on (its next turn is skipped until it
   // ends), so a scanner stuck on a hung call cannot hold the others, the daily settlement or any campaign's payout back (lib/stage-runner.js).
   const stage = makeStageRunner({ budgetMs: CFG.pointsStageBudgetSecs * 1000, log });

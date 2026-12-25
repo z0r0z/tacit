@@ -8,6 +8,7 @@ import * as secp from '@noble/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { makeShopSolver, fillCall, refundCall } from '../worker-relay/src/lib/shop-solver.js';
+import { boardEntry } from '../dapp/shop/cards.js';
 
 const SHOP = '0x00000000000000000000000000000000000000AA';
 const L = { collection: '0x000000000000765241E6295cd414DEaBd647A1a1', tokenId: '1001410', seller: '0x1111111111111111111111111111111111111111', priceTac: '50000000000000000000', priceEth: '20000000000000000',
@@ -45,6 +46,38 @@ test('what a posted entry must be', () => {
   bad((x) => { x.order.eth = 'yes'; }, /true or false/);
   bad((x) => { x.listing.expiry = String(now - 1); x.order.listing = listingId(x.listing, SHOP); }, /ended/);
   assert.match(chk(null), /no entry/);
+});
+
+// The royalty shop (TacitShopV2): its listings say two more things and are signed under its own domain.
+const SHOP2 = '0x0000000049db6f5269312ebd5f6c0eb7589fd1ef';
+const L2 = { ...LS, feeBps: '50', royaltyBps: '250' };
+const both = { shop: SHOP, shopV2: SHOP2 };
+test('the royalty shop: a listing\'s id under its own domain, and a private order for it on the same board', async () => {
+  const live = { ...L, feeBps: '50', royaltyBps: '250' }, id = '0x886dfc3bda674d694cc59ce868da5c022737b41ea0e1a250ec87106443766b2f';   // listingId on the deployed shop
+  assert.equal(listingId(live, SHOP2), id);
+  assert.notEqual(listingId({ ...live, royaltyBps: '251' }, SHOP2), id, 'the royalty is part of what is signed');
+  assert.notEqual(listingId({ ...live, feeBps: '0' }, SHOP2), id, 'so is the fee');
+  assert.notEqual(listingId(L, SHOP2), id, 'without its two rates it is another listing');
+  const lid = listingId(L2, SHOP2), sig2 = await sign65(lid), entry = () => ({ listing: { ...L2 }, sig: sig2, order: { ...O, listing: lid, deadline: String(now + 3600) } });
+  const chk = (f = () => {}, over = {}) => { const x = entry(); f(x); return checkShopEntry(x, { ...both, now, ...over }); };
+  assert.equal(chk(), null);
+  assert.match(chk(() => {}, { shopV2: null }), /takes no private orders here/, 'a board that knows only the first shop refuses it before anyone pays');
+  assert.match(chk((x) => { delete x.listing.royaltyBps; delete x.listing.feeBps; }), /not for this listing/, 'a page that leaves the rates out is refused');
+  assert.match(chk((x) => { delete x.listing.feeBps; }), /not a rate/);
+  assert.match(chk((x) => { x.listing.feeBps = '10001'; }), /not a rate/);
+  assert.match(chk((x) => { x.listing.royaltyBps = '-1'; }), /not a rate/);
+  assert.match(chk((x) => { x.listing.royaltyBps = '0'; }), /not for this listing/, 'a royalty cut out of a signed listing');
+  for (const s of [SHOP, SHOP2]) { assert.match(chk((x) => { x.order.recipient = s; }), /cannot pay the shop/); assert.match(chk((x) => { x.order.refundTo = s; }), /cannot pay the shop/); }
+  const board = makeShopBoard({ kv: memKv(), ...both, now: () => now });
+  assert.equal((await board.post(entry(), { client: 'n:a' })).ok, true); assert.equal((await board.post(good(), { client: 'n:a' })).ok, true);
+  const rows = await board.list(50), two = rows.find((e) => e.listing.royaltyBps), one = rows.find((e) => !e.listing.royaltyBps);
+  assert.deepEqual([two.listing.feeBps, two.listing.royaltyBps, two.shop], ['50', '250', SHOP2.toLowerCase()]);
+  assert.equal(one.shop, SHOP.toLowerCase()); assert.ok(!('feeBps' in one.listing), 'the first shop\'s listing is kept as it was signed');
+  assert.equal(listingId(two.listing, SHOP2), lid, 'what the relay is served still hashes to the signed listing');
+  // what the page posts is what the board takes
+  const l2 = { ...L2, tokenId: BigInt(L2.tokenId), priceTac: BigInt(L2.priceTac), priceEth: BigInt(L2.priceEth), expiry: BigInt(L2.expiry), nonce: BigInt(L2.nonce), feeBps: 50, royaltyBps: 250 };
+  const x = entry(), fromPage = boardEntry(l2, sig2, { ...x.order, pay: BigInt(x.order.pay), deadline: BigInt(x.order.deadline) });
+  assert.equal(checkShopEntry(JSON.parse(JSON.stringify(fromPage)), { ...both, now }), null);
 });
 
 const memKv = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } }; };

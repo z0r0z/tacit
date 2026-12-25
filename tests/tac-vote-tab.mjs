@@ -79,7 +79,7 @@ try {
     const { ctx, page } = await open(DESK, '/trade/tac/', OPEN([A]));
     await page.waitForFunction(() => typeof window.tacitVotes === 'function');
     const s = await state(page);
-    ok(s.sec === 'tac/price' && JSON.stringify(s.tabs) === JSON.stringify(['Price', 'Shield', 'Stake', 'Bridge', 'Fast bridge', 'Manage', 'Vote']), `$TAC's tabs end in Vote (${s.tabs.join(' · ')})`);
+    ok(s.sec === 'tac/price' && JSON.stringify(s.tabs) === JSON.stringify(['Price', 'Orders', 'Shield', 'Bridge', 'Fast bridge', 'Vote']), `$TAC's tabs end in Vote (${s.tabs.join(' · ')})`);
     ok(s.voteHref === '/govern/?in=tac', `the tab opens the Govern page as $TAC's (${s.voteHref})`);
     ok(s.votes === 1 && s.entryDot && s.entrySays === '$TAC, 1 vote open', `an open vote not yet shown: a dot on $TAC's entry, said in words (${s.entrySays})`);
     ok(s.tabDot && s.tabSays === 'Vote, 1 vote open', `and on the Vote tab (${s.tabSays})`);

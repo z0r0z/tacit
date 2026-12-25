@@ -59,15 +59,19 @@ export function makeShopSolver({ listOrders, simulateFill, simulateRefund, gasPr
   };
 }
 
-// The calls, as viem-style { functionName, args } for TacitShop's ABI (the structs as objects with BigInt numbers).
+// Two shops are open: the first, and the royalty shop (contracts/src/TacitShopV2.sol), whose listings say two more things, the fee rate and the royalty share the sale pays. Which one an
+// order is for is read off its listing, never off anything the board says; `refund`, the order and its box are the same at both.
+export const isRoyaltyShop = (x) => x?.listing?.royaltyBps != null;
+// The calls, as viem-style { functionName, args } for the shop's ABI (the structs as objects with BigInt numbers).
 const big = (v) => BigInt(v);
 export const listingArg = (l) => ({ collection: l.collection, tokenId: big(l.tokenId), seller: l.seller, priceTac: big(l.priceTac), priceEth: big(l.priceEth),
-  tacCommit: l.tacCommit, ethCommit: l.ethCommit, payTo: l.payTo, expiry: big(l.expiry), nonce: big(l.nonce) });
+  tacCommit: l.tacCommit, ethCommit: l.ethCommit, payTo: l.payTo, expiry: big(l.expiry), nonce: big(l.nonce), ...(l.royaltyBps != null ? { feeBps: Number(l.feeBps), royaltyBps: Number(l.royaltyBps) } : {}) });
 export const orderArg = (o) => ({ listing: o.listing, recipient: o.recipient, eth: !!o.eth, pay: big(o.pay), refundCommit: o.refundCommit, refundTo: o.refundTo, deadline: big(o.deadline) });
 export const fillCall = (x) => ({ functionName: 'fill', args: [listingArg(x.listing), x.sig, orderArg(x.order)] });
 export const refundCall = (x) => ({ functionName: 'refund', args: [orderArg(x.order)] });
 const LISTING_T = { type: 'tuple', components: [{ name: 'collection', type: 'address' }, { name: 'tokenId', type: 'uint256' }, { name: 'seller', type: 'address' }, { name: 'priceTac', type: 'uint256' },
   { name: 'priceEth', type: 'uint256' }, { name: 'tacCommit', type: 'bytes32' }, { name: 'ethCommit', type: 'bytes32' }, { name: 'payTo', type: 'address' }, { name: 'expiry', type: 'uint64' }, { name: 'nonce', type: 'uint256' }] };
+const LISTING_V2_T = { type: 'tuple', components: [...LISTING_T.components, { name: 'feeBps', type: 'uint16' }, { name: 'royaltyBps', type: 'uint16' }] };
 const ORDER_T = { type: 'tuple', components: [{ name: 'listing', type: 'bytes32' }, { name: 'recipient', type: 'address' }, { name: 'eth', type: 'bool' }, { name: 'pay', type: 'uint256' },
   { name: 'refundCommit', type: 'bytes32' }, { name: 'refundTo', type: 'address' }, { name: 'deadline', type: 'uint64' }] };
 // What the relay reads to price a refund: the order's box, and where TAC and the chain's credit to the box are read.
@@ -80,7 +84,9 @@ export const SHOP_TOKEN_ABI = [
   { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ name: 'a', type: 'address' }], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'owed', stateMutability: 'view', inputs: [{ name: 'a', type: 'address' }], outputs: [{ type: 'uint256' }] },
 ];
-export const SHOP_ABI = [
-  { type: 'function', name: 'fill', stateMutability: 'nonpayable', inputs: [{ name: 'l', ...LISTING_T }, { name: 'sig', type: 'bytes' }, { name: 'o', ...ORDER_T }], outputs: [] },
+const abi = (listing) => [
+  { type: 'function', name: 'fill', stateMutability: 'nonpayable', inputs: [{ name: 'l', ...listing }, { name: 'sig', type: 'bytes' }, { name: 'o', ...ORDER_T }], outputs: [] },
   { type: 'function', name: 'refund', stateMutability: 'nonpayable', inputs: [{ name: 'o', ...ORDER_T }], outputs: [] },
 ];
+export const SHOP_ABI = abi(LISTING_T), SHOP_ABI_V2 = abi(LISTING_V2_T);
+export const shopAbi = (x) => (isRoyaltyShop(x) ? SHOP_ABI_V2 : SHOP_ABI);

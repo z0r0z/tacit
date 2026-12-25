@@ -30,7 +30,7 @@ import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
 import { makeGasSolver } from './lib/gas-solver.js';
-import { makeShopSolver, SHOP_ABI, SHOP_READ_ABI, SHOP_TOKEN_ABI, fillCall, refundCall, orderArg } from './lib/shop-solver.js';
+import { makeShopSolver, isRoyaltyShop, shopAbi, SHOP_READ_ABI, SHOP_TOKEN_ABI, fillCall, refundCall, orderArg } from './lib/shop-solver.js';
 import { abi as GAS_ABI, executeCall } from './lib/gas-calls.js';
 import { notExecuted } from './lib/stdin-prover.js';
 import { assertMemosMatchProof } from './lib/memo-root.js';
@@ -1101,30 +1101,33 @@ async function gasCycle() {
 // TacitShop (lib/shop-solver.js): a private buyer's paid order is filled, a dead one refunded, both simulated first; the relay pays the gas as the
 // shop's service to its buyers. Off until SHOP_ADDR is set.
 let shopReadAt = 0;
-// The shop's TAC and chain addresses, read once (both immutable there).
-let shopTokens = null;
-const shopTokensOf = async () => shopTokens || (shopTokens = await Promise.all(['TAC', 'CHAIN'].map((functionName) => publicClient.readContract({ address: CFG.shopAddr, abi: SHOP_READ_ABI, functionName }))));
+// The shop an order is for: the royalty shop for a listing that says a royalty share, else the first.
+const shopOf = (x) => { const a = isRoyaltyShop(x) ? CFG.shopAddrV2 : CFG.shopAddr; if (!a) throw new Error('that shop is not served here'); return a; };
+const shopCallOf = (x, call) => ({ address: shopOf(x), abi: shopAbi(x), ...call(x) });
+// Each shop's TAC and chain addresses, read once (both immutable there).
+const shopTokens = new Map();
+const shopTokensOf = async (address) => { if (!shopTokens.has(address)) shopTokens.set(address, await Promise.all(['TAC', 'CHAIN'].map((functionName) => publicClient.readContract({ address, abi: SHOP_READ_ABI, functionName })))); return shopTokens.get(address); };
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 const shopSolver = CFG.shopAddr ? makeShopSolver({
   listOrders: () => shopOrders(),
   simulateFill: async (x) => {
-    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...fillCall(x), account: settleWallet.account };
+    const base = { ...shopCallOf(x, fillCall), account: settleWallet.account };
     await publicClient.simulateContract(base);
     return (await publicClient.estimateContractGas(base)) * 12n / 10n;
   },
   simulateRefund: async (x) => {
-    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...refundCall(x), account: settleWallet.account };
+    const base = { ...shopCallOf(x, refundCall), account: settleWallet.account };
     await publicClient.simulateContract(base);
     return (await publicClient.estimateContractGas(base)) * 12n / 10n;
   },
   gasPrice: () => publicClient.getGasPrice(),
-  send: (x, kind, gas) => submitCall({ address: CFG.shopAddr, abi: SHOP_ABI, ...(kind === 'fill' ? fillCall(x) : refundCall(x)) }, `shop ${kind} ${x.id.slice(0, 10)}`, { gasLimit: gas }),
+  send: (x, kind, gas) => submitCall(shopCallOf(x, kind === 'fill' ? fillCall : refundCall), `shop ${kind} ${x.id.slice(0, 10)}`, { gasLimit: gas }),
   clear: (x) => shopClear(x),
   // what the order's box holds of the order's own asset: ETH, or TAC with what the chain owes the box (a refund takes that in first)
   boxHolds: async (x) => {
-    const box = await publicClient.readContract({ address: CFG.shopAddr, abi: SHOP_READ_ABI, functionName: 'boxOf', args: [orderArg(x.order)] });
+    const shop = shopOf(x), box = await publicClient.readContract({ address: shop, abi: SHOP_READ_ABI, functionName: 'boxOf', args: [orderArg(x.order)] });
     if (x.order.eth) return publicClient.getBalance({ address: box });
-    const [tac, chain] = await shopTokensOf();
+    const [tac, chain] = await shopTokensOf(shop);
     const held = await publicClient.readContract({ address: tac, abi: SHOP_TOKEN_ABI, functionName: 'balanceOf', args: [box] });
     const owed = chain && chain.toLowerCase() !== ZERO_ADDR ? await publicClient.readContract({ address: chain, abi: SHOP_TOKEN_ABI, functionName: 'owed', args: [box] }).catch(() => 0n) : 0n;
     return held + owed;
