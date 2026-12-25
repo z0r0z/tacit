@@ -279,15 +279,17 @@ configureV2Wallet({
   signTypedData: async (typed, who) => (await onEthereum()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
 });
 
-// Which choice of account is the latest: 24 words opened while the wallet is still asking must not be swapped out by its late answer
-let choice = 0;
+// Accounts opened so far this visit: an answer for a signature asked before one opened (24 words, or an earlier signature) is dropped, so the account on
+// screen is never swapped under the reader
+let opened = 0;
 async function open({ signal, onStep } = {}) {
-  const mine = ++choice;
+  const before = opened;
   if (!(await hostOk())) throw NOT_HERE();
   const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
-  if (mine !== choice) return;
+  if (before !== opened) return;
+  opened++;
   S.key = { mode: 'eth', v2Root: root };
   const kept = await openSealed(root).catch(() => 'memory');
   if (kept === 'opener') say('Another page opened this one and can reach it, so your wallet\'s records are kept only while this page is open. Open the file in a tab of its own to keep them.');
@@ -298,7 +300,7 @@ async function openPhrase({ start } = {}) {
   if (!(await hostOk())) { say('Cancelled. Nothing was opened.'); return false; }
   const got = await askPhrase({ start });
   if (!got) return false;
-  choice++;
+  opened++;
   S.key = { mode: 'phrase', v2Root: got.root };
   const kept = await openSealed(got.root).catch(() => 'memory');
   if (kept === 'opener') say('Another page opened this one and can reach it, so your records are kept only while this page is open. Open the file in a tab of its own to keep them.');
@@ -329,7 +331,8 @@ async function connect() {
     S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
-    S.key = { mode: 'eth' };
+    // (`signing`: this press is asking for the signature, so the card does not offer to ask a second time)
+    S.key = { mode: 'eth', signing: true };
     paint();
     await readChain();
     try { S.provider?.on?.('chainChanged', (c) => { S.chainId = Number(BigInt(c)); }); } catch { /* the wallet has no events */ }
@@ -337,6 +340,7 @@ async function connect() {
     await open();
     paint(); readNow();
   } catch (e) { console.error('starfish connect:', e); say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }
+  if (S.key?.signing) S.key = { mode: 'eth' };
   paint();
 }
 const ui = createV2Ui({

@@ -522,7 +522,9 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const NO_ROOT = 'This wallet did not give a Tacit V2 key. Connect an Ethereum wallet that can sign messages.';
   // The Starfish key is never saved, so a page that was reloaded holds the sign-in without it: an Ethereum wallet or a passkey signs once more to bring it back.
   // A sign-in that answered without a Starfish key is not asked again (a passkey that is not synced would only answer the same).
-  const resignable = () => signedIn() && !hasRoot() && typeof resign === 'function' && !!canResign?.() && getWallet?.() !== ui.noRootKey;
+  // (a host that is asking for the signature right now says so: it is not asked for a second time meanwhile)
+  const asking = () => !!getWallet?.()?.signing;
+  const resignable = () => signedIn() && !hasRoot() && !asking() && typeof resign === 'function' && !!canResign?.() && getWallet?.() !== ui.noRootKey;
   const explain = (e, fallback) => { let t = ''; try { t = errorText ? errorText(e) : ''; } catch {} return String(t || e?.message || fallback || '').trim(); };
   const cancelled = (e) => e?.code === 4001 || /cancel/i.test(String(e?.message || ''));
   const binding = () => {
@@ -817,7 +819,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const payChoice = payOpts.length ? `<div class="v2-field v2-pay-field"><span>Pay with</span><div class="v2-pay" role="group" aria-label="Pay with">${payOpts.map((o) => `<button type="button" data-v2-pay="${o.k}" aria-pressed="${o.k === payNow}"><svg aria-hidden="true"><use href="#tk-${esc(o.key)}"/></svg>${esc(o.sym)}</button>`).join('')}</div>${payLine ? `<small>${esc(payLine)}</small>` : ''}</div>` : '';
     const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to Starfish</button></div>` : '';
     const bindLine = !signed ? '<p class="v2-note">Connect an Ethereum wallet to open your Tacit V2 account.</p>'
-      : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
+      : ui.signing && !hasRoot() ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
+      : !hasRoot() && asking() ? '<p class="v2-note">Sign the message in your wallet to open your Tacit V2 account. It costs no gas.</p>'
       : !hasRoot() ? (resignable() ? '<p class="v2-note">Sign one message in your wallet to open your Tacit V2 account. It costs no gas. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
       : binding() ? '' : '<p class="v2-note">Opening your account…</p>';
     const goLabel = !signed ? 'Connect wallet' : zeroHeld ? `You have 0 ${avail.symbol}` : short ? `Not enough ${avail.symbol}` : typed === 0n ? 'Enter an amount' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
@@ -951,6 +954,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (ui.mode === 'send' && ui.withdrawOnly && classifyRecipient(ui.recipient).kind !== 'ethereum') return setStatus(WITHDRAW_ONLY, true);
     if (ui.mode === 'send' && classifyRecipient(ui.recipient).kind === 'unknown') return setStatus('Enter a tacit2: address, a .wei, .gwei or .eth name, or an Ethereum (0x) address.', true);
     if (!hasRoot()) {
+      if (asking()) return setStatus('Sign the message in your wallet first.');
       // after a reload the page holds the sign-in without its Starfish key: ask for the one signature that brings it back, then go on with what was pressed
       if (!resignable()) return setStatus(NO_ROOT, true);
       if (!(await signAgain())) return;
