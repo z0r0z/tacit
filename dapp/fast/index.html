@@ -263,6 +263,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 #send .rv-swap .empty a { color: var(--ink); margin-left: 6px; }
 .pv-f { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--hair-2); }
 .pv-f input { width: 14ch; min-width: 0; text-align: right; font: inherit; color: var(--ink); background: transparent; border: 0; outline: 0; padding: 0; }
+/* A text field under 16px makes iOS zoom the page in when it is focused, and leave it zoomed: on a touch screen they are 16px. */
+@media (pointer: coarse) { .pv-f input { font-size: 16px; } }
 .pv-f:focus-within { border-color: var(--ink); }
 .pv-chk { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0 2px; cursor: pointer; }
 .pv-chk input { margin-top: 3px; accent-color: var(--ink); }
@@ -499,14 +501,14 @@ html[data-sec="tac/price"] .sh[data-of="tac"] p.sh-n { display: none; }
   .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
-/* the More page: a tile for each page, under the menu's own groups. The first group is what a phone's bar has no room for; wider, the menu beside it has those */
+/* the More page: a tile for each page, under the menu's own groups. The first group is the sections with no entry of their own in the header, the side menu or the
+   phone's bar (the bridge and borrowing): the menu is where they are at every width */
 .sh-g { margin-top: 22px; } .sh-g h2 { margin: 0 0 8px; font: 500 13px/1.4 var(--sans, var(--mono)); letter-spacing: 0; color: var(--mute); }
 .sh-g ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sh-g a { height: 100%; box-sizing: border-box; display: grid; grid-template-columns: 22px minmax(0, 1fr); align-content: center; align-items: center; gap: 2px 14px; padding: 13px 16px; color: var(--ink); background: var(--card); border: 1px solid var(--hair); border-radius: 14px; font: 400 14px/1.3 var(--sans, var(--mono)); text-decoration: none; transition: border-color .18s ease, background-color .18s ease; }
 .sh-g svg { grid-row: 1 / span 2; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); transition: color .18s ease; } .sh-g svg.fill { fill: currentColor; stroke: none; }
 .sh-g b { font-weight: 500; } .sh-g small { grid-column: 2; font-size: 12.5px; color: var(--mute); }
 @media (hover: hover) { .sh-g a:hover { border-color: var(--hair-2, var(--mute)); background: color-mix(in srgb, var(--ink) 4%, var(--card)); } .sh-g a:hover svg { color: var(--orange); } }
-@media (hover: hover) and (min-width: 540px) { .sh-g.sh-ph { display: none; } }
 @media (max-width: 900px) { .sh-g ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .sh-g { margin-top: 16px; } .sh-g a { grid-template-columns: 18px minmax(0, 1fr); align-content: start; gap: 4px 8px; padding: 11px 12px; } .sh-g svg { grid-row: auto; width: 18px; height: 18px; } .sh-g small { grid-column: 1 / -1; font-size: 12px; } .sh-g li:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 /* in Graphite the sections' words are set in the grotesk, as the header's are; a page that has no --sans keeps its own face */
@@ -545,6 +547,8 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
   background: var(--card); border: 1px solid var(--hair-2, var(--hair)); border-radius: 16px;
   box-shadow: 0 24px 48px -26px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.06);
   transform-origin: 100% 0; animation: sm-in .16s ease-out;
+  /* a short window: the panel ends above the window's foot and scrolls in itself */
+  max-height: calc(100vh - 90px); max-height: calc(100svh - 90px); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
 @keyframes sm-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
@@ -556,7 +560,6 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
-@media (hover: hover) { @container top (min-width: 540px) { .sm-p .pr { display: none; } } }
 @media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
 /* The glyph layer (glyphs.js). The field is fixed behind a page, so it is there wherever the page is scrolled to. It is behind everything, so a
    page's ground has to be on <html> for it to be seen: <body> keeps its own pattern and gives up only its colour. The menu's panel has Tacit's mark struck
@@ -637,7 +640,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </style>
 <script src="/side-early.js?cb=c9c8c079"></script>
 <link rel="preload" as="style" media="(min-width: 960px)" href="/sidebar.css?cb=cfbf1bb3">
-<script type="module" src="/chrome.js?cb=6d399d1f"></script>
+<script type="module" src="/chrome.js?cb=54a96cc1"></script>
 <!-- chrome:head:end -->
 </head>
 <body>

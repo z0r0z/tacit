@@ -650,10 +650,12 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   render();
   function syncSidebar() {
     const section = root.dataset.sec;
-    const current = source.querySelector(':scope > a[aria-current], .sn-d a[aria-current], .sm-p a:not(.pr)[aria-current]');
+    const current = source.querySelector(':scope > a[aria-current], .sn-d a[aria-current], .sm-p a[aria-current]');
     const path = location.pathname === '/' ? '/' + location.hash : location.pathname;
+    // a page or a section with no row here (the bridge, borrowing, the pools) is reached through More, so More is its row: the phone's bar says the same
     const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
-      || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'));
+      || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'))
+      || (section ? 'menu' : undefined);
     for (const [key, {link, original, name}] of links) {
       if (key === active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
