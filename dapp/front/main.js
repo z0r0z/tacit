@@ -1880,7 +1880,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=9d2873ca').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=dc340d18').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -3175,7 +3175,7 @@ function paintWalletBal() {
 function refreshWalletBal() {
   if (wbReading || !S.key) return;
   wbReading = true; paintWalletBal(); paintPortfolio();
-  Promise.allSettled([loadBtc(true), scanPrivate(true), loadLocks(true), loadMarkets()]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); dashSoon(); });
+  Promise.allSettled([loadBtc(true, { userRescan: true }), scanPrivate(true), loadLocks(true), loadMarkets()]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); dashSoon(); });
 }
 // The private chains the Portfolio reads, Starfish and the Tide Pool: each in a worker of its own (/spx/read-worker.js), for every v2 root this page has without asking
 // (the sign-in's: pool-v2/root.js; and the one the Starfish page keeps sealed for the connected wallet: starfish/wallet/remember.js) or was given by one signature here
@@ -3267,7 +3267,7 @@ function vaultRows() {
 // Everything the Portfolio lists, asked for together: when it opens, when a wallet opens on it, by its Refresh, and on the minute while it is in view. Each read keeps its
 // own freshness and joins one already out, so nothing is read twice. The pay pools are not among them: what this device last read of them is shown, and the page names their own site.
 const PFL = { p: null, who: null };      // whose reads are out: another key or wallet starts its own
-function pfLoad(force = false) {
+function pfLoad(force = false, { userRescan = false } = {}) {
   if (!dashId()) return Promise.resolve();
   const who = pvWho();
   if (PFL.p && PFL.who === who && !force) return PFL.p;
@@ -3275,7 +3275,7 @@ function pfLoad(force = false) {
   const pub = S.key?.pubHex, farmFresh = FARM.precision && FARM.precision.who === S.address && Date.now() - FARM.precision.at < 60e3 && MKT.who === mktWho().join();
   const jobs = [force ? loadFarms(true) : FARM.q ? FARM.q.p : farmFresh ? null : loadFarms(), loadTacPrice(force), pvLoad(force), vaultPeek(force)];
   if (pub) {
-    jobs.push(force ? scanPrivate(true) : refreshScan(), loadBtc(force).then(() => (S.key?.pubHex === pub && BTC.got === 3 ? xbDiscover(pub) : null)), loadLocks(force));
+    jobs.push(force ? scanPrivate(true) : refreshScan(), loadBtc(force, { userRescan }).then(() => (S.key?.pubHex === pub && BTC.got === 3 ? xbDiscover(pub) : null)), loadLocks(force));
     loadHeld(force).catch(() => {});      // the Bitcoin pool, and after everything else this device's Ethereum pay pool, which nothing here waits for
     if (chainOn()) jobs.push(chainScan(force));
     if (force) for (const a of Object.values(XA)) { const b = xbOf(a); if (b.pub === pub && b.notes) jobs.push(loadBridged(true, a)); }
@@ -3307,7 +3307,7 @@ function pfRefresh() {
   if (wbReading || !dashId()) return;
   wbReading = true; paintWalletBal(); paintPortfolio();
   // the button comes back after 20 seconds whatever is still out: the page names what that is
-  Promise.race([pfLoad(true), sleep(20e3)]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); });
+  Promise.race([pfLoad(true, { userRescan: true }), sleep(20e3)]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); });
 }
 const pfMark = (a) => a.icons ? html`<span class="pair">${a.icons.map((i) => icoHtml(i))}</span>` : a.mark ? html`<span class="tk letter" style="--c:${markColor(a.markId)}" aria-hidden="true">${a.mark.slice(0, 2).toUpperCase()}</span>` : icoHtml(a.icon);
 const pfWhere = (r) => (!r.note ? r.placeName : typeof r.note === 'string' ? `${r.placeName} · ${r.note}` : html`${r.placeName} · ${r.note}`);
@@ -6831,15 +6831,45 @@ async function tokRecipient(raw, t = DEV.tok) {
   if (r.bp.toLowerCase() === (await tokenWallet(t)).address.toLowerCase()) return { error: 'That is your own address.' };
   return r;
 }
-const BTC = { mode: 'send', asset: 'btc', pub: null, at: 0, loading: null, err: null, share: null, check: null, sp: null, held: [], got: 0, part: false };
+const BTC = { mode: 'send', asset: 'btc', pub: null, at: 0, loading: null, loadingPub: null, err: null, share: null, check: null, sp: null, held: [], got: 0, part: false };
 const SPENT = new Set(), SPENT_LAST = new Map(), UNSPENT_AT = new Map();
 const SATS_DUST = 546n, ASSET_SEND_SATS = 3000n, TAC_BTC_ID = CHAIN_ASSETS.tac.id, TETH_BTC_ID = CHAIN_ASSETS.teth.id;
 const BTC_TOKENS = Object.fromEntries(BTC_NOTE_ASSETS.map((a) => [a.id, a.ticker]));
-function loadBtc(force = false) {
+// Recovery may return zero after a transient explorer/pool failure. Deduplicate work in flight,
+// then allow a later balance read to retry. Only an explicit user rescan bypasses the cooldown.
+const GHOST_RETRY_MS = 30e3, GHOST_RECOVERY = new Map();
+function recoverGhostExits(tacH, pub, userRescan = false) {
+  if (S.key?.pubHex !== pub) return null;
+  const ghosts = (tacH?.ghosts || []).map((g) => `${g.utxo?.txid}:${g.utxo?.vout}`).sort();
+  if (!ghosts.length) return null;
+  const signature = ghosts.join(','), old = GHOST_RECOVERY.get(pub);
+  if (old?.pending) return old.pending;
+  if (!userRescan && old?.signature === signature && Date.now() < old.retryAt) return null;
+  const attempt = { signature, pending: null, retryAt: 0 };
+  GHOST_RECOVERY.set(pub, attempt);
+  attempt.pending = Promise.resolve().then(() => tacPool()).then((api) => (
+    S.key?.pubHex === pub ? api.refresh() : null
+  )).catch(() => {}).finally(() => {
+    attempt.pending = null;
+    if (S.key?.pubHex !== pub) GHOST_RECOVERY.delete(pub);
+    else attempt.retryAt = Date.now() + GHOST_RETRY_MS;
+  });
+  return attempt.pending;
+}
+function loadBtc(force = false, { recoverGhosts = true, userRescan = false } = {}) {
   if (!S.key) return Promise.resolve();
-  if (BTC.loading) return force ? BTC.loading.catch(() => {}).then(() => loadBtc(true)) : BTC.loading;
+  if (BTC.loading) {
+    const requestedBy = S.key.pubHex;
+    // Only share a balance read with the wallet it is loading.
+    if (!force && BTC.loadingPub === requestedBy) return BTC.loading;
+    return BTC.loading.catch(() => {}).then(() => {
+      if (S.key?.pubHex !== requestedBy) return;
+      return loadBtc(force, { recoverGhosts, userRescan });
+    });
+  }
   if (!force && BTC.pub === S.key.pubHex && Date.now() - BTC.at < 60e3) return Promise.resolve();
   const pub = S.key.pubHex, live = () => S.key?.pubHex === pub, drawn = (tac) => { paintBtcFoot(); rerender('btc'); if (tac) rerender('tac'); };
+  BTC.loadingPub = pub;
   return (BTC.loading = withKey(async (t) => {
     const addr = t.wallet.address(), scan = t.scanHoldings(force);
     scan.catch(() => {});
@@ -6865,6 +6895,7 @@ function loadBtc(force = false) {
     if (!live()) return;
     Object.assign(BTC, { held, unread, arriving, got: Math.max(BTC.got, 2) });
     drawn(true);
+    if (recoverGhosts) recoverGhostExits(tacH, pub, userRescan);
     BTC.reread = unread + arriving > 0 ? (BTC.reread || 0) + 1 : 0;
     if (BTC.reread && BTC.reread <= 3) setTimeout(() => { if (live() && !BTC.loading) loadBtc(true).then(dashSoon, dashSoon); }, 10e3 * 2 ** (BTC.reread - 1));
     const unnamed = held.filter((x) => !x.known && !XT.ids.has(`0x${x.id}`)).map((x) => `0x${x.id}`);
@@ -6894,7 +6925,7 @@ function loadBtc(force = false) {
     BTC.err = e;
     BTC.auto = (BTC.auto || 0) + 1;
     if (BTC.auto <= 5) setTimeout(() => { if (live() && BTC.err && !BTC.loading) { BTC.err = null; loadBtc(true).then(dashSoon, dashSoon); } }, Math.min(4e3 * 2 ** (BTC.auto - 1), 30e3));
-  }).finally(() => { BTC.loading = null; if (live()) { BTC.part = false; paintBtcFoot(); } }));
+  }).finally(() => { BTC.loading = BTC.loadingPub = null; if (live()) { BTC.part = false; paintBtcFoot(); } }));
 }
 load.btc = () => { const pub = S.key?.pubHex, p = loadBtc(); p.then(() => shAuto(pub)).catch(() => {}); return p; };
 function paintBtcFoot() {
@@ -13940,7 +13971,7 @@ function hxBalPaint() {
       : l ? html`<span class="quick">${l.map((v) => html`<button type="button" data-hxq="${v}">${Number(v).toLocaleString('en-US')}</button>`)}</span>` : html``;
     if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
     const re = $('[data-hxbtcre]', el);
-    if (re) re.onclick = () => { BTC.err = null; loadBtc(true).then(dashSoon, dashSoon); hxBalPaint(); };
+    if (re) re.onclick = () => { BTC.err = null; loadBtc(true, { userRescan: true }).then(dashSoon, dashSoon); hxBalPaint(); };
     return;
   }
   const rd = !!P.scan?.reading && /^(eth|tac|cusd|cbtc|rtac|cusdt)$/.test(src), [v, dec] = h, typed = whole ? 0n : hxUnits(), dev = hxPayP(), over = !rd && !!typed && v > 0n && (!dev && dec === 18 ? typed * E10 : typed) > v, max = !rd && v > 0n && !whole && !(HX.tab === 'send' && hxSendBtc());
