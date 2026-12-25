@@ -198,14 +198,25 @@ async function ensureMainnet() {
   try { await provider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] }); } catch { /* the wallet said no, or cannot switch */ }
   return (await readChain()) === 1;
 }
-// a press that starts a proof or a transaction waits for mainnet first (the press is let through again once the wallet is on it)
+// a press that starts a proof or a transaction waits for mainnet first. It is let through again once the wallet is on it, and only if it still means
+// the same thing: the tab, the card's form and the button's words as they were.
+const meant = (b) => JSON.stringify([document.querySelector('[data-tab][aria-selected="true"]')?.dataset.tab, ui.state.mode, ui.state.asset?.id, ui.state.amount, ui.state.recipient, b?.textContent?.trim(), b?.dataset.swap, b?.dataset.act]);
+let switching = false;
 document.addEventListener('click', (e) => {
   const go = e.target.closest?.('[data-v2-go],[data-out-go],[data-swap]');
   if (!go || !S.address || S.chainId == null || S.chainId === 1 || go.__onMainnet) return;
   e.preventDefault(); e.stopPropagation();
+  if (switching) return;   // the wallet is being asked already
+  switching = true;
   // the card can draw itself again while the wallet asks: the press goes on through the button that is on the page then
-  const again = go.hasAttribute('data-swap') ? `[data-swap="${go.getAttribute('data-swap')}"]` : go.hasAttribute('data-out-go') ? '[data-out-go]' : '#card [data-v2-go]';
-  ensureMainnet().then((ok) => { if (!ok) return say(WRONG_NETWORK); say(''); const b = go.isConnected ? go : document.querySelector(again); if (!b) return; b.__onMainnet = true; b.click(); b.__onMainnet = false; });
+  const again = go.hasAttribute('data-swap') ? `[data-swap="${go.getAttribute('data-swap')}"]` : go.hasAttribute('data-out-go') ? '[data-out-go]' : '#card [data-v2-go]', was = meant(go);
+  say('Confirm the switch to Ethereum in your wallet.');
+  ensureMainnet().then((ok) => {
+    if (!ok) return say(WRONG_NETWORK);
+    const b = go.isConnected ? go : document.querySelector(again);
+    if (!b || meant(b) !== was) return say('Switched to Ethereum. Press again when you are ready.');
+    say(''); b.__onMainnet = true; b.click(); b.__onMainnet = false;
+  }).finally(() => { switching = false; });
 }, true);
 // A recovery-phrase account has no wallet until something is paid from one: the wallet is asked for then (it pays, the account stays the words').
 async function fundingWallet() {
