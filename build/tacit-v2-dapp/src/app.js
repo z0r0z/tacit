@@ -30,6 +30,8 @@ const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const short = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
 const clock = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(x).padStart(2, '0')}s`; };
 const ago = (s) => (s < 90 ? `${Math.max(0, Math.round(s))} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+// a name a withdrawal may be typed as: the wallet reads the Ethereum address it points to
+const PAYS_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(wei|gwei|eth)$/i;
 const fmtEth = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumFractionDigits: 5 });
 
 export function mountApp(ctx) {
@@ -286,7 +288,7 @@ export function mountApp(ctx) {
     if (!c || !b) return say('Connect and open your Tacit V2 account first.');
     const n = typed(), to = String(st.recipient || '').trim();
     if (!n) return say('Enter an amount.');
-    if (classifyRecipient(to).kind !== 'ethereum') return say('Enter the Ethereum address (0x…) that should receive the coin.');
+    if (classifyRecipient(to).kind !== 'ethereum' && !PAYS_NAME.test(to)) return say('Enter the Ethereum address (0x…), or the .wei, .gwei or .eth name, that should receive the coin.');
     st.busy = true; ctx.paint();
     let onlyHere = null;   // the escrow of a swap whose details are kept in this browser only
     try {
@@ -298,7 +300,7 @@ export function mountApp(ctx) {
             ['Fee', `${feeLine() || '…'}, from your private balance on top`],
             ['Swapped', `about ${formatValue(BigInt(info.exitProceeds))} ${ws}, after the 0.1% withdrawal fee`],
             ['You get', `at least ${f(info.swap.floor)} ${c.symbol} (quote ${f(info.swap.quoted)})`],
-            ['To', String(info.to)],
+            ['To', info.name ? `${info.name} → ${info.to}` : String(info.to)],
           ], note: `Once the block lands, press Finish swap in Settings → Swaps. That is a public Ethereum transaction from your connected wallet, and it links your wallet to this withdrawal: to keep them apart, finish it from another wallet. ${ws} the swap does not use goes to the same address${c.key === 'bold' ? ', with any USDC left from the first swap' : ''}. If the swap is not finished within 6 hours, you can refund the ${ws} to that address instead.` });
         }
         return review({ title: 'Review withdrawal', ok: 'Withdraw', rows: [['Withdraw', `${formatValue(BigInt(info.amount))} ${wsym()}`], ['Fee', `${formatValue(BigInt(info.fee))} ${wsym()}`]] });
@@ -368,7 +370,8 @@ export function mountApp(ctx) {
       }
       tell('Looking for your swaps on Ethereum…');
       const to = String(st.recipient || '').trim();
-      const found = await b.recoverIntents({ addresses: /^0x[0-9a-f]{40}$/i.test(to) ? [to] : [] });
+      const at = PAYS_NAME.test(to) ? await Promise.resolve(b.resolveName?.(to)).catch(() => null) : to;
+      const found = await b.recoverIntents({ addresses: /^0x[0-9a-f]{40}$/i.test(String(at)) ? [at] : [] });
       tell(found.length ? `Found ${found.length} swap${found.length === 1 ? '' : 's'}. Finish or refund ${found.length === 1 ? 'it' : 'them'} below.` : 'No published swaps for this account. To look for swaps paid to another address, type it as the recipient first.');
       W.swapsAt = 0; loadSwaps();
     } catch (e) { tell(String(e?.message || e)); }

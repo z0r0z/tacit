@@ -50,7 +50,7 @@ export function reviewSpend(i) {
   if (i.kind === 'send' && i.exit) {
     rows.push(['Withdraw', shown(i.amount, i.asset, 8)]);
     if (i.exitProceeds != null) rows.push(['Arrives', `${shown(i.exitProceeds, i.asset, 8)} (after the 0.1% withdrawal fee)`]);
-    rows.push(['Fee', `${shown(i.fee, i.asset, 8)} from your private balance`], ['To', String(i.recipient || '')]);
+    rows.push(['Fee', `${shown(i.fee, i.asset, 8)} from your private balance`], ['To', i.name ? `${i.name} → ${i.recipient}` : String(i.recipient || '')]);
     return review({ title: 'Review withdrawal', rows, note: i.note || '', ok: 'Withdraw' });
   }
   if (i.kind === 'send') {
@@ -59,6 +59,6 @@ export function reviewSpend(i) {
   }
   if (i.amount != null) rows.push(['Amount', shown(i.amount, i.asset)]);
   if (i.fee != null) rows.push(['Fee', shown(i.fee, i.asset)]);
-  if (i.to) rows.push(['To', String(i.to)]);
+  if (i.to) rows.push(['To', i.name ? `${i.name} → ${i.to}` : String(i.to)]);
   return review({ title: 'Review', rows, note: i.note || '' });
 }

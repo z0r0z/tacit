@@ -20,6 +20,8 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 const S = { move: false, gift: null, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, payStable: null, stableIn: false, stable: null, outStable: null, outQ: null, swaps: [], address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false, flight: null, flights: [] };
 const COMBINE_FIRST = 'Combine your notes first', COMBINE_LABEL = 'Combine notes';
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
+// a name a withdrawal may be typed as: the wallet reads the Ethereum address it points to
+const PAYS_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(wei|gwei|eth)$/i;
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
@@ -832,8 +834,8 @@ async function swapTool(act) {
       pick.click(); return;
     }
     say('Looking for your swaps on Ethereum…');
-    const to = String($('sfc-to')?.value || '').trim();
-    const found = await w.recoverIntents({ addresses: /^0x[0-9a-f]{40}$/i.test(to) ? [to] : [] });
+    const to = String($('sfc-to')?.value || '').trim(), at = PAYS_NAME.test(to) ? await Promise.resolve(w.resolveName?.(to)).catch(() => null) : to;
+    const found = await w.recoverIntents({ addresses: /^0x[0-9a-f]{40}$/i.test(String(at)) ? [at] : [] });
     say(found.length ? `Found ${found.length} swap${found.length === 1 ? '' : 's'}. Finish or refund ${found.length === 1 ? 'it' : 'them'} below.` : 'No published swaps for this account. To look for swaps paid to another address, type it as the recipient first.');
     swapsAt = 0; paintSwaps();
   } catch (e) { say(plain(e), { bad: true }); }
@@ -1155,8 +1157,8 @@ function paint() {
   $('sfc-inbox').textContent = inboxLine(S.asset.symbol);
   paintTacit2($('sfc-id'), t === 'receive' && S.root ? wallet() : null, HERE, { note: TACIT2_NOTE });
   paintEarn();
-  $('sfc-to-label').textContent = t === 'withdraw' ? 'To Ethereum address' : 'To';
-  $('sfc-to').placeholder = t === 'withdraw' ? '0x…' : 'name.wei or tacit2:…';
+  $('sfc-to-label').textContent = t === 'withdraw' ? 'To Ethereum address or name' : 'To';
+  $('sfc-to').placeholder = t === 'withdraw' ? '0x… or name.wei' : 'name.wei or tacit2:…';
   $('sfc-self').hidden = t !== 'withdraw';
   $('sfc-out').hidden = !(t === 'withdraw' && S.asset.id === 3 && V2_CONTRACTS.calls);
   $('sfc-out-eth').hidden = !(t === 'withdraw' && S.asset.id === 4 && V2_CONTRACTS.calls);
@@ -1343,7 +1345,7 @@ function confirmSpend(info) {
   const v = (units) => `${formatValue(BigInt(units))} ${info.asset}`;
   if (info.kind === 'exit-and-call' && info.swap) {
     const p = [ETH_FROM_DAI, ETH_FROM_WSTETH, ...STABLE_PAY].find((x) => x.key === info.swap.key), c = (raw) => (Number(raw) / 10 ** p.decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
-    return globalThis.confirm([`Withdraw ${v(info.amount)} and swap it to ${p.symbol}`, `About ${v(info.exitProceeds)} exits to a swap escrow, after the 0.1% exit fee.`, `The swap pays at least ${c(info.swap.floor)} ${p.symbol} (quoted ${c(info.swap.quoted)}) to ${info.to}.`, `Any ${info.asset} left over, or all of it if the swap is never run, goes to ${info.refund} as ${info.asset}.`, '', 'This swap is public on Ethereum. The ordinary withdrawal is the one that stays private.', 'After the block lands, press Finish swap to run it from your wallet.', '', 'Continue?'].join('\n'));
+    return globalThis.confirm([`Withdraw ${v(info.amount)} and swap it to ${p.symbol}`, `About ${v(info.exitProceeds)} exits to a swap escrow, after the 0.1% exit fee.`, `The swap pays at least ${c(info.swap.floor)} ${p.symbol} (quoted ${c(info.swap.quoted)}) to ${info.name ? `${info.name} (${info.to})` : info.to}.`, `Any ${info.asset} left over, or all of it if the swap is never run, goes to ${info.refund} as ${info.asset}.`, '', 'This swap is public on Ethereum. The ordinary withdrawal is the one that stays private.', 'After the block lands, press Finish swap to run it from your wallet.', '', 'Continue?'].join('\n'));
   }
   if ((info.kind === 'deposit' || info.kind === 'complete-box') && !info.note) {
     const shown = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === landing().id), 'deposit');
@@ -1354,7 +1356,7 @@ function confirmSpend(info) {
   if (info.exit && info.exitProceeds != null) lines.push(`About ${v(info.exitProceeds)} lands on Ethereum, after the 0.1% exit fee.`);      // exitProceeds is what the contract pays out, already net of that fee
   lines.push(`Fee: ${v(info.fee)}`);
   if (info.kind === 'send') lines.push(`From your private balance: about ${v(BigInt(info.amount) + BigInt(info.fee))}`);
-  if (info.recipient) lines.push(`To: ${info.recipient}`);
+  if (info.recipient) lines.push(info.name ? `To: ${info.name}\n${info.recipient}` : `To: ${info.recipient}`);
   if (info.note) lines.push('', info.note);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
@@ -1429,8 +1431,9 @@ async function go(direct = false) {
     let amount = typed();
     if (!amount) throw new Error(amountError());
     const to = $('sfc-to').value.trim();
-    if (t === 'withdraw' && !to) throw new Error('Enter the Ethereum address to withdraw to.');
-    if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum') throw new Error('Enter an Ethereum address.');
+    if (t === 'withdraw' && !to) throw new Error('Enter the Ethereum address or name to withdraw to.');
+    // a .wei, .gwei or .eth name stands for the Ethereum address it points to: the wallet reads it, and the confirmation shows both
+    if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum' && !PAYS_NAME.test(to)) throw new Error('Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name.');
     if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.(g?wei|eth)$/i.test(to)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
     const w = wallet();
     // the fee moves with gas: a Max send or withdraw is held to the most that goes now, so a fee that rose since Max was pressed does not refuse it
@@ -1518,6 +1521,7 @@ async function go(direct = false) {
     // A spend that landed after the wallet stopped waiting for it is still on record as pending, and would hold up this one.
     if (t !== 'deposit') await w.pending?.().catch(() => {});
     const options = { kind, onStage, confirm: confirmSpend, ...(direct === true ? { direct: true } : {}) };
+    if (t === 'withdraw') options.ethereum = true;   // a name typed here stands for the Ethereum address it points to
     // what the wallet asks before it proves a deposit carries the exact figure that will land (`lands`): its row shows that one from here on. The answer is `confirmSpend`'s, as before.
     if (fl) options.confirm = (info) => { if (/^\d+$/.test(String(info?.lands ?? ''))) { fl.units = BigInt(info.lands); paintActs(); } return confirmSpend(info); };
     if (sp) { options.payToken = sp.key; if (S.stableIn) options.payExact = stablePaid(); }

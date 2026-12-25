@@ -2302,16 +2302,27 @@ async function agreed(to, data) {
   if (!hit) throw new Error(quorumNeeded() === 1 ? 'The name could not be read from your Ethereum endpoint. Try again in a moment.' : 'The name could not be checked on two Ethereum endpoints. Try again in a moment.');
   return hit;
 }
-async function resolveWeiName(name) {
+// Where a name is read: its node, its registry (an .eth name's is its ENS resolver), and the selector that reads the address it points to.
+async function nameAt(name) {
   const node = weiNode(name);
-  const key = new TextEncoder().encode('tacit2');
   // text(bytes32,string) and resolve/addr: WNS and GNS answer the same selectors as an ENS resolver does for text
-  let reg = /\.gwei$/.test(name) ? GNS : WNS, ownerSel = '4f896d4f';
-  if (/\.eth$/.test(name)) {
-    reg = `0x${strip(await agreed(ENS, `0x0178b8bf${node}`)).slice(-40)}`;
-    if (/^0x0{40}$/.test(reg)) throw new Error(`${name} has no resolver on ENS.`);
-    ownerSel = '3b3b57de';
-  }
+  if (!/\.eth$/.test(name)) return { node, reg: /\.gwei$/.test(name) ? GNS : WNS, ownerSel: '4f896d4f' };
+  const reg = `0x${strip(await agreed(ENS, `0x0178b8bf${node}`)).slice(-40)}`;
+  if (/^0x0{40}$/.test(reg)) throw new Error(`${name} has no resolver on ENS.`);
+  return { node, reg, ownerSel: '3b3b57de' };
+}
+// The Ethereum address a name points to, as two endpoints say it: what a withdrawal to a name pays. It is shown in full before anything is sent.
+async function resolveNameAddress(raw) {
+  const name = String(raw || '').trim().toLowerCase();
+  if (!WEI_NAME.test(name)) throw said('Enter an Ethereum (0x) address, or a .wei, .gwei or .eth name. Nothing was sent.');
+  const { node, reg, ownerSel } = await nameAt(name);
+  const out = strip(await agreed(reg, `0x${ownerSel}${node}`));
+  if (out.length < 64 || /^0{40}$/.test(out.slice(24, 64))) throw said(`${name} does not point to an Ethereum address. Nothing was sent.`);
+  return checksumAddress(`0x${out.slice(24, 64)}`);
+}
+async function resolveWeiName(name) {
+  const { node, reg, ownerSel } = await nameAt(name);
+  const key = new TextEncoder().encode('tacit2');
   const data = `0x59d1d43c${node}${word(64)}${word(key.length)}${strip(hex(key)).padEnd(64, '0')}`;
   const out = strip(await agreed(reg, data));
   let text = '';
@@ -2368,7 +2379,10 @@ async function send(wallet, asset, amount, recipient, options = {}) {
     if (onAlpha('chain')) throw said('This chain takes no direct post from here. Nothing was sent.');
     if (await chainFrozen()) throw said('The chain is frozen, so no spend can be posted to it. Nothing was sent.');
   }
-  const raw = String(recipient || '').trim();
+  let raw = String(recipient || '').trim();
+  // on a withdrawal a name stands for the Ethereum address it points to (on a send it stands for the Starfish address on it)
+  const named = options.ethereum && WEI_NAME.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
+  if (named) raw = await resolveNameAddress(named);
   const resolved = await resolveRecipient(raw), { terms } = await poolTerms(wallet, Number(asset));
   const feeQuote = await readV2Fee().catch(() => null), f = feeEntry(feeQuote, Number(asset));   // no leader answering: the chain's least fee, and the spend is kept for "Force this spend"
   const fee = BigInt(f.fee ?? terms.leastFee());
@@ -2392,6 +2406,7 @@ async function send(wallet, asset, amount, recipient, options = {}) {
     kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
     recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
     exit: typed,
+    ...(named ? { name: named } : {}),
     // Quote only this exit. The address may also collect an earlier refund.
     ...(typed ? { exitProceeds: String(terms.paidOut(shares)) } : {}),
   });
@@ -2853,7 +2868,7 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   const escrow = await escrowFor(intent);
   await confirmSpend(options, {
     kind: 'exit-and-call', asset: tokenName(asset), amount: String(value), exitProceeds: String(proceeds), intentAmount: String(asked), escrow, bounty: String(intent.bounty), deadline: String(intent.deadline),
-    calls: intent.calls.map((k) => ({ target: k.target, value: String(k.value), token: k.token, amount: String(k.amount), data: k.data })), outputs: intent.outTokens.map((t, n) => ({ token: t, min: String(intent.minOuts[n]) })), to: intent.to, refund: intent.refund, canceller: intent.canceller,
+    calls: intent.calls.map((k) => ({ target: k.target, value: String(k.value), token: k.token, amount: String(k.amount), data: k.data })), outputs: intent.outTokens.map((t, n) => ({ token: t, min: String(intent.minOuts[n]) })), ...(options.name ? { name: options.name } : {}), to: intent.to, refund: intent.refund, canceller: intent.canceller,
     swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
@@ -3046,6 +3061,8 @@ const intentToken = (intent) => (BigInt(intent.asset) === 4n ? WSTETH_TOKEN : DA
 async function exitToStable(wallet, amount, key, to, options = {}) {
   if (!ETH_OUT[key]) outTokenOf(key);
   to = String(to || '').trim();
+  const named = WEI_NAME.test(to.toLowerCase()) ? to.toLowerCase() : null;
+  if (named) { to = await resolveNameAddress(named); options = { ...options, name: named }; }
   if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error('Enter an Ethereum address. Nothing was sent.');
   if (/^0x0{40}$/i.test(to)) throw new Error('That is the zero address: nothing sent to it can be taken out. Nothing was sent.');
   // the same checks as a plain withdrawal: a mistyped checksum, or one of Starfish's own contracts or tokens, is refused before anything is proven
@@ -3330,6 +3347,7 @@ function adapter(root) {
     held: (asset, kind, payToken) => publicHeld(Number(asset), kind || null, payToken || null),
     sendable: async (asset) => sendable(await use(), asset),
     // the fee limit a card checks before its button (`checkFee` above): the cap for an amount, and the smallest amount a fee passes on
+    resolveName: (name) => resolveNameAddress(name),
     feeLimit: (asset, amount) => feeCap(asset, amount),
     feeMinimum: (asset, units) => feeMinimum(asset, units),
     // what an exit of `value` units of an asset pays out (the wallet's own arithmetic at the pool's rate now), for a page that fixes a payout's floor before it asks for the exit
@@ -3400,7 +3418,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { standing, reclaimBox, send, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { standing, reclaimBox, send, resolveNameAddress, checksumAddress, trimExit, exitSaltOf, tokenPermits, eip712DomainIs, zapInData, lpDepositData, domainSeparatorOf, permitTyped, permit2Typed, lpVia, zapDeposit, assertPayable, exodus, exodusState, exodusRebuild, canRebuild, rebuilds, exodusReads, exodusReadsPast, reclaim, exodusStatus, exodusPayout, resolveRecipient, readWordQuorum, resendNow, resendDelay, depositOnChain, pendingInfo, readAgreedWord, decodeIntent, recoverIntents, exportIntents, importIntents, scanOf, view, announce, boxEpoch, completeBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, setScanner: (f) => { scanWallet = f; }, exitToStable, intentStatusOf: (row) => intentStatus(row), MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, combine, combinePlan, notesOf, sendable, checkTypedAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, exodusRefunds, exodusRefund, exodusRefundWithdraw, REFUND_SEL, FORCED_REFUNDED, EXODUS_SEL, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

@@ -205,11 +205,13 @@ export function classifyRecipient(value) {
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(?:wei|gwei|eth)$/i.test(s) || /^[^\s.]+\.(?:xyz|com|org)$/i.test(s)) return { kind: 'name', label: /\.(g?wei|eth)$/i.test(s) ? 'Sends privately, if this name has a Starfish address.' : 'Only .wei, .gwei and .eth names can be paid from here.' };
   return { kind: 'unknown', label: 'This is not an address this page can pay. Use a tacit2: address, a .wei, .gwei or .eth name, or an 0x address.' };
 }
-/// A form that only withdraws (`withdrawOnly`) takes an Ethereum address; a Starfish address or a .wei name is paid privately, from Send.
-const WITHDRAW_ONLY = 'Withdraw pays an Ethereum address (0x…). To pay a tacit2: address or a name privately, use Send.';
+/// A form that only withdraws (`withdrawOnly`) takes an Ethereum address, or a .wei, .gwei or .eth name for the address it points to; a Starfish
+/// address is paid privately, from Send.
+const WITHDRAW_ONLY = 'Withdraw pays an Ethereum address (0x…) or a .wei, .gwei or .eth name. To pay a tacit2: address privately, use Send.';
 export function withdrawRecipient(value) {
   const r = classifyRecipient(value);
-  if (r.kind === 'empty') return { kind: 'empty', label: 'The Ethereum address (0x…) the money goes to. The amount and time are public.' };
+  if (r.kind === 'empty') return { kind: 'empty', label: 'An Ethereum address (0x…) or a .wei, .gwei or .eth name. The amount and time are public.' };
+  if (r.kind === 'name' && /\.(g?wei|eth)$/i.test(String(value).trim())) return { kind: 'ethereum-name', label: 'Withdraws to the address this name points to, shown in full before you confirm.' };
   return r.kind === 'ethereum' ? r : { kind: 'unknown', label: WITHDRAW_ONLY };
 }
 
@@ -508,7 +510,7 @@ function confirmV2Spend(i) {
     lines.push(`Recipient credit at settlement: ${value(i.exitProceeds)}`, 'After the 0.1% exit fee and rounding.');
   }
   lines.push(i.exit ? `Additional node fee: ${value(i.fee)} (from your private balance)` : `Node fee: ${value(i.fee)}`);
-  if (i.recipient) lines.push(`To: ${i.recipient}`);
+  if (i.recipient) lines.push(i.name ? `To: ${i.name}\n${i.recipient}` : `To: ${i.recipient}`);
   if (i.kind === 'deposit' && !i.note && i.lands != null) lines.push(`Lands private: about ${value(i.lands)}`);
   if (i.note) lines.push('', i.note);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
@@ -838,7 +840,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA || ui.withdrawOnly ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
-    const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA || ui.withdrawOnly ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" enterkeyhint="go" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA || ui.withdrawOnly ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
+    const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA || ui.withdrawOnly ? 'To Ethereum address or name' : 'Recipient'}</span><input id="v2-recipient" enterkeyhint="go" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA || ui.withdrawOnly ? '0x… or name.wei' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
     // One "Pay with" row of logo chips: the asset itself, ETH where a swap zap exists for it, and for DAI the stablecoins whose zap is set.
     const zaps = { ...V2_CONTRACTS, ...(globalThis.__tacitV2?.contracts || {}) };
     const payOpts = ui.mode !== 'deposit' ? []
@@ -990,7 +992,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     if (!signedIn()) return connect?.();
     if (ui.busy) return;
     if (!ui.amount && ui.mode !== 'move') return setStatus('Enter an amount.', true);
-    if (ui.mode === 'send' && ui.withdrawOnly && classifyRecipient(ui.recipient).kind !== 'ethereum') return setStatus(WITHDRAW_ONLY, true);
+    if (ui.mode === 'send' && ui.withdrawOnly && !['ethereum', 'ethereum-name'].includes(withdrawRecipient(ui.recipient).kind)) return setStatus(WITHDRAW_ONLY, true);
     if (ui.mode === 'send' && classifyRecipient(ui.recipient).kind === 'unknown') return setStatus('Enter a tacit2: address, a .wei, .gwei or .eth name, or an Ethereum (0x) address.', true);
     if (!hasRoot()) {
       if (asking()) return setStatus('Sign the message in your wallet first.');
@@ -1060,7 +1062,8 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         if (!live()) return;
         if (m && !m.partial && m.send > 0n && m.send < amount) amount = m.send;
       }
-      const options = { confirm: confirmSpend, ...payKind(), landsExact: !all, onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
+      // where only a withdrawal is made, a name stands for the Ethereum address it points to
+      const options = { confirm: confirmSpend, ...payKind(), landsExact: !all, ...(V2_ALPHA || ui.withdrawOnly ? { ethereum: true } : {}), onStage, ...(direct ? { direct: true } : {}), pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
       const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This action is not available on this page. Nothing was sent.');
       if (!live()) return;
