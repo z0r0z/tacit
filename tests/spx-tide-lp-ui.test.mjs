@@ -652,7 +652,7 @@ await check('SETTLE stays with the original Tacit and Ethereum accounts through 
   const rpc = chain.rpc, address = host.address, provider = host.provider, before = L.readExits(pub, store);
   const refresh = async () => { m.refresh(); await tick(); };
   try {
-    for (const stage of ['stale', 'preflight', 'address', 'provider', 'chain', 'beforeSwitch', 'switch', 'submitted', 'success']) {
+    for (const stage of ['stale', 'preflight', 'address', 'provider', 'chain', 'chainAddress', 'beforeSwitch', 'switch', 'submitted', 'success']) {
       who = pub;
       let from = ME, sends = 0, switches = 0, changed = false;
       const change = () => { changed = true; who = other; };
@@ -660,6 +660,7 @@ await check('SETTLE stays with the original Tacit and Ethereum accounts through 
         if (method === 'eth_chainId') {
           if (stage === 'beforeSwitch') { change(); return '0x5'; }
           if (stage === 'chain') change();
+          if (stage === 'chainAddress') { changed = true; from = '0x' + '67'.repeat(20); }
           return stage === 'switch' && !switches ? '0x5' : '0x1';
         }
         if (method === 'wallet_switchEthereumChain') { switches++; change(); return; }
@@ -683,14 +684,26 @@ await check('SETTLE stays with the original Tacit and Ethereum accounts through 
       L.writeExits(other, [rec], store);
       await refresh();
       const button = btn(root, 'SETTLE');
-      if (stage === 'stale') change();
-      button.click(); await tick();
+      // Catch even a success notice that the next paint immediately clears.
+      const notices = [];
+      const observer = new dom.window.MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes) notices.push(node.textContent);
+      });
+      observer.observe(root.querySelector('.td-say'), { childList: true });
+      try {
+        if (stage === 'stale') change();
+        button.click(); await tick();
+      } finally { observer.disconnect(); }
+      assert.equal(notices.some(t => t.includes('Settle sent')), stage === 'success', stage);
       const submitted = stage === 'submitted' || stage === 'success';
       assert.equal(changed, stage !== 'success', stage);
       assert.equal(switches, stage === 'switch' ? 1 : 0, stage);
       assert.equal(sends, submitted ? 1 : 0, stage);
       assert.deepEqual(L.readExits(other, store), [rec], stage);
-      if (!submitted) assert.deepEqual(L.readExits(pub, store), [rec], stage);
+      if (!submitted) {
+        assert.deepEqual(L.readExits(pub, store), [rec], stage);
+        assert.match(text(root.querySelector('.td-say')), /The connected account changed.*Nothing was sent/, stage);
+      }
     }
   } finally {
     who = pub; chain.rpc = rpc; host.address = address; host.provider = provider;

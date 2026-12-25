@@ -497,6 +497,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     // The Tacit sign-in can change even when the connected Ethereum address stays the same.
     const checkAccount = () => {
       if (!pub || h().pub() !== pub || h().address() !== from || h().provider() !== provider) {
+        switched(); // Clear the previous account before showing the cancellation notice.
         throw said('The connected account changed. Check the exit and try again. Nothing was sent.');
       }
     };
