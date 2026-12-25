@@ -16,7 +16,7 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=5c2e0a14';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=a1e11596';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
@@ -100,7 +100,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // its way, is the page's own word).
   // `check(read)`: the listing still able to sell, read through the route's chain reader (true or false)
   async function buy(o) { buying++; try { return await buyNow(o); } finally { buying--; } }
-  async function buyNow({ x, shop, to, say, check = null }) {
+  async function buyNow({ x, shop, to, say, onOrder, check = null }) {
     const L = x.listing, price = BigInt(L.priceEth);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
@@ -131,6 +131,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
     catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
+    try { onOrder?.(shop, order, box); } catch { /* an optional download must not interrupt payment */ }
 
     say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`, false, 2);
     await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
@@ -151,7 +152,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // wallet on the page the link opens, with the address and amount filled in. Nothing is paid by this call. -> { box, order, recipient, link, watch }
   // `watch(onState, stop)`: reads, through the same private route, whether the box's TAC has landed (state 'landed': owed by the chain or already in the box) and whether
   // the card is at the recipient (state 'arrived'), until the order's deadline; resolves with the last state ('arrived' or 'expired').
-  async function prepareChain({ x, shop, to, tac, say, check = null, origin = location.origin }) {
+  async function prepareChain({ x, shop, to, tac, say, onOrder, check = null, origin = location.origin }) {
     const L = x.listing, price = BigInt(L.priceTac);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no TAC price to pay from the Tacit chain.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
@@ -166,6 +167,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
     catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
+    try { onOrder?.(shop, order, box); } catch { /* an optional download must not interrupt payment */ }
     used.push(to);
     const until = Number(order.deadline);
     const word = (r) => (typeof r === 'string' && r.length > 2 ? BigInt(r) : 0n);

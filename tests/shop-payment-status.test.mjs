@@ -22,7 +22,7 @@ function fixture() {
   };
   const noop = () => {};
   const app = runInNewContext(src.slice(start, end) + '\n({ purchaseBanner, chainPanel, buyPrivately, buyOnChain })', {
-    C, priv, esc: String, full: String, cardName: () => 'Card', txLink: () => '', TAC: '', TAC_MARK: '',
+    C, priv, receipts: { capture: noop }, esc: String, full: String, cardName: () => 'Card', txLink: () => '', TAC: '', TAC_MARK: '',
     pressed: noop, isAddress: () => false, render: noop, renderMine: noop, readShelf: noop,
     shopFor: noop, setTimeout: noop, say(message) { assert.equal(message, ''); },
   });

@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=fd9785f8">
+<link rel="modulepreload" href="/shop/app.js?cb=e976e4d1">
 <link rel="modulepreload" href="/trade/connect.js?cb=3320f6be">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,13 +45,13 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=c7b92ebe">
-<link rel="modulepreload" href="/shop/cards.js?cb=5c2e0a14">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=c3070dff">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=664701de">
+<link rel="modulepreload" href="/shop/cards.js?cb=a1e11596">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=3656b406">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/shop/offers.js?cb=ebd435cc">
-<link rel="modulepreload" href="/shop/market.js?cb=920f758a">
+<link rel="modulepreload" href="/shop/market.js?cb=3ccac681">
 <link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
 <link rel="modulepreload" href="/shop/book-core.js?cb=f5d27e9a">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
@@ -230,6 +230,10 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 #cards:has(+ #mine:not([hidden])) { padding-bottom: 0; border-bottom: 0; border-radius: 18px 18px 0 0; } #cards + #mine:not([hidden]) { padding-top: 4px; border-top: 0; border-radius: 0 0 18px 18px; }
 @media (max-width: 720px) { #cards, #mine { --tile: var(--card); margin-inline: calc(-1 * max(16px, env(safe-area-inset-left))); padding: 12px 16px 24px; border: 0; border-radius: 0 !important; background: var(--paper); } }
 #cards .hint, #mine .hint, .cmodal .hint { font-size: 13px; }
+#shop-recovery { overflow-wrap: anywhere; margin: 12px 0; }
+#shop-recovery summary { cursor: pointer; }
+#shop-recovery input { max-width: 100%; }
+#shop-recovery button { margin-right: 12px; }
 #cards > .cdone:empty, #cards > .cfoot:empty { display: none; }
 .btn .lk, .linkbtn .lk, .seg .lk, .path .lk { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .btn small { font-size: 12.5px; font-weight: 400; opacity: .78; } .btn small .tk { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; margin-right: 3px; }
@@ -910,6 +914,17 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="panel shop" id="cards" aria-label="NFTs for sale" aria-busy="true">
       <h2 class="sr">NFT listings</h2>
       <div class="cdone"></div>
+      <details id="shop-recovery" class="note">
+        <summary>Private order receipts</summary>
+        <p>Save before leaving. The file links the recipient, listing and payment address. Keep it private. It contains no keys and does not prove payment.</p>
+        <div data-downloads></div>
+        <label>Open a saved receipt <input type="file" accept=".json" autocomplete="off"></label>
+        <p data-preview></p>
+        <p>Check recent Ethereum events and balances via the private route. The gateway can see the lookup. No wallet or payment needed.</p>
+        <button type="button" class="linkbtn" data-check disabled>Check status</button>
+        <button type="button" class="linkbtn" data-clear>Forget receipts on this page</button>
+        <p role="status" data-result></p>
+      </details>
       <div class="crail"></div>
       <div class="chead"><div class="mk-host"><dl class="mk-stats"><div><dt>For sale</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>Last 24 h</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>Last 7 days</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div><div><dt>All time</dt><dd><span class="q">–</span></dd><dd class="s">&nbsp;</dd></div></dl></div></div>
       <div class="cnav">
@@ -953,7 +968,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=fd9785f8"></script>
+<script type="module" src="/shop/app.js?cb=e976e4d1"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">

@@ -3,14 +3,14 @@
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
 // asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
-import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
+import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=5c2e0a14';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=a1e11596';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=c3070dff';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=3656b406';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=920f758a';
+import { mountMarket } from '/shop/market.js?cb=3ccac681';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf } from '/shop/book-core.js?cb=f5d27e9a';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -1410,6 +1410,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (t.id === 'buycancel') { if (!C.busy) { C.pick = null; C.side = null; C.noteAt = null; render(true); modal.querySelector('[data-pick]')?.focus?.(); } }
     else if (d.call) callBack(d.call);
     else if (d.usepfp) usePicture(d.usepfp);
+    else if (d.savereceipt !== undefined && !receipts.save(C.chain?.box)) t.textContent = 'Receipt no longer available';
     else if (d.copybox !== undefined) navigator.clipboard?.writeText(C.chain?.box || '').then(() => { t.textContent = 'Copied'; }, () => { t.textContent = 'Could not copy'; });
     else if (d.chainclose !== undefined) { C.chain = null; render(true); }
   });
@@ -1441,6 +1442,84 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── a private buy: from shielded tETH, through an order's box (shop/cards-private.js) ──
   const priv = makePrivateBuy({ conn, rpc, esc });
+  // Only an explicit download leaves a local copy. File selection alone never queries a provider.
+  function receiptPanel(root) {
+    const file = root.querySelector('input'), check = root.querySelector('[data-check]');
+    const preview = root.querySelector('[data-preview]'), result = root.querySelector('[data-result]');
+    const downloads = root.querySelector('[data-downloads]');
+    let current = null, generation = 0, selection = 0;
+    const saves = new Map();
+    function clear() {
+      generation++; selection++; current = null; saves.clear();
+      modal.querySelector('[data-proof-receipt]')?.remove();
+      file.value = ''; check.disabled = true; preview.textContent = result.textContent = '';
+      downloads.replaceChildren(); root.open = false;
+    }
+    root.querySelector('[data-clear]').onclick = clear;
+    file.value = '';
+    file.onchange = async () => {
+      const ticket = ++selection, f = file.files[0];
+      current = null; check.disabled = true; preview.textContent = result.textContent = '';
+      if (!f) return;
+      try {
+        if (f.size > 1024) throw Error('size');
+        const r = openShopReceipt(await f.text(), await keccak());
+        if (ticket !== selection) return;
+        current = r;
+        preview.textContent = `Shop v${r.board.version} · ${amountText(r.order.pay, 18)} ${r.order.eth ? 'ETH' : 'TAC'} · recipient ${r.order.recipient}. Only check your own receipts.`;
+        check.disabled = false;
+      } catch { if (ticket === selection) result.textContent = 'Invalid or unsupported shop receipt.'; }
+    };
+    check.onclick = async () => {
+      if (!current || check.disabled) return;
+      const ticket = selection;
+      check.disabled = true; result.textContent = 'Checking…';
+      try {
+        const { walletRpcFetch } = await import('/private-route.js?cb=10220310');
+        if (ticket !== selection) return;
+        const sealed = walletRpcFetch(1, { sensitive: () => true, fetchImpl: () => Promise.reject(Error('private route unavailable')) });
+        const status = await checkShopReceipt(current, async (method, params) => {
+          if (ticket !== selection) throw Error('stale');
+          const response = await sealed('https://ethereum-rpc.publicnode.com', { method: 'POST',
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+          const j = await response.json();
+          if (!response.ok || j.error || j.id !== 1 || j.jsonrpc !== '2.0') throw Error('read');
+          return j.result;
+        });
+        if (ticket === selection) result.textContent = status;
+      } catch {
+        if (ticket === selection) result.textContent = 'Status unknown. Check again later. Do not resend payment.';
+      } finally { if (ticket === selection) check.disabled = false; }
+    };
+    function capture() {
+      const session = generation;
+      return (shop, order, box) => {
+        if (session !== generation || saves.has(box)) return;
+        const text = shopReceipt(shop, order, box);
+        const save = document.createElement('button');
+        save.type = 'button'; save.className = 'linkbtn';
+        save.textContent = `Save receipt · ${amountText(order.pay, 18)} ${order.eth ? 'ETH' : 'TAC'} · ${box.slice(-6)}`;
+        save.onclick = () => {
+          if (session !== generation) return;
+          const a = document.createElement('a');
+          a.download = `shop-${box.slice(-6)}.json`;
+          a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+          a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        };
+        saves.set(box, save); downloads.prepend(save); root.open = true;
+        // A long-running tETH proof keeps the page behind the dialog inaccessible.
+        if (order.eth) {
+          const copy = save.cloneNode(true);
+          copy.dataset.proofReceipt = '';
+          copy.textContent = 'Save private receipt (contains recipient and order details)';
+          copy.onclick = save.onclick;
+          modal.querySelector('#buyform')?.append(copy);
+        }
+      };
+    }
+    return { capture, clear, save: box => { const button = saves.get(box); button?.click(); return !!button; } };
+  }
+  const receipts = receiptPanel(cardsEl.querySelector('#shop-recovery'));
   function purchaseBanner() {
     const d = C.done;
     if (!d) return '';
@@ -1460,7 +1539,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.busy = id; C.done = null; render(); renderMine();
     try {
       // the last look at the listing goes through the private route with the rest of the buy (not from this IP to a node, just before the order)
-      const r = await priv.buy({ x, shop: shopFor(x), to, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      const r = await priv.buy({ x, onOrder: receipts.capture(), shop: shopFor(x), to, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
       // paid: the tab is free again while the relay hands the card over, and the banner says when it has
       const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, hash: null, private: true, pending: true };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
@@ -1481,7 +1560,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
     C.busy = id; C.done = null; render(true); renderMine();
     try {
-      const r = await priv.prepareChain({ x, shop: shopFor(x), to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      const r = await priv.prepareChain({ x, onOrder: receipts.capture(), shop: shopFor(x), to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
       const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, coll: x.listing.collection, tokenId: x.listing.tokenId, state: 'waiting', stop: false };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
       r.watch((state) => {
@@ -1530,6 +1609,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<div class="sellform buyform chainpay" id="chainpay"><h3 tabindex="-1">Pay ${esc(full(c.price))} TAC from your Tacit wallet</h3>
       <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} is for <code>${esc(c.to)}</code>.</li>
         <li><b>Send exactly ${esc(full(c.price))} TAC</b> from your Tacit chain balance to <code class="boxaddr">${esc(c.box)}</code> <button class="linkbtn" type="button" data-copybox>Copy</button></li></ol>
+      <p class="hint"><button class="linkbtn" type="button" data-savereceipt>Save order receipt</button> before paying. Keep it private. It links this order to the recipient.</p>
       <a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">${TAC_MARK}Open my Tacit wallet</a>
       <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. If your TAC is spread over many small notes, your Tacit wallet combines them first, about a minute each. Keep this page open to follow the order.</p>
       <p class="cnote chainstate" role="status">Waiting for your payment. If you already sent TAC, wait for confirmation. Do not send it again.</p>
@@ -2233,6 +2313,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (now === C.account) { if (C.tab === 'cards') { render(); renderMine(); } return; }
     // connecting for the first time keeps what was open (the buy panel the press came from); moving to another account, or away, starts over
     const first = !C.account && !!now;
+    if (!first) receipts.clear();
     C.account = now; C.mine = null; C.sell = null;
     if (!first) { C.done = null; C.pick = null; C.view = null; }
     if (C.tab === 'cards') { render(true); renderMine(); if (W.account) scanMine(); }
