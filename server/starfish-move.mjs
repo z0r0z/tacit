@@ -223,7 +223,8 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
           if (!r) continue;
           if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
           else if (r.status === '0x1') job.state = 'mined';
-          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); reverts++; }
+          // a send-back someone else made first is no fault of the relay's, and has its own daily cap: it does not count towards the reverts that stop it
+          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); if (job.owner !== 'own:reclaim') reverts++; }
           return;
         }
         // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
@@ -378,8 +379,10 @@ export function makeBoxRelay({ env = {}, rpc = null, now = () => Date.now(), pol
   };
   handler.relay = relay;
   handler.boxes = boxes;
-  // what server/tide-move.mjs's tip sweep uses: the key itself never leaves this closure, only signatures of a 32-byte digest it is handed
+  // what server/tide-move.mjs's own sends use (the tip sweep, the send-back of a stranded deposit): the key itself never leaves this closure,
+  // only signatures of a 32-byte digest it is handed. `rpc` is the relay's read endpoints, for the logs a plain `call` cannot ask for.
   handler.own = {
+    rpc: call,
     send: sendOwn,
     open: () => [...jobs.values()].filter((j) => OPEN.has(j.state)).length,
     job: (id) => jobs.get(id),
