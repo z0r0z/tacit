@@ -11405,6 +11405,11 @@ const refreshTape = () => !TAPE.near || !$('#tape') || document.documentElement.
 // out; the V1 pool's own tools (swap, send, farm, bridge, borrow) are the DeFi and Pay sections of the menu, and a press away from that line.
 // The card itself (its pools, its markup, where its button goes) is front/tile.js: the build writes it into the page and it works before this file is here.
 const SF_FROM = { ether: 'eth', wtac: 'tac' }, SF_V1 = 'tacit-hx-v1';
+// the card pays from the wallet: each of its coins' balance there. ETH and TAC are the page's own reads, the rest are read for the card
+const SF_WALLET = { dai: ['0x6b175474e89094c44da98b954eedeac495271d0f', 18, 'DAI'], usdc: ['0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 6, 'USDC'], usdt: ['0xdac17f958d2ee523a2206206994597c13d831ec7', 6, 'USDT'],
+  wsteth: ['0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0', 18, 'wstETH'], spx: ['0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 8, 'SPX'], pepe: ['0x6982508145454ce325ddbe47a25d4ec3d2311933', 18, 'PEPE'],
+  bold: ['0x6440f144b7e50d6a8439336510312d2f54beb01d', 18, 'BOLD'] };
+const sfHeldKey = (pk) => ({ eth: 'ether', tac: 'wtac' }[pk] || `sf:${pk}`);
 const plOf = (k = HX.sfa) => poolOf(k);
 const plPay = (p = plOf()) => payOf(p, HX.sfp);
 function plSet(k, pay = '') {
@@ -11478,8 +11483,9 @@ function sfPaint() {
   sfPut($('#hxd-sum', el), figs.sums[p.at]);
   sfPut($('#hxd-farm', el), farmText(figs.farm));
   put($('#sf-rc', el), rowsHtml(rowsOf(p, pk, { ...figs.by[p.k], pts: figs.pts })));
-  const h = pk === 'eth' ? hxHeldOf('ether') : pk === 'tac' ? hxHeldOf('wtac') : null;
+  const h = hxHeldOf(sfHeldKey(pk));
   sfPut($('#sf-bal', el), h && h[0] > 0n ? `${fmt(h[0], h[1], 6)} ${psym} in your wallet` : 'from your wallet');
+  $('#hx')?.__pkBals?.();
   sfWorth();
   put($('#sf-v1', el), v1Html((sfV1Held() || []).map(([k, u, v]) => [k, `${fmt(v, 8, 6)} ${u}`])));      // what this sign-in still holds in the V1 pool, with its ways out
 }
@@ -13813,6 +13819,10 @@ function hxWalletEth(cid = hxWalletChain()) {
 }
 const hxWalletTac = () => hxWalletRead('tac', 1, (w) => ethCall(ADDR.tac, SEL.balanceOf + addrWord(w)).then((r) => wordAt(r, 0)));
 function hxHeldOf(k, cid) {
+  if (k.startsWith('sf:')) {
+    const c = SF_WALLET[k.slice(3)], v = c ? hxWalletRead(k, 1, (w) => ethCall(c[0], SEL.balanceOf + addrWord(w)).then((r) => wordAt(r, 0))) : null;
+    return v == null ? null : [v, c[1], c[2]];
+  }
   if (/^xw0x/.test(k)) { const r = xtOf(k), v = r ? hxWalletBal(k) : null; return v == null ? null : r.dec !== 18 && r.scale > 1n && HX.tab !== 'send' ? [v / r.scale, r.tdec, r.sym] : [v, r.dec, r.sym]; }
   if (/^xp0x/.test(k)) { const r = xtOf(k); return r && S.key && P.scan ? [spendable(k), r.tdec, r.sym] : null; }
   if (hxIsLp(k)) { const p = hxLpPool(k), n = p && P.scan ? freeNotes(P.scan.notes).filter(isLp(p)).reduce((a, x) => a + BigInt(x.value), 0n) : 0n, w = p ? sharesEth(p, n) : null; return w == null ? null : [w, 18]; }
@@ -14001,7 +14011,7 @@ function hxPick(sel, opener, animate = false) {
   card.__pkClose?.();
   const os = [...sel.options];
   if (os.length < 2 || !panel) return;
-  const sfKey = (v) => (sel.id === 'sf-coin' ? ({ eth: 'ether', tac: 'wtac' }[v] || null) : v);   // the Starfish card pays from the wallet: only ETH and TAC have a balance read here
+  const sfKey = (v) => (sel.id === 'sf-coin' ? sfHeldKey(v) : v);
   const held = (o) => { const hk = sfKey(o.value); return sel.id === 'hx-to' || !hk ? null : hxHeldOf(hk); };
   const many = sel.querySelectorAll('optgroup').length > 1;
   const placeOf = (o) => o.parentElement?.dataset?.place || '';
@@ -14084,7 +14094,7 @@ function hxPick(sel, opener, animate = false) {
     const k = e.target.closest('.pk-kind [data-kind]');
     if (k) { applyKind(k.dataset.kind); return; }
     const r = e.target.closest('.pk-r');
-    if (r) { close(); if (sel.value !== r.dataset.v) { sel.value = r.dataset.v; sel.dispatchEvent(new Event('change')); } back(); return; }
+    if (r) { close(); if (sel.value !== r.dataset.v) { sel.value = r.dataset.v; sel.dispatchEvent(new Event('change', { bubbles: true })); } back(); return; }
     if (e.target === box || e.target.closest('.pk-x')) {
       if (drawer) drawer.dismiss(e, dismiss);
       else dismiss();
