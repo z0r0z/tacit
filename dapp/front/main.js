@@ -6831,7 +6831,7 @@ async function tokRecipient(raw, t = DEV.tok) {
   if (r.bp.toLowerCase() === (await tokenWallet(t)).address.toLowerCase()) return { error: 'That is your own address.' };
   return r;
 }
-const BTC = { mode: 'send', asset: 'btc', pub: null, at: 0, loading: null, err: null, share: null, check: null, sp: null, held: [], got: 0, part: false };
+const BTC = { mode: 'send', asset: 'btc', pub: null, at: 0, loading: null, loadingPub: null, err: null, share: null, check: null, sp: null, held: [], got: 0, part: false };
 const SPENT = new Set(), SPENT_LAST = new Map(), UNSPENT_AT = new Map();
 const SATS_DUST = 546n, ASSET_SEND_SATS = 3000n, TAC_BTC_ID = CHAIN_ASSETS.tac.id, TETH_BTC_ID = CHAIN_ASSETS.teth.id;
 const BTC_TOKENS = Object.fromEntries(BTC_NOTE_ASSETS.map((a) => [a.id, a.ticker]));
@@ -6859,16 +6859,17 @@ function recoverGhostExits(tacH, pub, userRescan = false) {
 function loadBtc(force = false, { recoverGhosts = true, userRescan = false } = {}) {
   if (!S.key) return Promise.resolve();
   if (BTC.loading) {
-    if (!force) return BTC.loading;
     const requestedBy = S.key.pubHex;
+    // Only share a balance read with the wallet it is loading.
+    if (!force && BTC.loadingPub === requestedBy) return BTC.loading;
     return BTC.loading.catch(() => {}).then(() => {
-      // A queued manual retry belongs to the wallet that requested it.
-      if (userRescan && S.key?.pubHex !== requestedBy) return;
-      return loadBtc(true, { recoverGhosts, userRescan });
+      if (S.key?.pubHex !== requestedBy) return;
+      return loadBtc(force, { recoverGhosts, userRescan });
     });
   }
   if (!force && BTC.pub === S.key.pubHex && Date.now() - BTC.at < 60e3) return Promise.resolve();
   const pub = S.key.pubHex, live = () => S.key?.pubHex === pub, drawn = (tac) => { paintBtcFoot(); rerender('btc'); if (tac) rerender('tac'); };
+  BTC.loadingPub = pub;
   return (BTC.loading = withKey(async (t) => {
     const addr = t.wallet.address(), scan = t.scanHoldings(force);
     scan.catch(() => {});
@@ -6924,7 +6925,7 @@ function loadBtc(force = false, { recoverGhosts = true, userRescan = false } = {
     BTC.err = e;
     BTC.auto = (BTC.auto || 0) + 1;
     if (BTC.auto <= 5) setTimeout(() => { if (live() && BTC.err && !BTC.loading) { BTC.err = null; loadBtc(true).then(dashSoon, dashSoon); } }, Math.min(4e3 * 2 ** (BTC.auto - 1), 30e3));
-  }).finally(() => { BTC.loading = null; if (live()) { BTC.part = false; paintBtcFoot(); } }));
+  }).finally(() => { BTC.loading = BTC.loadingPub = null; if (live()) { BTC.part = false; paintBtcFoot(); } }));
 }
 load.btc = () => { const pub = S.key?.pubHex, p = loadBtc(); p.then(() => shAuto(pub)).catch(() => {}); return p; };
 function paintBtcFoot() {

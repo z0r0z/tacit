@@ -154,3 +154,53 @@ test('an explicit rescan waiting on another read cannot move to a different wall
   await queued;
   assert.equal(reads, 0);
 });
+
+// Hold the first balance read open so subsequent calls exercise the real queue.
+function queuedReader() {
+  const h = harness(), BTC = {}, reads = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const env = {
+    S: h.S, BTC, paintBtcFoot() {}, rerender() {}, TAC_BTC_ID: 'tac', BTC_TOKENS: {},
+    LOOKALIKE: new Set(), recoverGhostExits: h.recover,
+    withKey: async (fn, pub) => {
+      reads.push(pub);
+      if (reads.length === 1) await gate;
+      return fn({
+        wallet: { address: () => pub }, getUtxos: async () => ({}), loadSpCredits: () => ({}),
+        scanHoldings: async () => new Map([['tac', { ...holding, ticker: 'TAC' }]]),
+      });
+    },
+  };
+  const loadBtc = new Function('env', 'with (env) {' + reader + ';return loadBtc;}')(env);
+  return { ...h, BTC, reads, release, loadBtc };
+}
+
+test('a queued manual read for the same wallet still bypasses the cooldown', async () => {
+  const h = queuedReader();
+  await h.recover(holding, 'aa');
+  const first = h.loadBtc();
+  const retry = h.loadBtc(true, { userRescan: true });
+  h.release();
+  await Promise.all([first, retry]); await tick();
+  assert.equal(h.BTC.err, null);
+  assert.deepEqual(h.reads, ['aa', 'aa']);
+  assert.deepEqual(h.counts(), [2, 2]);
+});
+
+test('a new wallet gets its own routine balance read without inheriting a queued retry', async () => {
+  const h = queuedReader();
+  h.S.key.pubHex = 'bb';
+  await h.recover(holding, 'bb');
+  h.S.key.pubHex = 'aa';
+  const first = h.loadBtc();
+  const retry = h.loadBtc(true, { userRescan: true });
+  h.S.key.pubHex = 'bb';
+  const next = h.loadBtc(), duplicate = h.loadBtc();
+  h.release();
+  await Promise.all([first, retry, next, duplicate]); await tick();
+  assert.deepEqual(h.reads, ['aa', 'bb']);
+  assert.equal(h.BTC.pub, 'bb');
+  assert.equal(h.BTC.got, 3);
+  assert.deepEqual(h.counts(), [1, 1], 'B keeps its cooldown');
+});
