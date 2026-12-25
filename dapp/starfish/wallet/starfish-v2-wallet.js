@@ -1233,6 +1233,8 @@ async function resendRow(short, record) {
       throw e;
     }
     const rows = pendingRead(short), at = rows.findIndex(r => r.id === record.id);
+    if (!statusId(reply?.id) && String(record.id).startsWith('local:'))
+      throw new Error('No receipt id was returned. Check the saved spend before retrying.');
     const id = statusId(reply?.id) || record.id;
     if (at < 0 || JSON.stringify(rows[at]) !== JSON.stringify(record) || rows.some((r, i) => i !== at && r.id === id))
       throw new Error('This spend changed. Refresh to check its status.');
@@ -1417,9 +1419,9 @@ async function reconcilePending(wallet, options = {}) {
       const refused = held && !held.held && receipt?.status === 'refused' && !needsRepost(receipt) && !record.forced && !record.forcedTx;
       const expired = !record.shelved && held && !held.held && !record.seenHeld && !record.forced && record.status !== 'landed' &&
         (options.now || Date.now()) - Number(record.acceptedAt) >= DEPOSIT_UNSENT_MS;
-      let status = null;
+      let status = null, lookupFailed = false;
       if (record.txHash && cfg.txStatus && (expired || (refused && !record.seenHeld && !record.onChain))) {
-        try { status = await cfg.txStatus(record.txHash); } catch { /* unknown */ }
+        try { status = await cfg.txStatus(record.txHash); } catch { lookupFailed = true; }
         if (!pendingSame(short, expected) || retrying.has(retryKey(short, row.id))) continue;
       }
       if (refused && (record.seenHeld || record.onChain === true || status === 'mined')) {
@@ -1446,7 +1448,7 @@ async function reconcilePending(wallet, options = {}) {
       // So the chain decides. A row past that wait with no deposit on the contract is shelved: not posted, not shown. Its bytes stay, and it comes back
       // if the deposit turns up (a wallet that sends the transaction late).
       if (held?.held && record.shelved) { pendingPut(short, { id: record.id, shelved: false, told: false }); record.shelved = false; }
-      if (expired && (!record.txHash || (cfg.txStatus && status !== 'mined'))) {
+      if (expired && !lookupFailed && (!record.txHash || (cfg.txStatus && status !== 'mined'))) {
         pendingPut(short, { id: record.id, shelved: true, onChain: false });
         record.shelved = true;
       }
@@ -1460,7 +1462,7 @@ async function reconcilePending(wallet, options = {}) {
     }
     if (receipt?.status === 'unreachable') pendingPut(short, { id: record.id, leader: 'restarting', routeDown: !!receipt.routeDown });
     else if (receipt && !needsRepost(receipt) && receipt.status !== 'refused' && (record.leader || record.refusedAt)) pendingPut(short, { id: record.id, ...TAKEN });
-    if (!frozen && !record.shelved && needsRepost(receipt) && record.payload && (options.now || Date.now()) >= Number(record.retryAt || 0)) {
+    if (!record.shelved && needsRepost(receipt) && record.payload && (options.now || Date.now()) >= Number(record.retryAt || 0)) {
       const saved = pendingRead(short).find(x => x.id === record.id);
       if (!saved || saved.payload !== row.payload) continue;
       options.onStage?.('retrying', record);

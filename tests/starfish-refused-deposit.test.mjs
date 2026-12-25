@@ -299,3 +299,13 @@ test('a missing receipt cannot shelve an old deposit previously held on chain', 
   assert.ok(!rows()[0].shelved);
   assert.ok(!seen.includes('dropped'));
 });
+
+test('a failed transaction lookup leaves the saved deposit visible', async t => {
+  store = new Map(); held = false; receipt = { id: 'lookup', status: 'queued' };
+  withTx(async () => { throw new Error('offline'); });
+  t.after(() => withTx(undefined));
+  store.set('tacit-v2-pending:beef', JSON.stringify([oldRow('lookup', '75', { txHash: '0x' + '75'.repeat(32) })]));
+  const { out, seen } = await stages();
+  assert.deepEqual([out.length, seen], [1, []]);
+  assert.ok(!rows()[0].shelved);
+});
