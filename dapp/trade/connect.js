@@ -69,7 +69,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
   }
   $('#wallet-chip').addEventListener('click', () => { if (W.account) accountSheet(); else connect(); });
   let owedFor = null;
-  const markOwed = (on) => { const nav = document.querySelector('header.top .sn'); if (nav) { nav.toggleAttribute('data-owed', !!on); nav.querySelector('a[href="/rewards/"]')?.setAttribute('aria-label', on ? 'Rewards, something to claim' : 'Rewards'); } };
+  const markOwed = (on) => { const nav = document.querySelector('header.top .sn'); if (nav) { nav.toggleAttribute('data-owed', !!on); document.documentElement.toggleAttribute('data-owed', !!on); nav.querySelector('a[href="/rewards/"]')?.setAttribute('aria-label', on ? 'Rewards, something to claim' : 'Rewards'); } };
   function checkOwed() {
     const a = W.account ? W.account.toLowerCase() : null;
     if (!rewards || a === owedFor) return;

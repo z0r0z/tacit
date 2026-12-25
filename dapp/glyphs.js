@@ -256,7 +256,7 @@ const root = document.documentElement;
 export function start() {
   const page = root.dataset.page;
   // a page with a ground of its own (the SPX, PEPE and BOLD pages, FACE) is left alone, as the shared palette leaves it; so is the TAC Tide Pool's, whose coin is its own glyph art
-  const own = page === 'spx' || page === 'pepe' || page === 'bold' || page === 'tac-tide' || !!document.querySelector('.sm-p a[href="/face/"][aria-current="page"]');
+  const own = ['spx', 'pepe', 'bold', 'tac-tide', 'face'].includes(page);
   const front = !own && (!page || page === 'tac') && !!document.querySelector('#hx');
   const pieces = [];   // each piece is made again when the colour scheme changes, since its ink is the page's
   const ends = [];     // and taken away when the skin changes
@@ -265,17 +265,19 @@ export function start() {
   if (!own) { scheme.addEventListener('change', again); ends.push(() => scheme.removeEventListener('change', again)); }
   let over = false;   // set once stopped, so a mark still being read does not put a canvas back
 
-  // a mark's pixels at 192 px, read once for each mark: one of the page's own symbols (#tk-…, #i-…), or the image a token outside that set has
+  // a mark's pixels, at 192 px for a picture of it and 48 for its colour, read once for each: one of the page's own symbols (#tk-…, #i-…), or the image a token outside that set has
   const marks = new Map();
-  const read = (key) => marks.get(key) || marks.set(key, new Promise((done) => {
-    const img = new Image(), n = 192;
+  const read = (key, n = 192) => marks.get(n + key) || marks.set(n + key, new Promise((done) => {
+    const img = new Image();
     img.onload = () => { const c = Object.assign(document.createElement('canvas'), { width: n, height: n }), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, n, n); done({ c, x, n }); };
     img.onerror = () => done(null);
     const sym = key.startsWith('#') ? document.querySelector(key) : null;
     if (key.startsWith('#') && !sym) return done(null);
     img.src = sym ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${sym.getAttribute('viewBox') || '0 0 32 32'}" width="${n}" height="${n}">${sym.innerHTML}</svg>`) : key;
-  })).get(key);
-  const span = (d, i) => { const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]); return { hi, lo, sat: hi ? (hi - lo) / hi : 0 }; };
+  })).get(n + key);
+  // a point's brightest and darkest channel; how saturated it is follows from the two
+  const high = (d, i) => (d[i] > d[i + 1] ? (d[i] > d[i + 2] ? d[i] : d[i + 2]) : d[i + 1] > d[i + 2] ? d[i + 1] : d[i + 2]);
+  const low = (d, i) => (d[i] < d[i + 1] ? (d[i] < d[i + 2] ? d[i] : d[i + 2]) : d[i + 1] < d[i + 2] ? d[i + 1] : d[i + 2]);
   // the mark as paint for the glyphs, so its figure is what reads. Three kinds of mark, told by how much of it is strong colour
   // and how much is white: a coloured disc with a pale figure (Bitcoin, Ethereum, USDC) has the disc dimmed by how saturated
   // each point is; a white disc with a coloured figure (cbBTC) keeps the disc at a middling weight and pushes each coloured
@@ -287,12 +289,12 @@ export function start() {
     x.drawImage(m.c, 0, 0);
     const px = x.getImageData(0, 0, m.n, m.n), d = px.data;
     let strong = 0, pale = 0, all = 0;
-    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; all++; const p = span(d, i); if (p.hi > 90 && p.sat > 0.45) strong++; else if (p.hi > 200) pale++; }
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; all++; const hi = high(d, i); if (hi > 90 && (hi - low(d, i)) / hi > 0.45) strong++; else if (hi > 200) pale++; }
     const whiteDisc = pale / Math.max(1, all) > 0.45, colourDisc = !whiteDisc && strong / Math.max(1, all) > 0.3;
     if (whiteDisc || colourDisc) for (let i = 0; i < d.length; i += 4) {
-      const p = span(d, i);
-      if (whiteDisc) { const s = Math.min(1, p.sat * 1.25), pure = p.lo * 0.85 * s, top = p.hi - pure, k = top > 0 ? ((0.52 + 0.48 * s) * 255) / top : 0; d[i] = (d[i] - pure) * k; d[i + 1] = (d[i + 1] - pure) * k; d[i + 2] = (d[i + 2] - pure) * k; }
-      else { const k = Math.max(0.36, 1 - 0.78 * p.sat); d[i] *= k; d[i + 1] *= k; d[i + 2] *= k; }
+      const hi = high(d, i), lo = low(d, i), sat = hi ? (hi - lo) / hi : 0;
+      if (whiteDisc) { const s = Math.min(1, sat * 1.25), pure = lo * 0.85 * s, top = hi - pure, k = top > 0 ? ((0.52 + 0.48 * s) * 255) / top : 0; d[i] = (d[i] - pure) * k; d[i + 1] = (d[i + 1] - pure) * k; d[i + 2] = (d[i + 2] - pure) * k; }
+      else { const k = Math.max(0.36, 1 - 0.78 * sat); d[i] *= k; d[i + 1] *= k; d[i + 2] *= k; }
     }
     x.putImageData(px, 0, 0);
     return c;
@@ -357,23 +359,31 @@ export function start() {
         return f;
       },
     };
-    const under = canvasOf('gx-field');
-    document.body.prepend(under);
-    piece(() => field(under, ground));
-    ends.push(() => under.remove());
+    // (a page too narrow for a field is given no canvas: it is made if the window is ever wide enough)
+    const under = canvasOf('gx-field'), wide = matchMedia('(min-width: 700px)');
+    const lay = () => { if (over || !wide.matches) return; wide.removeEventListener('change', lay); document.body.prepend(under); root.toggleAttribute('data-gx-field', true); piece(() => field(under, ground)); };
+    wide.addEventListener('change', lay);
+    ends.push(() => { wide.removeEventListener('change', lay); under.remove(); root.removeAttribute('data-gx-field'); });
+    lay();
   }
 
-  // 2. the menu: Tacit's own mark, struck across the foot of the panel and running off its corner
-  const panel = own ? null : document.querySelector('header.top .sm-p');
+  // 2. the menu: Tacit's own mark, struck across the foot of the panel and running off its corner. Struck when a pointer comes to the menu, a key reaches it or it opens,
+  // whichever is first: reading the mark takes a moment that a page which is still starting has better uses for, and most visits never open the menu
+  const panel = own ? null : document.querySelector('header.top .sm-p'), menu = panel?.closest('details') || panel?.parentElement;
   if (panel && document.querySelector('#tk-tac')) {
-    const stamp = canvasOf('gx-stamp');
-    panel.append(stamp);
-    ends.push(() => stamp.remove());
-    paintOf('#tk-tac').then((paint) => {
-      if (!paint || over) return stamp.remove();
-      const strike = (ctx, w, h) => { const d = Math.min(w * 0.7, 152); ctx.translate(w - d * 0.34, h - d * 0.36); ctx.rotate(-0.3); ctx.drawImage(paint, -d / 2, -d / 2, d, d); };
-      piece(() => picture(stamp, strike).stop);
-    });
+    const stamp = canvasOf('gx-stamp'), COMES = ['pointerenter', 'pointerdown', 'focusin', 'toggle'], away = () => { for (const e of COMES) menu.removeEventListener(e, come); };
+    const come = () => {
+      away();
+      panel.append(stamp);
+      paintOf('#tk-tac').then((paint) => {
+        if (!paint || over) return stamp.remove();
+        const strike = (ctx, w, h) => { const d = Math.min(w * 0.7, 152); ctx.translate(w - d * 0.34, h - d * 0.36); ctx.rotate(-0.3); ctx.drawImage(paint, -d / 2, -d / 2, d, d); };
+        piece(() => picture(stamp, strike).stop);
+      });
+    };
+    for (const e of COMES) menu.addEventListener(e, come, { passive: true });
+    ends.push(() => { away(); stamp.remove(); });
+    if (menu.open) come();
   }
 
   if (front) {
@@ -417,12 +427,12 @@ export function start() {
       const markOf = (f) => { const c = f?.querySelector('.coin'); return c?.querySelector('svg.tk use')?.getAttribute('href') || c?.querySelector('img.tk')?.getAttribute('src') || ''; };
       // the asset's colour: the average of its mark's strongly coloured points. A mark with no colour in it gives none.
       const tones = new Map();
-      const toneOf = (key) => tones.get(key) || tones.set(key, read(key).then((m) => {
+      const toneOf = (key) => tones.get(key) || tones.set(key, new Promise((go) => whenIdle(() => go(read(key, 48)))).then((m) => {
         if (!m) return '';
         const d = m.x.getImageData(0, 0, m.n, m.n).data;
         let r = 0, g = 0, b = 0, k = 0;
-        for (let i = 0; i < d.length; i += 4) { const p = span(d, i); if (d[i + 3] >= 128 && p.hi > 90 && p.sat > 0.45) { r += d[i]; g += d[i + 1]; b += d[i + 2]; k++; } }
-        return k > 40 ? `rgb(${Math.round(r / k)},${Math.round(g / k)},${Math.round(b / k)})` : '';
+        for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; const hi = high(d, i); if (hi > 90 && (hi - low(d, i)) / hi > 0.45) { r += d[i]; g += d[i + 1]; b += d[i + 2]; k++; } }
+        return k > (m.n * m.n) / 900 ? `rgb(${Math.round(r / k)},${Math.round(g / k)},${Math.round(b / k)})` : '';
       })).get(key);
       // right of centre, turned about 22° clockwise, and a quarter taller than the side, so its disc runs off the edge like a stamp that missed the paper;
       // never wider than six tenths of the side, so on a narrow phone it stays clear of the amount
