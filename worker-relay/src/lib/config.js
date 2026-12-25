@@ -330,6 +330,8 @@ export const CFG = {
   gasRelayDailyWei: BigInt(opt('GAS_RELAY_DAILY_WEI', '50000000000000000')), // 0.05 ETH
   // TacitShop's private-buy board (worker/src/shop-board.js): fill a paid order, refund a dead one. Off until SHOP_ADDR names the deployed shop.
   shopAddr: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR', '')) ? opt('SHOP_ADDR', '') : null,
+  // The royalty shop, where new listings are posted (dapp/shop/cards.js CARDS_SHOP_V2). Its orders are filled with the first shop's; SHOP_ADDR_V2=off leaves them.
+  shopAddrV2: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR_V2', '0x0000000049db6f5269312ebd5f6c0eb7589fd1ef')) ? opt('SHOP_ADDR_V2', '0x0000000049db6f5269312ebd5f6c0eb7589fd1ef') : null,
   shopPollSecs: num('SHOP_POLL_SECS', 15),
   shopMaxGasWei: BigInt(opt('SHOP_MAX_GAS_WEI', '3000000000000000')),
   shopDailyWei: BigInt(opt('SHOP_DAILY_WEI', '50000000000000000')), // 0.05 ETH of gas a UTC day for fills and refunds

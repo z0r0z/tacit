@@ -18,13 +18,13 @@ const SRC = [
   cut('const within = ', 'const connect = makeConnect(', 'the reads'),
   cut('function tac(wei', 'const day = (sec)', 'tac()'),
   cut('const kept = new Map();', 'function identify(raw)', 'keep()'),
-  cut('const claimedOn = ', 'function readPoints(', 'claimedOn'),
+  cut('const claimedOn = ', 'const readAirdrop = ', 'claimedOn and season 1\'s read'),
   cut('// ── Season 2 ──', '// ── end Season 2 ──', 'the season 2 block'),
   cut('const figure = ', 'const sendTo = ', 'figure, lone and claimUi'),
   cut('const word = (n)', 'const txLink', 'word()'),
   cut('async function pointsTx(', 'let claiming = false;', 'pointsTx'),
 ].join('\n');
-const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, START2, DAYS2, POT2_DAY, kept, keep, claimedOn, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get, day2, settle2, clock2, todayKv2, claimUi, seen: (f) => { asSeen = true; try { return f(); } finally { asSeen = false; } } };';
+const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, START2, DAYS2, POT2_DAY, kept, keep, claimedOn, readPoints, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get, day2, settle2, clock2, todayKv2, claimUi, seen: (f) => { asSeen = true; try { return f(); } finally { asSeen = false; } } };';
 
 let w, buttons;
 beforeEach(() => { w = world(); buttons = true; });
@@ -101,7 +101,7 @@ test('season 2 with a proof: its earned total, what its own distributor says is 
   const s = await m.readSeason2(USER);
   assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 2n * E18, owed: 5n * E18, unread: false }, 'the chain\'s word is taken over the service\'s');
   const reads = w.log.filter((r) => r.url.includes('/claim/')).map((r) => r.url);
-  assert.deepEqual(reads, [`${API}/s2/claim/${USER}`], 'one read, of season 2\'s own service');
+  assert.deepEqual(reads, [`${API}/s2/claim/${USER}?chain=0`], 'one read, of season 2\'s own service, for the proof without the service\'s read of the chain');
   assert.ok(w.log.every((r) => r.init.credentials === 'omit' && r.init.headers === undefined && r.init.method === undefined), 'a plain GET: no cookies, no custom headers');
   const html = norm(m.season2Row(s, USER, Date.parse('2026-12-24T12:00:00Z')));
   assert.match(html, /^<div class="rw s2"><h3>Season 2<span class="tag on">Day 3 of 90<\/span><\/h3><p class="fig num"><span class="cu" data-to="5" data-text="5">5<\/span><small>TAC<\/small><\/p>/, 'the figure is what is left to claim');
@@ -146,9 +146,59 @@ test('when the chain cannot be read, season 2 says "unavailable" and offers to c
   w.s2.claim = live(); w.claimedFails = true;
   const s = await m.readSeason2(USER);
   assert.equal(s.unread, true); assert.equal(s.owed, 6n * E18, 'it falls back to the service\'s own claimed figure');
+  assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`, `${API}/s2/claim/${USER}`], 'which is asked for only now that the chain did not answer here');
   const html = norm(m.season2Row(s, USER));
   assert.match(html, /<p class="st mute">7 TAC earned · what is left to claim is unavailable right now<\/p>/);
   assert.match(html, /data-again="2">Check again<\/button>/); assert.doesNotMatch(html, /data-claim/);
+});
+
+test('the proof is asked for without the service\'s read of the chain: the same numbers from a service that knows the flag and one that does not', async () => {
+  for (const flagIgnored of [false, true]) {
+    w.restore(); w = world(); w.flagIgnored = flagIgnored;
+    const m2 = mod();
+    w.s2.claim = live(); w.claimed[D2_LC] = { [USER]: 3n * E18 };                     // the service would say 1 TAC claimed; the chain says 3
+    assert.deepEqual(await m2.readSeason2(USER), { state: 'live', earned: 7n * E18, claimed: 3n * E18, owed: 4n * E18, unread: false }, `flag ignored ${flagIgnored}: the chain's word`);
+    assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`], 'one read of the service, none for its reading of the chain');
+    // the chain down here: the service's reading is asked for, once, and only for an address with something earned
+    m2.kept.clear(); w.log.length = 0; w.claimedFails = true;
+    assert.deepEqual(await m2.readSeason2(USER), { state: 'live', earned: 7n * E18, claimed: 1n * E18, owed: 6n * E18, unread: true });
+    assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`, `${API}/s2/claim/${USER}`]);
+    m2.kept.clear(); w.log.length = 0; w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };
+    assert.deepEqual(await m2.readSeason2(USER), { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
+    assert.equal(w.log.length, 1, 'nothing earned: nothing more to ask');
+    // and the service's reading failing too leaves what is shown at nothing claimed, still not offered to claim
+    m2.kept.clear(); w.log.length = 0; w.s2.claim = live();
+    const real = globalThis.fetch;
+    globalThis.fetch = (url, init) => (String(url).endsWith(`/s2/claim/${USER}`) ? Promise.reject(new Error('down')) : real(url, init));
+    const m3 = mod();
+    const s = await m3.readSeason2(USER);
+    globalThis.fetch = real;
+    assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 0n, owed: 7n * E18, unread: true });
+    assert.match(norm(m3.season2Row(s, USER)), /data-again="2">Check again<\/button>/); assert.doesNotMatch(m3.season2Row(s, USER), /data-claim/);
+    // the claim itself needs the proof and the amount alone
+    w.claimedFails = false; w.log.length = 0;
+    await m2.pointsTx(USER, m2.SEASON2);
+    assert.deepEqual(w.sent, [{ to: D2, data: claimData(7n * E18, [A, B]), from: USER }], 'the calldata is the proof and the published amount, whatever the answer says of what was claimed');
+  }
+});
+
+test('season 1 is read the same way: the proof without the service\'s read of the chain, and the service\'s reading only when the chain did not answer here', async () => {
+  for (const flagIgnored of [false, true]) {
+    w.restore(); w = world(); w.flagIgnored = flagIgnored;
+    const m = mod();
+    w.s1.points = { body: { points: 420 } }; w.s1.claim = { body: claimBody(D1, 9n * E18, 2n * E18, [ONE]) }; w.claimed[D1_LC] = { [USER]: 4n * E18 };   // the service would say 2 TAC claimed; the chain says 4
+    assert.deepEqual(await m.readPoints(USER), { points: 420, earned: 9n * E18, claimed: 4n * E18, owed: 5n * E18, unread: false }, `flag ignored ${flagIgnored}: the chain's word`);
+    assert.deepEqual(w.log.map((r) => r.url).sort(), [`${API}/claim/${USER}?chain=0`, `${API}/points/${USER}`], 'the service is asked for the points and the proof, not for its reading of the chain');
+    assert.deepEqual(w.reads.map((r) => r.to.toLowerCase()), [D1_LC], 'and the chain for what season 1\'s distributor paid');
+    m.kept.clear(); w.log.length = 0; w.claimedFails = true;
+    assert.deepEqual(await m.readPoints(USER), { points: 420, earned: 9n * E18, claimed: 2n * E18, owed: 7n * E18, unread: true }, 'the chain down here: the service\'s reading is what is shown, and nothing is offered to claim');
+    assert.deepEqual(w.log.map((r) => r.url).sort(), [`${API}/claim/${USER}`, `${API}/claim/${USER}?chain=0`, `${API}/points/${USER}`]);
+    m.kept.clear(); w.log.length = 0; w.s1.claim = { body: claimBody(D1, 0n, 0n, null) };
+    assert.deepEqual(await m.readPoints(USER), { points: 420, earned: 0n, claimed: 0n, owed: 0n, unread: false });
+    assert.equal(w.log.length, 2, 'nothing earned: nothing more to ask');
+    m.kept.clear(); w.s1.claim = { status: 502 };
+    assert.equal((await m.readPoints(USER)).error, true, 'no answer is a read that failed, as before');
+  }
 });
 
 test('a distributor that is not season 2\'s is not shown or claimed, whatever else it says', async () => {
@@ -182,7 +232,7 @@ test('the season 2 claim: its own service, its own proof, simulated, then sent t
   assert.equal(hash, w.eth.sendTx && '0x' + 'ab'.repeat(32));
   assert.deepEqual(w.sent, [{ to: D2, data, from: USER }]);
   assert.deepEqual(w.events, [['eth_call', D2, data], ['send', D2, data]], 'simulated first, then sent');
-  assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}`], 'only season 2\'s service was asked');
+  assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`], 'only season 2\'s service was asked, for the proof alone');
   assert.ok(!data.includes(ONE.slice(2)), 'none of season 1\'s proof in it');
 });
 
@@ -193,7 +243,7 @@ test('the season 1 claim is what it was: the root of the API, its distributor, e
   const data = claimData(5n * E18, [ONE]);
   assert.deepEqual(w.sent, [{ to: D1, data, from: USER }]);
   assert.deepEqual(w.events, [['eth_call', D1, data], ['send', D1, data]]);
-  assert.deepEqual(w.log.map((r) => r.url), [`${API}/claim/${USER}`], 'season 1\'s service only');
+  assert.deepEqual(w.log.map((r) => r.url), [`${API}/claim/${USER}?chain=0`], 'season 1\'s service only');
   assert.ok(!data.includes(A.slice(2)) && !data.includes(B.slice(2)));
   // and, as before, it does not ask its service to name the distributor: the target is the page's own
   w.sent.length = 0; w.events.length = 0;

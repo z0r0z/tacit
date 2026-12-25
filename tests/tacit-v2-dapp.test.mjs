@@ -123,9 +123,11 @@ test('the file is one self-contained page: nothing is fetched from anywhere but 
   const csp = html.match(/script-src 'sha256-([^']+)'/)[1];
   assert.equal(createHash('sha256').update(script, 'utf8').digest('base64'), csp, 'the policy names exactly this script');
   assert.match(html, /default-src 'none'/);
-  // the house leader, and our gateway as the first of the default Ethereum endpoints (shown and editable in Settings), are the only Tacit hosts
+  // the Tacit hosts: the house leader, our gateway as the first of the default Ethereum endpoints (shown and editable in Settings), and, only for completing a
+  // deposit sent to a deposit address, its relay and the two forwarders that carry it there
   // (host names alone may appear: the page names tacit.finance among the places it is known to be served from; an address the code could fetch has a scheme)
-  assert.ok(!/(https?:)?\/\/[a-z0-9.-]*(tacit\.finance|onrender\.com|cloudflare|googleapis|gstatic)/.test(script.replace(/https:\/\/api\.tacit\.finance\/v2(-beta)?/g, '').replace(/https:\/\/tacit-node-gw\.onrender\.com\/eth/g, '')), 'no other tacit or third-party host appears in the code');
+  const named = [/https:\/\/api\.tacit\.finance\/v2(-beta)?/g, /https:\/\/tacit-node-gw\.onrender\.com\/eth/g, /https:\/\/api\.tacit\.finance(?![\w/.-])/g, /https:\/\/tacit-evm-pool-forwarder(-2)?\.onrender\.com(?![\w/.-])/g];
+  assert.ok(!/(https?:)?\/\/[a-z0-9.-]*(tacit\.finance|onrender\.com|cloudflare|googleapis|gstatic)/.test(named.reduce((s, re) => s.replace(re, ''), script)), 'no other tacit or third-party host appears in the code');
 });
 
 test('chain mode: balances and history are scanned from Ethereum logs, the leader is asked for nothing about blocks', async () => {
