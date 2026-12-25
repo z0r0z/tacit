@@ -5,15 +5,15 @@
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=0cdea18c';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_BURN_SENT as BURN_SENT } from '/bridge-tick.js?cb=8f677598';
-import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=ee849312';
+import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=63458a42';
 import { parseUnits } from '/trade/util.js?cb=9c8b4133';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=0fc5f96f';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=7b923d40';
 
 import { esploraGet } from '/esplora-route.js';
-const TACIT_URL = '/tacit.js?cb=68c1b647';
+const TACIT_URL = '/tacit.js?cb=59612535';
 const SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -139,7 +139,7 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
       return say(BURN_SENT.includes(after.stage) ? '✓ Burn sent.'
         : after.stage === 'traced' && after.checkWait ? 'Its history is being checked before the burn. This page sends the burn once the check is done, while it is open with your key.'
         : after.stage === 'traced' ? 'Not yet: it waits for Bitcoin’s proof to reach the move. Try again later.'
-        : after.stage === 'burn-signed' ? 'Signed, but the miner did not take it yet. It is tried again on its own.' : 'Checked.');
+        : after.stage === 'burn-signed' ? 'Signed. Submission to MARA Slipstream has not been confirmed. It is tried again on its own.' : 'Checked.');
     }
     if (kind === 'mint' || kind === 'poll') {
       say(kind === 'mint' ? 'Minting: the relay proves it, about a minute…' : 'Trying again…');

@@ -19140,7 +19140,7 @@ function _renderHoldingsTethBridgeNotes(listEl) {
 const _BURNDEP_STAGE_LABEL = {
   'migrate-signed': 'broadcasting the move…', 'migrate-sent': 'move confirming on Bitcoin…',
   'migrate-confirmed': 'tracing provenance…', traced: 'ready to burn',
-  'burn-signed': 'submitting to MARA…', 'burn-submitted': 'burn confirming on Bitcoin…',
+  'burn-signed': 'submitting to MARA…', 'burn-submitted': 'burn sent, awaiting Bitcoin confirmation…',
   'burn-mined': 'registering with the reflection…', registered: 'waiting for the reflection to fold it…',
   folded: 'ready to mint',
   stopped: 'paused before the burn — your TAC is safe', 'reclaim-sent': 'moving back to your wallet…',
@@ -19195,7 +19195,7 @@ function _renderHoldingsBurndepBridges(listEl) {
     const label = _BURNDEP_STAGE_LABEL[rec.stage] || rec.stage;
     const preMinedBurn = rec.stage === 'burn-signed' || rec.stage === 'burn-submitted';
     const watchTxid = (rec.stage === 'recovered' && rec.recover?.txid) || (!preMinedBurn && rec.burn?.txid) || rec.migrate?.revealTxid;
-    const watchNote = preMinedBurn ? ` · <span title="MARA Slipstream submits straight to a miner — this won't appear on mempool.space until it's mined">not on public explorers yet</span>` : '';
+    const watchNote = preMinedBurn ? ` · <span title="MARA Slipstream sends the burn directly to a miner. It may not appear on a public explorer until mined.">direct submission to a miner</span>` : '';
     const watchLink = watchTxid ? ` · <a href="https://mempool.space/${NET.name === 'signet' ? 'signet/' : ''}tx/${escapeHtml(watchTxid)}" target="_blank" rel="noopener noreferrer">view ↗</a>${watchNote}` : '';
     const settledOff = rec.stage === 'stopped' || rec.stage === 'not-recorded' || rec.stage === 'recovered';
     const needsKey = rec.stage === 'traced' || rec.stage === 'folded' || rec.stage === 'rfolded' || rec.stage === 'stopped';
@@ -19213,6 +19213,8 @@ function _renderHoldingsBurndepBridges(listEl) {
       ? `<div style="color:var(--red-warn);margin-top:2px;">⚠ ${escapeHtml(_burndepFriendlyError(rec.lastError))}${rec.errorCount > 1 ? ` (×${rec.errorCount})` : ''}</div>`
       : '';
     const maraHtml = preMinedBurn && rec.burn?.txid ? `<div class="muted" data-burndep-mara="${i}" style="margin-top:2px;">checking MARA status…</div>` : '';
+    const maraHelp = rec.stage === 'burn-submitted' && NET.name === 'mainnet'
+      ? '<div class="muted" style="margin-top:3px;max-width:52ch;">After more than 12 hours without confirmation, you can keep waiting or check <a href="/bridge/">Bridge</a> for “Move it back” in this browser. If the burn confirms first, the bridge continues.</div>' : '';
     const foldWaiting = rec.stage === 'burn-mined' || rec.stage === 'registered' || rec.stage === 'rburn-mined';
     const foldHtml = foldWaiting && rec.burn?.txid ? `<div class="muted" data-burndep-fold="${i}" style="margin-top:2px;">checking reflection progress…</div>` : '';
     return `
@@ -19223,6 +19225,7 @@ function _renderHoldingsBurndepBridges(listEl) {
           ${noteHtml}
           ${errorHtml}
           ${maraHtml}
+          ${maraHelp}
           ${foldHtml}
         </div>
         <div style="display:flex;flex-direction:column;gap:4px;align-items:stretch;">
@@ -19234,7 +19237,7 @@ function _renderHoldingsBurndepBridges(listEl) {
   const resumeBoxHtml = `
     <details ${records.length ? '' : 'open'} style="${records.length ? 'margin-top:10px;padding-top:8px;border-top:1px solid var(--ink-faint);' : ''}">
       <summary class="muted" style="cursor:pointer;font-size:11px;">${records.length ? "Don't see a bridge you expect? " : ''}Recover a bridge from its transaction id or amount →</summary>
-      <div class="muted" style="font-size:10px;margin-top:6px;line-height:1.5;">Bridge progress is saved in the browser, so clearing site data or switching devices hides it here. Your TAC is not lost. With the burn transaction id, a bridge still in progress is picked up again from chain data. With the amount alone, your Ethereum notes are searched for a finished one.</div>
+      <div class="muted" style="font-size:10px;margin-top:6px;line-height:1.5;">Bridge progress is saved in the browser, so clearing site data or switching devices hides it here. Keep this browser’s data while a MARA burn is unconfirmed. Once it confirms, you can look up the bridge with the burn transaction id. With the amount alone, your Ethereum notes are searched for a finished one.</div>
       <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
         <input type="text" data-burndep-resume-txid placeholder="Burn transaction id" style="flex:1;min-width:160px;font-size:11px;">
         <input type="text" data-burndep-resume-amount placeholder="Amount (e.g. 250)" style="width:100px;font-size:11px;">
@@ -19255,17 +19258,22 @@ function _renderHoldingsBurndepBridges(listEl) {
     ux.slipstreamStatus(rec.burn.txid).then((s) => {
       const el = section.querySelector(`[data-burndep-mara="${i}"]`);
       if (!el || !el.isConnected) return;
-      const tx = s && s.transaction;
-      const rate = Number(s?.functional_rate);
-      const market = Number(s?.market_rate);
-      const rateStr = Number.isFinite(rate) ? `${rate.toFixed(2)} sat/vB` : null;
-      const marketStr = Number.isFinite(market) ? ` (market ${market.toFixed(2)})` : '';
-      const odds = s?.last_7d_odds != null ? ` · ~${s.last_7d_odds}% odds in 7d` : '';
-      const queued = s?.is_next_block ? 'next MARA block' : tx?.position ? `queue position ${JSON.stringify(tx.position)}` : 'queued';
-      el.innerHTML = `MARA: ${rateStr ? `${escapeHtml(rateStr)}${escapeHtml(marketStr)}` : 'status unknown'}${escapeHtml(odds)} · ${escapeHtml(queued)}`;
-    }).catch((e) => {
+      // A fee quote alone says nothing about this burn's place in the queue.
+      const pos = s?.transaction?.position;
+      const valid = n => Number.isSafeInteger(n) && n >= 0;
+      const queue = s?.is_next_block === true ? 'targeting the next MARA block (not guaranteed)'
+        : valid(pos) ? `queue position ${pos}`
+        : valid(pos?.block) ? `queue position: block ${pos.block}` : 'queue status unknown';
+      const number = x => typeof x === 'number' ? x : typeof x === 'string' && x.trim() ? Number(x) : NaN;
+      const rate = number(s?.functional_rate), market = number(s?.market_rate), odds = number(s?.last_7d_odds);
+      const parts = [queue];
+      if (Number.isFinite(rate) && rate >= 0) parts.push(`${rate.toFixed(2)} sat/vB`);
+      if (Number.isFinite(market) && market >= 0) parts.push(`market ${market.toFixed(2)} sat/vB`);
+      if (odds >= 0 && odds <= 100) parts.push(`~${odds}% odds in 7d`);
+      el.textContent = 'MARA: ' + parts.join(' · ');
+    }).catch(() => {
       const el = section.querySelector(`[data-burndep-mara="${i}"]`);
-      if (el && el.isConnected) el.textContent = `MARA status unavailable: ${e?.message || e}`;
+      if (el && el.isConnected) el.textContent = 'MARA status unavailable.';
     });
   });
   records.forEach((rec, i) => {
@@ -19369,7 +19377,7 @@ function _renderHoldingsBurndepBridges(listEl) {
           const hit = (notes || []).some((n) => n.source === 'bridge-mint' && BigInt(n.value) === amountRaw);
           if (statusEl) statusEl.textContent = hit
             ? `Found it: ${amountText} shows above, on Ethereum.`
-            : `No bridged note of exactly ${amountText} for this key on Ethereum yet. If the bridge is still in progress, add its burn transaction id.`;
+            : `No bridged note of exactly ${amountText} for this key on Ethereum yet. If the burn has confirmed, add its transaction id.`;
           if (hit) toast(`Found your ${amountText} bridge`, 'success');
           _renderHoldingsUnifiedStrip(true);
         } catch (e) {
