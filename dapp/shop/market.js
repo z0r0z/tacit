@@ -109,7 +109,8 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     return cell('Last sale', money(row.last.price, row.last.eth), `${esc(agoText(row.last.at))}${v ? ` · ${esc(v.text.replace(' vs floor', ''))}` : ''}`, v ? 'The last sale against the cheapest listing now, in the same currency' : '');
   }
   const volOf = (t) => [t.tac !== DASH ? `${t.tac} TAC` : '', t.eth !== DASH ? `${t.eth} ETH` : ''].filter(Boolean).join(' + ');
-  const winCell = (label, win) => { const t = windowText(win); return t.none || t.count === DASH ? cell(label, t.none ? '<span class="q">0 sold</span>' : NONE) : cell(label, `${esc(t.count)} sold`, esc(volOf(t))); };
+  // a window of time is a figure when something sold in it: a count of zero is not news (the last sale says when the last one was), so its cell is left out and the strip closes up
+  const winCell = (label, win) => { const t = windowText(win); return t.none || t.count === DASH ? '' : cell(label, `${esc(t.count)} sold`, esc(volOf(t))); };
   // the floor's week as a small line beside the figures: a way into the chart
   function sparkFor(row) {
     const h = M.hist[histKey(row, 7)], ps = h?.points ? withFloors(pickPoints(h.points, 7, nowSec())) : [];

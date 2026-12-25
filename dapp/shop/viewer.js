@@ -17,7 +17,8 @@ export function makeViewer({ esc, artHtml, want, ready, words, onClose = () => {
   el.className = 'gv'; el.hidden = true; el.tabIndex = -1;
   el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Viewer');
   el.innerHTML = `<div class="gv-prog" aria-hidden="true"><i></i></div>
-    <div class="gv-bar"><span class="gv-count" role="status"></span><span class="gv-tools">
+    <div class="gv-bar"><span class="gv-count" role="status"></span>
+      <span class="gv-keys" aria-hidden="true"><span><kbd>\u2190</kbd><kbd>\u2192</kbd>move</span><span><kbd>Space</kbd>play</span><span class="gv-kf" hidden><kbd>F</kbd>full screen</span><span><kbd>Esc</kbd>close</span></span><span class="gv-tools">
       <button class="gv-b" type="button" data-gv="play" aria-pressed="false" aria-label="Play: walk through the cards" title="Play (space)">${svg('play')}</button>
       <button class="gv-b" type="button" data-gv="full" aria-label="Full screen" title="Full screen (F)" hidden>${svg('full')}</button>
       <button class="gv-b" type="button" data-gv="close" aria-label="Close" title="Close (Esc)">${svg('close')}</button></span></div>
@@ -160,7 +161,7 @@ export function makeViewer({ esc, artHtml, want, ready, words, onClose = () => {
       focusWas = document.activeElement;
       made = [...document.body.children].filter((n) => n !== el && !n.inert && !/^(SCRIPT|TEMPLATE|STYLE|LINK)$/.test(n.tagName));
       for (const n of made) n.inert = true;
-      $('[data-gv="full"]').hidden = !canFull();
+      $('[data-gv="full"]').hidden = !canFull(); $('.gv-kf').hidden = !canFull();
       $('[data-gv="play"]').hidden = cards.n < 2;
       el.hidden = false; document.documentElement.classList.add('gv-open');
       el.classList.remove('idle');

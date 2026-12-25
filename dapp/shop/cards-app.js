@@ -10,7 +10,7 @@ import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, private
 import { makePrivateBuy } from '/shop/cards-private.js?cb=221411b0';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=39a3c314';
+import { mountMarket } from '/shop/market.js?cb=347eed53';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -927,7 +927,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
 
   // The views of what is chosen (its cards, its order book, what happened) and this wallet's own cards; beside them, how a purchase is paid for by default
-  const LOCK_SM = '<svg class="lk" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  // the mark of what is paid privately: a shield with a tick (the front page's own mark for what is private), which reads as kept safe and working
+  const SHIELD_D = '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/>', SHIELD_TICK = '<path d="M9 12l2.2 2.2L15.5 10"/>';
+  const SHIELD_SM = `<svg class="shd" viewBox="0 0 24 24" aria-hidden="true">${SHIELD_D}${SHIELD_TICK}</svg>`;
   function drawNav(n) {
     const mine = W.account && Array.isArray(C.mine) ? C.mine.length : null;
     const tab = (k, t, c) => `<button type="button" role="tab" data-pane="${k}" aria-selected="${C.pane === k}">${t}${c === null ? '' : ` <small>${Number(c).toLocaleString('en-US')}</small>`}</button>`;
@@ -1029,7 +1031,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       price: L ? `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}` : '', status: own ? 'In your wallet, not listed' : 'Not for sale here', buy: !!L && !own && !C.busy,
       link: `${location.origin}${here()}${hashOf({ kind, id: String(t) })}` };
   }
-  const viewer = () => (viewerP ||= import('/shop/viewer.js?cb=76b9b7ae').then((m) => (VW = m.makeViewer({ esc, words: viewerWords,
+  const viewer = () => (viewerP ||= import('/shop/viewer.js?cb=0c721a3c').then((m) => (VW = m.makeViewer({ esc, words: viewerWords,
     artHtml: (x) => inked(artSlot(x.c, x.t)), want: (x) => { if (x) wantArt(x.c, x.t, { first: true }); }, ready: (x) => { const m = art.get(keyOf(x.c, x.t)); return m !== undefined && m !== 'wait'; },
     onDetails: (x) => openAny(x.c, x.t),
     onBuy: (x) => { const y = listingOf(x.c, x.t); if (y && !C.busy) openView({ id: y.id }, true); else openAny(x.c, x.t); },
@@ -1198,7 +1200,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <button class="artlink" type="button" data-view="${esc(x.id)}" aria-label="${name}: details" title="${name}">${artSlot(L.collection, L.tokenId)}<span class="ctag" aria-hidden="true">${tag}</span></button>
       <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${name}</button></b><span class="cmeta">${tileRank(L.collection, L.tokenId)}</span></div>
       <div class="crow"><div class="cprices">${prices}</div>
-        <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-label="Buy ${name}${C.priv && privateOpen(x.listing) ? ' privately' : ''}" ${off ? 'disabled' : ''}>${C.priv && privateOpen(x.listing) ? LOCK_SM : ''}Buy</button>`}</div></div>
+        <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-label="Buy ${name}${C.priv && privateOpen(x.listing) ? ' privately' : ''}" ${off ? 'disabled' : ''}>${C.priv && privateOpen(x.listing) ? SHIELD_SM : ''}Buy</button>`}</div></div>
       ${flags ? `<div class="cflags">${flags}</div>` : ''}${C.noteAt === x.id && C.view?.id !== x.id ? NOTE : ''}
     </li>`;
   }
@@ -1214,10 +1216,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // The ways a card can be paid for: privately from tETH when it has an ETH price (the default), ETH from the wallet, TAC from the wallet.
   const zapOn = (l) => !!zapOf(l);        // the listing's OWN shop's zap: each shop has one, and a card only ever goes through its own
   // a card priced in both, when the swap path is clearly cheaper than its ETH price, offers it first (and so it is the default): the page asks the pool when the panel opens
-  const LOCK = '<svg class="tk xs inl lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const SHIELD = `<svg class="tk xs inl shield" viewBox="0 0 24 24" aria-hidden="true">${SHIELD_D}${SHIELD_TICK}</svg>`;
   const amt = (wei, eth) => `${eth ? ETH_MARK : TAC_MARK}${esc(full(wei))} ${eth ? 'ETH' : 'TAC'}`;
-  // TAC, with a small shielded-lock accent: the Tacit chain pays in TAC, privately
-  const CHAIN_MARK = `<span class="wico-chain">${TAC_MARK}<svg class="wico-badge" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>`;
+  // TAC, with a small shield beside it: the Tacit chain pays in TAC, privately (the badge is too small for the tick)
+  const CHAIN_MARK = `<span class="wico-chain">${TAC_MARK}<svg class="wico-badge" viewBox="0 0 24 24" aria-hidden="true">${SHIELD_D}</svg></span>`;
   // [key, title, what it does, amount, badge]. A card priced in both, when paying ETH through the zap is clearly cheaper than its ETH price, offers that first (and so it
   // is the default): the page asks the pool when the panel opens.
   // For a card priced in TAC alone: which way costs least, in dollars at the page's prices. Paying with ETH adds the swap, so the TAC way is the cheapest unless the swap
@@ -1256,7 +1258,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     render(true);
   }
   // what a private purchase shows and what it does not, as the money goes
-  const PATH = `<ol class="path" aria-label="What anyone can see of a private purchase"><li class="hid"><b>${LOCK_SM}Your shielded balance</b><small>Hidden: nothing points back to it</small></li><li><b>A one-time order</b><small>Public: the price, and which card</small></li><li><b>The seller is paid</b><small>In the same transaction as the card moves</small></li><li><b>The address you name</b><small>Public: it holds the card</small></li></ol>`;
+  const PATH = `<ol class="path" aria-label="What anyone can see of a private purchase"><li class="hid"><b>${SHIELD_SM}Your shielded balance</b><small>Hidden: nothing points back to it</small></li><li><b>A one-time order</b><small>Public: the price, and which card</small></li><li><b>The seller is paid</b><small>In the same transaction as the card moves</small></li><li><b>The address you name</b><small>Public: it holds the card</small></li></ol>`;
   const STEPS = ['Open your Tacit wallet', 'Post the order', 'Prove and pay', 'The card arrives'];
   const stepsHtml = () => `<ol class="stepper" id="cstep">${STEPS.map((t, i) => `<li class="${i < C.step ? 'did' : i === C.step ? 'on' : ''}">${t}</li>`).join('')}</ol>`;
   function buyPanel() {
@@ -1265,14 +1267,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const L = x.listing, side = sideNow(), ways = waysHere(L, x.id), way = wayNow(x), hid = side === 'private';
     const { go, toHint, ph } = panelWords(L, way, C.cmp[x.id]);
     const head = `<h3 tabindex="-1" class="sr">Pay for ${esc(cardName(L.collection, L.tokenId))}</h3>
-      <div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'From your wallet'], ['private', `${LOCK_SM}Privately`]].map(([k, t]) => `<button type="button" data-side="${k}" aria-pressed="${side === k}" ${C.busy ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
+      <div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'From your wallet'], ['private', `${SHIELD_SM}Privately`]].map(([k, t]) => `<button type="button" data-side="${k}" aria-pressed="${side === k}" ${C.busy ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
     // a listing at a shop that takes no private orders yet: said before anything is typed or opened, with the wallet's side one press away
     if (!ways.length) return `<form class="sellform buyform" id="buyform" novalidate>${head}
       <p class="hint" role="status"><b>This one cannot be bought privately yet.</b> It was listed on the shop's newer contract, which private purchases do not reach yet. You can buy it from your wallet; anyone can then see which address paid.</p>
       <div class="payrow quiet"><button class="linkbtn" type="button" id="buycancel">Not now</button></div></form>`;
     return `<form class="sellform buyform" id="buyform" novalidate>
       ${head}
-      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? LOCK : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
+      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? SHIELD : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <p class="tonote" id="ctonote" aria-live="polite"></p>
@@ -1477,7 +1479,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const b = (y, t, path) => `<button class="cm-s" type="button" ${!y ? 'data-step="" disabled' : y.bare ? `data-step-any="${esc(y.id)}"` : `data-step="${esc(y.id)}"`} aria-label="${t}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
     return `<div class="cm-steps">${b(rows[i - 1], 'The card before', 'M15 5l-7 7 7 7')}${b(rows[i + 1], 'The next card', 'M9 5l7 7-7 7')}</div>`;
   }
-  const buyPair = (id, off, L) => { const hid = privateOpen(L), w = `<button class="btn${C.priv && hid ? ' ghost' : ''}" type="button" data-pick="${esc(id)}" data-with="wallet" ${off ? 'disabled' : ''}>Buy</button>`, p = `<button class="btn${C.priv ? '' : ' ghost'}" type="button" data-pick="${esc(id)}" data-with="private" ${off ? 'disabled' : ''}>${LOCK_SM}Buy privately</button>`; return hid ? `<div class="pair">${C.priv ? p + w : w + p}</div>` : `<div class="pair one">${w}</div><p class="hint">Sold from a wallet only for now: private purchases do not reach this listing yet.</p>`; };
+  const buyPair = (id, off, L) => { const hid = privateOpen(L), w = `<button class="btn${C.priv && hid ? ' ghost' : ''}" type="button" data-pick="${esc(id)}" data-with="wallet" ${off ? 'disabled' : ''}>Buy</button>`, p = `<button class="btn${C.priv ? '' : ' ghost'}" type="button" data-pick="${esc(id)}" data-with="private" ${off ? 'disabled' : ''}>${SHIELD_SM}Buy privately</button>`; return hid ? `<div class="pair">${C.priv ? p + w : w + p}</div>` : `<div class="pair one">${w}</div><p class="hint">Sold from a wallet only for now: private purchases do not reach this listing yet.</p>`; };
   function viewListing(x) {
     const L = x.listing, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
