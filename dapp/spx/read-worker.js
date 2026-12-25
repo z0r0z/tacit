@@ -22,7 +22,7 @@ const noRoute = () => Promise.reject(new Error('The private route is not answeri
 // the chain's name -> { factory, worth }: `worth(asset, units)` adds what a slot's units are worth, where they are not an asset by themselves
 const SETUP = {
   async starfish() {
-    const [d, wm] = await Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=83a90f77')]);
+    const [d, wm] = await Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=c304c89b')]);
     const routed = walletRpcFetch(1), logsRoute = walletRpcFetch(1), rpc = jsonRpc(URLS, routed), each = URLS.map((u) => jsonRpc([u], routed));
     const ask = (to, data, block = 'latest') => [{ to, data }, block];
     wm.configureV2Wallet({
@@ -44,7 +44,7 @@ const SETUP = {
     return { factory: wm.default, worth: async () => ({}) };
   },
   async tide() {
-    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=4b89b4e6'), import('/spx/tide-lp.js?cb=82b2ddfe')]);
+    const [t, lp] = await Promise.all([import('/spx/tide.js?cb=79db29cd'), import('/spx/tide-lp.js?cb=82b2ddfe')]);
     const factory = await t.loadWallet({ address: () => null, provider: () => null }), slots = lp.slotsOf(t.TIDE), sel = await t.selectors(), c = t.chainOf();
     return { factory, worth: async (asset, units) => {
       const slot = slots[asset];

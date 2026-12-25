@@ -709,7 +709,7 @@ test('damaged original withdrawal gives a readable refusal before consent', asyn
 });
 
 for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replacement spent', 'late acceptance',
-  'missing', 'evicted', 'valid missing', 'active refresh', 'landed first', 'reload', 'refusal', 'no id', 'timeout', 'late receipt']) {
+  'missing', 'evicted', 'retry refused', 'valid missing', 'active refresh', 'landed first', 'reload', 'refusal', 'no id', 'timeout', 'late receipt']) {
   test('repeat swap after submission: ' + mode, async () => {
     const { wallet, calls, rows, swap } = swapFixture();
     await assert.rejects(swap(), /stop before posting/);
@@ -741,7 +741,7 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
           return reply(404, {});
         }
         if (landed) return reply(200, { id: 'new1', status: 'landed' });
-        if (reload || mode === 'valid missing') return reply(404, {});
+        if (reload || mode === 'valid missing' || mode === 'retry refused') return reply(404, {});
         if (!available && ['missing', 'evicted', 'late receipt'].includes(mode)) {
           await observe();
           if (mode === 'late receipt') return reply(200, { id: 'new1', status: 'landed' });
@@ -752,6 +752,7 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
       }
       if (!url.endsWith('/spend')) return route(url, init);
       bodies.push(init.body);
+      if (bodies.length > 1 && mode === 'retry refused') return reply(400, { error: 'invalid' });
       if (bodies.length > 1) return queued();
       if (mode === 'refusal') return reply(400, { error: 'invalid' });
       if (mode === 'no id') return reply(200, {});
@@ -775,6 +776,13 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
       await assert.rejects(attempt, /may already have reached/);
     else {
       const result = await attempt;
+      if (mode === 'retry refused') {
+        assert.equal(result.receipt.retryPaused, true);
+        const saved = W.pendingRead(short).find(r => r.id === 'new1');
+        assert.equal(saved.leader, 'paused');
+        assert.equal(saved.status, 'queued');
+        await assert.rejects(swap({}, undefined, eth, 2n), /earlier spend is still landing/i);
+      }
       if (mode === 'active refresh') {
         assert.equal(concurrent.retryActive, true);
         assert.notEqual(concurrent.leader, 'paused');
@@ -793,7 +801,7 @@ for (const mode of ['503', 'lost', 'session', 'history', 'unrelated', 'replaceme
       await W.reconcilePending(reopened);
       assert.equal(W.pendingRead(short).find(r => r.id === 'new1').status, 'landed');
     }
-    assert.equal(bodies.length, ['unrelated', 'valid missing', 'active refresh'].includes(mode) ? 2 : 1);
+    assert.equal(bodies.length, ['unrelated', 'valid missing', 'active refresh', 'retry refused'].includes(mode) ? 2 : 1);
     assert.ok(bodies.every(body => body === JSON.stringify({ payload: replacement })));
     assert.equal(calls.filter(x => x === 'build').length, 1);
     assert.equal(calls.filter(x => x === 'publish').length, 1);

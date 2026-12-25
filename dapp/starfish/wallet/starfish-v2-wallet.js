@@ -1326,6 +1326,11 @@ async function waitReceipt(recordOrId, options = {}) {
           const saved = current();
           if (!saved || (record.repeatSwap && !repeatLive(short, record))) return { status: 'waiting', id };
           if (e?.status === 400) {
+            // Refusing the retry cannot rule out acceptance of the first post.
+            if (record.repeatSwap) {
+              pendingPut(short, { id, leader: 'paused' });
+              return { status: 'waiting', id, retryPaused: true };
+            }
             if (short) keepRefused(short, saved, e);
             return { status: 'refused', id, error: String(e.nodeReason || e.message || '').slice(0, 240) };
           }
