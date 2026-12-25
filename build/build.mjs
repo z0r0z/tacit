@@ -458,10 +458,10 @@ function tidePartBodyOf(text, slug, dir = slug, css = `${slug}.css`) {
 // (pepe/pepe.css) and a mark on <html>. The front page's module draws the Tide Pool's PEPE/ETH slot in it (#pepe-hold) and its styles hide the V1 tile.
 // It is made after the tokens of index.html are final, and `--verify-only` fails when it is not what this makes.
 const PEPE_PAGE = {
-  slug: 'pepe', title: 'tacit PEPE', card: 'https://tacit.finance/pepe/card.jpg', theme: '#E6E6E4',
+  slug: 'pepe', title: 'tacit PEPE', card: 'https://tacit.finance/pepe/card.jpg',
   desc: 'PEPE, privately: enter the Tide Pool with ETH or $PEPE, earn while it sits there, and exit to either.',
 };
-function partPageOf(text, { slug, dir = slug, css = `${slug}.css`, title, card, theme, desc }) {
+function partPageOf(text, { slug, dir = slug, css = `${slug}.css`, title, card, desc }) {
   const swaps = [
     ['<html lang="en">', `<html lang="en" data-page="${slug}">`],
     ['<title>tacit defi</title>', `<title>${title}</title>`],
@@ -469,7 +469,6 @@ function partPageOf(text, { slug, dir = slug, css = `${slug}.css`, title, card, 
     ['<meta property="og:url" content="https://tacit.finance/">', `<meta property="og:url" content="https://tacit.finance/${dir}/">`],
     ['<meta property="og:title" content="tacit defi">', `<meta property="og:title" content="${title}">`],
     ['<meta property="og:image" content="https://tacit.finance/tacit-card.png">', `<meta property="og:image" content="${card}">`],
-    ['<meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">', `<meta name="theme-color" content="${theme}" media="(prefers-color-scheme: light)">`],
   ];
   for (const [a, b] of swaps) {
     if (text.split(a).length !== 2) throw new Error(`index.html has no single ${a}: update partPageOf in build/build.mjs`);
@@ -492,7 +491,7 @@ function pepePage(write) {
 // its own styles (tac/tide/tide.css) and the mark data-page="tac-tide" on <html>. The front page's module draws the Tide Pool's TAC/ETH slot (slot 4, liquidity of Tacit's
 // Precision pool) in it (#tac-tide-hold). It sits under /tac/ (TAC's own page, which the router tells apart by its whole path). `--verify-only` fails when it is not what this makes.
 const TAC_TIDE_PAGE = {
-  slug: 'tac-tide', dir: 'tac/tide', css: 'tide.css', title: 'tacit TAC Tide Pool', card: 'https://tacit.finance/tacit-card.png', theme: '#E6E6E4',
+  slug: 'tac-tide', dir: 'tac/tide', css: 'tide.css', title: 'tacit TAC Tide Pool', card: 'https://tacit.finance/tacit-card.png',
   desc: 'TAC/ETH liquidity, privately: enter the Tide Pool with ETH, TAC or LP, earn on every spend and exit, and exit to any of them.',
 };
 function tacTidePage(write) {

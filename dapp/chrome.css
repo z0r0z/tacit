@@ -8,6 +8,22 @@ header.top { position: relative; z-index: 30; container: top / inline-size; }
 header.top { padding-top: 22px; padding-bottom: 8px; }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* the side menu's place, kept from the first paint on a wide screen (/side-early.js says its width before the page is drawn; the front page, the pages made from
+   it and /rewards/ keep the place their own way). chrome.js draws the menu a moment later: without this the whole page jumped right when it came, and up where the header holds no button.
+   The header is laid out here exactly as the menu's own sheet lays it out (sidebar.css, :root[data-sidebar]), so nothing moves when that sheet takes over;
+   220px and 64px are that sheet's --ts-expanded and its rail. Change the two together. */
+@media (min-width: 960px) {
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) { padding-left: 220px; }
+  :root[data-room="icon"]:not([data-sidebar], [data-menu="top"]) { padding-left: 64px; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .brand,
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .sn > :not(.sa) { display: none !important; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .sn { flex: none; min-width: 0; width: auto; margin-left: auto; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top .top-r { flex: 1; min-width: 0; }
+  :root[data-room]:not([data-sidebar], [data-menu="top"]) header.top { width: 100%; margin-inline: auto; }
+  /* beside the side menu the header holds only a page's own buttons, and is as tall with none as with one: a button a script adds a moment later (Connect)
+     pushed the page down by its height, and a page without one began 40px higher than its neighbours */
+  :root:is([data-room], [data-sidebar]):not([data-menu="top"]) header.top .top-r { min-height: 40px; }
+}
 
 /* the sections: six in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
    the sections are the bar at the foot of the window */
