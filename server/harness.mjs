@@ -278,9 +278,13 @@ export function toWebRequest(nodeReq, env, body = null) {
   return new Request(url, init);
 }
 
-export async function writeWebResponse(resp, nodeRes) {
+// Three CORS headers are read by a browser only on the answer to a preflight (OPTIONS): the methods and headers that may be asked for, and how long that holds.
+// On any other answer nothing reads them: about 130 bytes on every response, which for the two-byte answer to a poll is a fifth of what is sent.
+// `preflight: false` leaves them off (the origin, the exposed headers and Vary stay); CORS_FULL_HEADERS=1 keeps them on everything.
+const PREFLIGHT_ONLY = new Set(['access-control-allow-methods', 'access-control-allow-headers', 'access-control-max-age']);
+export async function writeWebResponse(resp, nodeRes, { preflight = true } = {}) {
   const headers = {};
-  for (const [k, v] of resp.headers) headers[k] = v;
+  for (const [k, v] of resp.headers) { if (!preflight && PREFLIGHT_ONLY.has(k)) continue; headers[k] = v; }
   nodeRes.writeHead(resp.status, headers);
   if (!resp.body) { nodeRes.end(); return; }
   // pipeline destroys both ends on either side's failure — a client abort
@@ -362,6 +366,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
   const guard = makeGuard({ env: { ...process.env, ...env } });
   // Anonymous writes that grow the database are refused as it nears its disk (server/disk-guard.mjs); DISK_GUARD=off removes it.
   const disk = makeDiskGuard({ env: { ...process.env, ...env }, size: () => driver.databaseSize?.() ?? null, sweep: () => driver.sweepExpired?.() ?? 0 });
+  const fullCors = String(env.CORS_FULL_HEADERS ?? process.env.CORS_FULL_HEADERS ?? '') === '1';
   // An idle poll of the prover fleet is kept open and asked again here rather than by its machine (server/claim-hold.mjs); off unless CLAIM_HOLD_MS is set.
   const holds = makeClaimHold({ env: { ...process.env, ...env }, mark: markIn(driver), log: (m) => console.log(`[claim-hold] ${m}`) });
   // The health check must answer inside the platform's five seconds even when the loop is busy, so the storage probe runs at most every five seconds in the
@@ -483,7 +488,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           console.warn(`[req-mem] ${nodeReq.method} ${logPath(nodeReq.url)} +${mb(after - before)}MB heap -> ${mb(after)}MB`);
         }
       }
-      await writeWebResponse(resp, nodeRes);
+      await writeWebResponse(resp, nodeRes, { preflight: nodeReq.method === 'OPTIONS' || fullCors });
     } catch (e) {
       // The client went away mid-response (tab closed, a proxy timeout) — Node can no longer pipe into
       // the socket. Routine under any concurrent load, not a handler bug; nothing to write back to either.

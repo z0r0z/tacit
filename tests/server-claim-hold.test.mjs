@@ -353,6 +353,24 @@ await test('the same for a held poll\'s body, which is read whole before the wor
   await s.close();
 });
 
+await test('the three CORS headers only a preflight answer needs are left off every other answer, and kept on OPTIONS; the origin, the exposed headers and Vary stay', async () => {
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, GET, DELETE, OPTIONS', 'access-control-allow-headers': 'Content-Type', 'access-control-expose-headers': 'Retry-After', 'access-control-max-age': '86400', vary: 'Origin', 'content-type': 'application/json' };
+  const give = (ask) => new Response(ask.path === '/pre' ? null : '{"ok":true}', { status: ask.path === '/pre' ? 204 : 200, headers: cors });
+  const s = await serve({ CLAIM_HOLD_MS: '0' }); s.w.give = give;
+  for (const [method, path] of [['GET', '/assets/x'], ['POST', '/prover/community/claim'], ['POST', '/confidential/submit']]) {
+    const r = await fetch(`${s.base}${path}`, { method, ...(method === 'POST' ? { body: '{}' } : {}) });
+    assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true });
+    assert.deepEqual([r.headers.get('access-control-allow-methods'), r.headers.get('access-control-allow-headers'), r.headers.get('access-control-max-age')], [null, null, null], `${method} ${path}`);
+    assert.deepEqual([r.headers.get('access-control-allow-origin'), r.headers.get('access-control-expose-headers'), r.headers.get('vary'), r.headers.get('content-type')], ['*', 'Retry-After', 'Origin', 'application/json']);
+  }
+  const pre = await fetch(`${s.base}/pre`, { method: 'OPTIONS' });
+  assert.deepEqual([pre.status, pre.headers.get('access-control-allow-methods'), pre.headers.get('access-control-allow-headers'), pre.headers.get('access-control-max-age'), pre.headers.get('access-control-allow-origin')], [204, 'POST, GET, DELETE, OPTIONS', 'Content-Type', '86400', '*']);
+  await s.close();
+  const full = await serve({ CLAIM_HOLD_MS: '0', CORS_FULL_HEADERS: '1' }); full.w.give = give;
+  const r = await fetch(`${full.base}/assets/x`); assert.equal(r.headers.get('access-control-allow-methods'), 'POST, GET, DELETE, OPTIONS'); assert.equal(r.headers.get('access-control-max-age'), '86400');
+  await full.close();
+});
+
 await test('an idle connection is kept for two minutes, longer than the platform\'s proxy keeps it; KEEP_ALIVE_MS sets it and 0 leaves Node\'s own', async () => {
   const a = await serve(); assert.equal(a.server.keepAliveTimeout, 120_000); assert.ok(a.server.headersTimeout > 120_000); await a.close();
   const b = await serve({ KEEP_ALIVE_MS: '30000' }); assert.equal(b.server.keepAliveTimeout, 30_000); assert.ok(b.server.headersTimeout >= 31_000); await b.close();
