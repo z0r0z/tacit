@@ -30,6 +30,10 @@ export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
 // OpenRarity ranks (as OpenSea ranks cards: 1 is the rarest), worked out by tacit-api from each card's own traits; Zombis, Zorgified and zOrgz ranked apart
 export const RARITY_API = 'https://api.tacit.finance/nft/rarity';
 export const RARITY_GROUPS = ['zombi', 'zorgified', 'zorgz', 'milady'];
+// The groups whose every card can be looked through, not only the ones for sale: their rank table names every card there is, and their pictures are on chain (a zOrg's is
+// drawn from its number). Milady Maker is left out: its pictures are made small by our server from the collection's own, one at a time, which a walk through ten thousand
+// would ask of it ten thousand times.
+export const GALLERY_GROUPS = ['zombi', 'zorgified', 'zorgz'];
 // rank r of n as a share (smaller is rarer), comparable across groups for sorting; Infinity when not ranked
 export const rarityShare = (r, n) => (r > 0 && n > 0 ? r / n : Infinity);
 export const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1';
@@ -136,7 +140,7 @@ export const LISTING_FIELDS_V2 = [...LISTING_FIELDS, ['feeBps', 'uint16'], ['roy
 export const listingVersion = (l) => (l && l.royaltyBps !== undefined && l.royaltyBps !== null ? '2' : '1');
 // The shops a private purchase (from shielded tETH, or TAC on the Tacit chain) can be made at, by their listings' version: the ones the settle relay hands cards over for. The page offers
 // the private ways on their listings alone, so nobody opens a purchase the relay cannot finish.
-export const PRIVATE_VERSIONS = ['1'];
+export const PRIVATE_VERSIONS = ['1', '2'];
 export const privateOpen = (l) => PRIVATE_VERSIONS.includes(listingVersion(l));
 export const NEW_LISTINGS_PRIVATE = PRIVATE_VERSIONS.includes(SELL_BOARD?.version);
 export const fieldsOf = (version) => (String(version) === '2' ? LISTING_FIELDS_V2 : LISTING_FIELDS);

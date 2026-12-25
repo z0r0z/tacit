@@ -5,13 +5,13 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=c03c93bb';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=b84494a0';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=7657d150';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=221411b0';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=6046b8c7';
-import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf } from '/shop/book-core.js?cb=f5d27e9a';
+import { mountMarket } from '/shop/market.js?cb=347eed53';
+import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf, wholeRows } from '/shop/book-core.js?cb=ad0114f0';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -30,10 +30,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
   const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, offer: null, offerNote: '', sellTo: null, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
-    // the tab's view: which part of it is shown, what narrows the shelf, how many tiles are drawn, and which side a purchase opens on ('wallet' or 'private'; `priv` is the choice kept)
-    pane: 'items', q: '', pay: 'any', traits: {}, facets: new Set(), room: 40, filt: false, side: null, priv: false, step: 0, head: null, own: {}, bookCur: null, bookNear: true, feed: 'all', feedRoom: 24, colSales: {}, colAt: {},
+    // the tab's view: which part of it is shown, what narrows the shelf, how many tiles are drawn, and which side a purchase opens on ('wallet' or 'private'; `priv` is the choice kept).
+    // `whole`: every card of the collection is shown, not only those for sale (`wantWhole` is what was asked for, kept while a collection that cannot is looked at); `size`: the tiles'
+    pane: 'items', whole: false, wantWhole: false, size: 'm', ranksBad: {}, q: '', pay: 'any', traits: {}, facets: new Set(), room: 40, filt: false, side: null, priv: false, step: 0, head: null, own: {}, bookCur: null, bookNear: true, feed: 'all', feedRoom: 24, colSales: {}, colAt: {},
     req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false }, rates: {} };
   try { C.priv = localStorage.getItem('tacit-shop-private') === '1'; } catch { /* shut: from the wallet, as before */ }
+  try { const z = localStorage.getItem('tacit-shop-size'); if (z === 'l' || z === 's') C.size = z; } catch { /* the usual size */ }
   const SUB = { addresses: 'Addresses that start with zeros, for TAC. Each comes as a token you can use, once, to deploy any contract to that address on Ethereum.',
     cards: 'Buy and sell NFTs with TAC or ETH, straight from the seller. Or pay privately from your shielded balance, and nobody can tie the purchase to it.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
@@ -65,7 +67,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   });
   // ── where the page is, and its address ──
   // #addresses is the vanity shelf; the NFTs tab's own places are a collection (#zombi), its order book or activity (#zombi/book), this wallet's cards (#yours) and a card's page
-  // (#zombi/884), so any of them can be linked to and the Back button closes a card (shop/book-core.js routeOf and hashOf).
+  // (#zombi/884), so any of them can be linked to and the Back button closes a card (shop/book-core.js routeOf and hashOf). #zombi/all is every card of a collection.
   const KIND_KEYS = KINDS.map(([k]) => k), here = () => location.pathname + location.search;
   const tabOfHash = () => (/^#(addresses|vanity|address)$/i.test(location.hash) ? 'addresses' : 'cards');
   function show(tab, push = true) {
@@ -87,7 +89,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (tab !== 'cards') { show(tab, false); return; }
     const r = routeOf(location.hash, KIND_KEYS), col = r.id !== null ? colOfKind(r.kind) : null;
     if (r.id === null && C.view && !C.busy) { C.view = null; C.pick = null; }
-    if (!C.view || col) { if (r.kind !== C.kind) { C.traits = {}; C.facets.clear(); } if (r.kind !== C.kind || r.pane !== C.pane) C.room = STEP; C.kind = r.kind; C.pane = r.pane; }
+    if (!C.view || col) { if (r.id === null) C.wantWhole = r.whole; const whole = C.wantWhole && canWhole(r.kind); if (r.kind !== C.kind) { C.traits = {}; C.facets.clear(); } if (r.kind !== C.kind || r.pane !== C.pane || whole !== C.whole) C.room = STEP; C.kind = r.kind; C.pane = r.pane; C.whole = whole; }
     show('cards', false);
     if (C.pane === 'book' && C.kind !== 'all') book();
     if (col) openAny(col.address, r.id, 'keep');
@@ -648,7 +650,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!want.length || Date.now() - C.ranksAt < 10 * 60e3) return;
     C.ranksAt = Date.now();
     await Promise.all(want.map(async (g) => {
-      try { const j = await (await fetch(`${RARITY_API}?group=${g}`, { signal: AbortSignal.timeout(10000) })).json(); if (j?.ok && j.ranks) C.ranks[g] = { n: Number(j.n), ranks: j.ranks }; } catch { /* the shelf shows without ranks */ }
+      try { const j = await (await fetch(`${RARITY_API}?group=${g}`, { signal: AbortSignal.timeout(10000) })).json(); if (j?.ok && j.ranks) { C.ranks[g] = { n: Number(j.n), ranks: j.ranks }; delete C.ranksBad[g]; } else C.ranksBad[g] = true; } catch { C.ranksBad[g] = true; /* the shelf shows without ranks */ }
     }));
     render(); renderMine();
   }
@@ -673,15 +675,22 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const transmutedLine = (collection, id) => (isTransmuted(collection, id) ? '<p class="cm-meta cm-transmuted">Already transmuted into a Zorgified Zombi — it can never be used for one again.</p>' : '');
 
   // ── art: each card's own tokenURI, read once and kept ──
-  const artQueue = []; let artBusy = 0;
-  function wantArt(collection, id) {
-    const k = keyOf(collection, id);
-    if (art.has(k)) return;
+  // `first`: wanted now (a card's page, the viewer), ahead of the tiles waiting. `lite`: the picture alone will do (a tile): a zOrg's is drawn here from its number, so a
+  // tile of one asks nothing of anyone, and its traits and story are read when something shows them (its page, the viewer, a filter, a word typed).
+  const artQueue = [], artFirst = []; let artBusy = 0, manyBusy = 0, manyFails = 0;
+  function wantArt(collection, id, { first = false, lite = false } = {}) {
+    const k = keyOf(collection, id), had = art.get(k), drawn = had && had !== 'wait' && had.partial;
+    if (had !== undefined && !(drawn && !had.asked && !lite)) {
+      if (first && had === 'wait') { const i = artQueue.findIndex((x) => x.k === k); if (i >= 0) { artFirst.push(artQueue.splice(i, 1)[0]); pumpArt(); } }
+      return;
+    }
     if (sameAddress(collection, VANITY_MARKET)) { art.set(k, 'wait'); vanityArt(collection, id, k); paintArt(k); return; }
-    // a zOrg's picture is a function of its id: drawn here at once, with no network; its traits and story come from the server for the card's page
-    if (sameAddress(collection, COLLECTIONS[1].address)) { try { art.set(k, { image: `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(id), 256))}`, name: null, description: null, attributes: [], partial: true }); } catch { art.set(k, 'wait'); } }
-    else art.set(k, 'wait');
-    artQueue.push({ collection, id, k }); pumpArt(); paintArt(k);
+    if (drawn) had.asked = true;
+    else if (sameAddress(collection, COLLECTIONS[1].address)) {
+      try { art.set(k, { image: `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(id), 256))}`, name: null, description: null, attributes: [], partial: true, asked: !lite }); } catch { art.set(k, 'wait'); }
+      if (lite && art.get(k) !== 'wait') { paintArt(k); return; }
+    } else art.set(k, 'wait');
+    (first ? artFirst : artQueue).push({ collection, id, k }); pumpArt(); paintArt(k);
   }
   // A vanity token's card: its nonce and address are read from the market (two eth_calls), the picture is drawn from the address here, no server. A token the market does not know
   // (burned, or never minted) is a card with no art.
@@ -700,25 +709,61 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     } catch { art.set(k, null); }
     paintArt(k); renderSoon();
   }
+  // The server reads a card for a visitor a card at a time and counts them (worker/src/index.js /nft/art: forty at once, then one every second and a half), which suits a
+  // shelf and not a walk through a whole collection. The page keeps the same count: while it has reads left a card is asked of the server (the browser keeps the answer for a
+  // day, so the shelf of a second visit asks nothing), and past that the cards waiting are read from their own contract, sixteen in one call.
+  let apiLeft = 36, apiAt = Date.now();
+  const apiTake = () => { const now = Date.now(), back = Math.floor((now - apiAt) / 1500); if (back > 0) { apiLeft = Math.min(36, apiLeft + back); apiAt = now; } if (apiLeft <= 0) return false; apiLeft--; return true; };
   // a card's metadata from the server (read once from the contract, cached for a day, the same for everyone): undefined when it did not answer, and the card's own contract is asked
   async function metaFromApi(collection, id) {
+    const t0 = Date.now();
     try {
-      const j = await (await fetch(`${ART_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(10000) })).json();
+      const r = await fetch(`${ART_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(10000) });
+      if (r.status === 429) apiLeft = 0;                                    // the server's own count ran out first: the contract is asked from here on
+      const j = await r.json();
+      if (Date.now() - t0 < 30 && apiLeft < 36) apiLeft++;                  // (the browser had it: nothing was asked of the server)
       if (j?.ok && /^data:image\/(svg\+xml|png|gif|webp)[;,]/.test(j.image || '')) return { image: j.image, name: j.name ?? null, description: j.description ?? null, attributes: Array.isArray(j.attributes) ? j.attributes.slice(0, 24) : [] };
     } catch { /* the contract is asked below */ }
     return undefined;
   }
+  // what a read brought: kept, shown where the card's picture stands, and told to whatever was waiting on it
+  function artHere(x, m) {
+    // a read that failed is forgotten (a zOrg keeps its drawn picture, and may be asked again), so the next drawing asks again; a card with no art is kept as none
+    if (m === undefined) { const had = art.get(x.k); if (had && had !== 'wait' && had.partial) had.asked = false; else art.delete(x.k); } else art.set(x.k, m);
+    paintArt(x.k);
+    if (C.view?.card && keyOf(C.view.card.c, C.view.card.t) === x.k) renderModal();
+    VW?.touch();
+    // a picture that brings a name (.wei, .gwei), or traits something on the page is waiting for: the shelf, once for all that arrive together
+    if (m && (C.filt || wordy() || ['wns', 'gns'].includes(kindOf(x.collection, x.id)))) renderSoon();
+  }
+  const fromChain = (x) => call(x.collection, tokenURIData(x.id)).then((r) => parseTokenUri(decodeString(r)), () => undefined);
+  const readOne = (x, api = true) => (api ? metaFromApi(x.collection, x.id) : Promise.resolve(undefined)).then((m) => m ?? fromChain(x)).then((m) => { artBusy--; artHere(x, m); pumpArt(); });
+  // sixteen cards of one collection in one call (Multicall3): each answer is the card's own tokenURI, as a read of one gives it. A call that fails sends its cards back to be
+  // read one by one, and after two such the page stops trying (a node that will not run so much in one call).
+  async function readMany(list) {
+    let out = null;
+    try { out = decodeBatch(await call(MULTICALL3, encodeBatch(list.map((x) => ({ to: x.collection, data: tokenURIData(x.id) })))), list.length); manyFails = 0; } catch { manyFails++; }
+    artBusy--; manyBusy--;
+    list.forEach((x, i) => {
+      if (!out) { artQueue.unshift(x); return; }
+      let m;
+      try { m = out[i] ? parseTokenUri(decodeString(out[i])) : null; } catch { m = undefined; }
+      artHere(x, m);
+    });
+    pumpArt();
+  }
+  // the placeholders on the screen, or close below it: their cards are read before the ones further down
+  const artInView = () => { const vis = new Set(), h = window.innerHeight || 800; for (const el of document.querySelectorAll('#cards div.art.wait[data-art], #mine div.art.wait[data-art]')) { const r = el.getBoundingClientRect(); if (r.width && r.bottom > -200 && r.top < h + 500) vis.add(el.dataset.art); } return vis; };
   function pumpArt() {
-    while (artBusy < 10 && artQueue.length) {
-      const { collection, id, k } = MK.nextArt(artQueue); artBusy++;   // on-screen pictures first
-      metaFromApi(collection, id).then((m) => m ?? call(collection, tokenURIData(id)).then((r) => parseTokenUri(decodeString(r)), () => undefined)).then((m) => {
-        // a read that failed is forgotten (a zOrg keeps its drawn picture), so the next drawing asks again; a card with no art is kept as none
-        if (m === undefined) { if (!art.get(k)?.partial) art.delete(k); } else art.set(k, m);
-        artBusy--; paintArt(k); pumpArt();
-        if (C.view?.card && keyOf(C.view.card.c, C.view.card.t) === k) renderModal();
-        // a picture that brings a name (.wei, .gwei), or traits something on the page is waiting for: the shelf, once for all that arrive together
-        if (m && (C.filt || wordy() || ['wns', 'gns'].includes(kindOf(collection, id)))) renderSoon();
-      });
+    while (artBusy < 10 && (artFirst.length || artQueue.length)) {
+      if (artFirst.length) { artBusy++; readOne(artFirst.shift()); continue; }
+      const many = manyFails < 2 && artQueue.length >= 6;
+      if (!many || apiTake()) { artBusy++; readOne(MK.nextArt(artQueue)); continue; }
+      if (manyBusy >= 3) break;                                              // (three such calls at a time: forty-eight cards on their way)
+      const vis = artInView(), first = artQueue.splice(Math.max(0, artQueue.findIndex((x) => vis.has(x.k))), 1)[0], list = [first];
+      for (const on of [true, false]) for (let i = 0; i < artQueue.length && list.length < 16; i++) { const x = artQueue[i]; if (vis.has(x.k) === on && sameAddress(x.collection, first.collection)) { list.push(x); artQueue.splice(i--, 1); } }
+      artBusy++; manyBusy++;
+      if (list.length > 1) readMany(list); else { manyBusy--; readOne(first, false); }
     }
   }
   // A card's art arrives into its skeleton: the placeholder is swapped for the image in place (nothing else is redrawn), and the image fades in once decoded.
@@ -747,7 +792,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   let artSeen = null, artWatching = false;
   function watchArt() {
     artWatching = false;
-    const want = (el) => { const k = el.dataset.art, i = k.lastIndexOf(':'); wantArt(k.slice(0, i), BigInt(k.slice(i + 1))); };
+    const want = (el) => { const k = el.dataset.art, i = k.lastIndexOf(':'); wantArt(k.slice(0, i), BigInt(k.slice(i + 1)), { lite: !el.closest('#cmodal, .gv') }); };
     const waiting = [...document.querySelectorAll('div.art.wait[data-art]')].filter((el) => !el.closest('.kcthumb'));
     if (!('IntersectionObserver' in window)) return waiting.forEach(want);
     artSeen?.disconnect();
@@ -839,6 +884,33 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return sortBy(list, C.sort, { share: shareOf });
   }
 
+  // ── the whole of a collection ──
+  // Every card of the collection chosen, not only the ones for sale, for the groups whose rank table names every card and whose pictures are on chain (cards.js GALLERY_GROUPS).
+  // The table is the list of the cards: until it is read the shelf shows what is for sale. A card for sale is its listing, as always; any other is a bare row that opens the
+  // card's own page (who holds it, what it sold for, an offer for it). A filter is about what is for sale (a card's traits come with its picture, and nobody's are read by the
+  // thousand), so with one picked only those are shown; what is typed finds a bare card by its number or its name.
+  const canWhole = (k = C.kind) => GALLERY_GROUPS.includes(k);
+  const wholeNow = () => C.whole && C.pane === 'items' && canWhole() && !!C.ranks[C.kind] && !picked();
+  const wholeKeep = {};
+  function itemRows() {
+    const rows = shelfRows();
+    if (!wholeNow()) return rows;
+    const g = C.ranks[C.kind], col = colOfKind(C.kind), q = C.q.trim();
+    g.ids ||= Object.keys(g.ranks);
+    let ids = g.ids;
+    if (q) {
+      const onSale = new Set(filterCards(C.list, C.kind).map((x) => String(x.listing.tokenId))), label = `${col.name} ${kindName(C.kind)}`;
+      ids = ids.filter((n) => !onSale.has(n) && searchHit(q, { name: cardName(col.address, n), id: n, collection: label }));
+    }
+    return wholeRows(ids, rows, { c: col.address, how: C.sort, rank: (n) => (g.ranks[n] ? Number(g.ranks[n]) : null), keep: (wholeKeep[C.kind] ||= new Map()) });
+  }
+  // a row of the shelf, a bare card or one of this wallet's own, as the card it is and by its key
+  const rowCard = (r) => (r.bare ? { c: r.c, t: BigInt(r.t) } : r.listing ? { c: r.listing.collection, t: BigInt(r.listing.tokenId) } : { c: r.collection, t: BigInt(r.tokenId) });
+  const rowKey = (r) => (r.bare ? r.id : r.listing ? keyOf(r.listing.collection, r.listing.tokenId) : keyOf(r.collection, r.tokenId));
+  const listingOf = (c, t) => C.list.find((y) => sameAddress(y.listing.collection, c) && y.listing.tokenId === BigInt(t)) || null;
+  let mineOf = null, mineKeys = new Set();
+  const isMine = (k) => { if (mineOf !== C.mine) { mineOf = C.mine; mineKeys = new Set(Array.isArray(C.mine) ? C.mine.map((m) => keyOf(m.collection, m.tokenId)) : []); } return mineKeys.has(k); };
+
   // The collections, on one line to scroll: All, then each with cards for sale (most first), then the empty ones in the page's own order. Nothing is hidden: a collection with none is
   // still there to pick, just not in the way.
   function drawRail() {
@@ -855,10 +927,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
 
   // The views of what is chosen (its cards, its order book, what happened) and this wallet's own cards; beside them, how a purchase is paid for by default
-  const LOCK_SM = '<svg class="lk" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  // the mark of what is paid privately: a shield with a tick (the front page's own mark for what is private), which reads as kept safe and working
+  const SHIELD_D = '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/>', SHIELD_TICK = '<path d="M9 12l2.2 2.2L15.5 10"/>';
+  const SHIELD_SM = `<svg class="shd" viewBox="0 0 24 24" aria-hidden="true">${SHIELD_D}${SHIELD_TICK}</svg>`;
   function drawNav(n) {
     const mine = W.account && Array.isArray(C.mine) ? C.mine.length : null;
-    const tab = (k, t, c) => `<button type="button" role="tab" data-pane="${k}" aria-selected="${C.pane === k}">${t}${c === null ? '' : ` <small>${c}</small>`}</button>`;
+    const tab = (k, t, c) => `<button type="button" role="tab" data-pane="${k}" aria-selected="${C.pane === k}">${t}${c === null ? '' : ` <small>${Number(c).toLocaleString('en-US')}</small>`}</button>`;
     put(part('cnav').querySelector('.panes'), tab('items', 'Items', n) + tab('book', 'Order book', null) + tab('activity', 'Activity', null) + tab('yours', 'Your NFTs', mine));
     const sw = $('#cpriv'); if (sw && sw.checked !== C.priv) sw.checked = C.priv;
     const tools = part('ctools'), k = picked(), b = $('#cfbtn');
@@ -866,6 +940,19 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (b) { b.setAttribute('aria-expanded', String(C.filt)); const had = b.querySelector('small'); if (k && !had) b.append(Object.assign(document.createElement('small'), { textContent: k })); else if (had) { if (k) had.textContent = k; else had.remove(); } }
     const s = $('#csort'); if (s && s.value !== C.sort) s.value = C.sort;
     const q = $('#cq'); if (q && q !== document.activeElement && q.value !== C.q) q.value = C.q;
+    if (q && cardsEl.clientWidth && (cardsEl.clientWidth <= 560) !== (q.placeholder === 'Search')) q.placeholder = cardsEl.clientWidth <= 560 ? 'Search' : 'Number, name or trait';      // (a phone's field has room for a word)
+    // which cards: the ones for sale, or every card of the collection, where the page can show them all (changed in place, so the button pressed keeps the keyboard)
+    const sc = $('#cscope');
+    if (sc) {
+      sc.hidden = !canWhole();
+      if (!sc.hidden) {
+        if (!sc.firstChild) sc.innerHTML = '<button type="button" data-scope="sale">For sale <small></small></button><button type="button" data-scope="all">All <small></small></button>';
+        const g = C.ranks[C.kind], set = (el, on, text) => { el.setAttribute('aria-pressed', String(on)); const n = el.querySelector('small'); if (n.textContent !== text) n.textContent = text; };
+        set(sc.children[0], !C.whole, String(filterCards(C.list, C.kind).length)); set(sc.children[1], C.whole, g ? g.n.toLocaleString('en-US') : '');
+      }
+    }
+    for (const x of $('#csize')?.children || []) x.setAttribute('aria-pressed', String(x.dataset.size === C.size));
+    const sh = $('#cshow'); if (sh) sh.disabled = !n;
   }
 
   // The filters: what a card is priced in, and its traits. The traits of a collection are read with its cards' pictures; opening the filters reads the ones not on screen yet.
@@ -888,7 +975,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function drawTiles(ul, rows) {
     let at = ul.firstElementChild;
     for (const x of rows) {
-      const html = tile(x);
+      const html = x.bare ? bareTile(x) : tile(x);
       let t = tiles.get(x.id);
       if (!t || t.html !== html) {
         const li = fromHtml(inked(html)), old = t?.li, pic = old?.querySelector('img.art'), slot = li.querySelector('.art');
@@ -900,15 +987,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       }
       if (at === t.li) at = at.nextElementSibling; else ul.insertBefore(t.li, at);
     }
-    while (at) { const n = at.nextElementSibling; at.remove(); at = n; }
+    while (at) { const n = at.nextElementSibling; if (at.classList.contains('bare')) tiles.delete(at.dataset.id); at.remove(); at = n; }      // (a bare card's tile is made again if it comes back: thousands are not kept)
   }
   // Forty tiles at a time: the next forty are added as the end of the list comes near the window (or when its button is pressed), so a long shelf costs what is looked at
+  // (three times as many of the small ones, which fill a window sooner)
   let moreSeen = null;
+  const moreStep = () => (C.size === 's' ? 3 * STEP : STEP), sizeCls = () => `cards${C.size === 'm' ? '' : ` sz-${C.size}`}`;
   function drawItems(el, rows) {
     let ul = el.querySelector(':scope > ul.cards');
     if (!ul || ul.classList.contains('sk')) { el.innerHTML = '<div class="chint"></div><ul class="cards"></ul><div class="cempty"></div><div class="cmore"></div><div class="cn"></div>'; ul = el.querySelector('ul.cards'); }
-    const upTo = rows.slice(0, C.room), left = rows.length - upTo.length;
-    put(el.querySelector('.chint'), floorLine());
+    if (ul.className !== sizeCls()) ul.className = sizeCls();
+    const upTo = rows.slice(0, C.room), left = rows.length - upTo.length, asked = C.whole && canWhole();
+    // the whole collection was asked for and is not what is shown: its list is still being read, or a filter is picked
+    const wholeSays = !asked || wholeNow() ? '' : !C.ranks[C.kind] ? `<p class="hint" role="status">${C.ranksBad[C.kind] ? 'The whole collection could not be read just now: these are the ones for sale.' : 'Reading the whole collection…'}</p>`
+      : '<p class="hint">Filters look at what is for sale. <button class="linkbtn" type="button" data-clear="1">Clear them</button> to see every card.</p>';
+    put(el.querySelector('.chint'), wholeSays + floorLine());
     drawTiles(ul, upTo);
     ul.hidden = !rows.length;
     const q = C.q.trim(), num = /^#?(\d{1,9})$/.exec(q)?.[1], col = colOfKind(C.kind);
@@ -916,9 +1009,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       : q || picked() ? `<p><b>${num && col ? `${esc(col.name)} #${num} is not for sale.` : 'Nothing matches that.'}</b></p>${num && col && scanned(col.address) ? `<button class="btn ghost" type="button" data-any="${esc(col.address)}:${num}">See the card, and offer for it</button>` : ''}<button class="linkbtn" type="button" data-clear="1">Clear the search and filters</button>`
       : `<p><b>None of these for sale right now.</b></p>${col && isOpen(col.address) ? `<button class="btn ghost" type="button" data-offer-floor="${esc(col.address)}">Make an offer for any ${esc(col.name)} card</button>` : ''}`}</div>`);
     const m = el.querySelector('.cmore');
-    if (put(m, left > 0 ? `<button class="btn ghost" type="button" data-more="1">Show more <small>${left} left</small></button>` : '') && left > 0 && 'IntersectionObserver' in window) {
+    if (put(m, left > 0 ? `<button class="btn ghost" type="button" data-more="1">Show more <small>${left.toLocaleString('en-US')} left</small></button>` : '') && left > 0 && 'IntersectionObserver' in window) {
       moreSeen?.disconnect();
-      moreSeen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { moreSeen.disconnect(); C.room += STEP; render(); } }, { rootMargin: '900px 0px' });
+      moreSeen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { moreSeen.disconnect(); C.room += moreStep(); render(); } }, { rootMargin: '900px 0px' });
       moreSeen.observe(m);
     }
     // a note about a card that is not on the page (it just sold, or is further down) is said under the list
@@ -927,9 +1020,61 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   const scanned = (c) => COLLECTIONS.some((x) => sameAddress(x.address, c));
 
+  // ── the viewer (shop/viewer.js, loaded when it is first opened): a card's picture as large as the window allows, the others of the shelf a key or a swipe away ──
+  let VW = null, viewerP = null;
+  // what the viewer's label says of a card: its name and collection, its rank, its traits (null while they are on their way), and its price when it is for sale here
+  function viewerWords({ c, t }) {
+    const k = keyOf(c, t), kind = kindOf(c, t), r = rankOf(c, t), m = art.get(k), L = listingOf(c, t)?.listing, own = L ? sameAddress(L.seller, W.account) : isMine(k);
+    const traits = m === undefined || m === 'wait' || m?.partial ? null : !m ? []
+      : m.attributes.filter((a) => (typeof a.value === 'string' || typeof a.value === 'number') && String(a.value).length <= 40).slice(0, 14).map((a) => [String(a.trait_type ?? '').slice(0, 30) || 'Trait', String(a.value)]);
+    return { name: cardName(c, t), kind: KIND_LABEL[kind] || collectionOf(c)?.name || '', rank: r ? `Rank ${r.r.toLocaleString('en-US')} of ${r.n.toLocaleString('en-US')}` : '', top: r ? `top ${topShare(r.r, r.n)}` : '', traits,
+      price: L ? `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}` : '', status: own ? 'In your wallet, not listed' : 'Not for sale here', buy: !!L && !own && !C.busy,
+      link: `${location.origin}${here()}${hashOf({ kind, id: String(t) })}` };
+  }
+  const viewer = () => (viewerP ||= import('/shop/viewer.js?cb=0c721a3c').then((m) => (VW = m.makeViewer({ esc, words: viewerWords,
+    artHtml: (x) => inked(artSlot(x.c, x.t)), want: (x) => { if (x) wantArt(x.c, x.t, { first: true }); }, ready: (x) => { const m = art.get(keyOf(x.c, x.t)); return m !== undefined && m !== 'wait'; },
+    onDetails: (x) => openAny(x.c, x.t),
+    onBuy: (x) => { const y = listingOf(x.c, x.t); if (y && !C.busy) openView({ id: y.id }, true); else openAny(x.c, x.t); },
+    // closed where it stands: a card's page under it becomes the page of the card last looked at; on the shelf, that card's tile is brought into view (when it is not far down)
+    onClose: (x, moved) => {
+      if (!x || !moved) return;
+      const k = keyOf(x.c, x.t);
+      if (C.view?.card) { if (keyOf(C.view.card.c, C.view.card.t) !== k) openAny(x.c, x.t, 'replace'); return; }
+      const rows = itemRows(), i = rows.findIndex((y) => rowKey(y) === k);
+      if (i < 0 || i > 600) return;
+      if (i >= C.room) { C.room = i + moreStep(); render(true); }
+      cardsEl.querySelector(`.card[data-id="${CSS.escape(rows[i].id)}"]`)?.scrollIntoView({ block: 'center' });
+    },
+  }))).catch(() => { viewerP = null; return null; }));
+  // (its code is a few KB, fetched when a pointer, a finger or the keyboard first comes to something that leads to it: the first open does not wait on the network)
+  { const WARM = ['pointerover', 'pointerdown', 'focusin'];
+    const near = (e) => { if (!e.target.closest?.('#cshow, .cm-zoom, .artlink')) return; for (const t of WARM) document.removeEventListener(t, near, true); viewer(); };
+    for (const t of WARM) document.addEventListener(t, near, { capture: true, passive: true }); }
+  // `rows`: the cards to walk through (rows of the shelf, bare cards or this wallet's own); `i`: the one to open on
+  async function openViewer(rows, i = 0) {
+    if (!rows.length) return;
+    const V = VW || await viewer() || await viewer();      // (a load that failed is asked for once more)
+    if (V && !V.isOpen()) V.open({ n: rows.length, get: (j) => rowCard(rows[j]) }, i);
+  }
+  // from a card's page: the cards of the shelf when this one is among them (this wallet's own, for one of those), otherwise the card alone
+  function viewHere() {
+    const card = C.view?.card;
+    if (!card) return;
+    const k = keyOf(card.c, card.t);
+    let rows = C.pane === 'yours' ? (Array.isArray(C.mine) ? (C.kind === 'all' ? C.mine : C.mine.filter((m) => kindOf(m.collection, m.tokenId) === C.kind)) : []) : C.pane === 'items' ? itemRows() : [];
+    let i = rows.findIndex((r) => rowKey(r) === k);
+    if (i < 0) { rows = [{ bare: true, id: k, c: card.c, t: String(card.t) }]; i = 0; }
+    openViewer(rows, i);
+  }
+  // from the shelf: opened on the first card in the window
+  function viewShelf() {
+    const rows = itemRows(), top = [...cardsEl.querySelectorAll('.cview > ul.cards > li')].find((li) => li.getBoundingClientRect().bottom > 90);
+    openViewer(rows, Math.max(0, top ? rows.findIndex((r) => r.id === top.dataset.id) : 0));
+  }
+
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=41c213ae').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=804750df').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -995,7 +1140,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       return;                                              // (until then the page's own placeholders stand where the cards will be)
     }
     cardsEl.removeAttribute('aria-busy');
-    const rows = shelfRows();
+    const rows = itemRows();
     put(part('cdone'), C.done ? `<div class="bought" id="bought" tabindex="-1"><p>${C.done.pending
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '');
@@ -1011,12 +1156,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     MK.sync();
     paintNote();
     renderModal(force);
+    VW?.touch();
   }
   // names that come with a picture (a .wei name, a vanity address), traits being read and the feed's own pictures: one redraw for all that arrive together
   let soonT = null;
   const renderSoon = () => { soonT ||= setTimeout(() => { soonT = null; render(); renderMine(); }, 250); };
-  // which collection and which view, from a press or from the page's address
-  function go({ kind = C.kind, pane = C.pane } = {}, push = true) {
+  // which collection and which view (and, of a collection, whether every card of it), from a press or from the page's address
+  function go({ kind = C.kind, pane = C.pane, whole = C.wantWhole } = {}, push = true) {
+    const all = whole && canWhole(kind);
+    if (all !== C.whole) C.room = STEP;
+    C.wantWhole = whole; C.whole = all;
     if (kind !== C.kind) { C.traits = {}; C.facets.clear(); C.sellTo = null; if (C.offer?.where === 'shelf' && !C.busy) C.offer = null; }
     if (kind !== C.kind || pane !== C.pane) { C.room = STEP; C.feedRoom = 24; C.offerNote = ''; if (C.noteAt === 'offer' && !C.busy) C.noteAt = null; }
     C.kind = kind; C.pane = pane;
@@ -1045,21 +1194,32 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     // the time left is worth saying only when it is close (a day or less); the card's page has it always
     const soon = Number(L.expiry) - Math.floor(Date.now() / 1000) < 86400;
     const flags = `${transmutedBadge(L.collection, L.tokenId)}${mine ? '<small class="own">yours</small>' : ''}${offerPill(L.collection, L.tokenId)}${soon ? `<small class="soon">${esc(untilText(L.expiry))}</small>` : ''}`;
+    // (the small tiles are a picture and no more: its price is a tag on it)
+    const tag = L.priceTac > 0n ? `${esc(amountSafe(L.priceTac, 2))} TAC` : `${esc(amountSafe(L.priceEth, 5))} ETH`;
     return `<li class="card${busy || C.pick === x.id ? ' busy' : ''}" data-id="${esc(x.id)}">
-      <button class="artlink" type="button" data-view="${esc(x.id)}" aria-label="${name}: details">${artSlot(L.collection, L.tokenId)}</button>
+      <button class="artlink" type="button" data-view="${esc(x.id)}" aria-label="${name}: details" title="${name}">${artSlot(L.collection, L.tokenId)}<span class="ctag" aria-hidden="true">${tag}</span></button>
       <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${name}</button></b><span class="cmeta">${tileRank(L.collection, L.tokenId)}</span></div>
       <div class="crow"><div class="cprices">${prices}</div>
-        <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-label="Buy ${name}${C.priv && privateOpen(x.listing) ? ' privately' : ''}" ${off ? 'disabled' : ''}>${C.priv && privateOpen(x.listing) ? LOCK_SM : ''}Buy</button>`}</div></div>
+        <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-label="Buy ${name}${C.priv && privateOpen(x.listing) ? ' privately' : ''}" ${off ? 'disabled' : ''}>${C.priv && privateOpen(x.listing) ? SHIELD_SM : ''}Buy</button>`}</div></div>
       ${flags ? `<div class="cflags">${flags}</div>` : ''}${C.noteAt === x.id && C.view?.id !== x.id ? NOTE : ''}
+    </li>`;
+  }
+  // a card nobody has for sale here, in the whole of its collection: its picture, name and rank, and the way to its own page
+  function bareTile(r) {
+    const name = esc(cardName(r.c, r.t)), any = `${esc(r.c)}:${esc(r.t)}`;
+    return `<li class="card bare" data-id="${esc(r.id)}">
+      <button class="artlink" type="button" data-any="${any}" aria-label="${name}: details" title="${name}">${artSlot(r.c, r.t)}</button>
+      <div class="cname"><b><button class="cnamebtn" type="button" data-any="${any}" tabindex="-1">${name}</button></b><span class="cmeta">${tileRank(r.c, r.t)}</span></div>
+      <div class="crow"><div class="cprices"><span class="cprice q">${isMine(r.id) ? 'Yours, not listed' : 'Not listed'}</span></div><div class="cbuy"><button class="btn ghost" type="button" data-any="${any}" aria-label="See ${name}">View</button></div></div>
     </li>`;
   }
   // The ways a card can be paid for: privately from tETH when it has an ETH price (the default), ETH from the wallet, TAC from the wallet.
   const zapOn = (l) => !!zapOf(l);        // the listing's OWN shop's zap: each shop has one, and a card only ever goes through its own
   // a card priced in both, when the swap path is clearly cheaper than its ETH price, offers it first (and so it is the default): the page asks the pool when the panel opens
-  const LOCK = '<svg class="tk xs inl lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const SHIELD = `<svg class="tk xs inl shield" viewBox="0 0 24 24" aria-hidden="true">${SHIELD_D}${SHIELD_TICK}</svg>`;
   const amt = (wei, eth) => `${eth ? ETH_MARK : TAC_MARK}${esc(full(wei))} ${eth ? 'ETH' : 'TAC'}`;
-  // TAC, with a small shielded-lock accent: the Tacit chain pays in TAC, privately
-  const CHAIN_MARK = `<span class="wico-chain">${TAC_MARK}<svg class="wico-badge" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>`;
+  // TAC, with a small shield beside it: the Tacit chain pays in TAC, privately (the badge is too small for the tick)
+  const CHAIN_MARK = `<span class="wico-chain">${TAC_MARK}<svg class="wico-badge" viewBox="0 0 24 24" aria-hidden="true">${SHIELD_D}</svg></span>`;
   // [key, title, what it does, amount, badge]. A card priced in both, when paying ETH through the zap is clearly cheaper than its ETH price, offers that first (and so it
   // is the default): the page asks the pool when the panel opens.
   // For a card priced in TAC alone: which way costs least, in dollars at the page's prices. Paying with ETH adds the swap, so the TAC way is the cheapest unless the swap
@@ -1098,7 +1258,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     render(true);
   }
   // what a private purchase shows and what it does not, as the money goes
-  const PATH = `<ol class="path" aria-label="What anyone can see of a private purchase"><li class="hid"><b>${LOCK_SM}Your shielded balance</b><small>Hidden: nothing points back to it</small></li><li><b>A one-time order</b><small>Public: the price, and which card</small></li><li><b>The seller is paid</b><small>In the same transaction as the card moves</small></li><li><b>The address you name</b><small>Public: it holds the card</small></li></ol>`;
+  const PATH = `<ol class="path" aria-label="What anyone can see of a private purchase"><li class="hid"><b>${SHIELD_SM}Your shielded balance</b><small>Hidden: nothing points back to it</small></li><li><b>A one-time order</b><small>Public: the price, and which card</small></li><li><b>The seller is paid</b><small>In the same transaction as the card moves</small></li><li><b>The address you name</b><small>Public: it holds the card</small></li></ol>`;
   const STEPS = ['Open your Tacit wallet', 'Post the order', 'Prove and pay', 'The card arrives'];
   const stepsHtml = () => `<ol class="stepper" id="cstep">${STEPS.map((t, i) => `<li class="${i < C.step ? 'did' : i === C.step ? 'on' : ''}">${t}</li>`).join('')}</ol>`;
   function buyPanel() {
@@ -1107,14 +1267,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const L = x.listing, side = sideNow(), ways = waysHere(L, x.id), way = wayNow(x), hid = side === 'private';
     const { go, toHint, ph } = panelWords(L, way, C.cmp[x.id]);
     const head = `<h3 tabindex="-1" class="sr">Pay for ${esc(cardName(L.collection, L.tokenId))}</h3>
-      <div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'From your wallet'], ['private', `${LOCK_SM}Privately`]].map(([k, t]) => `<button type="button" data-side="${k}" aria-pressed="${side === k}" ${C.busy ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
+      <div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'From your wallet'], ['private', `${SHIELD_SM}Privately`]].map(([k, t]) => `<button type="button" data-side="${k}" aria-pressed="${side === k}" ${C.busy ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
     // a listing at a shop that takes no private orders yet: said before anything is typed or opened, with the wallet's side one press away
     if (!ways.length) return `<form class="sellform buyform" id="buyform" novalidate>${head}
       <p class="hint" role="status"><b>This one cannot be bought privately yet.</b> It was listed on the shop's newer contract, which private purchases do not reach yet. You can buy it from your wallet; anyone can then see which address paid.</p>
       <div class="payrow quiet"><button class="linkbtn" type="button" id="buycancel">Not now</button></div></form>`;
     return `<form class="sellform buyform" id="buyform" novalidate>
       ${head}
-      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? LOCK : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
+      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? SHIELD : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <p class="tonote" id="ctonote" aria-live="polite"></p>
@@ -1156,6 +1316,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.traits = { ...C.traits, [trait]: on.includes(value) ? on.filter((v) => v !== value) : [...on, value] };
     C.facets.add(trait); C.room = STEP; render(true);
   }
+  // the tiles' size, kept in this browser: large (a picture a row on a phone), the usual, or small (a wall of pictures). Where there is room for one button only, it steps through them.
+  function setSize(z) { if (!['l', 'm', 's'].includes(z) || z === C.size) return; C.size = z; try { localStorage.setItem('tacit-shop-size', z); } catch { /* not kept */ } render(true); renderMine(); }
   const clearFilters = () => { C.q = ''; C.pay = 'any'; C.traits = {}; const q = $('#cq'); if (q) q.value = ''; C.room = STEP; render(true); };
   cardsEl.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
@@ -1169,7 +1331,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (d.pay) { C.pay = d.pay; C.room = STEP; render(true); }
     else if (d.clear) clearFilters();
     else if (d.trait) pickTrait(d.trait, d.tv);
-    else if (d.more) { C.room += STEP; render(true); }
+    else if (d.more) { C.room += moreStep(); render(true); }
+    else if (d.scope) { if ((d.scope === 'all') !== C.wantWhole || (d.scope === 'all') !== C.whole) go({ whole: d.scope === 'all' }); }
+    else if (d.size) setSize(d.size === C.size && [...t.parentElement.children].filter((b) => b.offsetParent).length === 1 ? { l: 'm', m: 's', s: 'l' }[C.size] : d.size);
+    else if (t.id === 'cshow') viewShelf();
     else if (d.any) { const i = d.any.lastIndexOf(':'); openAny(d.any.slice(0, i), d.any.slice(i + 1)); }
     else if (d.feed) { C.feed = d.feed; C.feedRoom = 24; render(true); }
     else if (d.feedmore) { C.feedRoom += 24; render(true); }
@@ -1197,8 +1362,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // Enter on a search that found one card, or named one that is not for sale, opens it
   cardsEl.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.target.id !== 'cq') return;
-    const rows = shelfRows();
-    if (rows.length === 1) openView({ id: rows[0].id }); else if (!rows.length) part('cview').querySelector('[data-any]')?.click();
+    const rows = itemRows();
+    if (rows.length === 1) { if (rows[0].bare) openAny(rows[0].c, rows[0].t); else openView({ id: rows[0].id }); } else if (!rows.length) part('cview').querySelector('[data-any]')?.click();
   });
   cardsEl.addEventListener('blur', (e) => { if (e.target.id === 'reqaddr') { clearTimeout(reqTimer); checkReqAddr(); } }, true);
   cardsEl.addEventListener('submit', (e) => { if (e.target.id === 'reqform') { e.preventDefault(); submitCollectionRequest(); } });
@@ -1220,7 +1385,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     setTimeout(() => (buying ? $('#buyform h3') : $('#cmclose'))?.focus?.({ preventScroll: true }), 0);
     if (buying && view.id) compare(view.id);
     C.histOf = card ? keyOf(card.c, card.t) : null;                                                        // (whose history a slow read is still asked for)
-    if (card) { wantArt(card.c, card.t); readLast(card.c, card.t); readHistory(card.c, card.t); readBids(); }      // the card's own last sale and transfers, for its page
+    if (card) { wantArt(card.c, card.t, { first: true }); readLast(card.c, card.t); readHistory(card.c, card.t); readBids(); }      // the card's own last sale and transfers, for its page
   }
   // For a card priced in both: what its TAC price costs in ETH through the zap, against its ETH price (kept a minute). The panel shows the swap path first only when
   // it saves enough, and only if nobody has chosen a way yet; a quote that fails or does not beat the ETH price changes nothing.
@@ -1286,14 +1451,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function headHtml(collection, id, extra = '') {
     const k = rankOf(collection, id), kind = kindOf(collection, id);
     return `<div class="cm-top"><button class="cm-x" type="button" id="cmclose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${extra}
-      <div class="cm-art">${artSlot(collection, id)}</div>
+      <div class="cm-art"><button class="cm-zoom" type="button" data-zoom="1" aria-label="See it large" title="See it large">${artSlot(collection, id)}<i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></i></button></div>
       <div class="cm-body">
         <p class="cm-kind">${esc(KIND_LABEL[kind] || collectionOf(collection)?.name || '')}</p>
         <h3 id="cm-title">${esc(cardName(collection, id))}</h3>
         ${k ? `<p class="cm-rank" title="Rarity rank, as OpenSea ranks cards (OpenRarity): 1 is the rarest"><b>Rank ${k.r.toLocaleString('en-US')}</b> of ${k.n.toLocaleString('en-US')}<span>top ${esc(topShare(k.r, k.n))}</span></p>` : ''}
         ${transmutedLine(collection, id)}`;
   }
-  const topShare = (r, n) => { const p = (100 * r) / n; return p < 1 ? `${p.toFixed(1).replace(/\.0$/, '')}%` : `${Math.ceil(p)}%`; };
+  const topShare = (r, n) => { const p = (100 * r) / n; return p < 1 ? `${(Math.ceil(p * 10) / 10).toFixed(1).replace(/\.0$/, '')}%` : `${Math.ceil(p)}%`; };      // (rounded up: the rarest card of ten thousand is in the top 0.1%, not the top 0%)
   const openSeaUrl = (collection, id) => `https://opensea.io/assets/ethereum/${String(collection).toLowerCase()}/${BigInt(id)}`;
   const linksHtml = (collection, id) => `<p class="cm-links"><a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a><a href="${esc(openSeaUrl(collection, id))}" target="_blank" rel="noopener noreferrer">See it on OpenSea</a><a href="https://etherscan.io/address/${esc(String(collection).toLowerCase())}#code" target="_blank" rel="noopener noreferrer">${esc(collectionOf(collection)?.name || 'Collection')} contract</a></p>`;
   // where a price stands among the cards of its kind on sale now, in its own currency
@@ -1306,21 +1471,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const times = Number((p * 10n) / floor) / 10;            // ten times the floor or more reads better as a multiple than as thousands of percent
     return `<span class="place">${times >= 10 ? `${Math.round(times).toLocaleString('en-US')}x the floor` : `${esc(pctOver(p, floor) || '+0%').replace('+', '')} over the floor`}</span>`;
   }
-  // the cards before and after this one, in the order the shelf shows them
-  function stepHtml(id) {
+  // the cards before and after this one, in the order the shelf shows them (`key`: the card's; in the whole of a collection the ones not for sale are steps too)
+  function stepHtml(key) {
     if (C.pane !== 'items' || C.busy) return '';
-    const rows = shelfRows(), i = rows.findIndex((y) => y.id === id);
+    const rows = itemRows(), i = rows.findIndex((y) => rowKey(y) === key);
     if (i < 0 || rows.length < 2) return '';
-    const b = (d, y, t, path) => `<button class="cm-s" type="button" data-step="${esc(y?.id || '')}" ${y ? '' : 'disabled'} aria-label="${t}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
-    return `<div class="cm-steps">${b(-1, rows[i - 1], 'The card before', 'M15 5l-7 7 7 7')}${b(1, rows[i + 1], 'The next card', 'M9 5l7 7-7 7')}</div>`;
+    const b = (y, t, path) => `<button class="cm-s" type="button" ${!y ? 'data-step="" disabled' : y.bare ? `data-step-any="${esc(y.id)}"` : `data-step="${esc(y.id)}"`} aria-label="${t}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
+    return `<div class="cm-steps">${b(rows[i - 1], 'The card before', 'M15 5l-7 7 7 7')}${b(rows[i + 1], 'The next card', 'M9 5l7 7-7 7')}</div>`;
   }
-  const buyPair = (id, off, L) => { const hid = privateOpen(L), w = `<button class="btn${C.priv && hid ? ' ghost' : ''}" type="button" data-pick="${esc(id)}" data-with="wallet" ${off ? 'disabled' : ''}>Buy</button>`, p = `<button class="btn${C.priv ? '' : ' ghost'}" type="button" data-pick="${esc(id)}" data-with="private" ${off ? 'disabled' : ''}>${LOCK_SM}Buy privately</button>`; return hid ? `<div class="pair">${C.priv ? p + w : w + p}</div>` : `<div class="pair one">${w}</div><p class="hint">Sold from a wallet only for now: private purchases do not reach this listing yet.</p>`; };
+  const buyPair = (id, off, L) => { const hid = privateOpen(L), w = `<button class="btn${C.priv && hid ? ' ghost' : ''}" type="button" data-pick="${esc(id)}" data-with="wallet" ${off ? 'disabled' : ''}>Buy</button>`, p = `<button class="btn${C.priv ? '' : ' ghost'}" type="button" data-pick="${esc(id)}" data-with="private" ${off ? 'disabled' : ''}>${SHIELD_SM}Buy privately</button>`; return hid ? `<div class="pair">${C.priv ? p + w : w + p}</div>` : `<div class="pair one">${w}</div><p class="hint">Sold from a wallet only for now: private purchases do not reach this listing yet.</p>`; };
   function viewListing(x) {
     const L = x.listing, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
     const act = C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
       : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off, L)}${C.noteAt === x.id ? NOTE : ''}`;
-    return `<div class="cm">${headHtml(L.collection, L.tokenId, stepHtml(x.id))}
+    return `<div class="cm">${headHtml(L.collection, L.tokenId, stepHtml(keyOf(L.collection, L.tokenId)))}
         <div class="cm-sale"><div class="cm-pr"><div class="cprices">${prices}</div>${floorPlace(L, x.id)}</div>
           <p class="cm-meta">Sold by ${addrLink(L.seller)}${mine ? ' (you)' : ''} · ${esc(untilText(L.expiry))}</p>${lastLine(L.collection, L.tokenId)}
           ${act}</div>
@@ -1333,7 +1498,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function viewAny(v) {
     const k = keyOf(v.c, v.t), who = C.own[k], here = isOpen(v.c) && !!SHOP;
     const said = !C.loaded || who === undefined || who === 'wait' ? 'Looking up who holds it…' : who === null ? 'There is no card with this number: not minted yet, or burned.' : who === 'failed' ? 'Who holds it could not be read just now.' : `Not for sale here. Held by ${addrLink(who)}.`;
-    return `<div class="cm">${headHtml(v.c, v.t)}
+    return `<div class="cm">${headHtml(v.c, v.t, stepHtml(k))}
         <div class="cm-sale"><p class="cm-meta">${said}</p>${lastLine(v.c, v.t)}</div>
         ${who === null ? '' : offersHtml(v.c, v.t, false, here && who && who !== 'wait' ? k : null)}
         ${who === null ? '' : historyHtml(v.c, v.t)}
@@ -1363,7 +1528,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const status = shut ? '<p class="cm-meta">Selling this collection here opens soon.</p>' : l ? `<div class="cm-pr"><div class="cprices">${l.listing.priceTac > 0n ? priceLine(l.listing.priceTac, false) : ''}${l.listing.priceEth > 0n ? priceLine(l.listing.priceEth, true) : ''}</div>${floorPlace(l.listing, l.id)}</div><p class="cm-meta">On sale · ${esc(untilText(l.listing.expiry))}</p>` : '<p class="cm-meta">In your wallet, not on sale.</p>';
     const pic = ['vanity', 'wns', 'gns'].includes(kindOf(m.collection, m.tokenId)) ? '' : `<button class="linkbtn" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`;
     const act = C.sell === k ? sellForm() : `<div class="${l ? 'pair' : ''}"><button class="btn" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>${l ? `<button class="btn ghost" type="button" data-call="${esc(l.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : ''}</div>${C.noteAt === 'sell' || (l && C.noteAt === l.id) ? NOTE : ''}${pic}`;
-    return `<div class="cm">${headHtml(m.collection, m.tokenId)}
+    return `<div class="cm">${headHtml(m.collection, m.tokenId, stepHtml(k))}
         <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}${act}</div>
         ${offersHtml(m.collection, m.tokenId, true)}
         ${historyHtml(m.collection, m.tokenId)}
@@ -1404,6 +1569,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (onOfferClick(t) || onSellClick(t)) return;
     if (t.id === 'cmclose') closeModal();
     else if (d.step) openView({ id: d.step }, false, 'replace');
+    else if (d.stepAny) { const i = d.stepAny.lastIndexOf(':'); openAny(d.stepAny.slice(0, i), d.stepAny.slice(i + 1), 'replace'); }
+    else if (d.zoom) viewHere();
     else if (d.trait) { const c = C.view?.card, k = c && kindOf(c.c, c.t); if (!k || C.busy) return; closeModal(false); C.traits = {}; C.q = ''; C.pay = 'any'; C.filt = true; C.kind = k; C.traits = { [d.trait]: [d.tv] }; C.facets.add(d.trait); C.room = STEP; go({ pane: 'items' }); }
     else if (d.side) { if (C.busy) return; C.side = d.side; C.way = null; C.to = ''; C.noteAt = null; C.note = ''; renderModal(true); $(`#buyform [data-side="${d.side}"]`)?.focus?.({ preventScroll: true }); }
     else if (d.pick) {
@@ -1935,7 +2102,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       : `<span class="cprice q">${shut ? 'Selling opens soon' : 'Not listed'}</span>${!shut && (f.tac || f.eth) ? `<em class="usd">Floor ${esc(amountSafe(f.tac || f.eth, f.tac ? 2 : 5))} ${f.tac ? 'TAC' : 'ETH'}</em>` : ''}`;
     const flags = `${transmutedBadge(m.collection, m.tokenId)}${l ? `<small>${esc(untilText(l.listing.expiry))}${over ? ` · ${esc(over)} to the floor` : (eth ? f.eth : f.tac) ? ' · at the floor' : ''}</small>` : ''}${o ? `<button class="offerpill" type="button" data-view-k="${esc(k)}">Offer ${esc(amountSafe(o.pays, o.eth ? 5 : 2))} ${o.eth ? 'ETH' : 'TAC'}</button>` : ''}`;
     return `<li class="card" data-k="${esc(k)}">
-      <button class="artlink" type="button" data-view-k="${esc(k)}" aria-label="${name}: details">${artSlot(m.collection, m.tokenId)}</button>
+      <button class="artlink" type="button" data-view-k="${esc(k)}" aria-label="${name}: details" title="${name}">${artSlot(m.collection, m.tokenId)}</button>
       <div class="cname"><b>${name}</b><span class="cmeta">${tileRank(m.collection, m.tokenId)}</span></div>
       <div class="crow"><div class="cprices">${price}</div><div class="cbuy"><button class="btn ghost" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Soon' : l ? 'Change' : 'Sell'}</button></div></div>
       ${flags ? `<div class="cflags">${flags}</div>` : ''}
@@ -1961,7 +2128,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       else {
         const rows = C.kind === 'all' ? C.mine : C.mine.filter((m) => kindOf(m.collection, m.tokenId) === C.kind), floors = floorsByKind();
         const none = !rows.length ? `<div class="nothing"><p><b>${C.mine.length ? `No ${esc(kindName(C.kind))} in this wallet.` : 'This wallet holds none of the cards sold here.'}</b></p>${C.mine.length ? '<button class="linkbtn" type="button" data-kind="all">Show all your cards</button>' : '<button class="btn ghost" type="button" data-pane="items">See what is for sale</button>'}</div>` : '';
-        html = `${title}${rows.length ? mineSummary(rows, floors) : none}${note}${rows.length ? `<ul class="cards">${rows.map((m) => mineTile(m, floors)).join('')}</ul>` : ''}${yourOffersHtml()}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
+        html = `${title}${rows.length ? mineSummary(rows, floors) : none}${note}${rows.length ? `<ul class="${sizeCls()}">${rows.map((m) => mineTile(m, floors)).join('')}</ul>` : ''}${yourOffersHtml()}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
       }
       if (put(mineEl, html)) paintNote();
     }

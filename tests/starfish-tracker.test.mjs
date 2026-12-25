@@ -683,13 +683,16 @@ test('the asset rows show only what each pool holds: no cap text and no cap bar,
   }
 });
 
-test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
+test('the live figures stand on the page\'s own paper, with their link in its ink, and a narrow screen\'s header is one row that leaves the sections out', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
-  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip the label was 1.1 : 1 until the pill took the strip's --fg
-  assert.match(html, /\.sfd \.pill\.pill \{ color: var\(--fg\) !important; background: color-mix\(in srgb, var\(--fg\) 8%, transparent\) !important; box-shadow: inset 0 0 0 1px var\(--line\); \}/);
-  assert.match(html, /\.sfd \.pill:focus-visible \{ outline-color: var\(--fg\); \}/);
-  assert.equal((html.match(/class="[^"]*\bsfd\b/g) || []).length, 1, 'one dark panel, so one place the rule reaches');
-  assert.match(html, /@media \(max-width: 560px\) \{\s*\.top \{ flex-wrap: wrap;[^}]*\}\s*\.nets \{ flex-wrap: wrap;[^}]*\}\s*\.nets > \* \{ white-space: nowrap; \}\s*\}/);
+  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip there was before, the label was 1.1 : 1 until it took the strip's own light ink. There is no dark strip now
+  assert.doesNotMatch(html, /\bsfd\b/);
+  assert.match(html, /<section class="live" id="sf-live"[^>]*>[\s\S]*?<a class="to" href="#sf-tracker">/);
+  assert.match(html, /\n\.to \{[^}]*color: var\(--ink\);/);
+  // the bar the story and the tracker stand on is dark in either scheme, so its own links name their colours
+  assert.match(html, /\.sf-which a \{[^}]*color: #a3aba6;/); assert.match(html, /\.sf-which a\[aria-current\] \{ color: #eef1ed;/);
+  assert.match(html, /@media \(max-width: 899px\) \{[\s\S]*?\.top nav:not\(\.nets\) \{ display: none; \}/);
+  assert.match(html, /\.top nav a \{[^}]*white-space: nowrap;/);
 });
 
 test('the card quotes a withdrawal at what the contract pays out, the exit fee already out of it, and clears its read-trouble note when its wallet goes', () => {

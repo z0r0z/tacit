@@ -373,6 +373,11 @@ async function relayQuote(id = TIDE.asset) {
   if (TIDE.relayAddress && lc(j.relay) !== lc(TIDE.relayAddress)) throw said('The relay answered with an address that is not the one this deployment names. Nothing was signed.');
   return { relay: lc(j.relay), tip: BigInt(j.tip) };
 }
+/// Whether the relay sends this box's next completion with no tip: it was tipped to complete the box before and that deposit came back
+/// (server/tide-move.mjs). A relay that does not say, or cannot, is taken as no, and the completion names the quoted tip as ever.
+async function relayOwed(id, box) {
+  try { const r = await relayFetch(`/owed-${Number(id)}/${lc(box)}`); return r.ok && (await r.json())?.owed === true; } catch { return false; }
+}
 /// Whether a move from V1 can be finished now, asked before its first step (V1 withdrawals into a box cannot be undone): the relay answers with a quote (or this
 /// deployment names none, and the reader's own wallet sends the last step), and the Tide Pool's node answers. Both through the private route. -> { relay, node }
 export async function moveReady() {
@@ -529,14 +534,15 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   const made = await boxMakes(b, c, slot);
   if (!made) throw said('This box holds nothing to move.');
   const q = TIDE.relay ? await relayQuote(slot).catch(() => null) : null;
-  const tip = q?.tip ?? 0n, units = unitsFor(made, tip);
+  const owed = q && q.tip > 0n ? await relayOwed(slot, box) : false;
+  const tip = owed ? 0n : q?.tip ?? 0n, units = unitsFor(made, tip);
   if (units <= 0n) throw said('What is in this box comes to less than the completion costs. Add a little more, or take it out.');
   if (!q && (!host.address() || /^0x0{40}$/i.test(host.address()))) throw said('Connect an Ethereum wallet first: with no relay answering, your own wallet sends this step.');
   if (!q && !(await confirm({ kind: 'self', box, from: host.address(), relayDown: !!TIDE.relay }))) throw said('Your funds wait in your box. Press again whenever you like.');
   // a tip over a tenth of the move is never signed; over a twentieth, only once the reader has seen it
   if (q && tip * 10n > made) throw said('The relay asked for more than a tenth of this move as its tip. Nothing was signed; try again later.');
   if (q && tip * 20n > made && !(await confirm({ kind: 'tip', tip, made }))) throw said('Your funds wait in your box. Press again whenever you like.');
-  say('Proving the deposit on this device…');
+  say(owed ? 'No relay fee this time: your last deposit came back. Proving the deposit on this device…' : 'Proving the deposit on this device…');
   const priceMark = BigInt(await c.read(TIDE.boxes, '0x' + PRICE_MARK + BigInt(slot).toString(16).padStart(64, '0')));
   await wallet.completeBox(MOVE_BASE + n, slot, units, {
     // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet

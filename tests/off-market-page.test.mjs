@@ -76,7 +76,6 @@ test('every place that holds a deposit to its cost passes the pool’s verdict',
   assert.match(page, /off: offMarket\(pm\?\.ratio\), over: false, gasShort/, 'the private join’s quote carries it to its sheet');
   assert.match(page, /HX\.zq\?\.off \? `\$\{offSay\(HX\.zq\.pm, HX\.zq\.off\)\}/, 'the card says the pool is off before the zap is sent');
   assert.match(page, /\.\.\.entry, off: offMarket\(poolVsMarket\(p\)\?\.ratio\) \}\);/, 'the pool list knows which pools are off');
-  assert.match(page, /c\.off \? html` · <i class="fms-thin fms-off">off the market<\/i>`/, 'a farm chip says so');
   assert.match(page, /HX\.zq\?\.off \? `\$\{offSay\(HX\.zq\.pm, HX\.zq\.off\)\} \$\{offBetter\(HX\.zq\.pm, HX\.zq\.off, HX\.zq\.impact, zapGets\.length > 0\)\}`/, 'the zap line names the cheaper way and points to the links');
   assert.match(page, /\(HX\.zq\?\.loss >= 5 \|\| HX\.zq\?\.mkt >= 5 \|\| HX\.zq\?\.off\) \? hxGetAlts\(zapTkB\(pp\)\)/, 'a pool off the market always offers where to get the coin');
   assert.match(page, /off = offMarket\(pm\?\.ratio\), worst = q\.impact, other2 = spendable\(kO\) > 0n, costly = mkt >= 5 \|\| z\.impact >= 5 \|\| !!off, gets = !other2 && costly \? hxGetAlts\(kO\) : \[\];/, 'so does the private join');

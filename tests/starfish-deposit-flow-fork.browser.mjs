@@ -9,6 +9,7 @@
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 const K = await import(process.env.WK_LIB);
 const { out } = K;
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -23,6 +24,29 @@ const serve = () => new Promise((ok) => {
   });
   s.listen(0, '127.0.0.1', () => ok({ server: s, port: s.address().port }));
 });
+// the leader quotes a tip in a token at the price it is given (starfish-leader/fees.mjs); with none it quotes none, and the card has no estimate to show
+for (const [k, v] of [['PRICE_TAC', '950'], ['PRICE_DAI', '1465'], ['PRICE_WSTETH', '0.8']]) process.env[k] ||= v;
+// The price of a swap reads every pool it could go through (for DAI some 3,900 slots), which a fork fetches from its upstream one by one, for many minutes. They are
+// read here first, at the fork's own block, and written to the fork: the same values, so a price then takes as long as it does on a live node.
+const { V2_CONTRACTS: C } = await import('../dapp/starfish/wallet/starfish-v2.js');
+const LOADER = '0x5f5b8035548152602001368110600157365ff3';   // stands in for a contract's code in one eth_call: returns sload(key) for each key it is sent
+const warm = async () => {
+  const word = (x) => BigInt(x).toString(16).padStart(64, '0'), at = '0x' + K.FORK_BLOCK.toString(16); let n = 0;
+  const post = async (url, body) => { const j = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) })).json(); if (j.error) throw new Error(j.error.message); return j; };
+  const up = async (method, params) => { for (let i = 0; ; i++) try { return (await post(K.FORK_URL, { jsonrpc: '2.0', id: 1, method, params })).result; } catch (e) { if (i === 4) throw e; await new Promise((ok) => setTimeout(ok, 2500)); } };
+  for (const [token, base] of [['0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', 4n * 10n ** 16n], ['0x6B175474E89094C44Da98b954EedeAC495271d0F', 40n * 10n ** 18n]]) {
+    const data = `0xe7798987${word(C.swapZap)}${word(1)}${word(0)}${word(token)}${word(base)}${word(30)}${word(Math.floor(Date.now() / 1000) + 1800)}`;
+    for (const { address, storageKeys: keys } of (await up('eth_createAccessList', [{ to: C.quoter, data }, at])).accessList) {
+      if (!keys.length) continue;
+      const got = await up('eth_call', [{ to: address, data: '0x' + keys.map((k) => k.slice(2)).join('') }, at, { [address]: { code: LOADER } }]);
+      if (got.length !== 2 + 64 * keys.length) throw new Error(`${address}: not every slot was read`);
+      const set = keys.map((k, id) => ({ jsonrpc: '2.0', id, method: 'anvil_setStorageAt', params: [address, k, '0x' + got.slice(2 + 64 * id, 66 + 64 * id)] }));
+      for (let i = 0; i < set.length; i += 500) for (const r of await post(K.ANVIL_URL, set.slice(i, i + 500))) if (r.error) throw new Error(r.error.message);
+      n += keys.length;
+    }
+  }
+  return n;
+};
 const t0 = Date.now(); const el = () => ((Date.now() - t0) / 1000).toFixed(0) + 's';
 let fx, L, srv, browser, S, proxy, stopTick = () => {}, failed = false;
 const check = (name, ok, detail = '') => { out(`${ok ? 'PASS' : 'FAIL'} ${name} ${detail}`); if (!ok) failed = true; };
@@ -30,6 +54,7 @@ try {
   fx = await K.startAnvil(); await K.stubVerifiers(fx); proxy = await K.startProxy(); stopTick = fx.ticker();
   L = await K.startLeader(fx, { fresh: true, tag: 'flow' });
   out(`[${el()}] fork and local leader up, node height`, L.height);
+  const slots = await warm(); out(`[${el()}] slots of the swaps' pools read ahead: ${slots}`);
   const payer = K.mkWallet('flow-' + Date.now());
   await fx.rpc('anvil_setBalance', [payer.address, '0x' + (50n * 10n ** 18n).toString(16)]);
   srv = await serve();
@@ -48,6 +73,7 @@ try {
   await ctx.route((u) => u.host === 'api.tacit.finance' && u.pathname.startsWith('/v2-beta'), relay('leader'));
   await ctx.route((u) => ['tacit-node-gw.onrender.com', 'ethereum-rpc.publicnode.com', 'rpc.mevblocker.io'].includes(u.host), relay('rpc'));
   await ctx.addInitScript(() => { (globalThis.__tacitV2 ||= {}).routeFetch = (u, i) => fetch(u, i); });
+  await answerAsks(page, { accept: true, onText: (t) => out(`[${el()}] the page asks: ${t.replace(/\s+/g, ' ')}`) });   // a deposit that swaps is confirmed on the page's own sheet (ask.js)
   await page.goto(pageUrl);
   const txt = async (sel) => ((await page.textContent(sel).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
   const goText = () => txt('#sfc-go');
@@ -124,10 +150,15 @@ try {
     await fx.advance(1300); await S.skew(1300);
     await page.waitForTimeout(3000);
   };
-  await flow('ETH', 'ETH', async () => { await page.click('#sfc-pick'); await page.click('[data-asset="eth"]'); await page.click('[data-how="eth"]'); }, '0.05');
-  await flow('ETH staked into wstETH', 'wstETH', async () => { await page.click('[data-how="wsteth"]'); await page.waitForTimeout(2500); }, '0.05');
-  await page.click('[data-how="eth"]');
-  await flow('DAI bought with ETH', 'DAI', async () => { await page.click('#sfc-pick'); await page.click('[data-asset="dai"]'); await page.waitForTimeout(1500); if (await page.getAttribute('[data-pay="eth"]', 'aria-pressed') !== 'true') await page.click('[data-pay="eth"]'); await page.waitForTimeout(1500); }, '40');
+  await flow('ETH', 'ETH', async () => { await page.click('#sfc-coins [data-asset="eth"]'); }, '0.05');
+  // this wallet holds no wstETH and no DAI: once that is read, "Pay with" is ETH by itself, for wstETH typed as the ETH paid, for DAI as the DAI had
+  const side = async (coin, unit) => {
+    await page.click(`#sfc-coins [data-asset="${coin}"]`);
+    for (let i = 0; i < 40 && !((await txt('#sfc-pay-name')) === 'ETH' && (await txt('#sfc-unit')) === unit); i++) await page.waitForTimeout(500);
+    check(`${coin}: paid in ETH by itself, typed in ${unit}`, (await txt('#sfc-pay-name')) === 'ETH' && (await txt('#sfc-unit')) === unit, `pay with ${await txt('#sfc-pay-name')}, ${await txt('#sfc-amt-label')} ${await txt('#sfc-unit')}`);
+  };
+  await flow('ETH staked into wstETH', 'wstETH', async () => { await side('wsteth', 'ETH'); await page.waitForTimeout(1500); }, '0.05');
+  await flow('DAI bought with ETH', 'DAI', async () => { await side('dai', 'DAI'); await page.waitForTimeout(1500); }, '40');
   await page.screenshot({ path: K.W + '/deposit-flow-after.png', fullPage: true });
   out('activity rows:', await txt('#sfc-acts'));
   out('balances:', await txt('#sfc-bal'));

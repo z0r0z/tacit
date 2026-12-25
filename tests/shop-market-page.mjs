@@ -12,8 +12,11 @@ const E18 = 10n ** 18n, W = (n) => (BigInt(Math.round(n * 1000)) * 10n ** 15n).t
 const now = Math.floor(Date.now() / 1000), H = 3600;
 const empty = { count: 0, tac: '0', eth: '0' };
 const row = (c, key, name, o = {}) => ({ c, key, name, floor: { tac: null, eth: null }, listed: 0, sales24h: empty, sales7d: empty, salesAll: empty, last: null, ...o });
+// Zombis and the Zorgified are one contract: the answer says what each of the two did beside what the contract did
+const ZOMBIS = { floor: { tac: W(12.97), eth: W(0.004) }, listed: 49, sales24h: { count: 42, tac: W(890.968), eth: '0' }, sales7d: { count: 46, tac: W(929.968), eth: W(0.25) }, salesAll: { count: 46, tac: W(929.968), eth: '0' }, last: { price: W(12.99), eth: false, at: now - 1800, id: '1106' } };
+const group = (key, name, o) => ({ key, name, floor: { tac: null, eth: null }, listed: 0, sales24h: empty, sales7d: empty, salesAll: empty, last: null, ...o });
 const MARKET = { ok: true, block: 26540000, at: now, salesTruncated: false, collections: [
-  row(ZOMBI, 'zombi', 'Project Zombi', { floor: { tac: W(12.97), eth: W(0.004) }, listed: 49, sales24h: { count: 42, tac: W(890.968), eth: '0' }, sales7d: { count: 46, tac: W(929.968), eth: W(0.25) }, salesAll: { count: 46, tac: W(929.968), eth: '0' }, last: { price: W(12.99), eth: false, at: now - 1800, id: '1106' } }),
+  row(ZOMBI, 'zombi', 'Project Zombi', { ...ZOMBIS, listed: 64, groups: [group('zombi', 'Zombis', ZOMBIS), group('zorgified', 'Zorgified', { floor: { tac: W(40), eth: null }, listed: 15, salesAll: { count: 4, tac: '0', eth: W(0.2) }, last: { price: W(0.05), eth: true, at: now - 13 * 86400, id: '1005227' } })] }),
   row(ZORGZ, 'zorgz', 'zOrgz', { floor: { tac: W(25), eth: null }, listed: 17, sales24h: { count: 4, tac: W(125), eth: '0' }, sales7d: { count: 4, tac: W(125), eth: '0' }, last: { price: W(30), eth: false, at: now - 7200, id: '4092' } }),
   row(MILADY, 'milady', 'Milady Maker'), row(AEON, 'aeon', 'Project AEON'), row(FACE, 'face', 'FACE Contributors'), row(VANITY, 'vanity', 'Vanity addresses')] };
 // 10 hourly points of the Zombi floor (TAC always, ETH in some)
@@ -39,7 +42,8 @@ try {
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
     if (u.hostname === 'api.tacit.finance') {
       if (u.pathname === '/shop/market') { asked.push('market'); return json(200, MARKET); }
-      if (u.pathname === '/shop/market/history') { asked.push(`history ${u.searchParams.get('c')} ${u.searchParams.get('days')}`); const c = u.searchParams.get('c');
+      if (u.pathname === '/shop/market/history') { const c = u.searchParams.get('c'), grp = u.searchParams.get('g'); asked.push(`history ${c} ${u.searchParams.get('days')}${grp ? ` ${grp}` : ''}`);
+        if (grp) return json(200, { ok: true, c, g: grp, points: HIST.points.slice(-2).map((x) => ({ ...x, floorTac: W(40), floorEth: null })) });
         if (c === ZORGZ) return json(200, { ok: true, c, points: [0, 1, 2].map((i) => ({ t: now - (2 - i) * H, floorTac: W(25 + i), floorEth: null, listed: 17, sales: 0, volTac: '0', volEth: '0' })) });
         return c === ZOMBI && histMode === 'ok' ? json(200, HIST) : json(503, hist503); }
       if (u.pathname === '/nft/history') { asked.push('nft/history'); return json(200, NFT_HISTORY); }
@@ -64,8 +68,10 @@ try {
   await page.click('#cards .mk-spark.txt');
   await page.waitForSelector('#cards .mk-tab', { state: 'visible', timeout: 5000 });
   const rows = (await page.locator('#cards .mk-tab tbody tr').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
-  ok(/^Project Zombi/.test(rows[0]) && /^zOrgz/.test(rows[1]), `every collection side by side, the busiest first (${rows.length} rows)`);
-  ok(/12\.97 TAC/.test(rows[0]) && /\b49\b/.test(rows[0]) && /12\.99 TAC/.test(rows[0]) && /46\s*929\.96 TAC/.test(rows[0]), `Project Zombi's row: its floor, what is listed, its last sale and its week (${rows[0]})`);
+  ok(/^Zombis/.test(rows[0]) && /^zOrgz/.test(rows[1]), `every collection side by side, the busiest first (${rows.length} rows)`);
+  const zg = rows.find((t) => /^Zorgified/.test(t)) || '';
+  ok(/40 TAC/.test(zg) && /0\.05 ETH/.test(zg) && !/929\.96/.test(zg), `Zorgified on a line of its own, with its own floor and sales (${zg})`);
+  ok(/12\.97 TAC/.test(rows[0]) && /\b49\b/.test(rows[0]) && /12\.99 TAC/.test(rows[0]) && /46\s*929\.96 TAC/.test(rows[0]), `the Zombis' row: their floor, what is listed, the last sale and the week (${rows[0]})`);
   ok(await page.locator('#cards .mk-plot').count() === 0, 'no chart for all collections together');
   await shot('all');
 
@@ -86,7 +92,7 @@ try {
   // ---- its chart: one currency at a time, on its own scale ----
   await page.click('#cards button.mk-spark');
   await page.waitForSelector('#cards .mk-plot svg.plot path.l', { timeout: 15000 });
-  ok(/^12\.97 TAC ▼ -7\.3% floor, over 7 d$/.test(await text('#cards .mk-now')), `where the floor stands and how far it moved (${await text('#cards .mk-now')})`);
+  ok(/^12\.97 TAC ▼ -7\.4% floor, over 7 d$/.test(await text('#cards .mk-now')), `where the floor stands and how far it moved (${await text('#cards .mk-now')})`);
   ok(await page.locator('#cards .mk-plot path.l').count() === 1, 'one line: the TAC floor');
   const label = await page.locator('#cards .mk-plot svg.plot').getAttribute('aria-label');
   ok(/TAC floor 14 then 12\.97, low 12\.5, high 14/.test(label), `the chart says the same in words (${label.slice(0, 150)})`);
@@ -129,16 +135,18 @@ try {
   await page.click('.kcs [data-kind="milady"]');
   await page.waitForFunction(() => /builds up/.test(document.querySelector('#cards .mk-chart')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
   const e = await cells();
-  ok(e['Last sale'] === '– | none yet' && e['24 h'] === '0 sold' && e['7 days'] === '0 sold', `Milady: nothing sold is said as nothing (${JSON.stringify(e)})`);
+  ok(e['Last sale'] === '– | none yet' && !('24 h' in e) && !('7 days' in e), `Milady: a window in which nothing sold is not a figure, and the last sale says there was none (${JSON.stringify(e)})`);
   ok(/builds up hour by hour/.test(await text('#cards .mk-chart')) && await page.locator('#cards .mk-plot').count() === 0, 'a history that is not there yet says it builds up hour by hour (503), and draws no chart');
   // ---- a collection with only three hours of history: one quiet line that says it is still filling ----
   await page.click('.kcs [data-kind="zorgz"]');
   await page.waitForFunction(() => /3 points so far/.test(document.querySelector('#cards .mk-chart')?.textContent || ''), null, { timeout: 10000 });
   ok(await page.locator('#cards .mk-plot').count() === 0, 'few points: one line ("3 points so far"), and no empty chart taking up the screen');
-  // ---- Zorgified and the Zombis share a contract: each has its own floor and count, and the page says the sales are for both ----
+  // ---- Zorgified and the Zombis share a contract: each has its own floor, count, sales and history ----
   await page.click('.kcs [data-kind="zorgified"]');
   const g = await cells(), gn = await page.evaluate(() => document.querySelector('.kcs [data-kind="zorgified"] small').textContent);
-  ok(g.Listed.startsWith(`${gn} |`) && /Zombis and Zorgified together/.test(await page.locator('#cards .mk-stats').getAttribute('title')), `Zorgified has its own count, and says whose sales these are (${g.Listed})`);
+  ok(g.Listed === `${gn} | 4 sold in all` && !('7 days' in g) && /^0\.05 ETH \| 13 days ago/.test(g['Last sale']), `Zorgified has its own count and its own sales, and no figure for a week in which nothing sold (${JSON.stringify(g)})`);
+  await page.waitForFunction(() => /2 points so far/.test(document.querySelector('#cards .mk-chart')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
+  ok(asked.includes(`history ${ZOMBI} 7 zorgified`) && /2 points so far/.test(await text('#cards .mk-chart')), 'and a floor history of its own, never the Zombis\'');
   await page.click('.kcs [data-kind="all"]');
   await pane('items');
 

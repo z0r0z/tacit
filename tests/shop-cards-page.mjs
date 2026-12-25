@@ -604,21 +604,23 @@ try {
 
   // the seller calls the Zorgified one back
   holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }];       // their one card left, from the index (the id scan is slow on a cold fork)
-  await s.reload();
-  await until(s, () => document.querySelectorAll('#cards .card[data-id]').length === 1, null, 180000);
-  const back = (await tiles(s, '#cards'))[0];
-  ok(back.name === 'Zorgified #1410' && back.buttons.join() === 'Take it off sale', 'after the sales the seller\'s shelf has the one left, theirs');
+  await s.reload();                                     // (the page opens again on the view it was left on, their own cards: back to the shelf)
+  await s.waitForSelector('.panes [data-pane="items"]', { timeout: 180000 }); await pane(s, 'items');
+  // (zOrg #5 is for sale too when the zap's own scene, the one that buys it, did not run)
+  await until(s, () => [...document.querySelectorAll('#cards .card[data-id]')].some((c) => /#1410/.test(c.textContent)), null, 180000);
+  const onSale = await tiles(s, '#cards'), back = onSale.find((x) => x.name === 'Zorgified #1410');
+  ok(onSale.length === (ZAP ? 1 : 2) && back.buttons.join() === 'Take it off sale', `after the sales the seller's shelf has what is left, the Zorgified one theirs (${onSale.map((x) => x.name).join(', ')})`);
   before = SW.sends.length;
   await s.click(`[data-call="${back.id}"]`);
-  await until(s, () => /None of these for sale right now|Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''), null, 300000);
-  ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith(SEL.cancel), 'Take it off sale is one transaction, and the shelf is empty after it');
+  await until(s, () => ![...document.querySelectorAll('#cards .card[data-id]')].some((c) => /#1410/.test(c.textContent)), null, 300000);
+  ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith(SEL.cancel), 'Take it off sale is one transaction, and the card is off the shelf after it');
   // ---- the Tacit chain way: the Zorgified one on the shelf again at 30 TAC, bought privately from shielded chain TAC. The page makes the order and the link to the Tacit wallet;
   // the exit's landing is stood in for by TAC in the order's box (the shop takes in what the chain owes the box: contracts/test/TacitShop.t.sol), then the relay's fill.
   await sellFor('Zorgified #1410', '30', '', '1');
   await noteHas(s, /^Listed\./, 300000);
   stubs.on = true;
   await b.reload();
-  await until(b, () => document.querySelectorAll('#cards .card[data-id]').length >= 1, null, 180000);
+  await until(b, () => [...document.querySelectorAll('#cards .card[data-id]')].some((c) => /#1410/.test(c.textContent)), null, 180000);
   const fc = await fundedWallet(1n * E18), freshC = fc.account;
   const postedBefore = posted.length, sellerTacC0 = await tacBal(seller.account);
   await pick('Zorgified #1410', 'chain');
