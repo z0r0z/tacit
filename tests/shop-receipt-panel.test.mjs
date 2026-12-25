@@ -1,4 +1,5 @@
 // Exercise the actual panel and dialog renderers without a wallet or a network.
+import * as cards from '../dapp/shop/cards.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -101,4 +102,126 @@ test('forgetting or replacing a receipt during a lookup suppresses the late resu
     assert.equal(f.result.textContent, '');
     assert.deepEqual(f.calls, { sealed: 1, direct: 0 });
   }
+});
+
+// Bind the real page handlers to a panel. Drive wallet events rather than calling clear/endProof directly.
+function checkout() {
+  const f = panel(), { C, receipts } = f;
+  const W = { account: 'alice' };
+  const noop = () => {};
+  C.busy = null; C.to = 'recipient'; C.tab = 'cards';
+  let change;
+  const priv = { paymentWarning: () => '' };
+  const handlers = runInNewContext(
+    section('  function purchaseBanner()', '  async function buy(id, eth)') +
+    section('  C.account = W.account', '  setInterval(() => { if (C.tab') +
+    '({ buyOnChain, buyPrivately })', {
+      C, W, receipts, priv, modal: { replaceChildren: noop }, conn: { wallet: { onChange(cb) { change = cb; } } },
+      render: noop, renderMine: noop, readShelf: noop, scanMine: noop, setTimeout: noop,
+      shopFor: () => shop, cardName: () => 'card', isAddress: () => false, pressed: noop,
+      esc: String, say: message => { C.note = message; }, TAC: '',
+    });
+  return { ...f, ...handlers, priv, switchTo(account) { W.account = account; change(); } };
+}
+
+test('switching accounts drops a displayed TAC order, its payment address and receipt', async () => {
+  const f = checkout(), { order, box } = sample(false);
+  let stopped, notify;
+  f.priv.prepareChain = async ({ onOrder }) => {
+    onOrder(shop, order, box);
+    return { box, recipient: order.recipient, watch(cb, stop) { notify = cb; stopped = stop; return new Promise(() => {}); } };
+  };
+  await f.buyOnChain('a');
+  f.switchTo('ALICE');
+  assert.equal(f.C.chain.box, box);
+  assert.ok(f.receipts.has(box));
+  f.switchTo('bob');
+  assert.equal(f.C.chain, null);
+  assert.ok(stopped());
+  assert.equal(f.receipts.has(box), false);
+  notify('arrived');
+  assert.equal(f.C.done, null);
+});
+
+test('a late order cannot restore a panel or receipt after switching away and back', async () => {
+  for (const eth of [false, true]) {
+    const f = checkout(), { order, box } = sample(eth);
+    let finish;
+    f.priv.prepareChain = f.priv.buy = ({ onOrder, say }) => new Promise(resolve => {
+      finish = () => { say('old'); onOrder(shop, order, box); resolve({ box, recipient: order.recipient }); };
+    });
+    const waiting = eth ? f.buyPrivately('a') : f.buyOnChain('a');
+    f.switchTo(null); f.switchTo('alice'); finish();
+    await waiting;
+    assert.equal(f.C.note, '');
+    assert.equal(f.C.done, null);
+    assert.equal(f.C.chain, null);
+    assert.equal(f.receipts.has(box), false);
+  }
+});
+
+test('a real buy handler retires the proof button on failure but keeps the receipt', async () => {
+  const f = checkout(), { order, box } = sample(true);
+  f.priv.buy = async ({ onOrder }) => {
+    onOrder(shop, order, box);
+    assert.match(f.receipts.proofButton(), /Save private receipt/);
+    throw Error('proof refused');
+  };
+  await f.buyPrivately('a');
+  assert.equal(f.C.note, 'proof refused');
+  assert.equal(f.receipts.proofButton(), '');
+  assert.ok(f.receipts.has(box));
+});
+
+// Exercise the actual order POST → receipt → payment sequence with a synthetic pool.
+function privateCheckout(failure) {
+  const { order, box } = sample(true);
+  const calls = [];
+  const src = source('cards-private.js');
+  const code = src.slice(src.indexOf('const API ='));
+  const make = runInNewContext(code.replace('export function makePrivateBuy', 'function makePrivateBuy') + '\nmakePrivateBuy',
+    { ...cards, probeOrder: () => order });
+  const ux = {
+    balance: async () => ({ byAsset: { [cards.TETH_ID]: { notes: [{ value: 10n ** 20n }] } } }),
+    quoteOpFee: async () => 1n, quoteUnwrapFee: () => ({ fee: 1n }),
+    async sendUnwrap() { calls.push('pay'); throw failure; },
+  };
+  const priv = make({
+    conn: { W: {} }, esc: String, now: () => 1800000000,
+    loadHash: async () => ({ keccak_256: hash }), loadUx: async () => ({ getUx: async () => ux }),
+    loadKey: async () => ({ makeKeySession: () => ({ unlocked: true, priv: () => null }) }),
+    loadRoute: async () => ({
+      walletRpcFetch: () => async () => Response.json({ result: '0x' + box.slice(2).padStart(64, '0') }),
+      apiFetch: () => async () => { calls.push('post'); return Response.json({ ok: true }); },
+    }),
+  });
+  const x = { id: order.listing, sig: '0x', listing: {
+    collection: '0x' + '11'.repeat(20), seller: '0x' + '22'.repeat(20), payTo: '0x' + '33'.repeat(20),
+    priceEth: order.pay, priceTac: 0n, nonce: 1n, tokenId: 1n, expiry: order.deadline,
+    ethCommit: cards.ZERO32, tacCommit: cards.ZERO32,
+  } };
+  const buy = (extra = {}) => priv.buy({ x, shop, to: order.recipient, say() {},
+    onOrder(s, o, b) { calls.push(shopReceipt(s, o, b)); }, ...extra });
+  return { priv, calls, buy, x };
+}
+
+test('tETH captures a usable receipt before payment and refuses repeats after an uncertain relay result', async () => {
+  for (const reason of ['settle timed out (box offline or backlogged)', 'status polling for job 1 failed', 'relay lost the job']) {
+    const { buy, priv, calls, x } = privateCheckout(Error(reason));
+    await assert.rejects(buy(), /may still settle.*Do not pay again.*receipt/);
+    assert.equal(openShopReceipt(calls[1], hash).order.listing, x.id);
+    assert.ok(priv.paymentWarning(x.id));
+    assert.equal(priv.paymentWarning('other listing'), '');
+    await assert.rejects(buy(), /Do not pay again/);
+    assert.deepEqual(calls, ['post', calls[1], 'pay']);
+  }
+});
+
+test('a definite proof refusal stays retryable and a switch before submission stops payment', async () => {
+  const { buy, priv, calls, x } = privateCheckout(Error('proof refused'));
+  await assert.rejects(buy(), /proof refused/);
+  assert.equal(priv.paymentWarning(x.id), '');
+  let valid = true;
+  await assert.rejects(buy({ current: () => valid, onOrder() { valid = false; } }), /Account changed/);
+  assert.equal(calls.filter(c => c === 'pay').length, 1);
 });

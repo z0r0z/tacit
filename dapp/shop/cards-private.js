@@ -27,6 +27,11 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
   let session = null, keyMod = null, routeP = null;
   const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
+  // Keep only listing IDs in memory. Closing a dialog or forgetting a receipt cannot undo a submission.
+  const uncertain = new Set();
+  const paymentWarning = id => uncertain.has(id)
+    ? 'Your tETH payment may still settle. Do not pay again. Check your private order receipt and wallet activity before taking further action.'
+    : '';
   const used = [];                                          // recipients this session has sent a card to
   const ethText = (wei, dp = 6) => amountText(wei, dp);
 
@@ -100,7 +105,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   // its way, is the page's own word).
   // `check(read)`: the listing still able to sell, read through the route's chain reader (true or false)
   async function buy(o) { buying++; try { return await buyNow(o); } finally { buying--; } }
-  async function buyNow({ x, shop, to, say, onOrder, check = null }) {
+  async function buyNow({ x, shop, to, say, onOrder, check = null, current = () => true }) {
+    if (paymentWarning(x.id)) throw new Error(paymentWarning(x.id));
     const L = x.listing, price = BigInt(L.priceEth);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
@@ -126,6 +132,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const box = await boxFor(shop, order, R.read);
 
     // the order first: the relay hands the card over once the box is paid, and pays the box back if it never can
+    if (!current()) throw new Error('Account changed before posting the order.');
     say('Posting the order to the relay, through the private route.', false, 1);
     let res = null;
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
@@ -134,7 +141,14 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     try { onOrder?.(shop, order, box); } catch { /* an optional download must not interrupt payment */ }
 
     say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`, false, 2);
-    await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
+    if (!current()) throw new Error('Account changed before payment.');
+    try {
+      await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
+    } catch (e) {
+      if (!e?.unreachable && !e?.open && !e?.queued && !/settle timed out|status polling for job|relay lost the job|settle held/i.test(e?.message || '')) throw e;
+      uncertain.add(x.id);
+      throw new Error(paymentWarning(x.id));
+    }
     used.push(to);                                       // the address is spent once the box is paid, not before (a failed proof leaves it free to use again)
     const until = Number(order.deadline);
     const arrived = (async () => {
@@ -195,5 +209,5 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     return { box, order, recipient: to, link: chainPayLink(origin, box, price), watch };
   }
 
-  return { buy, prepareChain, plan, openKey, used };
+  return { buy, prepareChain, plan, openKey, used, paymentWarning };
 }

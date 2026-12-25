@@ -7,7 +7,7 @@ import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=67019250';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=e40ee048';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=4240c7e6';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
 import { mountMarket } from '/shop/market.js?cb=21489cc2';
@@ -1481,7 +1481,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function viewListing(x) {
     const L = x.listing, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
-    const act = C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
+    const warning = priv.paymentWarning(x.id);
+    const act = warning ? `<p class="cnote" role="status">${esc(warning)}</p>`
+      : C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
       : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off, L)}${C.noteAt === x.id ? NOTE : ''}`;
     return `<div class="cm">${headHtml(L.collection, L.tokenId, stepHtml(keyOf(L.collection, L.tokenId)))}
         <div class="cm-sale"><div class="cm-pr"><div class="cprices">${prices}</div>${floorPlace(L, x.id)}</div>
@@ -1603,7 +1605,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     e.preventDefault();
     if (e.target.id === 'sellform') { list(); return; }
     const x = C.pick && C.list.find((y) => y.id === C.pick);
-    if (!x) return;
+    if (!x || priv.paymentWarning(x.id)) return;
     const way = wayNow(x);
     if (way === 'private') buyPrivately(x.id); else if (way === 'chain') buyOnChain(x.id); else if (way === 'ethswap') buyWithEthSwap(x.id); else if (way === 'eth' || way === 'tac') buy(x.id, way === 'eth');
   });
@@ -1707,14 +1709,19 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   async function buyPrivately(id) {
     const x = C.list.find((y) => y.id === id);
-    if (!x || C.busy) return;
+    if (!x || C.busy || priv.paymentWarning(id)) return;
+    const session = C.orderSession;
+    const current = () => session === C.orderSession;
+    const report = (...args) => { if (current()) say(...args); };
     pressed(id);
     const to = C.to.trim();
-    if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (isAddress(to) && !checksumOk(to, await keccak())) { report('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (!current() || C.busy || priv.paymentWarning(id)) return;
     C.busy = id; C.done = null; render(); renderMine();
     try {
       // the last look at the listing goes through the private route with the rest of the buy (not from this IP to a node, just before the order)
-      const r = await priv.buy({ x, onOrder: receipts.capture(), shop: shopFor(x), to, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      const r = await priv.buy({ x, onOrder: receipts.capture(), shop: shopFor(x), to, say: report, current, check: (read) => stillGood([x], read).then(([g]) => current() && !!g) });
+      if (!current()) return;
       // paid: the tab is free again while the relay hands the card over, and the banner says when it has
       const done = C.done = { name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, hash: null, private: true, pending: true };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
@@ -1722,20 +1729,25 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       r.arrived.then((ok) => { if (C.done === done) { done.pending = false; if (!ok) C.done = { ...done, late: true }; render(true); } });
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
     } catch (e) {
-      say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
+      report(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { receipts.endProof(); C.busy = null; render(true); renderMine(); readShelf(); }
   }
 
   // ── a private buy from the Tacit chain: the order is made here, the buyer pays it from their Tacit wallet on the page the link opens, and this page watches ──
   async function buyOnChain(id) {
     const x = C.list.find((y) => y.id === id);
-    if (!x || C.busy) return;
+    if (!x || C.busy || priv.paymentWarning(id)) return;
+    const session = C.orderSession;
+    const current = () => session === C.orderSession;
+    const report = (...args) => { if (current()) say(...args); };
     pressed(id);
     const to = C.to.trim();
-    if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (isAddress(to) && !checksumOk(to, await keccak())) { report('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (!current() || C.busy || priv.paymentWarning(id)) return;
     C.busy = id; C.done = null; render(true); renderMine();
     try {
-      const r = await priv.prepareChain({ x, onOrder: receipts.capture(), shop: shopFor(x), to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      const r = await priv.prepareChain({ x, onOrder: receipts.capture(), shop: shopFor(x), to, tac: TAC, say: report, check: (read) => stillGood([x], read).then(([g]) => current() && !!g) });
+      if (!current()) return;
       const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, coll: x.listing.collection, tokenId: x.listing.tokenId, state: 'waiting', stop: false };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
       r.watch((state) => {
@@ -1748,7 +1760,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       }, () => C.chain !== chain)
         .then((end) => { if (C.chain === chain && end === 'expired') { chain.state = 'expired'; render(true); } });
     } catch (e) {
-      say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
+      report(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { C.busy = null; render(true); renderMine(); }
   }
   // the card is at the address the buyer named: the order is done, and the shelf says so
@@ -2490,7 +2502,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (now === C.account) { if (C.tab === 'cards') { render(); renderMine(); } return; }
     // connecting for the first time keeps what was open (the buy panel the press came from); moving to another account, or away, starts over
     const first = !C.account && !!now;
-    if (!first) receipts.clear();
+    if (!first) {
+      C.orderSession = {};
+      modal.replaceChildren();
+      C.chain = null;
+      C.to = ''; C.noteAt = null; C.note = ''; C.step = 0;
+      receipts.clear();
+    }
     C.account = now; C.mine = null; C.sell = null;
     if (!first) { C.done = null; C.pick = null; C.view = null; }
     if (C.tab === 'cards') { render(true); renderMine(); if (W.account) scanMine(); }

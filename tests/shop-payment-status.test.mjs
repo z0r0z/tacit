@@ -14,6 +14,7 @@ function fixture() {
   let notify, finish;
   const result = new Promise(resolve => { finish = resolve; });
   const priv = {
+    paymentWarning: () => '',
     buy: async () => ({ recipient: C.to, arrived: result }),
     prepareChain: async () => ({
       recipient: C.to, box: 'box', link: 'wallet-link',
