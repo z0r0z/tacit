@@ -476,6 +476,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
   /* the way out stays in reach; the cards before and after are at the picture's two sides */
   .cm-top { position: sticky; top: 12px; right: auto; z-index: 4; justify-content: flex-end; height: 0; } .cm-x, .cm-s { width: 42px; height: 42px; } .cm-steps { top: 157px; left: 8px; right: 8px; justify-content: space-between; pointer-events: none; } .cm-s { pointer-events: auto; }
   .payrow .linkbtn, .payrow.quiet { display: none; }
+  .path small { flex-basis: 100%; }
   /* the Pay button stays in reach while the options and the address field scroll; the chat bubble steps aside while a card's page is open */
   .buyform .payrow { position: sticky; bottom: 0; z-index: 3; margin: 0 -16px -16px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--paper); border-radius: 0 0 14px 14px; } .buyform .payrow .btn { margin: 0; }
   html.cm-open #hw { display: none; }
