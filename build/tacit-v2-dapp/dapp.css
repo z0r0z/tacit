@@ -24,7 +24,8 @@
 .tabs button { flex: 1 1 auto; border: 0; background: transparent; color: var(--mute); cursor: pointer; white-space: nowrap; }
 .tabs button:focus-visible { outline: 2px solid var(--kem); outline-offset: 1px; }
 .v2-head, .v2-mode { display: none !important; }
-body[data-out-on="1"] #card .v2-go:not(.out-go) { display: none; }
+/* while another coin is chosen, only that withdrawal can be pressed: the card's own button and its post-it-yourself link would send the plain one */
+body[data-out-on="1"] #card :is(.v2-go[data-v2-go], .v2-direct) { display: none; }
 .hint { margin: 8px 0; color: var(--mute); font-size: 12.5px; line-height: 1.5; }
 .fine { margin: 8px 0; color: var(--mute); font-size: 11.5px; line-height: 1.5; }
 .k { margin: 14px 0 4px; color: var(--mute); font-size: 11.5px; }
