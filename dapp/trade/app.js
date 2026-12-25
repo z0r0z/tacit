@@ -63,6 +63,7 @@ const PRIV_TIERS = [30, 5, 100, 1];
 const D = { gasPrice: null, chainFailed: false, tapeFailed: false, btcFailed: false, bookFailed: false, ethUsd: null, btcUsd: null, perEth: null, root: null, range: null, precFee: null, priv: null, precision: null, ethSupply: null, btc: null, book: null, bidsRead: false, zb: null, zbFailed: false, tape: { fine: [], coarse: [] }, readAt: 0 };
 const ME = { pub: null, how: '', pageKey: null };
 const S = { type: 'market', side: 'buy', amt: '', book: null, pin: null, via: null, lane: 'eth', unit: 'usd', range: null, log: false, slip: 50, bal: null, busy: false, tf: { eth: null, btc: null }, kind: 'line', quote: null, seq: 0, zq: null, pending: null, farAsks: false };
+const BW = { done: false, timer: 0 };      // the Bitcoin sheet's parts fetched ahead (warmBitcoinSheet): asked for once
 const TF = { eth: [['5m', 300], ['15m', 900], ['1h', 3600], ['4h', 14400], ['1d', 86400]], btc: [['1h', 3600], ['4h', 14400], ['1d', 86400], ['1w', 604800]] };
 const CHART_KEY = 'tacit-trade-chart-v1';
 try {
@@ -668,6 +669,7 @@ function renderBtcTicket() {
     venue.querySelectorAll('button').forEach((x) => { x.setAttribute('aria-pressed', String(x.dataset.venue === at)); x.disabled = !!S.busy; });
   }
   if (!on) return;
+  warmBitcoinSoon();
   const buy = S.side === 'buy', lv = lastView(), b = D.book, { a, d } = topOfBook() || { a: null, d: null };
   const px = (u) => (D.btcUsd ? usd((u * D.btcUsd) / 1e8) : `${satsFmt(u)} sats`);
   const row = (label, unit, small, cls = '') => html`<div${cls ? ` class="${cls}"` : ''}><dt>${label}</dt><dd><b>${unit != null ? px(unit) : '—'}</b>${small ? html`<small>${small}</small>` : ''}</dd></div>`;
@@ -837,7 +839,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=1789b092').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=98e68589').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1712,6 +1714,19 @@ const warm = () => getBitcoin().then((b) => b.session.load()).catch(() => {});
 $('#ladders').addEventListener('mouseover', (e) => { if (e.target.closest?.('[data-mine="open"],[data-mine="signin"]')) warm(); });
 $('#ladders').addEventListener('focusin', (e) => { if (e.target.closest?.('[data-mine="open"],[data-mine="signin"]')) warm(); });
 const warmBitcoinUi = (e) => { if (e.target.closest?.('[data-btc-alt], [data-btc-row], [data-btc], [data-venue="btc"]')) getBitcoin().catch(() => {}); };
+// The Bitcoin ticket's own button opens the sheet, and the sheet needs the wallet library (seconds on a phone). It is fetched ahead: when the button is under a pointer or takes
+// the focus, and a moment after the Bitcoin ticket is on screen, in the browser's idle time. Not where the reader asked their browser to save data.
+function warmBitcoinSheet() {
+  if (BW.done || !btcOn()) return;
+  BW.done = true;
+  getBitcoin().then((b) => b.warm?.()).catch(() => { BW.done = false; });
+}
+const warmBitcoinGo = (e) => { if (e.target.closest?.('[data-btc-go]')) warmBitcoinSheet(); };
+for (const type of ['pointerover', 'pointerdown', 'focusin']) document.addEventListener(type, warmBitcoinGo, { passive: true });
+function warmBitcoinSoon() {
+  if (BW.done || BW.timer || navigator.connection?.saveData) return;
+  BW.timer = setTimeout(() => { BW.timer = 0; if (S.lane !== 'btc' || document.hidden) return; (globalThis.requestIdleCallback || ((f) => setTimeout(f, 0)))(warmBitcoinSheet, { timeout: 4000 }); }, 1200);
+}
 for (const type of ['pointerover', 'pointerdown', 'focusin']) document.addEventListener(type, warmBitcoinUi, { passive: true });
 $('#pin').addEventListener('click', (e) => { if (e.target.closest('#unpin') && !S.busy) { S.pin = null; renderPin(); requote(); renderBook(); } });
 $('#lane-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-lane]'); if (b) setLane(b.dataset.lane); });

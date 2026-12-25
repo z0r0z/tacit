@@ -284,8 +284,10 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       await sleep(150);
     }
   }
+  // What the sheet needs before it can draw, fetched ahead of the press that opens it (the wallet library is the slow part): nothing is asked of anyone and no key is touched.
+  const warm = () => Promise.all([session.load(), ensureCss(), import(MARKET_URL)]).then(() => {}, () => {});
   return {
-    open, session, recovery, get isOpen() { return !!main; },
+    open, warm, session, recovery, get isOpen() { return !!main; },
     openHere, refresh: refreshMe, fund, signIn: unlock,
     // A Bitcoin wallet in this browser (the one the key was opened with, or one connected now) pays `sats` to the Tacit wallet's own address, in one prompt
     // of its own: its coin choice is the wallet's, so a coin that carries an inscription or a rune is never spent by this page. -> { txid, wallet }
