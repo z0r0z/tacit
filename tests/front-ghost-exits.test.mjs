@@ -204,3 +204,29 @@ test('a new wallet gets its own routine balance read without inheriting a queued
   assert.equal(h.BTC.got, 3);
   assert.deepEqual(h.counts(), [1, 1], 'B keeps its cooldown');
 });
+
+test('routine reads for the same wallet share the in-flight promise', async () => {
+  const h = queuedReader();
+  const first = h.loadBtc();
+  const second = h.loadBtc();
+  h.release();
+  await Promise.all([first, second]);
+  assert.equal(second, first);
+  assert.deepEqual(h.reads, ['aa']);
+  assert.equal(h.BTC.got, 3);
+});
+
+test('a queued panel reread skips recovery even after the cooldown expires', async () => {
+  const h = queuedReader();
+  await h.recover(holding, 'aa');
+  const first = h.loadBtc(true, { recoverGhosts: false });
+  const queued = h.loadBtc(true, { recoverGhosts: false });
+  h.advance();
+  h.release();
+  await Promise.all([first, queued]); await tick();
+  assert.equal(h.BTC.err, null);
+  assert.deepEqual(h.reads, ['aa', 'aa']);
+  assert.deepEqual(h.counts(), [1, 1], 'panel notifications cannot restart recovery');
+  await h.loadBtc(true); await tick();
+  assert.deepEqual(h.counts(), [2, 2], 'a routine read can recover after the cooldown');
+});
