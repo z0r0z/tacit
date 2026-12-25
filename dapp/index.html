@@ -470,7 +470,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
    on something else the stand-in above shows until front/main.js draws that. Neither shows before the swap card's sheet, which dresses the card, is there: that sheet ends the wait
    (swap/card.css, last line), and so do three seconds without it. */
 html[data-hx-first="starfish"] #hx-body > .hx-sk { display: none; }
-html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > :not(.hx-sk) { display: none; }
+html:not([data-hx-first="starfish"]) #hx-body:has(> .hx-sk) > :not(.hx-sk, .hx-say) { display: none; }   /* (.hx-say: what front-guard.js says when the script does not come) */
 @keyframes hx-dress { from { visibility: hidden; } to { visibility: visible; } }
 #hx-body { animation: hx-dress 0s 3s backwards; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
