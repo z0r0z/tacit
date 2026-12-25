@@ -87,7 +87,7 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
     // Every provider asked turned the history away: those that price its class (`stuckBps`) are asked for that class,
     // and single-rate providers (`lineageBps`) for theirs, and the note goes to one of them at the price its own
     // history carries — a long note is no longer carried at the ordinary fee because nobody named it.
-    const u = BigInt(o.quote.btcValue), cls = refusedClass && refusedClass !== 'unread' ? refusedClass : null;
+    const u = BigInt(o.quote.btcValue), cls = refusedClass && refusedClass !== 'unread' && refusedClass !== 'clean' ? refusedClass : null;
     const priced = others(await providers()).filter((p) => (offersLineage(p.terms) || (cls && offersStuck(p.terms, cls))) && takes(p.terms, u));
     if (priced.length) {
       let r = null;

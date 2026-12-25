@@ -32,7 +32,8 @@ import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.j
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=3f214ca3';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-import { classOfVerdict, classOfLock, coversClass, stuckPolicyOf, STUCK_CLASSES } from '/stuck-tac.js';
+import { classOfVerdict, STUCK_CLASSES, lineageScreen } from '/stuck-tac.js';
+export { lineageScreen };   // the screen itself lives in stuck-tac.js, where the daemon takes it too
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=3f214ca3';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -100,33 +101,6 @@ export async function followed(tiers, pick, vet, { refuseClasses = null, allowCl
     throw Object.assign(new Error('fastbridge: lineage: a note this lock would spend has a history the bridge\'s proof does not follow'), { code: 'lineage', refused: [...refused.values()], left });
   }
   return tiers[tiers.length - 1];
-}
-
-// A provider that does not take TAC the bridge's proof cannot follow (a pool or farm trade, an exit from the shielded pool, TAC that came over
-// from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
-// `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
-export function lineageScreen(vet, policy = null) {
-  const stuck = stuckPolicyOf(policy);
-  // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
-  return async (inputs, { lineage = false, lineageClass = null } = {}) => {
-    const verdicts = await vet(inputs);
-    const at = (n) => verdicts.get(noteId(n));
-    const unread = inputs.some((n) => !at(n) || at(n).state === 'unread');
-    if (stuck) {
-      // A provider with a class policy takes a stuck lock only under a quote priced for the lock's own worst class, and
-      // only a class it names: a long lock no longer slips through at the ordinary fee, and a cheaper class's quote (or
-      // an old single-rate one, which names no class) does not settle a dearer lock. A definite refusal stands even
-      // beside an unread note, as the old screen had it; unread alone asks again.
-      const cls = classOfLock(inputs.map(at).filter((v) => v && v.state !== 'unread'));
-      if (cls !== 'clean' && cls !== 'unread' && !(stuck.classes[cls] && coversClass(lineageClass, cls)))
-        return { why: `a note this lock spends is ${cls} TAC, which this provider takes only at its ${cls} price` };
-      if (unread) return { why: 'the history of a note could not be read just now', retry: true };
-      return null;
-    }
-    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
-    if (unread) return { why: 'the history of a note could not be read just now', retry: true };
-    return null;
-  };
 }
 
 // The counter of a provider from the reference kept with its swaps: one that serves HTTP, or one reached through a board.

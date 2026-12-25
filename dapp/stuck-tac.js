@@ -52,9 +52,12 @@ export function classOfLock(verdicts) {
 }
 
 // Whether a quote priced for `quoteClass` may settle a lock of `lockClass`: a clean lock settles under any quote, and a
-// stuck lock only under a quote priced for its own class. A cheaper class's quote is not a down payment on a dearer one:
-// the classes exit at different haircuts, and letting one stand for another is the single-rate guess this replaces.
-export const coversClass = (quoteClass, lockClass) => lockClass === 'clean' || quoteClass === lockClass;
+// stuck lock under a quote priced for its own class or a dearer one (the holder paid at least what its history costs;
+// refusing it would fail a bridge that was overpaid, not underpaid). A cheaper class's quote is not a down payment on a
+// dearer one: the classes exit at different haircuts, and letting one stand for another is the single-rate guess this
+// replaces. An unread lock is covered by nothing.
+export const coversClass = (quoteClass, lockClass) => lockClass === 'clean'
+  || (isStuckClass(quoteClass) && isStuckClass(lockClass) && RANK[quoteClass] >= RANK[lockClass]);
 
 // The class in words, for a receipt that says why a bridge costs more. It names the history the note actually has; the
 // old line called every priced history a shielded-pool exit, which is wrong for most of them.
@@ -92,8 +95,10 @@ const byPrice = (unit, dir) => (a, b) => dir * (satPerTac(a, unit) - satPerTac(b
 
 // The best ask is what tracked TAC costs to buy back, so it is the reference a haircut is measured against unless the
 // caller names its own (a provider that values its inventory at another mark says so, rather than the book deciding).
+// An ask under one whole TAC is dust, not a mark: left in, a fraction-of-a-TAC listing at a low price would shrink
+// every haircut measured against it, which is the junk-bid trick on the other side of the book.
 export function referenceOf(book, { decimals = 8, now = book?.captured_at ?? null } = {}) {
-  const unit = 10n ** BigInt(decimals), asks = entries(book, 'ask', now).sort(byPrice(unit, 1));
+  const unit = 10n ** BigInt(decimals), asks = entries(book, 'ask', now).filter((e) => e.amount >= unit).sort(byPrice(unit, 1));
   return asks.length ? satPerTac(asks[0], unit) : null;
 }
 
@@ -131,7 +136,10 @@ export function exitQuote(book, amountBase, { decimals = 8, floorSatPerTac = 0, 
 export function stuckPolicyOf(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const classes = {};
-  for (const cls of STUCK_CLASSES) {
+  // Only a stuck class can be priced: naming `clean` or `unread` is a policy that cannot be read (unread is never
+  // priced, clean needs no add-on), and advertising either in terms would invite a quote nobody should settle.
+  if (raw.classes?.clean != null || raw.classes?.unread != null || raw.clean != null || raw.unread != null) return null;
+  for (const cls of STUCK_CLASSES.filter(isStuckClass)) {
     const c = raw.classes?.[cls] ?? raw[cls];
     if (c == null) continue;
     const bps = Number.isInteger(c) ? c : c.bps, marginBps = c && typeof c === 'object' ? c.marginBps : null;
@@ -202,7 +210,7 @@ export function recoveryPlan(book, stuckBase, { decimals = 8, floorSatPerTac = 0
     if (spend <= 0n) break;
     const whole = spend >= e.priceSats;
     const got = whole ? e.amount : (spend * e.amount) / e.priceSats;
-    if (got <= 0n) continue;
+    if (got <= 0n || got < e.minFill) continue;           // an ask filled under its own minimum is not a buy either
     const sats = whole ? e.priceSats : spend;
     buys.push({ amountBase: got, sats, satPerTac: satPerTac(e, unit) });
     trackedBase += got; spentSats += sats; spend -= sats;
@@ -240,4 +248,31 @@ export function simulate({ startTac = 100000, bridgeTac = 100, n = 1000, shares 
     return { poolSide: r4(poolSide), stuckHeld: r4(stuckHeld), expectedLoss: r4(expectedLoss), addOns: r4(addOns), refused: r4(refused), netLoss: r4(expectedLoss - addOns) };
   };
   return { without: run(false), with: run(true) };
+}
+
+// ── the screen ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// The provider machine's `policy.screen`, shared by the page provider and the daemon so both judge a lock the same way:
+// { why, retry } to refuse, null to go on. `vet(notes)` returns a Map of note id (`txid:vout`) to its lineage verdict.
+// Without a policy this is today's screen exactly: an unprovable note is refused unless the quote was priced for such a
+// history (`lineage`), a long one passes at the ordinary fee, and an unread one asks again. With a class policy a stuck
+// lock settles only under a quote priced for its own worst class, and only a class the policy names: a long lock no
+// longer slips through at the ordinary fee, and a cheaper class's quote (or an old single-rate one, which names no
+// class) does not settle a dearer lock. A definite refusal stands even beside an unread note, as the old screen had it.
+export function lineageScreen(vet, policy = null) {
+  const stuck = stuckPolicyOf(policy);
+  return async (inputs, { lineage = false, lineageClass = null } = {}) => {
+    const verdicts = await vet(inputs);
+    const at = (n) => verdicts.get(`${n.txid}:${n.vout}`);
+    const unread = inputs.some((n) => !at(n) || at(n).state === 'unread');
+    if (stuck) {
+      const cls = classOfLock(inputs.map(at).filter((v) => v && v.state !== 'unread'));
+      if (cls !== 'clean' && cls !== 'unread' && !(stuck.classes[lineageClass] && coversClass(lineageClass, cls)))
+        return { why: `a note this lock spends is ${cls} TAC, which this provider takes only at its ${cls} price` };
+      if (unread) return { why: 'the history of a note could not be read just now', retry: true };
+      return null;
+    }
+    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    if (unread) return { why: 'the history of a note could not be read just now', retry: true };
+    return null;
+  };
 }

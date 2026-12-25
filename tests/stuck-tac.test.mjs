@@ -10,7 +10,7 @@ export async function resolve(spec, ctx, next) {
 }`));
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classOfVerdict, classOfLock, coversClass, exitQuote, stuckPrice, stuckPolicyOf, recoveryPlan, simulate } from '../dapp/stuck-tac.js';
+import { classOfVerdict, classOfLock, coversClass, exitQuote, stuckPrice, stuckPolicyOf, recoveryPlan, simulate, lineageScreen as daemonScreen } from '../dapp/stuck-tac.js';
 import { feeOf, offersStuck } from '../dapp/fastbridge-price.js';
 import { makeQuoter } from '../dapp/fastbridge-provider.js';
 import { termsOf } from '../dapp/fastbridge-client.js';
@@ -37,6 +37,8 @@ await test('classes: a verdict names its class, a lock is its worst note, unread
   assert.equal(classOfLock([]), 'unread');
   assert.equal(coversClass('long', 'long'), true);
   assert.equal(coversClass('long', 'shielded'), false, 'a cheap class does not settle a dearer lock');
+  assert.equal(coversClass('shielded', 'long'), true, 'a dearer quote settles a cheaper lock: overpaid, not underpaid');
+  assert.equal(coversClass('shielded', 'unread'), false, 'unread is covered by nothing');
   assert.equal(coversClass(null, 'clean'), true);
 });
 
@@ -73,6 +75,8 @@ await test('the policy: a class with no price, an unread note, past the depth an
   assert.equal(capped.ok, false, 'holdings past the policy share of inventory');
   assert.match(capped.why, /already holds/);
   assert.equal(stuckPolicyOf({ classes: { long: { bps: '450' } } }), null, 'a price that cannot be read is no policy');
+  assert.equal(stuckPolicyOf({ classes: { unread: { bps: 450 } } }), null, 'unread is never priced, so naming it is no policy');
+  assert.equal(stuckPolicyOf({ classes: { clean: { bps: 450 }, long: { bps: 450 } } }), null, 'clean needs no add-on');
   assert.equal(stuckPolicyOf(null), null);
 });
 
@@ -117,6 +121,7 @@ await test('the screen: with a class policy a lock settles only under its own cl
   const vet = async (inputs) => new Map(inputs.map((n) => [noteId(n), verdicts[n.txid]]));
   const lock = (txid) => [{ txid, vout: 0 }];
   const policy = { classes: { long: { bps: 450 }, shielded: { bps: 600 } } };
+  assert.equal(daemonScreen, lineageScreen, 'the daemon takes the same screen from stuck-tac.js the page provider re-exports');
   const screen = lineageScreen(vet, policy);
   assert.equal(await screen(lock('clean'), {}), null);
   assert.equal(await screen(lock('long'), { lineage: true, lineageClass: 'long' }), null);

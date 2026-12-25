@@ -44,7 +44,7 @@ const { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES, AGREE_NODE
 const { makeFileStore, makeFileLogStore, makeMemoryStore } = await import('./lib/store.mjs');
 const { makeNodeBtcChain } = await import('./lib/btc-chain.mjs');
 const { makeLpService } = await import('./lib/service.mjs');
-const { stuckPolicyOf, stuckBpsOf } = await import('../dapp/stuck-tac.js');
+const { stuckPolicyOf, stuckBpsOf, lineageScreen } = await import('../dapp/stuck-tac.js');
 const { makeHttpServer } = await import('./lib/http.mjs');
 const { makeAlert } = await import('./lib/alert.mjs');
 const { makeSerial } = await import('./lib/serial.mjs');
@@ -175,18 +175,24 @@ if (TETH) {
 // Stuck-TAC class pricing, opt-in (docs/STUCK-TAC-RECOVERY.md): `stuck` in the config names a price per class
 // ({ classes: { long: { bps: 450 }, shielded: { bps: 600 } }, floorSatPerTac, maxShareBps }), or `quote.stuckBps`
 // the fixed add-ons alone. A policy that cannot be read stops the process: it does not start on a guess. With one
-// set, this provider no longer says it takes any TAC, and its quotes price the class asked for. What the daemon
-// does not have is the page provider's lineage vet, so it cannot screen a lock's class itself: a page will not put
-// a priced class under a plain quote (fast/wire.js), and the cap alert below watches what class quotes have taken,
-// but a lock sent straight to the API is not class-screened here. That boundary is stated, not papered over.
+// set, this provider no longer says it takes any TAC, its quotes price the class asked for, and the lock itself is
+// screened by class: the daemon already loads the page's own tacit namespace (loadTacit above), whose bridgeUx
+// lineage is the vet the page provider screens with, so the same lineageScreen judges a lock sent straight to the
+// API. A policy whose vet cannot be had stops the process too: pricing classes it cannot screen is the drain.
 const stuckRaw = C.stuck || (C.quote.stuckBps ? { classes: Object.fromEntries(Object.entries(C.quote.stuckBps).map(([k, v]) => [k, { bps: v }])) } : null);
 const stuckPolicy = stuckRaw ? stuckPolicyOf(stuckRaw) : null;
 if (stuckRaw && !stuckPolicy) { console.error('stuck: the class policy cannot be read (classes: { long: { bps } }, floorSatPerTac, maxShareBps)'); process.exit(1); }
+if (stuckPolicy && (PAIR || TETH)) { console.error('stuck: class pricing is for the TAC provider, not a pair or tETH one; refusing to start with it silently off'); process.exit(1); }
 if (stuckPolicy && !PAIR && !TETH) {
   const fixed = stuckBpsOf(stuckPolicy);
   if (fixed) config.quote.stuckBps = fixed;
+  else log({ level: 'warn', msg: 'stuck: every class is margin-priced and the daemon has no book feed, so it quotes no stuck class; locks are still screened by class', classes: Object.keys(stuckPolicy.classes) });
   config.anyTac = false;
-  log({ level: 'warn', msg: 'stuck class pricing on: quotes price the class asked for and /info no longer says anyTac; the daemon has no lineage vet, so a lock sent straight to the API is not class-screened here', classes: Object.keys(stuckPolicy.classes) });
+  let vet = null;
+  try { const ux = tacit.bridgeUx(); if (ux && typeof ux.lineage === 'function') vet = (notes) => ux.lineage(notes); } catch { /* said below */ }
+  if (!vet) { console.error('stuck: the lineage vet (tacit.bridgeUx().lineage) is not available, so class pricing cannot screen locks; refusing to start'); process.exit(1); }
+  config.policy.screen = lineageScreen(vet, stuckPolicy);
+  log({ level: 'warn', msg: 'stuck class pricing on: quotes price the class asked for, /info no longer says anyTac, and locks are screened by class', classes: Object.keys(stuckPolicy.classes) });
 }
 const data = resolve(C.dataDir || 'fastbridge-lp/data');
 // a pair provider with no price quotes nothing: said, and again each alertSecs while it stays so, and once when the price is back

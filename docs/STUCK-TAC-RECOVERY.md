@@ -56,10 +56,12 @@ Wiring, all opt-in and backwards compatible:
   history the note actually has, not always "the shielded pool".
 - **Daemon.** `stuck` in the config (or `quote.stuckBps`) is read and validated — an unreadable policy stops the
   process — quotes price the class asked for, `/info` stops saying `anyTac`, and an alert fires when what class-priced
-  swaps have left on Bitcoin passes the policy's share of inventory. The boundary, plainly: the daemon has no lineage
-  vet, so it cannot screen a lock's class itself. A page will not put a priced class under a plain quote, but a lock
-  sent straight to the API is not class-screened there. Margin-priced classes are validated but not quotable by the
-  daemon, which has no book feed; it quotes the fixed `bps` classes.
+  swaps have left on Bitcoin passes the policy's share of inventory. The lock itself is screened by class there too:
+  the daemon already loads the page's tacit namespace, whose `bridgeUx().lineage` is the vet the page provider
+  screens with, and the screen is the same `lineageScreen` (it lives in `stuck-tac.js` for that), so a lock sent
+  straight to the API settles only under a quote priced for its own worst class; a policy whose vet cannot be had
+  stops the process. Margin-priced classes are validated but not quotable by the daemon, which has no book feed; it
+  quotes the fixed `bps` classes.
 
 ## The numbers, on the saved book
 
@@ -94,6 +96,20 @@ Provider after N bridges (start 100,000 TAC lendable, bridges of 100 TAC, 93% cl
 A class the provider does not price is refused and moves nothing: with only `long` priced, 2,000 of the 7,000 stuck
 face above is refused rather than drained.
 
+## The same measurement on the live book, 2026-12-25
+
+Read read-only from the public book the pages use (`api.tacit.finance/assets/<TAC>/preauth-sales?network=mainnet&view=book`
+and `.../bid-intents?network=mainnet`, no credentials): 84 asks, best ask **2,028 sat/TAC** — about ten times the saved
+book's 212 — and only **2 bids**: 1,000 TAC at 1,500 sat/TAC (minimum fill 100 TAC) and 3,000 TAC at 1,000 sat/TAC
+(minimum fill 300 TAC). Depth above a 100 sat/TAC floor is 4,000 TAC, deeper than September's 762, but the spread is
+far wider: selling 100, 500 or 1,000 TAC measures a **2,604 bps** haircut against the ask, and 10 TAC does not fill at
+all (under both bids' minimums). Recovery of 500 TAC at those prices returns 368.34 tracked TAC — 7,367 bps of face,
+realised loss 2,633 bps, against 9,313 bps restored on the saved book.
+
+That is the argument for the mechanism over any number in this write-up: a fixed add-on set from the September book
+(the 650 bps example below) would underprice today's exit by about 2,000 bps. `marginBps` over a fresh book, or a
+fixed `bps` re-measured when the book moves, is the rule; the numbers are a snapshot and say so.
+
 ## Assumptions
 
 - The book's bids take a stuck note at the price they name for TAC. The measured haircut is therefore the exit spread
@@ -110,8 +126,9 @@ face above is refused rather than drained.
 - **Depth is thin.** 762 TAC above a 100 sat/TAC floor is the whole measured exit. A provider that prices classes but
   sets no cap can still accumulate stuck TAC faster than the book takes it back; that is what `maxShareBps` is for,
   and a policy without it is only half the rule.
-- **The daemon cannot screen.** Stated above: class pricing without a vet prices the quote a page asks for, and a lock
-  sent straight to the API is not class-checked. The page provider, which has the vet, screens fully.
+- **The daemon screens, the margin does not quote there.** The daemon screens locks by class with the page's own vet
+  (above), but a `marginBps` class still cannot be quoted by it for want of a book feed, so a daemon provider names
+  fixed `bps` — and a fixed number goes stale, as the live book below shows.
 - **Ads do not carry `stuckBps` yet.** An ad member a page does not know hides the provider, so `stuckBps` travels in
   `/info` (direct HTTP providers) first; board discovery learns it when `AD_MEMBERS` and the pages ship it, the same
   rollout `lineageBps` used. Until then a board provider's class prices are not discovered, and the single-rate
@@ -122,9 +139,11 @@ face above is refused rather than drained.
 
 ## What was not tested
 
-No mainnet fill, no live bridge-home of bought-back TAC, and no signet run: the recovery trace is priced on the saved
-book, not executed. The daemon's cap alert reads finished class-priced swaps from its own stores and is not exercised
-against a live daemon. What is tested is offline and exact: `tests/stuck-tac.test.mjs` (classes, the book at
+No mainnet fill, no live bridge-home of bought-back TAC, and no signet run: the recovery trace is priced on the book,
+not executed. The daemon's cap alert and its class screen are not exercised against a live daemon (the screen itself
+is the tested `lineageScreen`; the vet wiring is the page provider's own). The Ethereum fork harness
+(`tests/fastbridge-fork.mjs`) was not run: it needs the SP1 exec-stdin binary built from `tests/exec-stdin`
+(Rust/SP1, not present) plus anvil and a fork RPC, and it exercises neither class quotes nor the screen. What is tested is offline and exact: `tests/stuck-tac.test.mjs` (classes, the book at
 10/100/500/1,000 TAC, policy refusals, the version-03 seal and its MAC, the screen both ways, `followed` with and
 without named classes, the recovery trace, the simulation), and the suites this touches — `fastbridge-route`,
 `fastbridge-lineage-fee`, `fastbridge-wire`, `fastbridge-client`, `fastbridge-sim` — pass unchanged in behaviour where

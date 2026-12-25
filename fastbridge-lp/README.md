@@ -464,7 +464,8 @@ Class pricing is opt-in here too (`docs/STUCK-TAC-RECOVERY.md`): name `stuck` in
 `"stuck": { "classes": { "long": { "bps": 450 }, "shielded": { "bps": 600 } }, "floorSatPerTac": 100, "maxShareBps": 1000 }`,
 and quotes price the class asked for (`POST /quote { amount, lineageClass }`, sealed as a version-03 quote), `/info` carries
 `stuckBps` and no longer says `anyTac`, and an alert fires when what class-priced swaps have left on Bitcoin passes the
-policy's share of inventory. The boundary, plainly: the daemon has no lineage vet, so it cannot screen a lock's class
-itself — a page will not put a priced class under a plain quote, but a lock sent straight to the API is not
-class-screened here. Margin-priced classes (`marginBps`) are read and validated but not quotable by the daemon, which
+policy's share of inventory. The lock itself is screened by class, with the same `lineageScreen` and the same
+lineage vet (`tacit.bridgeUx().lineage`, from the tacit namespace the daemon already loads) the page provider uses,
+so a lock sent straight to the API settles only under a quote priced for its own worst class; if that vet cannot be
+had, the process refuses to start. Margin-priced classes (`marginBps`) are read and validated but not quotable by the daemon, which
 has no book feed; name fixed `bps` for the classes it should quote.
