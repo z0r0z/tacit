@@ -15,7 +15,7 @@ const ASK_MS = 250, ASK_LIFE = 5000, REST_MS = 80;            // how long a load
 const RESEAL = 86400e3;
 const EV = 'tacit:tab-key';                                    // (these are up here because the load below runs before the rest of the module is read)
 const FIELDS = ['mode', 'priv', 'pubHex', 'address', 'label', 'credentialId'];
-const CAN_SEAL = typeof indexedDB !== 'undefined' && !!globalThis.crypto?.subtle;
+const CAN_SEAL = (() => { try { return typeof indexedDB !== 'undefined' && !!globalThis.crypto?.subtle; } catch { return false; } })();   // (a browser that blocks storage throws on the name itself)
 const G = (globalThis[Symbol.for('tacit.tab-key')] ||= { rec: null, gen: 0, chain: Promise.resolve(), ready: null, settled: false, abandoned: false, sealed: null, share: null });
 
 const jget = (k) => { try { return JSON.parse(sessionStorage.getItem(k) || 'null'); } catch { return null; } };

@@ -2,10 +2,14 @@
 //
 // The prover fleet asks POST /prover/community/claim from each machine every few seconds, and nearly every answer is `{}`: nothing to prove. That is most of the
 // requests this service answers, each one a trip through the platform's edge. Held, a machine's request stays open for up to CLAIM_HOLD_MS and the harness puts
-// the same request to the worker every CLAIM_HOLD_ASK_MS (the fleet's own pace). The worker sees the asks it saw before: the same headers, body and client
-// address, through the same limits, so what the board keeps of a machine (when it was seen, whose turn it is, the draw) does not change. The first answer that is
-// not `{}` (a job, a refusal, an error) goes back at once; at the deadline the last `{}` goes back and the machine asks again after its own pause.
-// The length of each hold and each wait between asks are cut by a random part, so machines that were once answered together drift apart again.
+// the same request to the worker every CLAIM_HOLD_ASK_MS (the fleet's own pace): the same headers, body and client address, so what the board keeps of a
+// machine (when it was seen, whose turn it is, the draw) does not change. One thing differs: the route's per-address limiter is charged for the machine's own
+// request and not for the asks made again (HELD_AGAIN marks those), which are this service's doing: charged, they used up a machine's allowance until it was
+// refused. The first answer that is not `{}` (a job, a refusal, an error) goes back at once; after the last ask of a hold its `{}` goes back and the machine
+// asks again after its own pause.
+//
+// A client is held only when it is one known to wait (CLAIM_HOLD_AGENTS, the start of its user agent): some give a request five seconds. A hold is a whole
+// number of asks; how many, and the pace, vary by a random part, so machines that were once answered together drift apart again.
 //
 // What ends a hold early, each with the answer the machine would have had anyway:
 //   - the client goes away: nothing more is asked for it;
@@ -19,6 +23,9 @@
 import { randomBytes } from 'node:crypto';
 
 const HELD_PATH = '/prover/community/claim';
+// Set on the request of an ask made again for a held poll, and read by the claim route (worker/src/index.js). A property of the object, not a header:
+// nothing a client sends can set it.
+export const HELD_AGAIN = Symbol.for('tacit.claim-held-again');
 const pathOf = (url) => { const i = String(url).indexOf('?'); return i < 0 ? String(url) : String(url).slice(0, i); };
 // the answer that says "nothing for you": 200 and an empty object (worker/src/index.js, the board's claim route)
 export const isIdle = (a) => !!a && a.status === 200 && a.body.byteLength === 2 && a.body[0] === 0x7b && a.body[1] === 0x7d;
@@ -26,12 +33,12 @@ export const isIdle = (a) => !!a && a.status === 200 && a.body.byteLength === 2 
 // `mark`: { read(): the name in storage or null, write(name) } (the harness gives the database's; a test its own, or none). `timers`: a test's clock.
 export function makeClaimHold({ env = {}, mark = null, now = () => Date.now(), timers = { set: setTimeout, clear: clearTimeout }, log = () => {}, random = Math.random } = {}) {
   const num = (k, d) => { const v = Number(env[k]); return env[k] != null && env[k] !== '' && Number.isFinite(v) && v >= 0 ? v : d; };
-  // 30 s is the most a hold may be: the fleet's client gives a request 60 s, and an ask can itself wait some seconds for the board.
+  // 30 s is the most a hold may be: the longest any client of the fleet waits is 60 s, and an ask can itself wait some seconds for the board.
   const holdMs = Math.min(num('CLAIM_HOLD_MS', 0), 30_000);
   const askMs = Math.max(250, num('CLAIM_HOLD_ASK_MS', 4000)), maxOpen = num('CLAIM_HOLD_MAX', 4000), warmMs = num('CLAIM_HOLD_WARM_MS', 15_000);
   const watchMs = num('CLAIM_HOLD_WATCH_MS', 2000) || 2000, staleMs = 5 * watchMs;
-  const spreadMs = num('CLAIM_HOLD_SPREAD_MS', 1500);   // over how long a shutdown answers the held polls
-  const short = (ms, part) => ms * (1 - part * random());
+  const spreadMs = num('CLAIM_HOLD_SPREAD_MS', 5000);   // over how long a shutdown answers the held polls
+  const agents = String(env.CLAIM_HOLD_AGENTS ?? 'tacit-fleet/,ureq/').split(',').map((s) => s.trim()).filter(Boolean);
   const on = holdMs > 0;
   const name = randomBytes(8).toString('hex');
   const open = new Set();
@@ -41,8 +48,6 @@ export function makeClaimHold({ env = {}, mark = null, now = () => Date.now(), t
   const stats = { held: 0, served: 0, idle: 0, gone: 0, lost: 0, full: 0, asks: 0, skipped: 0 };
   // mineSince: when this process first read its own name back; seenAt: the last time it did
   let closing = false, down = null, wrote = false, mineSince = mark ? null : now(), seenAt = mark ? 0 : Infinity, watch = null, looking = null;
-
-  if (on && askMs * 0.85 < 3000) log(`CLAIM_HOLD_ASK_MS=${askMs} is under the route's one ask in 3 s from one address: held machines will be refused (429)`);
 
   function standDown(why) { if (down) return; down = why; log(`holds stopped: ${why}`); if (watch) clearInterval(watch); }
   function look() {
@@ -60,14 +65,15 @@ export function makeClaimHold({ env = {}, mark = null, now = () => Date.now(), t
   if (on && mark) { watch = setInterval(() => { if (!down && !closing) look(); }, watchMs); watch.unref?.(); }
 
   const mayHold = () => on && !closing && !down && mineSince != null && now() - mineSince >= warmMs && now() - seenAt < staleMs;
-  const takes = (method, url) => on && method === 'POST' && pathOf(url) === HELD_PATH;
+  const takes = (method, url, agent = '') => on && method === 'POST' && pathOf(url) === HELD_PATH && agents.some((p) => String(agent).startsWith(p));
 
   // `first`: the worker's answer to the request itself ({ status, headers, body: Uint8Array }, server/guard.mjs's snapshot). `ask()`: the same request put to the
   // worker again, as a snapshot, or null when the turn was not taken (the service is behind). → the answer to send, or null when the client has gone.
   async function hold(nodeRes, first, ask) {
     if (!isIdle(first) || !mayHold()) return first;
     if (open.size >= maxOpen) { stats.full++; return first; }
-    const until = now() + short(holdMs, 0.25);
+    const pace = askMs * (1 + 0.1 * random());   // this hold's wait between asks: never under askMs
+    let turns = Math.max(1, Math.floor(holdMs * (1 - 0.25 * random()) / pace));
     let last = first, gone = false, wake = null;
     const left = () => gone || nodeRes.destroyed;
     const h = { wake(after = 0) { if (wake) wake(after); } };
@@ -75,12 +81,11 @@ export function makeClaimHold({ env = {}, mark = null, now = () => Date.now(), t
     nodeRes.once('close', onClose);
     open.add(h); stats.held++;
     try {
-      for (;;) {
-        const ms = until - now();
-        if (ms <= 0 || left() || !mayHold()) break;
+      while (turns-- > 0) {
+        if (left() || !mayHold()) break;
         let woken = false;
         await new Promise((r) => {
-          let t = timers.set(() => { wake = null; r(); }, Math.min(short(askMs, 0.15), ms));
+          let t = timers.set(() => { wake = null; r(); }, pace);
           wake = (after) => { woken = true; timers.clear(t); wake = null; if (after > 0) t = timers.set(r, after); else r(); };
         });
         if (woken || left() || !mayHold()) break;        // let go: the client left, the service is closing, or this process no longer holds

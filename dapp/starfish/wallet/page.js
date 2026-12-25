@@ -2,14 +2,17 @@
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
 import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { makeEvmWallet } from '/evm-wallet.js?cb=63f9421a';
+import { makeEvmWallet } from '/evm-wallet.js?cb=582e49cb';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=ba955b78';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f1dd6e36';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=d9b667d8';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=ef1851ee';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
+// preload-later:begin
+for (const u of ["/starfish/wallet/move.js?cb=befe9d97","/starfish/wallet/move-guard.js?cb=933eedef","/starfish/wallet/points-link.js?cb=65fe3a01","/sealed-request.js?cb=274657ce"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+// preload-later:end
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
 const askYes = (text, opts) => {
@@ -35,7 +38,7 @@ const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHe
 try { startWalletConnect(URLS[1]); } catch { /* the browser wallet still works */ }   // a wallet app paired through WalletConnect, for a phone with no wallet extension
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=42159f77').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=0ab4f3fe').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 // Signatures and transactions are for Ethereum: a wallet left on another network would sign a permit for that one, or send there.
@@ -92,17 +95,30 @@ async function open({ signal, onStep } = {}) {
   S.key = { mode: 'eth', v2Root: root };
   keep(S.address, root);
 }
-async function connect() {
+async function connect(wc = false) {
   say('');
+  let asked = false;
   try {
-    S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
+    // the one wallet this browser has is asked at once, with no list to pick from
+    S.address = String(await evm.connect(wc === true ? { pick, wc } : { pick, direct: true }).then((x) => x?.address || x)).toLowerCase();
+    asked = true;
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
     S.key = { mode: 'eth' };
     paint();
     await open();
-  } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }
+  } catch (e) {
+    say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e));
+    if (!asked && wc !== true && evm.canPair()) offerPair();
+  }
   paint();
+}
+// the browser's wallet did not connect: a phone's wallet app is one press away
+function offerPair() {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'Use WalletConnect instead';
+  b.onclick = () => connect(true);
+  $('note').append(' ', b);
 }
 const ui = createV2Ui({
   getWallet: () => S.key,
@@ -122,9 +138,9 @@ function paint() {
   $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
-  if (!V2_ALPHA && moveOpen()) {
-    $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=4508a6a0')).then((m) => m.mountMove($('move-flow'), {
+  $('move').hidden = V2_ALPHA || !moveOpen();
+  if (!$('move').hidden) {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=befe9d97')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
@@ -143,7 +159,10 @@ window.addEventListener('tacit:evm-accounts', (e) => {
   if (S.address && shown.includes(S.address)) return;                     // the wallet still shows the site this account, whichever it has in front
   if (S.key) { if (a || !stillConnected()) forget(); location.reload(); }
 });
+// (an amount typed into the card before this script ran is kept)
+const early = $('v2-amount')?.value || '';
 paint();
+if (early && $('v2-amount')) { $('v2-amount').value = early; $('v2-amount').dispatchEvent(new Event('input', { bubbles: true })); }
 const resume = () => recall(async () => evm).then((got) => {
   if (!got || S.key) return;
   S.address = got.address;

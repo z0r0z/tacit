@@ -371,10 +371,14 @@ export function Sidebar({ brand, source, sections, hrefs }) {
     if (nav.scrollWidth > nav.clientWidth) { const l = on.offsetLeft, r = l + on.offsetWidth; if (l < nav.scrollLeft || r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, l - 16); }
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
   };
-  addEventListener('resize', () => place(false));
+  // Put there without a slide: in the frame's own turn, once, since measuring lays the whole page out, and the page's other scripts are still
+  // changing it while this one runs (a phone laid the trade page out twice for this).
+  let placing = 0;
+  const settle = () => { placing ||= requestAnimationFrame(() => { placing = 0; place(false); }); };
+  addEventListener('resize', settle);
   let pressed = false;      // a tab of the head was just pressed (so focus stays on the tabs through the change of view)
   document.addEventListener('click', (e) => { if (e.target.closest?.('#sec-head .sh-t a')) { pressed = true; setTimeout(() => { pressed = false; }, 400); } }, true);
-  document.fonts?.ready.then(() => place(false));
+  document.fonts?.ready.then(settle);
   const sync = (nav = false) => {
     if (front() && ELSE[location.hash]) { location.replace(ELSE[location.hash]); return; }
     const a = at();
@@ -427,7 +431,8 @@ export function Sidebar({ brand, source, sections, hrefs }) {
         // another view of the same section, in the same document (or the head the build stamped): the head stays, so the tab pressed keeps focus
         // and nothing under it moves; only what differs changes
         for (const l of head.querySelectorAll('.sh-t a')) { if (l.dataset.v === lit) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); }
-        place(!first); slid = true;
+        if (first) settle(); else place(true);
+        slid = true;
         if (pressed && !head.contains(document.activeElement)) head.querySelector('.sh-t a[aria-current="page"]')?.focus({ preventScroll: true });      // the page it opened took focus for its own heading: the tab pressed keeps it
         const n = head.querySelector('.sh-n');
         if (n && n.textContent !== note) { n.textContent = note; if (!first && !reduceMotion.matches) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
@@ -438,7 +443,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
       }
     }
     if (head.parentNode !== main || main.firstElementChild !== head) main.prepend(head);
-    if (!slid) place(false);
+    if (!slid) settle();
   };
   sync(true); first = false;
   addEventListener('hashchange', () => sync(true)); addEventListener('popstate', () => sync(true));
@@ -477,64 +482,37 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   const skip = document.querySelector('a[href="#main"]');
   if (skip) skip.after(sidebar); else document.body.prepend(sidebar);
 
-  // The tile's starfish is the one of the Starfish page. It swims about the tile, never the same way twice, and comes to the pointer.
-  let clock = Math.random() * 500, eager = false, then = 0, aim = null;
-  const swim = { x: 480, y: 220, vx: 0, vy: 0, turn: Math.random() * 6 }, low = matchMedia('(max-height:820px)');
-  for (const [on, kinds] of [[true, ['pointerenter', 'focus']], [false, ['pointerleave', 'blur']]]) for (const k of kinds) promo.addEventListener(k, () => { eager = on; if (!on) aim = null; paint(); }, { signal });
-  promo.addEventListener('pointermove', (e) => { if (e.pointerType === 'touch') return; const r = promo.getBoundingClientRect(); aim = [257 + (e.clientX - r.left) * 446 / r.width, 70 + (e.clientY - r.top) * 446 / r.width]; }, { signal });
-  let drawArt, timer, visible, loading, drawn = 0, cost = 0;
-  async function createArt() {
-    const [{ createStage }, { createStarfish, starView }] = await Promise.all([import('/starfish/glyph/engine.js?cb=ab298180'), import('/starfish/glyph/starfish.js?cb=29820fb3')]);
+  // The tile's starfish is the one of the Starfish page. It swims about the tile, never the same way twice, and comes to the pointer. It is drawn off the page's own
+  // thread (glyph-art.js), from when the page is first idle, and only while it is seen; until its first frame, and where there is no canvas, the tile has its outline.
+  const low = matchMedia('(max-height:820px)');
+  let fish, asked = false, visible = false, tile = null;
+  const swims = () => visible && root.dataset.sidebar !== 'icon';
+  async function swim() {
+    const { draw } = await import('/glyph-art-start.js?cb=701805f7');
     if (signal.aborted) return;
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
     promo.prepend(canvas);
-    const stage = createStage(canvas, { crop: [257, 70, 446, 400], clear: true, grid: 1.5 });      // the tile, 196 x 176
-    stage.fit(196, devicePixelRatio);
-    const star = createStarfish(stage, '155,208,176');
-    const scene = {
-      T: 1e9,
-      draw(frame, t) {
-        frame.fieldLevel = 0;
-        const speed = Math.min(1, Math.hypot(swim.vx, swim.vy) / 90), size = low.matches ? .33 : .52;
-        star.set({ tone: [.85, .85, .85, .85, .85], wave: t / 3.2, swell: 1 + .04 * Math.sin(t * 1.3), curl: 1.5 + speed });
-        const view = starView(swim.x, swim.y, size, { spin: swim.turn, tip: -.4 - .2 * Math.sin(t * .5), sway: Math.max(-.5, Math.min(.5, swim.vx / 160)) });
-        frame.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, gain: 1.25, bound: 238, fade: 1 });
-      },
-    };
-    drawArt = () => {
-      const now = performance.now() / 1000, dt = Math.min(.1, now - then); then = now;
-      clock += dt;
-      // where it is headed: a slow wander of three waves that never line up, or the pointer
-      const c = clock, wide = low.matches ? [556, 84, 136, 22] : [480, 125, 200, 52];
-      const wander = (a, b, d) => (Math.sin(c * a) + Math.sin(c * b + 1.7) * .8 + Math.sin(c * d + 4.1) * .5) / 1.7;
-      const tx = eager && aim ? aim[0] : wide[0] + wander(.41, .67, 1.09) * wide[1], ty = eager && aim ? Math.min(aim[1], low.matches ? 190 : 300) : wide[2] + wander(.53, .37, .97) * wide[3];
-      const pull = eager && aim ? 9 : 3;
-      swim.vx += ((tx - swim.x) * pull - swim.vx * 4) * dt; swim.vy += ((ty - swim.y) * pull - swim.vy * 4) * dt;
-      swim.x += swim.vx * dt; swim.y += swim.vy * dt; swim.turn += (.12 + swim.vx * .006) * dt;
-      stage.render(scene, reduceMotion.matches ? 2 : clock);
-    };
+    const it = await draw(canvas, { kind: 'star', width: 196, ratio: devicePixelRatio, low: low.matches, on: swims() });
+    if (signal.aborted) return it.drop();
+    fish = it; paint();
+    signal.addEventListener('abort', it.drop);
+    await it.shown;
     canvas.classList.add('on');
-    paint();
   }
-  // in step with the screen: every frame where one is cheap, every other where it is not
-  function paint(ms = 0) {
-    cancelAnimationFrame(timer);
-    if (signal.aborted || !visible || document.hidden || root.dataset.sidebar === 'icon') return;
-    if (!drawArt) {
-      loading ??= createArt().catch(() => {}); // The card still links without canvas.
-      return;
-    }
-    if (!ms || cost < 4 || ms - drawn > 30) { const from = performance.now(); drawArt(); drawn = ms; cost += (performance.now() - from - cost) * .1; }
-    if (!reduceMotion.matches) timer = requestAnimationFrame(paint);
+  function paint() {
+    if (fish) return fish.set({ on: swims() });
+    if (asked || !swims()) return;
+    asked = true;
+    (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => swim().catch(() => {}), { timeout: 2000 });
   }
-  const visibility = new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
-    paint();
-  });
+  const aim = (e) => { if (e.pointerType !== 'touch' && tile) fish?.set({ aim: [257 + (e.clientX - tile.left) * 446 / tile.width, 70 + (e.clientY - tile.top) * 446 / tile.width] }); };
+  promo.addEventListener('pointerenter', (e) => { tile = promo.getBoundingClientRect(); aim(e); }, { signal });
+  promo.addEventListener('pointermove', aim, { signal });
+  promo.addEventListener('pointerleave', () => { tile = null; fish?.set({ aim: null }); }, { signal });
+  low.addEventListener('change', () => fish?.set({ low: low.matches }), { signal });
+  const visibility = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; paint(); });
   visibility.observe(promo);
-  document.addEventListener('visibilitychange', () => paint(), { signal });
-  reduceMotion.addEventListener('change', () => paint(), { signal });
 
   // The mark beside the page you are on: a short tick that moves to it. On the narrow rail a page DeFi or Pay holds is marked at its section.
   const tick = document.createElement('i');
@@ -680,7 +658,6 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
     rows.disconnect();
     visibility.disconnect();
     contentSlide?.cancel();
-    cancelAnimationFrame(timer);
     hideTip();
     tip.remove();
     sidebar.remove();
@@ -691,7 +668,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
 
 // The glyph layer (glyphs.js), drawn once the page is idle. A page works the same without it, and a failure to load it is ignored.
 (() => {
-  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js').then((g) => g.start(), () => {}));
+  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js?cb=523dbce5').then((g) => g.start(), () => {}));
   // The front page's field is part of its first look, so it starts as soon as the page is idle; on every other page it starts a moment after the page has loaded, so that
   // setting it up (about 140 ms on the main thread) is not spent while the page's own content is arriving.
   if (location.pathname === '/' || location.pathname === '/index.html') draw();

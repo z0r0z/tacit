@@ -700,7 +700,7 @@ document.addEventListener('click', (e) => {
   tacMoveGo(b.dataset.tacMove, b);
 });
 function tacPool() {
-  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=aa66e391').then((m) => {
+  return (ctx.TPOOL.p ||= import('/tac/pool.js?cb=8bc5ca65').then((m) => {
     const api = m.makeTacPool({
       key: () => (S.key ? { pubHex: S.key.pubHex } : null),
       priv: () => walletPriv(),
@@ -920,7 +920,7 @@ function tcardSteps() {
   const make = !DEPOSITS_PAUSED && wal != null && wal > 0n ? html`<button class="link" type="button" data-tcd-step="shield">${gap != null ? `Make ${fmt(gap, 8, 4)} TAC private` : 'Make TAC private'}</button>`
     : html`<button class="link" type="button" data-hx="swap:ether:tac">Get TAC</button>`;
   const v = html`<p class="tcd-steps-h">Pay <b class="mono">${/^tacit1|^0x/i.test(l.to) ? viewAddr(l.to, 10) : l.to}</b>${l.amt ? html` <b class="num">${l.amt} TAC</b>` : ''}</p><ol>
-    ${step(1, k, k ? 'Signed in' : html`<button class="link" type="button" data-signin>Sign in</button> or make a Tacit ID`)}
+    ${step(1, k, k ? 'Signed in' : html`<button class="link" type="button" data-signin>Sign in</button> with a wallet or a passkey`)}
     ${step(2, k && enough, two, k && held != null ? make : null)}
     ${step(3, false, 'Pay', html`<button class="link" type="button" data-tco-back>Back to the payment</button>`)}
   </ol>`;

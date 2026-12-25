@@ -11,7 +11,7 @@
 import { ageText } from '/starfish/tracker-core.js?cb=9f6f24aa';
 import { CHAPTERS, STILLS } from '/starfish/glyph/chapters.js?cb=b73306a4';
 
-const WORKER = '/starfish/glyph/worker.js?cb=3214b790', PLAYER = '/starfish/glyph/player.js?cb=4010b597';
+const WORKER = '/starfish/glyph/worker.js?cb=91c07b20', PLAYER = '/starfish/glyph/player.js?cb=de1a0251';
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tracker = document.getElementById('sf-tracker');
 const offPage = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype;
@@ -40,6 +40,8 @@ function offThread() {
 // up to three workers, one fewer than the machine has cores; a picture's place is fixed when it is first near
 const places = Array.from({ length: offPage ? Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1)) : 1 }, () => null);
 const placeOf = (i) => (places[i % places.length] ||= offThread());
+// The starfish at the top is on the first screen: its worker and files are asked for now, not once a drawn frame has said the picture is near.
+if (offPage && document.getElementById('sf-hero') && !document.hidden) placeOf(0);
 
 /* ---- the pictures ---- */
 const pics = [];

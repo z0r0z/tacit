@@ -1,11 +1,11 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f1dd6e36';
 import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=9f6f24aa';
 import { readSfPoints, sfPointsRate, sfWalletPerDay } from '/trade/lp-campaign.js?cb=22946704';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall, stillConnected } from '/starfish/wallet/remember.js?cb=a3fe7d9a';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIMALS, assetOf, classifyRecipient, directAvailable, directConfirmText, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=d9b667d8';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
 // A yes or no in the page's own sheet (/ask.js), in place of the browser's "tacit.finance says" box. A `confirm` that is not the browser's own (a test's) or a
 // place with no page is asked as before and answers at once; in a page the answer is a promise, so callers await it (`whenYes` for a handler that cannot).
@@ -33,19 +33,21 @@ const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 const PAYS_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(wei|gwei|eth)$/i;
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
-const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
+const say = (text, { bad = false, wallet = false, combine = null, pair = false } = {}) => {
   const el = $('sfc-say');
   el.textContent = text || '';
   el.toggleAttribute('data-bad', bad);
   if (text && wallet) { const a = document.createElement('a'); a.href = '/starfish/wallet/'; a.textContent = 'Open wallet'; el.append(' ', a); }
   // the one-click fix for "no two notes cover this": merge the notes first (the asset's id rides on the button)
   if (text && combine != null) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sfc-mini'; b.dataset.combine = String(combine); b.textContent = COMBINE_FIRST; el.append(' ', b); }
+  // the browser's wallet was asked straight away and did not connect: a phone's wallet app is one press away
+  if (text && pair) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sfc-mini'; b.dataset.pair = ''; b.textContent = 'Use WalletConnect instead'; el.append(' ', b); }
 };
 
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=63f9421a'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=ba955b78'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=582e49cb'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=ef1851ee'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -89,7 +91,7 @@ function load() {
   }).catch((e) => { lib = null; throw e; }));
 }
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=42159f77').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=0ab4f3fe').then((m) => m.pickWalletSheet(list));
 const wallet = () => (S.root ? globalThis.__tacitV2Wallet.forRoot(S.root) : null);
 
 // The wallet's wasm is 2 MB: fetched while the wallet asks for its signature (or while a kept wallet reopens), not after.
@@ -99,11 +101,17 @@ function warmWasm() {
   warmed = true;
   fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
 }
+let viaPair = false;   // the next connect is WalletConnect's, by the button above
 async function connect() {
   warmWasm();
+  const wc = viaPair; viaPair = false;
   const { evm } = await load();
   if (!S.address) {
-    const c = await evm.connect({ pick });
+    // the one wallet this browser has is asked at once, with no list to pick from
+    const c = await evm.connect(wc ? { pick, wc } : { pick, direct: true }).catch((e) => {
+      if (!wc && evm.canPair()) throw Object.assign(new Error(e?.message || String(e)), { code: e?.code, pair: true });
+      throw e;
+    });
     S.address = '0x' + String(c.address).replace(/^0x/, '').toLowerCase();
   }
   say('Sign the Starfish wallet message in your wallet.');
@@ -243,6 +251,7 @@ const CALM = {
   held: (r) => 'Your deposit is safe on Ethereum and waiting for a block.' + (r.reclaimAt ? ` If it isn't picked up, you can take it back from ${utcDate(r.reclaimAt)}.` : '') + (r.resendable ? resendBtn(r) : ''),
   reclaimable: (r) => 'Your deposit is safe on Ethereum. No block has taken it in yet.' + (r.resendable ? resendBtn(r) : '') + ` <button type="button" class="sfc-mini" data-reclaim="${rowId(r)}"${S.taking === rowId(r) ? ' disabled' : ''}>Take it back</button>`,
   notmade: () => 'The deposit transaction didn\'t go through, so nothing was taken.',
+  returned: () => 'No block took this deposit in, so it was sent back to its refund address.',
 };
 const calmLine = (r) => (CALM[r.state] ? `<p data-calm>${CALM[r.state](r)}</p>` : '');
 // One take-back at a time: it is over only once Ethereum has it, up to three minutes later, and a second press would send a second transaction.
@@ -272,7 +281,7 @@ function actParts(r) {
   if (!a) return null;
   const amount = r.units == null ? '' : `${r.kind === 'deposit' ? '+' : r.kind === 'combine' ? '' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
   const x = KEPT_ROWS.includes(r.state) || r.state === 'flight' ? '' : `<button type="button" data-dismiss="${rowId(r)}" aria-label="Dismiss">\u00d7</button>`;
-  const prog = ENDED[r.state] || r.state === 'notmade' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: since(r), sent: r.state === 'sent' };
+  const prog = ENDED[r.state] || r.state === 'notmade' || r.state === 'returned' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: since(r), sent: r.state === 'sent' };
   const at = stepAt(r);
   const steps = r.kind === 'deposit' && prog && !prog.done ? ACT_STEPS.map((name, i) => `<li${i < at ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${name}</li>`).join('') : '';
   // Box deposits can name the box itself as the refund address.
@@ -370,9 +379,9 @@ async function fee() {
   S.feeAt = Date.now();
   // (a read that brings no pools, the first time, says so: the list's kept room is given up, see paintCaps)
   const noPools = () => { if (!S.pools && !S.poolsFailed) { S.poolsFailed = true; paintCaps(); } };
-  readV2State().then((s) => { if (s && typeof s === 'object') S.leader = { height: s.height, pending: s.pending, time: s.time }; if (Array.isArray(s?.pools)) { S.pools = s.pools; S.poolsFailed = false; paint(); } else noPools(); }, noPools);
+  readV2State().then((s) => { if (s && typeof s === 'object') S.leader = { height: s.height, pending: s.pending, time: s.time }; if (Array.isArray(s?.pools)) { S.pools = s.pools; S.poolsFailed = false; paintSoon(); } else noPools(); }, noPools);
   try { S.fee = await readV2Fee(); } catch { S.feeAt = Date.now() - 25_000; }
-  paint();
+  paintSoon();
 }
 // How many deposits have landed. The tracker above the card reads every landed block from Ethereum and checks it against the chain's own commitment; once it holds them all it puts
 // the count on its element (tracker.js, `data-deposits`) and this line shows that one. The card downloads no block lists from the node to count the same deposits again (about
@@ -430,7 +439,7 @@ async function publishName() {
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=f406e284'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=d9b667d8'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -472,8 +481,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=4508a6a0'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=d64df3a6').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=befe9d97'), import('/starfish/wallet/box-complete.js?cb=5a5626cb')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=031f15d0').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => askYes(text), say,
@@ -916,7 +925,7 @@ async function tacSwitch() {
     const [now, later] = await Promise.all([call('0x60a0d00d'), call('0xe6fa71d8')]);
     S.tacSwitched = BigInt(later) !== 0n && BigInt(now) === BigInt(later);
   } catch { S.tacSwitched = false; }
-  paint();
+  paintSoon();
 }
 const SLIP = 10_030n;   // the most a swap may cost over its quote: 0.3%, as the wallet sends it
 // The most the typed amount would cost in ETH now, for the line under the form. The wallet asks again itself before it confirms or sends.
@@ -1137,12 +1146,12 @@ function paintMoving() {
   card.toggleAttribute('data-move', on);
   if (!on) return;
   if (tornado) {
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=d64df3a6')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=031f15d0')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=4508a6a0')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=befe9d97')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -1185,7 +1194,7 @@ function paintGift() {
   if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
   $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
   if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
-  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=e46e8e77')).then((m) => {
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=56d190f7')).then((m) => {
     if (!gifting()) return;
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
@@ -1218,6 +1227,9 @@ function paintPay() {
   $('sfc-amt-label').textContent = sides ? (paySide() ? 'You pay' : 'You get') : swapping() ? 'You get' : 'You deposit';
   if (sp) priceStable();
 }
+// The reads of a visit answer one after the other: those that land close together are painted once, in the next frame.
+let painting = 0;
+const paintSoon = () => { painting ||= requestAnimationFrame(() => { painting = 0; paint(); }); };
 function paint() {
   const t = S.tab, held = holding ? $('sfc-form') : null, heldAt = held ? held.getBoundingClientRect().top : 0;
   card.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
@@ -1237,7 +1249,7 @@ function paint() {
   $('sfc-pay').hidden = t !== 'deposit';
   if (t === 'deposit') paintPay();
   else { $('sfc-stable-mode').hidden = true; $('sfc-amt-label').classList.remove('vh'); $('sfc-amt-label').textContent = { send: 'You send', withdraw: 'You withdraw', receive: 'You receive' }[t]; }
-  $('sfc-unit').textContent = unit().symbol; setCoin('sfc-coin-use', unit().key);
+  $('sfc-unit').textContent = unit().symbol; setCoin('sfc-coin-use', unit().key); $('sfc-tile').dataset.coin = unit().key;
   $('sfc-tile').hidden = t === 'receive';
   const len = $('sfc-amt').value.length;
   $('sfc-amt').dataset.len = len > 11 ? 'longer' : len > 6 ? 'long' : '';
@@ -1628,7 +1640,7 @@ async function go(direct = false) {
     if (mine !== flow) { paint(); return; }
     // "no two notes cover this" with more than two notes held: the fix is one click away
     const offer = errorOffersCombine(e, S.view?.noteCounts, S.asset.id);
-    say(offer ? coverError(noteCount(S.asset.id)) : plain(e), { bad: true, combine: offer ? S.asset.id : null });
+    say(offer ? coverError(noteCount(S.asset.id)) : plain(e), { bad: true, combine: offer ? S.asset.id : null, pair: !!e?.pair });
   } finally { free(); }
 }
 
@@ -1655,6 +1667,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (pct) usePct(Number(pct.dataset.pct));
     const comb = e.target.closest('[data-combine]');
     if (comb && !S.lock) combineNotes(Number(comb.dataset.combine));
+    if (e.target.closest('[data-pair]') && !S.busy) { viaPair = true; go(); }
     if (e.target.closest('#sfc-name-go')) publishName();
     if (gone) {
       // The row goes at once; it comes back if the wallet refuses.
@@ -1773,7 +1786,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   if (S.move || S.gift) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));   // a link that is about something here opens on it, not on the page above
   resume().catch(() => {});
   fee();
-  rate().then(paint, () => {});
+  rate().then(paintSoon, () => {});
   tacSwitch();
   setInterval(() => { if (document.hidden) return; fee(); balances(); swapsFetch(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
   setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);

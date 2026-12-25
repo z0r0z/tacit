@@ -38,7 +38,7 @@ export async function readSpot(batch) {
   return { ethUsd: fresh(r?.[0]), btcUsd: fresh(r?.[1]) };
 }
 
-export const aprText = (a) => (a == null ? '' : a >= 100000 ? 'over 100,000%' : a >= 100 ? `${Math.round(a).toLocaleString('en-US')}%` : `${a.toFixed(1)}%`);
+export const aprText = (a) => (a == null ? '' : a >= 100000 ? 'over 100,000%' : a >= 100 ? `${String(Math.round(a)).replace(/\B(?=(?:\d{3})+$)/g, ',')}%` : `${a.toFixed(1)}%`);
 
 export async function readPrecision(call) {
   const farm = await Promise.all([[POOL, '0x443cb4bc'], [POOL, '0x5a76f25e'], [POOL, '0x18160ddd'], [POOL, '0x2af1f249'], [FARM, '0x817b1cd2'], [FARM, '0x7b0a47ee'], [FARM, '0xebe2b12b']]
