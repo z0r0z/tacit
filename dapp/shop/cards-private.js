@@ -16,7 +16,7 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=2758fb13';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=c03c93bb';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
@@ -25,7 +25,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   loadRoute = () => import('/private-route.js?cb=10220310'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000) }) {
   let buying = 0;                                          // a buy under way counts as use: its key is not locked for want of a click
-  let session = null, keyMod = null, boxChecked = false, routeP = null;
+  let session = null, keyMod = null, routeP = null;
+  const boxChecked = new Set();                          // the shops whose box arithmetic was checked this session
   const used = [];                                          // recipients this session has sent a card to
   const ethText = (wei, dp = 6) => amountText(wei, dp);
 
@@ -82,14 +83,14 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     return { units, fee, need, note, total, largest };
   }
 
-  // The box, worked out here; once a session the page's arithmetic is checked against the shop with an order that means nothing.
+  // The box, worked out here; once a session for each shop the page's arithmetic is checked against it with an order that means nothing.
   async function boxFor(shop, order, read) {
     const { keccak_256 } = await loadHash();
-    if (!boxChecked) {
+    if (!boxChecked.has(shop)) {
       const probe = probeOrder();
       const theirs = decodeAddress(await read('eth_call', [{ to: shop, data: boxOfData(probe) }, 'latest']));
       if (!sameAddress(theirs, boxAddress(shop, probe, keccak_256))) throw new Error('This page and the shop disagree on where an order is paid. Nothing was paid; reload the page.');
-      boxChecked = true;
+      boxChecked.add(shop);
     }
     return boxAddress(shop, order, keccak_256);
   }

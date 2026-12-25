@@ -101,8 +101,9 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
       ${g.askY !== null ? `<span class="fl${g.askY < 24 ? ' under' : ''}" style="top:${((g.askY / 150) * 100).toFixed(1)}%" aria-hidden="true">${forCard ? 'asking' : 'floor'} ${esc(priceText(ask, cur))} ${S}</span>` : ''}</div><div class="bk-x" aria-hidden="true"><span>now</span><span>${esc(spanText((g.end - now) / 2))}</span><span>${esc(spanText(g.end - now))}</span></div></div>`;
   }
 
-  // the whole view for one collection. `list` its listings, `offers` its floor offers, `cur` the currency, `near` the part of the book drawn
-  function html({ name, list, offers, cur, near, can = true, holds = false, form = '', notes = '', after = '' }) {
+  // the whole view for one collection. `list` its listings, `offers` its floor offers, `cur` the currency, `near` the part of the book drawn; `solo` says why no offer for any card is
+  // suggested here
+  function html({ name, list, offers, cur, near, can = true, holds = false, solo = '', form = '', notes = '', after = '' }) {
     const asks = askLevels(list, cur), bids = bidLevels(offers, cur), floor = asks[0]?.price ?? null, S = sym(cur), now = nowSec();
     const count = (c) => askLevels(list, c).reduce((s, l) => s + l.n, 0) + offers.filter((o) => o.eth === (c === 'eth')).length;
     const seg = (attr, on, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([k, t]) => `<button type="button" ${attr}="${k}" aria-pressed="${on === k}">${t}</button>`).join('')}</div>`;
@@ -111,7 +112,7 @@ export function makeBook({ esc, priceText, markOf, usd, nameOf, nowSec = () => M
     const acts = `<div class="bk-acts">${asks[0] ? `<button class="btn" type="button" data-pick="${esc(asks[0].rows[0].id)}">Buy the floor <small>${markOf(cur)}${esc(priceText(floor, cur))} ${S}${usd(floor, cur) ? ` · ${esc(usd(floor, cur))}` : ''}</small></button>` : ''}
       ${can ? `<button class="btn ghost" type="button" data-offer-open="1">Make an offer</button>` : ''}${best ? `<button class="btn ghost" type="button" data-sellto="${best.id}">Sell to the best offer <small>${esc(priceText(best.pays, cur))} ${S}</small></button>` : ''}</div>`;
     return `<section class="bk" aria-label="Order book for ${esc(name)}"><div class="bk-top"><h3>${esc(name)} order book</h3><div>${count('tac') && count('eth') ? seg('data-bk-cur', cur, [['tac', 'TAC'], ['eth', 'ETH']], 'Currency') : ''}${seg('data-bk-near', near ? '1' : '0', [['1', 'Near floor'], ['0', 'Whole book']], 'Range')}</div></div>
-      <div class="bk-two"><div>${ladder(asks, bids, cur, { floor, can, holds })}</div>
+      <div class="bk-two"><div>${ladder(asks, bids, cur, { floor, can, holds })}${solo ? `<p class="hint">${solo} <button class="linkbtn" type="button" data-pane="items">See the cards</button></p>` : ''}</div>
         <div>${form || `${depthHtml(asks, bids, cur, near)}${rising.length ? `<div class="bk-pic"><h4>Rising offers against the floor</h4>${timeHtml(mine, floor, cur)}<p class="bk-say"><span>${first === undefined ? 'None of them reaches the floor before it ends.' : first <= now ? 'The best one already pays the floor price.' : `The first reaches the floor in <b>${esc(spanText(first - now))}</b>, if both still stand.`}</span></p></div>` : ''}${acts}`}${notes}</div></div>${after}</section>`;
   }
 

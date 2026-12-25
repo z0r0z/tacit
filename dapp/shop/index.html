@@ -27,7 +27,7 @@
 <link rel="preload" as="fetch" crossorigin="anonymous" href="https://api.tacit.finance/shop/market">
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js /shop/book.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=541e3aec">
+<link rel="modulepreload" href="/shop/app.js?cb=36d837c5">
 <link rel="modulepreload" href="/trade/connect.js?cb=3320f6be">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -45,14 +45,14 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=ccd9235a">
-<link rel="modulepreload" href="/shop/cards.js?cb=2758fb13">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=5ea4e8ef">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=5ce373ae">
+<link rel="modulepreload" href="/shop/cards.js?cb=c03c93bb">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=7657d150">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/shop/offers.js?cb=ebd435cc">
-<link rel="modulepreload" href="/shop/market.js?cb=ad0440a6">
-<link rel="modulepreload" href="/shop/market-core.js?cb=a6f0658c">
+<link rel="modulepreload" href="/shop/market.js?cb=6046b8c7">
+<link rel="modulepreload" href="/shop/market-core.js?cb=246c468f">
 <link rel="modulepreload" href="/shop/book-core.js?cb=f5d27e9a">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
@@ -458,7 +458,7 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
 .cm-sale { display: grid; gap: 10px; margin: 16px 0 0; padding: 16px; border: 1px solid var(--hair); border-radius: 14px; background: var(--paper); } .cm-pr { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 12px; }
 .cm-sale .cprices { gap: 5px; } .cm-sale .cprice { font-size: 22px; } .cm-sale .cprice .tk { width: 20px; height: 20px; vertical-align: -2px; } .cm-sale .cprice .usd { display: inline; margin-left: 8px; font-size: 14px; }
 .place { padding: 2px 10px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); font-size: 12.5px; } .place.low { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
-.cm-meta { margin: 0; font-size: 13px; color: var(--mute); } .cm-meta a, .cm-links a { color: var(--ink); } .cm-last { color: var(--ink); } .cm-sale .btn { min-height: 48px; margin: 2px 0 0; } .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .pair .btn { border-radius: 12px; } .cm-sale .linkbtn[data-usepfp] { justify-self: start; }
+.cm-meta { margin: 0; font-size: 13px; color: var(--mute); } .cm-meta a, .cm-links a { color: var(--ink); } .cm-last { color: var(--ink); } .cm-sale .btn { min-height: 48px; margin: 2px 0 0; } .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .pair.one { grid-template-columns: minmax(0, 1fr); } .cm-sale .pair + .hint { margin-top: 10px; } .pair .btn { border-radius: 12px; } .cm-sale .linkbtn[data-usepfp] { justify-self: start; }
 .cm-sale .buyform, .cm-sale .sellform { padding: 12px 0 0; border-top: 1px solid var(--hair); }
 .cm-body h4, .cm-about h4 { margin: 20px 0 8px; font: 600 14px/1.4 var(--sans); } .cm-about h4:first-child { margin-top: 0; }
 .cm-desc { margin: 16px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--mute); overflow-wrap: anywhere; }
@@ -474,8 +474,8 @@ img.art.fade { opacity: 0; transition: opacity .22s ease, transform .3s ease; } 
   .cm { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 14px; margin: auto 0 0; padding: 14px 16px calc(18px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
   .cm-art, .cm-about, .cm-body { grid-area: auto; } .cm-art { justify-self: center; width: min(100%, 300px); } .cm-kind { padding-right: 0; } #cm-title { padding-right: 0; font-size: 30px; }
   /* the way out stays in reach; the cards before and after are at the picture's two sides */
-  .cm-top { position: sticky; top: 12px; right: auto; justify-content: flex-end; height: 0; } .cm-x, .cm-s { width: 42px; height: 42px; } .cm-steps { top: 157px; left: 8px; right: 8px; justify-content: space-between; pointer-events: none; } .cm-s { pointer-events: auto; }
-  .payrow .linkbtn { display: none; }
+  .cm-top { position: sticky; top: 12px; right: auto; z-index: 4; justify-content: flex-end; height: 0; } .cm-x, .cm-s { width: 42px; height: 42px; } .cm-steps { top: 157px; left: 8px; right: 8px; justify-content: space-between; pointer-events: none; } .cm-s { pointer-events: auto; }
+  .payrow .linkbtn, .payrow.quiet { display: none; }
   /* the Pay button stays in reach while the options and the address field scroll; the chat bubble steps aside while a card's page is open */
   .buyform .payrow { position: sticky; bottom: 0; z-index: 3; margin: 0 -16px -16px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--paper); border-radius: 0 0 14px 14px; } .buyform .payrow .btn { margin: 0; }
   html.cm-open #hw { display: none; }
@@ -952,12 +952,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=541e3aec"></script>
+<script type="module" src="/shop/app.js?cb=36d837c5"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">
 <link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/shop/book.js?cb=4ca7640b">
+<link rel="modulepreload" href="/shop/book.js?cb=41c213ae">
 </template>
 <!-- warm:end -->
 </body>

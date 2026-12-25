@@ -3,14 +3,14 @@
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
 // asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
-import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
+import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, privateOpen, NEW_LISTINGS_PRIVATE, royaltyOnListing, royaltyBpsFor, decodeRoyalty, feeBpsData, royaltyOnData, zapOf, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=2758fb13';
+  parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=c03c93bb';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=5ea4e8ef';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=7657d150';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
-import { mountMarket } from '/shop/market.js?cb=ad0440a6';
+import { mountMarket } from '/shop/market.js?cb=6046b8c7';
 import { sortBy, searchHit, facetsOf, passTraits, askIn, feedOf, pctOver, routeOf, hashOf } from '/shop/book-core.js?cb=f5d27e9a';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -929,7 +929,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
 
   // ── the order book (shop/book.js, loaded when it is first looked at) ──
   let BK = null, bookP = null;
-  const book = () => (bookP ||= import('/shop/book.js?cb=4ca7640b').then((m) => {
+  const book = () => (bookP ||= import('/shop/book.js?cb=41c213ae').then((m) => {
     BK = m.makeBook({ esc, priceText: (v, cur) => amountSafe(v, cur === 'eth' ? 5 : v >= 100n * 10n ** 18n ? 2 : 4), markOf: (cur) => (cur === 'eth' ? ETH_MARK : TAC_MARK), usd: (v, cur) => usdOf(v, cur === 'eth' ? ethUsd() : tacUsd()), nameOf: (c, id) => cardName(c, id) });
     BK.wire(part('cview')); render(true);
   }).catch(() => { bookP = null; }));
@@ -940,14 +940,18 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const col = colOfKind(C.kind);
     if (!col) { put(el, `<div class="cwide"><h3>Every collection</h3><p class="hint">Pick one to see its listings and offers side by side.</p>${MK.tableHtml(chipThumb, isOpen)}</div>`, `all:${MK._state.data?.at}:${C.bids?.length}:${tacUsd()}`); return; }
     if (!BK) { book(); put(el, '<p class="hint" role="status">Opening the order book…</p>'); return; }
-    // (a floor offer is for any card of the collection, so the Zombis' and the Zorgified Zombis' books are one)
-    const list = C.list.filter((x) => sameAddress(x.listing.collection, col.address)), offers = floorOffersOf(col.address), can = isOpen(col.address) && !!SHOP, holds = Array.isArray(C.mine) && C.mine.some((m) => sameAddress(m.collection, col.address));
+    // Zombis and Zorgified Zombis are one contract. Each has its own listings here, but an offer for any card takes either, so it is worth the cheapest of both: beside the dearer
+    // group's listings no such offer is suggested (one near its floor would be filled with a card from the other).
+    const whole = C.list.filter((x) => sameAddress(x.listing.collection, col.address)), list = whole.filter((x) => kindOf(x.listing.collection, x.listing.tokenId) === C.kind), offers = floorOffersOf(col.address), cur = bookCurOf(list, offers);
+    const low = floorIn(col.address, cur), here = list.map((x) => askIn(x, cur)).filter((p) => p !== null).reduce((a, b) => (a === null || b < a ? b : a), null), apart = whole.length > list.length && low !== null && (here === null || low < here);
+    const can = isOpen(col.address) && !!SHOP && !apart, holds = Array.isArray(C.mine) && C.mine.some((m) => sameAddress(m.collection, col.address));
+    const solo = apart ? `An offer for any card takes every ${esc(col.name)} card, so it follows the cheapest one, at ${esc(amountSafe(low, cur === 'eth' ? 5 : 4))} ${cur === 'eth' ? 'ETH' : 'TAC'}. To bid on one of these, open its page.` : '';
     const cards = offers.slice(0, 6).map((o) => offerCard(o)).join('');
     const own = C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : '';
     // (a form takes the depth picture's place, so the ladder stays beside what is being typed)
     const form = `${sellToHtml()}${own}`, notes = `${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}${C.noteAt === 'offer' && !own && !C.view ? NOTE : ''}`;
     const after = cards ? `<div class="offershelf"><h3>Offers standing</h3>${OF_HOW(offers[0])}${cards}</div>` : '';
-    if (put(el, BK.html({ name: col.name, list, offers, cur: bookCurOf(list, offers), near: C.bookNear, can, holds, form: form && `<div class="offershelf">${form}</div>`, notes, after }))) { paintNote(); paintPreview(); }
+    if (put(el, BK.html({ name: C.kind === 'zorgified' ? 'Zorgified Zombi' : col.name, list, offers, cur, near: C.bookNear, can, holds, solo, form: form && `<div class="offershelf">${form}</div>`, notes, after }))) { paintNote(); paintPreview(); }
   }
 
   // ── what happened: the floor and the sales on it, what traded, and everything as one feed ──
@@ -1045,7 +1049,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <button class="artlink" type="button" data-view="${esc(x.id)}" aria-label="${name}: details">${artSlot(L.collection, L.tokenId)}</button>
       <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${name}</button></b><span class="cmeta">${tileRank(L.collection, L.tokenId)}</span></div>
       <div class="crow"><div class="cprices">${prices}</div>
-        <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-label="Buy ${name}${C.priv ? ' privately' : ''}" ${off ? 'disabled' : ''}>${C.priv ? LOCK_SM : ''}Buy</button>`}</div></div>
+        <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-label="Buy ${name}${C.priv && privateOpen(x.listing) ? ' privately' : ''}" ${off ? 'disabled' : ''}>${C.priv && privateOpen(x.listing) ? LOCK_SM : ''}Buy</button>`}</div></div>
       ${flags ? `<div class="cflags">${flags}</div>` : ''}${C.noteAt === x.id && C.view?.id !== x.id ? NOTE : ''}
     </li>`;
   }
@@ -1069,10 +1073,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return pct >= 1 ? { ethswap: `Cheapest · saves about ${pct}%` } : {};
   };
   const waysOf = (L, id) => {
-    const c = C.cmp[id], swap = L.priceEth > 0n && L.priceTac > 0n && c?.saves, badges = L.priceEth === 0n ? routeBadges(L, c) : {};
+    const c = C.cmp[id], hid = privateOpen(L), swap = L.priceEth > 0n && L.priceTac > 0n && c?.saves, badges = L.priceEth === 0n ? routeBadges(L, c) : {};
     return [...(swap ? [['ethswap', 'Pay with ETH', `About ${amountText(c.amountIn, 4)} ETH instead of ${full(L.priceEth)}, swapped to TAC for you in one transaction.`, `~${esc(amountText(c.amountIn, 4))} ETH`, `Best price · saves about ${c.saves}%`]] : []),
-      ...(L.priceEth > 0n ? [['eth', swap ? 'ETH at the listed price' : 'Pay with ETH', 'One transaction.', amt(L.priceEth, true), ''],
-        ['private', 'Pay privately with tETH', 'From your shielded balance, with a small relay fee. Nobody can tie the card to your balance; the proof takes a few minutes.', amt(L.priceEth, true), '']] : []),
+      ...(L.priceEth > 0n ? [['eth', swap ? 'ETH at the listed price' : 'Pay with ETH', 'One transaction.', amt(L.priceEth, true), '']] : []),
+      ...(hid && L.priceEth > 0n ? [['private', 'Pay privately with tETH', 'From your shielded balance, with a small relay fee. Nobody can tie the card to your balance; the proof takes a few minutes.', amt(L.priceEth, true), '']] : []),
       ...(L.priceTac > 0n ? [['tac', 'Pay with TAC', 'One transaction, a permit signed first.', amt(L.priceTac, false), badges.tac || '']] : []),
       // a card priced in TAC alone can still be paid with ETH: the ETH is swapped to the TAC that pays for the card
       ...(L.priceTac > 0n && L.priceEth === 0n && quoteEthToTac ? [['ethswap', 'Pay with ETH', zapOn(L)
@@ -1080,9 +1084,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         : 'Your ETH is swapped to TAC, then spent on the card. A permit is signed first; one confirmation in a wallet that sends calls together, two otherwise.',
         c?.amountIn > 0n ? `~${esc(amountText(c.amountIn, 4))} ETH` : '', badges.ethswap || '']] : []),
       // from shielded TAC on the Tacit chain: the order is made here and the buyer's Tacit wallet sends the TAC to its box
-      ...(L.priceTac > 0n ? [['chain', 'Pay with Tacit chain TAC', 'From your shielded TAC on the Tacit chain: your Tacit wallet sends it, and nobody can tie the card to your balance. Takes a couple of minutes.', amt(L.priceTac, false), '']] : [])];
+      ...(hid && L.priceTac > 0n ? [['chain', 'Pay with Tacit chain TAC', 'From your shielded TAC on the Tacit chain: your Tacit wallet sends it, and nobody can tie the card to your balance. Takes a couple of minutes.', amt(L.priceTac, false), '']] : [])];
   };
-  // The two sides a card is paid from: this wallet, in the open, or a shielded balance (tETH, or TAC on the Tacit chain). Every listing can be paid from either. The side a person
+  // The two sides a card is paid from: this wallet, in the open, or a shielded balance (tETH, or TAC on the Tacit chain), where its shop takes private orders (privateOpen). The side a person
   // last chose with "Pay privately" is kept in this browser, and is the one a purchase opens on.
   const PRIVATE_WAYS = ['private', 'chain'];
   const sideNow = () => C.side || (C.priv ? 'private' : 'wallet');
@@ -1102,9 +1106,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!x) return '';
     const L = x.listing, side = sideNow(), ways = waysHere(L, x.id), way = wayNow(x), hid = side === 'private';
     const { go, toHint, ph } = panelWords(L, way, C.cmp[x.id]);
+    const head = `<h3 tabindex="-1" class="sr">Pay for ${esc(cardName(L.collection, L.tokenId))}</h3>
+      <div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'From your wallet'], ['private', `${LOCK_SM}Privately`]].map(([k, t]) => `<button type="button" data-side="${k}" aria-pressed="${side === k}" ${C.busy ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
+    // a listing at a shop that takes no private orders yet: said before anything is typed or opened, with the wallet's side one press away
+    if (!ways.length) return `<form class="sellform buyform" id="buyform" novalidate>${head}
+      <p class="hint" role="status"><b>This one cannot be bought privately yet.</b> It was listed on the shop's newer contract, which private purchases do not reach yet. You can buy it from your wallet; anyone can then see which address paid.</p>
+      <div class="payrow quiet"><button class="linkbtn" type="button" id="buycancel">Not now</button></div></form>`;
     return `<form class="sellform buyform" id="buyform" novalidate>
-      <h3 tabindex="-1" class="sr">Pay for ${esc(cardName(L.collection, L.tokenId))}</h3>
-      <div class="seg wide" role="group" aria-label="Pay from">${[['wallet', 'From your wallet'], ['private', `${LOCK_SM}Privately`]].map(([k, t]) => `<button type="button" data-side="${k}" aria-pressed="${side === k}" ${C.busy ? 'disabled' : ''}>${t}</button>`).join('')}</div>
+      ${head}
       <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? LOCK : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
@@ -1294,7 +1303,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     for (const y of C.list) { const M = y.listing, q = eth ? M.priceEth : M.priceTac; if (y.id !== id && q > 0n && kindOf(M.collection, M.tokenId) === kind && (floor === null || q < floor)) floor = q; }
     if (floor === null) return '<span class="place">The only one for sale</span>';
     if (p <= floor) return `<span class="place low">The cheapest of ${esc(kindName(kind))}</span>`;
-    return `<span class="place">${esc(pctOver(p, floor) || '+0%').replace('+', '')} over the floor</span>`;
+    const times = Number((p * 10n) / floor) / 10;            // ten times the floor or more reads better as a multiple than as thousands of percent
+    return `<span class="place">${times >= 10 ? `${Math.round(times).toLocaleString('en-US')}x the floor` : `${esc(pctOver(p, floor) || '+0%').replace('+', '')} over the floor`}</span>`;
   }
   // the cards before and after this one, in the order the shelf shows them
   function stepHtml(id) {
@@ -1304,12 +1314,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const b = (d, y, t, path) => `<button class="cm-s" type="button" data-step="${esc(y?.id || '')}" ${y ? '' : 'disabled'} aria-label="${t}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
     return `<div class="cm-steps">${b(-1, rows[i - 1], 'The card before', 'M15 5l-7 7 7 7')}${b(1, rows[i + 1], 'The next card', 'M9 5l7 7-7 7')}</div>`;
   }
-  const buyPair = (id, off) => { const w = `<button class="btn${C.priv ? ' ghost' : ''}" type="button" data-pick="${esc(id)}" data-with="wallet" ${off ? 'disabled' : ''}>Buy</button>`, p = `<button class="btn${C.priv ? '' : ' ghost'}" type="button" data-pick="${esc(id)}" data-with="private" ${off ? 'disabled' : ''}>${LOCK_SM}Buy privately</button>`; return `<div class="pair">${C.priv ? p + w : w + p}</div>`; };
+  const buyPair = (id, off, L) => { const hid = privateOpen(L), w = `<button class="btn${C.priv && hid ? ' ghost' : ''}" type="button" data-pick="${esc(id)}" data-with="wallet" ${off ? 'disabled' : ''}>Buy</button>`, p = `<button class="btn${C.priv ? '' : ' ghost'}" type="button" data-pick="${esc(id)}" data-with="private" ${off ? 'disabled' : ''}>${LOCK_SM}Buy privately</button>`; return hid ? `<div class="pair">${C.priv ? p + w : w + p}</div>` : `<div class="pair one">${w}</div><p class="hint">Sold from a wallet only for now: private purchases do not reach this listing yet.</p>`; };
   function viewListing(x) {
     const L = x.listing, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
     const act = C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
-      : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off)}${C.noteAt === x.id ? NOTE : ''}`;
+      : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off, L)}${C.noteAt === x.id ? NOTE : ''}`;
     return `<div class="cm">${headHtml(L.collection, L.tokenId, stepHtml(x.id))}
         <div class="cm-sale"><div class="cm-pr"><div class="cprices">${prices}</div>${floorPlace(L, x.id)}</div>
           <p class="cm-meta">Sold by ${addrLink(L.seller)}${mine ? ' (you)' : ''} · ${esc(untilText(L.expiry))}</p>${lastLine(L.collection, L.tokenId)}
@@ -1873,8 +1883,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // How to sell, under Your cards in every state: the steps as the page does them (a signature, then one transaction that posts the listing, with the collection's approval the first time)
   const HOWTO = '<p class="hint howto"><b>How to sell:</b> connect the wallet that holds the card, press <b>Sell</b> on it, and set a price in TAC, ETH or both. You sign the listing and send one transaction to post it (the first time for a collection it also approves the shop). The card stays in your wallet until someone buys it, and you can take it off sale at any time.</p>' + `<details class="privnote"><summary>What is private here</summary>
     <p><b>Hidden:</b> who paid. A private buy pays from shielded tETH or Tacit-chain TAC, so nothing ties the card to the buyer's balance, and the seller is paid into the shielded pool the same way.</p>
-    <p><b>Public:</b> the price, and that the card moved from the seller to the buyer's receiving address. Who holds an NFT is public on Ethereum.</p>
-    <p><b>Keeping your own card?</b> Shield some TAC or tETH first, list the card at a price you are happy with, then buy it with that shielded balance, to a new address. You pay yourself (less the 1% fee), and if someone else buys first you have simply sold it. The move from this wallet to the new address stays public.</p></details>`;
+    <p><b>Public:</b> the price, and that the card moved from the seller to the buyer's receiving address. Who holds an NFT is public on Ethereum.</p>${NEW_LISTINGS_PRIVATE ? `
+    <p><b>Keeping your own card?</b> Shield some TAC or tETH first, list the card at a price you are happy with, then buy it with that shielded balance, to a new address. You pay yourself (less the shop\'s fee and any royalty), and if someone else buys first you have simply sold it. The move from this wallet to the new address stays public.</p>` : ''}</details>`;
   // signed listings for cards that have left this wallet: harmless now, but they would sell again if a card came back (a buy-back, a move from another wallet) while the
   // shop is approved, so the wallet can call them back (each is one `cancel`, in one confirmation where the wallet batches)
   // (never one the shelf shows as good: the shop still sees that card with its seller, so an index that is late cannot make a live listing look old)
@@ -2006,7 +2016,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <p class="conv" id="conv-${f}" aria-live="polite">${convHtml(f, f === 'tac' ? tac : eth, both)}</p>`;
     const fields = both ? field('tac', 'Price in TAC', 'e.g. 50') + field('eth', 'Price in ETH', 'e.g. 0.02')
       : `<div class="cur" role="radiogroup" aria-label="Sell for">${['tac', 'eth'].map((c) => `<label class="curopt"><input type="radio" name="cur" value="${c}" ${cur === c ? 'checked' : ''}>${c === 'tac' ? TAC_MARK : ETH_MARK}<span>${c === 'tac' ? 'TAC' : 'ETH'}</span></label>`).join('')}</div>${field(cur, cur === 'tac' ? 'Price in TAC' : 'Price in ETH', cur === 'tac' ? 'e.g. 50' : 'e.g. 0.02')}`;
-    const who = both ? '' : cur === 'tac' ? 'Buyers pay in TAC, in ETH (swapped to TAC for them), or privately from shielded TAC. With an ETH price too, they can also pay from shielded ETH.' : 'Buyers pay in ETH, from their wallet or privately from shielded ETH.';
+    const who = both ? '' : !NEW_LISTINGS_PRIVATE ? (cur === 'tac' ? 'Buyers pay in TAC, or in ETH (swapped to TAC for them).' : 'Buyers pay in ETH, from their wallet.')
+      : cur === 'tac' ? 'Buyers pay in TAC, in ETH (swapped to TAC for them), or privately from shielded TAC. With an ETH price too, they can also pay from shielded ETH.' : 'Buyers pay in ETH, from their wallet or privately from shielded ETH.';
     return `<form class="sellform" id="sellform" novalidate>
       <div class="sf-head"><div class="sfart">${artSlot(m.collection, m.tokenId)}</div><div><h3>Sell ${esc(cardName(m.collection, m.tokenId))}</h3>${rankLine(m.collection, m.tokenId)}</div></div>
       <p class="sf-label">${both ? 'Prices' : 'Sell for'}</p>

@@ -153,7 +153,7 @@ import { buildSaltPool } from './salt-pool.js';
 import { buildOracleProof } from './oracle-proof.js';
 import { ETH_LOG_NODES } from '../../dapp/eth-nodes.js';
 import { makeGasBoard, GAS_RELAY, GAS_RELAY_ADDR } from './gas-relay-queue.js';
-import { makeShopBoard, SHOP_BOARD } from './shop-board.js';
+import { makeShopBoard, SHOP_BOARD, isRoyaltyListing } from './shop-board.js';
 import { makeNftHoldings } from './nft-holdings.js';
 import { makeNftHistory } from './nft-history.js';
 import { makeShopListings } from './shop-listings.js';
@@ -165,7 +165,7 @@ import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
 import { makeShopMarket } from './shop-market.js';
 import { edgeServe } from './edge-cache.js';
-import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE } from '../../dapp/shop/cards.js';
+import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE, ZOMBI as SHOP_ZOMBI, kindOf as shopKindOf } from '../../dapp/shop/cards.js';
 import { makeGovernFeed } from './govern-feed.js';
 import { handleQday } from './qday-board.js';
 import { handlePqStats } from './pq-count.js';
@@ -4741,7 +4741,8 @@ async function handleGasRelay(req, env, url, cors) {
 // relay fills it (or refunds it) and an order leaves only when the chain shows its box empty. Off until SHOP_ADDR names the deployed shop.
 const shopBoard = (env) => {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR || '')) ? env.SHOP_ADDR : null;
-  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1, contractSig: (seller, id, sig) => shopSellerContractSig(env, seller, id, sig) }) : null;
+  const shopV2 = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR_V2 || '')) ? env.SHOP_ADDR_V2 : null;
+  return shop && kv ? makeShopBoard({ kv, shop, shopV2, chainId: 1, contractSig: (seller, id, sig) => shopSellerContractSig(env, seller, id, sig) }) : null;
 };
 // A seller contract's ERC-1271 answer for a listing id (isValidSignature(bytes32,bytes) returning its own selector): true or false, null when no node answered.
 // A seller with no code answers nothing, which is false here.
@@ -4768,15 +4769,16 @@ async function shopRead(env, method, params) {
 }
 // Whether an order is finished: its box holds no ETH and no TAC, and its listing is sold or called back or its deadline has passed. null when the chain could not be read.
 async function shopOrderFinished(env, e) {
-  const o = e.order, w = (v) => BigInt(v).toString(16).padStart(64, '0'), h = (x) => String(x).replace(/^0x/, '').toLowerCase();
+  const o = e.order, shop = isRoyaltyListing(e.listing) ? env.SHOP_ADDR_V2 : env.SHOP_ADDR, w = (v) => BigInt(v).toString(16).padStart(64, '0'), h = (x) => String(x).replace(/^0x/, '').toLowerCase();
+  if (!shop) return null;
   const orderWords = h(o.listing) + h(o.recipient).padStart(64, '0') + w(o.eth ? 1 : 0) + w(o.pay) + h(o.refundCommit) + h(o.refundTo).padStart(64, '0') + w(o.deadline);
-  const boxR = await shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.boxOf + orderWords }, 'latest']);
+  const boxR = await shopRead(env, 'eth_call', [{ to: shop, data: '0x' + SHOP_SEL.boxOf + orderWords }, 'latest']);
   if (!boxR || boxR.length < 66) return null;
   const box = '0x' + boxR.slice(-40);
   const [eth, tac, done] = await Promise.all([
     shopRead(env, 'eth_getBalance', [box, 'latest']),
     shopRead(env, 'eth_call', [{ to: SHOP_TAC, data: '0x' + SHOP_SEL.balanceOf + box.slice(2).padStart(64, '0') }, 'latest']),
-    shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.done + h(o.listing) }, 'latest']),
+    shopRead(env, 'eth_call', [{ to: shop, data: '0x' + SHOP_SEL.done + h(o.listing) }, 'latest']),
   ]);
   if (eth == null || tac == null || done == null) return null;
   const empty = BigInt(eth) === 0n && BigInt(tac.length > 2 ? tac : '0x0') === 0n;
@@ -4975,7 +4977,8 @@ async function shopListingsTick(env) { await shopListings(env)?.tick(); }
 // GET /shop/market and /shop/market/history (worker/src/shop-market.js): floor, volume and last sale per collection, and the hourly history; derived from the shelf and the sales index.
 let _market = null;
 const shopMarket = (env) => (shopSales(env) && shopListings(env) ? (_market ||= makeShopMarket({
-  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sales: shopSales(env), listings: shopListings(env), collections: [...SHOP_COLLECTIONS, ...SHOP_WIDE], log: (m) => console.log(m),
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sales: shopSales(env), listings: shopListings(env), log: (m) => console.log(m),
+  collections: [...SHOP_COLLECTIONS, ...SHOP_WIDE].map((c) => (c.address === SHOP_ZOMBI ? { ...c, groups: [['zombi', 'Zombis'], ['zorgified', 'Zorgified']].map(([key, name]) => ({ key, name, has: (id) => shopKindOf(SHOP_ZOMBI, id) === key })) } : c)),
 })) : null);
 async function shopMarketTick(env) { await shopMarket(env)?.tick(); }
 async function shopOpenGate(req, env, cors, bucket) {
@@ -4998,9 +5001,10 @@ async function handleShopMarketHistory(req, env, url, cors) {
   const stop = await shopOpenGate(req, env, cors, 'shop-market');
   if (stop) return stop;
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
-  const c = url.searchParams.get('c'), days = url.searchParams.get('days');
+  const c = url.searchParams.get('c'), days = url.searchParams.get('days'), g = url.searchParams.get('g');
+  if (g != null && !/^[a-z]{1,20}$/.test(g)) return jsonResponse({ ok: false, error: 'g is a group of the collection' }, 400, nostore);
   if (c == null || !/^0x[0-9a-fA-F]{40}$/.test(c) || (days != null && (!/^\d{1,3}$/.test(days) || Number(days) < 1 || Number(days) > 90))) return jsonResponse({ ok: false, error: 'c is a collection address and days a number from 1 to 90' }, 400, nostore);
-  const v = await shopMarket(env).history(c, days == null ? 7 : Number(days));
+  const v = await shopMarket(env).history(c, days == null ? 7 : Number(days), g);
   if (v && v.error) return jsonResponse({ ok: false, error: v.error }, 400, nostore);
   if (!v) return jsonResponse({ ok: false, error: 'the market history is still being read; try again in a minute' }, 503, nostore);
   return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });

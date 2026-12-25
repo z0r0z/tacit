@@ -80,9 +80,13 @@ server = http.createServer((req, res) => {
     const live = patch.on && patch.shop ? `'${patch.shop.toLowerCase()}'` : 'null';
     body = String(body)
       .replace(/export const CARDS_SHOP = [^;]*;/, `export const CARDS_SHOP = ${SHOP_V === '1' ? live : 'null'};`)
-      .replace(/export const CARDS_SHOP_V2 = [^;]*;/, `export const CARDS_SHOP_V2 = ${SHOP_V === '2' ? live : 'null'};`);
+      .replace(/export const CARDS_SHOP_V2 = [^;]*;/, `export const CARDS_SHOP_V2 = ${SHOP_V === '2' ? live : 'null'};`)
+      .replace(/export const PRIVATE_VERSIONS = [^;]*;/, "export const PRIVATE_VERSIONS = ['1', '2'];");   // (this file stands in for the relay, at either shop)
     if (patch.on && patch.shop) {
-      body = String(body).replace(/export const CARD_ZAP = [^;]*;/, `export const CARD_ZAP = ${patch.zap ? `'${patch.zap.toLowerCase()}'` : 'null'};`)
+      // (each shop has its own zap, which holds that shop's address for good: the live ones would refuse a listing signed for the shop under test, so neither is served)
+      const zap = patch.zap ? `'${patch.zap.toLowerCase()}'` : 'null';
+      body = String(body).replace(/export const CARD_ZAP = [^;]*;/, `export const CARD_ZAP = ${SHOP_V === '1' ? zap : 'null'};`)
+        .replace(/export const CARD_ZAP_V2 = [^;]*;/, `export const CARD_ZAP_V2 = ${SHOP_V === '2' ? zap : 'null'};`)
         .replace(/export const CARDS_FROM_BLOCK = \d+;/, `export const CARDS_FROM_BLOCK = ${patch.from};`)
         .replace(/export const CARDS_V2_FROM_BLOCK = \d+;/, `export const CARDS_V2_FROM_BLOCK = ${patch.from};`);
     }
@@ -587,8 +591,10 @@ try {
   const box = '0x' + boxR.slice(-40);
   ok(same(un.to, box) && un.bps === 0 && BigInt(un.amount) - BigInt(un.fee) === 3000000n && un.note === '100000000', `the unwrap pays the order's box exactly the price (the fee ${un.fee} pinned on top), from the note that covers it`);
   ok((await ethBal(box)) === 30000000000000000n, 'the box holds exactly 0.03 ETH');
-  const { fillData } = await import('../dapp/shop/cards.js');
+  const { fillData } = await import('../dapp/shop/cards.js'), { checkShopEntry } = await import('../worker/src/shop-board.js');
+  const taken = (x) => checkShopEntry(x, SHOP_V === '2' ? { shop: '0x' + '9'.repeat(40), shopV2: patch.shop } : { shop: patch.shop });   // the API's own look at what the page posted
   const e = posted[0];
+  ok(taken(e) === null, `the API's board takes the order as the page posted it (${taken(e) || 'ok'})`);
   const relayer = await fundedWallet(1n * E18);
   await sendAs(relayer.account, patch.shop, fillData(e.listing, e.sig, e.order));
   await until(b, () => /Yours: zOrg #3, paid from your private tETH/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 180000);
@@ -629,6 +635,7 @@ try {
   await setTac(boxC, 30n * E18);                      // the exit lands: what the chain owed the box reaches it
   await until(b, () => /landed on Ethereum/.test(document.querySelector('#chainpay .chainstate')?.textContent || ''), null, 120000);
   ok(true, 'once the TAC reaches the box the page says it landed and the card is being handed over');
+  ok(taken(cp) === null, `the API's board takes this one too (${taken(cp) || 'ok'})`);
   const relayerC = await fundedWallet(1n * E18);
   await sendAs(relayerC.account, patch.shop, fillData(cp.listing, cp.sig, cp.order));
   await until(b, () => /Yours: Zorgified #1410, paid from your private Tacit chain TAC/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 180000);

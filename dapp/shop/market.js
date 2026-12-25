@@ -1,9 +1,9 @@
 // The shop's market view, the page's side: the strip over the shelf (floor, best offer, last sale, what is listed and what sold, with the floor's week as a line), the floor's history
 // as a chart with the sales on it and what traded under it, every collection side by side, and a card's sale price in its history. What it shows is worked out in shop/market-core.js
 // and shop/book-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history, and the sales feed the page already reads.
-import { COLLECTIONS, WIDE, agoText, filterCards } from '/shop/cards.js?cb=2758fb13';
+import { COLLECTIONS, WIDE, agoText, filterCards, kindOf } from '/shop/cards.js?cb=c03c93bb';
 import { floorBest } from '/shop/offers.js?cb=ebd435cc';
-import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=a6f0658c';
+import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, tableRows, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, salesOn, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=246c468f';
 import { barsOf, pctOver } from '/shop/book-core.js?cb=f5d27e9a';
 const lc = (a) => String(a || '').toLowerCase();
 
@@ -72,13 +72,14 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     } catch { M.at = nowSec() - 15; /* asked again in fifteen seconds; the strip keeps what it has (the shelf's own numbers, or nothing) */ }
     M.busy = false; redraw();
   }
+  const histKey = (row, days) => `${row?.c}${row?.part ? `:${row.group}` : ''}:${days}`;
   async function readHistory(row, days) {
-    const k = `${row.c}:${days}`, h = M.hist[k];
+    const k = histKey(row, days), h = M.hist[k];
     if (h && (h.state === 'wait' || nowSec() - h.at < 300)) return;
     M.hist[k] = { state: 'wait', at: nowSec(), points: h?.points || null };
     try {
-      const j = await get(`${MARKET_API}/history?c=${row.c}&days=${days}`);
-      M.hist[k] = j?.ok ? { state: 'ok', at: nowSec(), points: cleanPoints(j.points) } : { state: 'building', at: nowSec() - 240, points: null };
+      const j = await get(`${MARKET_API}/history?c=${row.c}&days=${days}${row.part ? `&g=${row.group}` : ''}`);
+      M.hist[k] = j?.ok && (!row.part || j.g === row.group) ? { state: 'ok', at: nowSec(), points: cleanPoints(j.points) } : { state: 'building', at: nowSec() - 240, points: null };
     } catch { M.hist[k] = { state: 'building', at: nowSec() - 240, points: null }; }     // asked again within a minute
     redraw();
   }
@@ -111,7 +112,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   const winCell = (label, win) => { const t = windowText(win); return t.none || t.count === DASH ? cell(label, t.none ? '<span class="q">0 sold</span>' : NONE) : cell(label, `${esc(t.count)} sold`, esc(volOf(t))); };
   // the floor's week as a small line beside the figures: a way into the chart
   function sparkFor(row) {
-    const h = M.hist[`${row.c}:7`], ps = h?.points ? withFloors(pickPoints(h.points, 7, nowSec())) : [];
+    const h = M.hist[histKey(row, 7)], ps = h?.points ? withFloors(pickPoints(h.points, 7, nowSec())) : [];
     const cur = hasCur(ps, 'tac') ? 'tac' : 'eth', g = ps.length >= FEW ? lineFor(ps, KEYOF[cur], { w: 120, h: 34, px: 2, py: 4 }) : null;
     const said = g?.d ? `Floor over 7 days: ${summaryText(ps, 7)} Open the activity view` : 'Open the activity view';
     return `<button class="mk-spark" type="button" data-pane="activity" aria-label="${esc(said)}">${g?.d ? `<svg viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="${g.area}"/><path class="l" d="${g.d}"/></svg><small>7 d floor</small>` : ''}</button>`;
@@ -129,12 +130,12 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
       // not arrived yet: the shelf's own numbers, the rest in its place as a dash
       const col = COLLECTIONS.concat(WIDE).find((c) => c.key === keyOfKind(kind));
       if (!col) return '';
-      const fl = floorsFromList(C.list || [])[lc(col.address)] || { tac: null, eth: null, listed: 0 };
+      const fl = floorsFromList(filterCards(C.list || [], kind))[lc(col.address)] || { tac: null, eth: null, listed: 0 };
       return `<dl class="mk-stats">${floorCell(fl)}${offerCell(col.address, fl)}${cell('Last sale', NONE)}${cell('Listed', String(fl.listed))}${winCell('24 h', null)}${winCell('7 days', null)}</dl><span class="mk-spark"></span>`;
     }
-    // the floor and the count are this shelf's own, once it is read: Zombis and Zorgified share a contract (what sold is counted for the contract, so for both)
+    // the floor and the count are this shelf's own, once it is read
     const mine = C.list ? floorsFromList(filterCards(C.list, kind))[lc(row.c)] || { tac: null, eth: null, listed: 0 } : { ...row.floor, listed: row.listed }, all = windowText(row.salesAll);
-    return `<dl class="mk-stats"${row.key === 'zombi' ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} sold in all`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
+    return `<dl class="mk-stats"${row.key === 'zombi' && !row.group ? ' title="Sales are counted for all of Project Zombi: Zombis and Zorgified together"' : ''}>${floorCell(mine)}${offerCell(row.c, mine)}${lastCell({ ...row, floor: mine })}${cell('Listed', mine.listed === null ? NONE : esc(String(mine.listed)), all.none || all.count === DASH ? '' : `${esc(all.count)} sold in all`)}${winCell('24 h', row.sales24h)}${winCell('7 days', row.sales7d)}</dl>${sparkFor(row)}`;
   }
 
   // ---- every collection side by side ----
@@ -142,7 +143,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     const d = M.data;
     if (!d) return '<p class="mk-note" role="status">Reading the market…</p>';
     const vol = (w) => { const x = windowText(w); return x.none || x.count === DASH ? `<span class="none">${DASH}</span>` : `${esc(x.count)}<small>${esc(volOf(x))}</small>`; };
-    const rows = d.collections.filter((r) => open(r.c)).sort((a, b) => (b.sales7d?.count || 0) - (a.sales7d?.count || 0) || (b.listed || 0) - (a.listed || 0));
+    const rows = tableRows(d.collections).filter((r) => open(r.c)).sort((a, b) => (b.sales7d?.count || 0) - (a.sales7d?.count || 0) || (b.listed || 0) - (a.listed || 0));
     return `<table class="mk-tab"><caption class="sr">Every collection the shop sells</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Best offer</th><th scope="col">Listed</th><th scope="col" class="opt">Last sale</th><th scope="col">7 days</th><th scope="col" class="opt">All time</th></tr></thead><tbody>${rows.map((r) => {
       const eth = !r.floor.tac && !!r.floor.eth, f = eth ? r.floor.eth : r.floor.tac, o = offersOf(r.c), b = o && (o.tac || o.eth), none = `<span class="none">${DASH}</span>`;
       return `<tr><td><button type="button" data-mk-kind="${esc(r.key)}">${thumb(r.key)}<span>${esc(r.name)}</span></button></td><td>${f ? `${esc(priceText(f, eth ? 4 : 2))} ${sym(eth)}${usd(f, eth) ? `<small>${esc(usd(f, eth))}</small>` : ''}` : none}</td>
@@ -159,7 +160,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     if (M.cur && hasCur(ps, M.cur)) return M.cur;
     return hasCur(ps, 'tac') ? 'tac' : hasCur(ps, 'eth') ? 'eth' : 'tac';
   }
-  const salesOf = (row) => (C.colSales?.[row.c] || C.sales?.sales || []).filter((s) => lc(s.c) === row.c);
+  const salesOf = (row) => (C.colSales?.[row.c] || C.sales?.sales || []).filter((s) => lc(s.c) === row.c && (!row.group || kindOf(s.c, s.id) === row.group));
   // the line and the sales on one scale
   function geoFor(ps, row) {
     const cur = curFor(ps), on = salesOn(ps, salesOf(row), KEYOF[cur]);
@@ -186,7 +187,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     return `<b>${esc(amountText(b, dp))} ${sym(cur === 'eth')}</b> <span class="${b > a ? 'up' : 'dn'}">${b > a ? '\u25B2' : '\u25BC'} ${esc(pctOver(b, a) || '0%')}</span> <span>floor, over ${esc(label)}</span>`;
   }
   function chartFor(row) {
-    const h = M.hist[`${row.c}:${M.days}`], ranges = `<div class="seg" role="group" aria-label="Chart range">${RANGES.map(([n, t]) => `<button type="button" data-mk-days="${n}" aria-pressed="${M.days === n}">${t}</button>`).join('')}</div>`;
+    const h = M.hist[histKey(row, M.days)], ranges = `<div class="seg" role="group" aria-label="Chart range">${RANGES.map(([n, t]) => `<button type="button" data-mk-days="${n}" aria-pressed="${M.days === n}">${t}</button>`).join('')}</div>`;
     const head = (left, extra = '') => `<div class="mk-ct"><p class="mk-now">${left}</p><div class="mk-ctr">${extra}${ranges}</div></div>`;
     const quiet = (text) => `<div class="mk-chart">${head('Floor price')}<p class="mk-note" role="status">${text}</p></div>`;
     if (!h || h.state === 'wait' && !h.points) return `<div class="mk-chart">${head('Reading the history…')}<div class="mk-plot"><svg viewBox="0 0 600 140" aria-hidden="true">${gridY()}</svg></div></div>`;
@@ -211,9 +212,9 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   // ---- hover / keys on the chart ----
   // the drawn points of the chart now showing: their indexes and x positions (a point is on the chart when either currency has a floor in it)
   function plot() {
-    const h = M.hist[`${M.rowC}:${M.days}`], ps = h?.points ? withFloors(pickPoints(h.points, M.days, nowSec())) : [];
+    const h = M.hist[histKey(M.row, M.days)], ps = h?.points ? withFloors(pickPoints(h.points, M.days, nowSec())) : [];
     if (!ps.length) return { ps, g: { dots: [] }, cur: 'tac', xs: [] };
-    const { cur, g } = geoFor(ps, { c: M.rowC });
+    const { cur, g } = geoFor(ps, M.row);
     const xs = g.dots.map((q) => [q.i, q.x]).sort((a, b) => a[0] - b[0]);
     return { ps, g, cur, xs };
   }
@@ -268,9 +269,9 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     if (!C.loaded) return;
     readMarket();
     const kind = C.kind || 'all', row = M.data && kind !== 'all' ? rowFor(M.data, kind) : null;
-    M.rowC = row?.c || null;
+    M.row = row;
     if (row) { readHistory(row, 7); if (M.days !== 7 && C.pane === 'activity') readHistory(row, M.days); }
-    const histSig = (d) => (row ? JSON.stringify(M.hist[`${row.c}:${d}`]?.points?.length ?? M.hist[`${row.c}:${d}`]?.state) : '');
+    const histSig = (d) => (row ? JSON.stringify(M.hist[histKey(row, d)]?.points?.length ?? M.hist[histKey(row, d)]?.state) : '');
     const bid = C.bids ? JSON.stringify(row ? offersOf(row.c) : C.bids.length, (k, v) => (typeof v === 'bigint' ? v.toString() : k === 'bidder' || k === 'ids' ? undefined : v)) : '';
     const base = [kind, M.data?.at, M.data?.collections.length, C.list?.length, prices()?.tacUsd, prices()?.ethUsd, Math.floor(nowSec() / 60)];
     const sig = [...base, bid, histSig(7)].join('|'), csig = [...base, M.days, M.cur, histSig(M.days), C.sales?.sales?.length, row ? C.colSales?.[row.c]?.length : 0].join('|');

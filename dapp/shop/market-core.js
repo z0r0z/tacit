@@ -61,10 +61,16 @@ export function vsFloor(last, floor) {
 }
 
 // ---- which row ----
-// A Zorgified Zombi is a Project Zombi token: its numbers are the collection's
+// A Zorgified Zombi is a Project Zombi token, sold at prices of its own: the API counts each group of a collection apart (`groups`), and the row of a group carries that group's figures.
+// `part`: a group that is not the collection's main one, so the collection's own floor history is not this group's (it has one of its own).
 export const KIND_KEY = { zorgified: 'zombi' };
 export const keyOfKind = (kind) => (kind === 'all' ? null : KIND_KEY[kind] || kind);
-export const rowFor = (market, kind) => { const k = keyOfKind(kind); return k && market?.collections ? market.collections.find((r) => r.key === k) || null : null; };
+export const rowFor = (market, kind) => {
+  const k = keyOfKind(kind), r = (k && market?.collections?.find((x) => x.key === k)) || null, g = r?.groups?.find((x) => x.key === kind);
+  return g ? { ...r, ...g, group: g.key, part: g.key !== r.key } : r;
+};
+// the rows of a table of every collection: one for each group where a collection has them
+export const tableRows = (rows) => (rows || []).flatMap((r) => (r.groups?.length ? r.groups.map((g) => ({ ...r, ...g, group: g.key, part: g.key !== r.key })) : [r]));
 // the cheapest listing of each currency, from the shelf the page already holds (the API's numbers, when they have not arrived yet): { [address]: { tac, eth, listed } }
 export function floorsFromList(list) {
   const out = {};
@@ -80,12 +86,16 @@ export function floorsFromList(list) {
 export function cleanMarket(j) {
   if (!j || j.ok === false || !Array.isArray(j.collections)) return null;
   const win = (w) => (w && Number.isFinite(Number(w.count)) ? { count: Number(w.count), tac: weiOf(w.tac) === null ? '0' : String(w.tac), eth: weiOf(w.eth) === null ? '0' : String(w.eth) } : null);
-  const rows = j.collections.filter((r) => r && /^0x[0-9a-f]{40}$/.test(lc(r.c)) && typeof r.key === 'string').map((r) => ({
-    c: lc(r.c), key: r.key, name: String(r.name || r.key), listed: Number.isFinite(Number(r.listed)) ? Number(r.listed) : null,
+  const nums = (r) => ({
+    key: r.key, name: String(r.name || r.key), listed: Number.isFinite(Number(r.listed)) ? Number(r.listed) : null,
     floor: { tac: weiOf(r.floor?.tac) > 0n ? String(r.floor.tac) : null, eth: weiOf(r.floor?.eth) > 0n ? String(r.floor.eth) : null },
     sales24h: win(r.sales24h), sales7d: win(r.sales7d), salesAll: win(r.salesAll),
     last: r.last && weiOf(r.last.price) !== null && Number.isFinite(Number(r.last.at)) ? { price: String(r.last.price), eth: !!r.last.eth, at: Number(r.last.at), id: String(r.last.id) } : null,
-  }));
+  });
+  const rows = j.collections.filter((r) => r && /^0x[0-9a-f]{40}$/.test(lc(r.c)) && typeof r.key === 'string').map((r) => {
+    const groups = (Array.isArray(r.groups) ? r.groups : []).filter((g) => g && typeof g.key === 'string').map(nums);
+    return { c: lc(r.c), ...nums(r), ...(groups.length ? { groups } : {}) };
+  });
   return { block: Number(j.block) || 0, at: Number(j.at) || 0, truncated: !!j.salesTruncated, collections: rows };
 }
 // all rows together, for "all collections": counts add, and so does a volume within one currency (TAC with TAC, ETH with ETH), never across
