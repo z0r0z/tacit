@@ -97,12 +97,11 @@ test('a mix of capped and uncapped assets: all four totals show', async () => {
   assert.ok(rows().every(absurd));
 });
 
-test('the list keeps its room from the first paint while the pools and the total are read, and gives it up when a read brings nothing', async () => {
-  // in the page as it is served, before any script: the list is there with its room, so the tabs and the form under it do not move when the figures arrive
+test('the list keeps its room from the first paint while the pools are read, and gives it up when a read brings nothing', async () => {
+  // in the page as it is served, before any script: the list is there with its room, so what is under it does not move when the figures arrive
   assert.match(html, /<ul class="sfc-caps" id="sfc-caps" aria-label="Held in each pool" data-wait><\/ul>/);
-  assert.match(html, /\.sfc \.sfc-caps\[data-wait\] \{[^}]*min-height: 109px/);
-  assert.match(html, /\.sfc-caps\[data-wait\]::before \{[^}]*height: 30px; margin-bottom: 1px;/);      // the bar stands where the total's row will be
-  // the pools are read and the stub's prices are zero: there will be no total, so no room is kept for one
+  assert.match(html, /\n\.sfc-caps\[data-wait\] \{[^}]*min-height: 33px/);      // one row of it: a line of 20px, 12px over it and its hairline
+  assert.match(html, /@media \(max-width: 819px\) \{[\s\S]*?\.sfc-caps\[data-wait\] \{ min-height: 66px; \}/);      // two and two on a phone
   await load(FINITE);
   await eventually(() => { assert.equal(rows().length, 4); assert.equal($('sfc-caps').hasAttribute('data-wait'), false); });
   assert.equal($('sfc-caps').hidden, false);

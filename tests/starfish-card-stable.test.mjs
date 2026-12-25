@@ -69,30 +69,38 @@ const eventually = async (check, ms = 20000) => {
   }
 };
 
-t('the dropdown offers USDC, USDT and USDS with their logos, hidden outside Deposit', () => {
+t('"Pay with" offers USDC, USDT and USDS with their logos, for DAI alone', () => {
   for (const k of ['usdc', 'usdt', 'usds']) {
     const b = document.querySelector(`[data-asset="${k}"]`);
     assert.ok(b, `${k} entry`);
     assert.equal(b.querySelector('use').getAttribute('href'), `#tk-${k}`);
     assert.ok(document.getElementById(`tk-${k}`), `${k} logo symbol exists in the page`);
     assert.match(b.textContent, /Zapped into DAI/);
+    assert.equal(b.hidden, true, 'the card opens on ETH, which no stablecoin pays for');
   }
+  click(document.querySelector('[data-asset="dai"]'));
+  assert.equal($('sfc-pay-name').textContent, 'DAI', 'a coin is paid for with itself until another way is picked');
+  for (const k of ['usdc', 'usdt', 'usds']) assert.equal(document.querySelector(`[data-asset="${k}"]`).hidden, false, k);
 });
 
 t('choosing USDC lands DAI, shows the coin, the toggle and the swap quote with the fee on top', async () => {
   click(document.querySelector('[data-asset="usdc"]'));
-  assert.equal($('sfc-unit').textContent, 'USDC');
-  assert.equal($('sfc-coin-use').getAttribute('href'), '#tk-usdc');
-  assert.equal($('sfc-amt-label').textContent, 'You get private (in DAI)');
+  assert.equal($('sfc-pay-name').textContent, 'USDC');
+  assert.equal($('sfc-pay-use').getAttribute('href'), '#tk-usdc');
+  assert.equal(document.querySelector('#sfc-coins [aria-checked="true"]').dataset.asset, 'dai', 'the tray still says what is held: DAI');
   assert.equal($('sfc-stable-mode').hidden, false);
-  assert.equal($('sfc-pay').hidden, true, 'the pay-with-DAI/ETH row steps aside');
+  // what is typed is what is paid, and its coin says so; "You get" turns it round
+  assert.deepEqual([$('sfc-amt-label').textContent, $('sfc-unit').textContent, $('sfc-coin-use').getAttribute('href')], ['You pay', 'USDC', '#tk-usdc']);
+  click(document.querySelector('[data-smode="out"]'));
+  assert.deepEqual([$('sfc-amt-label').textContent, $('sfc-unit').textContent, $('sfc-coin-use').getAttribute('href')], ['You get', 'DAI', '#tk-dai']);
   type('100');
   await eventually(() => {
     const text = $('sfc-line')?.textContent ?? document.body.textContent;
     assert.match(text, /You pay at most 10\d(\.\d+)? USDC/);
     assert.match(text, /100 DAI lands private/);
-    assert.match(text, /Node fee .* DAI, added on top/);
-    assert.match(text, /Swap: 1 USDC ≈ 0\.99\d+ DAI/);
+    assert.match(text, /Fee .* DAI, added on top/);
+    assert.match(text, /Price 1 USDC ≈ 0\.99\d+ DAI/);
+    assert.match(text, /0\.5% cushion/);
     assert.ok(quotes.length > 0, 'the zap\'s own view was asked');
   });
 });
@@ -100,26 +108,34 @@ t('choosing USDC lands DAI, shows the coin, the toggle and the swap quote with t
 t('exact pay: the typed amount is what is paid, and the DAI that lands is read off the quote', async () => {
   click(document.querySelector('[data-smode="in"]'));
   assert.equal($('sfc-amt-label').textContent, 'You pay');
-  assert.equal($('sfc-smode-in').textContent, 'Pay exact USDC');
+  assert.equal($('sfc-unit').textContent, 'USDC');
   type('100');
   await eventually(() => {
     const text = document.body.textContent;
     assert.match(text, /You pay exactly 100 USDC/);
-    assert.match(text, /≈ 99\.\d+ DAI lands private, after the node fee/);
+    assert.match(text, /You get ≈ 99\.\d+ DAI private/);
+    assert.match(text, /What lands is after the node fee and the 0\.1% exit fee/);
     assert.ok(quotes.includes(100_000_000n), 'the whole payment was quoted');
   });
 });
 
-t('USDS has no view: it is taken at par; leaving to another asset drops the stablecoin', async () => {
+t('USDS has no view: it is taken at par; paying with DAI itself, or another coin, drops the stablecoin', async () => {
   click(document.querySelector('[data-asset="usds"]'));
   assert.equal($('sfc-unit').textContent, 'USDS');
   type('40');
   await eventually(() => assert.match(document.body.textContent, /You pay exactly 40 USDS/));
-  click(document.querySelector('[data-asset="dai"]'));
+  click(document.querySelector('[data-pay="token"]'));
   assert.equal($('sfc-unit').textContent, 'DAI');
+  assert.equal($('sfc-amt').value, '', 'an amount typed in USDS is not read as DAI');
   assert.equal($('sfc-stable-mode').hidden, true);
+  click(document.querySelector('[data-asset="usds"]'));
+  click(document.querySelector('[data-asset="tac"]'));
+  assert.equal($('sfc-unit').textContent, 'TAC');
+  assert.equal($('sfc-stable-mode').hidden, true);
+  click(document.querySelector('[data-asset="dai"]'));
+  assert.equal($('sfc-pay-name').textContent, 'DAI');
   click(document.querySelector('[data-tab="send"]'));
-  for (const b of document.querySelectorAll('[data-stable]')) assert.equal(b.hidden, true, 'no stablecoin entries outside Deposit');
+  assert.equal($('sfc-pay').hidden, true, 'and there is nothing to pay with outside Deposit');
 });
 
 // the card keeps its own timers (balance and fee polling): end the process once the tests are done

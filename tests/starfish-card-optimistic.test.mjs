@@ -248,6 +248,7 @@ test('TAC, cancelled in the wallet: the row goes, nothing was counted, the amoun
 test('DAI paid in USDC, sent and then refused by Ethereum: the row and its figure go, and the amount comes back to the form', async () => {
   asked.length = 0;
   click(document.querySelector('#sf-card [data-asset="usdc"]'));
+  click(document.querySelector('#sf-card [data-smode="out"]'));   // the 100 is what is had: the USDC follows
   type('100');
   await eventually(() => assert.match($('sfc-line').textContent, /You pay at most 100\.\d+ USDC/), 20000);
   const d = await start('100');
@@ -289,19 +290,26 @@ test('each way of paying asks the wallet for the same deposit as before, and its
   };
   const asset = (k) => () => click(document.querySelector(`#sf-card [data-asset="${k}"]`));
   const pay = (how) => click(document.querySelector(`#sf-card [data-pay="${how}"]`));
-  assert.deepEqual(await run(asset('dai'), '40', /^Deposit\+39\.\d+ DAI/), { id: 3, amount: '4000000000', kind: null, payToken: null, payExact: null, direct: false });
+  assert.deepEqual(await run(() => { asset('dai')(); pay('token'); }, '40', /^Deposit\+39\.\d+ DAI/), { id: 3, amount: '4000000000', kind: null, payToken: null, payExact: null, direct: false });
   assert.deepEqual(await run(asset('wsteth'), '2', /^Deposit\+1\.\d+ wstETH/), { id: 4, amount: '200000000', kind: null, payToken: null, payExact: null, direct: false });
   // DAI bought with ETH: the typed DAI is what lands
-  assert.deepEqual(await run(() => { asset('dai')(); pay('eth'); }, '40', /^Deposit\+40 DAI/), { id: 3, amount: '4000000000', kind: 'eth-swap', payToken: null, payExact: null, direct: false });
+  assert.deepEqual(await run(() => { asset('dai')(); pay('eth'); assert.equal($('sfc-amt-label').textContent, 'You get'); }, '40', /^Deposit\+40 DAI/), { id: 3, amount: '4000000000', kind: 'eth-swap', payToken: null, payExact: null, direct: false });
   pay('token');
   // exactly 50 USDT paid: the DAI that lands follows from the swap, less its cushion and the fee
   const exact = await run(async () => { asset('usdt')(); click(document.querySelector('#sf-card [data-smode="in"]')); type('50'); await eventually(() => assert.match($('sfc-line').textContent, /You pay exactly 50 USDT/), 20000); }, '50', /^Deposit\+49\.\d+ DAI/);
   assert.deepEqual(exact, { id: 3, amount: '5000000000', kind: 'stable-swap', payToken: 'usdt', payExact: '50000000', direct: false });
   click(document.querySelector('#sf-card [data-smode="out"]'));
   // ETH staked on the way in: the wallet is asked for wstETH, and the row is a wstETH row
-  const staked = await run(async () => { asset('eth')(); click(document.querySelector('#sf-card [data-how="wsteth"]')); await sleep(300); }, '1.2', /^Deposit\+0\.9\d* wstETH/);
+  const staked = await run(async () => { asset('wsteth')(); pay('eth'); assert.equal($('sfc-unit').textContent, 'ETH', 'the ETH paid is what is typed'); await sleep(300); }, '1.2', /^Deposit\+0\.9\d* wstETH/);
   assert.deepEqual(staked, { id: 4, amount: String(100000000n - 10000000n), kind: 'eth-swap', payToken: null, payExact: null, direct: false });
-  click(document.querySelector('#sf-card [data-how="eth"]'));
+  // and from the other side, the typed wstETH bought with ETH
+  assert.deepEqual(await run(() => { click(document.querySelector('#sf-card [data-smode="out"]')); assert.equal($('sfc-unit').textContent, 'wstETH'); }, '2', /^Deposit\+2 wstETH/), { id: 4, amount: '200000000', kind: 'eth-swap', payToken: null, payExact: null, direct: false });
+  // ETH on its way to being staked is held as wstETH on the other tabs
+  click(document.querySelector('#sf-card [data-smode="in"]'));
+  click(document.querySelector('#sf-card [data-tab="withdraw"]'));
+  assert.deepEqual([$('sfc-unit').textContent, document.querySelector('#sfc-coins [aria-checked="true"]').dataset.asset], ['wstETH', 'wsteth']);
+  click(document.querySelector('#sf-card [data-tab="deposit"]'));
+  asset('eth')();
 });
 
 test('a pasted figure keeps its size: thousands are not read as decimals, and what cannot be read is not guessed', async () => {
@@ -330,15 +338,15 @@ test('another coin starts with a clean line: the last coin\'s message goes with 
   click(document.querySelector('#sf-card [data-asset="eth"]'));
 });
 
-test('Max under "Earn as wstETH" leaves room for what the swap may pay over the typed ETH', async () => {
+test('Max of the ETH paid for wstETH leaves room for what the swap may pay over the typed ETH', async () => {
   const max = () => { click(document.querySelector('#sf-card [data-pct="100"]')); return $('sfc-amt').value; };
   click(document.querySelector('#sf-card [data-asset="eth"]'));
   await eventually(() => assert.equal(max(), '99.9995'));
-  click(document.querySelector('#sf-card [data-how="wsteth"]'));
+  click(document.querySelector('#sf-card [data-asset="wsteth"]')); click(document.querySelector('#sf-card [data-pay="eth"]'));
   // the wallet holds 100 ETH: the swap's ceiling is 1% over the price and the pool's rate room up to 0.5% more, all paid from that
   assert.equal(max(), '98.03872549');
   assert.ok(Number(max()) * 1.01 * 1.005 < 100 - 0.0005);
-  click(document.querySelector('#sf-card [data-how="eth"]'));
+  click(document.querySelector('#sf-card [data-asset="eth"]'));
   type('');
 });
 
