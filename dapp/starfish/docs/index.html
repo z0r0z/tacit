@@ -580,9 +580,9 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
             </ul></div>
             <div class="shelfgroup"><h3>Reproduce the app (one file)</h3><ul class="links">
               <li><a href="/starfish/app/">The app as one file: download, hash and how to rebuild it</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/tree/40c3c7b0384f9271c8c221aabac45125d1dc8834/build/tacit-v2-dapp"><span>Build source at commit <code>40c3c7b0</code></span></a></li>
-              <li><a href="/starfish/app/SHA256SUMS"><span>SHA-256 of the file <code>6ce886832aa2…2e595c</code>: the same bytes on Node 20, 22 and 24</span></a></li>
-              <li><a href="https://ipfs.filebase.io/ipfs/QmfQxbMiRYWirF5nwa1GmxRw5EDiPhKyA2YAeoE9PxctLR"><span>IPFS pin of the same file (<code>QmfQxbMiRYWi…</code>)</span></a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/95f5bf8837c109f605da4b85606228328d446538/build/tacit-v2-dapp"><span>Build source at commit <code>95f5bf88</code></span></a></li>
+              <li><a href="/starfish/app/SHA256SUMS"><span>SHA-256 of the file <code>08c7551f61c9…251ff8</code>: the same bytes on Node 20, 22 and 24</span></a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmfRwvudx8b2rbBXgSyrAqzDQAV5nL553B7rnEoXZmBHqg"><span>IPFS pin of the same file (<code>QmfRwvudx8b2…</code>)</span></a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/build/tacit-v2-dapp/README.md">What the file contacts, how it keeps data and how to rebuild it</a></li>
             </ul></div>
             <div class="shelfgroup"><h3>Check the privacy package</h3><ul class="links">
@@ -606,14 +606,14 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
               <li><a href="/starfish/app/">Download page, with the file's hash and how to check it</a></li>
               <li><a href="/starfish/app/tacit-v2.html" download>tacit-v2.html</a></li>
               <li><a href="/starfish/app/SHA256SUMS">SHA256SUMS: the hash of that file</a></li>
-              <li><a href="https://ipfs.filebase.io/ipfs/QmfQxbMiRYWirF5nwa1GmxRw5EDiPhKyA2YAeoE9PxctLR"><span>The same file in IPFS (CID <code>QmfQxbMiRYWirF5nwa1GmxRw5EDiPhKyA2YAeoE9PxctLR</code>)</span></a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmfRwvudx8b2rbBXgSyrAqzDQAV5nL553B7rnEoXZmBHqg"><span>The same file in IPFS (CID <code>QmfRwvudx8b2rbBXgSyrAqzDQAV5nL553B7rnEoXZmBHqg</code>)</span></a></li>
             </ul></div>
             <div class="shelfgroup"><h3>Guides</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md">Self-host guide: from disk, on localhost, on IPFS, your own node and leader</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/build/tacit-v2-dapp/README.md">The build: what the file contacts, how it keeps data, how to rebuild it</a></li>
             </ul></div>
           </div>
-          <p class="fine">Rebuild it and get the same file: <code>git checkout 40c3c7b0384f9271c8c221aabac45125d1dc8834</code>, then <code>npm ci</code> and <code>node build/tacit-v2-dapp/build.mjs</code>. The hash is <code>6ce886832aa29e94d6878e04672b3b60e7a42a8cd6fc2fb261010e89c92e595c</code>, the same on Node 20, 22 and 24 with the esbuild version in <code>package-lock.json</code>. The same bytes are pinned in IPFS (CID <code>QmfQxbMiRYWirF5nwa1GmxRw5EDiPhKyA2YAeoE9PxctLR</code>): fetch them from a gateway and hash them, or run <code>ipfs add --only-hash tacit-v2.html</code> on your copy and compare the CID.</p>
+          <p class="fine">Rebuild it and get the same file: <code>git checkout 95f5bf8837c109f605da4b85606228328d446538</code>, then <code>npm ci</code> and <code>node build/tacit-v2-dapp/build.mjs</code>. The hash is <code>08c7551f61c97645c985c60ec4e8007ec5219d804a9c43b820cf71cf13251ff8</code>, the same on Node 20, 22 and 24 with the esbuild version in <code>package-lock.json</code>. The same bytes are pinned in IPFS (CID <code>QmfRwvudx8b2rbBXgSyrAqzDQAV5nL553B7rnEoXZmBHqg</code>): fetch them from a gateway and hash them, or run <code>ipfs add --only-hash tacit-v2.html</code> on your copy and compare the CID.</p>
           <p class="fine">Check the file with <code>shasum -a 256 -c SHA256SUMS</code> next to it, and compare the hash with a second source: a rebuild from the commit the file names (under "Verify this file" in the app), or the release notes. Open it by double-clicking it, or serve its folder on your own computer and use <code>http://localhost</code>. Under Settings you can add your own Ethereum node, switch the house leader off and add your own. Sign in with your wallet or a 24-word phrase only on a copy you trust: the app asks first on a host it does not know. A copy of the app on Ethereum, as an ERC-8244 page of the tacit.wei line, is being prepared; nothing is stored on chain yet. The app is a beta, and the limits above and under <a href="#researchers">For researchers</a> apply to it too.</p>
           <h3 id="without-tacit">If Tacit goes away</h3>
           <p class="fine">The first section of Settings gathers the ways out:</p>
