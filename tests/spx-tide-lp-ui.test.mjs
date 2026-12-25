@@ -573,6 +573,48 @@ await check('the page opens on the token figure: what is arriving is never drawn
   assert.match(pos(b), /YOUR DEPOSIT, ON ITS WAY ?≈ [\d,.]+ SPX/, `said: ${pos(b)}`); assert.doesNotMatch(pos(b), /≈ … SPX|≈ [\d.]+ LP(?! once)/);
   open(); quoteGate = null; hasRoot = true; await tick(); await landAll();
 });
+await check('SEND and EXIT say what is held, in SPX, where the amount is chosen; an exit shows an estimate at once while its plan is worked out; RECEIVE has the pool address to copy too', async () => {
+  await landAll(); m.refresh(); await tick();
+  const have = (pane) => { const p = pane.querySelector('.tl-have'); return p && !p.hidden ? p.textContent : ''; };
+  btn(root, 'SEND').click(); await tick();
+  const sendPane = root.querySelector('input[aria-label="Tide Pool address to send to"]').closest('.tl-pane');
+  assert.match(have(sendPane), /^You hold ≈ [\d,.]+ SPX\. Up to ≈ [\d,.]+ SPX can go in one send: the leader’s fee comes out of your balance too\.$/, `said: ${have(sendPane)}`);
+  // a balance in more pieces than one spend takes (the wallet's own `sendable`): the hint says why 100% is less than what is held
+  const sendable = wallet.sendable; wallet.sendable = async () => ({ send: 400n, partial: true, count: 3 }); m.refresh(); await tick();
+  assert.match(have(sendPane), /^You hold ≈ [\d,.]+ SPX\. Up to ≈ [\d,.]+ SPX can go in one send: it takes the two largest of the 3 pieces your balance is in, less the leader’s fee\.$/, `said: ${have(sendPane)}`);
+  // one spend that moves everything: one figure, no second sentence
+  wallet.sendable = async () => ({ send: 10n ** 15n }); m.refresh(); await tick();
+  assert.match(have(sendPane), /^You hold ≈ [\d,.]+ SPX\.$/, `said: ${have(sendPane)}`);
+  wallet.sendable = async () => ({ send: 100_000n }); m.refresh(); await tick();
+  // EXIT: the same hint, and an estimate the moment a share is pressed, while the plan (a quote at a reference block, the key's search, the box) is still out
+  btn(root, 'EXIT').click(); await tick(); choose('kind', 'token'); await tick();
+  const amt = root.querySelector('input[aria-label="Amount to take out, in SPX"]'), pane = amt.closest('.tl-pane');
+  assert.match(have(pane), /^You hold ≈ [\d,.]+ SPX\. Up to ≈ [\d,.]+ SPX can go in one exit: /, `said: ${have(pane)}`);
+  assert.match(text(pane), /YOU GET, AT LEAST ?[\d,.]+ SPX/); assert.doesNotMatch(text(pane), /YOU GET, ABOUT/);
+  let open; quoteGate = new Promise((r) => { open = r; });
+  btn(pane, '25%').click(); await sleep(30);
+  assert.match(text(pane), /YOU GET, ABOUT ?≈ [\d,.]+ SPX ?Working out the exact amount/, `said: ${text(pane)}`); assert.doesNotMatch(text(pane), /YOU GET, AT LEAST/);
+  assert.ok(btn(pane, 'WORKING OUT THE AMOUNT…')?.disabled, 'nothing can be sent on an estimate');
+  choose('kind', 'eth'); await sleep(30);
+  assert.match(text(pane), /YOU GET, ABOUT ?≈ [\d,.]+ SPX worth of ETH/, `said: ${text(pane)}`);
+  choose('kind', 'token'); await sleep(30);
+  open(); quoteGate = null; await tick(); await tick();
+  assert.match(text(pane), /YOU GET, AT LEAST ?[\d,.]+ SPX/); assert.doesNotMatch(text(pane), /YOU GET, ABOUT|Working out/); assert.equal(btn(pane, 'EXIT THE POOL').disabled, false);
+  btn(pane, '100%').click(); await tick(); await tick();
+  // RECEIVE: the pool address (for a send inside the pool) beside the receiving address (for a payment on Ethereum), each with its own copy button
+  const copied = []; Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (t) => { copied.push(t); } }, configurable: true });
+  const a = (x) => '0x' + x.repeat(20); fake.inbox = { next: { n: T.INBOX + 1, address: a('b2') }, arrived: [], tip: null };
+  btn(root, 'RECEIVE').click(); await tick();
+  const recv = root.querySelector('.tl-inbox').closest('.tl-pane');
+  assert.match(text(recv), /YOUR RECEIVING ADDRESS/); assert.match(text(recv), /YOUR POOL ADDRESS, FOR PRIVATE SENDS/);
+  if (!recv.querySelector('.tl-pool')) { assert.match(text(recv), /Showing it tells the pool’s node this address\./); btn(recv, 'SHOW MY POOL ADDRESS').click(); await tick(); }
+  assert.equal(recv.querySelector('.tl-pool').textContent, 'tacit2:' + 'ab'.repeat(32)); assert.match(text(recv), /Someone already in the pool can send to it from their SEND tab/);
+  btn(recv, 'COPY THE POOL ADDRESS').click(); await sleep(30); btn(recv, 'COPY THE ADDRESS').click(); await sleep(30);
+  assert.deepEqual(copied, ['tacit2:' + 'ab'.repeat(32), a('b2')]);
+  // a closed pane keeps nothing of the wallet it was drawn for
+  btn(root, 'ENTER').click(); await tick(); assert.equal(recv.childElementCount, 0);
+  wallet.sendable = sendable; m.refresh(); await tick();
+});
 await check('every read the panel made went through the chain reader it was given', () => {
   assert.ok(reads.length > 8);
   assert.ok(reads.every((r) => ['read', 'eth_call', 'eth_getCode', 'eth_getTransactionReceipt', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getLogs'].includes(r[0])));
