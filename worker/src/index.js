@@ -4845,12 +4845,18 @@ async function handleNftHoldings(req, env, url, cors) {
 }
 // GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
 const VANITY_MARKET_ADDR = '0x000000000000b361194cfe6312ee3210d53c15aa';   // the vanity market (its tokens can be listed in the shop once the owner allows it)
-let _nftHist, _nftHistEnv = null;
-const nftHistory = () => _nftHist || (_nftHist = makeNftHistory({
-  sales: async (c, id) => (_nftHistEnv && shopSales(_nftHistEnv) ? shopSales(_nftHistEnv).ofCard(c, id) : []),   // the shop's own sales of this card, put on the transfer of the same transaction (no buyer)
-  collections: [...NFT_SETS.map((s) => s.address), VANITY_MARKET_ADDR],
-  fetchJson: async (u) => { const r = await fetch(u, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
+let _nftHist = null;
+const nftHistory = (env) => (_nftHist ||= makeNftHistory({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
+  // every collection the shop sells; the block a collection was deployed at is known for some (NFT_SETS), and the record of the others starts where our node's logs do
+  sets: [...new Map([VANITY_MARKET_ADDR, ...[...SHOP_COLLECTIONS, ...SHOP_WIDE].map((c) => c.address)].map((a) => [a.toLowerCase(), { address: a }]).concat(NFT_SETS.map((s) => [s.address.toLowerCase(), s]))).values()],
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  sales: async (c, id) => (shopSales(env) ? shopSales(env).ofCard(c, id) : []),   // the shop's own sales of this card, put on the transfer of the same transaction (no buyer)
+  listed: async () => (await shopListings(env)?.validated())?.listings || [],
+  log: (m) => console.log(m),
 }));
+async function nftHistoryTick(env) { if (env.NFT_HISTORY !== 'off') await nftHistory(env).tick(); }
 async function handleNftHistory(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -4858,9 +4864,8 @@ async function handleNftHistory(req, env, url, cors) {
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const rl = await proveRateLimit(env, ip, 'nft-history', 30, 2000);
   if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
-  _nftHistEnv = env;
-  const r = await nftHistory()(url.searchParams.get('c'), url.searchParams.get('id'));
-  return jsonResponse(r, r.ok ? 200 : r.status, r.ok ? { ...cors, 'Cache-Control': 'public, max-age=60' } : nostore);
+  const r = await nftHistory(env)(url.searchParams.get('c'), url.searchParams.get('id'));
+  return jsonResponse(r, r.ok ? 200 : r.status, r.ok && !r.pending ? { ...cors, 'Cache-Control': 'public, max-age=30' } : nostore);
 }
 // Profile pictures (worker/src/profile-pfp.js): GET /profile/pfps?owners=a,b,c -> { pfps: { address: { c, id } } }, POST /profile/pfp to set or take one down, and
 // GET /nft/art?c=&id= -> the card's own on-chain picture (an image data URL), the same for everyone and kept by the browser.
@@ -34449,6 +34454,8 @@ export default {
     ctx.waitUntil(governFeedTick(env).catch((e) => _logCronError(env, 'governFeed', 'mainnet', e)));
     ctx.waitUntil(bugwarnTick(env).catch((e) => _logCronError(env, 'bugwarn', 'mainnet', e)));
     ctx.waitUntil(shopListingsTick(env).catch((e) => _logCronError(env, 'shopListings', 'mainnet', e)).then(() => shopMarketTick(env)).catch((e) => _logCronError(env, 'shopMarket', 'mainnet', e)));
+    // each listed card's transfers, read from our own node and kept (nft-history.js), so a card's page shows who held it without a wait
+    ctx.waitUntil(nftHistoryTick(env).catch((e) => _logCronError(env, 'nftHistory', 'mainnet', e)));
     // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
     ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));
     // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.

@@ -155,15 +155,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (x && /^\d+$/.test(String(x.price))) { C.last[k] = x; if (C.view) renderModal(); }
     } catch { delete C.last[k]; }
   }
-  // one card's ownership history (kept in C.hist: undefined = not asked, null = could not be read, else the transfers newest first)
-  async function readHistory(collection, id) {
+  // one card's ownership history (kept in C.hist: undefined = not asked, null = could not be read, else the transfers newest first). A card nobody has looked at before is read from
+  // the node while the page waits (`pending`): it is asked for again while its page is open.
+  async function readHistory(collection, id, tries = 0) {
     const k = keyOf(collection, id);
-    if (k in C.hist) return;
+    if (!tries && k in C.hist) return;
     C.hist[k] = 'wait';
-    try {
-      const j = await (await fetch(`${HISTORY_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(12000) })).json();
-      C.hist[k] = j?.ok && Array.isArray(j.transfers) ? { rows: j.transfers.slice().reverse(), more: !!j.more } : null;
-    } catch { C.hist[k] = null; }
+    let j = null;
+    try { j = await (await fetch(`${HISTORY_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(14000) })).json(); } catch { /* said below */ }
+    if (j?.ok && j.pending && tries < 24) { setTimeout(() => { if (C.histOf === k) readHistory(collection, id, tries + 1); else delete C.hist[k]; }, 4000); return; }
+    C.hist[k] = j?.ok && !j.pending && Array.isArray(j.transfers) ? { rows: j.transfers.slice().reverse(), more: !!j.more, since: Number(j.since) || 0 } : null;
     if (C.view) renderModal();
   }
   function historyHtml(collection, id) {
@@ -171,10 +172,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (h === 'wait') return '<div class="cm-hist"><h4>History</h4><p class="cm-meta">Reading the history…</p></div>';
     if (h === undefined) return '';
     if (h === null) return `<div class="cm-hist"><h4>History</h4><p class="cm-meta">The history could not be read just now. <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan has it.</a></p></div>`;
-    if (!h.rows.length) return '';
+    // our node's record starts at a block: a card older than that says from when, and where the rest is
+    const older = h.more ? `${h.since ? `${h.rows.length ? 'This record starts' : 'No transfers since'} ${esc(new Date(h.since * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }))}. ` : ''}Older transfers are on <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan</a>.` : '';
+    if (!h.rows.length) return older ? `<div class="cm-hist"><h4>History</h4><p class="cm-meta">${older}</p></div>` : '';
     const who = (a) => `${addrLink(a)}${sameAddress(a, W.account) ? ' (you)' : ''}`;
     const row = (x) => `<li><span class="h-when" title="${esc(new Date(x.at * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC">${esc(agoText(x.at))}</span><span class="h-what">${x.kind === 'mint' ? `Minted to ${who(x.to)}` : x.kind === 'burn' ? `Burned by ${who(x.from)}` : `${who(x.from)} → ${who(x.to)}`}${MK.saleTag(x)}</span><a class="h-tx" href="https://etherscan.io/tx/${esc(x.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction on Etherscan">tx</a></li>`;
-    return `<div class="cm-hist"><h4>History</h4><ol>${h.rows.map(row).join('')}</ol>${h.more ? `<p class="cm-meta">Older transfers are on <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan</a>.</p>` : ''}</div>`;
+    return `<div class="cm-hist"><h4>History</h4><ol>${h.rows.map(row).join('')}</ol>${older ? `<p class="cm-meta">${older}</p>` : ''}</div>`;
   }
   // ── offers: bids on zSwap's Floorboard for these collections (shop/offers.js) ──
   // The board's last 300 bids, read from the chain (a few calls: it has had ten in all so far), kept 30 seconds. A bid shows only for a collection the shop sells, paid in TAC or
@@ -963,9 +966,17 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       [C.feed, C.kind, C.feedRoom, all.length, tacUsd(), ...rows.map((e) => `${e.kind}${e.c}${e.id}${e.at}${name(e)}${agoText(e.at)}`)].join());
   }
 
+  // A redraw between a press and its release takes the button from under the finger, and the click with it: a refresh waits for the press to end (a second and a half at most, for a
+  // press whose end is never told, as when a list of choices opens). The click itself redraws at once.
+  let held = 0;
+  const after = new Set(), hold = (fn) => !!held && !!after.add(fn);
+  const release = () => { clearTimeout(held); held = 0; const fns = [...after]; after.clear(); for (const f of fns) f(); };
+  document.addEventListener('pointerdown', (e) => { if (e.target.closest?.('#cards, #mine, #cmodal')) { clearTimeout(held); held = setTimeout(release, 1500); } }, true);
+  document.addEventListener('click', () => { if (held) { clearTimeout(held); held = 0; setTimeout(release, 0); } }, true);
+  for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { if (held) setTimeout(release, 60); }, true);
   // `force`: a redraw the person asked for. A refresh does not redraw a form under someone typing in it or choosing how to pay.
   function render(force = false) {
-    if (C.tab !== 'cards') return;
+    if (C.tab !== 'cards' || (!force && hold(render))) return;
     if (!SHOP) {
       cardsEl.innerHTML = `<h2>NFT listings</h2>
         <p class="empty">Buy and sell Project Zombi cards, Zorgified Zombis and zOrgz with TAC or ETH, one transaction for the buyer, the card straight from the seller's wallet.</p>
@@ -1199,6 +1210,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!first) modal.scrollTop = 0;
     setTimeout(() => (buying ? $('#buyform h3') : $('#cmclose'))?.focus?.({ preventScroll: true }), 0);
     if (buying && view.id) compare(view.id);
+    C.histOf = card ? keyOf(card.c, card.t) : null;                                                        // (whose history a slow read is still asked for)
     if (card) { wantArt(card.c, card.t); readLast(card.c, card.t); readHistory(card.c, card.t); readBids(); }      // the card's own last sale and transfers, for its page
   }
   // For a card priced in both: what its TAC price costs in ETH through the zap, against its ETH price (kept a minute). The panel shows the swap path first only when
@@ -1223,6 +1235,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // Drawn again only when what it shows has changed, and never under someone typing in one of its forms (its traits, which come with the picture, still arrive). A card sold or gone
   // from the wallet closes it.
   function renderModal(force = false) {
+    if (!force && hold(renderModal)) return;
     if (!C.view || C.tab !== 'cards') { modalHtml = ''; if (modal.open) { setInert(false); modal.close(); } return; }
     const list = Array.isArray(C.mine) ? C.mine : [], mineOf = (c, t) => list.find((y) => sameAddress(y.collection, c) && BigInt(y.tokenId) === t);
     // a card reached by its number is its listing's page once the shelf is read and it is on it, or this wallet's own once its cards are
@@ -1927,6 +1940,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<dl class="mk-stats">${cell('Held', rows.length, C.kind === 'all' ? '' : esc(kindName(C.kind)))}${cell('On sale', on, on < rows.length ? `${rows.length - on} not listed` : '')}${cell('At the floor', priced ? esc(usdText(worth)) : '–', priced && priced < rows.length ? `${priced} of them have one` : '')}${cell('With an offer', C.bids ? offered : '–', '')}</dl>`;
   }
   function renderMine() {
+    if (hold(renderMine)) return;
     mineEl.hidden = C.tab !== 'cards' || C.pane !== 'yours';
     if (!mineEl.hidden) {
       const title = '<h2 class="sr">Your NFTs</h2>', note = C.noteAt === 'sell' && !C.view ? NOTE : '';
