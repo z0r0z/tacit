@@ -25,10 +25,18 @@ function encodeBids(bids) {
 }
 
 // the API can answer 502 for a moment while it restarts for a deploy: ask again
+// (every page of the shelf, as the page itself reads it: the card the offer names has to be one of the first tiles, and the shelf opens with the cheapest)
 let live = null;
-for (let i = 0; i < 8 && !live; i++) { try { const r = await fetch('https://api.tacit.finance/shop/listings?limit=50'); if (r.ok) live = await r.json(); } catch { /* again */ } if (!live) await new Promise((x) => setTimeout(x, 3000)); }
+for (let i = 0; i < 8 && !live; i++) {
+  try {
+    const rows = [];
+    for (let cursor = '0', n = 0; cursor && n < 8; n++) { const r = await fetch(`https://api.tacit.finance/shop/listings?limit=100&cursor=${cursor}`); if (!r.ok) throw new Error(String(r.status)); const j = await r.json(); rows.push(...j.listings); cursor = j.next || ''; }
+    live = { listings: rows };
+  } catch { /* again */ }
+  if (!live) await new Promise((x) => setTimeout(x, 3000));
+}
 if (!live) { console.log('the API did not answer'); process.exit(1); }
-const target = live.listings.find((l) => l.collection === ZOMBI.toLowerCase());
+const target = live.listings.filter((l) => l.collection === ZOMBI.toLowerCase() && BigInt(l.priceTac || 0) > 0n).sort((x, y) => (BigInt(x.priceTac) < BigInt(y.priceTac) ? -1 : 1))[0];
 if (!target) { console.log('no Zombi on the shelf to test with'); process.exit(1); }
 const now = Math.floor(Date.now() / 1000);
 const bids = [
