@@ -64,6 +64,12 @@ T.configure({
       assert.equal(data.slice(74), word(BigInt(TO)));
       return '0x' + word(chain.owed[asset] || 0n);
     }
+    // `exit` asked of Ethereum before it is sent: a call whose notes have all exited is refused with AlreadyExited() (0xf6596278), as the nodes report it
+    if (a === CORE && sel === 'eeeeeeee') {
+      chain.asked?.push(data);
+      if (chain.exited?.has(data)) throw Object.assign(new Error(chain.exitedText || 'execution reverted'), chain.exitedText ? { data: '0xf6596278' } : { rpc: { code: 3, message: 'execution reverted', data: '0xf6596278' } });
+      return '0x';
+    }
     throw new Error(`unexpected read ${to} ${data.slice(0, 10)}`);
   },
   getBlock: async (tag) => ({ number: tag === 'latest' ? '0x100' : tag, timestamp: '0x' + chain.now.toString(16) }),
@@ -176,6 +182,63 @@ test('the refund of a spend the connected account posted is withdrawn with the p
     T.configure({ owner: () => null });
     assert.deepEqual((await T.exodusPayout(wallet)).withdrawals.map((w) => w.to), [TO]);
   } finally { T.configure({ owner: () => TO }); }
+});
+
+// A wallet that sends a call Ethereum will refuse reports only that it was refused (the one-file page's `waitTx`: "Ethereum refused the transaction."),
+// with no word of why. The exits a payout sent before it was interrupted are such calls when it is pressed again.
+const refusedOnChain = (get) => async (tx) => {
+  if (strip(tx.data).slice(0, 8) === 'eeeeeeee' && get().has(tx.data)) { chain.refused.push(tx.data); throw new Error('Ethereum refused the transaction.'); }
+  chain.sent.push(tx); return { hash: '0x' + word(chain.sent.length) };
+};
+test('a payout pressed again after its exits landed sends no exit a second time and goes on to the withdrawal', async () => {
+  for (const exitedText of [null, 'Every Ethereum endpoint failed (a.example: execution reverted; b.example: execution reverted).']) {
+    reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n, 3: 7n }, exited: new Set(['0xeeeeeeee01', '0xeeeeeeee02']), asked: [], refused: [], exitedText });
+    T.configure({ sendTx: refusedOnChain(() => chain.exited) });
+    const stages = [];
+    const r = await T.exodusPayout(wallet, { onStage: (s) => stages.push(s) });
+    assert.deepEqual(chain.refused, [], 'no exit that Ethereum would refuse is sent: the wallet is not asked to pay gas for it');
+    assert.deepEqual(chain.sent.map((t) => t.data), ['0x1b258d50' + word(1) + word(BigInt(TO)), '0x1b258d50' + word(3) + word(BigInt(TO))], 'what the earlier exits credited is withdrawn');
+    assert.equal(r.exits.length, 0);
+    assert.deepEqual(r.withdrawals.map((w) => [w.asset, w.amount]), [[1, 5n], [3, 7n]]);
+    assert.deepEqual(stages, ['withdrawing', 'withdrawing'], 'the reader is not told an exit is being paid out');
+  }
+});
+test('one exit landed before the page was closed: only the other is sent, then the withdrawal', async () => {
+  reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n }, exited: new Set(['0xeeeeeeee01']), asked: [], refused: [] });
+  T.configure({ sendTx: refusedOnChain(() => chain.exited) });
+  const r = await T.exodusPayout(wallet);
+  assert.deepEqual(chain.sent.map((t) => t.data), ['0xeeeeeeee02', '0x1b258d50' + word(1) + word(BigInt(TO))]);
+  assert.equal(r.exits.length, 1);
+});
+test('an exit that another one beat to the block (refused on Ethereum after it was sent) is passed over, and the withdrawal still runs', async () => {
+  reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n }, exited: new Set(), asked: [], refused: [] });
+  // nothing has exited when the page asks; the first call is then refused in its block, because someone else's exit of the same notes landed first
+  const landsFirst = new Set(['0xeeeeeeee01']);
+  T.configure({ sendTx: async (tx) => { if (landsFirst.has(tx.data)) chain.exited.add(tx.data); return refusedOnChain(() => landsFirst)(tx); } });
+  const r = await T.exodusPayout(wallet);
+  assert.deepEqual(chain.refused, ['0xeeeeeeee01']);
+  assert.deepEqual(chain.sent.map((t) => t.data), ['0xeeeeeeee02', '0x1b258d50' + word(1) + word(BigInt(TO))]);
+  assert.equal(r.exits.length, 1);
+});
+test('an exit refused on Ethereum for another reason stops the payout, as before', async () => {
+  reset({ now: 1_000_000n + 3_700n + DAY, owed: { 1: 5n }, exited: new Set(), asked: [], refused: [] });
+  T.configure({ sendTx: refusedOnChain(() => new Set(['0xeeeeeeee01'])) });
+  await assert.rejects(T.exodusPayout(wallet), /Ethereum refused the transaction/);
+  assert.deepEqual(chain.sent, [], 'nothing after the refused exit is sent');
+});
+
+test('a payout the contract could not deliver: what it holds for an address is read, and sent on with withdraw(asset, address)', async () => {
+  reset({ owed: { 1: 5n * 10n ** 17n, 3: 7n }, exited: new Set(), asked: [], refused: [] });
+  T.configure({ sendTx: refusedOnChain(() => new Set()) });
+  assert.deepEqual(await T.owedTo(TO), [{ asset: 1, amount: 5n * 10n ** 17n }, { asset: 3, amount: 7n }], 'only the assets with something held');
+  await assert.rejects(T.owedTo('pay.wei'), /Enter an Ethereum \(0x\) address/);
+  const sentOn = await T.collectOwed(1, TO);
+  assert.deepEqual(chain.sent.map((t) => [t.to, t.data, t.value]), [[CORE, '0x1b258d50' + word(1) + word(BigInt(TO)), 0n]], 'one call, to the core, naming the address that is paid');
+  assert.deepEqual([sentOn.asset, sentOn.to, sentOn.amount], [1, TO, 5n * 10n ** 17n]);
+  // nothing held (someone sent it on already): nothing is sent
+  chain.sent.length = 0;
+  const none = await T.collectOwed(2, TO);
+  assert.deepEqual([none.tx, chain.sent.length], [null, 0]);
 });
 
 test('an exit that fails for any other reason stops the payout', async () => {

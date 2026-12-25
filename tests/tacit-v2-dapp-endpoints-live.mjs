@@ -4,7 +4,10 @@
 //   node tests/tacit-v2-dapp-endpoints-live.mjs
 import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('../build/tacit-v2-dapp/src/entry.js', import.meta.url), 'utf8');
-const urls = JSON.parse(src.match(/const DEFAULT_RPCS = (\[[^\]]+\]);/)[1].replace(/'/g, '"'));
+// (the list names the house endpoint by its constant: each name in it is read from its own `const NAME = '…'` line)
+const named = (n) => { const m = src.match(new RegExp(`const ${n} = '([^']+)';`)); if (!m) throw new Error(`entry.js: no const ${n}`); return m[1]; };
+const urls = src.match(/const DEFAULT_RPCS = \[([^\]]+)\];/)[1].split(',').map((x) => x.trim()).filter(Boolean).map((x) => (/^'[^']+'$/.test(x) ? x.slice(1, -1) : named(x)));
+if (!urls.length || !urls.every((u) => /^https:\/\//.test(u))) throw new Error(`entry.js: the endpoint list could not be read: ${urls.join(' ')}`);
 const CORE = '0x000000000000001a8f86d612db457d7c0252a282', BORN = 26645808, CALLS_ONLY = new Set(['https://ethereum-rpc.publicnode.com']);
 // the page's own content type (rpc.js); nownodes takes only application/json
 const ask = async (u, method, params) => {
