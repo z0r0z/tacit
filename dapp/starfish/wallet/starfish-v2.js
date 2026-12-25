@@ -565,7 +565,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   };
   const show = (id) => {
     const x = ui.pending.find((p) => String(p.id) === String(id));
-    if (x && !ui.busy) { ui.opened = String(x.id); ui.progress = progressOf(x); ui.status = ''; ui.keepStatus = 0; }
+    if (x && !ui.busy) { flowSeq++; ui.opened = String(x.id); ui.progress = progressOf(x); ui.status = ''; ui.keepStatus = 0; }
     render();
   };
   const refresh = () => {
@@ -872,6 +872,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   const rebuilding = (x, stage = 'rebuilding') => { ui.status = `info:${stage === 'scanning' ? 'Finding your notes in Ethereum\'s block records' : 'Reading every block from Ethereum'}, ${x.done} of ${x.of}. Nothing is sent until it is done.`; if (Date.now() - rebuildPaint > 250 || x.done === x.of) { rebuildPaint = Date.now(); render(); } };
   const startFreeze = async () => {
     const w = binding();
+    if (ui.busy) return;
     if (!w?.freeze) return setStatus('Your account is still opening. Try again in a moment.', true);
     ui.busy = true; ui.status = 'info:Checking whether the chain can be frozen…'; render();
     try {
@@ -882,11 +883,13 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     finally { ui.busy = false; keepStatus(); render(); }
   };
   const startExodus = async () => {
+    if (ui.busy) return;
     if (!hasRoot()) return setStatus(NO_ROOT, true);
     ui.exodusNote = '';
     const w = binding(), payout = await getAddress?.();
     if (!w?.exodus) return setStatus('Your account is still opening. Try again in a moment.', true);
     if (!/^0x[0-9a-f]{40}$/i.test(String(payout || ''))) return setStatus('Connect the Ethereum address that should receive the payout.', true);
+    if (ui.busy) return;   // the wallet may have been asked for above, and another step pressed meanwhile
     ui.busy = true; ui.status = 'info:Step 1 of 2: committing your payout address…'; render();
     try {
       const result = await w.exodus(payout, { onStage: (stage) => { ui.status = `info:${stage === 'waiting' ? 'Waiting one hour (required by the contract)…' : stage === 'binding' ? 'Step 2 of 2: binding your balance to the payout address…' : stage === 'reading' || stage === 'settling' ? 'Checking the commit on Ethereum…' : 'Step 1 of 2: committing your payout address…'}`; render(); } });
@@ -896,6 +899,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
   };
   const startPayout = async () => {
     const w = binding();
+    if (ui.busy) return;
     if (!w?.exodusPayout) return setStatus('Your account is still opening. Try again in a moment.', true);
     ui.busy = true; ui.status = 'info:Getting your payout ready…'; render();
     try {
@@ -954,6 +958,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
     const flow = ++flowSeq, live = () => flow === flowSeq;
     ui.leaders = null;
     ui.opened = null; ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
+    let holds = true;   // the busy flag is this press's to clear
     const onStage = (stage, info = {}) => {
       if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
@@ -975,7 +980,7 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
         ui.progress = { ...base, stage, wallet: false, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
         ui.status = `info:Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`;
         // a deposit is sent and taken by the node once it is accepted: the card stays, and another deposit may be made while this one waits for its block
-        if (kind === 'deposit') ui.busy = false;
+        if (kind === 'deposit') { ui.busy = false; holds = false; }
       } else if (stage === 'proof') {
         // a proof over the size Ethereum takes for a forced entry is made again (fresh randomness, the same spend): each attempt is shown
         ui.progress = { ...base, proofAttempt: info.attempt, proofBytes: info.bytes };
@@ -1018,12 +1023,13 @@ export function createV2Ui({ freezeSeekMs = 10_000, confirmAnyway = confirmForce
       else { ui.progress = null; ui.status = 'info:Built locally. The next wallet step will send it to the Starfish node.'; }
       notify?.(result.receipt?.matched === 'effects' ? effectsText(result.receipt) : result.id ? 'Your Starfish spend is accepted.' : 'Your Starfish action is ready.');
     } catch (e) {
-      if (!live()) return;
-      // a send that failed left nothing waiting: the card of it goes, and so does its record (a read that began earlier must not bring it back)
+      // a send that failed left nothing waiting: its record goes whichever card is up (a read that began earlier must not bring it back)
       if (e?.dropped) { ui.dropped.add(String(e.droppedId)); ui.pending = ui.pending.filter((x) => String(x.id) !== String(e.droppedId)); }
+      if (!live()) return;
+      // and so does its card
       if (e?.dropped || ui.progress?.stage === 'sending') ui.progress = null;
       ui.status = `error:${explain(e, 'Stopped. Nothing was sent. Try again.')}`;
-    } finally { if (live()) { ui.busy = false; render(); } }
+    } finally { if (live()) { if (holds) ui.busy = false; render(); } }
   };
   const forcePending = async (review = false) => {
     if (ui.busy) return;
