@@ -6,7 +6,8 @@ import { makeEvmWallet } from '/evm-wallet.js?cb=63f9421a';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=10220310';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=ba955b78';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=f69753a9';
+import { mountEarlierBoxes } from '/starfish/wallet/earlier-boxes.js?cb=bc1d3043';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { startWalletConnect } from '/starfish/wallet/wc.js?cb=ce260420';
 import { paintTacit2 } from '/starfish/wallet/tacit2-id.js?cb=b75e7d3b';
@@ -112,6 +113,9 @@ const ui = createV2Ui({
   resign: async (o) => { await open(o); paint(); },
   canResign: () => !!S.address,
 });
+// Never fall back to a public RPC with a group of this wallet's box addresses.
+const setBoxWallet = mountEarlierBoxes($('earlier-boxes'),
+  jsonRpc(URLS, walletRpcFetch(1, { sensitive: () => true })), V2_ALPHA ? 'alpha' : 'beta');
 let moveMod = null;
 // This page has no Receive view: the wallet's own tacit2 address (tacit2-id.js) shows under the balances once the wallet is open, worked out in this tab from
 // the wallet configured above (chain 1, the beta's landing contract), with nothing sent or stored. Not on the alpha, which takes no new payments.
@@ -121,6 +125,7 @@ function paint() {
   $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
   $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
+  setBoxWallet(S.key?.v2Root ? () => globalThis.__tacitV2Wallet.openedForRoot(S.key.v2Root) : null);
   paintTacit2($('tacit2'), HERE && S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null, HERE, { note: TACIT2_NOTE, link: { href: '/starfish/', text: 'use Receive on the Starfish page.' } });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
@@ -136,12 +141,12 @@ if (V2_ALPHA) {
 }
 $('connect').addEventListener('click', () => {
   if (!S.key?.v2Root) return connect();
-  whenYes(askYes('Disconnect this wallet from Starfish on this device?', { ok: 'Disconnect', danger: true }), () => { forget(); location.reload(); });
+  whenYes(askYes('Disconnect this wallet from Starfish on this device?', { ok: 'Disconnect', danger: true }), () => { setBoxWallet(null); forget(); location.reload(); });
 });
 window.addEventListener('tacit:evm-accounts', (e) => {
   const shown = (e.detail?.accounts || []).map((x) => String(x).toLowerCase()), a = shown[0];
   if (S.address && shown.includes(S.address)) return;                     // the wallet still shows the site this account, whichever it has in front
-  if (S.key) { if (a || !stillConnected()) forget(); location.reload(); }
+  if (S.key) { setBoxWallet(null); if (a || !stillConnected()) forget(); location.reload(); }
 });
 paint();
 const resume = () => recall(async () => evm).then((got) => {
