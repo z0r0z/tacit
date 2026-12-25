@@ -5,8 +5,8 @@
 import { secp, sha256, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
-import { makeEvmWallet } from '/evm-wallet.js?cb=c0fab6e3';
-import { signInSheet, pickWalletSheet, Cancelled } from '/trade/sign-in.js?cb=976621ef';
+import { makeEvmWallet } from '/evm-wallet.js?cb=63f9421a';
+import { signInSheet, pickWalletSheet, Cancelled } from '/trade/sign-in.js?cb=42159f77';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyLock, tabKeyWatch, onTabKey } from '/tab-key.js?cb=1c295b88';
 
 const RECORD = 'tacit-trade-id-v1';                                           // how /trade last opened a key: public data only (the Bitcoin market writes it too)

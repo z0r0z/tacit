@@ -16,7 +16,7 @@ import { earnControl } from '/starfish/wallet/points-link.js?cb=65fe3a01';
 const askYes = (text, opts) => {
   const c = globalThis.confirm, native = () => (typeof c === 'function' ? !!c(text) : false);
   if (!globalThis.document?.body || typeof c !== 'function' || !/\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(c))) return native();
-  return import('/ask.js?cb=00000000').then((m) => m.ask(text, opts), native);
+  return import('/ask.js?cb=34b00aa3').then((m) => m.ask(text, opts), native);
 };
 
 export const MOVE_BASE = 0x4d560000;

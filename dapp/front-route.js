@@ -99,7 +99,7 @@
       // and a link to TAC's page (its card, the bridge, a claim) the TAC page's code too
       if (/^#(?:tac|bridge)(?:\/|$)|^#tacclaim=/.test(window.location.hash)) {
         var tac = document.createElement('link');
-        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=9d2873ca';
+        tac.rel = 'modulepreload'; tac.href = '/front/tac.js?cb=b662c69a';
         document.head.appendChild(tac);
       }
     }
