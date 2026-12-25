@@ -258,7 +258,17 @@ export function mountMove(root, env) {
   const act = async (f) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
-    try { await f(m.env.wallet()); } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e)); }
+    const w = m.env.wallet(), from = m.env.address();
+    const checkSession = () => {
+      if (!w || w !== m.env.wallet() || from !== m.env.address()) throw said('Wallet changed. Check the original wallet before continuing.');
+    };
+    const confirm = async (...args) => {
+      checkSession();
+      const yes = await askYes(...args);
+      if (yes) checkSession();
+      return yes;
+    };
+    try { checkSession(); await f(w, confirm, checkSession); } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e)); }
     S.busy = false; paint(); look();
   };
   async function look() {
@@ -294,10 +304,10 @@ export function mountMove(root, env) {
     } finally { S.looking = false; }
   }
   function finish(b) {
-    const run = () => act(async (w) => {
+    const run = () => act(async (w, confirm) => {
       const maxTip = S.rec?.n === b.n && S.rec.tip ? BigInt(S.rec.tip) * 3n / 2n : null;
       const maxFee = S.rec?.n === b.n && S.rec.fee ? BigInt(S.rec.fee) * 3n / 2n : null;
-      await completeMove(m.env, w, b, { say, maxTip, maxFee, confirm: (t) => askYes(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
+      await completeMove(m.env, w, b, { say, maxTip, maxFee, confirm, pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
       writeLast(S.short, { n: b.n, held: String(b.held), at: Date.now() });
       writeRec(S.short, null);
       Object.assign(S, { rec: null, done: true, scanned: false });
@@ -320,7 +330,7 @@ export function mountMove(root, env) {
     if (units <= take) return `Move more than ${show(take)} TAC: that is about what the fees come to.`;
     return `You get about ${show(units - take)} TAC, private. Relay ${show(tip)}, Starfish ${show(fee)}. No ETH needed.${onTop}`;
   };
-  const start = () => act(async (w) => {
+  const start = () => act(async (w, confirm, checkSession) => {
     let units = null;
     try { units = parseUnits(S.amount, 8); } catch { /* said below */ }
     if (!units) throw said('Enter how much TAC to move.');
@@ -330,25 +340,26 @@ export function mountMove(root, env) {
     if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Move that much or less.`);
     const lines = [`Move ${show(units)} TAC to Starfish`, '', `Relay: about ${show(tip)} TAC`, ...(fee ? [`Starfish fee: about ${show(fee)} TAC`] : []), `You get about ${show(units - tip - fee)} TAC, private.`, '', S.src === 'pool' ? 'Next, pay it from the V1 DeFi pool. No ETH needed.' : 'Next, send the TAC from your Tacit wallet. No ETH needed.'];
     // the figures were under the field already unless they could not be read then, or have risen by a fifth since
-    if ((!S.quote || q.tip > S.quote.tip * 6n / 5n) && !(await askYes(lines.join('\n'), { ok: 'Continue' }))) throw said('');
+    if ((!S.quote || q.tip > S.quote.tip * 6n / 5n) && !(await confirm(lines.join('\n'), { ok: 'Continue' }))) throw said('');
+    checkSession();
     writeRec(S.short, { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true, src: S.src, at: Date.now() });
     rememberQuiet(r.next.address);
     Object.assign(S, { rec: { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true, src: S.src }, used: r.used, next: r.next, scanned: true, done: false });
   });
   function sendBack(d) {
-    act(async () => {
+    act(async (_, confirm, checkSession) => {
       if (!m.env.address() || !m.env.sendTx) throw said('Connect an Ethereum wallet to send this.');
-      if (!(await askYes(`Your connected wallet sends this and pays the gas.\n\nThat is public: it shows ${m.env.address()} with this Starfish deposit and its box. Continue?`))) throw said('');
-      await m.env.sendTx({ to: V2_CONTRACTS.chain, data: d.data });
+      if (!(await confirm(`Your connected wallet sends this and pays the gas.\n\nThat is public: it shows ${m.env.address()} with this Starfish deposit and its box. Continue?`))) throw said('');
+      await m.env.sendTx({ to: V2_CONTRACTS.chain, data: d.data, onWalletPhase: checkSession });
       say('Sent. The TAC comes back to your box once Ethereum confirms it.');
       S.scanned = false;
     });
   }
   function takeOut(b, to) {
-    act(async (w) => {
+    act(async (w, confirm, checkSession) => {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
-      if (!(await askYes(`Send ${show(b.held / UNIT)} TAC from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`, { ok: 'Send' }))) throw said('');
-      await w.reclaimBox(MOVE_BASE + b.n, TAC, to, { token: TAC_TOKEN, read: own(m.env).read });
+      if (!(await confirm(`Send ${show(b.held / UNIT)} TAC from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`, { ok: 'Send' }))) throw said('');
+      await w.reclaimBox(MOVE_BASE + b.n, TAC, to, { token: TAC_TOKEN, checkSession, read: own(m.env).read });
       say('Sent.');
       S.scanned = false;
     });

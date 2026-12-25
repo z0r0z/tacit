@@ -2456,7 +2456,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
   return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind, swapMax, stableMax, payToken };
 }
-async function submitDeposit(short, posted, asset, tx, submit = null, lp = false, who = null) {
+async function submitDeposit(short, posted, asset, tx, submit = null, lp = false, who = null, checkSession = null) {
   let txHash, phase;
   // A relay marks an unknown outcome itself. Its row is never `uncertain`: a box completes once, so a refresh may post its proof again.
   if (submit) {
@@ -2470,9 +2470,18 @@ async function submitDeposit(short, posted, asset, tx, submit = null, lp = false
     if (who !== null) {
       phase = 'prepare';
       sameAccount(who);
+      checkSession?.();
       phase = undefined; // Only the adapter can identify a pre-submit failure after this point.
     }
-    txHash = await sendTx({ onWalletPhase: value => { phase = value; }, ...tx });
+    txHash = await sendTx({ onWalletPhase: value => {
+      // Network preparation can itself prompt the user. A refusal here is still pre-submit.
+      if (value === 'submit' && who !== null) {
+        phase = 'prepare';
+        sameAccount(who);
+        checkSession?.();
+      }
+      phase = value;
+    }, ...tx });
     phase = 'submitted';
     if (typeof txHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txHash)) throw new Error('Missing transaction hash');
   } catch (e) {
@@ -3058,8 +3067,9 @@ async function reclaim(wallet, id, current) {
     }
   }
   // The home card can reconnect while the contract check is pending.
-  if (current && current() !== true) throw said('Wallet changed. Please try again.');
-  const txHash = sentHash(await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a Starfish deposit' }));
+  const check = () => { if (current && current() !== true) throw said('Wallet changed. Please try again.'); };
+  check();
+  const txHash = sentHash(await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a Starfish deposit', onWalletPhase: check }));
   // the result is Ethereum's, not the wallet's: the transaction is waited for, and only a mined reclaim takes the deposit's rows away
   const outcome = await txOutcome(txHash);
   if (outcome === 'reverted') throw said('Ethereum refused the reclaim, so your deposit is still held. Only the gas was spent. Try again later.', { txHash });
@@ -4319,6 +4329,7 @@ function packMark(mark) {
 }
 async function completeBox(wallet, index, asset, amount, options = {}) {
   assertOpenForDeposits();
+  const who = options.submit ? null : owner();
   const i = boxIndexOf(index), id = Number(asset), value = BigInt(amount);
   if (value <= 0n || value >= 1n << 64n) throw new Error('Enter a positive amount.');
   const refund = options.refund ? bytes(options.refund, 20) : refundAddress();
@@ -4343,7 +4354,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const data = completeCall(id, call, spent, refund, tip, tipTo, validUntil);
   const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
   const posted = await announce(spent, { ...quiet, short, pending: { asset: id, amount: String(value), lands: String(terms.paidOut(shares - fee)), kind: 'deposit', ...(options.submit ? {} : { uncertain: true }), reclaim: { asset: assetWord(id), shares: String(spent.depositShares()), amount: String(spent.depositAmount()), body: hex(spent.body()), refund: hex(refund) } } }, false);
-  const txHash = await submitDeposit(short, posted, id, { to: configuredContracts().boxes, data, value: 0n, label: `Complete a Starfish ${tokenName(id)} deposit box` }, options.submit);
+  const txHash = await submitDeposit(short, posted, id, { to: configuredContracts().boxes, data, value: 0n, label: `Complete a Starfish ${tokenName(id)} deposit box` }, options.submit, false, who, options.checkSession);
   addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: id, units: String(terms.paidOut(shares - fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(spent.payload()) });
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
@@ -4359,8 +4370,9 @@ async function reclaimBox(wallet, index, asset, to, options = {}) {
   await confirmSpend(options, { kind: 'reclaim-box', asset: tokenName(id), to: hex(dest), token: hex(token) });
   const epoch = await boxEpoch(wallet, i, id, options.read);
   const validUntil = BigInt(now() + 1800);
+  options.checkSession?.();
   const call = wallet.reclaimBox(i, id, token, dest, validUntil, epoch);
-  return { txHash: await sendTx({ to: configuredContracts().boxes, data: reclaimBoxCall(id, call, token, dest, validUntil), value: 0n, label: 'Reclaim a Starfish deposit box' }) };
+  return { txHash: await sendTx({ to: configuredContracts().boxes, data: reclaimBoxCall(id, call, token, dest, validUntil), value: 0n, label: 'Reclaim a Starfish deposit box', onWalletPhase: options.checkSession }) };
 }
 // ───────────── Freezing a chain that stopped serving its queue ─────────────
 // The beta chain judges `freeze(bytes,uint256)` on the deadline of the queue entry it is given (an index already reached, so 0, reads as the oldest unreached one), and a

@@ -133,5 +133,43 @@ await check('a record from before the pool existed has no source and means the T
   assert.equal(M.srcOf({ src: 'pool' }), 'pool');
   root.remove();
 });
+await check('box return and take-out reject a changed wallet in the sheet or before submission', async () => {
+  const original = globalThis.confirm;
+  try {
+    for (const label of ['Send it there', 'Bring it back to my box']) {
+      for (const stage of ['account', 'sign-in', 'network', 'control']) {
+        localStorage.clear();
+        const root = document.createElement('div');
+        document.body.append(root);
+        let from = env.address(), sends = 0, asks = 0;
+        const send = guard => {
+          if (stage === 'network') from = box(5);
+          guard();
+          sends++;
+        };
+        let active = { ...wallet, reclaimBox: async (_, id, to, opts) => send(opts.checkSession) };
+        const m = M.mountMove(root, { ...env, wallet: () => active, address: () => from,
+          sendTx: async tx => send(tx.onWalletPhase) });
+        await until(() => !m.state.looking, 'initial scan');
+        m.state.used = [{ n: 1, held: 4n * E18, address: box(1) }];
+        m.state.deposits = [{ ready: true, units: 100n, data: '0x12' }];
+        m.paint();
+        root.querySelector('input[name="to1"]').value = box(4);
+        globalThis.confirm = () => {
+          asks++;
+          if (stage === 'account') from = box(5);
+          if (stage === 'sign-in') active = { ...active };
+          return true;
+        };
+        [...root.querySelectorAll('button')].find(b => b.textContent === label).click();
+        await until(() => !m.state.busy, label);
+        assert.equal(asks, 1);
+        assert.equal(sends, stage === 'control' ? 1 : 0, label + stage);
+        if (!sends) assert.match(m.state.msg, /Wallet changed/);
+        root.remove();
+      }
+    }
+  } finally { globalThis.confirm = original; }
+});
 console.log(`${n} checks passed`);
 process.exit(0);

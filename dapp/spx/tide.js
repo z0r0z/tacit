@@ -146,6 +146,7 @@ export function spendSession(host, ask) {
     if (!pub || h.pub() !== pub || h.address() !== address || !h.root()) {
       throw said('Wallet changed or locked. This step stopped. Check the original wallet and any earlier steps before continuing.');
     }
+    return true;
   };
   return { pub, checkSession: check, confirm: async info => {
     check();
@@ -433,7 +434,7 @@ async function relaySubmit(data,{ onSent = () => {}, pollMs = 4000, waitMs = 12 
 let lib = null;
 export function loadWallet(host) {
   if (globalThis.__tacitTide?.walletFactory) return Promise.resolve(globalThis.__tacitTide.walletFactory);
-  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=898dc073')]).then(([d, wm]) => {
+  return (lib ||= Promise.all([import('/vendor/tacit-deps.min.js'), import('/starfish/wallet/starfish-v2-wallet.js?cb=04629df7')]).then(([d, wm]) => {
     const c = chainOf(), each = URLS.map((u) => jsonRpc([u], walletRpcFetch(1, { sensitive: () => true })));
     const v2 = (globalThis.__tacitV2 ||= {});
     v2.nodeUrl = TIDE.node;
@@ -476,6 +477,7 @@ export function loadWallet(host) {
         const p = host.provider(), from = host.address();
         if (!p || !from) throw said('Connect an Ethereum wallet to send this.');
         await ensureMainnet(p);
+        if (p !== host.provider() || from !== host.address()) throw said('The connected wallet changed. Nothing was sent.');
         onWalletPhase?.('submit');
         return p.request({ method: 'eth_sendTransaction', params: [{ from, to, data, value: '0x' + BigInt(value).toString(16) }] });
       },
@@ -579,7 +581,8 @@ export async function completeInto({ host, wallet, n, box, b, say = () => {}, co
   // The price read can outlive the approval, including on the no-prompt relay path.
   checkSession();
   await wallet.completeBox(MOVE_BASE + n, slot, units, {
-    // the boxes contract takes a completion only from the account it names to be tipped: the relay, or the reader's own wallet
+    // tipTo names the fee recipient. For self-submission also bind the public sender through proving.
+    ...(q ? {} : { checkSession }),
     refund: box, tip, tipTo: q?.relay ?? host.address(), read: c.read, timeoutMs: 1, priceMark,
     onStage: (stage, info = {}) => { lunaShow(stage, { kind: 'move' }); if (stage === 'warning') say(info.message); else if (stage === 'proof') { onProof(); say(q ? 'Proved. Handing it to the relay…' : 'Proved. Confirm the transaction in your wallet…'); } else if (stage === 'accepted') { try { onAccepted(info); } catch { /* following it is not the move */ } } },
     ...(q ? { submit: (data) => relaySubmit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) } : {}),
@@ -674,14 +677,15 @@ export function reviewControls(state, act, format, buttonClass) {
 /// Takes everything box MOVE_BASE + n holds out to `to`: the slot's token, the LP, SPX, then ETH, one signed reclaim each, sent from the reader's
 /// wallet. Each is public and shows `to` with the box. Every reclaim moves the box's epoch, which the next one signs for, so each is waited for
 /// before the next is signed. -> the transaction hashes
-export async function takeOutBox({ wallet, b, to, say = () => {}, c = chainOf(), pollMs = 4000, waitMs = 10 * 60e3, slot = TIDE.asset }) {
+export async function takeOutBox({ wallet, b, to, checkSession, say = () => {}, c = chainOf(), pollMs = 4000, waitMs = 10 * 60e3, slot = TIDE.asset }) {
   if (!/^0x[0-9a-f]{40}$/i.test(String(to || ''))) throw said('Connect an Ethereum wallet to take it out.');
   const out = [];
   const p = boxParts(slot);
   for (const [amount, token, name] of [[b.wrapped, p.wrapper, p.lp ? 'Tide Pool LP token' : p.lpName], [b.lp, p.lp, p.lpName], [b.spx, p.token, p.sym], [b.eth, null, 'ETH']]) {
     if (!(amount > 0n)) continue;
     say(`Taking out the ${name}: confirm it in your wallet…`);
-    const hash = (await wallet.reclaimBox(MOVE_BASE + b.n, slot, to, token ? { token } : {})).txHash;
+    checkSession?.();
+    const hash = (await wallet.reclaimBox(MOVE_BASE + b.n, slot, to, { token, checkSession })).txHash;
     out.push(hash);
     say(`Waiting for Ethereum to confirm the ${name}…`);
     for (const until = Date.now() + waitMs; ; await pause(pollMs)) {
@@ -1010,16 +1014,20 @@ export function mountTide(root, host) {
     say(`Moved in: ${worthText(await lpWorth(units * UNIT / TIDE.scale).catch(() => null), units * UNIT)}. Its progress shows below.`);
   });
   const takeOut = (b) => act(async () => {
+    const { confirm, checkSession } = spendSession(() => m.host, askYes);
     const to = m.host.address(), count = [b.wrapped, b.lp, b.spx, b.eth].filter((x) => x > 0n).length;
     if (!to) throw said('Connect an Ethereum wallet to take it out.');
-    if (!(await askYes(`This sends what box ${b.address} holds to your connected account ${to}: ${count} transaction${count === 1 ? '' : 's'} from your wallet, each paying its own gas.\n\nThey are public: they show your account with this box. Continue?`))) throw said('Nothing was sent.');
-    await takeOutBox({ wallet: await walletNow(), b, to, say });
+    if (!(await confirm(`This sends what box ${b.address} holds to your connected account ${to}: ${count} transaction${count === 1 ? '' : 's'} from your wallet, each paying its own gas.\n\nThey are public: they show your account with this box. Continue?`))) throw said('Nothing was sent.');
+    await takeOutBox({ checkSession, wallet: await walletNow(), b, to, say });
     say(`Taken out to ${shortAddr(to)}.${b.wrapped > 0n ? ' The Tide Pool LP token unwraps to SPX/ETH LP on its own contract.' : ''}`);
   });
   const sendBack = (r) => act(async () => {
+    const { confirm, checkSession } = spendSession(() => m.host, askYes);
     if (!m.host.address()) throw said('Connect an Ethereum wallet to send it back.');
-    if (!(await askYes(`Your connected wallet sends the deposit back to its box (${r.refund}) and pays the gas.\n\nThat transaction is public: it shows your account with this deposit and its box. Continue?`))) throw said('Nothing was sent.');
-    const out = await (await walletNow()).reclaim(r.id);
+    if (!(await confirm(`Your connected wallet sends the deposit back to its box (${r.refund}) and pays the gas.\n\nThat transaction is public: it shows your account with this deposit and its box. Continue?`))) throw said('Nothing was sent.');
+    const w = await walletNow();
+    checkSession();
+    const out = await w.reclaim(r.id, checkSession);
     say(out?.outcome === 'mined' ? 'Back in its box: move it in again below.' : 'Sent. It shows in its box once Ethereum confirms it.');
   });
   function boxesPart() {

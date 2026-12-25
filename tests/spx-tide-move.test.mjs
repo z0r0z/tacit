@@ -1,6 +1,7 @@
 // The SPX page's move into the Tide Pool (dapp/spx/tide.js): what it plans from a V1 balance, the order it runs the V1 steps in, what it sends to
 // the box, that a move pressed again goes on where it stopped, and what the completion signs for.
 //   node tests/spx-tide-move.test.mjs
+import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as LP from '../dapp/spx/tide-lp.js';
@@ -369,6 +370,64 @@ await check('a deposit no block took in shows from the wallet\'s records: how mu
   assert.equal(got[0].units, 40n); assert.equal(got[0].refund, BOX); assert.equal(got[0].madeAt, t + day - 7 * day);
   assert.deepEqual(await M.refundsOf({ pending: async () => { throw new Error('node down'); } }, t), []);
 });
+// Exercise the actual panel callbacks with delayed prompts and a fake wallet. No DOM or network.
+await check('take-out and send-back keep the initiating wallet through approval and wallet preparation', async () => {
+  for (const file of ['spx/tide', 'spx/tide-lp-ui', 'bold/bold']) {
+    const src = readFileSync(new URL('../dapp/' + file + '.js', import.meta.url), 'utf8');
+    for (const name of file === 'spx/tide' ? ['takeOut', 'sendBack'] : ['doTakeOut', 'doReclaim']) {
+      const start = src.indexOf('  const ' + name + ' = (');
+      assert.notEqual(start, -1);
+      const body = src.slice(start, src.indexOf('\n  });', start) + 6);
+      for (const stage of ['switch', 'address', 'lock', 'disconnect', 'opening', 'request', 'cancel', 'control']) {
+        const label = [file, name, stage].join(' ');
+        let pub = 'first', from = BOX, open = true, sent = 0;
+        const host = { pub: () => pub, address: () => from, root: () => open, provider: () => null };
+        const ask = async () => {
+          await Promise.resolve();
+          if (stage === 'switch') pub = 'other';
+          if (stage === 'address') from = ZAP;
+          if (stage === 'lock') open = false;
+          if (stage === 'disconnect') pub = null;
+          return stage !== 'cancel';
+        };
+        const send = checkSession => {
+          if (stage === 'request') from = ZAP;
+          assert.equal(checkSession(), true);
+          sent++;
+        };
+        const wallet = async () => {
+          if (stage === 'opening') pub = 'other';
+          return { reclaim: (_, current) => send(current) };
+        };
+        const run = runInNewContext(body + '\n' + name, {
+          act: f => f(), h: () => host, m: { host }, ask, askYes: ask, spendSession: M.spendSession,
+          wallet, walletNow: wallet, takeOutBox: o => send(o.checkSession), freshBox: (_, b) => b,
+          holdsText: () => '1', shortAddr: a => a, isInbox: () => true, chainOf: () => ({}),
+          ensureMainnet: async () => {}, main: { id: 1 }, rawLp: false, SLOT: 1, S: {}, say() {}, said: text => new Error(text),
+        });
+        const result = run({ id: '1', address: BOX, refund: BOX, eth: 1n });
+        if (stage === 'control') await result;
+        else await assert.rejects(result, stage === 'cancel' ? /Nothing was sent/ : /Wallet changed/, label);
+        assert.equal(sent, stage === 'control' ? 1 : 0, label);
+      }
+    }
+  }
+});
+
+await check('a wallet switch while waiting for the first token stops the remaining box transactions', async () => {
+  let pub = 'original', sent = 0;
+  const to = '0x' + '11'.repeat(20);
+  const { checkSession } = M.spendSession(() => ({ pub: () => pub, address: () => to, root: () => true }), () => true);
+  const wallet = { reclaimBox: async (_, slot, dest, opts) => {
+    assert.equal(opts.checkSession, checkSession);
+    sent++;
+    return { txHash: '0x' + '12'.repeat(32) };
+  } };
+  const c = { rpc: async () => { pub = 'other'; return { status: '0x1' }; } };
+  await assert.rejects(M.takeOutBox({ wallet, b: { n: 4, eth: 1n, lp: 3n }, to, c, checkSession }), /wallet changed/i);
+  assert.equal(sent, 1);
+});
+
 await check('taking a box out reclaims each thing it holds to the reader\'s account, one signed reclaim each, ETH last', async () => {
   const calls = [];
   const w = { reclaimBox: async (...a) => { calls.push(a); return { txHash: '0x' + String(calls.length).repeat(64) }; } };

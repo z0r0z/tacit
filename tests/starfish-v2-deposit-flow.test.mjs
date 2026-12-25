@@ -58,9 +58,10 @@ const readEth = async (to, data) => {
   if (sel === '6cc6a48c') return '0x' + word(CAP);
   return '0x' + word(0);
 };
+const sendFromWallet = async (tx) => { calls.push('SEND'); sent.push(tx); tx.onWalletPhase(phase); if (sendError) throw sendError; return `0x${'ee'.repeat(32)}`; };
 T.configure({
   owner: OWNER, chainId: 1, read: readEth,
-  sendTx: async (tx) => { calls.push('SEND'); sent.push(tx); tx.onWalletPhase(phase); if (sendError) throw sendError; return `0x${'ee'.repeat(32)}`; },
+  sendTx: sendFromWallet,
 });
 const run = async (amountUnits, extra = {}) => {
   const stages = [];
@@ -260,6 +261,30 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
     }),
   };
   const complete = options => T.completeBox(boxWallet, 0, 2, 300_000n, options);
+  // The public sender can change during proof creation or network preparation.
+  for (const stage of ['proof', 'network', 'lock']) {
+    reset();
+    let account = OWNER, open = true, requests = 0;
+    const change = () => { account = '0x' + '22'.repeat(20); };
+    T.configure({ owner: () => account, sendTx: async tx => {
+      tx.onWalletPhase('prepare');
+      if (stage === 'network') change();
+      tx.onWalletPhase('submit');
+      requests++;
+      return '0x' + 'ee'.repeat(32);
+    } });
+    await assert.rejects(complete({
+      checkSession: () => { if (!open) throw new Error('Wallet changed'); },
+      onStage: name => {
+        if (name !== 'proof') return;
+        if (stage === 'proof') change();
+        if (stage === 'lock') open = false;
+      },
+    }), e => e.dropped === true, stage);
+    assert.equal(requests, 0, stage);
+    assert.equal(T.pendingRead(SHORT).length, 0, stage);
+  }
+  T.configure({ owner: OWNER, sendTx: sendFromWallet });
   reset(); phase = 'submit'; sendError = new Error('offline');
   const stages = [];
   await assert.rejects(complete({ onStage: stage => stages.push(stage) }), /may have been sent/);

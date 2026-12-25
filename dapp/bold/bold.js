@@ -12,7 +12,7 @@
 //
 // The zap is used only once Ethereum says it is slot 3's: its chain, asset, token (BOLD, which is also the slot's token), Permit2 and unit (`zapLive`). The wallet reads how
 // to pay it (permit, Permit2, approval) from Ethereum and names it in the confirmation; what it signs or approves is exactly the deposit, to the zap.
-import { spendSession, TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, askYes } from '/spx/tide.js?cb=81140b21';
+import { spendSession, TIDE, refreshDeposits, reviewControls, depositRows, chainOf, loadWallet, selectors, amountText, plainError, readPoolState, readWaitState, txUrl, readInbox, isInbox, completeInto, takeOutBox, unitsFor, nodePreflight, askYes } from '/spx/tide.js?cb=e249a979';
 import { ruleApr, parseUnits, ensureMainnet, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, UNIT } from '/spx/tide-lp.js?cb=9ec69dce';
 
 export const SLOT = 3;
@@ -340,21 +340,25 @@ export function mountBold(root, host) {
     say('Swept into the pool. It is yours privately once the next block takes it in.');
   });
   const doTakeOut = (b) => act(async () => {
+    const { confirm, checkSession } = spendSession(h, ask);
     const to = h().address();
     if (!to) throw said('Connect an Ethereum wallet to take it out.');
     await ensureMainnet(h().provider());
-    if (!(await ask(`Take out ${holdsText(b)} to ${to}?\n\nThis is public: it ties your account to this address. Your wallet sends the transaction and pays the gas.`))) throw said('Cancelled. Nothing was sent.');
+    if (!(await confirm(`Take out ${holdsText(b)} to ${to}?\n\nThis is public: it ties your account to this address. Your wallet sends the transaction and pays the gas.`))) throw said('Cancelled. Nothing was sent.');
     const w = await wallet();
-    try { await takeOutBox({ wallet: w, b: await freshBox(w, b), to, say, c: chainOf(), slot: SLOT }); } finally { S.inboxAt = 0; }
+    try { await takeOutBox({ checkSession, wallet: w, b: await freshBox(w, b), to, say, c: chainOf(), slot: SLOT }); } finally { S.inboxAt = 0; }
     say('Taken out to your wallet.');
   });
   const copyIt = (text) => async (e) => { const b = e.currentTarget; try { await globalThis.navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Select it above to copy'; } };
   const showAddress = () => act(async () => { const w = await wallet(); const r = await w.register(); S.addr = String(r?.short || await w.shortAddress()); });
   const doReclaim = (r) => act(async () => {
+    const { confirm, checkSession } = spendSession(h, ask);
     if (!h().address()) throw said('Connect an Ethereum wallet to send it back.');
     await ensureMainnet(h().provider());
-    if (!(await ask('Your connected wallet sends this deposit back to ' + (isInbox(r.refund) ? 'the receiving address it came from, where you can sweep it again,' : 'your account') + ' and pays the gas. That transaction is public: it shows your account with this deposit.'))) throw said('Cancelled. Nothing was sent.');
-    const out = await (await wallet()).reclaim(r.id);
+    if (!(await confirm('Your connected wallet sends this deposit back to ' + (isInbox(r.refund) ? 'the receiving address it came from, where you can sweep it again,' : 'your account') + ' and pays the gas. That transaction is public: it shows your account with this deposit.'))) throw said('Cancelled. Nothing was sent.');
+    const w = await wallet();
+    checkSession();
+    const out = await w.reclaim(r.id, checkSession);
     S.refundsAt = 0; S.inboxAt = 0;
     const at = isInbox(r.refund) ? 'at your receiving address' : 'in your wallet';
     say(out?.outcome === 'mined' ? `Back ${at}.` : `Sent. It is ${at} once Ethereum confirms it.`);
