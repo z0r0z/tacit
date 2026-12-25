@@ -1992,7 +1992,7 @@ function loadBridgedHere(force = false) {
       if (got.length && S.key?.pubHex === pub && !(BNOTES.pub === pub && BNOTES.at)) { sofar.push(...got); Object.assign(BNOTES, { pub, bridged: [...sofar] }); if (BTC.mode === 'notes') rerender('btc'); }
       return got;
     })));
-    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=7f6bb8e6')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
+    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=95a634df')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
     const stranded = (await t.strandedSwapSats?.().catch(() => null)) || null;
     return { notes: read.flat(), stranded };
   }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v.notes, stranded: v.stranded, err: null }); },

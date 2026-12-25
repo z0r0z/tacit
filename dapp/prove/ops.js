@@ -2,7 +2,7 @@
 // published proof, send a waiting settle from the open board, each from the visitor's own wallet, which pays the network fee and keeps any
 // fee the settle pays. Every call is permissionless on chain; no Tacit key touches this page. Moved here from the community ops page
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
-import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=63f9421a';
+import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=582e49cb';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=36b781bc';
 import { addrView } from '/address-view.js?cb=58dd4914';
@@ -673,7 +673,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=337f5377'), import('/private-route.js?cb=07942274')])
+  Promise.all([import('/prove/pay-relays.js?cb=337f5377'), import('/private-route.js?cb=f1dd6e36')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

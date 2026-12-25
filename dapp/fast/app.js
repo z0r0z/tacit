@@ -1,6 +1,6 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=b9d830af';
+import { openBtcWallet } from '/trade/btc-session.js?cb=0098cdc5';
 import { isPasskeyAvailable } from '/prf-wallet.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=0cdea18c';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=39d40dd4';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
@@ -111,7 +111,7 @@ const face = (id) => {
 ui = mountFast({
   face,
   // what the Bitcoin market pays now for the TAC a refusal names: its module is loaded when the card first asks
-  sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=cf6cc03e')).sellEstimate({ units }),
+  sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=f7e76f83')).sellEstimate({ units }),
   root: document.getElementById('gate'), keyS, wants, notify, pinned: () => PIN, signIn,
   discover: async () => discoverProviders(await LISTS),
   open: async () => {

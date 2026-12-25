@@ -8,18 +8,18 @@ import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, lastTrade, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=337da1f0';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { mountDepth } from '/trade/depth.js?cb=09d0b739';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=3c65225e';
+import { mountDepth } from '/trade/depth.js?cb=985c0191';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { tabKeyRead } from '/tab-key.js?cb=1c295b88';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=7076fafe';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=80d09761';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=24f0dba5';
+import { mountFarm } from '/trade/farm.js?cb=bbe5b8d1';
 import { mountLimit } from '/trade/limit.js?cb=54dc6bb6';
-import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=172824e5';
-import { makePointsNote } from '/points-note.js?cb=40738db7';
+import { grp, sig, group, satsFmt, day as dayFmt } from '/trade/fmt.js?cb=5c0001b1';
+import { makePointsNote } from '/points-note.js?cb=9e3d1fba';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { count as metric, SOURCES } from '/metrics.js?cb=48a20c0d';
 
@@ -840,7 +840,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=98e68589').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=82b433b6').then((m) => (bitcoin = m.makeBitcoin({
     lean: true, notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));

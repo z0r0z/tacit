@@ -30,7 +30,7 @@ export async function getReader(force = false) {
   const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
   const own = ownNode();
   if (own && localNode(own)) return (reader = jsonRpc([own], globalThis.fetch.bind(globalThis)));
-  const { walletRpcFetch } = await import('/private-route.js?cb=07942274');
+  const { walletRpcFetch } = await import('/private-route.js?cb=f1dd6e36');
   return (reader = jsonRpc(CFG.nodes, walletRpcFetch(CFG.chainId)));
 }
 

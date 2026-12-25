@@ -1,7 +1,7 @@
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { makeWallet, UserStopped } from '/trade/wallet.js?cb=91ef0c11';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { rpc, RPCS, short, $ } from '/trade/util.js?cb=9c8b4133';
+import { rpc, RPCS, short, $ } from '/trade/util.js?cb=d4b2bf29';
 
 export { UserStopped };
 
@@ -74,7 +74,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     const a = W.account ? W.account.toLowerCase() : null;
     if (!rewards || a === owedFor) return;
     owedFor = a; markOwed(false);
-    if (a) (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => import('/trade/rewards-dot.js?cb=f63f88ea').then((m) => m.owedDot(a, (on) => { if (owedFor === a) markOwed(on); })).catch(() => {}));
+    if (a) (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => import('/trade/rewards-dot.js?cb=220b00bc').then((m) => m.owedDot(a, (on) => { if (owedFor === a) markOwed(on); })).catch(() => {}));
   }
   wallet.onChange(() => { renderChip(); onChange(); checkOwed(); });
   const restoreLast = () => wallet.restore().catch(() => {});
