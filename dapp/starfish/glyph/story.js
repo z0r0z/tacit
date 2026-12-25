@@ -313,7 +313,7 @@ export function story(G, accent, { n = "" } = {}) {
         star.set({ tone, glow, len, blunt, wave: t / 10.5 + al * (t - SINK[1]) * 0.12, swell, curl: sway + al * (1.2 * spd + 0.25 * Math.sin(t * 2.1)) });
         const view = viewAt(t);
         if (hit > 0 && hit < 0.6) view.cy += 7 * Math.exp(-hit * 5) * Math.cos(hit * 15);
-        F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, bound: 238, drift: t * 24, fade: span(t, ...STAR) });
+        F.solid({ ...star.body(view), drift: t * 24, fade: span(t, ...STAR) });
         // the block falls onto it
         if (t > LAND.fall[0] && hit < 0.2) {
           const v = lin(t, ...LAND.fall), size = 34 * (1 - clamp01(hit / 0.2)), y = mix(-30, HY - 6, v * v), ctx = F.front;

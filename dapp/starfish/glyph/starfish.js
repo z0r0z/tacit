@@ -24,22 +24,18 @@ const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; retu
 function coneSetup(o, ax, ay, az, bx, by, bz, r1, r2) {
   o.ax = ax; o.ay = ay; o.az = az; o.r1 = r1; o.r2 = r2;
   o.bax = bx - ax; o.bay = by - ay; o.baz = bz - az;
-  o.l2 = o.bax * o.bax + o.bay * o.bay + o.baz * o.baz;
-  o.rr = r1 - r2;
-  o.a2 = o.l2 - o.rr * o.rr;
-  o.il2 = 1 / o.l2;
+  const l2 = o.bax * o.bax + o.bay * o.bay + o.baz * o.baz, rr = r1 - r2;
+  o.l2 = l2; o.il2 = 1 / l2;
+  o.a2 = l2 - rr * rr;
+  o.turn = Math.sign(rr) * rr * rr * l2; o.wall = o.a2 / l2; o.slope = rr / l2;
 }
+/** The distance to it: past its far end, before its near one, or to the wall between. q2: how far the point is from the line down its middle, squared. */
 function cone(o, px, py, pz) {
   const pax = px - o.ax, pay = py - o.ay, paz = pz - o.az;
-  const y = pax * o.bax + pay * o.bay + paz * o.baz;
-  const z = y - o.l2;
-  const xx = pax * o.l2 - o.bax * y, xy = pay * o.l2 - o.bay * y, xz = paz * o.l2 - o.baz * y;
-  const x2 = xx * xx + xy * xy + xz * xz;
-  const y2 = y * y * o.l2, z2 = z * z * o.l2;
-  const k = Math.sign(o.rr) * o.rr * o.rr * x2;
-  if (Math.sign(z) * o.a2 * z2 > k) return Math.sqrt(x2 + z2) * o.il2 - o.r2;
-  if (Math.sign(y) * o.a2 * y2 < k) return Math.sqrt(x2 + y2) * o.il2 - o.r1;
-  return (Math.sqrt(x2 * o.a2 * o.il2) + y * o.rr) * o.il2 - o.r1;
+  const y = pax * o.bax + pay * o.bay + paz * o.baz, z = y - o.l2, pp = pax * pax + pay * pay + paz * paz, q2 = Math.max(0, pp - y * y * o.il2), k = o.turn * q2;
+  if ((z > 0 ? z * z : -z * z) * o.a2 > k) return Math.sqrt(q2 + z * z * o.il2) - o.r2;
+  if ((y > 0 ? y * y : -y * y) * o.a2 < k) return Math.sqrt(pp) - o.r1;
+  return Math.sqrt(q2 * o.wall) + y * o.slope - o.r1;
 }
 
 export function createStarfish(G, accent) {
@@ -93,7 +89,6 @@ export function createStarfish(G, accent) {
         tx = mx2 + ux * half * Math.cos(a2) - uy * (tipSide - side) * f * f; ty = my2 + uy * half * Math.cos(a2) + ux * (tipSide - side) * f * f; tz = mz2 + half * Math.sin(a2) + lift * f * f * loose;
       }
       coneSetup(A.a, bx, by, 0, mx2, my2, mz2 * FLAT, R0, rMid);
-      A.two = true;
       coneSetup(A.b, mx2, my2, mz2 * FLAT, tx, ty, tz * FLAT, rMid, rTip);
       A.mx = mx2; A.my = my2; A.mz = mz2; A.rm = rMid; A.rt = rTip;
       zlo = Math.min(zlo, mz2 - rMid / FLAT, tz - rTip / FLAT); zhi = Math.max(zhi, mz2 + rMid / FLAT, tz + rTip / FLAT);
@@ -103,24 +98,58 @@ export function createStarfish(G, accent) {
     layer[0] = zlo - 8; layer[1] = zhi + 8;
   }
 
+  /* Its eleven parts, in the hull's order: the body, and the two halves of each arm (engine.js, `parts`): hull() says how near a ray must pass for a part to count, and between
+     which z the part lies. Near the skin most rays have two or three of them to measure, not all eleven. */
+  const parts = { far: new Float64Array(1 + ARMS * 2), lo: new Float64Array(1 + ARMS * 2), hi: new Float64Array(1 + ARMS * 2), on: -1 };
   function sdf(x, y, z, hit) {
     // plain square roots, not Math.hypot: this runs for every step of every ray, and hypot costs an order of magnitude more in V8 for the same distance (equal to 1e-13)
-    const away = Math.sqrt(x * x + y * y + z * z);
+    const out = x * x + y * y + z * z;
     hit.kind = 1;
-    if (away > BOUND + 40) return away - BOUND;
+    if (out > (BOUND + 40) * (BOUND + 40)) return Math.sqrt(out) - BOUND;
     const zz = z * FLAT;
     const zs = zz * 1.15;
-    let d = Math.sqrt(x * x + y * y + zs * zs) - 56 * pulse, best = 1e9, arm = -1;
-    for (let k = 0; k < ARMS; k++) {
-      const A = arms[k];
-      let dk = cone(A.a, x, y, zz);
-      if (A.two) dk = Math.min(dk, cone(A.b, x, y, zz));
+    let d = Math.sqrt(x * x + y * y + zs * zs) - 56 * pulse, best = 1e9, arm = 0;
+    for (let k = 0, on = parts.on >> 1; k < ARMS; k++, on >>= 2) {
+      const which = on & 3;
+      if (which === 0) continue;
+      const A = arms[k], dk = which === 1 ? cone(A.a, x, y, zz) : which === 2 ? cone(A.b, x, y, zz) : Math.min(cone(A.a, x, y, zz), cone(A.b, x, y, zz));
       if (dk < best) { best = dk; arm = k; }
       d = smin(d, dk, BLEND);
     }
     hit.arm = arm;
     hit.armDist = best;
     return d / FLAT;
+  }
+
+  /* Which way its skin faces at a point, from the same parts as sdf: each part's own direction, the nearer one's and the further one's mixed as smin mixes the two. */
+  const g = [0, 0, 0];
+  function faceCone(o, px, py, pz) {
+    const pax = px - o.ax, pay = py - o.ay, paz = pz - o.az;
+    const y = pax * o.bax + pay * o.bay + paz * o.baz, z = y - o.l2, pp = pax * pax + pay * pay + paz * paz, q2 = Math.max(0, pp - y * y * o.il2), k = o.turn * q2;
+    if ((z > 0 ? z * z : -z * z) * o.a2 > k) { const n = Math.sqrt(q2 + z * z * o.il2) || 1; g[0] = (pax - o.bax) / n; g[1] = (pay - o.bay) / n; g[2] = (paz - o.baz) / n; return n - o.r2; }
+    if ((y > 0 ? y * y : -y * y) * o.a2 < k) { const n = Math.sqrt(pp) || 1; g[0] = pax / n; g[1] = pay / n; g[2] = paz / n; return n - o.r1; }
+    const u = y * o.il2, w = Math.sqrt(o.wall / (q2 || 1));
+    g[0] = (pax - o.bax * u) * w + o.bax * o.slope; g[1] = (pay - o.bay * u) * w + o.bay * o.slope; g[2] = (paz - o.baz * u) * w + o.baz * o.slope;
+    return Math.sqrt(q2 * o.wall) + y * o.slope - o.r1;
+  }
+  function normal(x, y, z, s) {
+    const zz = z * FLAT, zs = zz * 1.15, n0 = Math.sqrt(x * x + y * y + zs * zs) || 1;
+    let d = n0 - 56 * pulse, nx = x / n0, ny = y / n0, nz = (zs * 1.15) / n0;
+    for (let k = 0, on = parts.on >> 1; k < ARMS; k++, on >>= 2) {
+      const which = on & 3;
+      if (which === 0) continue;
+      const A = arms[k];
+      let dk = 1e9, gx = 0, gy = 0, gz = 0;
+      if (which & 1) { dk = faceCone(A.a, x, y, zz); gx = g[0]; gy = g[1]; gz = g[2]; }
+      if (which & 2) { const e = faceCone(A.b, x, y, zz); if (e < dk) { dk = e; gx = g[0]; gy = g[1]; gz = g[2]; } }
+      const h = Math.max(BLEND - Math.abs(d - dk), 0) / BLEND, v = dk < d ? 1 - h / 2 : h / 2;
+      nx += (gx - nx) * v; ny += (gy - ny) * v; nz += (gz - nz) * v;
+      d = Math.min(d, dk) - h * h * BLEND * 0.25;
+    }
+    nz *= FLAT;                                        // it is squashed front to back, so it faces the front more
+    const n = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+    s.nx = nx * n; s.ny = ny * n; s.nz = nz * n;
+    return true;
   }
 
   /**
@@ -134,6 +163,9 @@ export function createStarfish(G, accent) {
     const k = view.scale * 1.22, slack = 10;
     let n = 0;
     const cap = (ax, ay, az, bx, by, bz, ra, rb) => {
+      // the part itself: it pulls on the skin from BLEND away (a little more: the points round a hit lie off its ray), and swells the joins by up to 8
+      const p = n / 6;
+      parts.far[p] = (Math.max(ra, rb) + BLEND + 5) * k; parts.lo[p] = Math.min(az - ra / FLAT, bz - rb / FLAT) - 8; parts.hi[p] = Math.max(az + ra / FLAT, bz + rb / FLAT) + 8;
       h3[0] = ax; h3[1] = ay; h3[2] = az; project(view, h3, ha);
       h3[0] = bx; h3[1] = by; h3[2] = bz; project(view, h3, hb);
       caps[n++] = ha[0]; caps[n++] = ha[1]; caps[n++] = hb[0]; caps[n++] = hb[1]; caps[n++] = (ra + slack) * k; caps[n++] = (rb + slack) * k;
@@ -203,7 +235,10 @@ export function createStarfish(G, accent) {
     return armPoint(k, along * 0.97, (rnd(i, 16) * 2 - 1) * 0.86, out);
   }
 
-  return { set, sdf, shade, hull, layer, armPoint, holdPoint, skinPoint, arms, tones };
+  /** What the tracer is told of it, for the view it is seen in (engine.js, solid). */
+  const body = (view) => ({ sdf, shade, normal, hull: hull(view), parts, flat: FLAT, bound: BOUND, view });
+
+  return { set, sdf, shade, body, hull, parts, layer, armPoint, holdPoint, skinPoint, arms, tones };
 }
 
 /** The starfish lying a little tipped back, turning slowly in its own plane. */

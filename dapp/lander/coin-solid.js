@@ -11,7 +11,13 @@ export function coinSolid(G, kind) {
   if (own) kind(x, M); else coin(x, { grey: () => "rgb(0,0,0)", tint: () => "rgb(255,255,255)" }, M / 2, M / 2, R, kind);
   const d = x.getImageData(0, 0, M, M).data, ink = own ? 0 : G.inkId(markRgb(kind));
   return {
-    bound: 102, slab: [-HALF - 1, HALF + 1],
+    bound: 102, slab: [-HALF - 1, HALF + 1], edge: false,
+    /** Nearly all of what is seen of a coin is the flat of its face, and there it looks straight out. */
+    normal(px, py, pz, s) {
+      if (px * px + py * py > 92 * 92 || (pz > 0 ? pz : -pz) < 7.5) return false;
+      s.nx = 0; s.ny = 0; s.nz = pz > 0 ? 1 : -1;
+      return true;
+    },
     sdf(px, py, pz, hit) {
       hit.kind = 1;
       const a = Math.sqrt(px * px + py * py) - (R - 4), b = Math.abs(pz) - (HALF - 4), ox = a > 0 ? a : 0, oy = b > 0 ? b : 0;

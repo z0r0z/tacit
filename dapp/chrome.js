@@ -499,7 +499,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
         const speed = Math.min(1, Math.hypot(swim.vx, swim.vy) / 90), size = low.matches ? .33 : .52;
         star.set({ tone: [.85, .85, .85, .85, .85], wave: t / 3.2, swell: 1 + .04 * Math.sin(t * 1.3), curl: 1.5 + speed });
         const view = starView(swim.x, swim.y, size, { spin: swim.turn, tip: -.4 - .2 * Math.sin(t * .5), sway: Math.max(-.5, Math.min(.5, swim.vx / 160)) });
-        frame.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, gain: 1.25, bound: 238, fade: 1 });
+        frame.solid({ ...star.body(view), gain: 1.25 });
       },
     };
     drawArt = () => {

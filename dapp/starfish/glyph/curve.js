@@ -75,7 +75,7 @@ export function curve(G, accent) {
       }
       const view = viewAt(t, o.place);
       star.set({ tone: o.tone || [1, 0, 0, 0, 0], wave: t / T });
-      F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, bound: 238, drift: t * 24, loopDrift: T * 24, fade: span(t, 6.5, 7.7) * (1 - span(t, ...release)) });
+      F.solid({ ...star.body(view), drift: t * 24, loopDrift: T * 24, fade: span(t, 6.5, 7.7) * (1 - span(t, ...release)) });
 
       if (t < BOOM) {
         stroke(ctx, t, 0, 1, 5.5 * Math.pow(lin(t, 1.1, BOOM), 2), 0.95);
