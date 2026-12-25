@@ -47,7 +47,7 @@ const say = (text, { bad = false, wallet = false, combine = null, pair = false }
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=582e49cb'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7a4039e0'), import('/starfish/wallet/wc.js?cb=ce260420'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=582e49cb'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=ef1851ee'), import('/starfish/wallet/wc.js?cb=ce260420'),
   ]).then(([d, ew, jr, wm, wc]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -251,6 +251,7 @@ const CALM = {
   held: (r) => 'Your deposit is safe on Ethereum and waiting for a block.' + (r.reclaimAt ? ` If it isn't picked up, you can take it back from ${utcDate(r.reclaimAt)}.` : '') + (r.resendable ? resendBtn(r) : ''),
   reclaimable: (r) => 'Your deposit is safe on Ethereum. No block has taken it in yet.' + (r.resendable ? resendBtn(r) : '') + ` <button type="button" class="sfc-mini" data-reclaim="${rowId(r)}"${S.taking === rowId(r) ? ' disabled' : ''}>Take it back</button>`,
   notmade: () => 'The deposit transaction didn\'t go through, so nothing was taken.',
+  returned: () => 'No block took this deposit in, so it was sent back to its refund address.',
 };
 const calmLine = (r) => (CALM[r.state] ? `<p data-calm>${CALM[r.state](r)}</p>` : '');
 // One take-back at a time: it is over only once Ethereum has it, up to three minutes later, and a second press would send a second transaction.
@@ -280,7 +281,7 @@ function actParts(r) {
   if (!a) return null;
   const amount = r.units == null ? '' : `${r.kind === 'deposit' ? '+' : r.kind === 'combine' ? '' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
   const x = KEPT_ROWS.includes(r.state) || r.state === 'flight' ? '' : `<button type="button" data-dismiss="${rowId(r)}" aria-label="Dismiss">\u00d7</button>`;
-  const prog = ENDED[r.state] || r.state === 'notmade' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: since(r), sent: r.state === 'sent' };
+  const prog = ENDED[r.state] || r.state === 'notmade' || r.state === 'returned' ? null : r.state === 'landed' ? { done: true } : r.state === 'flight' ? { busy: r.label || '' } : { t0: since(r), sent: r.state === 'sent' };
   const at = stepAt(r);
   const steps = r.kind === 'deposit' && prog && !prog.done ? ACT_STEPS.map((name, i) => `<li${i < at ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${name}</li>`).join('') : '';
   // Box deposits can name the box itself as the refund address.
