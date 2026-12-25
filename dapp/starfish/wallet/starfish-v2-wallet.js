@@ -11,7 +11,7 @@ import {
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
 } from '/starfish/wallet/starfish-v2.js?cb=f406e284';
-import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=2b2bfa36';
+import { addRow, commitRows, dropRow, markNotMade, markReturned, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=f3d1b44d';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=bace8f03';
 import { Replay, decodePublished, replayFromEthereum } from '/starfish/wallet/exodus-local.js?cb=ed8913cd';
 
