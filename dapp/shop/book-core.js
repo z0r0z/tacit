@@ -1,0 +1,206 @@
+// The shop's order book and its shelf tools, the pure half (tests/shop-book.test.mjs): the listings and the standing offers as price levels, the gap between them, when a rising
+// offer reaches the cheapest listing, the two pictures of that (depth by price, price over time), and how the shelf is searched, narrowed, sorted, linked to and told as a feed.
+// No imports, so node can test it; shop/cards-app.js and shop/book.js are the page's side. Amounts are BigInt wei throughout: a JS number is made of one only to place it in a picture.
+// TAC and ETH are two books: nothing here compares or adds one with the other.
+const UNIT = 10n ** 10n;
+const lc = (a) => String(a || '').toLowerCase();
+const num = (wei) => Number(BigInt(wei) / UNIT) / 1e8;
+const r1 = (n) => Math.round(n * 10) / 10;
+
+// ── the two sides ──
+export const askIn = (x, cur) => { const v = cur === 'eth' ? x.listing.priceEth : x.listing.priceTac; return v > 0n ? v : null; };
+// the listings with a price in `cur`, as levels: [{ price, n, total, rows }], cheapest first; `total` counts every card at that price or under it
+export function askLevels(list, cur = 'tac') {
+  const by = new Map();
+  for (const x of list || []) { const p = askIn(x, cur); if (p !== null) (by.get(p) || by.set(p, []).get(p)).push(x); }
+  let total = 0;
+  return [...by.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([price, rows]) => ({ price, n: rows.length, total: (total += rows.length), rows }));
+}
+// the offers for any card of a collection, as levels, the one that pays most first; an offer that wants several cards counts for each card it still wants
+export function bidLevels(offers, cur = 'tac') {
+  const by = new Map();
+  for (const o of offers || []) if (o.eth === (cur === 'eth') && o.pays > 0n) (by.get(o.pays) || by.set(o.pays, []).get(o.pays)).push(o);
+  let total = 0;
+  return [...by.entries()].sort((a, b) => (a[0] > b[0] ? -1 : a[0] < b[0] ? 1 : 0)).map(([price, rows]) => {
+    const n = rows.reduce((s, o) => s + Math.max(1, Number(o.remaining ?? 1n)), 0);
+    return { price, n, total: (total += n), rows };
+  });
+}
+// the gap between the cheapest listing and the best offer: { wei, pct } (pct of the listing, one decimal); null while either side is empty. An offer at or over the listing is a gap of 0.
+export function spreadOf(ask, bid) {
+  if (ask == null || bid == null || ask <= 0n) return null;
+  const wei = ask > bid ? ask - bid : 0n;
+  return { wei, pct: Number((wei * 1000n) / ask) / 10 };
+}
+// a price against another, in whole percent (one decimal under ten): '+12%', '-4.5%', or '' when they are the same or there is nothing to compare with
+export function pctOver(price, ref) {
+  if (price == null || ref == null || ref <= 0n) return '';
+  const bp = Number(((BigInt(price) - BigInt(ref)) * 10000n) / BigInt(ref)), abs = Math.abs(bp);
+  if (abs < 5) return '';
+  const t = abs >= 1000 ? Math.round(abs / 100).toLocaleString('en-US') : String(Math.round(abs / 10) / 10);
+  return `${bp > 0 ? '+' : '-'}${t}%`;
+}
+
+// ── a rising offer over time ──
+// what one card is paid by offer `o` ({ start, expiry, startEach, endEach }) at time `t`: a straight climb, as the board works it out
+export function paysAt(o, t) {
+  if (t <= o.start) return o.startEach;
+  if (t >= o.expiry) return o.endEach;
+  return o.startEach + ((o.endEach - o.startEach) * BigInt(Math.floor(t) - o.start)) / BigInt(o.expiry - o.start);
+}
+// the first second at which the offer pays `ask` or more: `now` when it already does, null when it ends first
+export function meetsAt(o, ask, now) {
+  if (ask == null || o.expiry <= now) return null;
+  if (paysAt(o, now) >= ask) return now;
+  if (o.endEach < ask || o.endEach <= o.startEach) return null;
+  const up = o.endEach - o.startEach, need = (ask - o.startEach) * BigInt(o.expiry - o.start), t = o.start + Number((need + up - 1n) / up);
+  return t < o.expiry ? Math.max(t, now) : null;            // (at its last second an offer has ended: it is not one a holder can take)
+}
+// where an offer of `price` would stand among the offers there are: { place: 1.., of, best }
+export function placeOf(offers, price, cur = 'tac') {
+  const same = (offers || []).filter((o) => o.eth === (cur === 'eth')), over = same.filter((o) => o.pays >= price).length;
+  return { place: over + 1, of: same.length + 1, best: over === 0 };
+}
+
+// ── depth: how many cards at each price ──
+// `near`: the part of the book a trade happens in (half the best price to three times it) on a straight scale; otherwise all of it, on a logarithmic one, since a shelf can run from a
+// few TAC to fifty thousand. -> { asks, bids: { d, area }, lo, hi, max, x(price), price(x), ticks, moreAsks, moreBids } or null with nothing on either side
+export function depthOf(asks, bids, { w = 600, h = 180, top = 14, near = true } = {}) {
+  const ref = asks[0]?.price ?? bids[0]?.price;
+  if (ref == null) return null;
+  const R = num(ref), aHi = asks.length ? num(asks[asks.length - 1].price) : R, bLo = bids.length ? num(bids[bids.length - 1].price) : R;
+  let lo = near ? Math.max(R * 0.5, Math.min(bLo * 0.95, R * 0.9)) : Math.min(bLo, R) * 0.8, hi = near ? Math.min(R * 3, Math.max(aHi * 1.05, R * 1.25)) : aHi * 1.15;
+  if (!(lo > 0)) lo = R * 0.5 || 1e-8;
+  if (!(hi > lo)) hi = lo * 2;
+  const f = near ? (p) => p : Math.log, g = near ? (v) => v : Math.exp, a = f(lo), z = f(hi);
+  const x = (p) => ((f(Math.max(p, 1e-9)) - a) / (z - a)) * w, price = (px) => g(a + (px / w) * (z - a));
+  const inA = asks.filter((l) => num(l.price) <= hi), inB = bids.filter((l) => num(l.price) >= lo);
+  const max = Math.max(1, inA.length ? inA[inA.length - 1].total : 0, inB.length ? inB[inB.length - 1].total : 0), y = (n) => h - (n / max) * (h - top);
+  const steps = (ls, end) => {
+    if (!ls.length) return { d: '', area: '' };
+    const x0 = r1(x(num(ls[0].price)));
+    let d = `M${x0} ${h}`;
+    ls.forEach((l, i) => { const nx = i + 1 < ls.length ? x(num(ls[i + 1].price)) : end; d += `V${r1(y(l.total))}H${r1(nx)}`; });
+    return { d, area: `${d}V${h}Z` };
+  };
+  const ticks = near ? [0, 0.25, 0.5, 0.75, 1].map((k) => lo + k * (hi - lo)) : [0, 0.25, 0.5, 0.75, 1].map((k) => g(a + k * (z - a)));
+  return { asks: steps(inA, w), bids: steps(inB, 0), lo, hi, max, w, h, x, y, price, ticks: ticks.map((v) => ({ v, x: r1(x(v)) })), inA, inB,
+    moreAsks: asks.reduce((s, l) => s + l.n, 0) - inA.reduce((s, l) => s + l.n, 0), moreBids: bids.reduce((s, l) => s + l.n, 0) - inB.reduce((s, l) => s + l.n, 0) };
+}
+// what the picture says at a place across it: which side, the price there, and how many cards stand between it and the middle
+export function depthAt(geo, px) {
+  const p = geo.price(Math.max(0, Math.min(geo.w, px))), a0 = geo.inA[0] ? num(geo.inA[0].price) : Infinity, b0 = geo.inB[0] ? num(geo.inB[0].price) : -Infinity;
+  if (p >= a0) { let hit = geo.inA[0]; for (const l of geo.inA) if (num(l.price) <= p) hit = l; return { side: 'ask', price: hit.price, total: hit.total }; }
+  if (p <= b0) { let hit = geo.inB[0]; for (const l of geo.inB) if (num(l.price) >= p) hit = l; return { side: 'bid', price: hit.price, total: hit.total }; }
+  return { side: 'gap', price: null, total: 0 };
+}
+
+// ── price over time: the offers climbing towards the cheapest listing ──
+// `offers`: those standing, each { id, start, expiry, startEach, endEach }; `ask` the price they climb towards. -> { lines: [{ id, x1, y1, x2, y2, climbs, meet: { x, y, at } | null }], askY, lo, hi, end }
+// or null with nothing to draw. The picture runs from now to the last offer's end.
+export function timelineOf(offers, ask, now, { w = 600, h = 180, pad = 16 } = {}) {
+  const live = (offers || []).filter((o) => o.expiry > now);
+  if (!live.length) return null;
+  const end = live.reduce((m, o) => Math.max(m, o.expiry), now + 60), all = live.flatMap((o) => [num(paysAt(o, now)), num(o.endEach)]).concat(ask != null ? [num(ask)] : []);
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (!(hi > lo)) { lo *= 0.9; hi = hi * 1.1 || 1; }
+  const X = (t) => r1(((t - now) / (end - now)) * w), Y = (p) => r1(h - pad - ((p - lo) / (hi - lo)) * (h - 2 * pad));
+  const lines = live.map((o) => {
+    const at = ask != null && o.endEach > o.startEach ? meetsAt(o, ask, now) : null;
+    return { id: o.id, x1: X(now), y1: Y(num(paysAt(o, now))), x2: X(o.expiry), y2: Y(num(o.endEach)), climbs: o.endEach > o.startEach, meet: at === null ? null : { x: X(at), y: Y(num(ask)), at } };
+  });
+  return { lines, askY: ask != null ? Y(num(ask)) : null, lo, hi, end, w, h };
+}
+// seconds as the page says them: '45 min', '5 h 20 min', '3 days'
+export function spanText(secs) {
+  const m = Math.max(1, Math.round(secs / 60)), h = Math.floor(m / 60);
+  if (m < 60) return `${m} min`;
+  if (h < 48) return m % 60 && h < 10 ? `${h} h ${m % 60} min` : `${h} h`;
+  return `${Math.round(secs / 86400)} days`;
+}
+
+// ── the shelf: found, narrowed, sorted ──
+// every word typed has to be somewhere: the id (a number, with or without #, from its first digit), the name, the collection or a trait
+export function searchHit(q, { name = '', id = '', collection = '', attributes = [] } = {}) {
+  const words = lc(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = lc(`${name} ${collection} ${(attributes || []).map((a) => `${a.trait_type ?? ''} ${a.value ?? ''}`).join(' ')}`);
+  return words.every((word) => { const n = word.replace(/^#/, ''); return /^\d+$/.test(n) ? String(id).startsWith(n) || (!word.startsWith('#') && hay.split(/[^a-z0-9.]+/).includes(n)) : hay.includes(word); });
+}
+// the traits of the cards on the shelf, each value with how many carry it and the cheapest of them in `cur`: [{ trait, values: [{ value, n, floor }] }]; a trait every card has a value
+// of its own for (a number of its own) is no way to narrow anything and is left out
+export function facetsOf(rows, cur = 'tac') {
+  const by = new Map();
+  let cards = 0;
+  for (const { x, attributes } of rows || []) {
+    if (!Array.isArray(attributes)) continue;
+    cards++;
+    for (const a of attributes) {
+      if (a?.trait_type == null || !['string', 'number'].includes(typeof a.value) || String(a.value).length > 60) continue;
+      const t = String(a.trait_type), v = String(a.value), vs = by.get(t) || by.set(t, new Map()).get(t), at = vs.get(v) || vs.set(v, { value: v, n: 0, floor: null }).get(v), p = askIn(x, cur);
+      at.n++; if (p !== null && (at.floor === null || p < at.floor)) at.floor = p;
+    }
+  }
+  return [...by.entries()].map(([trait, vs]) => ({ trait, values: [...vs.values()].sort((a, b) => b.n - a.n || (a.value < b.value ? -1 : 1)) }))
+    .filter((f) => f.values.length > 1 && !(cards > 4 && f.values.length > 0.8 * cards));
+}
+// `picked`: { trait: [values] }: one of the values of each trait picked
+export const passTraits = (attributes, picked) => Object.entries(picked || {}).every(([t, vs]) => !vs.length || (attributes || []).some((a) => String(a.trait_type) === t && vs.includes(String(a.value))));
+
+export const SORTS = [['cheap', 'Price: low to high'], ['dear', 'Price: high to low'], ['rare', 'Rarest first'], ['new', 'Newest first'], ['soon', 'Ending soon']];
+// `list` arrives cheapest first (cards.js sortCards, which knows how a TAC price and an ETH price compare); each order keeps that among equals
+export function sortBy(list, how, { share = () => Infinity } = {}) {
+  const a = [...list];
+  if (how === 'dear') return a.reverse();
+  if (how === 'rare') return a.sort((x, y) => { const p = share(x), q = share(y); return p === q ? 0 : p - q; });
+  if (how === 'new') return a.sort((x, y) => (y.block || 0) - (x.block || 0));
+  if (how === 'soon') return a.sort((x, y) => (x.listing.expiry < y.listing.expiry ? -1 : x.listing.expiry > y.listing.expiry ? 1 : 0));
+  return a;
+}
+
+// ── what happened, newest first ──
+// The sales (the API's feed), the listings on the shelf (their block, told as a time from the chain's head: `head` { block, at }) and the offers standing now, as one feed:
+// [{ kind: 'sale' | 'list' | 'offer', at, c, id, price, eth, ... }]. A listing whose block is not known yet is left out rather than given a time it did not have.
+export function feedOf({ sales = [], list = [], offers = [], head = null, only = 'all', max = 40 } = {}) {
+  const out = [];
+  if (only === 'all' || only === 'sale') for (const s of sales || []) out.push({ kind: 'sale', at: Number(s.at), c: lc(s.c), id: String(s.id), price: BigInt(s.price), eth: !!s.eth });
+  if ((only === 'all' || only === 'list') && head) for (const x of list || []) {
+    if (!(x.block > 0) || x.block > head.block + 5) continue;
+    const L = x.listing, eth = !(L.priceTac > 0n);
+    out.push({ kind: 'list', at: head.at - Math.max(0, head.block - x.block) * 12, c: lc(L.collection), id: String(L.tokenId), price: eth ? L.priceEth : L.priceTac, eth, listing: x.id });
+  }
+  if (only === 'all' || only === 'offer') for (const o of offers || []) out.push({ kind: 'offer', at: o.start, c: lc(o.collection), id: o.anyId ? null : String(o.ids[0]), price: o.pays, eth: o.eth, climbs: o.climbs });
+  return out.filter((e) => Number.isFinite(e.at)).sort((a, b) => b.at - a.at).slice(0, max);
+}
+// what the sales in a window came to, one currency at a time: { n, volume, lo, hi, median } or null
+export function salesIn(sales, { from = 0, eth = false } = {}) {
+  const p = (sales || []).filter((s) => Number(s.at) >= from && !!s.eth === eth && BigInt(s.price) > 0n).map((s) => BigInt(s.price)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (!p.length) return null;
+  const m = p.length >> 1;
+  return { n: p.length, volume: p.reduce((a, b) => a + b, 0n), lo: p[0], hi: p[p.length - 1], median: p.length % 2 ? p[m] : (p[m - 1] + p[m]) / 2n };
+}
+// a window's hourly points as at most `max` bars of what traded: [{ t0, t1, n, vol }]
+export function barsOf(points, key = 'volTac', max = 40) {
+  const ps = points || [];
+  if (ps.length < 2) return [];
+  const t0 = ps[0].t, span = ps[ps.length - 1].t - t0 + 3600, n = Math.min(max, Math.max(1, Math.ceil(span / 3600))), size = span / n;
+  const out = Array.from({ length: n }, (_, i) => ({ t0: t0 + i * size, t1: t0 + (i + 1) * size, n: 0, vol: 0n }));
+  for (const p of ps) { const b = out[Math.min(n - 1, Math.floor((p.t - t0) / size))]; b.n += Number(p.sales) || 0; b.vol += /^\d+$/.test(String(p[key])) ? BigInt(p[key]) : 0n; }
+  return out;
+}
+
+// ── where the page is, in its address: `#zombi`, `#zombi/book`, `#yours`, `#zombi/884` (a card's page) ──
+export const PANES = ['items', 'book', 'activity', 'yours'];
+export function routeOf(hash, kinds) {
+  const parts = String(hash || '').replace(/^#/, '').split('/').map((s) => { try { return decodeURIComponent(s); } catch { return ''; } }), out = { kind: 'all', pane: 'items', id: null };
+  if (parts[0] === 'yours') return { ...out, pane: 'yours' };
+  if (kinds.includes(parts[0])) out.kind = parts[0]; else if (parts[0] && parts[0] !== 'cards') return out;
+  if (PANES.includes(parts[1])) out.pane = parts[1]; else if (/^\d{1,78}$/.test(parts[1] || '') && out.kind !== 'all') out.id = parts[1];
+  return out;
+}
+export function hashOf({ kind = 'all', pane = 'items', id = null } = {}) {
+  if (id !== null && kind !== 'all') return `#${kind}/${id}`;
+  if (pane === 'yours') return '#yours';
+  if (kind === 'all') return pane === 'items' ? '' : `#all/${pane}`;
+  return pane === 'items' && kind !== 'vanity' ? `#${kind}` : `#${kind}/${pane}`;            // (#vanity alone is the shop's other tab, from before there were these)
+}

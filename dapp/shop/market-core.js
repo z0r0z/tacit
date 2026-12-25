@@ -129,11 +129,12 @@ export function withFloors(points) {
 }
 // the line for one currency: x spread over time (a lone point sits in the middle), y over that currency's own range (a flat line sits in the middle: nothing divides by zero),
 // a gap wherever the floor was null. Returns { d, area, dots: [{ i, x, y }], lo, hi } (lo/hi as BigInt wei, null when no point has a floor)
-export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12, flatAt = 0.5 } = {}) {
+// `range`: a scale to draw it in when it shares the picture with something else (the sales): [lo, hi] as BigInt wei
+export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12, flatAt = 0.5, range = null } = {}) {
   const ps = points || [], vals = ps.map((p) => weiOf(p[key]));
   const have = vals.filter((v) => v !== null);
   if (!have.length) return { d: '', area: '', dots: [], lo: null, hi: null };
-  const lo = have.reduce((a, b) => (b < a ? b : a)), hi = have.reduce((a, b) => (b > a ? b : a));
+  const lo = range ? range[0] : have.reduce((a, b) => (b < a ? b : a)), hi = range ? range[1] : have.reduce((a, b) => (b > a ? b : a));
   const t0 = ps[0].t, t1 = ps[ps.length - 1].t, span = t1 - t0;
   const X = (i) => (ps.length === 1 || span <= 0 ? w / 2 : px + ((ps[i].t - t0) / span) * (w - 2 * px));
   const Y = (v) => (hi === lo ? h * flatAt : h - py - Number(((v - lo) * 10000n) / (hi - lo)) / 10000 * (h - 2 * py));
@@ -182,6 +183,23 @@ export function summaryText(points, days) {
   const a = one('floorTac', 'TAC', 2), b = one('floorEth', 'ETH', 4);
   if (!a && !b) return ps.length ? `Nothing was listed in the last ${label}.` : '';
   return `Floor over the last ${label}: ${[a, b].filter(Boolean).join('; ')}.`;
+}
+// The sales of a window as places on the floor's chart, and the one scale both are drawn in. A sale far over the floor (a rare card) would press the floor line flat, so the scale
+// stops at two and a half times the highest floor and such a sale sits on its top edge, marked (`over`). -> { range: [lo, hi], dots: [{ x, y, price, at, id, over }] }
+export function salesOn(points, sales, key, { w = 600, h = 140, px = 6, py = 12 } = {}) {
+  const ps = points || [], floors = ps.map((p) => weiOf(p[key])).filter((v) => v !== null);
+  if (!floors.length) return { range: null, dots: [] };
+  const eth = key === 'floorEth', t0 = ps[0].t, span = ps[ps.length - 1].t - t0;
+  const fl = floors.reduce((a, b) => (b < a ? b : a)), fh = floors.reduce((a, b) => (b > a ? b : a)), cap = (fh * 5n) / 2n;
+  const mine = (sales || []).filter((s) => !!s.eth === eth && weiOf(s.price) > 0n && Number(s.at) >= t0 - 3600 && Number(s.at) <= t0 + span + 7200);
+  let lo = fl, hi = fh;
+  for (const s of mine) { const p = BigInt(s.price), q = p > cap ? cap : p; if (q < lo) lo = q; if (q > hi) hi = q; }
+  const r = (n) => Math.round(n * 10) / 10;
+  const dots = mine.map((s) => {
+    const p = BigInt(s.price), over = p > hi, f = Math.max(0, Math.min(1, span > 0 ? (Number(s.at) - t0) / span : 0.5));
+    return { x: r(px + f * (w - 2 * px)), y: r(hi === lo ? h / 2 : h - py - (Number((((over ? hi : p) - lo) * 10000n) / (hi - lo)) / 10000) * (h - 2 * py)), price: p, at: Number(s.at), id: String(s.id), over };
+  });
+  return { range: [lo, hi], dots };
 }
 // how much history there is, for the "builds up hour by hour" note: the whole hours covered by the points
 export const hoursCovered = (points) => (points && points.length > 1 ? Math.round((points[points.length - 1].t - points[0].t) / 3600) : 0);
