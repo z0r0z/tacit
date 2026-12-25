@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<link rel="preload" href="/front-route.js?cb=18d5cf02" as="script" fetchpriority="high">
+<link rel="preload" href="/front-route.js?cb=de4d37a0" as="script" fetchpriority="high">
 <script type="module" src="/px-strip.js?cb=390d3995" async fetchpriority="high"></script>
 <link rel="preload" href="/front/wallet.css?cb=88825a7e" as="style">
 <link rel="preload" href="/tac/tide/tide.css?cb=2ef71a92" as="style">
@@ -41,7 +41,7 @@
 <link rel="modulepreload" href="/lander/lander.js?cb=c4ccf9ef">
 <link rel="modulepreload" href="/lander/clock.js?cb=223362fc">
 <link rel="modulepreload" href="/front/tile.js?cb=d7a2c848">
-<link rel="modulepreload" href="/front/main.js?cb=9bfff6cc">
+<link rel="modulepreload" href="/front/main.js?cb=4abafbe2">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -2699,7 +2699,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 </style>
 <!-- where this address leads, and what the page looks like at its first paint. It blocks, so it is asked for first of all (the top of the head) and stands here, after the
      page's own styles: they are read while it is on its way, where at the top the whole page waited for it. It stays before the two sheets it lets in -->
-<script src="/front-route.js?cb=18d5cf02"></script>
+<script src="/front-route.js?cb=de4d37a0"></script>
 <!-- two sheets the first paint does not wait for: the wallet's sheets (shut until asked for), and the swap card's parts, which the hero tile is drawn with (after the page's
      own styles). Each is asked for early and applied as soon as it is here (front-route.js) -->
 <link rel="stylesheet" href="/front/wallet.css?cb=88825a7e" media="print">
@@ -3161,7 +3161,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="acm" id="acct">
         <button class="chip" id="wallet" type="button"><span class="dot" id="wallet-dot"></span><img id="wallet-avatar" class="wallet-avatar" alt="Wallet menu" width="32" height="32"><img id="wallet-avatar-placeholder" class="wallet-avatar" alt="Wallet menu" width="32" height="32"><span id="wallet-label">Sign in</span></button>
         <div class="acm-p" id="acct-pop" role="menu" aria-label="Your account" hidden>
-          <div class="acm-k"><span>Your Tacit ID</span><b class="num" id="acct-id"></b></div>
+          <div class="acm-k"><span>Your Tacit address</span><b class="num" id="acct-id"></b></div>
           <button type="button" role="menuitem" data-acct="wallet" title="Your tacit1 address, the key's backup, where gas comes from"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#g-wallet"/></svg>Wallet and key</button>
           <button type="button" role="menuitem" data-acct="addresses" title="Your tacit1, Bitcoin and Ethereum addresses"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><path d="M13.5 13.5h3v3M20 13.5V20h-3.5M13.5 20h.01"/></svg>Addresses</button>
           <button type="button" role="menuitem" data-acct="receive" title="Payments to your one-time addresses (st:eth:)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M4 13l2.5-7h11L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>Private receive<span class="st-new" data-st-new hidden></span></button>
@@ -3662,7 +3662,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="toasts" id="toast-container" popover="manual"></div>
 
 <script type="module" src="/lander/lander.js?cb=c4ccf9ef"></script>
-<script type="module" src="/front/main.js?cb=9bfff6cc"></script>
+<script type="module" src="/front/main.js?cb=4abafbe2"></script>
 <script type="module" src="/front/foot.js?cb=50d31992"></script>
 <script type="module" src="/front/menu.js?cb=2519f22d"></script>
 <script type="module" src="/front/coins.js?cb=e10067bb"></script>
