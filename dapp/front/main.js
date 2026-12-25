@@ -3267,7 +3267,7 @@ function vaultRows() {
 // Everything the Portfolio lists, asked for together: when it opens, when a wallet opens on it, by its Refresh, and on the minute while it is in view. Each read keeps its
 // own freshness and joins one already out, so nothing is read twice. The pay pools are not among them: what this device last read of them is shown, and the page names their own site.
 const PFL = { p: null, who: null };      // whose reads are out: another key or wallet starts its own
-function pfLoad(force = false) {
+function pfLoad(force = false, { userRescan = false } = {}) {
   if (!dashId()) return Promise.resolve();
   const who = pvWho();
   if (PFL.p && PFL.who === who && !force) return PFL.p;
@@ -3275,7 +3275,7 @@ function pfLoad(force = false) {
   const pub = S.key?.pubHex, farmFresh = FARM.precision && FARM.precision.who === S.address && Date.now() - FARM.precision.at < 60e3 && MKT.who === mktWho().join();
   const jobs = [force ? loadFarms(true) : FARM.q ? FARM.q.p : farmFresh ? null : loadFarms(), loadTacPrice(force), pvLoad(force), vaultPeek(force)];
   if (pub) {
-    jobs.push(force ? scanPrivate(true) : refreshScan(), loadBtc(force).then(() => (S.key?.pubHex === pub && BTC.got === 3 ? xbDiscover(pub) : null)), loadLocks(force));
+    jobs.push(force ? scanPrivate(true) : refreshScan(), loadBtc(force, { userRescan }).then(() => (S.key?.pubHex === pub && BTC.got === 3 ? xbDiscover(pub) : null)), loadLocks(force));
     loadHeld(force).catch(() => {});      // the Bitcoin pool, and after everything else this device's Ethereum pay pool, which nothing here waits for
     if (chainOn()) jobs.push(chainScan(force));
     if (force) for (const a of Object.values(XA)) { const b = xbOf(a); if (b.pub === pub && b.notes) jobs.push(loadBridged(true, a)); }
@@ -3307,7 +3307,7 @@ function pfRefresh() {
   if (wbReading || !dashId()) return;
   wbReading = true; paintWalletBal(); paintPortfolio();
   // the button comes back after 20 seconds whatever is still out: the page names what that is
-  Promise.race([pfLoad(true), sleep(20e3)]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); });
+  Promise.race([pfLoad(true, { userRescan: true }), sleep(20e3)]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); });
 }
 const pfMark = (a) => a.icons ? html`<span class="pair">${a.icons.map((i) => icoHtml(i))}</span>` : a.mark ? html`<span class="tk letter" style="--c:${markColor(a.markId)}" aria-hidden="true">${a.mark.slice(0, 2).toUpperCase()}</span>` : icoHtml(a.icon);
 const pfWhere = (r) => (!r.note ? r.placeName : typeof r.note === 'string' ? `${r.placeName} · ${r.note}` : html`${r.placeName} · ${r.note}`);
@@ -6858,7 +6858,15 @@ function recoverGhostExits(tacH, pub, userRescan = false) {
 }
 function loadBtc(force = false, { recoverGhosts = true, userRescan = false } = {}) {
   if (!S.key) return Promise.resolve();
-  if (BTC.loading) return force ? BTC.loading.catch(() => {}).then(() => loadBtc(true, { recoverGhosts, userRescan })) : BTC.loading;
+  if (BTC.loading) {
+    if (!force) return BTC.loading;
+    const requestedBy = S.key.pubHex;
+    return BTC.loading.catch(() => {}).then(() => {
+      // A queued manual retry belongs to the wallet that requested it.
+      if (userRescan && S.key?.pubHex !== requestedBy) return;
+      return loadBtc(true, { recoverGhosts, userRescan });
+    });
+  }
   if (!force && BTC.pub === S.key.pubHex && Date.now() - BTC.at < 60e3) return Promise.resolve();
   const pub = S.key.pubHex, live = () => S.key?.pubHex === pub, drawn = (tac) => { paintBtcFoot(); rerender('btc'); if (tac) rerender('tac'); };
   return (BTC.loading = withKey(async (t) => {

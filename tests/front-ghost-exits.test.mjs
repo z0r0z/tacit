@@ -108,3 +108,49 @@ test('real panel mount and home read recover after a swallowed outage without a 
   assert.ok(reads.every(url => url.startsWith('https://replay.test/btc-pool/notes?')));
   dom.window.close();
 });
+
+// Exercise the actual portfolio refresh path with unrelated data sources stubbed.
+function portfolio(env) {
+  const load = src.slice(src.indexOf('function pfLoad('), src.indexOf('function pfReads('));
+  const refresh = src.slice(src.indexOf('function pfRefresh('), src.indexOf('const pfMark ='));
+  const noop = () => {};
+  const deps = {
+    PFL: {}, FARM: {}, XA: {}, dashId: () => 'wallet', pvWho: () => env.S.key.pubHex,
+    loadFarms: noop, loadTacPrice: noop, pvLoad: noop, vaultPeek: noop, scanPrivate: noop,
+    refreshScan: noop, loadLocks: noop, loadHeld: async () => {}, chainOn: () => false,
+    xbDiscover: noop, dashSoon: noop, paintWalletBal: noop, paintPortfolio: noop,
+    sleep: () => new Promise(() => {}), ...env,
+  };
+  return new Function('deps', `with (deps) {
+    let wbReading = false;
+    ${load}
+    ${refresh}
+    return { pfLoad, pfRefresh };
+  }`)(deps);
+}
+
+test('only the portfolio refresh button bypasses the retry cooldown', async () => {
+  const h = harness();
+  const pf = portfolio({ S: h.S, BTC: {}, loadBtc: async (force, opts) => {
+    await h.recover(holding, 'aa', opts?.userRescan);
+  } });
+  await pf.pfLoad();
+  await pf.pfLoad();
+  await pf.pfLoad(true);
+  assert.deepEqual(h.counts(), [1, 1], 'background and forced reads respect the cooldown');
+  pf.pfRefresh();
+  await tick();
+  assert.deepEqual(h.counts(), [2, 2]);
+});
+
+test('an explicit rescan waiting on another read cannot move to a different wallet', async () => {
+  const S = { key: { pubHex: 'aa' } }, BTC = { loading: Promise.resolve() };
+  let reads = 0;
+  const loadBtc = new Function('S', 'BTC', 'withKey', 'paintBtcFoot', reader + ';return loadBtc;')(S, BTC,
+    () => { reads++; return Promise.resolve(); }, () => {});
+  const queued = loadBtc(true, { userRescan: true });
+  S.key = { pubHex: 'bb' };
+  BTC.loading = null;
+  await queued;
+  assert.equal(reads, 0);
+});
