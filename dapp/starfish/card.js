@@ -33,13 +33,15 @@ const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 const PAYS_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(wei|gwei|eth)$/i;
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
-const say = (text, { bad = false, wallet = false, combine = null } = {}) => {
+const say = (text, { bad = false, wallet = false, combine = null, pair = false } = {}) => {
   const el = $('sfc-say');
   el.textContent = text || '';
   el.toggleAttribute('data-bad', bad);
   if (text && wallet) { const a = document.createElement('a'); a.href = '/starfish/wallet/'; a.textContent = 'Open wallet'; el.append(' ', a); }
   // the one-click fix for "no two notes cover this": merge the notes first (the asset's id rides on the button)
   if (text && combine != null) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sfc-mini'; b.dataset.combine = String(combine); b.textContent = COMBINE_FIRST; el.append(' ', b); }
+  // the browser's wallet was asked straight away and did not connect: a phone's wallet app is one press away
+  if (text && pair) { const b = document.createElement('button'); b.type = 'button'; b.className = 'sfc-mini'; b.dataset.pair = ''; b.textContent = 'Use WalletConnect instead'; el.append(' ', b); }
 };
 
 // The wallet and its host, made once, on the first Connect.
@@ -99,11 +101,17 @@ function warmWasm() {
   warmed = true;
   fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
 }
+let viaPair = false;   // the next connect is WalletConnect's, by the button above
 async function connect() {
   warmWasm();
+  const wc = viaPair; viaPair = false;
   const { evm } = await load();
   if (!S.address) {
-    const c = await evm.connect({ pick });
+    // the one wallet this browser has is asked at once, with no list to pick from
+    const c = await evm.connect(wc ? { pick, wc } : { pick, direct: true }).catch((e) => {
+      if (!wc && evm.canPair()) throw Object.assign(new Error(e?.message || String(e)), { code: e?.code, pair: true });
+      throw e;
+    });
     S.address = '0x' + String(c.address).replace(/^0x/, '').toLowerCase();
   }
   say('Sign the Starfish wallet message in your wallet.');
@@ -1631,7 +1639,7 @@ async function go(direct = false) {
     if (mine !== flow) { paint(); return; }
     // "no two notes cover this" with more than two notes held: the fix is one click away
     const offer = errorOffersCombine(e, S.view?.noteCounts, S.asset.id);
-    say(offer ? coverError(noteCount(S.asset.id)) : plain(e), { bad: true, combine: offer ? S.asset.id : null });
+    say(offer ? coverError(noteCount(S.asset.id)) : plain(e), { bad: true, combine: offer ? S.asset.id : null, pair: !!e?.pair });
   } finally { free(); }
 }
 
@@ -1658,6 +1666,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (pct) usePct(Number(pct.dataset.pct));
     const comb = e.target.closest('[data-combine]');
     if (comb && !S.lock) combineNotes(Number(comb.dataset.combine));
+    if (e.target.closest('[data-pair]') && !S.busy) { viaPair = true; go(); }
     if (e.target.closest('#sfc-name-go')) publishName();
     if (gone) {
       // The row goes at once; it comes back if the wallet refuses.

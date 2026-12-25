@@ -40,6 +40,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .row nav a { padding: 6px 0; }
 #note { max-width: 480px; margin: 0 auto 16px; padding: 10px 12px; font-size: 12.5px; background: var(--card); border-left: 2px solid var(--kem); overflow-wrap: anywhere; }
 #note:empty { display: none; }
+#note button { min-height: 28px; margin-left: 6px; padding: 3px 11px; font: inherit; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; }
 #move { display: grid; gap: 10px; font-size: 12px; }
 #move[hidden] { display: none; }
 #move h2 { margin: 0; font: 400 26px/1.05 var(--serif); }
@@ -65,7 +66,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <!-- the page's whole module graph, fetched at once from the first bytes rather than one import at a time -->
 <!-- preload-roots: /starfish/wallet/page.js | /starfish/wallet/move.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/wallet/page.js?cb=74aebb86">
+<link rel="modulepreload" href="/starfish/wallet/page.js?cb=3b570287">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=a3fe7d9a">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/evm-wallet.js?cb=582e49cb">
@@ -104,6 +105,6 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <div class="pane bare"><div id="acct"></div></div>
 <section class="pane t2" id="tacit2" hidden></section>
 <section class="pane" id="move"><h2>TAC from <span class="v1">V1</span></h2><div id="move-flow" class="sfm"><p>TAC from your Tacit V1 balance or the V1 DeFi pool lands private in Starfish. No ETH needed.</p><button type="button" class="sfm-go">Connect wallet</button><p class="sfm-say" role="status"></p></div></section>
-<script type="module" src="/starfish/wallet/page.js?cb=74aebb86"></script>
+<script type="module" src="/starfish/wallet/page.js?cb=3b570287"></script>
 </body>
 </html>

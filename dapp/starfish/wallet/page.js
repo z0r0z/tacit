@@ -95,17 +95,30 @@ async function open({ signal, onStep } = {}) {
   S.key = { mode: 'eth', v2Root: root };
   keep(S.address, root);
 }
-async function connect() {
+async function connect(wc = false) {
   say('');
+  let asked = false;
   try {
-    S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
+    // the one wallet this browser has is asked at once, with no list to pick from
+    S.address = String(await evm.connect(wc === true ? { pick, wc } : { pick, direct: true }).then((x) => x?.address || x)).toLowerCase();
+    asked = true;
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
     S.key = { mode: 'eth' };
     paint();
     await open();
-  } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }
+  } catch (e) {
+    say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e));
+    if (!asked && wc !== true && evm.canPair()) offerPair();
+  }
   paint();
+}
+// the browser's wallet did not connect: a phone's wallet app is one press away
+function offerPair() {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'Use WalletConnect instead';
+  b.onclick = () => connect(true);
+  $('note').append(' ', b);
 }
 const ui = createV2Ui({
   getWallet: () => S.key,
