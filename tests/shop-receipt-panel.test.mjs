@@ -27,7 +27,7 @@ function sample(eth) {
 function panel(send = async () => { throw Error('down'); }, priv = { forgetPaymentDetails() {} }) {
   const { document } = new JSDOM(source('index.html').match(/<details id="shop-recovery"[\s\S]*?<\/details>/)[0]).window;
   const root = document.querySelector('details'), file = root.querySelector('input');
-  const C = { pick: 'a', busy: 'a', list: [{ id: 'a', listing: {} }], cmp: {}, to: '' };
+  const C = { sf: [], pick: 'a', busy: 'a', list: [{ id: 'a', listing: {} }], cmp: {}, to: '' };
   const calls = { direct: 0, sealed: 0 };
   const route = { walletRpcFetch(chain, opts) {
     assert.equal(chain, 1);
@@ -180,7 +180,7 @@ function privateCheckout(failure) {
   const calls = [];
   const src = source('cards-private.js');
   const code = src.slice(src.indexOf('const API ='));
-  const make = runInNewContext(code.replace('export function makePrivateBuy', 'function makePrivateBuy') + '\nmakePrivateBuy',
+  const make = runInNewContext(code.replace('export const ENDED', 'const ENDED').replace('export function makePrivateBuy', 'function makePrivateBuy') + '\nmakePrivateBuy',
     { ...cards, probeOrder: () => order });
   const ux = {
     balance: async () => ({ byAsset: { [cards.TETH_ID]: { notes: [{ value: 10n ** 20n }] } } }),
@@ -288,7 +288,7 @@ test('a blocked listing replaces payment controls and rejects public form and bo
   const view = runInNewContext(section('  function viewListing(x)', '  // A card nobody') +
     section("  modal.addEventListener('submit'", '  // ── a private buy:') + 'viewListing', {
       C: f.C, W: {}, priv: f.priv, modal: { addEventListener(_, fn) { submit = fn; } },
-      sameAddress: () => false, esc: String, headHtml: noop, stepHtml: noop, keyOf: noop,
+      sfLines: noop, sfOf: () => [], sameAddress: () => false, esc: String, headHtml: noop, stepHtml: noop, keyOf: noop,
       floorPlace: noop, addrLink: noop, untilText: noop, lastLine: noop, offersHtml: noop,
       historyHtml: noop, linksHtml: noop, aboutHtml: noop, wayNow: () => 'eth', buy() { presses++; },
     });

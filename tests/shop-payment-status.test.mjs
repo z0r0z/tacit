@@ -10,7 +10,7 @@ const end = src.indexOf('  async function buy(id, eth)', start);
 assert.ok(start >= 0 && end > start);
 
 function fixture() {
-  const C = { list: [{ id: 'a', listing: { priceTac: 30n } }], to: 'recipient' };
+  const C = { sf: [], list: [{ id: 'a', listing: { priceTac: 30n } }], to: 'recipient' };
   let notify, finish;
   const result = new Promise(resolve => { finish = resolve; });
   const priv = {
@@ -72,4 +72,15 @@ test('TAC delivery replaces the instructions and late callbacks cannot replace a
   f.notify('landed');
   await f.finish('expired');
   assert.deepEqual(other, { state: 'waiting' });
+});
+
+test('Starfish tracking stays visible alone and alongside a separate pending tETH purchase', async () => {
+  const f = fixture();
+  f.C.sf.push({ state: 'waiting', record: { sent: true, name: 'Other', to: 'buyer' } });
+  assert.match(f.purchaseBanner(), /Paying for Other.*Starfish TAC/);
+  await f.buyPrivately('a');
+  assert.equal(f.C.stepWay, 'private');
+  assert.match(f.purchaseBanner(), /Waiting to confirm delivery.*Paying for Other/s);
+  await f.finish(true);
+  assert.match(f.purchaseBanner(), /Yours: Card.*Paying for Other/s);
 });

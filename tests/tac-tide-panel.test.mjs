@@ -272,7 +272,7 @@ await check('LP still staked in the old farm: the panel says where it is, ENTER 
   assert.equal(st.farmTx.length, 1); await sleep(3200); await tick();   // the page looks for the LP every 3 s
   assert.equal(calls.deposit.length, n0 + 1); assert.deepEqual(calls.deposit.at(-1)[2].pay, { kind: 'lp', amount: 25n * 10n ** 17n, via: 'auto' });
   assert.match(calls.asked[a0], /^Your LP is staked in the old TAC\/ETH farm, so entering takes two transactions\.\n\n1\. Take 2\.5 LP out of the farm, into your wallet\.\n2\. Deposit it in the Tide Pool\./);
-  assert.match(calls.asked[a0 + 1], /Enter the Tide Pool with your LP\./); assert.match(calls.asked[a0 + 1], /LP in your wallet or the farm earns daily TAC\. LP in the Tide Pool does not\./);
+  assert.match(calls.asked[a0 + 1], /Enter the Tide Pool with your LP\./); assert.match(calls.asked[a0 + 1], /It keeps earning the daily TAC that LP in your wallet earns, for the account that deposits it, until it is paid out to that account\. Claim on the Rewards page\./);
 });
 await check('LP in both places: what the wallet holds goes first, and only the rest leaves the farm', async () => {
   inWallet = 10n ** 18n; inFarm = 2n * 10n ** 18n;
