@@ -24,7 +24,7 @@ function sample(eth) {
   return { order, box, text: shopReceipt(shop, order, box) };
 }
 
-function panel(send = async () => { throw Error('down'); }, priv = { forgetPaymentDetails() {} }) {
+function panel(send = async () => { throw Error('down'); }, priv = { forgetPaymentDetails() {}, paymentWarning: () => "" }) {
   const { document } = new JSDOM(source('index.html').match(/<details id="shop-recovery"[\s\S]*?<\/details>/)[0]).window;
   const root = document.querySelector('details'), file = root.querySelector('input');
   const C = { sf: [], pick: 'a', busy: 'a', list: [{ id: 'a', listing: {} }], cmp: {}, to: '' };
@@ -116,10 +116,10 @@ function checkout() {
   const handlers = runInNewContext(
     section('  function purchaseBanner()', '  async function buy(id, eth)') +
     section('  C.account = W.account', '  setInterval(() => { if (C.tab') +
-    '({ buyOnChain, buyPrivately })', {
+    '({ buyOnChain, buyPrivately, buyFromStarfish, sfSwitch })', {
       C, W, receipts, priv, modal: { replaceChildren: noop }, conn: { wallet: { onChange(cb) { change = cb; } } },
       render: noop, renderMine: noop, readShelf: noop, scanMine: noop, setTimeout: noop,
-      shopFor: () => shop, cardName: () => 'card', isAddress: () => false, pressed: noop,
+      shopFor: () => shop, cardName: () => 'card', isAddress: () => false, pressed: id => { C.noteAt = id; },
       esc: String, say: message => { C.note = message; }, TAC: '',
     });
   return { ...f, ...handlers, priv, switchTo(account) { W.account = account; change(); } };
@@ -280,7 +280,7 @@ test('a throwing memo verifier preserves settlement and never renders an untrust
   }
 });
 
-test('a blocked listing replaces payment controls and rejects public form and both private handlers', async () => {
+test('a blocked listing replaces payment controls and rejects public form and all private handlers', async () => {
   const f = checkout();
   const noop = () => '';
   let submit, presses = 0;
@@ -295,7 +295,7 @@ test('a blocked listing replaces payment controls and rejects public form and bo
   assert.match(view(f.C.list[0]), /role="status">blocked/);
   submit({ preventDefault() {}, target: { id: 'payform' } });
   assert.equal(presses, 0);
-  for (const handler of [f.buyPrivately, f.buyOnChain]) {
+  for (const handler of [f.buyPrivately, f.buyOnChain, f.buyFromStarfish]) {
     let reads = 0;
     f.priv.paymentWarning = () => { reads++; return 'blocked'; };
     Object.defineProperty(f.C, 'to', { configurable: true, get() { throw Error('blocked before address read'); } });
@@ -335,4 +335,31 @@ test('only explicit acknowledgement of a full refund for this settled box releas
   f.result.querySelector('button').click();
   assert.equal(priv.paymentWarning(x.id), '');
   assert.equal(calls.filter(c => c === 'pay').length, 1);
+});
+
+test('Starfish can still report a failed buy after switching the page account', async () => {
+  const f = checkout();
+  f.priv.buyStarfish = async () => {
+    f.switchTo('bob');
+    throw Object.assign(new Error('alice holds 0 TAC'), { html: true, shortBalance: true });
+  };
+  await f.buyFromStarfish('a');
+  assert.equal(f.C.noteAt, 'a');
+  assert.match(f.C.note, /not enough Starfish TAC/i);
+  assert.doesNotMatch(f.C.note, /alice|holds 0/);
+  assert.equal(f.C.to, '');
+});
+
+test('the Starfish switch instruction survives a switch, unrelated notes do not', async () => {
+  const f = checkout();
+  f.priv.anotherStarfish = async () => {};
+  f.C.noteAt = 'a';
+  await f.sfSwitch();
+  f.switchTo('bob');
+  assert.equal(f.C.noteAt, 'a');
+  assert.match(f.C.note, /press Pay again/);
+  f.C.note = 'private detail';
+  f.switchTo('charlie');
+  assert.equal(f.C.noteAt, null);
+  assert.equal(f.C.note, '');
 });

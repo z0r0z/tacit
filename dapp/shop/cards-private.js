@@ -273,7 +273,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     const words = lack.combine
       ? `Your Starfish TAC is in several notes, and no two of them cover this card with the Starfish fee. <a href="/starfish/?asset=tac">Combine them on the Starfish page</a> (one combine takes a block), then buy.`
       : `The Starfish wallet of ${s.from} holds ${amountText(lack.have * UNIT, 4)} TAC. This card takes ${amountText(price, 8)} TAC, with the Starfish fee on top. <a href="/starfish/?asset=tac">Deposit TAC in Starfish</a>, or <button class="linkbtn" type="button" data-sfswitch>use another account</button>.`;
-    return Object.assign(new Error(words), { html: true });
+    return Object.assign(new Error(words), { html: true, shortBalance: !lack.combine });
   }
   // what a failed send is said as. `posted`: the order was already on the board, so the spend had been made
   function sendError(e, posted) {

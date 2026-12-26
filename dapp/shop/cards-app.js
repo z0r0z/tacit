@@ -7,7 +7,7 @@ import { shopReceipt, openShopReceipt, checkShopReceipt, CARD_TOPICS_ALL, BOARDS
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=e738fbaf';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=ada31627';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=e4fda9a0';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
 import { mountMarket } from '/shop/market.js?cb=a77d3be7';
@@ -1765,10 +1765,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // ── from TAC held in Starfish: the Starfish wallet pays the order's box (shop/cards-private.js), and the page watches until the card is at the address ──
   async function buyFromStarfish(id) {
     const x = C.list.find((y) => y.id === id);
-    if (!x || C.busy) return;
+    if (!x || C.busy || priv.paymentWarning(id)) return;
+    const session = C.orderSession;
     pressed(id);
     const to = C.to.trim();
     if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    if (C.busy || priv.paymentWarning(id)) return;
     C.busy = id; C.done = null; C.stepWay = 'starfish'; C.step = 0; render(true); renderMine();
     try {
       const r = await priv.buyStarfish({ x, shop: shopFor(x), to, tac: TAC, name: cardName(x.listing.collection, x.listing.tokenId), say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
@@ -1778,6 +1780,12 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
     } catch (e) {
       if (e?.record) { C.pick = null; C.to = ''; sfWatch(e.record); }
+      // The Starfish wallet can continue after the page account changes.
+      C.noteAt = id;
+      if (session !== C.orderSession && e?.shortBalance) {
+        say('Not enough Starfish TAC in the previous wallet. <button class="linkbtn" type="button" data-sfswitch>Use another account</button>.', true);
+        return;
+      }
       say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { C.busy = null; render(true); renderMine(); readShelf(); }
   }
@@ -1797,7 +1805,15 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }, () => !C.sf.includes(o));
   }
   function sfDrop(box) { C.sf = C.sf.filter((o) => o.record.box !== box); priv.forgetStarfish(box); render(true); }
-  const sfSwitch = () => priv.anotherStarfish().then(() => say('Switch your wallet to the account your Starfish TAC is under, then press Pay again.'), () => {});
+  const switchHint = 'Switch your wallet to the account your Starfish TAC is under, then press Pay again.';
+  const sfSwitch = () => {
+    const id = C.noteAt;
+    return priv.anotherStarfish().then(() => {
+      if (C.noteAt && C.noteAt !== id) return;
+      C.noteAt = id;
+      say(switchHint);
+    }, () => {});
+  };
   const SF_SAY = {
     waiting: (n, a, r) => (r.unsure || !r.sent ? `<b>Looking for your payment for ${n}.</b> Check your activity on <a href="/starfish/?asset=tac">Starfish</a>: if the payment is there, the card goes to ${a} once it lands.`
       : `<b>Paying for ${n}</b> from your private Starfish TAC. It goes to ${a} after the next Starfish block, usually within a few minutes. You can leave this page.`),
@@ -2584,7 +2600,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       C.orderSession = {};
       modal.replaceChildren();
       C.chain = null;
-      C.to = ''; C.noteAt = null; C.note = ''; C.step = 0;
+      C.to = ''; C.step = 0;
+      if (C.note !== switchHint) { C.noteAt = null; C.note = ''; }
       receipts.clear();
     }
     C.account = now; C.mine = null; C.sell = null;
