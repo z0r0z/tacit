@@ -20,6 +20,47 @@ re-tests code a change never touched. Before a push run the change checker inste
 Files whose only change is what the build writes (cache-bust tokens, CSP hashes) are not counted as changed. `--list` shows the plan, `--no-tests` is the static checks
 alone, `--offline` cuts the network as CI does. What it cannot see is a behaviour change nothing names in a file everything imports: CI runs the full gate after the push.
 
+## Starfish wallet journeys
+
+Run each command from the repository root. The browser suites use installed Chrome and
+the root Playwright Core dependency. The first four suites start with fresh browser storage
+at 390 or 1280 px. The shared helper serves the dapp from disk, blocks service workers
+and closes page WebSockets. Move uses its own offline fixture with multiple tabs sharing
+one fresh context to test browser locks. The Node preload blocks external connections
+from the test process.
+
+| Suite under `tests/` | What it checks |
+| --- | --- |
+| `starfish-ui-browser.mjs` | Signed-out navigation, layout, recipient hints and wallet chooser |
+| `starfish-deposit.browser.mjs` | Four assets, fee changes, reload and reconnect, mined versus landed, reversion |
+| `starfish-send.browser.mjs` | Private ETH sends and withdrawals, cancellation, retry, refusal and the wallet scan after a leader receipt |
+| `starfish-receive.browser.mjs` | Four assets, relay tips, wallet consent, refund destination and missing box indices |
+| `starfish-move-recovery.browser.mjs` | V1 Move across competing tabs, reopening and reconciliation without resubmission |
+| `starfish-eth-deposit.test.mjs` | ETH-funded deposits using shipped WASM terms before and after simulated proving |
+| `starfish-move-recovery.test.mjs` | Reload during relay submission, proof retention after a leader receipt and live freeze state across reads |
+| `starfish-move-relay.test.mjs` | Relay validation and concurrent submissions |
+| `starfish-box-persistence.test.mjs` | Real wallet WASM with simulated storage failures, interrupted writes and legacy records |
+
+```sh
+npm ci --include=dev --ignore-scripts --no-audit --no-fund
+node --require ./tools/noweb.cjs tests/starfish-ui-browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-deposit.browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-send.browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-receive.browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-move-recovery.browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-eth-deposit.test.mjs
+node --require ./tools/noweb.cjs tests/starfish-move-recovery.test.mjs
+node --require ./tools/noweb.cjs tests/starfish-move-relay.test.mjs
+node --require ./tools/noweb.cjs tests/starfish-box-persistence.test.mjs
+```
+
+The browser workflow runs the first five suites. The Starfish JS workflow runs the
+four Node suites. Browser fixtures simulate accounts, wallet actions, relays and chain
+observations. The relay suite signs with a throwaway test key. No transactions are broadcast.
+These fixtures do not generate proofs, verify live settlement or recover funds.
+The gift stack and Move fork suites have separate setup requirements.
+
+
 ## Setup
 
 ```sh
