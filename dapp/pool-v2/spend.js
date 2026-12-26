@@ -68,6 +68,8 @@ export async function buildSpend({ keys, scanner, chainId, pool, asset, pay = []
   const inputs = pickInputs(scanner.unspent(asset).filter((n) => !exclude.has(n.nf)), need);
   if (!inputs) {
     const have = scanner.balance(asset);
+    const available = scanner.unspent(asset).filter(n => !exclude.has(n.nf)).reduce((a, n) => a + n.v, 0n);
+    if (available < need && have >= need) throw new Error('A pending payment is holding these funds. Check its status before paying again.');
     throw new Error(have >= need ? 'These funds are split over more than two notes: merge them first' : 'Not enough in this pool');
   }
   const total = inputs.reduce((a, n) => a + n.v, 0n);
