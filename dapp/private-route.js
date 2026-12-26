@@ -129,7 +129,7 @@ export const namesNote = (body) => callsOf(body).some((c) => {
 // the same, and a transaction's receipt or body (the person's own deposit or withdrawal, named by its hash)
 export const namesNoteOrTx = (body) => namesNote(body) || callsOf(body).some((c) => c.method === 'eth_getTransactionReceipt' || c.method === 'eth_getTransactionByHash');
 
-export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null } = {}) {
+export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null, voice = 0 } = {}) {
   let rpcSkipUntil = 0;   // a route that fails is left alone for a minute, for this reader only
   return async (url, init = {}) => {
     const post = String(init.method || 'GET').toUpperCase() === 'POST', local = isLocal(url);
@@ -141,7 +141,7 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
     try {
       let timer;
       const r = await Promise.race([
-        send(`${String(keeperBase).replace(/\/+$/, '')}/rpc`, { method: 'POST', body: init.body, signal: init.signal }),
+        send(`${String(keeperBase).replace(/\/+$/, '')}/rpc${voice ? `?n=${voice}` : ''}`, { method: 'POST', body: init.body, signal: init.signal }),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a chain read')), RPC_WAIT_MS); }),
       ]).finally(() => clearTimeout(timer));
       if (r.status === 200) return r;
@@ -157,6 +157,8 @@ export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = 
 // A wallet's own reads (the connected account's balance, the simulation of its deposit, a transaction's receipt, a name it looks up) go to a gateway of their
 // own, sealed to its own key and carried by the same forwarders, and not to the relay: the relay sees a wallet's private side, this sees its public side, and no
 // one service sees both. Anything it cannot carry goes to the node the reader named, as rpcFetch does.
+// On the road the gateway picks the node, whatever url the reader names. A reader that compares answers gives each of its readers a `voice` (1 to 3): the gateway answers each from
+// nodes of its own.
 let walletMade = null;
 const walletSealed = () => (walletMade ||= sealedModule().then((m) => m.makeSealedFetch({ keeper: ROUTE.rpc.url, chainId: ROUTE.rpc.id, gateway: ROUTE.rpc.gateway, forwarders: ROUTE.forwarders }))
   .catch((e) => { walletMade = null; throw e; }));

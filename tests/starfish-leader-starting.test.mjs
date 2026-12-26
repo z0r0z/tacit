@@ -67,6 +67,55 @@ test('it gives up only after the window, and a deposit then says nothing was sen
   assert.match(String(e.message), /restarting and did not answer in time\. Nothing was sent and nothing was taken/);
   assert.equal(rows().length, 0, 'a deposit keeps no row before its Ethereum transaction');
 });
+// A leader that refuses a deposit's spend (400) is asked before the Ethereum transaction: nothing was paid, and the card must say so in words a
+// reader can act on, with the leader's reason, not "The Starfish node returned 400."
+test('a deposit the leader refuses says what the leader said and that nothing was sent, and keeps no row', async () => {
+  store = new Map(); bodies = [];
+  leader.spend = () => reply(400, { error: 'fee below\n the  floor' });
+  const e = await T.announce(spent, { short: 'cafe', pending: { kind: 'deposit' } }, false).then(() => null, (x) => x);
+  assert.equal(bodies.length, 1, 'a refusal is not asked again');
+  assert.equal(e.message, 'The leader did not take this deposit (it said: "fee below the floor"). Nothing was sent and nothing was taken. Press Deposit again for a fresh one.');
+  assert.equal(e.status, 400);
+  assert.equal(e.nodeReason, 'fee below\n the  floor');
+  assert.equal(rows().length, 0, 'a deposit keeps no row before its Ethereum transaction');
+  // a refusal with no reason, or one that is not text, still says nothing was sent
+  leader.spend = () => reply(400, { error: { code: 7 } });
+  const bare = await T.announce(spent, { short: 'cafe', pending: { kind: 'deposit' } }, false).then(() => null, (x) => x);
+  assert.equal(bare.message, 'The leader did not take this deposit. Nothing was sent and nothing was taken. Press Deposit again for a fresh one.');
+  // a send keeps the leader's own answer (its row is what "Send it yourself" uses)
+  leader.spend = () => reply(400, { error: 'bad proof' });
+  const send = await T.announce(spent, { short: 'cafe', pending: { kind: 'send' } }, false).then(() => null, (x) => x);
+  assert.equal(send.message, 'The Starfish node returned 400.');
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].status, 'refused');
+  assert.equal(rows()[0].error, 'bad proof');
+  leader.spend = () => reply(200, { id: 's1', status: 'queued' });
+});
+// A deposit reads the leader's fee and state before it proves anything. With the leader restarting or unreachable at the press, the card must say
+// that nothing was started, not "The Starfish node returned 503."
+test('a deposit pressed while the leader does not answer says it was not started and nothing was sent', async () => {
+  const NO = 'The leader is not answering just now, so this deposit was not started. Nothing was sent and nothing was taken: try again in a minute.';
+  for (const status of [502, 503, 504, 429]) {
+    const e = await T.leaderRead(Promise.reject(Object.assign(new Error(`The Starfish node returned ${status}.`), { status }))).then(() => null, (x) => x);
+    assert.equal(e.message, NO, String(status));
+    assert.equal(e.said, true);
+    assert.equal(e.status, status);
+  }
+  // a request the network dropped
+  assert.equal((await T.leaderRead(Promise.reject(new TypeError('Failed to fetch'))).then(() => null, (x) => x)).message, NO);
+  // anything else is the leader's or the page's own answer, kept as it is
+  assert.equal((await T.leaderRead(Promise.reject(Object.assign(new Error('The Starfish node returned 400.'), { status: 400 }))).then(() => null, (x) => x)).message, 'The Starfish node returned 400.');
+  assert.equal((await T.leaderRead(Promise.reject(new Error('The private route is not ready for the Starfish node.'))).then(() => null, (x) => x)).message, 'The private route is not ready for the Starfish node.');
+  assert.deepEqual(await T.leaderRead(Promise.resolve({ fee: 1 })), { fee: 1 });
+  // and through the deposit itself: the leader's fee read is refused with 503 while the chain's own read is still out
+  const routeWas = globalThis.__tacitV2.routeFetch;
+  globalThis.__tacitV2.routeFetch = async () => STARTING();
+  wm.configureV2Wallet({ chainId: 1, owner: '0x' + '12'.repeat(20), read: () => new Promise(() => {}) });
+  try {
+    const e = await T.deposit({ shortAddress: () => 'cafe' }, 1, 2_000_000n, {}).then(() => null, (x) => x);
+    assert.equal(e?.message, NO);
+  } finally { globalThis.__tacitV2.routeFetch = routeWas; wm.configureV2Wallet({ chainId: 1, owner: undefined, read: undefined }); }
+});
 test('a kept row resends on the leader\'s retryAfter, not the 15 s backoff', async () => {
   store = new Map(); bodies = [];
   store.set('tacit-v2-pending:cafe', JSON.stringify([{ id: 'k1', kind: 'deposit', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 60_000, status: 'queued', txHash: '0x' + '11'.repeat(32) }]));

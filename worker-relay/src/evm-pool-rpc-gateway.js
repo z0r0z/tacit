@@ -4,15 +4,16 @@
 // sealed request to it as it does to the relay (id "r"); it answers from public nodes.
 //
 // RPC_GATEWAY_KEY    the gateway key: 32 bytes of hex (node worker-relay/src/sealed-keygen.js); the public half is what a page pins
-// RPC_GATEWAY_NODES  JSON, { "<chainId>": ["<node url>", …] }: the public nodes it reads from, tried in order, the one that answered last first
+// RPC_GATEWAY_NODES  JSON, { "<chainId>": ["<node url>", …] }: the nodes it reads from, asked in order: the first leads, the rest stand behind it. Name three operators or more
+//                    (`?n=`, below, deals them into three groups)
 // RPC_GATEWAY_FORWARDERS  addresses of the forwarders that carry many callers (they may send sixty times as much)
 // RPC_GATEWAY_RATE_PER_MIN  what one address may send a minute, times six (a listed forwarder, times sixty); default 60
 // RPC_GATEWAY_HISTORY_SEED  where a pool's deposit history is first read from, once, when the server starts (default: the published cache the page used to read; empty: from the chain only)
 // PORT               default 10000
-//   POST /sealed             a sealed request: the calls inside are POST /<chainId>/evm-pool/keeper/rpc, a JSON-RPC call or batch (evm-pool-keeper-rpc.js),
+//   POST /sealed             a sealed request: the calls inside are POST /<chainId>/evm-pool/keeper/rpc, a JSON-RPC call or batch (evm-pool-keeper-rpc.js; `?n=1`, 2 or 3: by that group of nodes),
 //                            POST …/bundler-pimlico|candide, a bundler's call, and GET …/history?pool=&from=&n=, a page of a fixed pool's deposit history (lib/fixed-pool-history.js)
 //   GET  /sealed/key         the gateway key
-//   GET  /health
+//   GET  /health             { ok, nodes: { "<chainId>": how many of the VOICES groups have a node } }: counts only, no address
 import { createServer } from 'node:http';
 import { makeServiceGateway } from './lib/evm-pool-keeper-sealed.js';
 import { makeRpcPassthrough, MAX_BODY } from './lib/evm-pool-keeper-rpc.js';
@@ -49,23 +50,38 @@ export function nodesOf(raw) {
   return out;
 }
 
-// A JSON-RPC request over a list of nodes: each is tried in turn, starting at the one that answered last, and a node's own error (a revert, a bad parameter) is
-// the answer, not a reason to ask the next (a log read is the exception: the nodes differ in the range they take). → request(method, params)
-export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 8000 } = {}) {
-  let first = 0, id = 0;
+// A read may name which of its nodes answer it (`?n=1`, 2 or 3): the list is dealt into VOICES groups by operator, so two voices never come from the same one, and a page that compares
+// answers (dapp/private-route.js `voice`) compares nodes that are apart. Two addresses of one operator are one: a host counts by its last two labels, and our own gateway is our own node.
+export const VOICES = 3;
+const OURS = new Set(['node.tacit.finance', 'tacit-node-gw.onrender.com']);
+const operatorOf = (url) => { const h = new URL(url).hostname; return OURS.has(h) ? 'ours' : h.split('.').slice(-2).join('.'); };
+export function voiceNodes(urls, voice) {
+  const operators = [...new Set(urls.map(operatorOf))];
+  return urls.filter((u) => operators.indexOf(operatorOf(u)) % VOICES === voice - 1);
+}
+
+// A JSON-RPC request over a list of nodes, asked in the list's order: the first leads and the rest stand behind it. A node that does not answer (refused, timed out, 401, 403, 429, 5xx)
+// is asked last for REST_MS and then leads again; a log read never moves a node, for the nodes differ in the range and the history they take. A node's own error (a revert, a bad
+// parameter) is the answer, not a reason to ask the next (a log read is the exception again). → request(method, params)
+const REST_MS = 30_000;
+export function makeNodeRequest(urls, { fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 8000, now = () => Date.now() } = {}) {
+  const resting = new Map();   // url → until when it is asked last
+  let id = 0;
   return async (method, params = []) => {
     let last = new Error('no node answered');
-    for (let k = 0; k < urls.length; k++) {
-      const at = (first + k) % urls.length;
+    const t = now(), up = urls.filter((u) => !(resting.get(u) > t));
+    const rest = (url) => { if (method !== 'eth_getLogs') resting.set(url, now() + REST_MS); };
+    for (const url of [...up, ...urls.filter((u) => !up.includes(u))]) {
       try {
-        const r = await fetchImpl(urls[at], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
-        if (!r.ok) { last = new Error(`HTTP ${r.status}`); continue; }
+        const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
+        if (!r.ok) { if ([401, 403, 429].includes(r.status) || r.status >= 500) rest(url); last = new Error(`HTTP ${r.status}`); continue; }
         const j = await r.json();
-        if (j.error) throw Object.assign(new Error(j.error.message || 'rpc error'), { code: j.error.code, data: j.error.data, rpc: method !== 'eth_getLogs' });   // a log range one node refuses is another's to answer
-        first = at;
+        if (j.error) throw Object.assign(new Error(j.error.message || 'rpc error'), { code: j.error.code, data: j.error.data, answered: true, rpc: method !== 'eth_getLogs' });   // a log range one node refuses is another's to answer
+        resting.delete(url);
         return j.result === undefined ? null : j.result;
       } catch (e) {
         if (e.rpc) throw e;
+        if (!e.answered) rest(url);
         last = e;
       }
     }
@@ -91,10 +107,12 @@ export function makeRpcGateway({ secret, nodes, forwarders = [], fetchImpl, rate
     if (!histories.has(chainId)) histories.set(chainId, makePoolHistory({ chainId, request: makeNodeRequest(nodes.get(chainId), { fetchImpl }), ...(historyFetch ? { seedFetch: historyFetch } : {}), ...(historySeed !== undefined ? { seedBase: historySeed } : {}), log, ...historyOpts }));
     return histories.get(chainId);
   };
-  const passFor = (chainId) => {
+  // `voice` 0: the whole list. A group with no node in it answers each call with an error, never with another group's word.
+  const passFor = (chainId, voice = 0) => {
     if (!nodes.has(chainId)) return null;
-    if (!passes.has(chainId)) passes.set(chainId, makeRpcPassthrough({ request: makeNodeRequest(nodes.get(chainId), { fetchImpl }), chainId, maxLogRange: MAX_LOG_RANGE }));
-    return passes.get(chainId);
+    const k = `${chainId}|${voice}`, list = nodes.get(chainId);
+    if (!passes.has(k)) passes.set(k, makeRpcPassthrough({ request: makeNodeRequest(voice ? voiceNodes(list, voice) : list, { fetchImpl }), chainId, maxLogRange: MAX_LOG_RANGE }));
+    return passes.get(k);
   };
   const json = (res, code, body) => { res.writeHead(code, JSON_TYPE); res.end(JSON.stringify(body)); };
   // what a request that came through the sealed route reaches: /<chainId>/evm-pool/keeper/rpc (the path shape the gateway carries), nothing else
@@ -126,7 +144,7 @@ export function makeRpcGateway({ secret, nodes, forwarders = [], fetchImpl, rate
     }
     const m = /^\/(\d{1,10})\/evm-pool\/keeper\/rpc$/.exec(url);
     if (!m || req.method !== 'POST') return json(res, 404, { error: 'not found' });
-    const pass = passFor(Number(m[1]));
+    const pass = passFor(Number(m[1]), Number(/\?n=([1-3])$/.exec(req.url || '')?.[1] || 0));
     if (!pass) return json(res, 404, { error: 'no such chain' });
     let body;
     try { body = JSON.parse(String(await readBody(req, MAX_BODY))); } catch { return json(res, 400, { error: 'not JSON' }); }
@@ -142,7 +160,7 @@ export function makeRpcGateway({ secret, nodes, forwarders = [], fetchImpl, rate
     handler: (req, res) => {
       const path = (req.url || '').split('?')[0];
       if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
-      if (path === '/health') return json(res, 200, { ok: true });
+      if (path === '/health') return json(res, 200, { ok: true, nodes: Object.fromEntries([...nodes].map(([id, urls]) => [id, [1, 2, 3].filter((v) => voiceNodes(urls, v).length).length])) });
       if (path === '/sealed/key' && req.method === 'GET') return json(res, 200, { kid: take.key.kid, key: take.key.key });
       if (take(req, res)) return;
       return json(res, 404, { error: 'not found' });
