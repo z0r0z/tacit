@@ -11,7 +11,7 @@
 // The page (front/main.js) passes `host`: the V1 side, worked with the page's own runs and provers. This module holds the Tide Pool side.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4385f1c7';
 import { jsonRpc } from '/json-rpc.js?cb=e832415e';
-import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=70d4b316';
+import { poolLive, selectorsWith, stepWait, liveWaits, waitText, readWaits, patchWait, addWait, stateText, ensureMainnet } from '/spx/tide-lp.js?cb=699770c1';
 
 // The deployment. `chain` stays null until the Tide Pool is on mainnet: the panel then shows the plan and holds its button. A local stack or a
 // fork names its own with globalThis.__tacitTide.deployment, set before this module loads.
