@@ -14,6 +14,8 @@
 //   GET  /tide-move/owed-<slot>/<box>   -> { owed }   whether the box's next completion may name no tip (below)
 //   POST /tide-move/complete     { data } -> { id, state }
 //   GET  /tide-move/status/<id>  -> { id, state, txHash?, error? }
+//   GET  /tide-move/exit-quote-<slot>, POST /tide-move/exit, GET /tide-move/exit/<box>   private exits settled for their owner (server/tide-exit.mjs;
+//                                TIDE_MOVE_EXITS=0 turns them off)
 //
 // A deposit that no longer buys its shares (the rate moved before its block) can never be taken in, and TidePool.reclaim sends it back to the refund
 // address it names: at once, or for any deposit after seven days. Anyone may send that, so the relay does, every TIDE_MOVE_RECLAIM_MS (default a minute,
@@ -38,10 +40,12 @@
 //   TIDE_MOVE_SWEEP_MS, TIDE_MOVE_SWEEP_MIN_WEI, TIDE_MOVE_SWEEP_MAX_DEV_BPS, TIDE_MOVE_SWEEP_SLIP_BPS (PEPE's minOut under the quote, default 50)
 import { BOXES as STARFISH_BOXES, makeBoxRelay, Refusal } from './starfish-move.mjs';
 import { keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
+import { EXIT_CARRIED, makeTideExits } from './tide-exit.mjs';
 
 export const TIDE_CARRIED = [
   ['GET', /^\/tide-move\/(quote(?:-[234])?|owed-[1-4]\/0x[0-9a-f]{40}|status\/[0-9a-f]{64})$/],
   ['POST', /^\/tide-move\/complete$/],
+  ...EXIT_CARRIED,
 ];
 export const SPX_PAIR = '0x52c77b0cb827afbad022e6d6caf2c44452edbc39';
 export const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
@@ -409,7 +413,7 @@ export async function feeCall({ call, relay, plan, sign, deadline, slipBps = SWE
   return { to: V3_ROUTER, data: '0x' + sel('multicall(uint256,bytes[])') + word(deadline) + word(64) + word(calls.length) + offsets + body };
 }
 
-export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[tide-move] ${m}`), send = null, lpPrice = null, logs = null } = {}) {
+export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[tide-move] ${m}`), send = null, lpPrice = null, logs = null, exitStore, exitPassMs } = {}) {
   const boxes = String(env.TIDE_MOVE_BOXES || '').trim().toLowerCase();
   if (!env.TIDE_MOVE_RELAY_KEY) return null;
   if (!/^0x[0-9a-f]{40}$/.test(boxes)) { log('TIDE_MOVE_BOXES is not an address: the relay stays off'); return null; }
@@ -497,5 +501,9 @@ export function makeTideMove({ env = {}, rpc = null, now = () => Date.now(), pol
     const every = Number(env.TIDE_MOVE_SWEEP_MS || SWEEP_MS);
     if (every > 0) { const t = setInterval(() => { handler.sweep(); }, every); t.unref?.(); handler.stopSweep = () => clearInterval(t); }
   }
-  return handler;
+  // exits are settled for their owner by the same account, under the same day's cap (server/tide-exit.mjs)
+  if (String(env.TIDE_MOVE_EXITS ?? '').trim() === '0') return handler;
+  const exits = makeTideExits({ own: handler.own, relay: handler.relay, weiPerOf: (asset) => weiPerOf(asset, { call: handler.own.call }), env, now,
+    log: (m) => log(`exit: ${m}`), ...(exitStore ? { store: exitStore } : {}), ...(exitPassMs != null ? { passMs: exitPassMs } : {}) });
+  return Object.assign(async (req, res) => (exits.owns(req) ? exits.handle(req, res) : handler(req, res)), handler, { exits });
 }
