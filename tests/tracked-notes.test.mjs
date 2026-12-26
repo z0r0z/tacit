@@ -66,6 +66,18 @@ for (const [label, live, digest] of [
   const same = await ask(tag), strong = await ask(tag?.replace(/^W\//, '')), other = await ask('W/"0000"');
   ok(/^W\/"[0-9a-f]{32}"$/.test(tag) && same.status === 304 && (await same.text()) === '' && same.headers.get('ETag') === tag && same.headers.get('Access-Control-Allow-Origin') != null, 'a tag it holds is answered 304, no body, with the tag and CORS');
   ok(strong.status === 304 && other.status === 200 && (await other.json()).liveTriples.length === body.liveTriples.length, 'the tag with or without W/ matches; another tag gets the whole set');
+  // the whole record, read publicly, carries a tag the same way; a caller with the box token is always sent the record, with no tag
+  const dump = (headers = {}, e = env) => worker.fetch(new Request('https://api.tacit.finance/reflection/dump?network=mainnet', { headers }), e, { waitUntil() {} });
+  const d0 = await dump(), dTag = d0.headers.get('ETag');
+  const d1 = await dump({ 'If-None-Match': dTag }), d2 = await dump({ 'If-None-Match': 'W/"0000"' });
+  ok(d0.status === 200 && (await d0.text()) === raw && /^W\/"[0-9a-f]{32}"$/.test(dTag) && d0.headers.get('Cache-Control') === 'public, max-age=10', 'GET /reflection/dump sends the record with a tag');
+  ok(d1.status === 304 && (await d1.text()) === '' && d1.headers.get('ETag') === dTag && d1.headers.get('Access-Control-Allow-Origin') != null && d2.status === 200 && (await d2.text()) === raw, 'a reader that holds the record is answered 304 with no body; another tag gets the record');
+  const raw2 = JSON.stringify({ snapshot: { liveTriples: triples, height: 970001 } });
+  const d3 = await dump({ 'If-None-Match': dTag }, { REGISTRY_KV: { get: async (k) => (k === 'reflection:scan:mainnet' ? raw2 : null), put: async () => {} } });
+  ok(d3.status === 200 && (await d3.text()) === raw2 && d3.headers.get('ETag') !== dTag, 'a new state is sent whole, under its own tag');
+  const box = 'box-token-0123456789';
+  const d4 = await dump({ Authorization: `Bearer ${box}`, 'If-None-Match': dTag }, { ...env, CONFIDENTIAL_BOX_TOKEN: box });
+  ok(d4.status === 200 && (await d4.text()) === raw && d4.headers.get('ETag') === null && d4.headers.get('Cache-Control') === 'no-store', 'a caller with the box token is always sent the record itself');
 }
 
 // ── the pools that go with the set ──

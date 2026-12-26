@@ -3,8 +3,8 @@
 //
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
-import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=dec05be3';
-import { findGifts, giftAt, giftContents, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=d89674b9';
+import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
+import { findGifts, giftAt, giftContents, giftHash, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=27956f9f';
 
 const CSS = `
 .sfg { display: grid; gap: 14px; margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink); }
@@ -61,7 +61,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 export function injectCss() { if (!document.getElementById('sfg-css')) document.head.append(el('style', { id: 'sfg-css' }, CSS)); }
 
-const WAIT = 'blocks usually land 5 to 20 minutes apart';
+const WAIT = 'usually in about 20 minutes';
 const fmt = (units, asset) => `${formatValue(BigInt(units), 8)} ${asset.symbol}`;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const said = (e) => (typeof e === 'string' ? e : String(e?.message || e));
@@ -137,6 +137,7 @@ function tokenPick({ get, set }) {
   const paint = (busy) => {
     const a = now();
     ico.firstChild.setAttribute('href', `#tk-${a.key}`);
+    node.closest('.sfc-tile')?.setAttribute('data-coin', a.key);      // (the breath of its colour behind it)
     sym.textContent = a.symbol;
     for (const o of opts) o.setAttribute('aria-selected', String(o.dataset.giftAsset === a.key));
     coin.disabled = !!busy;
@@ -206,9 +207,9 @@ export function mountMakeGift(root, env) {
   };
   function paintQuote() {
     const a = assetOf(S.asset), u = unitsOf(), f = feeNow(), p = problem();
-    if (f == null) { quoteP.textContent = `Getting the fee… ${WAIT}.`; return; }
+    if (f == null) { quoteP.textContent = 'Getting the fee…'; return; }
     if (p && !p.hint) { quoteP.textContent = p.text; return; }
-    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\nThe smallest gift is ${fmt(smallestGift(f), a)}, ${TIMES} that fee, so it can still be claimed if the fee goes up.\n${WAIT[0].toUpperCase()}${WAIT.slice(1)}.`; return; }
+    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\nThe smallest gift is ${fmt(smallestGift(f), a)}, ${TIMES} that fee, so it can still be claimed if the fee goes up.\nIt lands in about 20 minutes.`; return; }
     quoteP.textContent = `You pay ${fmt(u + f, a)}: the gift and a ${fmt(f, a)} fee.\nThey get about ${fmt(u - f, a)} after the fee to claim it.${u < f * 4n ? '\nThat fee is a large part of such a small gift.' : ''}`;
   }
   function paintMade() {
@@ -341,10 +342,12 @@ export function mountMakeGift(root, env) {
     await sleep(30);
     try {
       const g = await giftAt(genv(), r.i, r.pinned), f = m.env.fee(a.id);
-      await sweepGift(g.adapter, { asset: a.id, to: await w.address(), feeUnits: f, hooks: {
+      const res = await sweepGift(g.adapter, { asset: a.id, to: await w.address(), feeUnits: f, hooks: {
         onStage: (stage) => { if (stage === 'accepted') { setDetail(r.i, { have: null, text: `Taken back. It returns to your private balance when its block lands (${WAIT}).` }); m.env.lock(false); } },
         confirm: (info) => f != null && BigInt(info.fee) <= f * 3n / 2n + 10n,
       } });
+      // taken and then refused: nothing moved, so it can be asked again
+      if (res?.receipt?.status === 'refused') setDetail(r.i, { have, text: 'The leader refused this, so nothing was taken back. The gift is still behind its link.' });
     } catch (e) { setDetail(r.i, { text: m.env.plain ? m.env.plain(e) : said(e) }); }
     S.busy = false; m.env.lock(false); m.env.refresh?.(); sync();
   }
@@ -512,7 +515,7 @@ export function mountClaimGift(root, env, hash) {
       const to = d.kind === 'mine' ? await m.env.wallet().address() : d.to;
       say('Proving on this device…');
       await sleep(30);
-      await sweepGift(S.adapter, { asset: a.id, to, feeUnits: f, hooks: {
+      const res = await sweepGift(S.adapter, { asset: a.id, to, feeUnits: f, hooks: {
         onStage: (stage, info) => {
           if (stage === 'fee') say('Checking the fee…');
           else if (stage === 'proof') say(info?.fits === false ? 'Proving again…' : 'Proved. Sending…');
@@ -526,6 +529,14 @@ export function mountClaimGift(root, env, hash) {
         },
         confirm: (info) => f != null && BigInt(info.fee) <= f * 3n / 2n + 10n && Boolean(info.exit) === (d.kind === 'ethereum'),
       } });
+      // the leader took the claim and then refused it: nothing moved, so the link goes back into the address bar and the claim is offered again
+      if (res?.receipt?.status === 'refused') {
+        S.done = '';
+        m.env.undone?.(giftHash(S.link));
+        say('The leader refused this claim, so the gift did not move. It is still behind this link: claim it again.', true);
+        S.busy = false;
+        look(true).catch(() => {});
+      }
     } catch (e) {
       say(m.env.plain ? m.env.plain(e) : said(e), true);
       S.busy = false;

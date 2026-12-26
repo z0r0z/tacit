@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, HABIT, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn, NORMIES, WNS, GNS, sameAddress,
   CARD_TOPICS_V2, CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, CARDS_SHOP, CARDS_SHOP_V2, CARDS_V2_FROM_BLOCK, CARDS_SCAN_VERSION, listingVersion, LISTING_FIELDS_V2, shopOf, boardOf, feeOnListing, royaltyOnListing,
   royaltyBpsFor, shareOn, pctText, feeBpsData, feeDueData, royaltyOnData, royaltyDueData, decodeRoyalty, zapOf, CARD_ZAP, CARD_ZAP_V2, compactCards, cardsScan, validCardsScan,
@@ -576,4 +576,13 @@ test('a listing from the API keeps its shop and rates, and one that does not add
   assert.equal(listingsFromApi([{ ...rows[0], shop: CARDS_SHOP }]).length, 0, 'a royalty listing said to be the first shop\'s');
   assert.equal(listingsFromApi([{ ...rows[0], royaltyBps: undefined, feeBps: undefined }]).length, 0, 'said to be version 2 with no rates');
   assert.equal(CARD_TOPICS_ALL.length, 6, 'both shops\' Listed and Sold, and the two they share');
+});
+
+test('Bad Habits is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(HABIT, '0xcbd7eee922ae52f536ac0589e0f8d768975e5649');
+  assert.equal(kindOf(HABIT, 5), 'habit'); assert.equal(cardName(HABIT, 5), 'Bad Habits #5');
+  assert.equal(collectionOf(HABIT)?.name, 'Bad Habits');
+  assert.equal(scanIds(HABIT).length, 1000); assert.equal(scanIds(HABIT)[0], 1n);
+  assert.ok(KINDS.some(([k]) => k === 'habit'));
+  assert.equal(allowedData(HABIT), '0xd63a8e11' + '0'.repeat(24) + HABIT.slice(2));
 });

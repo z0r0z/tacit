@@ -69,3 +69,36 @@ test('one endpoint alone is not enough', async () => {
   T.configure({ readEach: async () => [text(SHORT), null] });
   await assert.rejects(T.resolveRecipient('alice.gwei'), /two Ethereum endpoints/);
 });
+
+// A withdrawal typed as a name goes to the Ethereum address the name points to.
+const OWNER = '0x' + '9a'.repeat(20);
+const checksum = (a) => { const h = hex(keccak_256(Buffer.from(a.slice(2)))); return '0x' + [...a.slice(2)].map((c, i) => (parseInt(h[i], 16) >= 8 ? c.toUpperCase() : c)).join(''); };
+
+test('a name resolves to the address it points to, from the registry its ending names, in checksum form', async () => {
+  T.configure({ readEach: async (to, data) => { reads.push([to.toLowerCase(), data.slice(2, 10), data.slice(10, 74)]); const r = records[`${to.toLowerCase()} ${data.slice(2, 10)}`]; return [r ?? null, r ?? null]; } });
+  for (const [name, reg] of [['alice.wei', WNS], ['alice.gwei', GNS]]) {
+    reset({ [`${reg} 4f896d4f`]: '0x' + word(BigInt(OWNER)) });
+    assert.equal(await T.resolveNameAddress(` ${name.toUpperCase()} `), checksum(OWNER));
+    assert.deepEqual(reads, [[reg, '4f896d4f', node(name)]]);
+  }
+  reset({ [`${ENS} 0178b8bf`]: '0x' + word(BigInt(RESOLVER)), [`${RESOLVER} 3b3b57de`]: '0x' + word(BigInt(OWNER)) });
+  assert.equal(await T.resolveNameAddress('alice.eth'), checksum(OWNER));
+  assert.equal(asked.length, 0, 'no leader is asked');
+});
+
+test('a name that points nowhere, or that only one endpoint answers for, is refused', async () => {
+  reset({ [`${WNS} 4f896d4f`]: '0x' + word(0) });
+  await assert.rejects(T.resolveNameAddress('nobody.wei'), /does not point to an Ethereum address/);
+  await assert.rejects(T.resolveNameAddress('alice.com'), /Enter an Ethereum \(0x\) address/);
+  T.configure({ readEach: async () => ['0x' + word(BigInt(OWNER)), '0x' + word(BigInt(OWNER) + 1n)] });
+  await assert.rejects(T.resolveNameAddress('alice.wei'), /two Ethereum endpoints/);
+});
+
+test('the address a name points to is the one most endpoints give: two that agree are not taken over three that agree on another', async () => {
+  const mine = '0x' + word(BigInt(OWNER)), theirs = '0x' + word(BigInt('0x' + 'bad0'.repeat(10)));
+  T.configure({ quorum: () => 2, readEach: async () => [theirs, theirs, mine, mine, mine] });
+  assert.equal((await T.resolveNameAddress('pay.wei')).toLowerCase(), OWNER.toLowerCase());
+  // an even split is no answer
+  T.configure({ readEach: async () => [theirs, theirs, mine, mine] });
+  await assert.rejects(T.resolveNameAddress('pay.wei'), /could not be checked on two Ethereum endpoints/);
+});

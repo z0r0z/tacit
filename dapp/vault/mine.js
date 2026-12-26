@@ -3,14 +3,14 @@
 // a whole cBTC note and its repayment, the mint and the loans relayed. Paying the deposit address from a wallet in the browser, a note cut to
 // size and a relay that will not take it (the front page sends it from the Tacit account) are the front page's: those link there. Nothing here is loaded until the holder asks: this module, the key, the pool and Bitcoin's history come in on that press.
 import { sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=98e2e1c2';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=1c0daddc';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=51bee002';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=a02e321a';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { readLocks, readLoans, readHeld, readEngine, sizeBond, lockStep, ENGINE, WSTETH } from '/cbtc/read.js?cb=fa45eff2';
+import { readLocks, readLoans, readHeld, readEngine, sizeBond, lockStep, ENGINE, WSTETH } from '/cbtc/read.js?cb=bfd365ff';
 import { makeLoans, exactNotes, bondGap, bondCall, bondShareCall, bondBackCall, outpointOf, lockPad, lockRate, loanHealth, liqPhrase, healthLine, loanTag, borrowAt, SAFE_RATIOS } from '/btc-borrow.js?cb=4ae8331f';
 import { makeRunner } from '/activity.js';
 import { relayRefused, relayWords } from '/relay-outcome.js?cb=ad7c898d';
-import { esc, short, grp, plain, parseUnits, word, wordAt } from '/trade/util.js?cb=9c8b4133';
+import { esc, short, grp, plain, parseUnits, word, wordAt } from '/trade/util.js?cb=d4b2bf29';
 
 const API = 'https://api.tacit.finance';
 // Bitcoin's explorers, in order: a read that fails at one is asked of the next
@@ -38,7 +38,7 @@ const FRONT = '<a href="/#borrow">Do it on the front page →</a>', USE = '<a hr
 // how long Bitcoin's proof on Ethereum takes to reach a block that many ahead of it
 const eta = (blocks) => (blocks <= 1 ? 'any minute now' : blocks < 9 ? `about ${blocks * 10} minutes` : `about ${Math.round(blocks / 6)} hour${Math.round(blocks / 6) === 1 ? '' : 's'}`);
 // what a relayed step's line says as the relay moves it on
-const JOB_SAYS = { pending: 'In line at the relay…', proving: 'The relay is proving it…', proven: 'Proved. Sending it to Ethereum…' };
+const JOB_SAYS = { pending: 'In line at the relay…', proving: 'The relay is proving it…', proven: 'Proved. Sending it to Ethereum…', open: 'Proved. Sending it to Ethereum…', sending: 'Proved. Sending it to Ethereum…' };
 const lockIdOf = (l) => `${l.lockTxid}:${l.lockVout}`;
 const mk = (id) => `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-${id}"/></svg>`;
 // a note, by what it is and not by where it sits in a list that a read can reorder

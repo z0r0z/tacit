@@ -5,16 +5,16 @@
 // Box n of this flow is the wallet's ETH box at index TORNADO_BASE + n, and a new note takes the first n never used, so the keys alone find every
 // box again. A box is its own deposit's refund address.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=37412e3f';
-import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=dec05be3';
-import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=ffda2626';
+import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js?cb=4385f1c7';
+import { jsonRpc } from '/json-rpc.js?cb=e832415e';
+import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=7c5934dd';
+import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js?cb=06c8a1d5';
 import { parseNoteString, FIXED_POOLS, commitmentBytes32 } from '/fixed-pool-notes.js';
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';
 import { MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js';
-import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=90968b6d';
-import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=c1ffb6f6';
+import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=65fe3a01';
+import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=5a5626cb';
 
 export const TORNADO_BASE = 0x54430000;
 export const ETH = 1, UNIT = 10n ** 10n;
@@ -227,7 +227,7 @@ export function mountTornado(root, env) {
     if (den > room) throw said(`Starfish has room for ${show(room)} ETH right now, and this note is ${show(den)}. Your note is untouched.`);
     const box = r.next.address, rec = { n: r.next.n, at: Date.now() };
     // linked before the box is funded, and before the note is spent: a refusal here costs nothing
-    if (S.earn) await linkBox({ provider: m.env.provider?.(), address: m.env.address(), box });
+    if (S.earn) await linkBox({ provider: m.env.provider?.(), address: m.env.address(), box, wallet: w, index: TORNADO_BASE + rec.n, asset: ETH });
     writeRec(S.short, rec);
     Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: null });
     try { await withdrawToBox(text, box, say); } catch (e) {
@@ -260,7 +260,7 @@ export function mountTornado(root, env) {
     const r = await scanBoxes(w);
     const rec = { n: r.next.n, at: Date.now() };
     writeRec(S.short, rec);
-    Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: r.next.address });
+    Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: r.next.address, inboxIndex: TORNADO_BASE + rec.n });
   });
   function takeOut(b, to) {
     act(async (w) => {
@@ -303,7 +303,7 @@ export function mountTornado(root, env) {
       }
       for (const d of S.deposits) {
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${formatValue(d.units, 4)} ETH`), steps(2),
-          el('p', {}, 'A Starfish block takes it in, usually in 5 to 20 minutes. If none does in 7 days, it comes back to your box.')));
+          el('p', {}, 'A Starfish block takes it in, usually in about 20 minutes. If none does in 7 days, it comes back to your box.')));
       }
       if (S.done && !S.deposits.length && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
       if (!holding.length) {
@@ -322,7 +322,7 @@ export function mountTornado(root, env) {
           S.inbox
             ? el('div', { class: 'sfm-tile' }, el('b', {}, 'Withdraw to this address on Tornado Cash'), el('code', {}, S.inbox),
               el('button', { type: 'button', onclick: (e) => { const b = e.currentTarget; navigator.clipboard?.writeText(S.inbox).then(() => { b.textContent = 'Copied'; }); } }, 'Copy address'),
-              earnControl(m.env, el, { box: S.inbox, say }),
+              earnControl(m.env, el, { box: S.inbox, index: S.inboxIndex, asset: ETH, say }),
               el('p', {}, 'Ethereum only, ETH only. Only your Starfish keys control it. We watch for it and move it in by itself; you can close this page and come back.'))
             : el('button', { type: 'button', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s site instead'));
       }

@@ -24,7 +24,8 @@
 .tabs button { flex: 1 1 auto; border: 0; background: transparent; color: var(--mute); cursor: pointer; white-space: nowrap; }
 .tabs button:focus-visible { outline: 2px solid var(--kem); outline-offset: 1px; }
 .v2-head, .v2-mode { display: none !important; }
-body[data-out-on="1"] #card .v2-go:not(.out-go) { display: none; }
+/* while another coin is chosen, only that withdrawal can be pressed: the card's own button and its post-it-yourself link would send the plain one */
+body[data-out-on="1"] #card :is(.v2-go[data-v2-go], .v2-direct) { display: none; }
 .hint { margin: 8px 0; color: var(--mute); font-size: 12.5px; line-height: 1.5; }
 .fine { margin: 8px 0; color: var(--mute); font-size: 11.5px; line-height: 1.5; }
 .k { margin: 14px 0 4px; color: var(--mute); font-size: 11.5px; }
@@ -128,7 +129,6 @@ details.inner { margin-top: 12px; }
 .out-chips button { flex: none; min-height: 36px; padding: 6px 11px; }
 .out-chips button svg { width: 18px; height: 18px; }
 .out-chips button[aria-pressed="true"] { background: color-mix(in srgb, var(--kem) 12%, transparent); }
-.k-small { display: block; margin: 0 0 6px; color: var(--mute); font-size: 12px; }
 @media (max-width: 520px) {
   body { padding: 14px 12px 40px; }
   .brand b { font-size: 28px; }
@@ -218,7 +218,7 @@ dialog.review::backdrop { background: rgba(0, 0, 0, .5); }
 .wcpair .rbtns { flex-wrap: wrap; justify-content: center; }
 .wcpair a.pill { display: inline-flex; align-items: center; color: var(--ink); text-decoration: none; }
 /* ---- design pass: a sans for words, the serif for the title and the amount, mono only for addresses and hashes (these rules come last) ---- */
-:root { --code: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, Roboto, "Helvetica Neue", Arial, sans-serif; --mono: var(--sans); }
+:root { --code: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; --sans: 'Schibsted Grotesk', system-ui, sans-serif; --mono: var(--sans); }
 body { font: 14px/1.55 var(--sans); letter-spacing: 0; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 .mono, code, textarea, .ladd input, .pane.info input[type="text"], #v2-recipient, .lrow small, .vchip, .abox code, #s-hash, .v2-fee b, .v2-avail span { font-family: var(--code); font-variant-numeric: tabular-nums; }
 .v2-fee b, .v2-avail span { font-size: 12px; }
@@ -296,17 +296,14 @@ details p { font-size: 13px; }
 .v2-amount input { font: 400 34px/1 var(--serif); letter-spacing: -.02em; }
 .v2-fee > span { display: inline-flex; align-items: center; }
 .v2-info { margin: 0 0 0 5px; vertical-align: middle; }
-/* each coin tile: the amount in the pool, its dollar value, and only near the cap a thin bar with the room left */
+/* each coin tile: the amount in the pool and its dollar value */
 .v2-assets button.has-tvl { display: grid; grid-template-columns: 1fr auto auto 1fr; justify-content: stretch; align-content: start; align-items: center; column-gap: 7px; row-gap: 1px; min-height: 52px; padding: 8px 4px 7px; }
 .v2-assets button.has-tvl > svg { grid-column: 2; }
-.v2-assets button.has-tvl > small, .v2-assets button.has-tvl > .tvl-bar { grid-column: 1 / -1; justify-self: center; }
+.v2-assets button.has-tvl > small { grid-column: 1 / -1; justify-self: center; }
 .v2-assets small.tvl { margin-top: 2px; color: var(--ink); font: 500 12.5px/1.2 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.v2-assets small.tvl-usd, .v2-assets small.tvl-room { color: var(--mute); font: 400 10.5px/1.25 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.v2-assets .tvl-bar { display: block; width: 64px; max-width: 100%; height: 3px; margin: 3px 0 1px; border-radius: 2px; background: var(--hair); overflow: hidden; }
-.v2-assets .tvl-bar i { display: block; height: 100%; border-radius: 2px; background: var(--kem, #3f6b5a); }
+.v2-assets small.tvl-usd { color: var(--mute); font: 400 10.5px/1.25 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .v2-assets [hidden] { display: none !important; }
-.tvl-total { grid-column: 1 / -1; margin: 0 0 -2px; color: var(--mute); font: 400 12px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
-@media (max-width: 440px) { .v2-assets button.has-tvl { display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; min-height: 64px; padding: 8px 2px 6px; } .v2-assets small.tvl { font-size: 12px; } .v2-assets small.tvl-usd, .v2-assets small.tvl-room { font-size: 10px; } }
+@media (max-width: 440px) { .v2-assets button.has-tvl { display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; min-height: 64px; padding: 8px 2px 6px; } .v2-assets small.tvl { font-size: 12px; } .v2-assets small.tvl-usd { font-size: 10px; } }
 /* recovery phrase sheet */
 .review .phrase-in { width: 100%; box-sizing: border-box; padding: 10px 12px; font: 13px/1.5 var(--code); color: var(--ink); background: var(--paper); border: 1px solid var(--hair-2); border-radius: 10px; resize: vertical; }
 .review .phrase-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 14px; margin: 0; padding: 12px 12px 12px 34px; font: 13px/1.4 var(--code); background: var(--paper); border: 1px solid var(--hair-2); border-radius: 10px; }
@@ -331,9 +328,9 @@ details p { font-size: 13px; }
 .brand .mark { flex: none; width: 27px; height: 27px; color: var(--ink); }
 .bt { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; }
 .v2-amount input::placeholder { color: color-mix(in srgb, var(--mute) 75%, transparent); }
-/* steady heights: the coin tiles, the total line and the "In your wallet" line keep their room while the figures load */
-.v2-assets button { min-height: 62px; }
-.tvl-total { min-height: 16px; }
+/* steady heights: the coin tiles and the "In your wallet" line keep their room while the figures load */
+.v2-assets button { min-height: 70px; }
+.v2-assets button.has-tvl { align-content: center; }
 body[data-open="1"] .v2-amount-field { min-height: 103px; }
 .v2-fee .v2-fee-more { margin-top: 8px; padding: 9px 11px; color: var(--mute); background: color-mix(in srgb, var(--ink) 4%, transparent); border-radius: 10px; }
 @media (prefers-color-scheme: dark) { .v2-error { color: #f0a193 !important; background: color-mix(in srgb, #f0a193 9%, transparent); } .err, .review .rerr { color: #f0a193; } }
@@ -379,6 +376,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--kem); }
   .top .brand { min-height: 44px; }
   .link, .v2-link, .v2-nudge button, .v2-account-actions button, .vbadge, .lbtn { position: relative; }
   .link::after, .v2-link::after, .v2-nudge button::after, .v2-account-actions button::after { content: ""; position: absolute; left: -6px; right: -6px; top: 50%; height: 44px; transform: translateY(-50%); }
+  /* the main button stays on top of the wider press area of the link below it, or its lower edge would post a spend by hand */
+  #card .v2-go { position: relative; z-index: 1; }
   .vbadge::after, .lbtn::after { content: ""; position: absolute; inset: -10px 0; } .lbtn::after { inset: 0 0 -19px; }
   .vbadge { overflow: visible; }
   .btns.tools .link { display: inline-flex; align-items: center; min-height: 44px; } .btns.tools .link::after { content: none; }
@@ -397,3 +396,87 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--kem); }
 .v2-exodus-consent [data-v2-exodus-confirm] { padding: 9px 14px; border-radius: 10px; color: #fff; background: var(--kem); text-decoration: none; font-weight: 500; }
 @media (prefers-color-scheme: dark) { .v2-exodus-consent [data-v2-exodus-confirm] { color: #10231b; } }
 .v2-exodus-warning, .v2-exodus-stage { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, #d9904a 12%, transparent); color: var(--ink); }
+/* ---- the look of tacit.finance: its wordmark, a black main button, segmented tabs, small mono labels, and a raised plate for what is chosen (these rules come last) ---- */
+:root { --field: #E9E9E7; --raise: #FFFFFF; --float: 0 1px 2px rgba(23, 24, 27, .05), 0 30px 70px -50px rgba(23, 24, 27, .45); }
+@media (prefers-color-scheme: dark) { :root { --field: #15161A; --raise: #2A2B31; --float: 0 0 0 1px rgba(228, 228, 225, .04), 0 40px 90px -50px #000; } }
+body { background-image: radial-gradient(ellipse 54rem 30rem at 50% 20rem, color-mix(in srgb, var(--card) 70%, transparent), transparent 72%); background-repeat: no-repeat; }
+.brand { gap: 10px; }
+.brand .mark { width: 30px; height: 30px; }
+.brand b { font: italic 400 31px/1 var(--serif); letter-spacing: -.01em; }
+.brand i, .top .brand i { font: 400 10.5px/1 var(--code); color: var(--mute); text-transform: uppercase; letter-spacing: .16em; }
+.pane.app { border-radius: 22px; box-shadow: var(--float); }
+.pill, button.pill { border-radius: 12px; background: transparent; box-shadow: inset 0 0 0 1px var(--hair-2); }
+.pill:hover, button.pill:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px var(--ink); }
+.pill.primary, button.pill.primary, .review .pill.go { color: var(--card); background: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.pill.primary:hover, button.pill.primary:hover, .review .pill.go:hover { color: var(--card); background: var(--ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); }
+.review .pill.go.danger { color: #fff; background: #c0392b; box-shadow: inset 0 0 0 1px #c0392b; }
+.pill:disabled, button.pill:disabled, .pill.primary:disabled, button.pill.primary:disabled { color: color-mix(in srgb, var(--ink) 55%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px var(--hair-2); cursor: not-allowed; }
+.v2-go { border-radius: 14px; font: 500 15px/1.3 var(--sans); }
+.v2-go:not(:disabled) { color: var(--card); background: var(--ink); border-color: var(--ink); }
+.v2-go:not(:disabled):hover { color: var(--card); background: var(--ink); border-color: var(--ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); }
+.tabs, .pane.app .tabs { border: 0; border-radius: 15px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.tabs button { border-radius: 12px; }
+.tabs button[aria-selected="true"] { background: var(--raise); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 16%, transparent); }
+.v2-assets button[aria-pressed="true"], .v2-pay button[aria-pressed="true"], .out-chips button[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 16%, transparent); background: var(--raise); }
+.v2-field > span:first-child, .k, #p-receive .k { font: 500 10.5px/1.5 var(--code); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.v2-amount, .abox, .pane.info textarea, .pane.info input[type="text"], .ladd input, #p-settings textarea { background: var(--field); }
+.v2-amount, .abox { border-radius: 14px; }
+.v2-avail [data-v2-max] { padding: 2px 9px; border: 1px solid var(--hair-2); border-radius: 8px; color: var(--ink); font: 500 10.5px/1.6 var(--code); letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
+.v2-avail [data-v2-max]:hover { border-color: var(--ink); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); }
+.vpanel, dialog.review, .notebar { border-radius: 18px; }
+/* tabular figures in Schibsted Grotesk also widen the full stop and comma, so words and sums set in it keep the plain figures (the mono keeps its own) */
+body, .v2-assets small.tvl, .v2-assets small.tvl-usd { font-variant-numeric: normal; }
+/* the light or dark button: the moon offers dark, the sun offers light (src/theme.js) */
+#theme .sun, #theme[data-shown="dark"] .moon { display: none; }
+#theme[data-shown="dark"] .sun { display: block; }
+/* the narrowest phones: the mark alone names the page, so both buttons and the account fit on the line */
+@media (max-width: 359px) { .top .brand .bt { display: none; } }
+/* ---- the status row: the badge on the left, what the whole pool holds on the right ---- */
+.status { align-items: center; justify-content: space-between; gap: 12px; }
+.pool { flex: none; color: var(--mute); font: 12px/1.3 var(--sans); white-space: nowrap; cursor: default; }
+.pool b { color: var(--ink); font-weight: 500; }
+.pool[hidden] { display: none; }
+/* ---- a wide screen with an account open: the card on the left, the account beside it (single column below that width, and while signed out) ---- */
+@media (min-width: 960px) {
+  body[data-open="1"] :is(.top, .sub, .newer, .status) { max-width: 888px; }
+  body[data-open="1"] .pane.app { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 384px); gap: 24px; align-items: start; max-width: 888px; padding: 0; border: 0; background: none; box-shadow: none; }
+  body[data-open="1"] :is(#main, #p-activity) { min-width: 0; background: var(--card); border: 1px solid var(--hair); border-radius: 22px; box-shadow: var(--float); }
+  body[data-open="1"] #main { padding: 12px 18px 18px; }
+  body[data-open="1"] #p-activity { display: block; margin: 0; padding: 18px 18px 6px; animation: fin .2s ease; }
+}
+/* ---- the account: the sum beside the title, each balance with what it is worth, a zero set back ---- */
+.v2-account-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0 12px; }
+.v2-account-head > div { grid-row: 1 / span 2; }
+.v2-account-head > [data-v2-refresh] { grid-column: 2; grid-row: 1; justify-self: end; align-self: start; }
+.acct-total { grid-column: 2; grid-row: 2; justify-self: end; margin: 0 0 2px; color: var(--ink); font: 500 15px/1.2 var(--sans); white-space: nowrap; cursor: default; }
+.v2-account-list { margin-top: 12px; }
+.v2-account-value { display: grid; justify-items: end; gap: 1px; font: 500 14px/1.25 var(--sans); }
+.v2-account-value .usd { color: var(--mute); font: 400 11.5px/1.3 var(--sans); }
+.v2-account-list > li[data-zero] .v2-account-value { color: var(--mute); font-weight: 400; }
+/* the wallet reading a long run of blocks: a hairline under the heading fills as it goes (named by its parent too: the rule for the head's own block, above,
+   would otherwise place it) */
+.v2-account-head > .acct-scan { grid-column: 1 / -1; grid-row: 3; height: 2px; margin-top: 10px; border-radius: 2px; background: var(--hair); overflow: hidden; }
+.acct-scan > i { display: block; height: 100%; border-radius: 2px; background: var(--ink); transition: width .12s linear; }
+
+/* ---- a pending action: a raised plate under the button, its title first, the steps spread across it ---- */
+.v2-progress-card { gap: 9px; margin-top: 4px; padding: 14px 14px 13px; border-color: var(--hair-2); border-radius: 14px; background: var(--raise); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent); }
+.v2-progress-title { font: 500 14px/1.3 var(--sans); }
+.v2-progress-what { margin-top: -5px; color: var(--mute); font-size: 12.5px; }
+.v2-progress-track { height: 4px; margin: 2px 0 1px; }
+.v2-steps { justify-content: space-between; gap: 3px 10px; font: 11.5px/1.4 var(--sans); }
+.v2-steps li[aria-current="step"], .v2-steps li[data-stopped] { font-weight: 500; }
+.v2-progress-detail { font-size: 12.5px; line-height: 1.5; }
+.v2-force-copy { font-size: 11.5px; line-height: 1.5; }
+.v2-progress-card .v2-link, .v2-waiting .v2-link { font: 500 12.5px/1.3 var(--sans); }
+.v2-waiting li { padding: 4px 12px; border-radius: 12px; font: 12px/1.45 var(--sans); }
+.v2-status { padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; }
+/* ---- withdrawing as another coin: the choice and its price sit above the fee line and the button under it, as on Deposit ---- */
+#card #p-out:not([hidden]) { display: contents; }
+#card #p-out > * { grid-column: 1 / -1; min-width: 0; margin: 0; }
+#card #p-out > [data-out-wait]:empty { display: none; }
+#card .out-chips { margin: 0; }
+body[data-out-on="1"] #card :is(.out-go, [data-out-wait]) { order: 1; }
+body[data-out-on="1"] #card .v2-fee ~ * { order: 2; }
+/* the amount: its frame carries the focus ring, so the field inside it draws none of its own */
+.v2-amount input:focus-visible { box-shadow: none; outline: 0; }

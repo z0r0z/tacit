@@ -17,6 +17,7 @@
 //
 // A copy is one of:
 //   over    a list of the states in which the flow is over (class 'end'), so nothing steps it, counts it or holds for it
+//   under   a list of the states in which it is not over (open and held)
 //   words   a table with an entry for every state, so no state is shown as its bare name
 //   same    lists or tables that must hold the same entries as each other
 // and is found in its file by `name` (a `const NAME = [...]`, `new Set([...])` or `{...}`), or by `at` (a pattern whose
@@ -35,12 +36,11 @@ export const FLOWS = {
       done: 'end', refunded: 'end', 'counter-took': 'end', aborted: 'end',
     },
     copies: [
-      { kind: 'over', file: 'dapp/fastbridge-client.js', name: 'TERMINAL' },
+      { kind: 'over', file: 'dapp/fastbridge-bl.js', name: 'BL_ENDED' },      // (the list itself: fastbridge-client.js and fastbridge-pair.js import it)
       { kind: 'words', file: 'dapp/fastbridge-client.js', name: 'SAYS' },
       { kind: 'over', file: 'dapp/fast/ui.js', name: 'DONE_PHASES' },
       { kind: 'over', file: 'dapp/front/main.js', at: /if \(!\[([^\]]+)\]\.includes\(r\?\.phase\) \|\| JRN\.get\(`fast:/ },
-      { kind: 'over', file: 'dapp/fastbridge-pair.js', name: 'FWD_END' },
-      { kind: 'over', file: 'dapp/fastbridge-pair.js', name: 'TERMINAL_COINS' },
+      { kind: 'over', file: 'dapp/front/main.js', at: /if \(k && k\.startsWith\(p\) && !\[([^\]]+)\]\.includes\(JSON\.parse/ },      // (the tETH way back to Ethereum, tacit-fastbridge-teth-v1: the same machine)
       { kind: 'words', file: 'dapp/fastbridge-pair.js', name: 'FWD_SAYS' },
       { kind: 'over', file: 'dapp/burndep-ux.js', name: 'FAST_ENDED' },      // (the regular bridge's own reading of these records: whose notes it may take)
       { kind: 'over', file: 'dapp/fastbridge-reverse-provider.js', name: 'TERMINAL',
@@ -56,11 +56,9 @@ export const FLOWS = {
       done: 'end', refunded: 'end', aborted: 'end', lost: 'end',
     },
     copies: [
-      { kind: 'over', file: 'dapp/fastbridge-reverse-client.js', name: 'TERMINAL' },
+      { kind: 'over', file: 'dapp/fastbridge-el.js', name: 'EL_ENDED' },      // (the list itself: fastbridge-reverse-client.js, fastbridge-pair.js and fastbridge-provider.js import it)
       { kind: 'words', file: 'dapp/fastbridge-reverse-client.js', name: 'SAYS' },
-      { kind: 'over', file: 'dapp/fastbridge-pair.js', name: 'REV_END' },
       { kind: 'words', file: 'dapp/fastbridge-pair.js', name: 'REV_SAYS' },
-      { kind: 'over', file: 'dapp/fastbridge-provider.js', name: 'TERMINAL', also: { rejected: 'no module writes this phase' } },
       { kind: 'over', file: 'dapp/fast/wire.js', name: 'TERMINAL', also: { rejected: 'no module writes this phase' } },
       { kind: 'over', file: 'dapp/fast/app.js', name: 'ENDED', also: { rejected: 'no module writes this phase' } },
     ],
@@ -105,6 +103,59 @@ export const FLOWS = {
       { kind: 'words', file: 'dapp/bridge/track.js', name: 'OUT_AT', not: { minted: 'has no step of its own: the row says it arrived' } },
     ],
   },
+  // ── a swap that waits in the pool and finishes later ──
+  'swap-later': {
+    what: 'A swap that waits in the pool and is finished later, from the swap card.',
+    owner: 'dapp/swap/later.js', field: 'state', wrote: [{ at: /\bplan\.state = ([^;]+);/g }, { at: /\bstate: ('[a-z]+')/g }], kept: 'localStorage tacit-swap-later-v1',
+    states: {
+      depositing: 'open', waiting: 'open', swapping: 'open', unsure: 'open', shielding: 'open',
+      held: 'held',
+      done: 'end', stopped: 'end',
+    },
+    copies: [
+      { kind: 'over', file: 'dapp/swap/later.js', name: 'LATER_OVER' },
+      { kind: 'words', file: 'dapp/swap/card.js', name: 'LATER_CHIP' },
+    ],
+  },
+  // ── a payment in BTC taken out of the pool (/pay/) ──
+  'pool-payment': {
+    what: 'A payment in BTC made from a private TAC balance: taken out of the pool, listed for sale, paid by its buyer.',
+    owner: 'dapp/pay/index.html', field: 'state', wrote: [{ at: /\bp(?:atch|ut)PoolJobs?\(([^\n]+)/g }], kept: 'localStorage tacit-pay-poolpay-v1:<pub>',
+    states: { posting: 'open', out: 'open', ready: 'open', listed: 'open', unsold: 'held', paid: 'end', gone: 'end' },
+    copies: [
+      { kind: 'words', file: 'dapp/pay/index.html', name: 'POOL_SAY', not: { gone: 'the row says why it stopped (j.why)' } },
+      { kind: 'over', file: 'dapp/pay/index.html', at: /\[([^\]]+)\]\.includes\(j\.state\) \? html`<button class="link" type="button" data-pool-done/ },
+      { kind: 'over', file: 'dapp/pay/index.html', at: /poolJobs\(pub\)\.filter\(\(j\) => !\[([^\]]+)\]\.includes\(j\.state\)\)/, also: { unsold: 'nothing steps it until the holder lists it again' } },
+    ],
+  },
+  // ── Starfish: a deposit, send or withdrawal in the card's list ──
+  'starfish-row': {
+    what: 'A Starfish deposit, send or withdrawal, as the card lists it. The wallet lays some states over a row as it is drawn (`standing`); those are not stored.',
+    owner: 'dapp/starfish/wallet/activity.js', field: 'state', kept: 'localStorage tacit-v2-activity:<address>',
+    wrote: [{ at: /\bstate: ([^,}\n]+)/g }, { at: /\bstate = ([^;\n]+);/g }, { file: 'dapp/starfish/wallet/starfish-v2-wallet.js', at: /\{ \.\.\.r, state: ([^,}]+)/g }],
+    states: {
+      open: 'open', sent: 'open', waiting: 'open', restarting: 'open', resending: 'open', stalled: 'open',
+      held: 'held', reclaimable: 'held',
+      landed: 'end', refused: 'end', failed: 'end', superseded: 'end', notmade: 'end',
+    },
+    copies: [
+      { kind: 'same', as: 'open', file: 'dapp/starfish/wallet/activity.js', name: 'OPEN' },      // (what counts as arriving or leaving)
+      { kind: 'under', file: 'dapp/starfish/card.js', name: 'KEPT_ROWS' },
+      { kind: 'over', file: 'dapp/starfish/card.js', name: 'ENDED', not: { landed: 'its bar says Done', notmade: 'said calmly, in CALM' } },
+      { kind: 'words', file: 'dapp/starfish/card.js', name: 'CALM', not: { ...Object.fromEntries(['open', 'sent', 'waiting', 'landed'].map((s) => [s, 'its progress bar says it'])), ...Object.fromEntries(['refused', 'failed', 'superseded'].map((s) => [s, 'said in ENDED'])) } },
+    ],
+  },
+  // ── the activity list ──
+  'activity': {
+    what: 'An item of the activity list. Which states end it depends on its kind (ENDS in the owner); here `end` means it ends some kind.',
+    owner: 'dapp/activity.js', field: 'status', wrote: [{ at: /\bstatus: ('[a-z]+')/g }, { file: 'dapp/confidential-relay.js', at: /\bstatus: ('proven'|'proving')/g }], kept: 'localStorage tacit-lite-activity-v1',
+    states: { pending: 'open', proving: 'open', open: 'open', sending: 'open', proven: 'end', settled: 'end', confirmed: 'end', failed: 'end', unknown: 'end', stale: 'end' },
+    copies: [
+      { kind: 'words', file: 'dapp/activity.js', name: 'RANK' },
+      { kind: 'over', file: 'dapp/activity-preview.js', name: 'statuses' },
+      { kind: 'words', file: 'dapp/vault/mine.js', name: 'JOB_SAYS', not: Object.fromEntries(['settled', 'confirmed', 'failed', 'unknown', 'stale'].map((s) => [s, 'the press that started it says how it ended'])) },
+    ],
+  },
 };
 
 // A key the browser keeps a flow's records under, written out in more than one file. A page that renamed its own copy alone
@@ -112,5 +163,7 @@ export const FLOWS = {
 export const KEYS = [
   { key: 'tacit-lite-bridge-plan-v1', what: 'what a bridge does once it has arrived (stay private, go public, go to the Tacit chain)', files: ['dapp/bridge/track.js', 'dapp/bridge-in.js', 'dapp/chrome.js'] },   // (track.js and bridge-in.js import nothing, so each says it; chrome.js is not a module)
   { key: 'tacit-burndep-bridge-v1', what: 'the bridges from Bitcoin', files: ['dapp/burndep-ux.js', 'dapp/chrome.js', 'dapp/bridge/track.js', 'dapp/confidential-pool-ux.js'] },
+  { key: 'tacit-lite-activity-v1', what: 'the activity list', files: ['dapp/activity.js', 'dapp/chrome.js'] },
+  { key: 'tacit-stage-recipes-v1', what: 'deposits made in stages', files: ['dapp/confidential-stage.js', 'dapp/swap/card.js'] },
   { key: 'tacit-swap-later-v1', what: 'swaps that finish later', files: ['dapp/swap/later.js', 'dapp/swap/card.js'] },
 ];

@@ -8,6 +8,8 @@ Design notes: what a useful node is, how probes judge it, and what the pages may
 - **Registry.** An operator signs an ad (`dapp/nodes-list.js` `signAd`, or `node tools/nodes-ad.mjs`) with its own key and posts it to `POST /nodes/ad`.
   Endpoints must be https names (no addresses, no ports but 443 and 8443), must answer a plain read from the site's origin (CORS) and be Ethereum
   mainnet / an esplora, and must not resolve to a private address (checked at connect time). One operator per endpoint. Ads last at most 30 days.
+  To earn points (and to hold the endpoint against any other ad), serve the operator key that signs the ad as plain text at
+  `https://<host>/.well-known/tacit-node.txt`; it is read each time an ad is posted.
 - **Probes** (`src/probes.mjs`), a few an hour at random times, in the wire format the pages use. The right answer is what two sources share, our
   node counting as one; no agreement is no verdict, never a mark against the operator.
   Ethereum: head and the block hash 12 deep against the references' (freshness), random block and receipt, random 5,000 / 9,999-block windows of

@@ -1,6 +1,6 @@
-// The order board for TacitShop's private buys (contracts/src/TacitShop.sol, dapp/shop/cards-app.js). A buyer paying from a shielded balance pays an order's box
-// from the pool (or the Tacit chain) and posts { listing, sig, order } here; the settle relay reads the board, sends `fill` once the box holds the price (or
-// `refund` once the order can no longer fill), and the order leaves the board when the chain shows its box empty. It holds no secret: the listing is signed by
+// The order board for the private buys of both shops (contracts/src/TacitShop.sol and TacitShopV2.sol, dapp/shop/cards-app.js). A buyer paying from a shielded balance pays an order's box
+// from the pool (or the Tacit chain, or Starfish) and posts { listing, sig, order } here; the settle relay reads the board, sends `fill` once the box holds the price (or
+// `refund` once the order can no longer fill), and the order leaves the board when the chain shows it finished (orderFinished). It holds no secret: the listing is signed by
 // its seller, and an order only says which box pays for which card and where it goes, which `fill` makes public anyway. The shop is the authority: the relay
 // simulates before it sends.
 //
@@ -20,13 +20,21 @@ const b32 = (h) => hexToBytes(h.slice(2));
 const lc = (x) => String(x).toLowerCase();
 
 const LISTING_TYPEHASH = k(enc('Listing(address collection,uint256 tokenId,address seller,uint256 priceTac,uint256 priceEth,bytes32 tacCommit,bytes32 ethCommit,address payTo,uint64 expiry,uint256 nonce)'));
+// The royalty shop's listing (contracts/src/TacitShopV2.sol) says two more things, the fee rate and the royalty share the sale pays, and is signed under that shop's own domain (version 2).
+// Which shop an entry is for is read off its listing; the order and its box are the same at both.
+const LISTING_V2_TYPEHASH = k(enc('Listing(address collection,uint256 tokenId,address seller,uint256 priceTac,uint256 priceEth,bytes32 tacCommit,bytes32 ethCommit,address payTo,uint64 expiry,uint256 nonce,uint16 feeBps,uint16 royaltyBps)'));
+export const isRoyaltyListing = (l) => l?.royaltyBps != null;
+// Whether an order is finished, by what the chain shows of its box: empty, and either taken from already (a fill or a refund made the box's contract) or past its
+// deadline. An empty box never taken from is not finished just because its listing has ended: a payment already on its way (a Starfish block takes minutes) can
+// still land in it, and only an order still on the board is paid back by the relay.
+export const orderFinished = ({ empty, collected, deadline }, now) => !!empty && (!!collected || Number(deadline) < now);
 const DOMAIN_TYPEHASH = k(enc('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'));
 
-// The listing's id, as the shop computes it (its EIP-712 digest under the shop's domain).
+// The listing's id, as its shop computes it (its EIP-712 digest under the shop's domain).
 export function listingId(l, shop, chainId = 1) {
-  const domain = k(DOMAIN_TYPEHASH, k(enc('TacitShop')), k(enc('1')), word(chainId), addrWord(shop));
-  const struct = k(LISTING_TYPEHASH, addrWord(l.collection), word(l.tokenId), addrWord(l.seller), word(l.priceTac), word(l.priceEth), b32(l.tacCommit), b32(l.ethCommit),
-    addrWord(l.payTo), word(l.expiry), word(l.nonce));
+  const v2 = isRoyaltyListing(l), domain = k(DOMAIN_TYPEHASH, k(enc('TacitShop')), k(enc(v2 ? '2' : '1')), word(chainId), addrWord(shop));
+  const struct = k(v2 ? LISTING_V2_TYPEHASH : LISTING_TYPEHASH, addrWord(l.collection), word(l.tokenId), addrWord(l.seller), word(l.priceTac), word(l.priceEth), b32(l.tacCommit), b32(l.ethCommit),
+    addrWord(l.payTo), word(l.expiry), word(l.nonce), ...(v2 ? [word(l.feeBps), word(l.royaltyBps)] : []));
   return '0x' + bytesToHex(k(Uint8Array.of(0x19, 0x01), domain, struct));
 }
 // The order's key: keccak256(abi.encode(order)), the salt of its box.
@@ -35,20 +43,23 @@ export function orderKey(o) {
 }
 
 // What is wrong with a posted entry, or null. Only the shape and what costs nothing to check: the shop decides the rest when the relay simulates.
-export function checkShopEntry(x, { shop, chainId = 1, now = Math.floor(Date.now() / 1000), cfg = SHOP_BOARD } = {}) {
+export function checkShopEntry(x, { shop: first, shopV2 = null, chainId = 1, now = Math.floor(Date.now() / 1000), cfg = SHOP_BOARD } = {}) {
   if (!x || typeof x !== 'object') return 'no entry';
   const { listing: l, sig, order: o } = x;
   if (!l || typeof l !== 'object' || !o || typeof o !== 'object') return 'a listing and an order are required';
   for (const f of ['collection', 'seller', 'payTo']) if (!A.test(String(l[f] ?? ''))) return `listing.${f} is not an address`;
   for (const f of ['tokenId', 'priceTac', 'priceEth', 'expiry', 'nonce']) if (!NUM.test(String(l[f] ?? ''))) return `listing.${f} is not a number`;
   for (const f of ['tacCommit', 'ethCommit']) if (!H.test(String(l[f] ?? ''))) return `listing.${f} is not 32 bytes`;
+  if (isRoyaltyListing(l)) for (const f of ['feeBps', 'royaltyBps']) if (!/^\d{1,5}$/.test(String(l[f] ?? '')) || Number(l[f]) > 10000) return `listing.${f} is not a rate`;
+  const shop = isRoyaltyListing(l) ? shopV2 : first;
+  if (!shop) return 'the shop this listing is for takes no private orders here';
   if (!SIG.test(String(sig ?? ''))) return 'the signature is not one';
   for (const f of ['recipient', 'refundTo']) if (!A.test(String(o[f] ?? ''))) return `order.${f} is not an address`;
   for (const f of ['listing', 'refundCommit']) if (!H.test(String(o[f] ?? ''))) return `order.${f} is not 32 bytes`;
   for (const f of ['pay', 'deadline']) if (!NUM.test(String(o[f] ?? ''))) return `order.${f} is not a number`;
   if (typeof o.eth !== 'boolean') return 'order.eth must be true or false';
   if (/^0x0{40}$/i.test(o.recipient) || /^0x0{40}$/i.test(o.refundTo)) return 'the order names no address';
-  if (lc(o.recipient) === lc(shop) || lc(o.refundTo) === lc(shop)) return 'the order cannot pay the shop';
+  for (const s of [first, shopV2]) if (s && (lc(o.recipient) === lc(s) || lc(o.refundTo) === lc(s))) return 'the order cannot pay the shop';
   const price = BigInt(o.eth ? l.priceEth : l.priceTac);
   if (price === 0n || BigInt(o.pay) !== price) return 'the order does not pay the listing\'s price';
   if (lc(o.listing) !== listingId(l, shop, chainId)) return 'the order is not for this listing';
@@ -69,7 +80,7 @@ export async function sellerSigned(seller, id, sig, contractSig = null) {
 }
 
 // `contractSig(seller, id, sig)`, when given, reads a seller contract's ERC-1271 answer (true, false, or null when the chain could not be read).
-export function makeShopBoard({ kv, shop, chainId = 1, cfg = SHOP_BOARD, now = () => Math.floor(Date.now() / 1000), contractSig = null } = {}) {
+export function makeShopBoard({ kv, shop, shopV2 = null, chainId = 1, cfg = SHOP_BOARD, now = () => Math.floor(Date.now() / 1000), contractSig = null } = {}) {
   const readIndex = async () => { const s = await kv.get('shop:index'); try { return JSON.parse(s || '[]') || []; } catch { return []; } };
   // the posting client's tag is kept only while its order can still fill (it limits how many live orders one client has); after the deadline it is dropped, so
   // what the board keeps for a refund cannot group one client's orders together
@@ -78,7 +89,7 @@ export function makeShopBoard({ kv, shop, chainId = 1, cfg = SHOP_BOARD, now = (
   return {
     // `client` is the posting client's keyed tag (never an address)
     async post(x, { client = null } = {}) {
-      const why = checkShopEntry(x, { shop, chainId, now: now(), cfg });
+      const why = checkShopEntry(x, { shop, shopV2, chainId, now: now(), cfg });
       if (why) return { ok: false, error: why };
       const signed = await sellerSigned(x.listing.seller, lc(x.order.listing), x.sig, contractSig);
       if (signed === null) return { ok: false, error: 'the seller\'s signature could not be checked, try again' };
@@ -88,8 +99,8 @@ export function makeShopBoard({ kv, shop, chainId = 1, cfg = SHOP_BOARD, now = (
       // only the entry's own fields are kept, every number as a decimal string
       const L = x.listing, O = x.order, s = (v) => BigInt(v).toString();
       const stored = JSON.stringify({
-        listing: { collection: lc(L.collection), tokenId: s(L.tokenId), seller: lc(L.seller), priceTac: s(L.priceTac), priceEth: s(L.priceEth), tacCommit: lc(L.tacCommit), ethCommit: lc(L.ethCommit), payTo: lc(L.payTo), expiry: s(L.expiry), nonce: s(L.nonce) },
-        sig: lc(x.sig),
+        listing: { collection: lc(L.collection), tokenId: s(L.tokenId), seller: lc(L.seller), priceTac: s(L.priceTac), priceEth: s(L.priceEth), tacCommit: lc(L.tacCommit), ethCommit: lc(L.ethCommit), payTo: lc(L.payTo), expiry: s(L.expiry), nonce: s(L.nonce), ...(isRoyaltyListing(L) ? { feeBps: s(L.feeBps), royaltyBps: s(L.royaltyBps) } : {}) },
+        sig: lc(x.sig), shop: lc(isRoyaltyListing(L) ? shopV2 : shop),
         order: { listing: lc(O.listing), recipient: lc(O.recipient), eth: O.eth, pay: s(O.pay), refundCommit: lc(O.refundCommit), refundTo: lc(O.refundTo), deadline: s(O.deadline) },
       });
       let res = null;

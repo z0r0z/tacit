@@ -18,13 +18,13 @@ const SRC = [
   cut('const within = ', 'const connect = makeConnect(', 'the reads'),
   cut('function tac(wei', 'const day = (sec)', 'tac()'),
   cut('const kept = new Map();', 'function identify(raw)', 'keep()'),
-  cut('const claimedOn = ', 'const capNow', 'claimedOn'),
+  cut('const claimedOn = ', 'const readAirdrop = ', 'claimedOn and season 1\'s read'),
   cut('// ── Season 2 ──', '// ── end Season 2 ──', 'the season 2 block'),
   cut('const figure = ', 'const sendTo = ', 'figure, lone and claimUi'),
   cut('const word = (n)', 'const txLink', 'word()'),
   cut('async function pointsTx(', 'let claiming = false;', 'pointsTx'),
 ].join('\n');
-const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, START2, DAYS2, POT2_DAY, kept, keep, claimedOn, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get };';
+const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, START2, DAYS2, POT2_DAY, kept, keep, claimedOn, readPoints, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get, day2, settle2, clock2, todayKv2, claimUi, seen: (f) => { asSeen = true; try { return f(); } finally { asSeen = false; } } };';
 
 let w, buttons;
 beforeEach(() => { w = world(); buttons = true; });
@@ -51,7 +51,7 @@ test('season 2 has nothing yet: no answer is not remembered, an empty answer is 
     m.kept.clear(); w.s2.claim = spec;
     assert.equal(await m.readSeason2(USER), null, `${JSON.stringify(spec)}: no answer`);
     assert.equal(m.kept.size, 0, 'and it is not kept, so the next look asks again');
-    assert.match(norm(m.season2Row(null, USER)), /^<div class="rw none"><h3>Points, season 2<\/h3><p class="st mute">Season 2 starts December 22<\/p><\/div>$/);
+    assert.match(norm(m.season2Row(null, USER)), /^<div class="rw none"><h3>Season 2<\/h3><p class="st mute">Season 2 starts December 22<\/p><\/div>$/);
   }
   for (const body of [{}, { distributor: null, cumulativeAmount: '0', claimedWei: '0', unclaimedWei: '0', proof: null }, [], 'x', 5]) {
     m.kept.clear(); w.s2.claim = { body };
@@ -60,19 +60,24 @@ test('season 2 has nothing yet: no answer is not remembered, an empty answer is 
     assert.match(m.season2Row(s, USER), /Season 2 starts December 22/);
     assert.doesNotMatch(m.season2Row(s, USER), /button|warn|could not|error/i);
   }
-  assert.deepEqual([...w.calls, ...w.reads], [], 'nothing was read from the chain for any of it');
+  // (the chain is asked at once, beside the service and not after it: what season 2's own distributor has paid this account, and nothing else)
+  assert.deepEqual(w.calls, [], 'no other chain read for any of it');
+  assert.ok(w.reads.length > 0 && w.reads.every((r) => r.to === D2 && r.data === `0xc884ef83${USER.slice(2).padStart(64, '0')}`), 'only claimed(account) on season 2\'s distributor');
 });
 
-test('season 2 before and after its first day: the neutral line says when it starts, and from the first day a quiet "points are still being counted", with a total of 0 once the service answers', async () => {
+test('season 2 before and after its first day: the neutral line says when it starts, and from the first day a quiet "points are still being counted"; once the service answers, "Nothing earned yet", or a total of 0 with what is earning', async () => {
   const m = mod();
   const before = Date.parse('2026-12-21T23:59:59Z'), first = Date.parse('2026-12-22T00:00:00Z');
   w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };                                  // the service is up, names its distributor, has nothing published yet
   const zero = await m.readSeason2(USER);
-  assert.deepEqual(zero, { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false, extra: null });      // (extra: what the wallet does today; the fake world has no service for it)
-  for (const s of [null, { state: 'off' }, zero]) assert.equal(norm(m.season2Row(s, USER, before)), '<div class="rw none"><h3>Points, season 2</h3><p class="st mute">Season 2 starts December 22</p></div>', 'before the first day: when it starts');
-  for (const s of [null, { state: 'off' }]) assert.equal(norm(m.season2Row(s, USER, first)), '<div class="rw none"><h3>Points, season 2</h3><p class="st mute">Season 2 has started. Points are still being counted.</p></div>', 'from the first day, with no answer');
-  const html = norm(m.season2Row(zero, USER, first));
-  assert.match(html, /^<div class="rw"><h3>Points, season 2<\/h3><p class="fig num"><span class="cu" data-to="0" data-text="0">0<\/span><small>TAC<\/small><\/p><p class="st mute">Day 1 of 90 · today’s points are claimable in 25 h \(00:30 UTC\)<\/p><\/div>$/);   // from the first day, with the service answering: when the day settles
+  assert.deepEqual(zero, { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
+  for (const s of [null, { state: 'off' }, zero]) assert.equal(norm(m.season2Row(s, USER, before)), '<div class="rw none"><h3>Season 2</h3><p class="st mute">Season 2 starts December 22</p></div>', 'before the first day: when it starts');
+  for (const s of [null, { state: 'off' }]) assert.equal(norm(m.season2Row(s, USER, first)), '<div class="rw none"><h3>Season 2</h3><p class="st mute">Season 2 has started. Points are still being counted.</p></div>', 'from the first day, with no answer');
+  // from the first day, with the service answering and nothing earning: one quiet line under the season's day
+  assert.equal(norm(m.season2Row(zero, USER, first)), '<div class="rw none s2"><h3>Season 2<span class="tag on">Day 1 of 90</span></h3><p class="st mute">Nothing earned yet</p></div>');
+  // and with something earning: a total of 0, when the day settles, and what is earning
+  const html = norm(m.season2Row(zero, USER, first, { sf: { points: 2, unlocking: 30, perDay: 0.5 }, pool: null, wei: 0n }));
+  assert.match(html, /^<div class="rw s2"><h3>Season 2<span class="tag on">Day 1 of 90<\/span><\/h3><p class="fig num"><span class="cu" data-to="0" data-text="0">0<\/span><small>TAC<\/small><\/p><p class="st mute clock">Today’s TAC is claimable in 25 h \(00:30 UTC\)<\/p><div class="x"><p class="xh">Earning now<\/p><dl class="kv"><div><dt>Starfish points<\/dt><dd class="num">2\.0 unlocked · 30\.0 unlocking · ≈ 0\.50 TAC a day<\/dd><\/div><\/dl><\/div><\/div>$/);
   assert.doesNotMatch(html, /button|<a |warn|could not|error|unavailable|starts December/i);
   assert.equal(m.owed2(zero), 0n); assert.equal(m.claimed2(zero), 0n);
   const wrong = norm(m.season2Row({ state: 'wrong' }, USER, first));
@@ -94,15 +99,15 @@ test('season 2 with a proof: its earned total, what its own distributor says is 
   const m = mod();
   w.s2.claim = live(); w.claimed[D2_LC] = { [USER]: 2n * E18 };                       // the service says 1 TAC claimed; the chain, 2
   const s = await m.readSeason2(USER);
-  assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 2n * E18, owed: 5n * E18, unread: false, extra: null }, 'the chain\'s word is taken over the service\'s');
+  assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 2n * E18, owed: 5n * E18, unread: false }, 'the chain\'s word is taken over the service\'s');
   const reads = w.log.filter((r) => r.url.includes('/claim/')).map((r) => r.url);
-  assert.deepEqual(reads, [`${API}/s2/claim/${USER}`], 'one read, of season 2\'s own service');
+  assert.deepEqual(reads, [`${API}/s2/claim/${USER}?chain=0`], 'one read, of season 2\'s own service, for the proof without the service\'s read of the chain');
   assert.ok(w.log.every((r) => r.init.credentials === 'omit' && r.init.headers === undefined && r.init.method === undefined), 'a plain GET: no cookies, no custom headers');
-  const html = norm(m.season2Row(s, USER));
-  assert.match(html, /<h3>Points, season 2<\/h3>/);
-  assert.match(html, /Earned from finished days<\/dt><dd class="num">7 TAC/);
-  assert.match(html, /Claimed<\/dt><dd class="num">2 TAC/);
-  assert.match(html, /To claim<\/dt><dd class="num">5 TAC/);
+  const html = norm(m.season2Row(s, USER, Date.parse('2026-12-24T12:00:00Z')));
+  assert.match(html, /^<div class="rw s2"><h3>Season 2<span class="tag on">Day 3 of 90<\/span><\/h3><p class="fig num"><span class="cu" data-to="5" data-text="5">5<\/span><small>TAC<\/small><\/p>/, 'the figure is what is left to claim');
+  assert.match(html, /<p class="st mute clock">Today’s TAC is claimable in 13 h \(00:30 UTC\)<\/p>/);
+  assert.match(html, /<p class="st mute">7 TAC earned · 2 TAC claimed · 5 TAC to claim<\/p>/);
+  assert.doesNotMatch(html, /Earning now/, 'nothing is said of today when nothing was read of it');
   assert.match(html, new RegExp(`<button class="act" type="button" data-claim="points2" data-addr="${USER}" data-amt="5" data-wei="${5n * E18}">Claim 5 TAC</button>`));
 });
 
@@ -117,11 +122,23 @@ test('the claimed(address) read goes to the season\'s own distributor, never the
   assert.equal((await m.readSeason2(USER)).owed, 0n, 'fully paid by its own distributor: nothing left, however much season 1 paid');
 });
 
-test('an account with nothing earned in season 2 costs no chain read', async () => {
+test('an account with nothing earned in season 2: the one chain read is not waited for, and a chain that fails is not "unavailable"', async () => {
   const m = mod();
-  w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };
-  assert.deepEqual(await m.readSeason2(USER), { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false, extra: null });
+  w.s2.claim = { body: claimBody(D2, 0n, 0n, null) }; w.claimedFails = true;
+  assert.deepEqual(await m.readSeason2(USER), { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
   assert.equal(m.season2Row(await m.readSeason2(USER), USER).includes('data-claim'), false);
+  assert.equal(w.reads.length, 1, 'kept: the second look asked nothing again');
+});
+
+test('the chain is asked beside season 2\'s service, not after it: the read is out before the service has answered', async () => {
+  const m = mod();
+  const d = defer(); w.s2.claim = { defer: d }; w.claimed[D2_LC] = { [USER]: 3n * E18 };
+  const reading = m.readSeason2(USER);
+  await sleep(0);
+  assert.deepEqual(w.reads.map((r) => r.to), [D2], 'claimed(account) is already asked of season 2\'s distributor');
+  d.resolve(live());
+  assert.deepEqual(await reading, { state: 'live', earned: 7n * E18, claimed: 3n * E18, owed: 4n * E18, unread: false });
+  assert.equal(w.reads.length, 1, 'and it is asked once');
 });
 
 test('when the chain cannot be read, season 2 says "unavailable" and offers to check again, not a claim', async () => {
@@ -129,9 +146,59 @@ test('when the chain cannot be read, season 2 says "unavailable" and offers to c
   w.s2.claim = live(); w.claimedFails = true;
   const s = await m.readSeason2(USER);
   assert.equal(s.unread, true); assert.equal(s.owed, 6n * E18, 'it falls back to the service\'s own claimed figure');
+  assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`, `${API}/s2/claim/${USER}`], 'which is asked for only now that the chain did not answer here');
   const html = norm(m.season2Row(s, USER));
-  assert.match(html, /To claim<\/dt><dd class="num">unavailable/);
+  assert.match(html, /<p class="st mute">7 TAC earned · what is left to claim is unavailable right now<\/p>/);
   assert.match(html, /data-again="2">Check again<\/button>/); assert.doesNotMatch(html, /data-claim/);
+});
+
+test('the proof is asked for without the service\'s read of the chain: the same numbers from a service that knows the flag and one that does not', async () => {
+  for (const flagIgnored of [false, true]) {
+    w.restore(); w = world(); w.flagIgnored = flagIgnored;
+    const m2 = mod();
+    w.s2.claim = live(); w.claimed[D2_LC] = { [USER]: 3n * E18 };                     // the service would say 1 TAC claimed; the chain says 3
+    assert.deepEqual(await m2.readSeason2(USER), { state: 'live', earned: 7n * E18, claimed: 3n * E18, owed: 4n * E18, unread: false }, `flag ignored ${flagIgnored}: the chain's word`);
+    assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`], 'one read of the service, none for its reading of the chain');
+    // the chain down here: the service's reading is asked for, once, and only for an address with something earned
+    m2.kept.clear(); w.log.length = 0; w.claimedFails = true;
+    assert.deepEqual(await m2.readSeason2(USER), { state: 'live', earned: 7n * E18, claimed: 1n * E18, owed: 6n * E18, unread: true });
+    assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`, `${API}/s2/claim/${USER}`]);
+    m2.kept.clear(); w.log.length = 0; w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };
+    assert.deepEqual(await m2.readSeason2(USER), { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
+    assert.equal(w.log.length, 1, 'nothing earned: nothing more to ask');
+    // and the service's reading failing too leaves what is shown at nothing claimed, still not offered to claim
+    m2.kept.clear(); w.log.length = 0; w.s2.claim = live();
+    const real = globalThis.fetch;
+    globalThis.fetch = (url, init) => (String(url).endsWith(`/s2/claim/${USER}`) ? Promise.reject(new Error('down')) : real(url, init));
+    const m3 = mod();
+    const s = await m3.readSeason2(USER);
+    globalThis.fetch = real;
+    assert.deepEqual(s, { state: 'live', earned: 7n * E18, claimed: 0n, owed: 7n * E18, unread: true });
+    assert.match(norm(m3.season2Row(s, USER)), /data-again="2">Check again<\/button>/); assert.doesNotMatch(m3.season2Row(s, USER), /data-claim/);
+    // the claim itself needs the proof and the amount alone
+    w.claimedFails = false; w.log.length = 0;
+    await m2.pointsTx(USER, m2.SEASON2);
+    assert.deepEqual(w.sent, [{ to: D2, data: claimData(7n * E18, [A, B]), from: USER }], 'the calldata is the proof and the published amount, whatever the answer says of what was claimed');
+  }
+});
+
+test('season 1 is read the same way: the proof without the service\'s read of the chain, and the service\'s reading only when the chain did not answer here', async () => {
+  for (const flagIgnored of [false, true]) {
+    w.restore(); w = world(); w.flagIgnored = flagIgnored;
+    const m = mod();
+    w.s1.points = { body: { points: 420 } }; w.s1.claim = { body: claimBody(D1, 9n * E18, 2n * E18, [ONE]) }; w.claimed[D1_LC] = { [USER]: 4n * E18 };   // the service would say 2 TAC claimed; the chain says 4
+    assert.deepEqual(await m.readPoints(USER), { points: 420, earned: 9n * E18, claimed: 4n * E18, owed: 5n * E18, unread: false }, `flag ignored ${flagIgnored}: the chain's word`);
+    assert.deepEqual(w.log.map((r) => r.url).sort(), [`${API}/claim/${USER}?chain=0`, `${API}/points/${USER}`], 'the service is asked for the points and the proof, not for its reading of the chain');
+    assert.deepEqual(w.reads.map((r) => r.to.toLowerCase()), [D1_LC], 'and the chain for what season 1\'s distributor paid');
+    m.kept.clear(); w.log.length = 0; w.claimedFails = true;
+    assert.deepEqual(await m.readPoints(USER), { points: 420, earned: 9n * E18, claimed: 2n * E18, owed: 7n * E18, unread: true }, 'the chain down here: the service\'s reading is what is shown, and nothing is offered to claim');
+    assert.deepEqual(w.log.map((r) => r.url).sort(), [`${API}/claim/${USER}`, `${API}/claim/${USER}?chain=0`, `${API}/points/${USER}`]);
+    m.kept.clear(); w.log.length = 0; w.s1.claim = { body: claimBody(D1, 0n, 0n, null) };
+    assert.deepEqual(await m.readPoints(USER), { points: 420, earned: 0n, claimed: 0n, owed: 0n, unread: false });
+    assert.equal(w.log.length, 2, 'nothing earned: nothing more to ask');
+    m.kept.clear(); w.s1.claim = { status: 502 };
+    assert.equal((await m.readPoints(USER)).error, true, 'no answer is a read that failed, as before');
+  }
 });
 
 test('a distributor that is not season 2\'s is not shown or claimed, whatever else it says', async () => {
@@ -165,7 +232,7 @@ test('the season 2 claim: its own service, its own proof, simulated, then sent t
   assert.equal(hash, w.eth.sendTx && '0x' + 'ab'.repeat(32));
   assert.deepEqual(w.sent, [{ to: D2, data, from: USER }]);
   assert.deepEqual(w.events, [['eth_call', D2, data], ['send', D2, data]], 'simulated first, then sent');
-  assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}`], 'only season 2\'s service was asked');
+  assert.deepEqual(w.log.map((r) => r.url), [`${API}/s2/claim/${USER}?chain=0`], 'only season 2\'s service was asked, for the proof alone');
   assert.ok(!data.includes(ONE.slice(2)), 'none of season 1\'s proof in it');
 });
 
@@ -176,7 +243,7 @@ test('the season 1 claim is what it was: the root of the API, its distributor, e
   const data = claimData(5n * E18, [ONE]);
   assert.deepEqual(w.sent, [{ to: D1, data, from: USER }]);
   assert.deepEqual(w.events, [['eth_call', D1, data], ['send', D1, data]]);
-  assert.deepEqual(w.log.map((r) => r.url), [`${API}/claim/${USER}`], 'season 1\'s service only');
+  assert.deepEqual(w.log.map((r) => r.url), [`${API}/claim/${USER}?chain=0`], 'season 1\'s service only');
   assert.ok(!data.includes(A.slice(2)) && !data.includes(B.slice(2)));
   // and, as before, it does not ask its service to name the distributor: the target is the page's own
   w.sent.length = 0; w.events.length = 0;
@@ -228,26 +295,64 @@ test('with no wallet to press with, season 2 shows its amounts and no claim', as
   w.s2.claim = live(); w.claimed[D2_LC] = { [USER]: 1n * E18 };
   buttons = false;
   const html = m.season2Row(await m.readSeason2(USER), USER);
-  assert.match(html, /To claim<\/dt><dd class="num">6 TAC/); assert.doesNotMatch(html, /data-claim|<a /);
+  assert.match(html, /data-text="6">6<\/span>/); assert.match(html, /7 TAC earned · 1 TAC claimed · 6 TAC to claim/); assert.doesNotMatch(html, /data-claim|<a |<button/);
 });
 
-test('the earn list\'s Points row: season 1\'s program line until it is over, season 2\'s days from its first day, and "ended" only after its last', () => {
+test('what this address is earning now: a line for each thing season 2 pays it for, dust left out, and shares under the minimum say so', () => {
   const m = mod();
-  const line = (c, now) => {
-    const el = { '#pts-f': {}, '#pts-s': {} }, realNow = Date.now;
+  assert.equal(m.todayKv2(null), ''); assert.equal(m.todayKv2({ sf: null, pool: null, wei: 0n }), '');
+  assert.equal(norm(m.todayKv2({ sf: { points: 10.3, unlocking: 46.8, perDay: 0.04 }, pool: null, wei: 0n })), '<div><dt>Starfish points</dt><dd class="num">10.3 unlocked · 46.8 unlocking · ≈ 0.04 TAC a day</dd></div>');
+  assert.equal(norm(m.todayKv2({ sf: { points: 1234.4, unlocking: 0, perDay: null }, pool: null, wei: 0n })), '<div><dt>Starfish points</dt><dd class="num">1,234 unlocked</dd></div>', 'nothing unlocking, and no rate read: neither is said');
+  assert.equal(norm(m.todayKv2({ sf: null, pool: { usd: 250, min: 20, perDay: 1.25 }, wei: 0n })), '<div><dt>TAC/ETH pool</dt><dd class="num">$250 of shares · ≈ 1.3 TAC a day</dd></div>');
+  assert.equal(norm(m.todayKv2({ sf: null, pool: { usd: 12.5, min: 20, perDay: null }, wei: 0n })), '<div><dt>TAC/ETH pool</dt><dd class="num">$12.5 of shares · under the $20 that earns</dd></div>');
+  assert.equal(m.todayKv2({ sf: null, pool: { usd: 0.4, min: 20, perDay: null }, wei: 0n }), '', 'shares worth under a dollar are dust: no line');
+  assert.equal(norm(m.todayKv2({ sf: null, pool: null, wei: 3n * E18 / 2n })), '<div><dt>.wei names</dt><dd class="num">≈ 1.5 TAC today so far</dd></div>');
+  const all = m.todayKv2({ sf: { points: 1, unlocking: 2, perDay: 3 }, pool: { usd: 100, min: 20, perDay: 2 }, wei: E18 });
+  assert.deepEqual([...all.matchAll(/<dt>([^<]+)<\/dt>/g)].map((x) => x[1]), ['Starfish points', 'TAC/ETH pool', '.wei names'], 'in that order');
+  assert.doesNotMatch(all, /<script|<a |<button/);
+});
+
+test('season 2\'s day and its settle clock: day 1 is 22 Dec, a day settles 30 minutes after midnight UTC', () => {
+  const m = mod();
+  const at = (t) => Date.parse(t);
+  assert.equal(m.day2(at('2026-12-21T23:59:59Z')), 0); assert.equal(m.day2(at('2026-12-22T00:00:00Z')), 1);
+  assert.equal(m.day2(at('2026-12-24T20:00:00Z')), 3); assert.equal(m.day2(at('2027-03-21T23:59:59Z')), 90); assert.equal(m.day2(at('2027-03-22T00:00:00Z')), 91);
+  assert.equal(m.settle2(at('2026-12-24T20:00:00Z')), at('2026-12-25T00:30:00Z'));
+  assert.equal(m.settle2(at('2026-12-25T00:10:00Z')), at('2026-12-26T00:30:00Z'), 'ten minutes into a day it is that day\'s settle that is waited for, not the one twenty minutes off');
+  assert.equal(m.clock2(at('2026-12-24T20:40:00Z')), 'Today’s TAC is claimable in 4 h (00:30 UTC)');   // (3 h 50 min: said to the nearest hour from an hour and a half out)
+  assert.equal(m.clock2(at('2026-12-24T23:45:00Z')), 'Today’s TAC is claimable in 45 min (00:30 UTC)');
+});
+
+test('the Earn list\'s heading: the season and its day, what all of it pays a day (the service\'s pots once read), each row\'s own pot, and "ended" only after the last day', () => {
+  const m = mod();
+  const line = (p, now) => {
+    const el = { '#pts-f': {}, '#pts-s': {}, '#pts-bar': { style: {} }, '#sf-f': {}, '#mine-f': {}, '#wei-f': {} }, realNow = Date.now;
     Date.now = () => Date.parse(now);
     try {
-      new Function('c', '$', 'tac', 'dot', 'START2', 'DAYS2', 'POT2_DAY', 'pot2', `${cut('function notePoints(c) {', '// Starfish V2 deposit points', 'notePoints')}\nnotePoints(c);`)(c, (s) => el[s], m.tac, (on) => (on ? '[on]' : '[off]'), m.START2, m.DAYS2, m.POT2_DAY, () => Promise.resolve(null));
+      new Function('p', '$', 'tac', 'dot', 'day2', 'DAYS2', 'POT2_DAY', 'SOON2', `${cut('function notePots(p) {', 'const noteTasks = ', 'notePots')}\nnotePots(p);`)(p, (s) => el[s], m.tac, (on) => (on ? '[on]' : '[off]'), m.day2, m.DAYS2, m.POT2_DAY, m.SOON2);
     } finally { Date.now = realNow; }
-    return `${el['#pts-f'].textContent}|${el['#pts-s'].innerHTML}`;
+    return `${el['#pts-s'].innerHTML}|${el['#pts-f'].textContent}|${el['#pts-bar'].style.width}|${el['#sf-f'].textContent},${el['#mine-f'].textContent},${el['#wei-f'].textContent}`;
   };
-  const s1Live = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 88, programDays: 90 }, s1Over = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 91, programDays: 90 };
-  assert.equal(line(s1Live, '2026-12-20T12:00:00Z'), '1,111|[on]Day 88 of 90 · split by points', 'season 1 running: its own line, as before');
-  assert.equal(line(s1Over, '2026-12-21T23:59:59Z'), '|[off]The program has ended', 'season 1 over, season 2 not yet started: as before');
-  assert.equal(line(s1Over, '2026-12-22T00:00:00Z'), '1,232|[on]Season 2 · Day 1 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s first day');
-  assert.equal(line(s1Over, '2027-03-21T23:59:59Z'), '1,232|[on]Season 2 · Day 90 of 90 · Starfish, proving, liquidity and .wei names', 'season 2\'s last day');
-  assert.equal(line(s1Over, '2027-03-22T00:00:00Z'), '|[off]The program has ended', 'after season 2\'s last day');
-  assert.equal(line({ program: null }, '2026-12-23T00:00:00Z'), 'undefined|undefined', 'no program from the service: nothing is touched');
+  assert.equal(line(null, '2026-12-21T23:59:59Z'), 'Season 2 starts December 22||0.0%|undefined,undefined,undefined', 'before its first day');
+  assert.equal(line(null, '2026-12-22T00:00:00Z'), '[on]Season 2 · Day 1 of 90|1,232 TAC a day|1.1%|undefined,undefined,undefined', 'the first day, before the service answers: the page\'s own figure, and no row is touched');
+  const pots = { total: 1000n * E18, parts: { starfish: 666n * E18, lp: 333n * E18, mine: 0n, wei: 1n * E18 } };
+  assert.equal(line(pots, '2026-12-24T20:00:00Z'), '[on]Season 2 · Day 3 of 90|1,000 TAC a day|3.3%|666,—,1', 'the service\'s pots, and a pot that pays nothing is a dash');
+  assert.equal(line(pots, '2027-03-21T23:59:59Z'), '[on]Season 2 · Day 90 of 90|1,000 TAC a day|100.0%|666,—,1', 'the last day');
+  assert.equal(line(pots, '2027-03-22T00:00:00Z'), '[off]Season 2 has ended||100.0%|666,—,1', 'after the last day');
+});
+
+test('a row drawn from what the browser saw last time carries no claim: its button only says it is checking', async () => {
+  const m = mod();
+  w.s2.claim = live();
+  const s = await m.readSeason2(USER);
+  const fresh = m.season2Row(s, USER), old = m.seen(() => m.season2Row(s, USER));
+  assert.match(fresh, /data-claim="points2"/);
+  assert.doesNotMatch(old, /data-claim|data-wei|data-addr|<a /);
+  assert.match(old, /<button class="act" type="button" disabled data-checking>Checking…<\/button>/);
+  assert.match(old, /data-text="7">7<\/span>/, 'the figure is shown');
+  buttons = false;
+  assert.doesNotMatch(m.seen(() => m.claimUi('points', 'Claim 1 TAC', USER, '/#points', '1', E18)), /href|data-claim/, 'nor a link to claim elsewhere');
+  assert.match(m.season2Row(s, USER), /data-text="7"/); assert.doesNotMatch(m.seen(() => m.season2Row(s, USER)), /Checking/, 'with no wallet there is no button at all');
 });
 
 // ── the total, and what the dot is told ──
@@ -381,19 +486,64 @@ test('both seasons: season 2 is sent only after season 1 confirmed, a failed sea
   assert.equal(half.btn.textContent, 'x'); assert.equal(half.btn.disabled, false);
 });
 
-// ── season 1's row once season 1 is over ──
-test('season 1\'s row: after its last day it says what happened to what was earned, and no longer shows a "today" that cannot pay', () => {
+// ── season 1's row, now that season 1 is over ──
+test('season 1\'s row: what is left to claim with a note that it does not expire, a quiet row when all of it is claimed, and no row for an address that was never in it', () => {
   const body = cut('const S1_NOTE =', 'let stakeOf = null;', 'season 1\'s note and row');
-  const build = (now) => new Function('START2', 'lone', 'figure', 'tac', 'esc', 'clockLine', 'claimUi', 'Date', `${body}\nreturn pointsRow;`)(
-    Date.UTC(2026, 11, 22), () => 'lone', () => '<fig>', (v) => String(v / E18), (s) => s, () => '', () => '<claim>', class { static now() { return now; } });
-  const p = { points: 120, earned: 5n * E18, claimed: 1n * E18, owed: 4n * E18, today: { points: 0, pct: 0 }, clock: null };
-  const after = build(Date.UTC(2026, 11, 22, 11))(p, '0xabc');
-  assert.match(after, /Season 1 ended on 21 Dec, and its tETH programs with it\. Everything you earned is yours to claim, with no deadline\./);
-  assert.doesNotMatch(after, /keep paying/);
-  assert.doesNotMatch(after, /Today 0 points/);
-  const nothing = build(Date.UTC(2026, 11, 22, 11))({ ...p, points: 0, earned: 0n, owed: 0n }, '0xabc');
-  assert.doesNotMatch(nothing, /Season 1 ended/, 'an address with nothing from season 1 is not told about it');
-  const during = build(Date.UTC(2026, 11, 20, 11))(p, '0xabc');
-  assert.doesNotMatch(during, /Season 1 ended/);
-  assert.match(during, /Today 0 points/);
+  const row = new Function('lone', 'figure', 'tac', 'esc', 'claimUi', `${body}\nreturn pointsRow;`)(
+    (t, l, c = 'mute') => `<lone ${t}|${l}|${c}>`, (n, text) => `<fig ${text}>`, (v) => String(v / E18), (s) => s, (kind, label) => `<claim ${kind}|${label}>`);
+  const p = { points: 120.4, earned: 5n * E18, claimed: 1n * E18, owed: 4n * E18, unread: false };
+  const owing = row(p, '0xabc');
+  assert.match(owing, /^<div class="rw"><h3>Season 1<span class="tag">ended<\/span><\/h3><fig 4><p class="st mute"><span>120 points<\/span><span id="rank"><\/span><\/p>/);
+  assert.match(owing, /<p class="st mute s1note">Ended 21 Dec\. What it earned stays yours to claim, with no deadline\. 1 TAC claimed so far\.<\/p><claim points\|Claim 4 TAC>/);
+  assert.match(owing, /<details class="fold x" data-days="0xabc"><summary>Points by day<\/summary>/);
+  assert.match(owing, /Earned from finished days<\/dt><dd class="num">5 TAC.*Claimed<\/dt><dd class="num">1 TAC.*To claim<\/dt><dd class="num">4 TAC/);
+  assert.doesNotMatch(owing, /Today|keep paying|in progress|claimable in/, 'no "today" and no clock: nothing of it moves any more');
+  assert.doesNotMatch(row({ ...p, claimed: 0n, owed: 5n * E18 }, '0xabc'), /claimed so far/);
+  // the chain did not confirm what is left: the amount is not offered, the button reads again
+  const unread = row({ ...p, unread: true }, '0xabc');
+  assert.match(unread, /<button class="act" type="button" data-again>Check again<\/button>/); assert.doesNotMatch(unread, /<claim/); assert.match(unread, /To claim<\/dt><dd class="num">unavailable/);
+  // all of it claimed: what the season came to, no figure and no button
+  const done = row({ ...p, claimed: 5n * E18, owed: 0n }, '0xabc');
+  assert.match(done, /^<div class="rw past"><h3>Season 1<span class="tag">ended<\/span><\/h3><p class="st mute"><span>120 points<\/span><span id="rank"><\/span><\/p><p class="st mute">5 TAC earned, all of it claimed<\/p><details/);
+  assert.doesNotMatch(done, /<fig|<claim|button/);
+  assert.match(row({ points: 3, earned: 0n, claimed: 0n, owed: 0n }, '0xabc'), /It ended on 21 Dec with nothing to claim here/);
+  assert.equal(row({ points: 0, earned: 0n, claimed: 0n, owed: 0n }, '0xabc'), '', 'an address with nothing from season 1 gets no row');
+  assert.equal(row({ error: true, why: 'HTTP 502' }, '0xabc'), '<lone Season 1|Could not read season 1 (HTTP 502). Try again in a moment.|warn>', 'a read that failed is said, not hidden as "nothing"');
+});
+
+test('season 1\'s points by day: the days after its last one, which its service still counts, are not listed', async () => {
+  const body = cut('async function paintDays(d) {', 'async function paintBoard() {', 'the by-day list');
+  const draw = async (r) => {
+    const el = { dataset: {}, isConnected: true, innerHTML: '' };
+    const paintDays = new Function('keep', 'get', 'tac', 'dayName', `${body}\nreturn paintDays;`)((k, make) => make(), async () => r, (v) => String(Number(v) / 1e18), (n) => `d${n}`);
+    await paintDays({ querySelector: () => el, dataset: { days: USER } });
+    return el.innerHTML;
+  };
+  const days = [{ day: 20811, points: 1.13, tacWei: '0', settled: false }, { day: 20808, points: 1.38, tacWei: null, settled: true }, { day: 20804, points: 3.78, tacWei: String(2n * E18), settled: true }];
+  const over = await draw({ startDay: 20719, programDays: 90, days });
+  assert.doesNotMatch(over, /d20811|in progress/, 'day 20811 is after the 90th day (20808)');
+  assert.match(over, /<span>d20808<\/span><b class="num">\+1\.38<\/b><span class="m">—<\/span>/); assert.match(over, /<span>d20804<\/span><b class="num">\+3\.78<\/b><span class="m">2 TAC<\/span>/);
+  assert.match(await draw({ startDay: 20719, programDays: 90, days: [{ day: 20808, points: 2, tacWei: '0', settled: false }] }), /d20808.*in progress/, 'the last day itself is the season\'s');
+  assert.match(await draw({ days }), /d20811.*in progress/, 'a service that does not say when the program ends: every day is listed, as before');
+  const many = Array.from({ length: 20 }, (_, i) => ({ day: 20811 - i, points: 1, tacWei: null, settled: true }));
+  assert.match(await draw({ startDay: 20719, programDays: 90, days: many }), /The latest 14 of 17 days\./, 'and the count is of the season\'s days');
+  assert.match(await draw(null), /Could not load this/);
+});
+
+test('TAC/ETH pool shares put into the Tide Pool are part of what the pool line counts, as the campaign\'s own reading says', async () => {
+  const esc = (s) => String(s), asked = [];
+  let tide = null;
+  const fetchPot = async (url) => { asked.push(String(url)); return { ok: true, json: async () => (String(url).includes('/lp?address=') && tide ? { pools: [{ mineTideUsdWei: String(tide) }] } : null) }; };
+  // 10 of the pool's 1,000 shares in the wallet; the pool holds 500 ETH and 500 ETH worth of TAC, at 1,000 dollars an ETH: a share is 1,000 dollars
+  let shares = 10n * E18;
+  const m = new Function('fetch', 'AbortSignal', 'call', 'wallet', 'esc', 'sfWalletPerDay', 'lpPerUsd', 'readLpS2', 'readSfPoints', 'POINTS_S2', 'farmFacts', 'spotNow', `${SRC}\nreturn { readExtras2, kept };`)(
+    fetchPot, AbortSignal, async (tx) => `0x${(tx.data.startsWith('0x70a08231') ? shares : 0n).toString(16).padStart(64, '0')}`, {}, esc, () => null, () => 0.001, async () => ({ minUsdWei: String(20n * E18) }), async () => null, 'https://points.test',
+    async () => ({ supply: 1000n * E18, r0: 500n * E18, r1: 500n * E18, tacEth: 1 }), async () => ({ ethUsd: 1000 }));
+  const read = async () => { m.kept.clear(); return (await m.readExtras2(USER, new AbortController().signal)).pool; };
+  assert.equal((await read()).usd, 10_000);
+  tide = 500n * E18;
+  assert.equal((await read()).usd, 10_500);
+  shares = 0n;
+  assert.deepEqual(await read(), { usd: 500, min: 20, perDay: 0.5 }, 'all of it in the Tide Pool: still a line');
+  assert.ok(asked.some((u) => u.endsWith(`/lp?address=${USER}`)));
 });

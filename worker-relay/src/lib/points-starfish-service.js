@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress } from 'viem';
+import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress, recoverTypedDataAddress } from 'viem';
 import { readJson } from './http-json.js';
+import { makeTokenBucket, clientKey } from './token-bucket.js';
 import { DAY, UNIT, BUILTIN_EXCLUDED, attribute, extraAt, nextCurve, decodeCaps, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
 
 const DEPOSITED = parseAbiItem('event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from)');
@@ -15,6 +16,7 @@ const PUBLISHED_TOPIC = toEventSelector(PUBLISHED);
 const CAPS_TOPIC = toEventSelector(parseAbiItem('event CapsSet(bytes32 caps, uint256 from)'));
 const ORACLE_ABI = parseAbi(['function spot() view returns (uint256)']);
 const FEED_ABI = parseAbi(['function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)']);
+const BOXES_ABI = parseAbi(['function boxOf(bytes32 asset, address owner) view returns (address)']);
 const WSTETH_ABI = parseAbi(['function getStETHByWstETH(uint256) view returns (uint256)']);
 const ERC20_ABI = parseAbi(['function balanceOf(address) view returns (uint256)']);
 const WAD = 10n ** 18n;
@@ -51,6 +53,15 @@ export async function priceWeiAt(client, asset, block, p) {
 
 // What a person signs to say a box is theirs, before it is funded: the box's deposits then count for that address.
 export const bindMessage = (box, address) => `Tacit Starfish points\nDeposits from box ${box.toLowerCase()} count for ${address.toLowerCase()}`;
+// The box's owner key signs a reclaim to the address the points go to, good until second 1: the boxes contract no longer takes it, and
+// it shows the signer holds the key the box's address follows from (boxOf(asset, owner)).
+export const boxProofTypes = { Reclaim: [{ name: 'asset', type: 'bytes32' }, { name: 'token', type: 'address' }, { name: 'to', type: 'address' }, { name: 'validUntil', type: 'uint64' }, { name: 'epoch', type: 'uint256' }] };
+export const boxProofData = (boxes, asset, address) => ({
+  domain: { name: 'TacitV2Boxes', version: '1', chainId: 1, verifyingContract: boxes },
+  types: boxProofTypes, primaryType: 'Reclaim',
+  message: { asset: `0x${BigInt(asset).toString(16).padStart(64, '0')}`, token: `0x${'0'.repeat(40)}`, to: address, validUntil: 1n, epoch: 0n },
+});
+const SIG = /^0x[0-9a-fA-F]{130}$/;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 // An ordinary account has no code, or only the pointer an EIP-7702 delegation leaves (0xef0100 and the delegate's address): that is still a wallet someone signs with.
@@ -254,14 +265,20 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
 
   /// A person's word, signed before the box is funded, that its deposits are theirs. Refused for a box that has been funded (with ETH or any of
   /// the chain's tokens) or has deposited: by then its address is public, and anyone could say it was theirs.
-  async function bind({ box, address, signature }) {
-    if (!ADDR.test(String(box)) || !ADDR.test(String(address)) || !/^0x[0-9a-fA-F]{130}$/.test(String(signature))) return { status: 400, body: { error: 'a box, an address and a signature are needed' } };
+  async function bind({ box, address, signature, asset, boxSignature }) {
+    if (!ADDR.test(String(box)) || !ADDR.test(String(address)) || !SIG.test(String(signature))) return { status: 400, body: { error: 'a box, an address and a signature are needed' } };
+    if (![1, 2, 3, 4].includes(asset) || !SIG.test(String(boxSignature))) return { status: 400, body: { error: 'reload the page and link the box again' } };
     box = box.toLowerCase(); address = address.toLowerCase();
     if (excluded.has(address)) return { status: 403, body: { error: 'this address does not earn' } };
     let who; try { who = (await recoverMessageAddress({ message: bindMessage(box, address), signature })).toLowerCase(); } catch { who = null; }
     if (who !== address) return { status: 400, body: { error: 'the signature is not from that address' } };
+    let owner; try { owner = await recoverTypedDataAddress({ ...boxProofData(p.boxes, asset, address), signature: boxSignature }); } catch { return { status: 400, body: { error: 'the box signature does not read' } }; }
+    let boxOf;
+    try { boxOf = await client.readContract({ address: p.boxes, abi: BOXES_ABI, functionName: 'boxOf', args: [boxProofData(p.boxes, asset, address).message.asset, owner] }); }
+    catch { return { status: 503, body: { error: 'could not read the box from the chain, try again' } }; }
+    if (String(boxOf).toLowerCase() !== box) return { status: 403, body: { error: 'only the box\'s own keys can link it' } };
     const have = db.prepare('SELECT address FROM sf_binds WHERE box = ?').get(box);
-    if (have) return have.address === address ? { status: 200, body: { ok: true, box, address } } : { status: 409, body: { error: 'this box is bound to another address' } };
+    if (have?.address === address) return { status: 200, body: { ok: true, box, address } };
     let code, balance, held;
     try {
       [code, balance, held] = await Promise.all([client.getCode({ address: box }), client.getBalance({ address: box }),
@@ -270,7 +287,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     if ((code && code !== '0x') || balance > 0n || held.some((b) => b > 0n) || isBox(box) || db.prepare('SELECT 1 FROM sf_deposits WHERE refund = ?').get(box)) {
       return { status: 409, body: { error: 'this box has been funded already, so it can no longer be linked' } };
     }
-    db.prepare('INSERT INTO sf_binds VALUES (?, ?, ?, ?)').run(box, address, signature.toLowerCase(), nowSec());
+    // the box's own keys name the address: they may name another until the box is funded
+    db.prepare('INSERT INTO sf_binds VALUES (?, ?, ?, ?) ON CONFLICT (box) DO UPDATE SET address = excluded.address, signature = excluded.signature, time = excluded.time').run(box, address, signature.toLowerCase(), nowSec());
     return { status: 200, body: { ok: true, box, address } };
   }
 
@@ -437,8 +455,11 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
     if (!env.POINTS_STARFISH_ETHERSCAN_KEY) log('Starfish: no POINTS_STARFISH_ETHERSCAN_KEY, so a box funded without a claim or a link is not credited from the explorer');
     loop();
   }
+  const perMin = Number(env.POINTS_STARFISH_POSTS_PER_MIN) || 30;
+  const posts = makeTokenBucket({ perMin, burst: perMin });
   function handle(url, res, req) {
     if (req?.method === 'POST' && (url.pathname === '/starfish/box-bind' || url.pathname === '/starfish/box-claim')) {
+      if (!posts(clientKey(req))) { res.statusCode = 429; res.setHeader('Retry-After', '10'); res.end(JSON.stringify({ error: 'too many requests, try again shortly' })); return true; }
       (async () => {
         try {
           const body = await readJson(req);

@@ -129,7 +129,7 @@
 .sft-skeleton-value { width: 74%; height: 38px; margin-bottom: 6px; }
 .sft-skeleton-value.short { width: 58%; }
 .sft-loading-strip { overflow: hidden; }
-.sft-loading-block { min-height: 118px; animation: sft-shimmer 1.8s ease-in-out infinite; }
+.sft-loading-block { min-height: 118px; }
 .sft-loading-block::after { display: none; }
 .sft-loading-block:nth-child(2), .sft-loading-row:nth-child(2) { animation-delay: .2s; }
 .sft-loading-block:nth-child(3), .sft-loading-row:nth-child(3) { animation-delay: .4s; }
@@ -156,6 +156,9 @@
 @keyframes sft-wait { 50% { opacity: .35; } }
 @keyframes sft-in { from { opacity: 0; transform: translateX(-12px); } }
 @keyframes sft-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+/* The placeholder moves only while the tracker is near the screen (tracker.js marks it then): its 75 sliding gradients were redrawn 60 times a second on the page's
+   own thread for as long as the page was open, for a reader who never scrolled this far. */
+.sft-loading:not(.sft-near) :is(.sft-skeleton, .sft-loading-block, .sft-loading-mark) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .sft *, .sft *::before, .sft *::after { animation: none !important; transition: none !important; } }
 
 @media (max-width: 1099px) {
@@ -202,7 +205,7 @@
    recent blocks drawn as the story draws blocks, square, one chained to the next. Only looks: every
    rule above still holds, and nothing here changes what the tracker shows. */
 .sft { --line: rgba(238, 241, 237, .13); --line-2: rgba(238, 241, 237, .07);
-  margin: -44px calc(50% - 50vw) 0; padding: 72px max(24px, calc(50vw - 590px)) 150px; border: 0; border-radius: 0; box-shadow: none;
+  margin: calc(-1 * var(--gap, 44px)) calc(50% - 50vw) 0; padding: 44px max(24px, calc(50vw - 560px)) 150px; border: 0; border-radius: 0; box-shadow: none;
   background: #0c0d0f; scroll-margin-top: 0; }
 .sft::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(to bottom, #0c0d0f, var(--paper, #131417)); pointer-events: none; }
 .sft h3, .sft-title { font: 400 clamp(24px, 2.3vw, 32px)/1.15 var(--serif, Georgia, serif); letter-spacing: -.005em; text-transform: lowercase; color: var(--fg); }

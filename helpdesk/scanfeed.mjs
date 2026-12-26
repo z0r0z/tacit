@@ -6,7 +6,7 @@
 // (units, BigInt, promises, byte order, boundaries, untrusted text, stored state, networks), with one question about it (codecheck/lenses.mjs). And one job in
 // eight is an EXAM: a snippet with a bug the gateway planted in it (codecheck/mutate.mjs), which no node can tell from the rest; what a node does with it
 // is scored, never filed.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,12 +27,29 @@ export function makeScanFeed({ repo, ref = 'origin/main', inbox, results = null,
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 256 << 20, timeout: 120000 });
   const sync = () => { if (fetch) try { git('fetch', '--quiet', '--no-tags', 'origin'); } catch { /* offline or rate-limited: review what is already here */ } };
   let commit = null, units = null, siteUnits = null, lastCheck = 0; const cache = new Map(); const priority = [], sitePriority = []; let seen = null;
-  const show = (c, f) => { const k = c + ':' + f; if (!cache.has(k)) { cache.set(k, git('show', k)); if (cache.size > 256) cache.delete(cache.keys().next().value); } return cache.get(k); };
+  let cacheMax = 256;
+  const show = (c, f) => { const k = c + ':' + f; if (!cache.has(k)) { cache.set(k, git('show', k)); if (cache.size > cacheMax) cache.delete(cache.keys().next().value); } return cache.get(k); };
   const eligible = (c) => git('ls-tree', '-r', '--name-only', c).split('\n').filter((x) => paths.test(x) && !/\.min\.js$|generated|vendor/.test(x)).sort();
+  // Every one of a commit's files read with ONE git process, into the cache `show` reads from, which is made to hold them all. A `git show` for each file is a
+  // process for each: for the dapp's three hundred scripts that held this thread (the one that answers every request and the health check) for a third of a
+  // minute, and again for the lens sites, since the cache held fewer files than there are. A file this does not read (missing, or git failed) is left to `show`.
+  function readAll(c, files) {
+    const want = files.filter((f) => !cache.has(c + ':' + f)); if (!want.length) return;
+    cacheMax = Math.max(cacheMax, files.length + 64);
+    let out; try { out = execFileSync('git', ['-C', repo, 'cat-file', '--batch'], { input: want.map((f) => `${c}:${f}`).join('\n') + '\n', maxBuffer: 1024 << 20, timeout: 120000 }); } catch { return; }
+    let p = 0;
+    for (const f of want) {
+      const nl = out.indexOf(10, p); if (nl < 0) break;
+      const m = / (\w+) (\d+)$/.exec(out.subarray(p, nl).toString('utf8'));
+      if (!m) { p = nl + 1; continue; }                                  // "<name> missing"
+      const size = Number(m[2]); if (m[1] === 'blob') cache.set(c + ':' + f, out.subarray(nl + 1, nl + 1 + size).toString('utf8'));
+      p = nl + 1 + size + 1;
+    }
+  }
   // the windows of every eligible file at one commit
   function build(c) {
-    const out = [];
-    for (const f of eligible(c)) {
+    const out = [], files = eligible(c); readAll(c, files);
+    for (const f of files) {
       let src; try { src = show(c, f); } catch { continue; } if (src.split('\n').length > maxLines) continue;
       for (const w of windows(src)) out.push({ file: f, start: w.start, end: w.end, text: w.text });
     }
@@ -40,8 +57,8 @@ export function makeScanFeed({ repo, ref = 'origin/main', inbox, results = null,
   }
   // the lens snippets of every eligible file at one commit, the ones several lenses meet first
   function buildSites(c) {
-    const out = [];
-    for (const f of eligible(c)) {
+    const out = [], files = eligible(c); readAll(c, files);
+    for (const f of files) {
       let src; try { src = show(c, f); } catch { continue; } if (src.split('\n').length > maxLines) continue;
       for (const s of sites(src)) out.push({ file: f, ...s });
     }
@@ -59,8 +76,11 @@ export function makeScanFeed({ repo, ref = 'origin/main', inbox, results = null,
     try { const prev = JSON.parse(readFileSync(cursorFile, 'utf8')).commit; if (prev && prev !== commit) prioritise(prev, commit); } catch {}   // a restart picks up what changed while it was down
   }
   // Recurring: once an hour (SCAN_REFRESH_MS) the ref is looked up again; a new commit rebuilds the windows and puts the changed files first.
-  function refresh() {
-    if (Date.now() - lastCheck < refreshMs) return; lastCheck = Date.now(); sync();
+  // The fetch is waited for without holding the thread: the ask that began it waits, every other request is answered meanwhile from the commit already here.
+  let fetching = false;
+  async function refresh() {
+    if (fetching || Date.now() - lastCheck < refreshMs) return; lastCheck = Date.now();
+    if (fetch) { fetching = true; try { await new Promise((done) => execFile('git', ['-C', repo, 'fetch', '--quiet', '--no-tags', 'origin'], { timeout: 120000 }, () => done())); } finally { fetching = false; } }
     let c; try { c = git('rev-parse', ref).trim(); } catch { return; } if (c === commit) return;
     const prev = commit; commit = c; cache.clear(); units = build(c); siteUnits = null; prioritise(prev, c);
   }
@@ -103,12 +123,14 @@ export function makeScanFeed({ repo, ref = 'origin/main', inbox, results = null,
     }
     return null;
   }
-  async function next() {
-    if (!units) load(); else refresh(); if (!units.length) return null;
+  async function next(who = {}) {
+    if (!units) load(); else await refresh(); if (!units.length) return null;
     const st = state();
     if (!lenses) return windowJob(st);
     const k = st.k || 0, step = PLAN[k % PLAN.length]; st.k = k + 1;
-    if (step === 'exam' && examOn) { const j = examJob(); if (j) { keep(st); return j; } }
+    // a machine still building its record is given planted bugs more often, so it gets there sooner
+    const early = !!who.node && !!examBook?.payable && !examBook.payable('scan', who.node) && rand() < 0.25;
+    if ((step === 'exam' || early) && examOn) { const j = examJob(); if (j) { keep(st); return j; } }
     if (step !== 'window') { const j = siteJob(st); if (j) return j; }
     return windowJob(st);
   }
@@ -156,7 +178,7 @@ export function makeScanFeed({ repo, ref = 'origin/main', inbox, results = null,
       const patched = applyPatch(src, f); let status = 'no-apply';
       if (patched !== null) { const d = mkdtempSync(path.join(tmpdir(), 'scan-')); const p = path.join(d, 'x.mjs'); writeFileSync(p, patched); status = spawnSync('node', ['--check', p]).status === 0 ? 'syntax-ok' : 'syntax-error'; rmSync(d, { recursive: true, force: true }); }
       appendFileSync(inbox, JSON.stringify({ t: Date.now(), id: findingId(file, f.old, f.new), miner, file, commit: c.slice(0, 10), window: `${start}-${end}`, line: f.line, why: String(f.why || '').slice(0, 300), old: f.old, new: f.new, status, review: 'new',
-        ...(lens ? { lens } : {}), ...(who.node ? { node: who.node, tier: who.tier, model: who.model } : {}), ...(fresh ? { fresh: true } : {}) }) + '\n');
+        ...(lens ? { lens } : {}), ...(who.node ? { node: who.node, client: who.client, tier: who.tier, model: who.model } : {}), ...(fresh ? { fresh: true } : {}) }) + '\n');
     }
   }
   // A reply that was not the JSON asked for: kept (role, lens, whether it was an exam, the machine, and the start of what came back) beside the exam results,

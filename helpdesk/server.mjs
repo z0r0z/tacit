@@ -212,7 +212,7 @@ setInterval(() => { const now = Date.now(); for (const m of [hits, leaseHits]) f
 // A day's credits are read from the ledger once a half minute while the day runs; a day that is over is read once and kept (makeCreditCache in lease.mjs).
 const creditsCached = makeCreditCache();
 // Behind a proxy (TRUST_PROXY=1) the client is, in order: the True-Client-IP header (on Render, its Cloudflare sets it to the address it accepted the
-// connection from), else the entry TRUST_PROXY_HOPS from the RIGHT of X-Forwarded-For (each proxy adds one; everything to the left is whatever the client
+// connection from; TRUST_TRUE_CLIENT_IP=0 skips it, where the edge does not set it), else the entry TRUST_PROXY_HOPS from the RIGHT of X-Forwarded-For (each proxy adds one; everything to the left is whatever the client
 // chose to send; on Render the client is the second from the right, before the edge's own entry; count too few rather than too many: a miss lands on a shared edge address, a hit too far left on one the caller chose). Check it on the deployed service with GET /whoami (it only tells a caller their own address, as seen here).
 // An IPv6 client is counted by its /64, the block one subscriber is given, so a ban or a cap cannot be dodged by changing the address within it.
 const HOPS = Number(process.env.TRUST_PROXY_HOPS || 1);
@@ -226,7 +226,7 @@ function ipKey(addr) {
 }
 const clientIp = (req) => {
   if (process.env.TRUST_PROXY === '1') {
-    const tc = String(req.headers['true-client-ip'] || '').trim();
+    const tc = process.env.TRUST_TRUE_CLIENT_IP === '0' ? '' : String(req.headers['true-client-ip'] || '').trim();
     if (tc && tc.length <= 45 && IPCHARS.test(tc)) return ipKey(tc);
     const xs = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
     if (xs.length >= HOPS && IPCHARS.test(xs[xs.length - HOPS])) return ipKey(xs[xs.length - HOPS]);

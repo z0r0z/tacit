@@ -162,7 +162,7 @@ try {
   ok((await p.$$eval('link[rel="preload"][as="fetch"][crossorigin]', (l) => l.length)) === 4 && apiOnce(/preauth-sales/) === 1 && apiOnce(/bid-intents/) === 1 && apiOnce(/^$/) === 1 && apiOnce(/farm/) <= 1, `the page's four API reads start with its HTML and are asked for once (${burst.join(' ')})`);
   ok(await p.$eval('.chart .halo', (e) => getComputedStyle(e).animationIterationCount) === '4', 'the live dot pulses a few times when the price is drawn, not for as long as the page is open');
   ok(!(await p.$('p.eyebrow')) && (await p.$$eval('h2.eyebrow', (h) => h.length)) >= 4 && (await p.$$eval('h1, h2, h3', (h) => h.map((x) => +x.tagName[1]).every((n, i, a) => i === 0 || n - a[i - 1] <= 1))), 'the panels are titled by headings, and the heading levels step down one at a time');
-  ok((await contrast(p, '.assets a:not([aria-current])')) >= 4.5 && (await p.$$eval('footer nav a', (a) => a.every((x) => x.getBoundingClientRect().height >= 23.9))), `the inactive asset links read at 4.5:1 or more on their pill (${(await contrast(p, '.assets a:not([aria-current])')).toFixed(2)}) and the footer links are 24px high`);
+  ok(!(await p.$('.assets')) && (await p.$$eval('footer nav a', (a) => a.every((x) => x.getBoundingClientRect().height >= 23.9))), 'the page has no switch to the tETH and cBTC markets, and the footer links are 24px high');
   const head = (await text(p, '#px-usd')).trim(), sub = (await text(p, '#px-sub')).replace(/\s+/g, ' ');
   // What an amount of ETH buys follows the pool's price on the day (the fork is the chain's own): at least 80% of the amount at that price, which leaves room for the impact and the fee of 2 ETH.
   const ethPerTac = Number((sub.match(/1 TAC = ([\d.]+) ETH/) || [])[1]), minTac = (eth) => Math.floor((eth / ethPerTac) * 0.8);
@@ -266,6 +266,7 @@ try {
     const bars = Array.from({ length: 24 }, (_, i) => ({ t: 1.75e9 + i * 3600, open: 1, high: 1, low: 1, close: 1 + i * 0.002, vol: 0 }));
     mountChart(host).update({ series: [{ id: 'a', name: 'a', color: '#00f', kind: 'line', area: true, bars, fmt: String }], period: 3600,
       tags: [{ y: 1.04, label: '$1.04', color: '#00f' }, { y: 1.0402, label: 'Tacit', color: '#0a0' }, { y: 1.2, label: 'far', color: '#f90' }] });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));      // (drawn once the frame has given it its size)
     const ys = [...host.querySelectorAll('.tagbox')].map((b) => Number(b.getAttribute('y'))).sort((a, b) => a - b);
     host.remove();
     return ys;
