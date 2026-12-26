@@ -17333,6 +17333,8 @@ if (SPXP) import('/spx/tide.js?cb=2efea94d').then(async (m) => {
   }
 }).catch(() => {});
 // what the panel is made of: the sign-in's root, and the Join and Leave panel (null when it did not load: asked again when it is drawn)
+// an Ethereum account for a sign-in that has none in hand (a passkey, or a wallet that was asleep when the page opened): the wallet this sign-in was opened with if it answers, else the reader's pick
+function tideConnect() { return restoreWallet().then((back) => back || connect({ key: false })); }
 function tideCode() { return Promise.all([import('/pool-v2/root.js'), import('/tacit-chain-root.js'), import('/spx/tide-lp-ui.js?cb=ff1e1043').catch(() => null)]); }
 async function startTide(m) {
   if (TIDE_P.started) return;
@@ -17369,7 +17371,7 @@ async function startTide(m) {
     pub: () => S.key?.pubHex || null,
     signIn: () => $('#wallet')?.click(),
     root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign,
-    address: () => S.wallet, provider: () => S.provider,
+    address: () => S.wallet, provider: () => S.provider, connect: tideConnect,
     scale: (k) => (k === 'eth' ? E10 : (xtOf(spxK)?.scale || 1n)),
     holdings: async () => {
       if (!P.scan) await scanPrivate().catch(() => {});
@@ -17411,7 +17413,7 @@ if (document.documentElement.dataset.page === 'pepe') import('/spx/tide.js?cb=2e
     const [r, cr, ui] = await tideCode();
     const sec = document.createElement('section'), panel = document.createElement('div');
     sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool, PEPE'); sec.append(panel);
-    const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider };
+    const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider, connect: tideConnect };
     const opts = { slot: 2, aprId: 'pepe-apr', head: { tag: '// TIDE POOL :: PEPE/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for PEPE.' }, lead: 'Private PEPE/ETH liquidity that pays you on every spend and exit.' };
     TIDE_P.look = () => ui.mountTideLp(panel, host, opts);
     TIDE_P.look();
@@ -17434,7 +17436,7 @@ if (document.documentElement.dataset.page === 'tac-tide') import('/spx/tide.js?c
     const [r, cr, ui] = await tideCode();
     const sec = document.createElement('section'), panel = document.createElement('div');
     sec.id = 'tide'; sec.setAttribute('aria-label', 'Tide Pool, TAC'); sec.append(panel);
-    const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider };
+    const host = { pub: () => S.key?.pubHex || null, signIn: () => $('#wallet')?.click(), root: () => r.v2RootOf(S.key, cr.keptRoot), canResign: v2CanResign, resign: v2Resign, address: () => S.wallet, provider: () => S.provider, connect: tideConnect };
     const opts = { slot: 4, aprId: 'tac-tide-apr', head: { tag: '// TIDE POOL :: TAC/ETH', before: 'The ', nb: 'quantum-resistant', after: ' privacy pool for TAC.' }, lead: 'Private TAC/ETH liquidity that pays you on every spend and exit.' };
     TIDE_P.look = () => ui.mountTideLp(panel, host, opts);
     TIDE_P.look();

@@ -194,22 +194,24 @@ await check('join hands the wallet the bounded amount, refuses a dead-end accoun
 // ---- joining with LP tokens the holder already has --------------------------------------------------------------------------------------------
 const LPZAP = '0x' + 'a7'.repeat(20), padA = (a) => word(BigInt(a));
 // a chain whose LpDepositZap answers its immutables as given (`over` swaps any one of them), with `held` LP in the reader's wallet
-function lpChain({ held = 12_345_678n, per = 1_000_000n, quotePer = per, code = '0x6001', over = {}, slotId = 1 } = {}) {
+function lpChain({ held = 12_345_678n, per = 1_000_000n, quotePer = per, code = '0x6001', over = {}, slotId = 1, staked = 0n, account = '0x', receipt = null } = {}) {
   const calls = [], me = lc(ME);
   const ans = { lpZapChain: padA(dep.chain), lpZapAsset: word(slotId), lpZapLp: padA(slot.lp), lpZapWrapper: padA(slot.wrapper), lpZapPermit2: padA(L.PERMIT2), ...over };
   return {
     calls,
-    rpc: async (m, p) => { calls.push([m, p]); if (m === 'eth_getCode') return p[0] === LPZAP ? code : '0x6001'; throw new Error('unexpected ' + m); },
+    rpc: async (m, p) => { calls.push([m, p]); if (m === 'eth_getCode') return p[0] === LPZAP ? code : lc(p[0]) === me ? account : '0x6001'; if (m === 'eth_getTransactionReceipt') return receipt; throw new Error('unexpected ' + m); },
     read: async (to, data) => {
       calls.push(['read', to, data]);
       const s = data.slice(2, 10);
       for (const [k, v] of Object.entries(ans)) if (s === sel[k]) { if (to !== LPZAP) throw new Error('asked the wrong contract ' + to); return '0x' + v; }
       if (s === sel.lpPerUnit) return '0x' + word(to === LPZAP ? per : quotePer);
-      if (s === sel.balanceOf) { if (to !== slot.lp || data.slice(34) !== me.slice(2)) throw new Error('balance of the wrong account or token'); return '0x' + word(held); }
+      if (s === sel.balanceOf) { if (to !== slot.lp || data.slice(34) !== me.slice(2)) throw new Error('balance of the wrong account or token'); return '0x' + word(typeof held === 'function' ? held() : held); }
+      if (s === sel.staked) { if (to !== FARM || data.slice(34) !== me.slice(2)) throw new Error('stake of the wrong account or farm'); return '0x' + word(staked); }
       throw new Error('unexpected read ' + s);
     },
   };
 }
+const FARM = '0x' + 'fa'.repeat(20);
 const slotLp = L.slotsOf({ ...dep, slots: { ...dep.slots, 1: { ...dep.slots[1], lpZap: LPZAP } } })[1];   // as the page builds it: the zap joins the dead ends
 await check('the LP-token option is on only when the slot names a zap that has code and is this slot\'s: every immutable is checked, and a bad answer is "off", never a throw', async () => {
   const none = lpChain();
@@ -251,6 +253,48 @@ await check('depositing LP tokens: the wallet is handed exactly units x LP_PER_U
   await assert.rejects(go({ address: '' }), /Connect an Ethereum wallet/);
   for (const bad of [slot.zap, slot.pair, dep.weth, slot.token, slot.wrapper, LPZAP, '0x' + '0'.repeat(40)]) await assert.rejects(go({ address: bad }), /lost|pool's own/, 'account ' + bad);
   assert.equal(sent.length, before, 'no refused deposit reached the wallet');
+});
+const slotFarm = L.slotsOf({ ...dep, slots: { ...dep.slots, 1: { ...dep.slots[1], lpZap: LPZAP, farm: FARM } } })[1];
+await check('LP still staked in the slot\'s farm counts as held; a slot with no farm asks no farm', async () => {
+  const h = await L.lpHolding(lpChain({ held: 1_500_000n, staked: 12_000_001n }), slotFarm, ME, 1_000_000n, sel);
+  assert.deepEqual([h.balance, h.wallet, h.staked, h.units, h.take, h.dust], [13_500_001n, 1_500_000n, 12_000_001n, 13n, 13_000_000n, 500_001n]);
+  const none = lpChain({ held: 5n, staked: 9n }), n = await L.lpHolding(none, slotLp, ME, 1_000_000n, sel);
+  assert.deepEqual([n.balance, n.staked], [5n, 0n]); assert.ok(!none.calls.some((x) => x[2]?.slice(2, 10) === sel.staked));
+});
+await check('entering with staked LP: exactly what the wallet is short of leaves the farm, from the staker\'s own account, and the deposit follows only once Ethereum shows it in the wallet', async () => {
+  const steps = [], sent = [];
+  let inWallet = 1_500_000n;
+  const wallet = { zapDeposit: async (id, units, o) => { steps.push('deposit'); sent.push([id, units, o]); return { ok: true }; } };
+  const host = { address: () => ME, provider: () => ({ request: async ({ method, params }) => {
+    if (method === 'eth_chainId') return '0x1';
+    steps.push('farm'); const [t] = params;
+    assert.equal(method, 'eth_sendTransaction'); assert.equal(t.from, ME); assert.equal(t.to, FARM); assert.equal(t.value, '0x0'); assert.equal(t.data, '0x2e1a7d4d' + word(1_500_000n), 'withdraw(the 1.5 units the wallet is short of)');
+    setTimeout(() => { inWallet += 1_500_000n; steps.push('mined'); }, 40);
+    return '0x' + 'ab'.repeat(32);
+  } }) };
+  const asked = [], stages = [], go = (o) => L.joinLp({ wallet, c: lpChain({ held: () => inWallet, staked: 12_000_001n }), dep, slot: slotFarm, units: 3n, sel, address: ME, host, pollMs: 10, confirm: (x) => { asked.push(x); return true; }, onStage: (s, i) => stages.push([s, i?.step]), ...o });
+  await go();
+  assert.deepEqual(steps, ['farm', 'mined', 'deposit']); assert.deepEqual(asked, [{ kind: 'unstake', amount: '1500000' }]); assert.deepEqual(stages, [['unstake', 'wallet'], ['unstake', 'mining'], ['unstake', 'done']]);
+  assert.deepEqual(sent[0][2].pay, { kind: 'lp', amount: 3_000_000n, via: 'auto' });
+  // enough in the wallet: the farm is left alone
+  steps.length = 0; await go({ units: 3n }); assert.deepEqual(steps, ['deposit']);
+  // refusals: nothing is deposited, and what is said is where the LP is
+  inWallet = 0n; steps.length = 0;
+  await assert.rejects(go({ confirm: () => false }), /^Error: Cancelled\. Nothing was sent\.$/); assert.deepEqual(steps, []);
+  await assert.rejects(go({ host: { address: () => ME, provider: () => null } }), /Connect the Ethereum wallet that staked this LP/);
+  await assert.rejects(go({ units: 14n }), /You hold less than that/); assert.deepEqual(steps, []);
+  const still = { address: () => ME, provider: () => ({ request: async ({ method }) => (method === 'eth_chainId' ? '0x1' : '0x' + 'cd'.repeat(32)) }) };
+  await assert.rejects(go({ host: still, c: lpChain({ held: 0n, staked: 12_000_001n, receipt: { status: '0x0' } }) }), /still staked there/);
+  await assert.rejects(go({ host: still, waitMs: 30, c: lpChain({ held: 0n, staked: 12_000_001n }) }), /still on its way out of the farm/);
+  assert.ok(!steps.includes('deposit'));
+});
+await check('how an account pays in LP: a plain key by signature; an account with code only where its signature is known to be taken, else by one exact approval', async () => {
+  const slot4 = { ...slotFarm, kindOfPair: 'precision' }, way = (account, s = slot4) => L.lpWay(lpChain({ account }), s, ME);
+  assert.equal(await way('0x'), 'auto'); assert.equal(await way('0x6080'), 'allowance', 'a contract account');
+  for (const a of L.SIGNS_PLAIN) assert.equal(await way('0xef0100' + a.slice(2)), 'auto', a);
+  assert.equal(await way('0xef010069007702764179f14f51cdce752f4f775d74e139'), 'allowance', 'refuses a plain signature');
+  assert.equal(await way('0xef010069007702764179f14f51cdce752f4f775d74e139', slotFarm), 'auto', 'a V2 pair reads the key\'s own permit');
+  assert.equal(await L.lpWay({ rpc: async () => { throw new Error('http 503'); } }, slot4, ME), 'auto', 'unreadable: as before');
 });
 await check('before each signature the reader is told the exact amount, in plain words: permit, Permit2, allowance, nothing to sign', () => {
   assert.equal(L.askText('permit', '0.12', 'SPX/ETH liquidity tokens'), 'Sign a permit for exactly 0.12 SPX/ETH liquidity tokens: the deposit zap may take that much from your wallet, once. Signing sends nothing and costs no gas.');

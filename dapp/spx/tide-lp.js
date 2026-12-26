@@ -49,6 +49,7 @@ const said = (message, extra = {}) => Object.assign(new Error(message), { said: 
 const asWord = (x, i = 0) => { const s = String(x || '').replace(/^0x/, ''); if (s.length < 64 * (i + 1)) throw said('Ethereum could not be read just now. Try again in a moment.'); return BigInt('0x' + s.slice(64 * i, 64 * i + 64)); };
 const hexOf = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 const utf8 = (s) => new TextEncoder().encode(s);
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // ---- selectors: the first four bytes of each signature's keccak, worked out with the page's own hash (a test checks them against known values) ----------
 export const SIGS = Object.freeze({
@@ -62,6 +63,8 @@ export const SIGS = Object.freeze({
   // the LpDepositZap's immutables (contracts/starfish/src/LpDepositZap.sol): what a page checks before it offers to deposit LP tokens
   pools: 'pools(bytes32)', owed: 'owed(bytes32,address)',
   lpZapChain: 'CHAIN()', lpZapAsset: 'ASSET()', lpZapLp: 'LP()', lpZapWrapper: 'WRAPPER()', lpZapPermit2: 'PERMIT2()',
+  // the farm a slot's LP may still be staked in (zFi src/pools/PrecisionFarm.sol): what an account has there, and taking it out to that account
+  staked: 'staked(address)', unstake: 'withdraw(uint256)',
 });
 // the selectors a page calls with, set once from the signatures (the module has no hash of its own: `keccak` is the page's)
 export function selectorsWith(keccak) {
@@ -176,14 +179,46 @@ export async function lpZapLive(c, dep, slot, sel) {
     return { per };
   } catch { return null; }
 }
-/// What `holder` can deposit of the slot's LP: its balance, the whole units that makes (floor), the LP they cost, and the dust under one unit that stays in the wallet.
+/// What `holder` can deposit of the slot's LP: what is in its wallet and, where the slot names the farm this LP was staked in (`slot.farm`), what is still staked there. `balance` is the two
+/// together; then the whole units that makes (floor), the LP they cost, and the dust under one unit that stays where it is.
 export async function lpHolding(c, slot, holder, per, sel) {
-  const balance = asWord(await c.read(slot.lp, `0x${sel.balanceOf}${addrWord(holder)}`));
-  const units = balance / per;
-  return { balance, per, units, take: units * per, dust: balance - units * per };
+  const ask = (to, k) => c.read(to, `0x${sel[k]}${addrWord(holder)}`).then((w) => asWord(w));
+  const [wallet, staked] = await Promise.all([ask(slot.lp, 'balanceOf'), slot.farm ? ask(slot.farm, 'staked') : 0n]);
+  const balance = wallet + staked, units = balance / per;
+  return { balance, wallet, staked, per, units, take: units * per, dust: balance - units * per };
+}
+// Smart accounts (EIP-7702) whose code takes the account's own plain signature when Permit2 asks it: each one an LP holder uses, tried on a mainnet fork (tests/tide-lp-join-fork.mjs).
+export const SIGNS_PLAIN = Object.freeze(['0x63c0c19a282a1b52b07dd5a65b58948a07dae32b', '0x5a7fc11397e9a8ad41bf10bf13f22b0a63f96f6d', '0xe40ccb2d94975c51bff0c004efdfd9b3a5796fa4', '0x612373d7003d694220f7800eeaf8e3924c0951d3',
+  '0x7702cb554e6bfb442cb743a7df23154544a7176c', '0xdd3ba5ed138479e28a2351b8e1201689859c68ae', '0x6c35fbcf24e57e5aa2e3aa2ca82e052499d02cf8', '0x77021100bd87b7008e5e1989d0eb38555d0d0000',
+  '0xadcb814812ca5d40d44d70917fb4cf945bf45b9f', '0x80296ff8d1ed46f8e3c7992664d13b833504c2bb']);
+/// How `address` pays in LP. 'auto' leaves it to the wallet, which asks for one signature wherever that is enough (the token's own permit, or Permit2). An account with code answers for its own
+/// signatures: a contract account, or a smart account not known to take a plain one, approves the zap for the exact amount instead. That is one more transaction, and it works for every account.
+export async function lpWay(c, slot, address) {
+  const code = lc(await Promise.resolve().then(() => c.rpc('eth_getCode', [address, 'latest'])).catch(() => '0x'));
+  if (code.length < 4) return 'auto';
+  if (!code.startsWith('0xef0100')) return 'allowance';
+  return slot.kindOfPair !== 'precision' || SIGNS_PLAIN.includes('0x' + code.slice(8)) ? 'auto' : 'allowance';   // a V2 pair's own permit reads the key's signature itself
+}
+/// Takes `amount` of the holder's LP out of the slot's farm into their own wallet, and waits until the wallet holds `need`. Only the staker can (`withdraw(uint256)` pays its caller), so no zap can do
+/// it for them. What the farm owes them is not touched: it stays theirs to claim there.
+async function unstakeLp({ c, slot, host, address, amount, need, sel, confirm, onStage, pollMs, waitMs }) {
+  const p = host?.provider?.();
+  if (!p) throw said('Connect the Ethereum wallet that staked this LP. Nothing was sent.');
+  if (confirm && !(await confirm({ kind: 'unstake', amount: String(amount) }))) throw said('Cancelled. Nothing was sent.');
+  await ensureMainnet(p);
+  onStage?.('unstake', { step: 'wallet', amount: String(amount) });
+  const hash = await p.request({ method: 'eth_sendTransaction', params: [{ from: address, to: slot.farm, data: `0x${sel.unstake}${word(amount)}`, value: '0x0' }] });
+  onStage?.('unstake', { step: 'mining', amount: String(amount), txHash: hash });
+  for (const until = Date.now() + waitMs; ; await pause(pollMs)) {
+    if (await c.read(slot.lp, `0x${sel.balanceOf}${addrWord(address)}`).then((w) => asWord(w)).catch(() => 0n) >= need) { onStage?.('unstake', { step: 'done', txHash: hash }); return hash; }
+    const r = await Promise.resolve().then(() => c.rpc('eth_getTransactionReceipt', [hash])).catch(() => null);
+    if (r?.status === '0x0') throw said('Ethereum refused to take your LP out of the farm. Nothing moved: it is still staked there.');
+    if (Date.now() >= until) throw said('Your LP is still on its way out of the farm. Once it is in your wallet, press again.');
+  }
 }
 /// Deposits `units` of LP tokens the holder has: the wallet signs or approves for exactly `units * LP_PER_UNIT` and nothing else, the zap takes exactly that, no swap and no price.
-export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStage, address, timeoutMs }) {
+/// What the wallet is short of is first taken out of the slot's farm, and no more than that.
+export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStage, address, host = null, timeoutMs, pollMs = 3000, waitMs = 300e3 }) {
   if (!slot?.lpZap) throw said('This slot takes no liquidity tokens here. Nothing was sent.');
   if (!address) throw said('Connect an Ethereum wallet first.');
   screenTarget(address, slot, 'account');
@@ -192,8 +227,10 @@ export async function joinLp({ wallet, c, dep, slot, units, sel, confirm, onStag
   const u = BigInt(units);
   if (u <= 0n) throw said('That is less than one unit of the pool. Nothing was sent.');
   const need = u * live.per;
-  if ((await lpHolding(c, slot, address, live.per, sel)).balance < need) throw said('You hold less than that. Nothing was sent.');
-  const r = await wallet.zapDeposit(slot.id, u, { pay: { kind: 'lp', amount: need, via: 'auto' }, payText: `${slot.name} LP, plus network gas`, note: 'Exactly what you pay is taken, with no swap and no price in between. What is under one unit stays in your wallet.', confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
+  const have = await lpHolding(c, slot, address, live.per, sel);
+  if (have.balance < need) throw said('You hold less than that. Nothing was sent.');
+  if (have.wallet < need) await unstakeLp({ c, slot, host, address, amount: need - have.wallet, need, sel, confirm, onStage, pollMs, waitMs });
+  const r = await wallet.zapDeposit(slot.id, u, { pay: { kind: 'lp', amount: need, via: await lpWay(c, slot, address) }, payText: `${slot.name} LP, plus network gas`, note: 'Exactly what you pay is taken, with no swap and no price in between. What is under one unit stays in your wallet.', confirm, onStage, ...(timeoutMs != null ? { timeoutMs } : {}) });
   return { ...r, units: u, lp: need };
 }
 

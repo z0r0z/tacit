@@ -51,7 +51,8 @@ const MAINNET = {
     3: { key: 'bold', name: 'BOLD', advertised: false, tokenSymbol: 'BOLD', tokenDecimals: 18, token: '0x6440f144b7e50d6a8439336510312d2f54beb01d', wrapper: '0x6440f144b7e50d6a8439336510312d2f54beb01d',
       lpZap: '0xf6d8865e00949fee287d2d2c5940cbd2363ed1eb' },   // slot 3's LpDepositZap (12-24, verified): BOLD by its own permit; the slot's token is BOLD itself
     4: { key: 'taclp', name: 'TAC/ETH', advertised: false, tokenSymbol: 'TAC', tokenDecimals: 18, tokenPlaces: 2, token: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', pool: '0x0155358241411db868ba714ae7c83a27087e3d6e',
-      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpPerUnit: 10n ** 11n, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5' },
+      zap: '0x00000015260cf6bca2af92b72ea04275a2a1502d', wrapper: '0x0000000ca78696ca0b994db9def34da83b3a5df0', exitBoxes: '0x00000087de4cc3f44d9a8140965636be8b040123', bps: 10, lpPerUnit: 10n ** 11n, lpZap: '0xb24d3fdb731ec918abc1022aff886ac958da24b5',
+      farm: '0x0000003bf4ba0b21f5e0d35119b337f4d4cf82e0' },   // the TAC/ETH farm this LP was staked in: only the staker can take it out, so the panel does it from their wallet before the deposit
   },
 };
 export const TIDE = Object.freeze({ ...MAINNET, ...(globalThis.__tacitTide?.deployment || {}) });
