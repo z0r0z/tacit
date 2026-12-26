@@ -12,6 +12,7 @@
 //
 //   T  tacit.js with the key's wallet open     withKey(fn)  a call under that key (tacit-session.js)     ux  the pool module (trade/poolux.js)
 
+import { makeStuckTacPolicy } from './stuck-tac-policy.mjs';
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
 import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
@@ -607,14 +608,18 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
   const screen = lineageScreen(vet);
-  const configOf = (s) => ({
-    claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
-    policy: {
-      minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
-      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
-    },
-  });
+  const configOf = (s) => {
+    const stuckTac = s.stuckTac ? makeStuckTacPolicy(s.stuckTac, { vet, now }) : null;
+    return {
+      claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: stuckTac ? false : s.anyTac !== false,
+      ...(stuckTac ? { stuckTac } : {}),
+      quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(stuckTac ? { lineageBps: stuckTac.maxFeeBps, priceStuckTac: stuckTac.quote } : s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+      policy: {
+        minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
+        minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
+      },
+    };
+  };
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
   // requests and posts the ad on every board. Settings: { feeBps, flatFee, minAmount, maxAmount } in base units, and `anyTac` (taken unless false: see `screen`).
   async function start({ settings = {}, accept = true } = {}) {
@@ -625,8 +630,10 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     // what the service finds wrong is said in the panel (a lock it could not check, a request that failed), not kept from the one who provides
     const said = (o) => { if (o.level === 'error' || o.level === 'warn') lastError = `${o.msg}${o.error ? `: ${o.error}` : ''}`.slice(0, 200); };
     evmLog = said;
-    service = makeLpService({ seed, btc, evm, swaps, quoteStore, config: configOf({ ...PROVIDER_DEFAULTS, ...settings }), now, log: said });
-    try { await service.start(); } finally { starting = false; }
+    try {
+      service = makeLpService({ seed, btc, evm, swaps, quoteStore, config: configOf({ ...PROVIDER_DEFAULTS, ...settings }), now, log: said });
+      await service.start();
+    } finally { starting = false; }
     running = true; accepting = !!accept; lastError = null;
     const note = (o) => { lastError = o.error || o.msg || null; };
     // what is new is taken on only while the one who provides is at the page: a quote, a reservation, or an offer for a swap not stored yet
