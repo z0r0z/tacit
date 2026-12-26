@@ -7,7 +7,7 @@ import { CARD_TOPICS_ALL, BOARDS, SELL_BOARD, SCAN_FROM, listingVersion, private
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, shareOn, pctText, FEE_BPS, FEE_BPS_V2_AT_DEPLOY, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, recipientProblem, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, CARD_ZAP_V2, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, GALLERY_GROUPS, rarityShare, MILADY, AEON, FACE, HABIT, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=26bad7d4';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=b3d9f711';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=3d26d49d';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, floorOffers, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=ebd435cc';
 import { mountMarket } from '/shop/market.js?cb=ed2131f9';
@@ -29,7 +29,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
   const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, offer: null, offerNote: '', sellTo: null, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
-    view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
+    view: null, sf: [], stepWay: 'private', cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
     // the tab's view: which part of it is shown, what narrows the shelf, how many tiles are drawn, and which side a purchase opens on ('wallet' or 'private'; `priv` is the choice kept).
     // `whole`: every card of the collection is shown, not only those for sale (`wantWhole` is what was asked for, kept while a collection that cannot is looked at); `size`: the tiles'
     pane: 'items', whole: false, wantWhole: false, size: 'm', ranksBad: {}, q: '', pay: 'any', traits: {}, facets: new Set(), room: 40, filt: false, side: null, priv: false, step: 0, head: null, own: {}, bookCur: null, bookNear: true, feed: 'all', feedRoom: 24, colSales: {}, colAt: {},
@@ -60,7 +60,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const page = cardsEl.closest('main')?.parentElement;
   const setInert = (on) => { if (page && page !== document.body) page.inert = on; document.documentElement.classList.toggle('cm-open', on); };
   document.addEventListener('keydown', (e) => {
-    if (document.querySelector('.bsheet, .bm-modal')) return;
+    if (document.querySelector('.bsheet, .bm-modal, dialog.tacit-ask[open]')) return;
     if (e.key === 'Escape' && modal.open) { e.preventDefault(); closeModal(); }
     else if (modal.open && !C.busy && /^Arrow(Left|Right)$/.test(e.key) && !e.metaKey && !e.altKey && !e.target.closest?.('input, select, textarea, svg')) modal.querySelector(`.cm-steps .cm-s:${e.key === 'ArrowLeft' ? 'first' : 'last'}-child:not(:disabled)`)?.click();
     else if (e.key === '/' && !modal.open && C.tab === 'cards' && C.pane === 'items' && !e.metaKey && !e.ctrlKey && !e.target.closest?.('input, select, textarea')) { e.preventDefault(); $('#cq')?.focus(); }
@@ -1141,9 +1141,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }
     cardsEl.removeAttribute('aria-busy');
     const rows = itemRows();
-    put(part('cdone'), C.done ? `<div class="bought" id="bought" tabindex="-1"><p>${C.done.pending
+    const bought = C.done ? `<p>${C.done.pending
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
-      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '');
+      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p>` : '';
+    const waiting = sfLines();
+    put(part('cdone'), bought || waiting ? `<div class="bought" id="bought" tabindex="-1">${bought}${waiting}</div>` : '');
     drawRail();
     const head = part('chead'); if (head.firstChild !== MK.strip()) head.replaceChildren(MK.strip());
     head.hidden = C.pane === 'yours';
@@ -1220,6 +1222,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const amt = (wei, eth) => `${eth ? ETH_MARK : TAC_MARK}${esc(full(wei))} ${eth ? 'ETH' : 'TAC'}`;
   // TAC, with a small shield beside it: the Tacit chain pays in TAC, privately (the badge is too small for the tick)
   const CHAIN_MARK = `<span class="wico-chain">${TAC_MARK}<svg class="wico-badge" viewBox="0 0 24 24" aria-hidden="true">${SHIELD_D}</svg></span>`;
+  // TAC, with a small starfish beside it: paid from TAC held in Starfish
+  const STARFISH_MARK = `<span class="wico-chain">${TAC_MARK}<svg class="wico-badge" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/></svg></span>`;
   // [key, title, what it does, amount, badge]. A card priced in both, when paying ETH through the zap is clearly cheaper than its ETH price, offers that first (and so it
   // is the default): the page asks the pool when the panel opens.
   // For a card priced in TAC alone: which way costs least, in dollars at the page's prices. Paying with ETH adds the swap, so the TAC way is the cheapest unless the swap
@@ -1243,12 +1247,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         ? 'Your ETH is swapped to TAC and spent on the card in one transaction.'
         : 'Your ETH is swapped to TAC, then spent on the card. A permit is signed first; one confirmation in a wallet that sends calls together, two otherwise.',
         c?.amountIn > 0n ? `~${esc(amountText(c.amountIn, 4))} ETH` : '', badges.ethswap || '']] : []),
+      // from TAC held in Starfish beta: the Starfish wallet opens here and pays the order's box itself
+      ...(hid && L.priceTac > 0n ? [['starfish', 'Pay with Starfish TAC', 'From your shielded TAC in Starfish beta, with its fee on top. Nobody can tie the card to your balance. It arrives with the next Starfish block.', amt(L.priceTac, false), '']] : []),
       // from shielded TAC on the Tacit chain: the order is made here and the buyer's Tacit wallet sends the TAC to its box
       ...(hid && L.priceTac > 0n ? [['chain', 'Pay with Tacit chain TAC', 'From your shielded TAC on the Tacit chain: your Tacit wallet sends it, and nobody can tie the card to your balance. Takes a couple of minutes.', amt(L.priceTac, false), '']] : [])];
   };
-  // The two sides a card is paid from: this wallet, in the open, or a shielded balance (tETH, or TAC on the Tacit chain), where its shop takes private orders (privateOpen). The side a person
+  // The two sides a card is paid from: this wallet, in the open, or a shielded balance (tETH, or TAC in Starfish or on the Tacit chain), where its shop takes private orders (privateOpen). The side a person
   // last chose with "Pay privately" is kept in this browser, and is the one a purchase opens on.
-  const PRIVATE_WAYS = ['private', 'chain'];
+  const PRIVATE_WAYS = ['private', 'starfish', 'chain'];
   const sideNow = () => C.side || (C.priv ? 'private' : 'wallet');
   const waysHere = (L, id) => waysOf(L, id).filter(([k]) => PRIVATE_WAYS.includes(k) === (sideNow() === 'private'));
   const wayNow = (x) => { const ways = waysHere(x.listing, x.id); return ways.some(([k]) => k === C.way) ? C.way : ways[0]?.[0]; };
@@ -1259,8 +1265,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   // what a private purchase shows and what it does not, as the money goes
   const PATH = `<ol class="path" aria-label="What anyone can see of a private purchase"><li class="hid"><b>${SHIELD_SM}Your shielded balance</b><small>Hidden: nothing points back to it</small></li><li><b>A one-time order</b><small>Public: the price, and which card</small></li><li><b>The seller is paid</b><small>In the same transaction as the card moves</small></li><li><b>The address you name</b><small>Public: it holds the card</small></li></ol>`;
-  const STEPS = ['Open your Tacit wallet', 'Post the order', 'Prove and pay', 'The card arrives'];
-  const stepsHtml = () => `<ol class="stepper" id="cstep">${STEPS.map((t, i) => `<li class="${i < C.step ? 'did' : i === C.step ? 'on' : ''}">${t}</li>`).join('')}</ol>`;
+  const STEPS = { private: ['Open your Tacit wallet', 'Post the order', 'Prove and pay', 'The card arrives'], starfish: ['Open your Starfish wallet', 'Make the proof', 'Send the TAC', 'The card arrives'] };
+  const stepsHtml = () => `<ol class="stepper" id="cstep">${(STEPS[C.stepWay] || STEPS.private).map((t, i) => `<li class="${i < C.step ? 'did' : i === C.step ? 'on' : ''}">${t}</li>`).join('')}</ol>`;
   function buyPanel() {
     const x = C.pick && C.list.find((y) => y.id === C.pick);
     if (!x) return '';
@@ -1274,11 +1280,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <div class="payrow quiet"><button class="linkbtn" type="button" id="buycancel">Not now</button></div></form>`;
     return `<form class="sellform buyform" id="buyform" novalidate>
       ${head}
-      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? SHIELD : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
+      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? SHIELD : k === 'starfish' ? STARFISH_MARK : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
       ${hid ? PATH : ''}
       <label class="to"><span>${hid ? 'A new address of yours for the card' : 'Send it to'} <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <p class="tonote" id="ctonote" aria-live="polite"></p>
-      ${C.busy === x.id && way === 'private' ? stepsHtml() : ''}
+      ${C.busy === x.id && (way === 'private' || way === 'starfish') ? stepsHtml() : ''}
       <div class="payrow"><button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
       <button class="linkbtn" type="button" id="buycancel">Not now</button></div>
       ${C.noteAt === x.id ? NOTE : ''}
@@ -1304,8 +1310,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   // what the panel says for a way to pay: the button, the recipient hint and its placeholder (a private buy is never defaulted to a wallet of this page's)
   function panelWords(L, way, cmp = null) {
-    const price = way === 'tac' || way === 'ethswap' || way === 'chain' ? L.priceTac : L.priceEth, priv = way === 'private' || way === 'chain';
-    const go = way === 'chain' ? `Pay ${full(price)} TAC privately` : priv ? `Pay ${full(price)} ETH privately` : way === 'ethswap' && cmp?.saves && L.priceEth > 0n ? `Pay about ${amountText(cmp.amountIn, 4)} ETH` : way === 'ethswap' ? `Pay with ETH for ${full(price)} TAC` : `Pay ${full(price)} ${way === 'tac' ? 'TAC' : 'ETH'}`;
+    const price = way === 'tac' || way === 'ethswap' || way === 'chain' || way === 'starfish' ? L.priceTac : L.priceEth, priv = PRIVATE_WAYS.includes(way);
+    const go = way === 'starfish' ? `Pay ${full(price)} TAC from Starfish` : way === 'chain' ? `Pay ${full(price)} TAC privately` : priv ? `Pay ${full(price)} ETH privately` : way === 'ethswap' && cmp?.saves && L.priceEth > 0n ? `Pay about ${amountText(cmp.amountIn, 4)} ETH` : way === 'ethswap' ? `Pay with ETH for ${full(price)} TAC` : `Pay ${full(price)} ${way === 'tac' ? 'TAC' : 'ETH'}`;
     const toHint = priv ? 'an address you do not use anywhere else, so the card cannot be tied back to you' : 'your wallet if left empty; a fresh address keeps the card apart from it';
     return { go, toHint, ph: priv ? '0x…' : W.account || '0x…' };
   }
@@ -1343,6 +1349,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (d.view) openView({ id: d.view });
     else if (d.pick) { if (!C.busy) openView({ id: d.pick }, true); }
     else if (d.call) callBack(d.call);
+    else if (d.sfdismiss) sfDrop(d.sfdismiss);
+    else if (d.sfswitch !== undefined) sfSwitch();
     else if (t.id === 'reqtoggle') { C.req.open = !C.req.open; if (!C.req.open) { C.req.note = ''; C.req.bad = false; } render(true); if (C.req.open) setTimeout(() => $('#reqaddr')?.focus?.(), 0); }
     else if (t.id === 'reqreclaim') reclaimCollectionRequest();
   });
@@ -1483,12 +1491,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function viewListing(x) {
     const L = x.listing, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
-    const act = C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
+    const paying = !mine && C.sf.find((o) => o.record.listingId === x.id && o.record.sent && (o.state === 'waiting' || o.state === 'landed'));
+    const act = paying ? `<p class="hint" role="status">You are paying for this card from Starfish: it goes to <code>${esc(paying.record.to)}</code>.</p>`
+      : C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
       : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : buyPair(x.id, off, L)}${C.noteAt === x.id ? NOTE : ''}`;
     return `<div class="cm">${headHtml(L.collection, L.tokenId, stepHtml(keyOf(L.collection, L.tokenId)))}
         <div class="cm-sale"><div class="cm-pr"><div class="cprices">${prices}</div>${floorPlace(L, x.id)}</div>
           <p class="cm-meta">Sold by ${addrLink(L.seller)}${mine ? ' (you)' : ''} · ${esc(untilText(L.expiry))}</p>${lastLine(L.collection, L.tokenId)}
-          ${act}</div>
+          ${act}${sfLines(sfOf(L.collection, L.tokenId).filter((o) => o !== paying), 'hint')}</div>
         ${offersHtml(L.collection, L.tokenId, mine, x.id)}
         ${historyHtml(L.collection, L.tokenId)}
         ${linksHtml(L.collection, L.tokenId)}
@@ -1499,7 +1509,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const k = keyOf(v.c, v.t), who = C.own[k], here = isOpen(v.c) && !!SHOP;
     const said = !C.loaded || who === undefined || who === 'wait' ? 'Looking up who holds it…' : who === null ? 'There is no card with this number: not minted yet, or burned.' : who === 'failed' ? 'Who holds it could not be read just now.' : `Not for sale here. Held by ${addrLink(who)}.`;
     return `<div class="cm">${headHtml(v.c, v.t, stepHtml(k))}
-        <div class="cm-sale"><p class="cm-meta">${said}</p>${lastLine(v.c, v.t)}</div>
+        <div class="cm-sale"><p class="cm-meta">${said}</p>${lastLine(v.c, v.t)}${sfLines(sfOf(v.c, v.t), 'hint')}</div>
         ${who === null ? '' : offersHtml(v.c, v.t, false, here && who && who !== 'wait' ? k : null)}
         ${who === null ? '' : historyHtml(v.c, v.t)}
         ${linksHtml(v.c, v.t)}
@@ -1581,6 +1591,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (d.usepfp) usePicture(d.usepfp);
     else if (d.copybox !== undefined) navigator.clipboard?.writeText(C.chain?.box || '').then(() => { t.textContent = 'Copied'; }, () => { t.textContent = 'Could not copy'; });
     else if (d.chainclose !== undefined) { C.chain = null; render(true); }
+    else if (d.sfswitch !== undefined) sfSwitch();
+    else if (d.sfdismiss) sfDrop(d.sfdismiss);
   });
   modal.addEventListener('input', (e) => { if (e.target.id === 'cto') { C.to = e.target.value.trim(); checkTo(); } else onSellInput(e); });
   for (const el of [modal, cardsEl]) {
@@ -1605,7 +1617,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const x = C.pick && C.list.find((y) => y.id === C.pick);
     if (!x) return;
     const way = wayNow(x);
-    if (way === 'private') buyPrivately(x.id); else if (way === 'chain') buyOnChain(x.id); else if (way === 'ethswap') buyWithEthSwap(x.id); else if (way === 'eth' || way === 'tac') buy(x.id, way === 'eth');
+    if (way === 'private') buyPrivately(x.id); else if (way === 'starfish') buyFromStarfish(x.id); else if (way === 'chain') buyOnChain(x.id); else if (way === 'ethswap') buyWithEthSwap(x.id); else if (way === 'eth' || way === 'tac') buy(x.id, way === 'eth');
   });
 
   // ── a private buy: from shielded tETH, through an order's box (shop/cards-private.js) ──
@@ -1616,7 +1628,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     pressed(id);
     const to = C.to.trim();
     if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
-    C.busy = id; C.done = null; render(); renderMine();
+    C.busy = id; C.done = null; C.stepWay = 'private'; render(); renderMine();
     try {
       // the last look at the listing goes through the private route with the rest of the buy (not from this IP to a node, just before the order)
       const r = await priv.buy({ x, shop: shopFor(x), to, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
@@ -1630,6 +1642,55 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { C.busy = null; render(); renderMine(); readShelf(); }
   }
+
+  // ── from TAC held in Starfish: the Starfish wallet pays the order's box (shop/cards-private.js), and the page watches until the card is at the address ──
+  async function buyFromStarfish(id) {
+    const x = C.list.find((y) => y.id === id);
+    if (!x || C.busy) return;
+    pressed(id);
+    const to = C.to.trim();
+    if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    C.busy = id; C.done = null; C.stepWay = 'starfish'; C.step = 0; render(true); renderMine();
+    try {
+      const r = await priv.buyStarfish({ x, shop: shopFor(x), to, tac: TAC, name: cardName(x.listing.collection, x.listing.tokenId), say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      C.pick = null; C.noteAt = null; C.to = ''; say('');
+      sfWatch(r.record);
+      r.refused.then((no) => { if (!no) return; sfDrop(r.record.box); C.noteAt = id; C.note = 'The Starfish node refused the payment, so nothing was taken. You can buy the card again.'; C.bad = true; render(true); });
+      setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
+    } catch (e) {
+      if (e?.record) { C.pick = null; C.to = ''; sfWatch(e.record); }
+      say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
+    } finally { C.busy = null; render(true); renderMine(); readShelf(); }
+  }
+  // an order paid from Starfish takes a block: it is watched here, and again on a later visit, until it is seen to its end
+  function sfWatch(record) {
+    if (C.sf.some((o) => o.record.box === record.box)) return;
+    const o = { record, state: 'waiting' };
+    C.sf = [...C.sf, o];
+    priv.watchStarfish(record, (state) => {
+      o.state = state;
+      if (state === 'arrived') {
+        C.done = { name: record.name, to: record.to, hash: null, private: true, via: 'Starfish TAC' };
+        C.list = C.list.filter((y) => y.id !== record.listingId);
+        sfDrop(record.box); renderMine();
+      } else if (state === 'closed') sfDrop(record.box);
+      else { render(); if (state === 'gone' || state === 'returning') readShelf(); }   // the card is off the shelf, or cannot leave it
+    }, () => !C.sf.includes(o));
+  }
+  function sfDrop(box) { C.sf = C.sf.filter((o) => o.record.box !== box); priv.forgetStarfish(box); render(true); }
+  const sfSwitch = () => priv.anotherStarfish().then(() => say('Switch your wallet to the account your Starfish TAC is under, then press Pay again.'), () => {});
+  const SF_SAY = {
+    waiting: (n, a, r) => (r.unsure || !r.sent ? `<b>Looking for your payment for ${n}.</b> Check your activity on <a href="/starfish/?asset=tac">Starfish</a>: if the payment is there, the card goes to ${a} once it lands.`
+      : `<b>Paying for ${n}</b> from your private Starfish TAC. It goes to ${a} after the next Starfish block, usually within a few minutes. You can leave this page.`),
+    landed: (n, a) => `<b>Paid for ${n}</b> from your private Starfish TAC. The relay is handing it over to ${a}; you can leave this page.`,
+    gone: (n, a) => `<b>${n} is no longer for sale.</b> Your TAC is paid back to ${a} after your payment lands.`,
+    returning: (n, a) => `<b>${n} could not be handed over.</b> Your TAC is paid back to ${a}, within a day at the latest.`,
+    returned: (n, a) => `<b>${n} was not handed over.</b> Your TAC was paid back to ${a}.`,
+    expired: (n) => `<b>The order for ${n} ran out</b> before a payment landed. Check your activity on <a href="/starfish/?asset=tac">Starfish</a>.`,
+  };
+  // (the card view takes the lines of its own card: the banner behind it is out of reach while the view is open)
+  const sfOf = (collection, tokenId) => C.sf.filter((o) => sameAddress(o.record.entry.listing.collection, collection) && BigInt(o.record.entry.listing.tokenId) === BigInt(tokenId));
+  const sfLines = (list = C.sf, cls = '') => list.map((o) => `<p${cls && ` class="${cls}"`}>${SF_SAY[o.state]?.(esc(o.record.name), `<code>${esc(o.record.to)}</code>`, o.record) || ''}${o.state === 'returned' || o.state === 'expired' ? ` <button class="linkbtn" type="button" data-sfdismiss="${esc(o.record.box)}">Dismiss</button>` : ''}</p>`).join('');
 
   // ── a private buy from the Tacit chain: the order is made here, the buyer pays it from their Tacit wallet on the page the link opens, and this page watches ──
   async function buyOnChain(id) {
@@ -2385,6 +2446,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // an offer that rises pays more every second: what is said of it is worked out again while one is on the page
   setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy && (C.pane === 'book' || C.view) && (C.bids || []).some((b) => b.endPrice > b.startPrice && nowSec() < b.startTime + b.duration)) render(); }, 15e3);
   route();
+  for (const record of priv.pendingStarfish()) sfWatch(record);
   // the dollar figures need the page's prices, which arrive after the first draw: one redraw when they are in (or give up after 40 s)
   let priceTries = 0;
   const priceWatch = setInterval(() => { if ((tacUsd() && ethUsd()) || ++priceTries > 40) { clearInterval(priceWatch); if (C.tab === 'cards') { render(); renderMine(); } } }, 1000);
