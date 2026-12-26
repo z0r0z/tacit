@@ -51,17 +51,31 @@ function pickTab(s, t) {
   LEFT[poolOf(s.pool).at] = [s.pool, s.pay];
   return t === 'more' ? { tab: t } : pickPool(...(LEFT[t] || [PL.find((p) => p.at === t).k]));
 }
-export const amountOk = (v) => /^\d{1,12}(\.\d{1,8})?$/.test(v) && Number(v) > 0;
-/** What was typed, as an amount: digits and one point (a comma is a point). */
-export function cleanAmount(v) {
-  let dot = false;
-  return [...v.replace(/,/g, '.')].filter((c) => (c === '.' ? !dot && (dot = true) : /\d/.test(c))).join('');
+// Keep the typed text intact. A blank opens the pool, but an invalid amount must never do so.
+export function sfAmount(raw, pool, pay) {
+  const v = raw.trim();
+  if (!v) return { amount: '' };
+  if (/[^0-9.,]/.test(v)) return { error: 'Enter a positive number using digits and an optional decimal separator. Leave out spaces, signs and letters.' };
+  if (!/^\d*[.,]?\d*$/.test(v)) return { error: 'Use only one decimal point or comma. Leave out thousands separators.' };
+  // Comma-only keyboards can disambiguate three decimal places with a trailing zero.
+  if (/^[1-9]\d{0,2},\d{3}$/.test(v)) {
+    return { error: `For a decimal, add a trailing zero (${v}0). For a whole number, remove the comma (${v.replace(',', '')}).` };
+  }
+  const [whole, fraction = ''] = v.split(/[.,]/);
+  if (!/[1-9]/.test(v)) return { error: 'Enter an amount greater than zero or leave it blank.' };
+  if (whole.length > 12) return { error: 'Use at most 12 digits before the decimal point, including leading zeros.' };
+  const places = pay === 'usdc' || pay === 'usdt' ? 6 : isPair(pool) && pay !== 'spx' ? 18 : 8;
+  if (fraction.length > places) return { error: `Use at most ${places} decimal places for this deposit.` };
+  return { amount: (whole || '0') + (fraction ? '.' + fraction : '') };
 }
 /** Where the button goes: the pool's own page, with the coin and the amount filled in (Starfish: `asset` or `pay` with `amt`; a Tide Pool page: `enter` and `with`). */
-export function linkOf(s) {
-  const p = poolOf(s.pool), [pk] = payOf(p, s.pay), q = new URLSearchParams(), ok = amountOk(s.amt);
-  if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (ok) q.set('amt', s.amt); return `/starfish/?${q}`; }
-  if (ok) { q.set('enter', s.amt); if (!p.solo) q.set('with', pk === 'eth' ? 'eth' : 'token'); }
+export function linkOf(s, input) {
+  const p = poolOf(s.pool), [pk] = payOf(p, s.pay), q = new URLSearchParams();
+  const { amount, error } = sfAmount(input?.value ?? s.amt, p, pk);
+  input?.setCustomValidity(error || '');
+  if (error) { input?.reportValidity(); return null; }
+  if (p.at === 'sf') { q.set(pk === p.k ? 'asset' : 'pay', pk); if (amount) q.set('amt', amount); return `/starfish/?${q}`; }
+  if (amount) { q.set('enter', amount); if (!p.solo) q.set('with', pk === 'eth' ? 'eth' : 'token'); }
   const qs = q.toString();
   return qs ? `${p.page}?${qs}` : p.page;
 }
@@ -133,7 +147,11 @@ export function wireTile(box, api, signal) {
   const on = (ev, f) => box.addEventListener(ev, f, { signal }), focus = (sel) => box.querySelector(sel)?.focus();
   const tab = (t, keys) => { const s = api.get(); if (t !== tabOf(s)) api.set(pickTab(s, t)); if (keys) focus(`[data-hxt="${t}"]`); };
   const pool = (k, keys) => { if (k !== api.get().pool) api.set(pickPool(k)); if (keys) focus(`[data-pl="${k}"]`); };
-  const go = () => location.assign(linkOf(api.get()));
+  const go = () => {
+    const input = box.querySelector('#sf-amt');
+    const url = input && linkOf(api.get(), input);
+    if (url) location.assign(url);
+  };
   on('click', (e) => {
     const t = e.target.closest?.('[data-hxt], [data-pl], #sf-go, [data-sfw], [data-sfv1], .coin[data-pk="sf-coin"]');
     if (!t) return;
@@ -142,7 +160,7 @@ export function wireTile(box, api, signal) {
     else if (t.id === 'sf-go') go();
     else api.ask('sfw' in t.dataset ? 'withdraw' : 'sfv1' in t.dataset ? 'v1' : 'pay');
   });
-  on('input', (e) => { if (e.target.id !== 'sf-amt') return; const v = cleanAmount(e.target.value); if (v !== e.target.value) e.target.value = v; api.amount(v); });
+  on('input', (e) => { if (e.target.id !== 'sf-amt') return; e.target.setCustomValidity(''); api.amount(e.target.value); });
   on('change', (e) => { if (e.target.id !== 'sf-coin') return; const s = api.get(), k = e.target.value; if (k === payOf(poolOf(s.pool), s.pay)[0]) return; api.set({ ...pickPool(s.pool, k) }); focus('.coin[data-pk="sf-coin"]'); });
   on('keydown', (e) => {
     if (e.target.id === 'sf-amt') { if (e.key === 'Enter') { e.preventDefault(); go(); } return; }

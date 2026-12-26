@@ -94,8 +94,45 @@ try {
     await page.fill('#sf-amt', '100');
     await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there', null, { timeout: 15000 }).catch(() => {});
     ok(went[2]?.pathname === '/bold/' && went[2].searchParams.get('enter') === '100' && !went[2].searchParams.has('with'), `${name}: its button goes to the BOLD page with the amount (${went[2]?.pathname}${went[2]?.search})`);
-    await page.unroute(/\/(spx|pepe|bold|starfish)\/(\?|$)/);
     await page.goBack(); await dep(page, 'bold');
+    const amount = page.locator('#sf-amt');
+    for (const value of ['1,234.56', '1.234,56', '1,000', '1,234', '-1', '1e3', 'abc', '0', '.', '1234567890123', '0.123456789']) {
+      await amount.fill(value);
+      await amount.press('Enter');
+      const message = await amount.evaluate(i => i.validationMessage);
+      if (value === '1,234') ok(message.includes('1,2340') && message.includes('(1234)'), `${name}: explains both comma readings`);
+      if (['-1', '1e3', 'abc'].includes(value)) ok(message.includes('signs and letters'), `${name}: explains invalid characters in ${value}`);
+      if (value === '1,234.56') ok(message.includes('thousands separators'), `${name}: explains mixed separators`);
+      ok(await amount.inputValue() === value && await amount.evaluate(i => i.validity.customError) && went.length === 3,
+        `${name}: keeps ${value} for correction without opening the pool`);
+    }
+    await page.click('[data-hxt="sf"]');
+    await page.click('#hxd [data-pl="dai"]'); await dep(page, 'dai');
+    await page.selectOption('#sf-coin', 'usdc');
+    await amount.fill('1.0000001'); await page.click('#sf-go');
+    ok(await amount.evaluate(i => i.validationMessage.includes('6 decimal')), `${name}: USDC rejects excess precision`);
+    for (const [value, expected] of [['.5', '0.5'], ['1.', '1'], ['0,25', '0.25'], ['1,2340', '1.2340'], ['', null]]) {
+      await amount.fill(value);
+      await page.click('#sf-go'); await page.waitForFunction(() => document.title === 'there');
+      const target = went.at(-1);
+      ok(target.pathname === '/starfish/' && target.searchParams.get('pay') === 'usdc' && target.searchParams.get('amt') === expected,
+        `${name}: USDC handoff preserves ${value || 'blank'}`);
+      await page.goBack(); await dep(page, 'dai');
+    }
+    await page.click('[data-hxt="tide"]');
+    await page.click('#hxd [data-pl="spx"]'); await dep(page, 'spx');
+    await page.selectOption('#sf-coin', 'spx');
+    await amount.fill('1.123456789'); await page.click('#sf-go');
+    ok(await amount.evaluate(i => i.validationMessage.includes('8 decimal')), `${name}: SPX rejects excess precision`);
+    await page.selectOption('#sf-coin', 'eth');
+    const exact = '1.123456789012345678';
+    await amount.fill(exact); await amount.press('Enter');
+    await page.waitForFunction(() => document.title === 'there');
+    ok(went.at(-1).pathname === '/spx/' && went.at(-1).searchParams.get('enter') === exact &&
+      went.at(-1).searchParams.get('with') === 'eth', `${name}: switching to ETH preserves all 18 decimal places`);
+    await page.goBack(); await dep(page, 'spx');
+    await page.click('#hxd [data-pl="bold"]'); await dep(page, 'bold');
+    await page.unroute(/\/(spx|pepe|bold|starfish)\/(\?|$)/);
     // More: a row for each other thing, on its own page; the last is the V1 pool's own card, in this one's place. Go private brings Starfish and the Tide Pool back
     await page.click('[data-hxt="more"]');
     const more = await page.evaluate(() => [...document.querySelectorAll('.hxd-m > *')].map((e) => `${e.querySelector('b').textContent} ${e.getAttribute('href') || 'here'}`).join(', '));
@@ -136,12 +173,15 @@ try {
       ok(await page.isVisible('#hx'), 'pressed before the module has loaded, the card opens all the same');
       ok(await page.isVisible('#hxd [data-pl="eth"][aria-checked="true"]') && await page.isVisible('#sf-go') && !(await page.isVisible('#hx .hx-sk')), 'with the card itself in it, not a stand-in: its coins and its button are in the page (front/tile.js, by the build)');
       // it works before the page's module: a coin, an amount and the button, all from front/tile.js
-      await page.click('[data-hxt="tide"]'); await page.click('#hxd [data-pl="spx"]'); await page.fill('#sf-amt', '0,5');
-      ok(await page.getAttribute('#hxd [data-pl="spx"]', 'aria-checked') === 'true' && await page.inputValue('#sf-amt') === '0.5' && /SPX\/ETH/.test(await page.textContent('#sf-go')), 'a tab, a coin and an amount can be chosen there already');
+      await page.click('[data-hxt="tide"]'); await page.click('#hxd [data-pl="spx"]'); await page.fill('#sf-amt', '1,234.56');
+      await page.press('#sf-amt', 'Enter');
+      ok(await page.inputValue('#sf-amt') === '1,234.56' && await page.$eval('#sf-amt', i => i.validity.customError), 'the early tile rejects mixed separators without rewriting the amount');
+      await page.fill('#sf-amt', '0,5');
+      ok(await page.getAttribute('#hxd [data-pl="spx"]', 'aria-checked') === 'true' && await page.inputValue('#sf-amt') === '0,5' && /SPX\/ETH/.test(await page.textContent('#sf-go')), 'a tab, a coin and an amount can be chosen there already');
       await page.evaluate(() => { window.__same = document.querySelector('#sf-amt'); window.__same.focus(); });
       go();
       await page.waitForFunction(() => window.tacitBridges, null, { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(600);
-      ok(await dep(page, 'spx') && await page.inputValue('#sf-amt') === '0.5' && await page.evaluate(() => window.__same.isConnected && document.activeElement === window.__same), 'and once the module is there the card is still on them, the same field with the keys still in it');
+      ok(await dep(page, 'spx') && await page.inputValue('#sf-amt') === '0,5' && await page.evaluate(() => window.__same.isConnected && document.activeElement === window.__same), 'and once the module is there the card is still on them, the same field with the keys still in it');
       await page.click('[data-hxt="sf"]'); await page.click('#hxd [data-pl="tac"]');
       ok(await dep(page, 'tac') && /TAC in Starfish/.test(await page.textContent('#sf-go')), 'which works it from then on');
       await ctx.close();

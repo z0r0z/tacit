@@ -42,7 +42,7 @@ import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeld
 import { rewardPop } from '/reward-pop.js?cb=a0245442';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { netPicker } from '/net-pick.js?cb=9229f173';
-import { PL, TILE, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, farmText, chipText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=d7a2c848';
+import { PL, TILE, sfAmount, poolOf, payOf, pickPool, paySub, rowsOf, rowsHtml, farmText, chipText, v1Html, tileKey, drawTile, wireTile, keepFigs } from '/front/tile.js?cb=b63ab2d6';
 import { UNBOND_DUST, HARVEST_WORTH, worthHarvesting, unharvested, exitSaid, bFor, aFor, farmManager, farmControllerOf, ladder as xoLadder, feeShort as xoFeeShort } from '/farm-ops.js?cb=c5192cc4';
 import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from '/relay-outcome.js?cb=ad7c898d';
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=4ae8331f';
@@ -11491,7 +11491,7 @@ function sfPaint() {
 }
 // the amount in dollars, under it: a coin the page has no price for (SPX, PEPE) shows none
 function sfWorth() {
-  const usd = Number(HX.sfAmt) * plUsd()[plPay()[0]];
+  const usd = Number(sfAmount(HX.sfAmt, plOf(), plPay()[0]).amount) * plUsd()[plPay()[0]];
   sfPut($('#sf-usd'), usd > 0 ? `≈ $${usd >= 1000 ? grp(usd) : usd.toFixed(2)}` : '');
 }
 // The first screen's rows under its buttons are in the page (each opens the card on its pool); the figures are written here: the two under them, and the farm's yield.
