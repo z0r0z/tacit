@@ -149,8 +149,9 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   ].filter(Boolean).join('\n\n') + '\n\nContinue?'); };
   // LP staked in the old farm: only the staker's own account can take it out, so entering with it is two transactions, said before the first is asked for
   const unstakeText = (amount) => `Your LP is staked in the old ${main.name} farm, so entering takes two transactions.\n\n1. Take ${sigText(amount, 18)} LP out of the farm, into your wallet.\n2. Deposit it in the Tide Pool.\n\nWhat the farm owes you stays there for you to claim.\n\nContinue?`;
-  // LP in a wallet or in that farm is paid TAC every day (dapp/trade/lp-campaign.js); LP in the Tide Pool is not, and whoever is about to move some is told
-  const farmPays = () => (main?.farm ? `LP in your wallet or the farm earns daily ${main.tokenSymbol}. LP in the Tide Pool does not.` : '');
+  // LP in a wallet or in that farm is paid TAC every day (dapp/trade/lp-campaign.js), and LP put into the Tide Pool is too, for the account that put it in
+  // (worker-relay/src/lib/points-tide.js): whoever is about to move some is told, and what ends it
+  const farmPays = () => (main?.farm ? `It keeps earning the daily ${main.tokenSymbol} that LP in your wallet earns, for the account that deposits it, until it is paid out to that account. Claim on the Rewards page.` : '');
   const act = async (fn) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();

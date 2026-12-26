@@ -153,7 +153,7 @@ import { buildSaltPool } from './salt-pool.js';
 import { buildOracleProof } from './oracle-proof.js';
 import { ETH_LOG_NODES } from '../../dapp/eth-nodes.js';
 import { makeGasBoard, GAS_RELAY, GAS_RELAY_ADDR } from './gas-relay-queue.js';
-import { makeShopBoard, SHOP_BOARD, isRoyaltyListing } from './shop-board.js';
+import { makeShopBoard, SHOP_BOARD, isRoyaltyListing, orderFinished } from './shop-board.js';
 import { makeNftHoldings } from './nft-holdings.js';
 import { makeNftHistory } from './nft-history.js';
 import { makeShopListings } from './shop-listings.js';
@@ -4766,7 +4766,7 @@ async function shopSellerContractSig(env, seller, id, sig) {
   const r = await shopRead(env, 'eth_call', [{ to: seller, data }, 'latest']);
   return typeof r === 'string' && r.length >= 66 && r.slice(2, 10).toLowerCase() === '1626ba7e';
 }
-const SHOP_SEL = { boxOf: '91c4e808', done: '388a3cf5', balanceOf: '70a08231' };
+const SHOP_SEL = { boxOf: '91c4e808', balanceOf: '70a08231' };
 const SHOP_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 async function shopRead(env, method, params) {
   for (const rpc of [env.CONFIDENTIAL_SIM_RPC, ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
@@ -4778,7 +4778,7 @@ async function shopRead(env, method, params) {
   }
   return null;
 }
-// Whether an order is finished: its box holds no ETH and no TAC, and its listing is sold or called back or its deadline has passed. null when the chain could not be read.
+// Whether an order is finished (shop-board.js orderFinished), from what its box holds and whether it was ever taken from. null when the chain could not be read.
 async function shopOrderFinished(env, e) {
   const o = e.order, shop = isRoyaltyListing(e.listing) ? env.SHOP_ADDR_V2 : env.SHOP_ADDR, w = (v) => BigInt(v).toString(16).padStart(64, '0'), h = (x) => String(x).replace(/^0x/, '').toLowerCase();
   if (!shop) return null;
@@ -4786,14 +4786,14 @@ async function shopOrderFinished(env, e) {
   const boxR = await shopRead(env, 'eth_call', [{ to: shop, data: '0x' + SHOP_SEL.boxOf + orderWords }, 'latest']);
   if (!boxR || boxR.length < 66) return null;
   const box = '0x' + boxR.slice(-40);
-  const [eth, tac, done] = await Promise.all([
+  const [eth, tac, code] = await Promise.all([
     shopRead(env, 'eth_getBalance', [box, 'latest']),
     shopRead(env, 'eth_call', [{ to: SHOP_TAC, data: '0x' + SHOP_SEL.balanceOf + box.slice(2).padStart(64, '0') }, 'latest']),
-    shopRead(env, 'eth_call', [{ to: shop, data: '0x' + SHOP_SEL.done + h(o.listing) }, 'latest']),
+    shopRead(env, 'eth_getCode', [box, 'latest']),
   ]);
-  if (eth == null || tac == null || done == null) return null;
+  if (eth == null || tac == null || code == null) return null;
   const empty = BigInt(eth) === 0n && BigInt(tac.length > 2 ? tac : '0x0') === 0n;
-  return empty && (BigInt(done.length > 2 ? done : '0x0') !== 0n || Number(o.deadline) < Math.floor(Date.now() / 1000));
+  return orderFinished({ empty, collected: code.length > 2, deadline: o.deadline }, Math.floor(Date.now() / 1000));
 }
 // Who holds each Zombi, Zorgified Zombi and zOrg (worker/src/nft-holdings.js), kept from our own node by the cron; the shop's "Your cards" asks it once for a wallet.
 const NFT_NODES = ['https://tacit-node-gw.onrender.com/eth'];

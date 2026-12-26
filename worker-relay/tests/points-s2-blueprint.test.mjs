@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseLpTides } from '../src/lib/points-tide.js';
 import { readBlueprint, blueprintEnv, serviceRange, spliceRegion, readRegion } from '../../tools/points-s2-lib.mjs';
 import { parseSettings, generate, SERVICE, REGION } from '../../tools/points-s2-env-from-settings.mjs';
 import { loadConfig, schedulesOf, resolveAll, pocketRows } from '../../tools/points-s2-terms-check.mjs';
@@ -80,6 +81,8 @@ test('the three bonus pockets are the ones z decided on 2026-12-22 (V1 pool pock
   for (const k of ['POINTS_LP_POOLS', 'POINTS_LP_FROM_BLOCK']) assert.ok(S2.dashboard.includes(k), `${k} is copied from tacit-points' dashboard`);
   assert.ok(S2.env.POINTS_MINE_FEED.split(',').length === 4 && S2.env.POINTS_CEREMONY_FEED.split(',').length === 3, 'the feeds are carried');
   assert.deepEqual(S2.env.POINTS_LP_EXCLUDE.split(','), ['0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0', '0x0000000Ca78696Ca0B994dB9DeF34da83b3a5DF0'], 'the old farm and the Tide Pool\'s wrapper hold shares for others and are not paid as holders');
+  const tides = parseLpTides(S2.env.POINTS_LP_TIDE, ['0x0155358241411dB868BA714aE7c83A27087e3D6E'], (m) => assert.fail(m));
+  assert.deepEqual(tides.map((t) => [t.asset, t.wrapper, t.perUnit, t.fromDay]), [[4, '0x0000000ca78696ca0b994db9def34da83b3a5df0', '100000000000', 20813]], 'the Tide Pool\'s TAC/ETH slot is counted for those who put into it');
   // every TODO(z) marks a setting that has no value here
   const lines = block.split('\n');
   lines.forEach((l, i) => {
