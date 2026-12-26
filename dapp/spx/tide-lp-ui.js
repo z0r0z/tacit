@@ -316,9 +316,12 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       }
     } else { S.pos = null; S.refunds = []; S.inbox = null; S.inboxAt = 0; S.tokPos = null; S.tokOf = {}; }
   }
-  const arriving = () => {
+  // a landed deposit is still counted while the position's figures are older than it (they would dip otherwise), never while the keys are closed: there are no figures to add it
+  // to, and its own row says it landed. `pending`: only what no block has taken in yet, which alone is said to be arriving
+  const arriving = ({ pending = false } = {}) => {
     let u = 0n;
     for (const x of waits.items()) {
+      if (x.stage === 'done' && (pending || S.pos == null)) continue;
       if ((x.kind !== 'join' && x.kind !== 'move') || x.units == null || x.stage === 'refused' || x.stage === 'reverted') continue;
       if (x.endedAt && !(x.stage === 'done' && !((S.posAt || 0) > Number(x.endedAt) + 2000))) continue;
       try { u += BigInt(x.units); } catch { /* a kept figure that is not a number */ }
@@ -328,9 +331,10 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
   // what is on its way out of the position (a send or an exit no block has taken in yet) with the leader's fee: shown as gone at once, and not counted a second time
   // once a read shows it (a block can be read before the wait hears of it)
   const outgoing = () => waits.items().filter((x) => (x.kind === 'send' || x.kind === 'exit') && x.stage !== 'refused' && x.stage !== 'reverted' && !x.missing && !(x.endedAt && !(x.stage === 'done' && !((S.posAt || 0) > Number(x.endedAt) + 2000))));
-  const goneFrom = (held) => {
+  const goneFrom = (held, { pending = false } = {}) => {
     let g = 0n;
     for (const x of outgoing()) {
+      if (pending && x.stage === 'done') continue;
       try { const o = BigInt(x.units || 0) + BigInt(x.fee || 0); if (x.before == null || held >= BigInt(x.before) - o / 2n) g += o; } catch { /* a kept figure that is not a number */ }
     }
     return g > held ? held : g;
@@ -729,19 +733,20 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
     readP.textContent = S.readFail ? 'The pool could not be reached just now. This page keeps trying.' : ''; readP.hidden = !S.readFail;
     const inbound = signed && main ? arriving() : 0n;
     const inTok = inbound > 0n && S.uw ? inbound * S.uw.token / SAMPLE : 0n, inEth = inbound > 0n && S.uw ? inbound * S.uw.eth / SAMPLE : 0n;
-    const arrivingLine = () => { const v = valText(inbound, { early: true }); return el('p', { class: 'tl-arr' }, el('i', { 'aria-hidden': 'true' }), v ? `${v} arriving with the next block.` : 'Arriving with the next block.'); };
+    const due = signed && main ? arriving({ pending: true }) : 0n;
+    const arrivingLine = () => { const v = valText(due, { early: true }); return el('p', { class: 'tl-arr' }, el('i', { 'aria-hidden': 'true' }), v ? `${v} arriving with the next block.` : 'Arriving with the next block.'); };
     const mainPos = S.pos?.find((p) => p.slot.id === main?.id) || null;
     // the position's headline is one figure in the token, as if its ETH side were swapped to it too; the pair it is really held as is there to open, under it
     const pairOf = (sl) => (sl.kindOfPair === 'precision' ? `the ${sl.name} Precision pool` : `the Uniswap ${sl.name} pool`);
     // `lpSaid`: the LP it is held as, in words ready to say (a position's own LP, or what a deposit on its way comes to); `coming`: its token figure is still being read, so no
     // figure in LP or as the pair is put in its place meanwhile; `only`: all that is known is a deposit on its way (the keys that read the balance are not open)
-    const cardOf = (sl, { tok, eth, all, lp = null, add, lpSaid = lp == null ? null : `≈ ${sigText(lp, 18)} LP${add ? ' now' : ''}`, gone = 0n, coming = false, only = false }) => el('div', { class: `tl-pos${add ? ' tl-pos-in' : ''}` },
+    const cardOf = (sl, { tok, eth, all, lp = null, add, lpSaid = lp == null ? null : `≈ ${sigText(lp, 18)} LP${add ? ' now' : ''}`, leaving = 0n, coming = false, only = false }) => el('div', { class: `tl-pos${add ? ' tl-pos-in' : ''}` },
       el('small', {}, only ? 'YOUR DEPOSIT, ON ITS WAY' : all > 0n || coming ? `YOUR PRIVATE ${sl.tokenSymbol}` : `YOUR ${sl.name.toUpperCase()} POSITION`),
       el('strong', {}, all > 0n ? `≈ ${tokenText(all, sl)} ${sl.tokenSymbol}` : coming ? `≈ … ${sl.tokenSymbol}` : tok == null ? (lp == null ? valText(inbound) : `≈ ${sigText(lp, 18)} LP`) : `≈ ${tokenText(tok, sl)} ${sl.tokenSymbol} + ${sigText(eth, 18, 3)} ETH`),
       only ? el('em', {}, 'This deposit alone. What you already hold in the pool is encrypted: it shows once your keys are open, below.')
         : all > 0n ? el('em', {}, `If you took it all out as ${sl.tokenSymbol}, before exit fees. It moves with the price.`) : null,
-      add ? arrivingLine() : null,
-      gone > 0n ? el('p', { class: 'tl-arr' }, el('i', { 'aria-hidden': 'true' }), `${valText(gone)} leaving with the next block.`) : null,
+      add && due > 0n ? arrivingLine() : null,
+      leaving > 0n ? el('p', { class: 'tl-arr' }, el('i', { 'aria-hidden': 'true' }), `${valText(leaving)} leaving with the next block.`) : null,
       all > 0n && tok != null ? el('details', { class: 'tl-more', open: !!S.heldOpen, ontoggle: (e) => { S.heldOpen = e.currentTarget.open; } }, el('summary', {}, 'What it is held as'),
         el('em', {}, `≈ ${tokenText(tok, sl)} ${sl.tokenSymbol} + ${sigText(eth, 18, 3)} ETH in ${pairOf(sl)}${lpSaid == null ? '' : `, as ${lpSaid}`}.`)) : null,
       all > 0n || coming || lp == null ? null : el('em', {}, 'Moves with the price.'));
@@ -752,7 +757,7 @@ export function mountTideLp(root, host, { dep = TIDE, slot = null, aprId = 'spx-
       // the whole holding as the slot's token: the zap's quote of it, or (that quote not read) the rate every other figure here is read in
       const whole = p.units > 0n ? (mine ? (S.tokPos > 0n ? S.tokPos : drawnTok(p.units)) : S.tokOf?.[p.slot.id]) || 0n : 0n;
       const all = whole > 0n ? left(whole) + (add ? whole * inbound / p.units : 0n) : 0n;
-      return cardOf(p.slot, { tok: p.worth ? left(p.worth.token) + (add ? inTok : 0n) : null, eth: left(p.worth?.eth || 0n) + (add ? inEth : 0n), all, lp: p.lp == null ? p.lp : left(p.lp), add, gone, coming: mine && !(all > 0n) && rateComing() });
+      return cardOf(p.slot, { tok: p.worth ? left(p.worth.token) + (add ? inTok : 0n) : null, eth: left(p.worth?.eth || 0n) + (add ? inEth : 0n), all, lp: p.lp == null ? p.lp : left(p.lp), add, leaving: gone > 0n ? goneFrom(p.units, { pending: true }) : 0n, coming: mine && !(all > 0n) && rateComing() });
     };
     const arrivingCard = () => cardOf(main, { tok: S.uw ? inTok : null, eth: inEth, all: drawnTok(inbound) ?? 0n, lpSaid: `≈ ${lpText(inbound)} LP once it lands`, add: true, coming: rateComing(), only: S.pos == null && !S.reading });
     posBox.replaceChildren(...(!signed ? []
