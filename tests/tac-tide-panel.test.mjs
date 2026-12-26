@@ -315,9 +315,10 @@ await check('a lost deposit reply after unstaking gives no assurance of wallet b
     assert.doesNotMatch(message, /in your wallet|press again|nothing was sent/i);
   } finally { wallet.zapDeposit = original; }
 });
-for (const [stage, reason, expected] of [
+for (const [stage, reason, expected, reverted = false] of [
   ['wallet', 'You cancelled the deposit in your wallet. No funds moved.', /press again to enter/],
   ['wallet', 'The connected account changed, so nothing was sent. Press Deposit again.', /Press Deposit again/],
+  ['sent', 'Ethereum ran the deposit and refused it, so nothing moved (only its network fee was paid). Your liquidity tokens are still in your wallet. Try again.', /Ethereum ran the deposit and refused it.*Try again/, true],
   ['sent', 'Connection lost.', /returned a transaction hash.*shows here once Ethereum has it/],
   ['accepted', 'Connection lost.', /returned a transaction hash.*shows here once Ethereum has it/],
 ]) {
@@ -328,14 +329,15 @@ for (const [stage, reason, expected] of [
     wallet.zapDeposit = async (id, units, o) => {
       o.onStage('wallet', {});
       if (stage !== 'wallet') o.onStage(stage, { id: 'ab'.repeat(32), txHash: '0x' + 'ac'.repeat(32) });
-      throw Object.assign(new Error(reason), { said: true, dropped: stage === 'wallet' });
+      throw Object.assign(new Error(reason), { said: true, dropped: stage === 'wallet' || reverted, reverted });
     };
     try {
       enter().click(); await tick();
       const message = text(box.querySelector('.td-say'));
       assert.match(message, expected);
-      assert.equal((message.match(/press (?:deposit )?again/ig) || []).length, stage === 'wallet' ? 1 : 0);
+      assert.equal((message.match(/(?:press (?:deposit )?|try )again/ig) || []).length, stage === 'wallet' || reverted ? 1 : 0);
       assert.doesNotMatch(message, /may already have been sent/);
+      if (reverted) assert.doesNotMatch(message, /returned a transaction hash/);
     } finally { wallet.zapDeposit = original; }
   });
 }

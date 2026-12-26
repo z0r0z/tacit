@@ -2085,7 +2085,13 @@ function mayHaveSent(e, kind) {
   if (kind === 'lp') {
     // A generic provider error can follow a broadcast. Drop only on a specific refusal.
     if (MAY_HAVE_SENT.test(m)) return true;
-    if (WALLET_CANCELLED.test(m)) return false;
+    // Providers also cancel operations and reject requests. Only accept a bare
+    // cancellation phrase without a provider code, or an explicit user refusal.
+    if (/\buser (?:rejected|denied|cancelled|canceled)\b/i.test(m)) return false;
+    if (WALLET_CANCELLED.test(m)) {
+      const walletReply = /^(?:request (?:was )?rejected|transaction (?:was )?(?:cancell?ed|declined)|cancell?ed in your wallet)\.?$/i;
+      return e?.code != null || !walletReply.test(m.trim());
+    }
     return !lpRefusalText(e, m) && !/insufficient funds|insufficient balance|execution reverted|intrinsic gas too low/i.test(m);
   }
   return MAY_HAVE_SENT.test(m) && !/user (rejected|denied|cancel)|rejected the request|denied transaction|insufficient funds|revert|allowance|gas required|estimate ?gas/i.test(m);

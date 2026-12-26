@@ -271,6 +271,22 @@ test('LP cancellations without a wallet code clear the saved spend unless submis
   assert.equal(kept(), 1);
 });
 
+test('LP provider cancellations are not evidence that the user refused the deposit', async () => {
+  const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
+  for (const [message, code] of [
+    ['context canceled', -32603], ['The operation was canceled.'], ['Request rejected by upstream node'],
+    ['RPC request rejected: rate limit exceeded', -32005], ['Transaction was replaced: cancelled', 'TRANSACTION_REPLACED'],
+    ['Request rejected', -32603], ['Transaction cancelled', '-32000'], ['Transaction declined', 'TRANSACTION_REPLACED'],
+  ]) {
+    reset(); T.configure({ sendTx: async () => { throw Object.assign(new Error(message), { code }); } });
+    await assert.rejects(run(2000n), (e) => !e.dropped && /cannot tell whether/.test(e.message) && !/no funds moved/i.test(e.message), message);
+    assert.equal(kept(), 1, message);
+  }
+  reset(); T.configure({ sendTx: async () => { throw Object.assign(new Error('User rejected the request.'), { code: -32603 }); } });
+  await assert.rejects(run(2000n), (e) => e.dropped && /cancelled the deposit/.test(e.message));
+  assert.equal(kept(), 0);
+});
+
 test('a wallet that times out or drops the connection may still send: the saved spend is kept and the reader is told to check, never that nothing was sent', async () => {
   const kept = () => JSON.parse(store.get('tacit-v2-pending:beef') || '[]').length;
   for (const err of [new Error('Request expired. Please try again.'), new Error('WalletConnect: connection closed'), new TypeError('Failed to fetch'), new Error('Unexpected provider response'), Object.assign(new Error('Internal JSON-RPC error.'), { code: -32603 }), Object.assign(new Error('rpc timeout'), { code: -32603 })]) {
