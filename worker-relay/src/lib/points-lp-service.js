@@ -30,7 +30,7 @@
 //
 // deps: store, client (a viem public client), cfg (see below), fundingInputs() -> { heldWei, claimedWei, nextDay } | null, budgetFor(day),
 // graceSecs, nowSec, log, name ('' for the first campaign).
-//   cfg: { schedule, pools, pocketWei, endSec, reserveDays, minUsdWei, minSamples, exclude, fromBlock, usdc, ethUsdFeed, confirmations, chunk }
+//   cfg: { schedule, pools, pocketWei, endSec, reserveDays, minUsdWei, minSamples, exclude, stakedIn, tides, fromBlock, usdc, ethUsdFeed, confirmations, chunk }
 import { parseAbi, parseAbiItem } from 'viem';
 import { fundingStatus } from './points-funding.js';
 import { rateLimited } from './holding-scan.js';
@@ -39,6 +39,7 @@ import {
   classifyPool, streakOf, FARM_NAME,
 } from './points-lp.js';
 import { RECORD_VERSION, hashRecord } from './points-lp-record.js';
+import { createTide } from './points-tide-service.js';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 const DEAD = '0x000000000000000000000000000000000000dead';
@@ -49,6 +50,10 @@ const POOL_ABI = parseAbi([
 ]);
 const FEED_ABI = parseAbi(['function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)']);
 const TRANSFER = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
+// A farm that holds a pool's shares for the people who staked them (the old TAC/ETH PrecisionFarm): who staked how much, and the total.
+const STAKED = parseAbiItem('event Staked(address indexed user, uint256 shares)');
+const WITHDRAWN = parseAbiItem('event Withdrawn(address indexed user, uint256 shares)');
+const FARM_ABI = parseAbi(['function totalStaked() view returns (uint256)']);
 const lower = (a) => String(a).toLowerCase();
 class Hold extends Error { constructor(why) { super(why); this.why = why; } }
 
@@ -69,8 +74,15 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
   const confirmations = cfg.confirmations ?? 12, chunk = cfg.chunk ?? 2000, budgetMs = cfg.budgetMs ?? 30_000;
   // Never paid: nobody's, the dead address, and the pools themselves. A contract that holds shares for others (a farm) is paid as one
   // holder unless it is listed in cfg.exclude.
-  const exclude = new Set([ZERO, DEAD, ...pools.map((p) => lower(p.pool)), ...(cfg.exclude ?? []).map(lower)]);
+  const exclude = new Set([ZERO, DEAD, ...pools.map((p) => lower(p.pool)), ...(cfg.exclude ?? []).map(lower), ...(cfg.stakedIn ?? []).map((f) => lower(f.farm)), ...(cfg.tides ?? []).flatMap((t) => [lower(t.wrapper), lower(t.tide)])]);
+  // cfg.stakedIn: [{ pool, farm }]. The farm holds the pool's shares for those who staked them, and a staker is paid as if the shares were in
+  // their own wallet. The farm's Staked and Withdrawn events are read beside the pool's transfers and stored as transfers between the farm and
+  // the staker (a stake gives the shares back to the staker in the books, a withdrawal takes them away again), so the staker's lowest balance in a
+  // day counts them whether they sit in the wallet or in the farm. The farm is listed in cfg.exclude as well: what is left on it is nobody's.
+  const farmOf = new Map((cfg.stakedIn ?? []).map(({ pool, farm }) => [lower(pool), lower(farm)]));
   const db = store.db;
+  // cfg.tides: the Tide Pools that hold a pool's shares in a wrapper (parseLpTides). Their holders are paid as if the shares were in their own wallets too: see lib/points-tide.js.
+  const tides = enabled ? (cfg.tides ?? []).map((t) => createTide({ db, client, t, chunk, budgetMs, nowSec, log, blockTimes, transient: rateLimited })) : [];
   // The statements below are written for the first campaign's tables (lp_*); a farm's are the same under its own names.
   const named = (sql) => (name ? sql.replace(/\blp_/g, tables) : sql);
   if (enabled) {
@@ -119,7 +131,20 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       client.readContract({ address: p, abi: POOL_ABI, functionName: 'totalSupply', blockNumber: at }),
       client.readContract({ address: p, abi: POOL_ABI, functionName: 'balanceOf', args: [ZERO], blockNumber: at }),
     ]);
-    return supply === replay + parked;
+    if (supply !== replay + parked) return false;
+    // A farm's staked events are complete when what the books left on the farm is what the farm holds beyond what is staked in it.
+    const farm = farmOf.get(p);
+    if (farm) {
+      const fcode = await client.getCode({ address: farm, blockNumber: at });
+      const books = BigInt(q('SELECT bal FROM lp_bal WHERE pool = ? AND address = ?').get(p, farm)?.bal ?? 0);
+      if (!fcode || fcode === '0x') return books === 0n;
+      const [held, staked] = await Promise.all([
+        client.readContract({ address: p, abi: POOL_ABI, functionName: 'balanceOf', args: [farm], blockNumber: at }),
+        client.readContract({ address: farm, abi: FARM_ABI, functionName: 'totalStaked', blockNumber: at }),
+      ]);
+      return books === held - staked;
+    }
+    return true;
   }
 
   // Reads each pool's share transfers into the store as far as they are final, a bounded stretch at a time: a node that refuses a range is
@@ -128,7 +153,30 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
   async function scan() {
     const head = Number(await client.getBlockNumber()), safe = head - confirmations;
     if (getMeta('start_block') === null) setMeta('start_block', cfg.fromBlock ?? safe);
-    else if (cfg.fromBlock && Number(getMeta('start_block')) !== cfg.fromBlock) noteOnce('fromblock', `lp: POINTS_LP_FROM_BLOCK is ${cfg.fromBlock} but the scan began at ${getMeta('start_block')}, which is kept`);
+    // The farms read beside the pools are part of what the stored transfers mean. If they changed, what is stored was read without the farms' stake events:
+    // while nothing has been paid it is read again from the start (the readings of value are kept); once a day is paid it is kept and said so.
+    const farmsSig = [...farmOf].map(([pool, farm]) => `${pool}:${farm}`).sort().join(',');
+    if ((getMeta('farms') ?? '') !== farmsSig) {
+      const first = Math.min(...cfg.schedule.map((e) => e.fromDay));
+      const paid = q('SELECT 1 FROM lp_days WHERE wei != \'0\' OR day >= ? LIMIT 1').get(Number.isFinite(first) ? first : 0) || q(`SELECT 1 FROM reward_adjustments WHERE id LIKE ? ESCAPE '\\' LIMIT 1`).get(`${prefix.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
+      if (!paid) {
+        db.transaction(() => { for (const t of ['lp_events', 'lp_cursor', 'lp_openers', 'lp_bal']) q(`DELETE FROM ${t}`).run(); setMeta('farms', farmsSig); })();
+        noteOnce('farms-restart', `lp: the farms read beside the pools changed (${farmsSig || 'none'}): the transfers are read again from block ${getMeta('start_block')}`);
+      } else noteOnce('farms-kept', `lp: the farms changed but a day is already paid: the stored transfers are kept as they were`);
+    }
+    else if (cfg.fromBlock && Number(getMeta('start_block')) !== cfg.fromBlock) {
+      // A scan that began after a pool was opened can never add up to its supply (the pool is then "not counted"). While it has paid nothing, has no pool whose replay agrees with
+      // the chain, and the new start is EARLIER, it is started again from the new block: the samples (the chain's own readings) are kept, the transfers read are not. Once a day or
+      // an opening bonus has been paid, or a pool's replay agrees, the start is kept, as before.
+      // Days before the schedule begins are closed empty (0 wei) as the service passes them: they are not payments.
+      const first = Math.min(...cfg.schedule.map((e) => e.fromDay));
+      const paid = q('SELECT 1 FROM lp_days WHERE wei != \'0\' OR day >= ? LIMIT 1').get(Number.isFinite(first) ? first : 0) || q(`SELECT 1 FROM reward_adjustments WHERE id LIKE ? ESCAPE '\\' LIMIT 1`).get(`${prefix.replace(/[\\%_]/g, (c) => '\\' + c)}%`);
+      const agreed = pools.some(({ pool }) => q('SELECT 1 FROM lp_cursor WHERE pool = ? AND verified = 1').get(lower(pool)));   // a pool no longer listed (an old one this store once read) says nothing
+      if (!paid && !agreed && cfg.fromBlock < Number(getMeta('start_block'))) {
+        db.transaction(() => { for (const t of ['lp_events', 'lp_cursor', 'lp_openers', 'lp_bal']) q(`DELETE FROM ${t}`).run(); setMeta('start_block', cfg.fromBlock); })();
+        noteOnce('fromblock-restart', `lp: the scan began at a block after its pool was opened and agrees with nothing, and nothing is paid: it starts again from POINTS_LP_FROM_BLOCK ${cfg.fromBlock}`);
+      } else noteOnce('fromblock', `lp: POINTS_LP_FROM_BLOCK is ${cfg.fromBlock} but the scan began at ${getMeta('start_block')}, which is kept`);
+    }
     if (Number(getMeta('start_block')) > safe) noteOnce('ahead', `lp: the scan starts at block ${getMeta('start_block')}, ahead of the chain's final head ${safe}; nothing is read until then`);
     const times = new Map(), began = Date.now();
     for (const { pool } of pools) {
@@ -138,14 +186,22 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       while (cursor < safe && Date.now() - began < budgetMs) {                 // a stretch is bounded: the rest waits for the next cycle, so the scan never holds the loop it runs in
         const size = chunks.get(p) ?? chunk, from = cursor + 1, to = Math.min(from + size - 1, safe);
         let logs;
-        try { logs = await client.getLogs({ address: p, event: TRANSFER, fromBlock: BigInt(from), toBlock: BigInt(to) }); } catch (err) {
+        let farmLogs = [];
+        try {
+          logs = await client.getLogs({ address: p, event: TRANSFER, fromBlock: BigInt(from), toBlock: BigInt(to) });
+          if (farmOf.has(p)) farmLogs = await client.getLogs({ address: farmOf.get(p), events: [STAKED, WITHDRAWN], fromBlock: BigInt(from), toBlock: BigInt(to) });
+        } catch (err) {
           if (rateLimited(err)) { noteOnce(`rl${p}${from}`, `lp scan ${p}: rate limited at block ${from}, resuming next cycle`); break; }
           if (size > 50) { chunks.set(p, Math.max(50, Math.floor(size / 2))); continue; }
           log(`lp scan ${p}: blocks ${from}-${to} failed: ${String(err?.shortMessage || err?.message || err).slice(0, 200)}`); break;
         }
         try {
           // The transfers in the order they happened, whatever order the node gave them in, each once.
-          const sorted = logs.filter((l) => l.args.value !== 0n).map((l) => ({ block: Number(l.blockNumber), idx: l.logIndex, from: lower(l.args.from), to: lower(l.args.to), value: l.args.value }))
+          const farm = farmOf.get(p);
+          const staking = farmLogs.filter((l) => l.args.shares !== 0n).map((l) => (l.eventName === 'Staked'
+            ? { block: Number(l.blockNumber), idx: l.logIndex, from: farm, to: lower(l.args.user), value: l.args.shares }
+            : { block: Number(l.blockNumber), idx: l.logIndex, from: lower(l.args.user), to: farm, value: l.args.shares }));
+          const sorted = [...logs.filter((l) => l.args.value !== 0n).map((l) => ({ block: Number(l.blockNumber), idx: l.logIndex, from: lower(l.args.from), to: lower(l.args.to), value: l.args.value })), ...staking]
             .sort((x, y) => x.block - y.block || x.idx - y.idx);
           if (!(await blockTimes([...sorted.map((r) => r.block), to], times, began))) { chunks.set(p, Math.max(50, Math.floor(size / 2))); noteOnce(`slow${p}`, `lp scan ${p}: the node is slow, reading fewer blocks at a time`); break; }
           db.transaction(() => {
@@ -180,6 +236,7 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
         }
       }
     }
+    for (const tide of tides) await tide.scan(safe, times, began);
   }
 
   // ── what a pool is worth ──
@@ -247,7 +304,7 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
   };
 
   // Whether the day can be read for every pool yet: each pool's transfers read through the end of the day, and checked against the chain.
-  // 'wait' when not yet, 'ok', or 'skip' for a pool whose replay disagrees with the chain (it is not counted).
+  // 'wait' when not yet, 'ok', or 'skip' for a pool whose replay disagrees with the chain (it is not counted). The Tide Pools that hold shares are asked the same.
   function readiness(day) {
     const end = (day + 1) * DAY, out = new Map();
     let wait = false;
@@ -256,7 +313,8 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       if (!c || c.ts < end || c.verified == null) { wait = true; continue; }
       out.set(p, c.verified === 1 ? 'ok' : 'skip');
     }
-    return { wait, pools: out };
+    const held = new Map(tides.map((tide) => [tide, tide.state(day)]));
+    return { wait: wait || [...held.values()].includes('wait'), pools: out, tides: held };
   }
 
   // What the day pays: the day's credits for holding liquidity, and the opening bonuses now due. A day's figures are fixed once it has been read through its
@@ -285,13 +343,18 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
         ...(meta ? { quote: meta.quote, synthIs1: meta.synthIs1, quoteDec: meta.quoteDec } : {}),
         opener: q('SELECT address FROM lp_openers WHERE pool = ?').get(p)?.address ?? null,
         ...(c ? { cursor: { block: c.block, ts: c.ts, supply: c.supply } } : {}),
+        ...(farmOf.has(p) ? { farm: farmOf.get(p) } : {}),
       };
+      const inTides = tides.filter((tide) => tide.t.pool === p && ready.tides.get(tide) !== 'off');
+      if (inTides.length) rec.tides = inTides.map((tide) => tide.record(ready.tides.get(tide)));
       recPools.push(rec);
       if (ready.pools.get(p) !== 'ok') continue;
       const vps = valuePerShare(day, p);
       if (vps === null) { rec.status = 'few'; rec.samples = samplesOf(day, p); noteOnce(`few${day}${p}`, `lp day ${day}: ${p} has fewer than ${minSamples} readings of its value, its liquidity is not counted`); continue; }
       rec.vps = String(vps); rec.samples = samplesOf(day, p);
-      const held = new Map(), shares = dayMinimums(eventsOf(p, end), start, end);
+      const given = inTides.filter((tide) => ready.tides.get(tide) === 'ok').flatMap((tide) => tide.transfers(start, end));
+      const events = given.length ? [...eventsOf(p, end), ...given].sort((a, b) => a.ts - b.ts) : eventsOf(p, end);
+      const held = new Map(), shares = dayMinimums(events, start, end, { batch: farmOf.has(p) || given.length > 0 });
       for (const [address, s] of shares) held.set(address, (s * vps) / WAD);
       mins.set(p, held);
       for (const [address, valueUsdWei] of held) {
@@ -439,13 +502,18 @@ export function createLp({ store, client, cfg, fundingInputs, budgetFor, graceSe
       pools: pools.map(({ pool, weightBps, spot }) => {
         const p = lower(pool), latest = q('SELECT day, hour, pool_usd, vps FROM lp_samples WHERE pool = ? ORDER BY day DESC, hour DESC LIMIT 1').get(p);
         const opener = q('SELECT address FROM lp_openers WHERE pool = ?').get(p)?.address ?? null;
-        let mine = null;
-        if (me && latest) mine = (BigInt(q('SELECT bal FROM lp_bal WHERE pool = ? AND address = ?').get(p, me)?.bal ?? 0) * BigInt(latest.vps)) / WAD;
+        const inTides = tides.filter((tide) => tide.t.pool === p), usd = (shares) => (latest ? (shares * BigInt(latest.vps)) / WAD : 0n);
+        let mine = null, mineTide = null;
+        if (me && latest) {
+          mineTide = usd(inTides.reduce((s, tide) => s + tide.sharesOf(me), 0n));
+          mine = usd(BigInt(q('SELECT bal FROM lp_bal WHERE pool = ? AND address = ?').get(p, me)?.bal ?? 0)) + mineTide;
+        }
         return {
           pool: p, weightBps: String(weightBps), ...(spot ? { spot: true } : {}), valueUsdWei: latest ? latest.pool_usd : null, sampledAt: latest ? latest.day * DAY + latest.hour * HOUR : null,
           replay: ((v) => (v === undefined ? 'unread' : v === null ? 'checking' : v === 1 ? 'ok' : 'mismatch'))(q('SELECT verified FROM lp_cursor WHERE pool = ?').get(p)?.verified),
           opened: !!opener, opener, openPaid: !!q('SELECT 1 FROM reward_adjustments WHERE id = ?').get(openId(p, prefix)),
-          ...(me ? { mineUsdWei: String(mine ?? 0n) } : {}),
+          ...(inTides.length ? { tides: inTides.map((tide) => { const { heldShares, countedShares, ...v } = tide.view(); return { ...v, fromDay: tide.t.fromDay, heldUsdWei: String(usd(heldShares)), countedUsdWei: String(usd(countedShares)) }; }) } : {}),
+          ...(me ? { mineUsdWei: String(mine ?? 0n), ...(inTides.length ? { mineTideUsdWei: String(mineTide ?? 0n) } : {}) } : {}),
         };
       }),
       today: { day, samples: q('SELECT COUNT(DISTINCT hour) AS n FROM lp_samples WHERE day = ?').get(day).n, hour: Math.floor((t % DAY) / HOUR) },

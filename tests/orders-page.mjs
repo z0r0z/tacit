@@ -119,6 +119,8 @@ await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 's
 { const c = curveLegs({ side: 'buy', amount: 3n * E18, fromE18: px(-14), toE18: px(-1) }); await sendFrom(maker.account, buildPlaceCurve({ account: maker.account, side: 'buy', sell: c.sell, startPrice: c.startPrice, endPrice: c.endPrice, durationSecs: 2 * 86400, now: t0 })); }
 await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 'sell', sell: 500n * E18, want: 500n * px(2), partial: false, expirySecs: 86400, now: t0, counterparty: me.account }));
 await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 'sell', sell: 400n * E18, want: 400n * px(1), partial: false, expirySecs: 86400, now: t0, counterparty: other.account }));
+// the dust a run of fills leaves behind: 0.004 TAC priced 30% under the pool, which would be the best ask (and the first leg of a best-price buy) if it counted
+await sendFrom(maker.account, buildPlaceOrder({ account: maker.account, side: 'sell', sell: 4n * 10n ** 15n, want: (4n * 10n ** 15n * px(-30)) / E18, partial: true, expirySecs: 5 * 86400, now: t0 }));
 console.log(`seeded: pool ${pool.toExponential(4)} ETH per TAC; maker ${maker.account}`);
 
 let r;
@@ -132,6 +134,9 @@ try {
   await until(p, () => !/^Connect/.test(document.querySelector('#wallet-label')?.textContent || 'Connect'), null, 60000);
   await until(p, () => [...document.querySelectorAll('.oc-t.pv')].length >= 1, null, 60000);
   const cards = await p.$$eval('.oc', (els) => els.map((e) => ({ k: e.dataset.key, sell: e.classList.contains('sell'), t: e.querySelector('.oc-ts')?.textContent || '' })));
+  ok(/Orders/.test(await text(p, '#sec-head .sh-t a[aria-current="page"]')) && !!(await p.$('#sec-head .sh-t a[href="/trade/tac/"]')), 'the TAC head is over the page with its Orders tab lit and a way back to Price');
+  ok((await p.$$eval('.oc .oc-kv', (els) => els.map((e) => e.textContent))).every((t) => !/^\s*(<0\.01|0) TAC/.test(t)), 'no card reads 0 TAC: the dust order is not on the book');
+  ok(!/30% below/.test(await text(p, '#px-sub')), 'and it is not the best ask in the line under the price');
   ok(cards.some((c) => c.sell && /Fixed/.test(c.t)), 'a fixed sell is a card');
   ok(cards.some((c) => c.sell && /Descending/.test(c.t)), 'a descending sell is a card');
   ok(cards.some((c) => !c.sell && /Climbing/.test(c.t)), 'a climbing bid is a card');

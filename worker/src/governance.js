@@ -1014,6 +1014,7 @@ export function buildGovernance(deps) {
     const kind = body.kind === 'public' ? 'public' : (body.kind === 'private-eth' ? 'private-eth' : (body.kind === 'private-chain' ? 'private-chain' : 'private'));
 
     let leafFix = null;
+    let proofId = null;
     let voterKey, voterId, weight, tier = null, outpoints = null, delegators = null, delegTruncated = false, ballot = null, legacyKey = null, ethNuls = null;
 
     if (kind === 'private-chain') {
@@ -1052,6 +1053,7 @@ export function buildGovernance(deps) {
       voterKey = 'ceth-' + bytesToHex(sha256(enc(v.holderXonlyHex))).slice(0, 32);
       legacyKey = 'ceth-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
       ethNuls = v.nuls;
+      proofId = bytesToHex(sha256(envBytes));
       weight = v.tier; tier = v.tier;
     } else if (kind === 'private') {
       const envelopeHex = String(body.weight_envelope || '').toLowerCase();
@@ -1064,6 +1066,7 @@ export function buildGovernance(deps) {
       voterId = v.holderPubkeyHex;
       voterKey = 'btc-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
       weight = v.tier; tier = v.tier; outpoints = v.outpoints;
+      proofId = bytesToHex(sha256(envBytes));
     } else {
       const token = govTacErc20(env, network);
       if (!token) return jsonResponse({ error: 'public ETH voting not enabled (TAC ERC20 not live on this network yet)' }, 501, cors);
@@ -1110,6 +1113,11 @@ export function buildGovernance(deps) {
         existing = existing || rec.r;
       }
     }
+    // each proof is counted once
+    const proofKey = proofId ? `govu:${network}:${idHex}:${proofId}` : null;
+    if (proofKey && existing && existing.proof_id !== proofId && await env.REGISTRY_KV.get(proofKey)) {
+      return jsonResponse({ error: 'a later vote is recorded; make a new proof to change it' }, 409, cors);
+    }
     const record = {
       proposal_id: idHex, network, kind, choice, weight: weight.toString(),
       tier: tier !== null ? tier.toString() : null, voter: voterId, outpoints,
@@ -1121,6 +1129,7 @@ export function buildGovernance(deps) {
       Object.assign(record, { nfs: ballot.nfs, issued: body.issued, proofs: ballot.proofs });
       for (const k of replaced) if (k !== vKey(network, idHex, voterKey)) await env.REGISTRY_KV.delete(k);
     }
+    if (proofKey) { record.proof_id = proofId; await env.REGISTRY_KV.put(proofKey, '1'); }
     await env.REGISTRY_KV.put(vKey(network, idHex, voterKey), JSON.stringify(record));
     if (legacy) await env.REGISTRY_KV.delete(vKey(network, idHex, legacyKey));
 

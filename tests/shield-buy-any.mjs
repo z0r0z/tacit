@@ -13,6 +13,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { frontPage } from './lib/front-page.mjs';
+import { openCard } from './open-card.mjs';
 
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 let n = 0, fails = 0;
@@ -51,7 +52,7 @@ const aid = (a) => { const b = Buffer.alloc(46); b.write('tacit-evm-token-v1'); 
 let asked = 0;
 await p.route('https://api.tacit.finance/pool/anonymity', (r) => { asked++; r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
   body: JSON.stringify({ asOf: 1, synced: true, windowDays: 30, dayBlocks: 7200, assets: { ['0x' + 'ee'.repeat(32)]: { total: 900, d30: 250, d7: 60, ticker: 'cETH' }, [aid(PEPE)]: { total: 4, d30: 3, d7: 1 } } }) }); });
-await p.goto(BASE + '/', { waitUntil: 'load' });
+await openCard(p); await p.goto(BASE + '/', { waitUntil: 'load' });
 await p.waitForSelector('#hx .go', { timeout: 40000 });
 const tile = () => p.evaluate(() => (document.querySelector('#hx')?.innerText || '').replace(/\s+/g, ' '));
 const waitFor = async (re, ms = 30000) => { const t0 = Date.now(); let t = ''; while (Date.now() - t0 < ms) { t = await tile(); if (re.test(t)) return t; await p.waitForTimeout(400); } return t; };

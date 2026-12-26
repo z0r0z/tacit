@@ -73,8 +73,26 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
     if (!id) return false;
     for (let i = 0; i < 6 && !available().some((w) => idOf(w) === id); i++) { dispatchEvent(new Event('eip6963:requestProvider')); await new Promise((r) => setTimeout(r, 100)); }
     const w = available().find((x) => idOf(x) === id);
+    listenLate(w);
     if (!w) return false;
     try { return await connect(w, { silent: true }); } catch { return false; }
+  }
+  // The remembered wallet was not ready when the page loaded (an extension still starting, a wallet still locked): it is asked again, silently, when it
+  // announces itself, when it opens, and when the page is looked at (as evm-wallet.js onLate).
+  let lateOn = false, lateBusy = false, lateAt = 0;
+  const heardFrom = new WeakSet();
+  function goLate(gap = 0) {
+    if (W.prov || lateBusy || Date.now() - lateAt < gap) return;
+    lateBusy = true; lateAt = Date.now();
+    restore().catch(() => {}).finally(() => { lateBusy = false; });
+  }
+  function listenLate(w) {
+    if (w?.provider && !heardFrom.has(w.provider)) { heardFrom.add(w.provider); try { w.provider.on?.('accountsChanged', (a) => { if (a?.length) goLate(); }); } catch { } }
+    if (lateOn) return;
+    lateOn = true;
+    addEventListener('eip6963:announceProvider', (e) => { let id = null; try { id = localStorage.getItem(KEY); } catch { } if (id && e.detail && idOf(e.detail) === id) setTimeout(() => goLate(1000), 50); });
+    addEventListener('focus', () => goLate(1000));
+    globalThis.document?.addEventListener?.('visibilitychange', () => { if (!document.hidden) goLate(1000); });
   }
   addEventListener('storage', (e) => {
     if (e.storageArea !== localStorage || (e.key !== KEY && e.key !== null)) return;

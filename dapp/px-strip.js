@@ -33,7 +33,8 @@ export function pxUsd(v) {
 
 function pxHtml(v) {
   const { btc, eth, tac } = pxUsd(v);
-  const usd0 = (x, dp = 0) => `$${x.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
+  // written by hand: a page's first toLocaleString loads the browser's locale data, 30 to 130 ms on a phone, and this one ran before the first paint
+  const usd0 = (x, dp = 0) => { const [n, cents] = x.toFixed(dp).split('.'); return `$${n.replace(/\B(?=(\d{3})+$)/g, ',')}${cents ? `.${cents}` : ''}`; };
   const item = (id, name, val, link, title) => (val ? `<${link ? `a href="${link}" title="${title}"` : 'span'} class="px"><svg class="tk" aria-hidden="true"><use href="#tk-${id}"/></svg><b>${name}</b><span class="num">${val}</span></${link ? 'a' : 'span'}>` : '');
   // Bitcoin with its own mark (its page is where bitcoin is locked and borrowed against), Ether with tETH's mark and page, TAC with its trade page.
   return (btc ? item('btc', 'BTC', usd0(btc), '/cbtc/', 'Bitcoin: lock it as cBTC, borrow against it') : '') + (eth ? item('teth', 'ETH', usd0(eth), '/teth/', 'ETH: private ETH (tETH), its pool and farms') : '') + (tac ? item('tac', 'TAC', usd0(tac, tac < 1 ? 3 : 2), '/trade/tac/', 'Trade TAC') : '');

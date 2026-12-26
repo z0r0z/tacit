@@ -557,6 +557,9 @@ export async function handleStray(env, body, fetchImpl = fetch, now = Date.now()
       const who = await checkAuthor(env, stray.guild, stray.author.id, fetchImpl);
       if (who.error) throw new Error(`could not check the person (${who.error})`);
       if (who.gone || who.problem) { await bump(env, 'stray', 'staff'); await remembered(); return done(who.gone ? 'gone' : 'staff'); }
+      const msg = await discord(env, 'GET', `/channels/${stray.channel}/messages/${stray.message}`, {}, fetchImpl);
+      if (!msg.ok && retriable(msg)) throw new Error('could not read the message');
+      if (!msg.ok || msg.json?.author?.id !== stray.author.id) { await remembered(); return done('gone'); }
     }
     const gap = bwNumber(env.BUGWARN_GAP_MINUTES, 60, 1, 1440) * 60000, limit = bwNumber(env.BUGWARN_STRIKES, 3, 1, 10), key = `mod:bw:${mode}:${stray.guild}:${stray.author.id}`;
     const times = await bwTimes(env, mode, stray.guild, stray.author.id, now), same = times.length > 0 && now - times[times.length - 1] < gap;

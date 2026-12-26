@@ -323,3 +323,28 @@ test('rediscovery from the keys finds each gift that still holds something, with
   assert.equal(giftHash(found[0].link), giftHash(g1.link));
   await assert.rejects(() => findGifts({ ...env, wallet: () => null }), /Connect your wallet/);
 });
+
+test('a second try while the first gift is still landing leaves the first record alone and sends nothing', async () => {
+  const mem = memoryStorage();
+  const w = world(), s = sender(w);
+  const first = await makeGift(envFor(w), { asset: 1, amount: 100n });
+  const short = await s.shortAddress(), kept = readGifts(short)[0];
+  // the number has not moved (no block has taken the first spend), and the gift's own wallet already has its payment on the way
+  w.factory.forRoot(await giftRoot(first.link.secret, ''));
+  [...w.wallets.values()].find((x) => x !== s && x.coming).coming.push({ asset: 1, value: '100' });
+  s.sent.length = 0;
+  await assert.rejects(() => makeGift(envFor(w), { asset: 1, amount: 999n }), /still landing/);
+  assert.equal(s.sent.length, 0, 'nothing was sent');
+  assert.deepEqual(readGifts(short)[0], kept, 'the first gift keeps its amount and state');
+  assert.ok(mem.size);
+});
+
+test('a try the wallet\'s own lock turns away leaves the earlier record alone', async () => {
+  memoryStorage();
+  const w = world(), s = sender(w);
+  await makeGift(envFor(w), { asset: 1, amount: 100n });
+  const short = await s.shortAddress(), kept = readGifts(short)[0];
+  s.send = async () => { throw new Error('An earlier spend is still landing.'); };   // the lock: thrown before any stage is reported
+  await assert.rejects(() => makeGift(envFor(w), { asset: 1, amount: 999n }), /still landing/);
+  assert.deepEqual(readGifts(short)[0], kept);
+});

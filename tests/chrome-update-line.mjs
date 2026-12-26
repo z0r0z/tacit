@@ -22,7 +22,7 @@ const browser = await chromium.launch();
 try {
   {
     const page = await (await browser.newContext()).newPage();
-    const html = '<!doctype html><html><head><meta charset="utf-8"><script>window.__tacitUpd = true;</script><script src="/chrome.js" defer></script></head><body><p>page</p></body></html>';
+    const html = '<!doctype html><html><head><meta charset="utf-8"><script>window.__tacitUpd = true;</script><script type="module" src="/chrome.js"></script></head><body><p>page</p></body></html>';
     let etag = 'W/"one"', heads = 0, gets = 0;
     await page.route('https://upd.test/**', (route) => {
       const req = route.request(), url = new URL(req.url());

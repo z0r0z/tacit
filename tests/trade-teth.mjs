@@ -1433,12 +1433,12 @@ try {
   ok(r.errors.length === 0 && r.blocked.length === 0, `no page error on a phone in the dark (${[...r.errors, ...r.blocked].join(' | ').slice(0, 160)})`);
   await r.browser.close();
 
-  // ── the other market names this one ──
+  // ── the TAC page does not name these two ──
   r = await openPage({ width: 1280, height: 900 });
   await r.page.goto(`http://127.0.0.1:${WEB}/trade/tac/`);
-  await r.page.waitForSelector('.assets');
-  const tac = await r.page.$$eval('.assets a', (as) => as.map((a) => [a.textContent.trim(), a.getAttribute('href'), a.getAttribute('aria-current')]));
-  ok(tac.length === 3 && tac[0][2] === 'page' && tac[1][1] === '/teth/' && tac[2][1] === '/cbtc/', 'the TAC page carries the same switch, to the other two');
+  await r.page.waitForSelector('#px-h');
+  const tac = await r.page.$$eval('main a[href="/teth/"], main a[href="/cbtc/"], .assets a', (as) => as.length);
+  ok(tac === 0, 'the TAC page carries no switch to the other two: tETH and cBTC are V1 markets, and TAC\'s page does not send to them');
   // tETH's old address (/trade/teth/) is a stub that sends on, the query and the fragment with it, under its own CSP
   for (const [from, want] of [['/trade/teth/', '/teth/'], ['/trade/teth/#mode=use', '/teth/#mode=use'], ['/trade/teth/?x=1#amount=0.1', '/teth/?x=1#amount=0.1']]) {
     await r.page.goto(`http://127.0.0.1:${WEB}${from}`);

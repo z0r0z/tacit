@@ -527,7 +527,7 @@ header{display:flex;align-items:center;justify-content:space-between}
 }
 await card(crowd);
 
-// ── the faces: under the number here, and the preview on the front page ──
+// ── the faces: under the number here, and the preview and the count on the front page ──
 const asset = (url) => `${url}?v=${sha8(readFileSync(join(ROOT, 'dapp', ...url.slice(1).split('/'))))}`;
 const avatars = readdirSync(join(DIR, 'avatars')).filter((f) => /\.(png|jpg)$/.test(f)).sort().map((f) => ({ src: asset(`/crowd/avatars/${f}`), round: true }));
 const zorgs = [42, 7, 1337, 2500, 100].map((id) => ({ src: asset(`/crowd/art/zorg-${id}.svg`) }));
@@ -536,23 +536,31 @@ const pics = (list, size) => list.map((f) => `<img src="${f.src}" alt="" width="
 put('faces', `<div class="faces" aria-hidden="true">${pics([...avatars, ...zorgs, ...zombis], 52)}</div>`);
 
 const FRONT = join(ROOT, 'dapp', 'index.html');
+// the front page's Community strip, over its foot: who builds and runs Tacit, each kind with its faces and its count. It is one of the page's .sx.pi sections, so the
+// pages made from the front page and its app views leave it out as they do the rest
 const cwTile = (key, art, n, words) => `    <li><a href="/crowd/#${key}"><span class="cw-art" aria-hidden="true">${art}</span><b>${n}</b><span class="cw-w">${words}</span></a></li>`;
 const logos = ['src-co.svg', 'dnzn-labs.png'].map((f) => ({ src: asset(`/crowd/logos/${f}`) }));
-const front = `<section class="cw" aria-labelledby="cw-h">
-  <div class="cw-h"><h2 class="ig-k" id="cw-h">Community</h2><a href="/crowd/">${num(crowd)} in the crowd →</a></div>
+const keys = [282, 281, 280, 279, 278].map((i) => ({ src: asset(`/crowd/art/key-${i}.svg`) }));      // a mark each for five contributions to the Praxis ceremony, drawn once from the contribution's hash
+const front = `<section class="sx pi cw" aria-labelledby="cw-h">
+  <div class="cw-h"><h2 id="cw-h">Community</h2><a href="/crowd/">${num(crowd)} in the crowd →</a></div>
   <ul class="cw-l">
 ${[
     cwTile('code', pics(avatars.slice(0, 5), 36), num(attr('people')), 'GitHub contributors'),
     cwTile('nodes', pics(logos, 36), num(logos.length), 'nodes: SRC CO and DNZN LABS'),
     cwTile('swarm', pics(zorgs, 36), num(attr('swarm')), 'in the prover swarm'),
+    cwTile('ceremonies', pics(keys, 36), num(attr('praxis') + attr('closed')), 'ceremony contributions'),
     cwTile('nfts', pics(zombis, 36), num(attr('nfts')), 'NFT wearers'),
   ].join('\n')}
   </ul>
 </section>`;
-const home = readFileSync(FRONT, 'utf8');
-const mark = blockRe('crowd-preview');
-if (!mark.test(home)) throw new Error('the front page has no crowd-preview markers');
-writeFileSync(FRONT, home.replace(mark, (m, ind, begin) => `${ind}${begin}\n${front.replace(/^/gm, ind)}\n${ind}<!-- crowd-preview:end -->`));
+const foot = `<a href="/crowd/">Crowd <small>${num(crowd)}</small></a>`;      // a line in the front page's foot
+let home = readFileSync(FRONT, 'utf8');
+for (const [name, text] of [['crowd-preview', front], ['crowd-count', foot]]) {
+  const mark = blockRe(name);
+  if (!mark.test(home)) throw new Error(`the front page has no ${name} markers`);
+  home = home.replace(mark, (m, ind, begin) => `${ind}${begin}\n${text.replace(/^/gm, ind)}\n${ind}<!-- ${name}:end -->`);
+}
+writeFileSync(FRONT, home);
 
 writeFileSync(PAGE, page);
 console.log('→ dapp/crowd/');

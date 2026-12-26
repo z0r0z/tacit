@@ -29,6 +29,8 @@ export const NFT_SETS = [
   // FACE Contributors: the vanity-address sale's own cards (VanityTacSale, deployed in block 26388200): one for each address that bought, ids 1 up (93 at the time of writing), the picture and
   // text on chain in tokenURI. Its owners are read from the Transfer logs since the deploy (as Zombi's are), so no id range has to be scanned and any id the sale mints is found. `noRarity`: no ranks (its cards are not a trait set), and reading each card's tokenURI costs about 7M gas, which the traits step must never batch.
   { key: 'face', address: '0x000000effdc3c95de4385781007bb89467182050', deployBlock: 26388200, ranges: [[1, 100000]], noRarity: true },
+  // Bad Habits (deployed in block 26699807): ids 1 to 1000, minted in any order, pictures and text on chain in tokenURI. Owners come from the Transfer logs since the deploy. `noRarity`: a tokenURI costs about 3M gas.
+  { key: 'habit', address: '0xcbd7eee922ae52f536ac0589e0f8d768975e5649', deployBlock: 26699807, ranges: [[1, 1000]], noRarity: true },
 ];
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const HYBRID_OFFSET = 1000000;

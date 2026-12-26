@@ -175,3 +175,29 @@ test('a tick with no change does not rewrite the shelf; the block is saved again
   const b = make(c, kv); await b.s.tick();
   assert.equal((await b.s.view()).total, 2);
 });
+
+// A kept fold says which shops its block covers. A second shop opens at a block the fold is already past, so carrying on from that block would skip every listing of the new
+// shop up to it: a fold of other shops than the ones read now is dropped and the blocks are read again from the first of theirs.
+test('a fold kept for one shop is not carried on once a second shop is read', async () => {
+  const SHOP2 = '0x0000000049db6f5269312ebd5f6c0eb7589fd1ef';
+  const ranges = (c) => { const got = []; const rpc = c.rpc; c.rpc = async (m, p) => { if (m === 'eth_getLogs') got.push(Number(BigInt(p[0].fromBlock))); return rpc(m, p); }; return got; };
+
+  // the copy a cron kept while one shop was read: no `shop` field, already at block 900
+  const legacy = JSON.stringify({ block: 900, logs: [] });
+  const kv1 = memKv(); kv1.m.set('shop:listings', legacy);
+  const c1 = chain({ logs: [], world: world() }); const r1 = ranges(c1);
+  await makeShopListings({ kv: kv1, rpc: c1.rpc, shop: SHOP, fromBlock: 100, confirm: 3, now: () => 1_800_000_000_000 }).tick();
+  assert.equal(r1[0], 901, 'one shop still reads on from the block the copy holds');
+
+  const kv2 = memKv(); kv2.m.set('shop:listings', legacy);
+  const c2 = chain({ logs: [], world: world() }); const r2 = ranges(c2);
+  await makeShopListings({ kv: kv2, rpc: c2.rpc, shop: [SHOP, SHOP2], fromBlock: 100, confirm: 3, now: () => 1_800_000_000_000 }).tick();
+  assert.equal(r2[0], 100, 'two shops read again from the first of their blocks');
+  assert.equal(JSON.parse(kv2.m.get('shop:listings')).shop, `${SHOP},${SHOP2}`, 'and what is written says which shops it covers');
+
+  // and a fold of these two shops is carried on as before
+  const kv3 = memKv(); kv3.m.set('shop:listings', JSON.stringify({ block: 900, shop: `${SHOP},${SHOP2}`, logs: [] }));
+  const c3 = chain({ logs: [], world: world() }); const r3 = ranges(c3);
+  await makeShopListings({ kv: kv3, rpc: c3.rpc, shop: [SHOP, SHOP2], fromBlock: 100, confirm: 3, now: () => 1_800_000_000_000 }).tick();
+  assert.equal(r3[0], 901, 'its own copy is a head start');
+});

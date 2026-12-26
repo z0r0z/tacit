@@ -15,12 +15,12 @@
 // so its note will land), 'proving' (hash), 'landed'.
 // Errors carry `html` (a sentence the lane shows as it is) when there is a way forward worth a link, `short` when the wallet holds too little, `userStopped`
 // when the wallet was declined, and `kept` when a deposit was sent and is still being finished.
-import { rpc, fmtUnits, short, esc, E10 } from '/trade/util.js?cb=9c8b4133';
+import { rpc, fmtUnits, short, esc, E10 } from '/trade/util.js?cb=d4b2bf29';
 
 const KEY = 'tacit-btc-add-eth-v1:';
 const KEEP_MS = 3 * 86400e3;                                     // a deposit kept longer than this is not looked for again
 const GAS_GUESS = 150000n;                                       // a deposit's gas when the node cannot estimate it (about 110k measured)
-const WRAP_MODULE = '/teth/wrap.js?cb=5c91264d', READ_MODULE = '/teth/read.js?cb=45afa78d', WALLET_MODULE = '/trade/wallet.js?cb=497e124b', PICK_MODULE = '/trade/sign-in.js?cb=36c51eb5';
+const WRAP_MODULE = '/teth/wrap.js?cb=273b2b07', READ_MODULE = '/teth/read.js?cb=0c798417', WALLET_MODULE = '/trade/wallet.js?cb=91ef0c11', PICK_MODULE = '/trade/sign-in.js?cb=0ab4f3fe';
 const eth = (wei) => fmtUnits(wei, 18, 6);
 
 // A lock of `amount` (pool units) is made from one note of exactly that amount, or from notes that hold it and the relay's fee of cutting them (the lane's

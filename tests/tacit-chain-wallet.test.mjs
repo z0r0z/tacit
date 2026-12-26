@@ -27,7 +27,7 @@ const prover = makeHalo2System({ wasm: readFileSync(D + pin.wasm), params: readF
 const asset = assetField(Uint8Array.from([...new Array(12).fill(0), ...Buffer.from(TAC.slice(2), 'hex')]));
 const assetHex = '0x' + asset.toString(16).padStart(64, '0');
 
-const server = spawn(BIN, ['serve', '1', `${LANDER}@127.0.0.1:${PORT}`], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, TACIT_NODE_ASSET: assetHex } });
+const server = spawn(BIN, ['serve', '1', `${LANDER}@127.0.0.1:${PORT}`], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, TACIT_NODE_LOOPBACK_ADMIN: '1', TACIT_NODE_ASSET: assetHex } });
 const api = async (method, path, body) => {
   const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json();

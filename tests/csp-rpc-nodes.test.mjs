@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ETH_NODES, ETH_LOG_NODES, ETH_ARCHIVE_NODES, BASE_NODES, ROBINHOOD_NODES } from '../dapp/eth-nodes.js';
 
-// the pages whose script imports the lists (the front page and TAC's page, the pay page for Ethereum pools, the Bitcoin pool's Ethereum side, the tasks page)
-const PAGES = ['index.html', 'tac/index.html', 'pay/eth/index.html', 'sats/index.html', 'tasks/index.html'];
+// the pages whose script imports the lists (the front page and TAC's page, the pay page for Ethereum pools, the Bitcoin pool's Ethereum side, the tasks page, and the
+// Discord, face, governance and shop pages)
+const PAGES = ['index.html', 'tac/index.html', 'pay/eth/index.html', 'sats/index.html', 'tasks/index.html', 'discord/index.html', 'face/index.html', 'govern/index.html', 'shop/index.html'];
 const origin = (u) => new URL(u).origin;
 const nodes = [...new Set([...ETH_NODES, ...ETH_LOG_NODES, ...ETH_ARCHIVE_NODES, ...BASE_NODES, ...ROBINHOOD_NODES].map(origin))];
 

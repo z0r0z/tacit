@@ -41,13 +41,26 @@ export function makeService({ key, fetch, now = () => Math.floor(Date.now() / 10
   };
   seed();
 
+  // the host's own word for its operator: <origin>/.well-known/tacit-node.txt holding the operator key that signs the ad
+  const bare = (k) => String(k).toLowerCase().replace(/^0x/, '');
+  async function owns(url, operator) {
+    try {
+      const r = await fetch(new URL(url).origin + '/.well-known/tacit-node.txt', { method: 'GET', headers: { accept: 'text/plain' }, timeoutMs: 10_000, maxBytes: 4096 });
+      return r.status === 200 && String(r.text).toLowerCase().split(/\s+/).map(bare).includes(bare(operator));
+    } catch { return false; }
+  }
+
   // an ad -> its endpoints, after the node answers once from the pages' origin; replaces the operator's earlier ad
   async function register(ad) {
     const t = now();
     checkAd(ad, t);
     const urls = ad.endpoints.map((e) => endpointUrl(e.url));
+    const proven = new Set();
+    for (const url of urls) if (await owns(url, ad.operator)) proven.add(url);
+    // a host that names this operator may take its endpoint from one it does not name
+    const yields = (e) => !e.baseline && !e.owned && e.operator !== ad.operator && proven.has(e.url);
     function checkRoom() {
-      const all = eps(), others = all.filter((e) => e.operator !== ad.operator);
+      const all = eps(), others = all.filter((e) => e.operator !== ad.operator && !yields(e));
       // A board restored above the cap must still permit renewals and reductions.
       const current = all.filter((e) => !e.baseline).length;
       const proposed = others.filter((e) => !e.baseline).length + urls.length;
@@ -58,7 +71,7 @@ export function makeService({ key, fetch, now = () => Math.floor(Date.now() / 10
     const added = [];
     for (const e of ad.endpoints) {
       const url = endpointUrl(e.url), id = idOf(url);
-      if (!S.endpoints[id]) {
+      if (!S.endpoints[id] || yields(S.endpoints[id])) {
         const ok = await answers(url, e.kind);
         if (!ok.ok) throw new NodesError(400, `${url}: ${ok.why}`);
         added.push({ url, kind: e.kind, id, ip: ok.ip, asn: await asnOf(ok.ip) });
@@ -69,10 +82,11 @@ export function makeService({ key, fetch, now = () => Math.floor(Date.now() / 10
     checkRoom();
     const mine = eps().filter((e) => e.operator === ad.operator && !e.baseline);
     for (const e of mine) if (!urls.includes(e.url)) delete S.endpoints[e.id];       // endpoints left out of the new ad are dropped
+    for (const e of eps()) if (urls.includes(e.url) && yields(e)) delete S.endpoints[e.id];      // and one taken over starts afresh
     for (const e of ad.endpoints) {
       const url = endpointUrl(e.url), id = idOf(url), a = added.find((x) => x.id === id);
       const cur = S.endpoints[id] ||= { id, url, kind: e.kind, firstSeen: t, nextAt: t + 30, agg: {}, strikes: [], recent: [] };
-      Object.assign(cur, { roles: e.roles, operator: ad.operator, payTo: ad.payTo || null, name: ad.name || null, until: ad.until });
+      Object.assign(cur, { roles: e.roles, operator: ad.operator, owned: proven.has(url), payTo: ad.payTo || null, name: ad.name || null, until: ad.until });
       if (a) { cur.ip = a.ip; cur.asn = a.asn; cur.fronted = fronted(a.ip); cur.net = slash24(a.ip); }
     }
     S.ads[ad.operator] = { until: ad.until, at: ad.at };

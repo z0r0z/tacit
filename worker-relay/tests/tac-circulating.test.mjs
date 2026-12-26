@@ -16,7 +16,7 @@ const ok = (msg) => { n++; console.log(`ok - ${msg}`); };
 {
   const dep = JSON.parse(readFileSync(new URL('../../contracts/deployments/1.json', import.meta.url), 'utf8'));
   assert.equal(OPS_MULTISIG, dep.engineAdmin, 'the ops multisig is deployments/1.json engineAdmin');
-  const stats = readFileSync(new URL('../../dapp/weld/stats/read.js', import.meta.url), 'utf8');
+  const stats = readFileSync(new URL('../../dapp/stats/read.js', import.meta.url), 'utf8');
   assert.equal(TAC_AIRDROP, /airdrop: '(0x[0-9a-fA-F]{40})'/.exec(stats)[1], 'the airdrop is the stats page\'s');
   const render = readFileSync(new URL('../render.yaml', import.meta.url), 'utf8');
   assert.ok(render.includes(`value: "${DISTRIBUTOR}"`), 'the distributor the points service runs with');

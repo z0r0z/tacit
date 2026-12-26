@@ -219,6 +219,20 @@ contract DeployV1SuiteCreateX is Script {
 
         vm.startBroadcast();
 
+        // On mainnet every salt used leads with the deployer's address (flag byte 0x00).
+        if (block.chainid == 1) {
+            (, address deployer,) = vm.readCallers();
+            if (c.canonicalFactory == address(0)) _requireDeployerSalt(s.factory, deployer);
+            if (c.deployEngine && canonicalAdapter == address(0)) _requireDeployerSalt(s.adapter, deployer);
+            if (c.deployEngine) _requireDeployerSalt(s.engine, deployer);
+            _requireDeployerSalt(s.pool, deployer);
+            _requireDeployerSalt(s.publicAmm, deployer);
+            if (c.deployRouter) _requireDeployerSalt(s.router, deployer);
+            if (c.deployRelayer) _requireDeployerSalt(s.relayer, deployer);
+            if (c.deployBtcCallExecutor) _requireDeployerSalt(s.btcCallExecutor, deployer);
+            if (deployEthCallOutbox) _requireDeployerSalt(s.ethCallOutbox, deployer);
+        }
+
         // 2. Factory (allow reuse of a pre-existing canonical factory; else CREATE3 it). A reused factory
         //    forever controls canonical token issuance, so pin its codehash when EXPECTED_FACTORY_CODEHASH is set.
         if (c.canonicalFactory != address(0)) {
@@ -367,6 +381,10 @@ contract DeployV1SuiteCreateX is Script {
     }
 
     // ───────────────────────────────────── env ─────────────────────────────────────
+
+    function _requireDeployerSalt(bytes32 salt, address deployer) internal pure {
+        require(address(bytes20(salt)) == deployer && salt[20] == 0x00, "salt must lead with the deployer's address, flag byte 0x00");
+    }
 
     function _envSalts() internal view returns (Salts memory s) {
         s.factory = vm.envOr("SALT_FACTORY", bytes32(0));

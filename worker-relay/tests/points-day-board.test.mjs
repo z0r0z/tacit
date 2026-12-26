@@ -116,3 +116,72 @@ import { splitDayBudget, dayHistory } from '../src/lib/points-day-board.js';
   assert.equal(history('0xb', { fromDay: 10, throughDay: 10, lastSettledDay: 10 }).days[0].raw, 50, 'a row with no raw figure counts at what it scored');
   console.log('ok - an empty day\'s pot is its budget, and the history carries the points a day was scored at');
 }
+
+// The settled days are split ahead, one at a time with a pause between them (history.warm), so the first request after a start does not split every
+// settled day in one go: on the first season's service that was 34 s in which nothing else was answered (2026-12-25).
+{
+  const rowsOf = (d) => [{ address: '0xa', dayPoints: 100 + d }, { address: '0xb', dayPoints: 50 }];
+  const make = (over = {}) => {
+    const h = { reads: [] };
+    h.history = dayHistory({ dayRowsFor: (d) => { h.reads.push(d); return (over.rowsOf || rowsOf)(d); }, budgetFor: () => 1000n, capFor: () => null, ledgerFor: () => 0n });
+    return h;
+  };
+  const span = { fromDay: 10, throughDay: 21, lastSettledDay: 19 };
+  const settled = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+  const want = make().history('0xa', span);                       // as it is answered with no pass before it
+
+  const a = make();
+  let pauses = 0;
+  const seenAtPause = [];
+  await a.history.warm(span, async () => { pauses += 1; seenAtPause.push(a.reads.length); });
+  assert.deepEqual(a.reads, settled, 'each settled day is read once, in order, and no day after the last settled one');
+  assert.equal(pauses, settled.length, 'with a pause after each');
+  assert.deepEqual(seenAtPause, settled.map((_, i) => i + 1), 'one day between pauses, never two');
+  a.reads.length = 0;
+  assert.deepEqual(a.history('0xa', span), want, 'the answer is the one given without the pass');
+  assert.deepEqual(a.history('0xb', span), make().history('0xb', span));
+  assert.deepEqual(a.reads, [20, 21, 20, 21], 'answered from the days kept: only the days not settled are read afresh');
+  a.reads.length = 0; pauses = 0;
+  await a.history.warm(span, async () => { pauses += 1; });
+  assert.deepEqual([a.reads, pauses], [[], 0], 'a second pass finds nothing to do');
+  await a.history.warm({ ...span, lastSettledDay: 20 }, async () => { pauses += 1; });
+  assert.deepEqual([a.reads, pauses], [[20], 1], 'a day that has settled since is the only one split');
+  console.log('ok - the settled days are split ahead one at a time with a pause after each, and the history answers the same from them');
+
+  // callers at the same time share one pass, and one that asks for more gets the rest
+  const b = make();
+  const turn = () => new Promise((r) => setImmediate(r));
+  const [p1, p2, p3] = [b.history.warm({ ...span, lastSettledDay: 14 }, turn), b.history.warm(span, turn), b.history.warm(span, turn)];
+  let others = 0, on = true;
+  const other = () => { if (on) { others += 1; setImmediate(other); } };      // whatever else is waiting for a turn
+  setImmediate(other);
+  await Promise.all([p1, p2, p3]);
+  on = false;
+  assert.deepEqual([...b.reads].sort((x, y) => x - y), settled, 'three callers at once: each settled day is split once');
+  assert.ok(others >= settled.length - 1, `other work had a turn between the days (${others} turns for ${settled.length} days)`);
+  assert.deepEqual(b.history('0xa', span), want);
+  console.log('ok - callers at the same time share one pass, and other work runs between its days');
+
+  // a day that cannot be read stops the pass and says so; the days before it stay kept and the next pass goes on from it
+  let broken = true;
+  const c = make({ rowsOf: (d) => { if (d === 13 && broken) throw new Error('database is busy'); return rowsOf(d); } });
+  await assert.rejects(c.history.warm(span, turn), /database is busy/);
+  assert.deepEqual(c.reads, [10, 11, 12, 13]);
+  assert.throws(() => c.history('0xa', span), /database is busy/, 'and a request for the history fails as it did');
+  broken = false; c.reads.length = 0;
+  await c.history.warm(span, turn);
+  assert.deepEqual(c.reads, [13, 14, 15, 16, 17, 18, 19], 'the next pass takes up at the day that failed');
+  assert.deepEqual(c.history('0xa', span), want);
+  // nothing settled, or a program that has not begun: nothing to do
+  const d = make();
+  await d.history.warm({ fromDay: 10, throughDay: 21, lastSettledDay: 9 }, turn);
+  await d.history.warm({ fromDay: 30, throughDay: 21, lastSettledDay: 40 }, turn);
+  assert.deepEqual(d.reads, []);
+  console.log('ok - a day that cannot be read stops the pass, the next one goes on from it, and with nothing settled there is nothing to split');
+
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/points-indexer.js', import.meta.url), 'utf8');
+  assert.match(src, /await history\.warm\(\{ fromDay: startDay, throughDay, lastSettledDay \}\);\n        res\.end\(JSON\.stringify\(\{\n          address: daysMatch\[1\]/, 'the route waits for the pass before it answers');
+  assert.match(src, /server\.listen\([^\n]+\n  \/\/ The settled days' splits[^\n]+\n  if \(CFG\.pointsProgramStartSec\) \{[\s\S]{0,700}history\.warm\(\{ fromDay: startDay, throughDay, lastSettledDay \}\)\.then\(/, 'and the service begins the pass when it starts');
+  console.log('ok - the service splits the settled days when it starts, and the route waits for that pass');
+}

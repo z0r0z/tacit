@@ -6,7 +6,7 @@ export const ALPHA = {
   chainId: 1,
   chain: '0x0000000000000c9e1d42cbd694a1dd3715e22d83',   // TacitBlocksV2 (create3.json)
   startBlock: 26599069,             // the block TacitBlocksV2 was deployed in (log scans start here)
-  rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'],   // read through the private route first (walletRpcFetch)
+  rpc: ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'],   // read through the private route first (walletRpcFetch)
   legs: {                           // the verifier legs by address (create3.json), to name the chain's verifier set
     '0x000000000001a487b4bf52ac31f5f678f6375644': 'Ziren',
     '0x0000000000014948b52365a4bf3456aa6cd4a5a1': 'SP1',
@@ -40,7 +40,7 @@ export const BETA = {
   chain: '0x000000000000001a8f86d612db457d7c0252a282',
   startBlock: 26645808,             // the block the beta's chain contract was deployed in
   // the beta's caps shown while a read of the chain's own caps() is not in yet: what governance's setCaps last set (the page prefers the chain's numbers; move these with each change)
-  caps: { ETH: '120', TAC: '600,000', DAI: '75,000', wstETH: '30' },
+  caps: { ETH: '150', TAC: '750,000', DAI: '150,000', wstETH: '30' },
   legs: {
     '0x0000000000005e0ddc8e5d477bcda62e21b5f1fc': 'Ziren',
     '0x000000000000d3a9d3c6ca12d444d32e4e42681b': 'SP1',

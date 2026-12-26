@@ -16,6 +16,7 @@ import { extname, join } from 'node:path';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
 import { parseSendLink } from '../dapp/confidential-send-link.js';
 import { MOVE_TO_BETA_OPEN } from '../dapp/starfish/wallet/config.js';
+import { answerAsks } from './helpers/ask-sheet.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -149,6 +150,7 @@ async function open(ctx, path) {
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(String(e)));
   page.on('dialog', (d) => { page.lastDialog = d.message(); d.accept(); });
+  await answerAsks(page, { accept: true, onText: (t) => { page.lastDialog = t; } });   // the page asks in its own sheet (ask.js): answered yes, its words kept like a dialog's
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
   return page;
 }
@@ -201,7 +203,8 @@ try {
     ctx = await context();
     page = await open(ctx, '/starfish/');
     await page.waitForSelector('#sf-card:not([hidden])');
-    await page.click('#sfc-coin');
+    await page.click('#sfc-coins [data-asset="tac"]');
+    await page.click('#sfc-coin');   // "Pay with": TAC from V1 is a way of paying for TAC
     await page.click('[data-asset="tac-v1"]');
     await page.click('.sfm button.sfm-go');   // connect and sign
     await page.fill('.sfm input[name="amount"]', '500', { timeout: 120_000 });
@@ -332,7 +335,8 @@ try {
     if (skew) await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, skew);
     page = await open(ctx, '/starfish/');
     await page.waitForSelector('#sf-card:not([hidden])');
-    await page.click('#sfc-coin');
+    await page.click('#sfc-coins [data-asset="tac"]');
+    await page.click('#sfc-coin');   // "Pay with": TAC from V1 is a way of paying for TAC
     await page.click('[data-asset="tac-v1"]');
     await page.click('.sfm button.sfm-go');   // connect and sign
     await page.fill('.sfm input[name="amount"]', '200', { timeout: 120_000 });

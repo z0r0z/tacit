@@ -78,6 +78,7 @@ let MEMPOOL_STATUS = { confirmed: false };   // what the explorer says of a sent
 
 async function fresh(path = '/swap/', viewport = { width: 1100, height: 1000 }, seed = null) {
   const page = await b.newPage({ viewport });
+  await page.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; });   // the live lane (swap/atomic.js PAUSED)
   // the market the lane compares the pool with (the card reads it on Ethereum, which these tests block): here the stub pool's own price
   await page.addInitScript(() => { window.__tacitBtcMarket = { perEth: 9135.2, ethUsd: 2000 }; });
   if (!process.env.LANE_HELD) await page.addInitScript(() => { window.__tacitLaneOpen = true; });

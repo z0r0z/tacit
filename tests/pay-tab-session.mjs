@@ -135,7 +135,7 @@ const chipText = (page) => page.evaluate(() => (document.querySelector('#wallet-
 const opened = (page) => page.waitForFunction(() => /tacit1/.test(document.querySelector('#wallet-label')?.textContent || '') && document.body.classList.contains('in'), null, { timeout: 60000 });
 const asks = (page) => page.waitForSelector('#form #g-in', { timeout: 60000 });
 const gateSeen = (page) => page.evaluate(() => window.__gate);
-const stored = (page) => page.evaluate(() => sessionStorage.getItem('tacit-tab-key-v1'));
+const stored = (page) => page.evaluate(() => sessionStorage.getItem('tacit-tab-key-v2') || sessionStorage.getItem('tacit-tab-key-v1'));
 
 // the three ways into a Tacit wallet that need no Ethereum wallet, on a page that shows its sign-in options
 async function pasteKey(page, key) {
@@ -196,7 +196,9 @@ await test('a pasted key: TAC, BTC and back to ETH open with the same wallet, wi
   assert.equal(await page.locator('#g-in').count(), 0);
   assert.equal(await chipText(page), me);
   // the key is in the tab's session and nowhere persistent
-  assert.match(await stored(page) || '', new RegExp(key));
+  await page.waitForFunction(() => !!sessionStorage.getItem('tacit-tab-key-v2'));
+  assert.doesNotMatch(await stored(page) || '', new RegExp(key), 'the saved record holds no key text');
+  assert.ok(await stored(page), 'the saved record is there');
   assert.equal(await page.evaluate((k) => Object.keys(localStorage).some((n) => localStorage.getItem(n).includes(k)), key), false, 'the key is in no localStorage entry');
   await sats(page);
   assert.deepEqual(problems, []);

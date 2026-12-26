@@ -1,6 +1,6 @@
 // The blocks a wallet has scanned, kept in this browser so a return visit does not fetch them from the node again. The wasm wallet has no
-// state to save, so what is kept is its input: the published blocks, which the caller checks against the landing contract's records again
-// before the wallet takes any. Sealed with AES-GCM under a key made from the wallet's root, scoped by chain, landing contract and wallet.
+// state to save, so what is kept is its input: the published blocks, each with the chain's record it was held to (`pv`, its public values, and `l1`, the
+// Ethereum block it is in), which the caller checks again before the wallet takes any. Sealed with AES-GCM under a key made from the wallet's root, scoped by chain, landing contract and wallet.
 
 const te = new TextEncoder(), td = new TextDecoder();
 const DB = 'tacit-starfish-scan', STORE = 'blocks';
@@ -42,14 +42,14 @@ export async function makeScanCache({ root, chainId, core, short, store = idbSto
         const plain = await subtle.decrypt({ name: 'AES-GCM', iv: rec.iv, additionalData: aad }, key, rec.data);
         const blocks = JSON.parse(td.decode(plain));
         if (!Array.isArray(blocks) || blocks.some((b, i) => Number(b?.height) !== i + 1)) throw new Error('not blocks');
-        kept = blocks.length;
+        kept = blocks.every((b) => b.pv && b.l1) ? blocks.length : 0;   // (kept before records were: written again once they have them)
         return blocks;
       } catch { await this.clear(); return []; }
     },
     async save(blocks) {
       if (blocks.length <= kept || blocks.some((b, i) => Number(b.height) !== i + 1)) return;
       try {
-        const text = JSON.stringify(blocks.map(({ height, noteRoot, leaves = [], memos = [], nullifiers = [], deposits = [] }) => ({ height, noteRoot, leaves, memos, nullifiers, deposits })));
+        const text = JSON.stringify(blocks.map(({ height, noteRoot, leaves = [], memos = [], nullifiers = [], deposits = [], pv, l1 }) => ({ height, noteRoot, leaves, memos, nullifiers, deposits, pv, l1 })));
         if (text.length > MAX_CHARS) return;
         const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
         await store.put(id, { iv, data: await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, te.encode(text)) });

@@ -1,8 +1,8 @@
 // The curve breaks. A curve trembles, cracks and bursts; the pieces fly apart, slow and hang in
 // the air, then pull together into the starfish. Nothing falls. The curve is y^2 = x^3 + 3.
 
-import { clamp01, ease, span, lin, mix, rnd, TAU, grain, project } from "/starfish/glyph/engine.js?cb=e3684813";
-import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=a45b1e4a";
+import { clamp01, ease, span, lin, mix, rnd, TAU, grain, project } from "/starfish/glyph/engine.js?cb=4917db72";
+import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=fc332d02";
 
 const T = 10.5, N = 2600, SHARDS = 44;
 const BOOM = 2.95, GATHER = 3.85, DRAG = 2.3;
@@ -75,7 +75,7 @@ export function curve(G, accent) {
       }
       const view = viewAt(t, o.place);
       star.set({ tone: o.tone || [1, 0, 0, 0, 0], wave: t / T });
-      F.solid({ sdf: star.sdf, shade: star.shade, hull: star.hull(view), view, bound: 238, drift: t * 24, loopDrift: T * 24, fade: span(t, 6.5, 7.7) * (1 - span(t, ...release)) });
+      F.solid({ ...star.body(view), drift: t * 24, loopDrift: T * 24, fade: span(t, 6.5, 7.7) * (1 - span(t, ...release)) });
 
       if (t < BOOM) {
         stroke(ctx, t, 0, 1, 5.5 * Math.pow(lin(t, 1.1, BOOM), 2), 0.95);

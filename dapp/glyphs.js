@@ -17,7 +17,7 @@
 // A page works the same without this file, and chrome.js ignores a failure to load it. It reads no
 // key, balance or network, only the page's own markup (which asset a side names) and its --ink. It
 // adds canvases and two custom properties and changes nothing else. Under prefers-reduced-motion each piece is drawn once and
-// left still; a hidden tab draws nothing, and a field nobody is touching is redrawn twice a second, not forty-five.
+// left still; a hidden tab draws nothing, and in a field nobody is touching a few glyphs change twice a second and nothing else is drawn.
 
 const RAMP = ".,:;'-+/\\|!*=%#&$@";   // light to dense. Punctuation only: letters and digits read as text
 const LIGHT = RAMP.slice(0, 10);      // the field and the cipher use the light half, so they stay quiet
@@ -34,38 +34,58 @@ function ink() {
 const PLACE = { 'gx-field': 'position:fixed;top:0;left:0;z-index:-1;max-width:100%;pointer-events:none', 'gx-stamp': 'position:absolute;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none' };
 const canvasOf = (cls) => { const c = Object.assign(document.createElement('canvas'), { className: cls }); c.setAttribute('aria-hidden', 'true'); c.style.cssText = PLACE[cls.split(' ')[0]] || ''; return c; };
 
+// the browser's idle time, for what can wait: a form answering what was typed comes first
+const whenIdle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 1000 }) : (f) => setTimeout(f, 0), cancelIdle = window.cancelIdleCallback || clearTimeout;
+
 // ── the field ──
 // Every glyph is a particle on a spring. The pointer pushes glyphs out of its way and sweeps them along with it, and they
-// spring back; while one moves it is drawn as a stroke along its motion. A press sends out a ring. At rest one glyph in a
-// hundred is re-rolled each frame. The canvas is fixed behind the page, so the field is there wherever the page is scrolled
-// to. `ground.at(x, y)` says how much of the field a point of the window may have (0 where the page has something, 1 well
+// spring back; while one moves it is drawn as a stroke along its motion. A press sends out a ring. At rest one glyph in
+// eight is re-rolled twice a second. The canvas is fixed behind the page, so the field is there wherever the page is scrolled
+// to. `ground` says how much of the field a point of the window may have (0 where the page has something, 1 well
 // clear of it), and each glyph eases towards that as the page moves under it.
-const FIELD = { w: 11, h: 18, font: `13px ${MONO}`, reach: 110, fps: 45, rest: 2 };
+//
+// A glyph is drawn as a copy of its own small picture (tiles), and only what changed is drawn: the glyphs away from their places make one patch of the canvas, out to
+// whole cells, which is wiped and drawn again; any other that changed is wiped and drawn by itself. So the field costs by how much of it moves, not by the size of the window.
+const FIELD = { w: 11, h: 18, tile: 20, font: `13px ${MONO}`, reach: 110, fps: 45, rest: 500 };
+const STROKES = ['-', '\\', '|', '/'].map((c) => LIGHT.indexOf(c));
 function strokeOf(dx, dy) {
   const a = ((Math.atan2(dy, dx) * 180) / Math.PI + 180) % 180;
-  return a < 22.5 || a >= 157.5 ? '-' : a < 67.5 ? '\\' : a < 112.5 ? '|' : '/';
+  return STROKES[a < 22.5 || a >= 157.5 ? 0 : a < 67.5 ? 1 : a < 112.5 ? 2 : 3];
 }
 function field(canvas, ground) {
-  const ctx = canvas.getContext('2d'), rgb = ink(), calm = still();
+  const ctx = canvas.getContext('2d'), rgb = ink(), calm = still(), tiles = document.createElement('canvas');
   const ptr = { x: -9999, y: -9999, vx: 0, vy: 0, px: -9999, py: -9999, on: false }, rings = [];
-  let cells = [], raf = 0, last = 0, awake = 0, moved = true, later = 0, idle = 0;
+  // for each glyph: its home, how far it is from there and how fast, how much of it shows and is to show, and which it is; then which it was when last drawn, and how strong (of 255; 0: not there)
+  let n = 0, cols = 0, hx, hy, ox, oy, vx, vy, fade, to, ch, was, strong;
+  // a cell and a glyph's picture in device pixels, and where in its picture a glyph has its middle
+  let dpr = 1, cw = 0, rh = 0, T = 0, mx = 0, my = 0;
+  let patch = null, away = [];                         // the glyphs away from home: the cells they reached over when last drawn [first column, first row, last column, last row], and which they are
+  let raf = 0, timer = 0, last = 0, awake = 0, moved = true, later = 0, idle = 0, settle = 0, over = false;
 
   function resize() {
     // the page's own width, not the window's: the canvas must never be the thing that makes the page scroll sideways
-    const dpr = Math.min(devicePixelRatio || 1, 2), w = document.documentElement.clientWidth, h = innerHeight;
-    canvas.width = w * dpr; canvas.height = h * dpr; canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-    cells = [];
-    if (w >= 700) for (let r = 0; r < Math.ceil(h / FIELD.h); r++) for (let c = 0; c < Math.ceil(w / FIELD.w); c++)   // under 700 px a page has no margin for it
-      cells.push({ hx: c * FIELD.w + FIELD.w / 2, hy: r * FIELD.h + FIELD.h / 2, ox: 0, oy: 0, vx: 0, vy: 0, ch: pick(LIGHT), fade: 0, to: 0 });
-    ground.read(); aim(true); draw();
+    const w = document.documentElement.clientWidth, h = innerHeight, on = w >= 700;      // under 700 px a page has no margin for it: nothing is kept and nothing is drawn
+    dpr = Math.min(devicePixelRatio || 1, 2); cw = FIELD.w * dpr; rh = FIELD.h * dpr;
+    canvas.style.display = on ? '' : 'none';
+    canvas.width = on ? w * dpr : 1; canvas.height = on ? h * dpr : 1; canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+    cols = on ? Math.ceil(w / FIELD.w) : 0; n = cols * Math.ceil(h / FIELD.h); patch = null; away = [];
+    [hx, hy, ox, oy, vx, vy, fade, to] = Array.from({ length: 8 }, () => new Float32Array(n)); [ch, was, strong] = Array.from({ length: 3 }, () => new Uint8Array(n));
+    if (!n) return;
+    for (let i = 0; i < n; i++) { hx[i] = (i % cols) * FIELD.w + FIELD.w / 2; hy[i] = Math.floor(i / cols) * FIELD.h + FIELD.h / 2; ch[i] = (Math.random() * LIGHT.length) | 0; }
+    T = Math.ceil(FIELD.tile * dpr); mx = (T >> 1) + ((cw / 2) % 1); my = (T >> 1) + ((rh / 2) % 1);
+    tiles.width = T * LIGHT.length; tiles.height = T;
+    const t = tiles.getContext('2d');
+    t.setTransform(dpr, 0, 0, dpr, 0, 0); t.font = FIELD.font; t.textAlign = 'center'; t.textBaseline = 'middle'; t.fillStyle = `rgb(${rgb})`;
+    for (let i = 0; i < LIGHT.length; i++) t.fillText(LIGHT[i], (i * T + mx) / dpr, my / dpr);
+    ground.read(() => { aim(true); draw(); });
   }
   // where each glyph may be, for where the page now is
   function aim(now) {
     ground.move();
-    for (const c of cells) { c.to = ground.at(c.hx, c.hy); if (now || calm) c.fade = c.to; }
+    for (let i = 0; i < n; i++) { if (i % cols === 0) ground.row(hy[i]); to[i] = ground.at(hx[i]); if (now || calm) fade[i] = to[i]; }
     moved = false;
   }
+  /** One step of every spring. True while anything is still on its way. */
   function physics() {
     if (ptr.px > -9000) { ptr.vx = ptr.vx * 0.5 + (ptr.x - ptr.px) * 0.5; ptr.vy = ptr.vy * 0.5 + (ptr.y - ptr.py) * 0.5; }   // the pointer's speed, for the sweep
     ptr.px = ptr.x; ptr.py = ptr.y;
@@ -73,59 +93,98 @@ function field(canvas, ground) {
     for (let i = rings.length - 1; i >= 0; i--) if (rings[i].life <= 0) rings.splice(i, 1);
     const R = FIELD.reach, R2 = R * R;
     let moving = rings.length > 0;
-    for (const c of cells) {
-      if (c.fade !== c.to) { c.fade += (c.to - c.fade) * 0.22; if (Math.abs(c.to - c.fade) < 0.01) c.fade = c.to; else moving = true; }
-      if (c.fade <= 0 && !c.ox && !c.oy) continue;
-      const x = c.hx + c.ox, y = c.hy + c.oy;
+    away = [];
+    for (let i = 0; i < n; i++) {
+      if (fade[i] !== to[i]) { fade[i] += (to[i] - fade[i]) * 0.22; if (Math.abs(to[i] - fade[i]) < 0.01) fade[i] = to[i]; else moving = true; }
+      const out = ox[i] !== 0 || oy[i] !== 0;
+      if (fade[i] <= 0 && !out) continue;
+      const x = hx[i] + ox[i], y = hy[i] + oy[i];
+      let pushed = false;
       if (ptr.on) {
         const dx = x - ptr.x, dy = y - ptr.y, d2 = dx * dx + dy * dy;
-        if (d2 < R2 && d2 > 0.01) { const d = Math.sqrt(d2), f = (1 - d / R) ** 2; c.vx += (dx / d) * f * 3.2 + ptr.vx * f * 0.12; c.vy += (dy / d) * f * 3.2 + ptr.vy * f * 0.12; }
+        if (d2 < R2 && d2 > 0.01) { const d = Math.sqrt(d2), f = (1 - d / R) ** 2; vx[i] += (dx / d) * f * 3.2 + ptr.vx * f * 0.12; vy[i] += (dy / d) * f * 3.2 + ptr.vy * f * 0.12; pushed = true; }
       }
       for (const g of rings) {
-        const dx = x - g.x, dy = y - g.y, d = Math.hypot(dx, dy) || 1, band = Math.abs(d - g.r);
-        if (band < 26) { const f = (1 - band / 26) * (g.life / 40) * 4; c.vx += (dx / d) * f; c.vy += (dy / d) * f; }
+        const dx = x - g.x, dy = y - g.y, d = Math.sqrt(dx * dx + dy * dy) || 1, band = Math.abs(d - g.r);
+        if (band < 26) { const f = (1 - band / 26) * (g.life / 40) * 4; vx[i] += (dx / d) * f; vy[i] += (dy / d) * f; pushed = true; }
       }
-      c.vx = (c.vx - c.ox * 0.07) * 0.84; c.vy = (c.vy - c.oy * 0.07) * 0.84;   // the spring home, then the damping
-      c.ox += c.vx; c.oy += c.vy;
-      if (Math.abs(c.vx) + Math.abs(c.vy) + Math.abs(c.ox) + Math.abs(c.oy) > 0.05) moving = true;
-      else c.ox = c.oy = c.vx = c.vy = 0;
+      if (!pushed && !out) continue;
+      vx[i] = (vx[i] - ox[i] * 0.07) * 0.84; vy[i] = (vy[i] - oy[i] * 0.07) * 0.84;   // the spring home, then the damping
+      ox[i] += vx[i]; oy[i] += vy[i];
+      const speed = Math.abs(vx[i]) + Math.abs(vy[i]);
+      if (speed + Math.abs(ox[i]) + Math.abs(oy[i]) <= 0.05) { ox[i] = oy[i] = vx[i] = vy[i] = 0; continue; }
+      away.push(i);
+      if (speed > 0.03) moving = true;                 // held off its place by a pointer that is standing still, it is as still as one at home
     }
     return moving;
   }
+  /** Draws a glyph as it stands now, over ground that is clear. */
+  function put(i) {
+    const off = Math.hypot(ox[i], oy[i]), speed = Math.hypot(vx[i], vy[i]);
+    was[i] = speed > 0.9 ? strokeOf(vx[i], vy[i]) : off > 3 ? strokeOf(ox[i], oy[i]) : ch[i];
+    strong[i] = strength(i, off, speed);
+    if (!strong[i]) return;
+    ctx.globalAlpha = strong[i] / 255;
+    ctx.drawImage(tiles, was[i] * T, 0, T, T, Math.round((hx[i] + ox[i]) * dpr - mx), Math.round((hy[i] + oy[i]) * dpr - my), T, T);
+  }
+  const strength = (i, off = 0, speed = 0) => (fade[i] < 0.02 ? 0 : Math.max(1, Math.round(255 * Math.min(0.5, 0.06 + off * 0.006 + speed * 0.02) * fade[i])));   // barely there at rest, brighter as it moves
+  /** Wipes the cells from one column and row to another (device pixels, whatever the window's zoom). */
+  const wipe = (c0, r0, c1, r1) => { const x = Math.floor(c0 * cw), y = Math.floor(r0 * rh); ctx.clearRect(x, y, Math.ceil((c1 + 1) * cw) - x, Math.ceil((r1 + 1) * rh) - y); };
   function draw() {
-    // cleared in device pixels, whatever the scale: with the window zoomed out the device pixel ratio is below 1, and a clear in the scaled
-    // space covers only that fraction of the canvas, so the rest was never wiped and its glyphs piled up frame on frame
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.restore();
-    ctx.font = FIELD.font;
-    for (const c of cells) {
-      if (c.fade < 0.02) continue;
-      const off = Math.hypot(c.ox, c.oy), speed = Math.hypot(c.vx, c.vy);
-      const ch = speed > 0.9 ? strokeOf(c.vx, c.vy) : off > 3 ? strokeOf(c.ox, c.oy) : c.ch;
-      ctx.fillStyle = `rgba(${rgb},${Math.min(0.5, 0.06 + off * 0.006 + speed * 0.02) * c.fade})`;   // barely there at rest, brighter as it moves
-      ctx.fillText(ch, c.hx + c.ox, c.hy + c.oy);
+    const before = patch, half = FIELD.tile / 2;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const i of away) { const x = hx[i] + ox[i], y = hy[i] + oy[i]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const rows = n / cols, held = (v, most) => Math.max(0, Math.min(most, Math.floor(v)));
+    patch = away.length ? [held((x0 - half) / FIELD.w, cols - 1), held((y0 - half) / FIELD.h, rows - 1), held((x1 + half) / FIELD.w, cols - 1), held((y1 + half) / FIELD.h, rows - 1)] : null;
+    const p = !before ? patch : !patch ? before : [Math.min(before[0], patch[0]), Math.min(before[1], patch[1]), Math.max(before[2], patch[2]), Math.max(before[3], patch[3])];
+    if (p) {
+      wipe(...p);
+      for (let r = p[1]; r <= p[3]; r++) for (let c = p[0], i = r * cols + c; c <= p[2]; c++, i++) if (ox[i] === 0 && oy[i] === 0) put(i);
+      for (const i of away) put(i);
+    }
+    for (let i = 0; i < n; i++) if ((strong[i] || fade[i] >= 0.02) && ox[i] === 0 && oy[i] === 0 && (was[i] !== ch[i] || strong[i] !== strength(i))) again(i);
+  }
+  function again(i) { const c = i % cols, r = (i - c) / cols; wipe(c, r, c, r); put(i); }
+  /** A share of the glyphs at home become others. */
+  function reroll(share, now) {
+    for (let k = n * share; k > 0; k--) {
+      const i = (Math.random() * n) | 0;
+      if (ox[i] !== 0 || oy[i] !== 0) continue;
+      ch[i] = (Math.random() * LIGHT.length) | 0;
+      if (!now || !strong[i]) continue;
+      const c = i % cols, r = (i - c) / cols;
+      if (!patch || c < patch[0] || c > patch[2] || r < patch[1] || r > patch[3]) again(i);      // (one among glyphs held off their places waits for the next that moves)
     }
   }
   function tick(now) {
     raf = requestAnimationFrame(tick);
-    const resting = now > awake;   // nothing has moved for a while: only the re-rolls are left to draw, and they need few frames
-    if (now - last < 1000 / (resting ? FIELD.rest : FIELD.fps) - 2) return;
+    if (now - last < 1000 / FIELD.fps - 2) return;
     last = now;
     if (moved) aim(false);
-    if (physics()) awake = now + 600;
-    for (let i = 0; i < cells.length * (resting ? 0.12 : 0.01); i++) { const c = cells[(Math.random() * cells.length) | 0]; if (c && Math.abs(c.ox) + Math.abs(c.oy) < 1) c.ch = pick(LIGHT); }   // only glyphs at rest
+    const moving = physics();
+    reroll(0.01);
     draw();
+    // nothing moves: from here only a few glyphs change, twice a second, and no frame is asked for until something happens
+    if (!moving && now > awake) { cancelAnimationFrame(raf); raf = 0; rest(); }
   }
-  const wake = () => { awake = performance.now() + 600; };
+  const rest = () => { clearTimeout(timer); timer = setTimeout(() => { timer = 0; if (raf || document.hidden) return; reroll(0.12, true); rest(); }, FIELD.rest); };
+  const wake = (ms = 0) => { if (calm || !n) return; awake = performance.now() + ms; clearTimeout(timer); timer = 0; if (!raf && !document.hidden) raf = requestAnimationFrame(tick); };
   const onMove = (e) => { if (ptr.px < -9000) { ptr.px = e.clientX; ptr.py = e.clientY; } ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; wake(); };
-  const onLeave = () => { ptr.on = false; ptr.vx = ptr.vy = 0; };
+  const onLeave = () => { ptr.on = false; ptr.vx = ptr.vy = 0; wake(); };
   const onDown = (e) => { rings.push({ x: e.clientX, y: e.clientY, r: 0, life: 40 }); wake(); };
-  const onHide = () => { cancelAnimationFrame(raf); if (!document.hidden && !calm) raf = requestAnimationFrame(tick); };
+  const onHide = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; clearTimeout(timer); timer = 0; } else wake(); };
   // the page has moved under the field. With motion reduced there is no loop: the field is laid again where it may now be, and left.
-  const onScroll = () => { moved = true; wake(); if (calm) { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { aim(true); draw(); }); } };
+  // The front page's story stands still while it is scrolled (lander.js, .ld-on): the field waits until the scroll has stopped, so it takes no time from the story's frames.
+  const onScroll = () => {
+    clearTimeout(settle);
+    if (!n) return;
+    if (!calm && document.documentElement.classList.contains('ld-on')) { settle = setTimeout(() => { moved = true; wake(); }, 180); return; }
+    moved = true; wake();
+    if (calm) { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { raf = 0; aim(true); draw(); }); }
+  };
   // a page's content can come after the field is laid (its own script puts it in, a font arrives): what the page holds is read again a moment after its size changes
-  // (measured when the browser is idle, so reading the page never takes a turn from the page's own work: a form answering what was typed comes first)
-  const whenIdle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 1000 }) : (f) => setTimeout(f, 0), cancelIdle = window.cancelIdleCallback || clearTimeout;
-  const reread = () => { clearTimeout(later); cancelIdle(idle); later = setTimeout(() => { idle = whenIdle(() => { ground.read(); onScroll(); }); }, 250); };
+  // (measured when the browser is idle, a few milliseconds at a time, so reading the page never takes a turn from the page's own work)
+  const reread = () => { clearTimeout(later); cancelIdle(idle); if (n) later = setTimeout(() => { idle = whenIdle(() => ground.read(onScroll)); }, 250); };
   const grown = new ResizeObserver(reread);
   resize();
   addEventListener('resize', resize); addEventListener('scroll', onScroll, { passive: true }); addEventListener('load', reread);
@@ -133,10 +192,11 @@ function field(canvas, ground) {
   if (!calm) {
     addEventListener('pointermove', onMove, { passive: true }); addEventListener('pointerdown', onDown, { passive: true });
     document.addEventListener('pointerleave', onLeave); addEventListener('blur', onLeave); document.addEventListener('visibilitychange', onHide);
-    raf = requestAnimationFrame(tick);
+    rest();
   }
   return () => {
-    grown.disconnect(); clearTimeout(later); cancelIdle(idle);
+    n = 0; ground.stop();
+    grown.disconnect(); clearTimeout(later); clearTimeout(settle); clearTimeout(timer); cancelIdle(idle);
     cancelAnimationFrame(raf); removeEventListener('resize', resize); removeEventListener('scroll', onScroll); removeEventListener('load', reread);
     removeEventListener('pointermove', onMove); removeEventListener('pointerdown', onDown);
     document.removeEventListener('pointerleave', onLeave); removeEventListener('blur', onLeave); document.removeEventListener('visibilitychange', onHide);
@@ -195,8 +255,8 @@ function picture(canvas, paint) {
 const root = document.documentElement;
 export function start() {
   const page = root.dataset.page;
-  // a page with a ground of its own (the SPX page, FACE) is left alone, as the shared palette leaves it
-  const own = page === 'spx' || !!document.querySelector('.sm-p a[href="/face/"][aria-current="page"]');
+  // a page with a ground of its own (the SPX, PEPE and BOLD pages, FACE) is left alone, as the shared palette leaves it; so is the TAC Tide Pool's, whose coin is its own glyph art
+  const own = ['spx', 'pepe', 'bold', 'tac-tide', 'face'].includes(page);
   const front = !own && (!page || page === 'tac') && !!document.querySelector('#hx');
   const pieces = [];   // each piece is made again when the colour scheme changes, since its ink is the page's
   const ends = [];     // and taken away when the skin changes
@@ -205,17 +265,19 @@ export function start() {
   if (!own) { scheme.addEventListener('change', again); ends.push(() => scheme.removeEventListener('change', again)); }
   let over = false;   // set once stopped, so a mark still being read does not put a canvas back
 
-  // a mark's pixels at 192 px, read once for each mark: one of the page's own symbols (#tk-…, #i-…), or the image a token outside that set has
+  // a mark's pixels, at 192 px for a picture of it and 48 for its colour, read once for each: one of the page's own symbols (#tk-…, #i-…), or the image a token outside that set has
   const marks = new Map();
-  const read = (key) => marks.get(key) || marks.set(key, new Promise((done) => {
-    const img = new Image(), n = 192;
+  const read = (key, n = 192) => marks.get(n + key) || marks.set(n + key, new Promise((done) => {
+    const img = new Image();
     img.onload = () => { const c = Object.assign(document.createElement('canvas'), { width: n, height: n }), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, n, n); done({ c, x, n }); };
     img.onerror = () => done(null);
     const sym = key.startsWith('#') ? document.querySelector(key) : null;
     if (key.startsWith('#') && !sym) return done(null);
     img.src = sym ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${sym.getAttribute('viewBox') || '0 0 32 32'}" width="${n}" height="${n}">${sym.innerHTML}</svg>`) : key;
-  })).get(key);
-  const span = (d, i) => { const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]); return { hi, lo, sat: hi ? (hi - lo) / hi : 0 }; };
+  })).get(n + key);
+  // a point's brightest and darkest channel; how saturated it is follows from the two
+  const high = (d, i) => (d[i] > d[i + 1] ? (d[i] > d[i + 2] ? d[i] : d[i + 2]) : d[i + 1] > d[i + 2] ? d[i + 1] : d[i + 2]);
+  const low = (d, i) => (d[i] < d[i + 1] ? (d[i] < d[i + 2] ? d[i] : d[i + 2]) : d[i + 1] < d[i + 2] ? d[i + 1] : d[i + 2]);
   // the mark as paint for the glyphs, so its figure is what reads. Three kinds of mark, told by how much of it is strong colour
   // and how much is white: a coloured disc with a pale figure (Bitcoin, Ethereum, USDC) has the disc dimmed by how saturated
   // each point is; a white disc with a coloured figure (cbBTC) keeps the disc at a middling weight and pushes each coloured
@@ -227,12 +289,12 @@ export function start() {
     x.drawImage(m.c, 0, 0);
     const px = x.getImageData(0, 0, m.n, m.n), d = px.data;
     let strong = 0, pale = 0, all = 0;
-    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; all++; const p = span(d, i); if (p.hi > 90 && p.sat > 0.45) strong++; else if (p.hi > 200) pale++; }
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; all++; const hi = high(d, i); if (hi > 90 && (hi - low(d, i)) / hi > 0.45) strong++; else if (hi > 200) pale++; }
     const whiteDisc = pale / Math.max(1, all) > 0.45, colourDisc = !whiteDisc && strong / Math.max(1, all) > 0.3;
     if (whiteDisc || colourDisc) for (let i = 0; i < d.length; i += 4) {
-      const p = span(d, i);
-      if (whiteDisc) { const s = Math.min(1, p.sat * 1.25), pure = p.lo * 0.85 * s, top = p.hi - pure, k = top > 0 ? ((0.52 + 0.48 * s) * 255) / top : 0; d[i] = (d[i] - pure) * k; d[i + 1] = (d[i + 1] - pure) * k; d[i + 2] = (d[i + 2] - pure) * k; }
-      else { const k = Math.max(0.36, 1 - 0.78 * p.sat); d[i] *= k; d[i + 1] *= k; d[i + 2] *= k; }
+      const hi = high(d, i), lo = low(d, i), sat = hi ? (hi - lo) / hi : 0;
+      if (whiteDisc) { const s = Math.min(1, sat * 1.25), pure = lo * 0.85 * s, top = hi - pure, k = top > 0 ? ((0.52 + 0.48 * s) * 255) / top : 0; d[i] = (d[i] - pure) * k; d[i + 1] = (d[i + 1] - pure) * k; d[i + 2] = (d[i + 2] - pure) * k; }
+      else { const k = Math.max(0.36, 1 - 0.78 * sat); d[i] *= k; d[i + 1] *= k; d[i + 2] *= k; }
     }
     x.putImageData(px, 0, 0);
     return c;
@@ -246,28 +308,34 @@ export function start() {
   if (!own) {
     const SOFT = [10, 160], SKIP = 'header.top, canvas, dialog, script, style, template, noscript, [hidden], [popover]', WHOLE = /^(IMG|SVG|VIDEO|BUTTON|INPUT|SELECT|TEXTAREA|IFRAME|TABLE|HR)$/i;
     const head = document.querySelector('header.top'), words = document.createRange();
-    let boxes = [], near = [], top = 0, w = 0;
+    let boxes = [], near = [], line = [], shut = false, top = 0, turn = 0;
     const ground = {
-      read() {
-        w = root.clientWidth; boxes = [];
-        const sx = scrollX, sy = scrollY; let n = 0;
-        const box = (r) => boxes.push([r.left + sx, r.top + sy, r.right + sx, r.bottom + sy]);
-        const walk = (el, depth) => {
-          for (const c of el.children) {
+      /** Reads what the page holds, SLICE milliseconds at a time with the browser's idle time between, then calls `then`. A new reading takes the place of one under way. */
+      read(then) {
+        const mine = ++turn, w = root.clientWidth, found = [], left = [...document.body.children].map((c) => [c, 0]), SLICE = 4;
+        let n = 0;
+        const slice = () => {
+          if (mine !== turn) return;
+          const sx = scrollX, sy = scrollY, until = performance.now() + SLICE, box = (r) => found.push([r.left + sx, r.top + sy, r.right + sx, r.bottom + sy]);
+          while (left.length) {
+            if (performance.now() > until) return whenIdle(slice);
+            const [c, depth] = left.pop();
             if (c.matches(SKIP)) continue;
             const r = c.getBoundingClientRect();
             if (!r.width || !r.height || r.right <= 0 || r.left >= w || r.bottom + sy <= 0) continue;
             const cs = getComputedStyle(c);
             if (cs.position === 'fixed' || cs.visibility === 'hidden' || (depth === 0 && cs.position === 'absolute')) continue;
-            if (c.matches('footer')) { boxes.push([0, r.top + sy, w, r.bottom + sy]); continue; }
-            const solid = cs.backgroundColor !== 'rgba(0, 0, 0, 0)' || cs.backgroundImage !== 'none' || (parseFloat(cs.borderTopWidth) > 0 && parseFloat(cs.borderLeftWidth) > 0) || WHOLE.test(c.tagName);
+            if (c.matches('footer')) { found.push([0, r.top + sy, w, r.bottom + sy]); continue; }
+            const solid = WHOLE.test(c.tagName) || cs.backgroundColor !== 'rgba(0, 0, 0, 0)' || cs.backgroundImage !== 'none' || (parseFloat(cs.borderTopWidth) > 0 && parseFloat(cs.borderLeftWidth) > 0);
             if (solid || depth >= 8 || ++n > 1500) { box(r); continue; }
             if ([...c.childNodes].some((t) => t.nodeType === 3 && t.nodeValue.trim())) { words.selectNodeContents(c); const t = words.getBoundingClientRect(); if (t.width && t.height) box(t); continue; }
-            walk(c, depth + 1);
+            for (const k of c.children) left.push([k, depth + 1]);
           }
+          boxes = found; then();
         };
-        walk(document.body, 0);
+        slice();
       },
+      stop() { turn++; },
       // the boxes on screen now, in the window's coordinates, and how far down the header reaches
       move() {
         const sx = scrollX, sy = scrollY, reach = SOFT[0] + SOFT[1], h = innerHeight;
@@ -275,40 +343,55 @@ export function start() {
         for (const b of boxes) if (b[3] - sy > -reach && b[1] - sy < h + reach) near.push([b[0] - sx, b[1] - sy, b[2] - sx, b[3] - sy]);
         top = head ? Math.max(0, head.getBoundingClientRect().bottom + 8) : 0;
       },
-      at(x, y) {
-        if (y < top) return 0;
+      /** Then a line of the window at a time: `row` keeps the boxes near enough to matter on it, and `at` says how much of the field a point of that line may have. */
+      row(y) {
+        line = []; shut = y < top;
+        if (!shut) for (const b of near) { const dy = y < b[1] ? b[1] - y : y > b[3] ? y - b[3] : 0; if (dy < SOFT[0] + SOFT[1]) line.push(b[0], b[2], dy); }
+      },
+      at(x) {
+        if (shut) return 0;
         let f = 1;
-        for (const b of near) {
-          const dx = x < b[0] ? b[0] - x : x > b[2] ? x - b[2] : 0, dy = y < b[1] ? b[1] - y : y > b[3] ? y - b[3] : 0;
-          const v = ((dx && dy ? Math.hypot(dx, dy) : dx + dy) - SOFT[0]) / SOFT[1];
+        for (let k = 0; k < line.length; k += 3) {
+          const dx = x < line[k] ? line[k] - x : x > line[k + 1] ? x - line[k + 1] : 0, dy = line[k + 2];
+          const v = ((dx && dy ? Math.sqrt(dx * dx + dy * dy) : dx + dy) - SOFT[0]) / SOFT[1];
           if (v < f) { if (v <= 0) return 0; f = v; }
         }
         return f;
       },
     };
-    const under = canvasOf('gx-field');
-    document.body.prepend(under);
-    piece(() => field(under, ground));
-    ends.push(() => under.remove());
+    // (a page too narrow for a field is given no canvas: it is made if the window is ever wide enough)
+    const under = canvasOf('gx-field'), wide = matchMedia('(min-width: 700px)');
+    const lay = () => { if (over || !wide.matches) return; wide.removeEventListener('change', lay); document.body.prepend(under); root.toggleAttribute('data-gx-field', true); piece(() => field(under, ground)); };
+    wide.addEventListener('change', lay);
+    ends.push(() => { wide.removeEventListener('change', lay); under.remove(); root.removeAttribute('data-gx-field'); });
+    lay();
   }
 
-  // 2. the menu: Tacit's own mark, struck across the foot of the panel and running off its corner
-  const panel = own ? null : document.querySelector('header.top .sm-p');
+  // 2. the menu: Tacit's own mark, struck across the foot of the panel and running off its corner. Struck when a pointer comes to the menu, a key reaches it or it opens,
+  // whichever is first: reading the mark takes a moment that a page which is still starting has better uses for, and most visits never open the menu
+  const panel = own ? null : document.querySelector('header.top .sm-p'), menu = panel?.closest('details') || panel?.parentElement;
   if (panel && document.querySelector('#tk-tac')) {
-    const stamp = canvasOf('gx-stamp');
-    panel.append(stamp);
-    ends.push(() => stamp.remove());
-    paintOf('#tk-tac').then((paint) => {
-      if (!paint || over) return stamp.remove();
-      const strike = (ctx, w, h) => { const d = Math.min(w * 0.7, 152); ctx.translate(w - d * 0.34, h - d * 0.36); ctx.rotate(-0.3); ctx.drawImage(paint, -d / 2, -d / 2, d, d); };
-      piece(() => picture(stamp, strike).stop);
-    });
+    const stamp = canvasOf('gx-stamp'), COMES = ['pointerenter', 'pointerdown', 'focusin', 'toggle'], away = () => { for (const e of COMES) menu.removeEventListener(e, come); };
+    const come = () => {
+      away();
+      panel.append(stamp);
+      paintOf('#tk-tac').then((paint) => {
+        if (!paint || over) return stamp.remove();
+        const strike = (ctx, w, h) => { const d = Math.min(w * 0.7, 152); ctx.translate(w - d * 0.34, h - d * 0.36); ctx.rotate(-0.3); ctx.drawImage(paint, -d / 2, -d / 2, d, d); };
+        piece(() => picture(stamp, strike).stop);
+      });
+    };
+    for (const e of COMES) menu.addEventListener(e, come, { passive: true });
+    ends.push(() => { away(); stamp.remove(); });
+    if (menu.open) come();
   }
 
   if (front) {
-    // 4. the cipher: a seamless tile, 20 glyphs by 7, handed to the stylesheet as --cipher. A few of its glyphs move one step
-    // every 700 ms while a private side is on screen; the new tile is put in place only once the browser has decoded it.
+    // 4. the cipher: a seamless tile, 20 glyphs by 7, handed to the stylesheet as --cipher (on the card, so nothing else is styled again). It is made once the card has a
+    // private side to lay it under, and a few of its glyphs move one step every 700 ms while it has; the new tile is put in place only once the browser has decoded it.
+    const card = document.querySelector('#hx');
     piece(() => {
+      const wanted = () => !document.hidden && !!card.querySelector('.swc .f.priv, .swc .f .where.priv');
       const T = { w: 11, h: 18, cols: 20, rows: 7 }, c = Object.assign(document.createElement('canvas'), { width: T.w * T.cols * 2, height: T.h * T.rows * 2 }), ctx = c.getContext('2d');
       const at = Array.from({ length: T.cols * T.rows }, () => (Math.random() * LIGHT.length) | 0), rgb = ink(), strong = matchMedia('(prefers-color-scheme: dark)').matches ? 0.11 : 0.14;
       const draw = () => {
@@ -316,24 +399,27 @@ export function start() {
         ctx.font = `11px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = `rgba(${rgb},${strong})`;
         at.forEach((g, i) => ctx.fillText(LIGHT[g], (i % T.cols) * T.w + T.w / 2, Math.floor(i / T.cols) * T.h + T.h / 2));
         const url = c.toDataURL(), img = new Image();
-        img.onload = () => { if (!over) document.documentElement.style.setProperty('--cipher', `url(${url})`); };      // (not once stopped: the tile can decode after)
+        img.onload = () => { if (!over) card.style.setProperty('--cipher', `url(${url})`); };      // (not once stopped: the tile can decode after)
         img.src = url;
       };
-      draw();
-      const timer = still() ? 0 : setInterval(() => {
-        if (document.hidden || !document.querySelector('.swc .f.priv, .swc .f .where.priv')) return;
+      let timer = 0;
+      const step = () => {
+        if (!wanted()) return;
         for (let n = 4; n > 0; n--) { const i = (Math.random() * at.length) | 0; at[i] = Math.max(0, Math.min(LIGHT.length - 1, at[i] + (Math.random() < 0.5 ? -1 : 1))); }
         draw();
-      }, 700);
-      return () => clearInterval(timer);
+      };
+      const first = new MutationObserver(() => begin());
+      const begin = () => { if (!wanted()) return; first.disconnect(); draw(); if (!still()) timer = setInterval(step, 700); };
+      first.observe(card, { childList: true, subtree: true });
+      begin();
+      return () => { clearInterval(timer); first.disconnect(); };
     });
-    ends.push(() => root.style.removeProperty('--cipher'));
+    ends.push(() => card.style.removeProperty('--cipher'));
 
     // 3. the stamp, and the light behind each side. Both are read from the asset's own mark (the page's #tk-… symbol, or the
     // image a token outside that set has), so every asset the card can name is covered and none is listed or redrawn by hand.
     // The card redraws itself, so the one canvas is put back into the current "To" side whenever the card changes.
-    const card = document.querySelector('#hx');
-    if (card) {
+    {
       const stamp = canvasOf('gx-stamp');
       let art = null, shown = '', paint = null;
       // the side a move goes into is the one after the arrow between the two ("To", "You earn"); it is stamped when it names an asset
@@ -341,12 +427,12 @@ export function start() {
       const markOf = (f) => { const c = f?.querySelector('.coin'); return c?.querySelector('svg.tk use')?.getAttribute('href') || c?.querySelector('img.tk')?.getAttribute('src') || ''; };
       // the asset's colour: the average of its mark's strongly coloured points. A mark with no colour in it gives none.
       const tones = new Map();
-      const toneOf = (key) => tones.get(key) || tones.set(key, read(key).then((m) => {
+      const toneOf = (key) => tones.get(key) || tones.set(key, new Promise((go) => whenIdle(() => go(read(key, 48)))).then((m) => {
         if (!m) return '';
         const d = m.x.getImageData(0, 0, m.n, m.n).data;
         let r = 0, g = 0, b = 0, k = 0;
-        for (let i = 0; i < d.length; i += 4) { const p = span(d, i); if (d[i + 3] >= 128 && p.hi > 90 && p.sat > 0.45) { r += d[i]; g += d[i + 1]; b += d[i + 2]; k++; } }
-        return k > 40 ? `rgb(${Math.round(r / k)},${Math.round(g / k)},${Math.round(b / k)})` : '';
+        for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; const hi = high(d, i); if (hi > 90 && (hi - low(d, i)) / hi > 0.45) { r += d[i]; g += d[i + 1]; b += d[i + 2]; k++; } }
+        return k > (m.n * m.n) / 900 ? `rgb(${Math.round(r / k)},${Math.round(g / k)},${Math.round(b / k)})` : '';
       })).get(key);
       // right of centre, turned about 22° clockwise, and a quarter taller than the side, so its disc runs off the edge like a stamp that missed the paper;
       // never wider than six tenths of the side, so on a narrow phone it stays clear of the amount

@@ -317,13 +317,18 @@ async function pooled(items, n, fn) {
 }
 
 // The manifest and every log it lists, each piece checked against its CID. `expect`: { chainId, pool, addresses, topics } the page's read needs.
-export async function loadSnapshot(cid, { fetchImpl, sha256, gateways, expect }) {
+// `onPiece(logs)` is told of each piece as it lands (checked against its CID, in no order), before the whole is known to hold.
+export async function loadSnapshot(cid, { fetchImpl, sha256, gateways, expect, onPiece = null }) {
   const m = JSON.parse(new TextDecoder().decode(await fetchBlock(cid, { fetchImpl, sha256, gateways })));
   if (!m || m.v !== SNAPSHOT.version || Number(m.chainId) !== Number(expect.chainId) || lc(m.pool) !== lc(expect.pool)) throw new Error('pool-snapshot: a manifest for another pool');
   const has = new Set((m.addresses || []).map(lc)), topics = new Set((m.topics || []).map(lc));
   if (!expect.addresses.every((a) => has.has(lc(a))) || !expect.topics.every((t) => topics.has(lc(t)))) throw new Error('pool-snapshot: a manifest that leaves out logs the page reads');
   if (!Number.isSafeInteger(m.to) || !Array.isArray(m.pieces)) throw new Error('pool-snapshot: a malformed manifest');
-  const pieces = await pooled(m.pieces, 4, async (p) => unpackPiece(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways }))));
+  const pieces = await pooled(m.pieces, 4, async (p) => {
+    const got = unpackPiece(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways })));
+    if (onPiece) try { onPiece(got); } catch { /* a listener's failure is not the snapshot's */ }
+    return got;
+  });
   const logs = pieces.flat();
   for (let i = 1; i < logs.length; i++) if (byChainOrder(logs[i - 1], logs[i]) >= 0) throw new Error('pool-snapshot: logs out of chain order');
   if (logs.length && blockOf(logs[logs.length - 1]) > m.to) throw new Error('pool-snapshot: a log past the manifest\'s block');

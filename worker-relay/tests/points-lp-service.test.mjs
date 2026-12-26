@@ -12,11 +12,15 @@ import { openStore } from '../src/lib/points-store.js';
 import { createLp } from '../src/lib/points-lp-service.js';
 import { WAD, parseLpSchedule, parseLpPools, parseLpFarms, openId, dayId, farmPrefix, allocateLpDay, medianOf } from '../src/lib/points-lp.js';
 import { hashRecord, checkDayRecord, verifyServiceDay } from '../src/lib/points-lp-record.js';
+import { tideModel } from './helpers/tide-model.mjs';
 
 const ZERO = '0x0000000000000000000000000000000000000000', DEAD = '0x000000000000000000000000000000000000dEaD';
 const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
 const A = '0x1111111111111111111111111111111111111111', B = '0x2222222222222222222222222222222222222222', C = '0x3333333333333333333333333333333333333333';
+const FARM = '0xfa00000000000000000000000000000000000001';
 const J = '0x4444444444444444444444444444444444444444', BANK = '0x5555555555555555555555555555555555555555';
+// A Tide Pool whose asset 4 is a wrapper over P1's shares, a value unit of it 1e12 of them.
+const TIDE = { tide: '0xd1de000000000000000000000000000000000001', asset: 4, pool: '0xaaaa000000000000000000000000000000000001', wrapper: '0x3a99000000000000000000000000000000000001', perUnit: '1000000000000', exitBoxes: ['0xb0c5000000000000000000000000000000000001'], uncounted: ['0xb0c5000000000000000000000000000000000002'] };
 const P1 = '0xaaaa000000000000000000000000000000000001', P2 = '0xbbbb000000000000000000000000000000000002', SYN = '0xcccc000000000000000000000000000000000003';
 const tac = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n;
 const D0 = 20800, DAY = 86400, HOUR = 3600, EPOCH = 1_790_000_000, T = (day, hour = 0, min = 0) => day * DAY + hour * HOUR + min * 60;
@@ -36,6 +40,11 @@ function world(clock) {
     // A pool's reserves or price (a patch of p.r0, p.r1, p.sqrt), or the feed's answer, changes at a time: a read at an earlier block does not see it.
     setPool(pool, patch, ts) { w.patches.push({ pool, block: ts - EPOCH, patch }); },
     setFeed(answer, ts) { w.feedPatches.push({ block: ts - EPOCH, answer }); },
+    // A farm that holds a pool's shares for its stakers: stake and withdraw are a transfer to or from the farm and the farm's own event, in one block.
+    // `zap` is a stake whose shares were minted straight to the farm, with no transfer from the staker.
+    farmEvent(name, user, shares, ts) { w.events.push({ pool: FARM, block: ts - EPOCH, idx: w.events.length, ts, eventName: name, user, shares, kind: 'farm' }); },
+    stake(pool, user, shares, ts, zap = false) { if (zap) w.add(pool, ZERO, FARM, shares, ts, 'mint'); else w.add(pool, user, FARM, shares, ts, 'move'); w.farmEvent('Staked', user, shares, ts); },
+    unstake(pool, user, shares, ts) { w.add(pool, FARM, user, shares, ts, 'move'); w.farmEvent('Withdrawn', user, shares, ts); },
     mint(pool, to, value, ts) { w.add(pool, ZERO, to, value, ts, 'mint'); },
     move(pool, from, to, value, ts) { w.add(pool, from, to, value, ts, 'move'); },       // a transfer to the zero address is one of these
     burn(pool, from, value, ts) { w.add(pool, from, ZERO, value, ts, 'burn'); },
@@ -46,13 +55,19 @@ function world(clock) {
   w.client = {
     getBlockNumber: async () => BigInt(clock.t - EPOCH),
     getBlock: async ({ blockNumber }) => ({ timestamp: BigInt(Number(blockNumber) + EPOCH), hash: '0x' + Number(blockNumber).toString(16).padStart(64, '0') }),
-    getCode: async ({ address }) => (w.live(address.toLowerCase()) ? '0x6001' : '0x'),
+    getCode: async ({ address }) => (address.toLowerCase() === FARM ? '0x6001' : w.live(address.toLowerCase()) ? '0x6001' : '0x'),
     getLogs: async ({ address, fromBlock, toBlock }) => {
       w.logCalls++;
       if (w.failLogs > 0) { w.failLogs--; throw new Error('429 too many requests'); }
       if (Number(toBlock - fromBlock + 1n) > w.maxRange) throw new Error('block range is too large');
+      if (Array.isArray(address)) {                                        // a Tide Pool and its exit boxes
+        if (w.failTide) throw new Error('the node will not say');
+        const seen = w.tide.logs.filter((l) => address.includes(l.address) && l.blockNumber >= fromBlock && l.blockNumber <= toBlock && Number(l.blockNumber) <= clock.t - EPOCH);
+        return seen.filter((l) => !(w.hideTide > 0 && l.eventName === 'Deposited' && w.hideTide-- > 0));
+      }
       let out = w.events.filter((e) => !w.hidden.has(e) && e.pool === address.toLowerCase() && e.ts <= clock.t && BigInt(e.block) >= fromBlock && BigInt(e.block) <= toBlock)
-        .map((e) => ({ address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, args: { from: e.from, to: e.to, value: e.value } }));
+        .map((e) => (e.kind === 'farm' ? { address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, eventName: e.eventName, args: { user: e.user, shares: e.shares } }
+          : { address: e.pool, blockNumber: BigInt(e.block), logIndex: e.idx, args: { from: e.from, to: e.to, value: e.value } }));
       if (w.dupLogs) out = [...out, ...out];
       if (w.reverseLogs) out = out.reverse();
       return out;
@@ -64,6 +79,11 @@ function world(clock) {
         const fp = w.feedPatches.filter((x) => x.block <= at), round = BigInt(1 + fp.length);
         return [round, fp.length ? fp[fp.length - 1].answer : w.feed, 0n, BigInt(at + EPOCH - w.feedAge), round];
       }
+      if (a === FARM) {
+        if (functionName !== 'totalStaked') throw new Error(`unexpected ${functionName}`);
+        return w.events.filter((e) => e.kind === 'farm' && e.block <= at && e.ts <= clock.t).reduce((x, e) => x + (e.eventName === 'Staked' ? e.shares : -e.shares), 0n);
+      }
+      if (w.tide && a === TIDE.tide) return w.tide.books(at)[functionName];
       const p0 = w.pools[a];
       if (!p0) throw new Error('no such contract');
       const p = Object.assign({}, p0, ...w.patches.filter((x) => x.pool === a && x.block <= at).map((x) => x.patch));
@@ -75,7 +95,11 @@ function world(clock) {
       if (functionName === 'sqrtPriceCurrent') return p.sqrt;
       // A pruned node keeps the recent blocks (where a reading is pinned) and has dropped the older state a replay is checked at.
       if (functionName === 'totalSupply') { if (w.failSupply && blockNumber != null && at < clock.t - EPOCH - 10) throw new Error('missing trie node'); return w.supplyAt(a, at); }
-      if (functionName === 'balanceOf') { if (args[0] !== ZERO) throw new Error('only the zero address is asked'); return w.zeroAt(a, at); }
+      if (functionName === 'balanceOf') {
+        const who = args[0].toLowerCase();
+        if (who === FARM || who === TIDE.wrapper) return w.events.filter((e) => e.pool === a && e.kind !== 'farm' && e.block <= at && e.ts <= clock.t).reduce((x, e) => x + (e.to === who ? e.value : 0n) - (e.from === who ? e.value : 0n), 0n);
+        if (args[0] !== ZERO) throw new Error('only the zero address and the farm are asked'); return w.zeroAt(a, at);
+      }
       throw new Error(`unexpected ${functionName}`);
     },
   };
@@ -96,7 +120,7 @@ function service(over = {}) {
     store, client: w.client, cfg, budgetFor: over.budgetFor ?? (() => 1111n * WAD), graceSecs: 1800, nowSec: () => clock.t, log: (...m) => said.push(m.join(' ')),
     fundingInputs: over.fundingInputs ?? (async () => ({ heldWei: 100_000n * WAD, claimedWei: 0n, nextDay: D0 })),
   });
-  return { lp: make(), rebuild: make, w, store, clock, said, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  return { lp: make(), rebuild: make, cfg, w, store, clock, said, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 // One cycle for each hour from `from` seconds to `to`.
 async function hours(s, from, to) { for (let t = from; t < to; t += HOUR) { s.clock.t = t; await s.lp.cycle(); } }
@@ -180,6 +204,57 @@ test('a pool opened before the scan began is not counted, and nobody is made its
   } finally { s.cleanup(); }
 });
 
+test('a scan that began after its pool opened starts again from an earlier POINTS_LP_FROM_BLOCK while nothing is paid, and is then counted', async () => {
+  const early = T(D0) - 3 * HOUR - EPOCH;
+  const s = service({ cfg: { pools: parseLpPools(P1), fromBlock: T(D0) - 3600 - EPOCH } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    s.w.mint(P1, B, 400n * WAD, T(D0) - 1800);
+    await hours(s, T(D0) - 2 * HOUR, T(D0) + HOUR);
+    assert.ok(s.said.some((m) => /do not add up to the pool's supply/.test(m)), 'first it does not add up');
+    s.cfg.fromBlock = early; s.lp = s.rebuild();                      // the operator sets the right start and the service restarts
+    await hours(s, T(D0) + HOUR, T(D0 + 1)); await close(s, D0);
+    assert.ok(s.said.some((m) => /starts again from POINTS_LP_FROM_BLOCK/.test(m)), s.said.join('\n'));
+    assert.equal(s.store.db.prepare('SELECT address FROM lp_openers WHERE pool = ?').get(P1)?.address, A.toLowerCase(), 'A, who opened it, is the opener now');
+    assert.ok(total(s.store) > 0n, 'and the holders are paid');
+  } finally { s.cleanup(); }
+});
+test('days before the schedule that were closed empty do not keep a late start: the scan still starts again', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), fromBlock: T(D0) - 3600 - EPOCH } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    await hours(s, T(D0) - 2 * HOUR, T(D0) + HOUR);
+    s.store.db.prepare('INSERT OR IGNORE INTO lp_days (day, paid_at, wei) VALUES (?, ?, ?)').run(D0 - 1, T(D0), '0');          // the service closes the days before the schedule empty
+    s.cfg.fromBlock = T(D0) - 3 * HOUR - EPOCH; s.lp = s.rebuild();
+    await hours(s, T(D0) + HOUR, T(D0) + 2 * HOUR);
+    assert.ok(s.said.some((m) => /starts again from POINTS_LP_FROM_BLOCK/.test(m)), s.said.join('\n'));
+  } finally { s.cleanup(); }
+});
+test('an old pool that is no longer listed, and whose replay once agreed, does not keep a late start', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), fromBlock: T(D0) - 3600 - EPOCH } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    await hours(s, T(D0) - 2 * HOUR, T(D0) + HOUR);
+    s.store.db.prepare('INSERT INTO lp_cursor (pool, block, ts, supply, verified) VALUES (?, ?, ?, ?, 1)').run(P2, 1, 1, '0');     // a pool this store read before the list changed
+    s.cfg.fromBlock = T(D0) - 3 * HOUR - EPOCH; s.lp = s.rebuild();
+    await hours(s, T(D0) + HOUR, T(D0) + 2 * HOUR);
+    assert.ok(s.said.some((m) => /starts again from POINTS_LP_FROM_BLOCK/.test(m)), s.said.join('\n'));
+  } finally { s.cleanup(); }
+});
+test('once a day is paid, or a pool\'s replay agrees, a changed POINTS_LP_FROM_BLOCK is kept as it was', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1) } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 600n * WAD, T(D0) - 5300);
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    const was = total(s.store), events = s.store.db.prepare('SELECT COUNT(*) AS n FROM lp_events').get().n;
+    assert.ok(was > 0n && events > 0);
+    s.cfg.fromBlock = T(D0) - 4 * HOUR - EPOCH; s.lp = s.rebuild();
+    s.clock.t = T(D0 + 1) + 7200; await s.lp.cycle();
+    assert.equal(s.store.db.prepare('SELECT COUNT(*) AS n FROM lp_events').get().n, events, 'what was read is kept');
+    assert.equal(total(s.store), was, 'and nothing is paid twice or lost');
+    assert.ok(s.said.some((m) => /which is kept/.test(m)) && !s.said.some((m) => /starts again/.test(m)), s.said.join('\n'));
+  } finally { s.cleanup(); }
+});
 test('a scan that is behind holds the day, and the holders it had not seen are paid when it catches up', async () => {
   const s = service({ cfg: { pools: parseLpPools(P1) } });
   try {
@@ -873,5 +948,218 @@ test('a farm\'s opening bonus is credited once, however many days follow', async
     assert.equal(s.store.db.prepare(`SELECT COUNT(*) AS n FROM reward_adjustments WHERE id LIKE 'vf:farm:open:%'`).get().n, 1);
     assert.equal(s.said.filter((m) => /opening bonus vf:farm:open/.test(m)).length, 1, 'and it was not offered again on the days after');
     assert.equal(s.farm.credited(), tac(150), 'three days and one bonus');
+  } finally { s.cleanup(); }
+});
+
+
+// ── a farm that holds the shares for those who staked them ──
+
+const STAKED_IN = (pool) => [{ pool: pool.toLowerCase(), farm: FARM }];
+
+test('a staker is paid as if its shares were in its wallet, whichever way they went into the farm, and the farm is paid nothing', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400);
+    s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);                // A keeps its shares in the wallet
+    s.w.mint(P1, B, 300n * WAD, T(D0) - 5200);                // B stakes the shares it holds
+    s.w.stake(P1, B, 300n * WAD, T(D0) - 4000);
+    s.w.stake(P1, C, 300n * WAD, T(D0) - 3000, true);         // C's shares are minted straight to the farm (a zap)
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    const [a, b, c] = [BigInt(credited(s.store, dayId(D0, A))), BigInt(credited(s.store, dayId(D0, B))), BigInt(credited(s.store, dayId(D0, C)))];
+    assert.ok(a > 0n && b === a && c === a, `the three are paid the same: ${a} ${b} ${c}`);
+    assert.equal(credited(s.store, dayId(D0, FARM)), undefined, 'the farm itself is paid nothing');
+    assert.equal(s.store.db.prepare('SELECT verified FROM lp_cursor WHERE pool = ?').get(P1.toLowerCase()).verified, 1, 'the replay agrees with the chain, farm included');
+  } finally { s.cleanup(); }
+});
+
+test('staking and withdrawing in a day do not cost a staker its day, but taking the shares away does', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400);
+    s.w.mint(P1, A, 200n * WAD, T(D0) - 5300); s.w.mint(P1, B, 200n * WAD, T(D0) - 5200); s.w.mint(P1, C, 200n * WAD, T(D0) - 5100);
+    s.w.stake(P1, A, 200n * WAD, T(D0, 5, 0));                // A stakes in the middle of the day
+    s.w.stake(P1, B, 200n * WAD, T(D0) - 4000); s.w.unstake(P1, B, 200n * WAD, T(D0, 7, 0));   // B withdraws in the middle of the day
+    s.w.move(P1, C, J, 200n * WAD, T(D0, 9, 0));              // C sends its shares away (no farm involved)
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    assert.ok(BigInt(credited(s.store, dayId(D0, A))) > 0n, 'a stake in the middle of the day does not show a dip');
+    assert.ok(BigInt(credited(s.store, dayId(D0, B))) > 0n, 'nor does a withdrawal');
+    assert.equal(credited(s.store, dayId(D0, C)), undefined, 'a transfer to somebody else is still a loss of the day');
+    assert.equal(credited(s.store, dayId(D0, J)), undefined);
+  } finally { s.cleanup(); }
+});
+
+test('a farm whose stake events are not all read is not counted, and the pool waits rather than pays a wrong split', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);
+    s.w.stake(P1, A, 300n * WAD, T(D0) - 4000);
+    s.w.hidden = new Set(s.w.events.filter((e) => e.kind === 'farm'));       // the node never shows the farm's event
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    assert.equal(s.store.db.prepare('SELECT verified FROM lp_cursor WHERE pool = ?').get(P1.toLowerCase()).verified, 0, 'the books left on the farm do not match what it holds');
+    assert.equal(credited(s.store, dayId(D0, A)), undefined, 'nothing is paid on a replay that does not agree');
+  } finally { s.cleanup(); }
+});
+
+test('adding a farm while nothing is paid reads the pool again from the start; without one, nothing changes', async () => {
+  const s = service({ cfg: { pools: parseLpPools(P1), exclude: [FARM] } });
+  try {
+    s.w.mint(P1, DEAD, 1000n, T(D0) - 5400); s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);
+    s.w.stake(P1, A, 300n * WAD, T(D0) - 4000);
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 2));
+    assert.equal(s.store.db.prepare('SELECT verified FROM lp_cursor WHERE pool = ?').get(P1.toLowerCase()).verified, 1, 'without the farm the pool still adds up (the farm is just a holder)');
+    s.cfg.stakedIn = STAKED_IN(P1);
+    s.lp = s.rebuild();
+    await hours(s, T(D0, 2), T(D0 + 1)); await close(s, D0);
+    assert.ok(BigInt(credited(s.store, dayId(D0, A))) > 0n, 'A, whose shares are on the farm, is paid once the farm is read');
+    assert.ok(s.said.some((m) => m.includes('read again from block')), 'and the restart is said');
+  } finally { s.cleanup(); }
+});
+
+// ── a Tide Pool that holds the shares for those who put them in ──
+
+const UNIT = 10n ** 12n, unitsIn = (whole) => (BigInt(whole) * WAD) / UNIT;
+// A campaign over P1 with a Tide Pool from day D0 on. `put` moves shares from a wallet into it, as its zap does: the shares go to the wrapper and the deposit
+// is made, in one block. `out` is a box's payout of shares.
+function tided(over = {}) {
+  const s = service({ ...over, cfg: { pools: parseLpPools(P1), ...over.cfg } });
+  const t = { ...TIDE, fromBlock: s.cfg.fromBlock, fromDay: over.fromDay ?? D0 };
+  s.w.tide = tideModel(t);
+  s.cfg.tides = [t]; s.lp = s.rebuild(); s.t = t;
+  s.w.mint(P1, DEAD, 1000n, T(D0) - 5400);
+  s.put = (user, whole, ts, opts) => { s.w.move(P1, user, TIDE.wrapper, BigInt(whole) * WAD, ts); return s.w.tide.deposit(ts - EPOCH, user, unitsIn(whole), opts); };
+  s.land = (ts, block) => s.w.tide.land(ts - EPOCH, block);
+  s.out = (box, user, whole, ts) => { s.w.move(P1, TIDE.wrapper, user, BigInt(whole) * WAD, ts); s.w.tide.paid(ts - EPOCH, box, user); };
+  return s;
+}
+const paidOn = (s, day, who) => BigInt(credited(s.store, dayId(day, who)) ?? 0);
+const near = (a, b, msg) => assert.ok((a > b ? a - b : b - a) * 1_000_000n <= b, `${msg}: ${a} and ${b}`);
+const X1 = '0x7001000000000000000000000000000000000001', X2 = '0x7001000000000000000000000000000000000002';
+
+test('liquidity in the Tide Pool is paid as if it were in the wallet, going in and coming out included, and the wrapper is paid nothing', async () => {
+  const s = tided();
+  try {
+    for (const [i, who] of [A, B, C].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);     // A never moves
+    const b = s.put(B, 300, T(D0) - 4000); s.land(T(D0) - 3900, { take: [b] });                       // B is in before the day
+    const c = s.put(C, 300, T(D0, 5)); s.land(T(D0, 6), { take: [c] });                               // C goes in during it
+    s.w.mint(P1, J, 50n * WAD, T(D0) - 5200);                                                         // and J's went in by a receiving box: it stays the wrapper's
+    const j = s.put(J, 50, T(D0) - 4100, { from: TIDE.uncounted[0] }); s.land(T(D0) - 3800, { take: [j] });
+    s.land(T(D0 + 1, 7), { exits: [{ units: unitsIn(300), to: X1 }] }); s.out(X1, B, 300, T(D0 + 1, 9));   // and B comes out the day after, by a box
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    for (const who of [B, C]) near(paidOn(s, D0, who), paidOn(s, D0, A), 'day 0');
+    await hours(s, T(D0 + 1), T(D0 + 2)); await close(s, D0 + 1);
+    for (const who of [B, C]) near(paidOn(s, D0 + 1, who), paidOn(s, D0 + 1, A), 'day 1');
+    await hours(s, T(D0 + 2), T(D0 + 3)); await close(s, D0 + 2);
+    for (const who of [B, C]) near(paidOn(s, D0 + 2, who), paidOn(s, D0 + 2, A), 'day 2, back in the wallet');
+    for (const who of [TIDE.wrapper, TIDE.tide, J]) assert.equal(credited(s.store, dayId(D0, who)), undefined);
+    const days = s.store.db.prepare("SELECT wei FROM lp_days WHERE wei != '0'").all().map((r) => BigInt(r.wei));
+    assert.ok(days.length === 3 && days.every((wei) => wei <= tac(50)), 'and no day pays more than it had');
+  } finally { s.cleanup(); }
+});
+
+test('what an account is counted for in the Tide Pool is in its view, and the pool says how much is counted', async () => {
+  const s = tided();
+  try {
+    s.w.mint(P1, A, 300n * WAD, T(D0) - 5300);
+    s.land(T(D0) - 3900, { take: [s.put(A, 100, T(D0) - 4000)] });
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 3));
+    const [p] = s.lp.view({ address: A }).pools, [t] = p.tides;
+    near(BigInt(p.mineTideUsdWei) * 3n, BigInt(p.mineUsdWei), 'a third of it is in the Tide Pool');
+    assert.deepEqual([t.tide, t.replay, t.accounts, t.fromDay], [TIDE.tide, 'ok', 1, D0]);
+    assert.equal(t.countedUsdWei, t.heldUsdWei);
+    assert.equal(s.lp.view().pools[0].mineTideUsdWei, undefined);
+    JSON.stringify(s.lp.view({ address: A }));
+  } finally { s.cleanup(); }
+});
+
+test('it counts from its first day, and a day before that pays what is in it to nobody', async () => {
+  const s = tided({ fromDay: D0 + 1 });
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)] });
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    assert.equal(paidOn(s, D0, B), 0n); assert.ok(paidOn(s, D0, A) > 0n);
+    assert.equal(s.lp.dayRecord(D0).record.pools[0].tides, undefined);
+    await hours(s, T(D0 + 1), T(D0 + 2)); await close(s, D0 + 1);
+    near(paidOn(s, D0 + 1, B), paidOn(s, D0 + 1, A), 'from its first day');
+  } finally { s.cleanup(); }
+});
+
+test('a log the node leaves out is read again, and the day waits for it', async () => {
+  const s = tided();
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 20));
+    const b = s.put(B, 300, T(D0, 20, 5)); s.land(T(D0, 20, 9), { take: [b] });
+    s.w.hideTide = 1;                                                        // the next time that deposit is asked for, the node says nothing of it
+    await hours(s, T(D0, 21), T(D0, 22));
+    assert.ok(s.said.some((m) => /does not agree with the pool's own books; it is read again from block \d+/.test(m)), s.said.join('\n'));
+    await hours(s, T(D0, 22), T(D0 + 1)); await close(s, D0);
+    assert.ok(s.said.some((m) => /it agrees with the chain/.test(m)));
+    near(paidOn(s, D0, B), paidOn(s, D0, A), 'and nobody lost the day');
+  } finally { s.cleanup(); }
+});
+
+test('a Tide Pool that cannot be read holds a day up for an hour and a half, then the others are paid without it', async () => {
+  const s = tided();
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)] });
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 12));
+    s.w.failTide = true;
+    await hours(s, T(D0, 12), T(D0 + 1)); await close(s, D0);
+    assert.equal(paidOn(s, D0, A), 0n, 'the day waits');
+    s.clock.t += 5300; await s.lp.cycle();
+    assert.equal(paidOn(s, D0, A), 0n);
+    s.clock.t += 200; await s.lp.cycle();
+    assert.ok(paidOn(s, D0, A) > 0n && paidOn(s, D0, B) === 0n);
+    assert.ok(s.said.some((m) => m.includes(`NOT COUNTED on day ${D0}`)), 'and it is said');
+    assert.equal(s.lp.dayRecord(D0).record.pools[0].tides[0].status, 'skip');
+    s.w.failTide = false;
+    await hours(s, T(D0 + 1, 3), T(D0 + 2)); await close(s, D0 + 1);
+    near(paidOn(s, D0 + 1, B), paidOn(s, D0 + 1, A), 'the next day counts it again');
+  } finally { s.cleanup(); }
+});
+
+test('a service that starts late reads the Tide Pool from its first block, a stretch at a time, and one whose settings change reads it again', async () => {
+  const s = tided({ cfg: { chunk: 500 } });
+  try {
+    for (const [i, who] of [A, B].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)] });
+    s.cfg.tides = []; s.lp = s.rebuild();
+    await hours(s, T(D0) - 2 * HOUR, T(D0, 18));
+    s.cfg.tides = [s.t]; s.lp = s.rebuild();                                 // the setting is given in the middle of the day
+    await hours(s, T(D0, 18), T(D0, 20));
+    s.cfg.tides = [{ ...s.t, exitBoxes: [...s.t.exitBoxes, X2] }]; s.lp = s.rebuild();
+    await hours(s, T(D0, 20), T(D0 + 1)); await close(s, D0);
+    assert.ok(s.said.some((m) => m.includes('its settings changed')));
+    near(paidOn(s, D0, B), paidOn(s, D0, A), 'the whole day counts, though it was read late');
+  } finally { s.cleanup(); }
+});
+
+test('a paid day with a farm and a Tide Pool in it is borne out by the chain, and one with a count changed is not', async () => {
+  const s = tided({ cfg: { stakedIn: STAKED_IN(P1), exclude: [FARM] } });
+  try {
+    for (const [i, who] of [A, B, C].entries()) s.w.mint(P1, who, 300n * WAD, T(D0) - 5300 + i);
+    s.w.stake(P1, C, 300n * WAD, T(D0) - 4500);
+    s.land(T(D0) - 3900, { take: [s.put(B, 300, T(D0) - 4000)], tip: 5n });
+    s.land(T(D0, 4), { exits: [{ units: unitsIn(20), to: J }] });            // to an account with nothing counted
+    await hours(s, T(D0) - 2 * HOUR, T(D0 + 1)); await close(s, D0);
+    const { record, sha256 } = s.lp.dayRecord(D0);
+    assert.deepEqual([record.pools[0].farm, record.pools[0].tides[0].status], [FARM, 'ok']);
+    assert.ok(paidOn(s, D0, B) < paidOn(s, D0, C) && paidOn(s, D0, C) === paidOn(s, D0, A));
+    const adjustments = s.store.db.prepare("SELECT id, address, wei FROM reward_adjustments WHERE id LIKE 'lp:%'").all();
+    const check = (r, sum = null) => checkDayRecord({ record: r, sha256: sum, client: s.w.client, usdc: USDC, ethUsdFeed: FEED, fromBlocks: { [P1]: s.cfg.fromBlock }, adjustments });
+    const good = await check(record, sha256);
+    assert.deepEqual([good.ok, good.problems], [true, []]);
+    assert.ok(good.notes.some((n) => n.includes(TIDE.tide)));
+    s.w.hideTide = 1;                                                        // a node that leaves out the deposit's log
+    assert.ok((await check(record)).problems.some((p) => p.includes('do not add up to its own books')));
+    s.w.hideTide = 0;
+    const forge = (f) => { const r = JSON.parse(JSON.stringify(record)); f(r.pools[0], r); return check(r); };
+    assert.equal((await forge((p) => { delete p.tides; })).ok, false, 'the Tide Pool left out');
+    assert.equal((await forge((p) => { delete p.farm; })).ok, false, 'the farm left out');
+    assert.equal((await forge((p) => { p.tides[0].perUnit = '10000000000000'; })).ok, false, 'a unit worth more than it is');
+    assert.deepEqual((await forge((p) => { p.tides[0].cursor.block -= 3600; p.tides[0].cursor.ts -= 3600; })).problems.length, 1, 'read to before the day ended, though nothing happened after that');
+    assert.equal((await forge((p, r) => { r.holders.find((h) => h.address === B).minShares = String(300n * WAD); })).ok, false, 'a holder given more than it had');
   } finally { s.cleanup(); }
 });

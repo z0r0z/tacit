@@ -19,10 +19,10 @@ import { esploraBtcRoute, esploraRead } from '/esplora-route.js';   // (a transa
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=d59ad786';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
-import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
-import { makeLpService } from '/fastbridge-provider.js?cb=12f88c9e';
+import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=b6b97ab6';
+import { makeLpService } from '/fastbridge-provider.js?cb=9fbcd2fc';
 import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=ac593593';
-import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
+import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=72cc9ce4';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
 import { adLabel } from '/fastbridge-board.js';
 import { signSchnorr } from '/bulletproofs.js';
@@ -30,9 +30,9 @@ import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bi
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=72074be1';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=72074be1';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 // four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)

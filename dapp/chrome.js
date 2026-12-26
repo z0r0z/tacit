@@ -12,8 +12,8 @@
   const m = document.querySelector('.sm');
   if (!m) return;
   const OUT = 'tacit-crossout-bridge-v1:mainnet:', IN = 'tacit-burndep-bridge-v1:mainnet:';
-  // the dot goes on the Bridge section's entry in the header (the menu's More where a page has no such entry); a menu that still lists /bridge/ also says the count there
-  const link = m.querySelector('.sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn > a[href="/#/chains"]') || m.querySelector('summary');
+  // the dot goes on the Bridge section's entry under the header's DeFi (the menu's More where a page has no such entry); a menu that still lists /bridge/ also says the count there
+  const link = m.querySelector('.sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn-d a[href="/#/chains"]') || m.querySelector('summary');
   if (!summary) return;
   const mark = () => { const d = document.createElement('i'); d.className = 'bd'; d.setAttribute('aria-hidden', 'true'); d.hidden = true; return d; };
   const dot = mark(), tag = document.createElement('span');
@@ -21,7 +21,7 @@
   tag.hidden = true;
   summary.append(dot);
   if (link) link.append(tag);
-  const label = summary.getAttribute('aria-label') || summary.getAttribute('title') || 'More pages';
+  const label = summary.getAttribute('aria-label') || summary.textContent.trim() || 'More pages';
   const MINER_WAIT = 12 * 3600e3, PLANS = 'tacit-lite-bridge-plan-v1', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
   const tac = (r) => { const a = r.source || {}; return String(a.assetId || '').replace(/^0x/i, '').toLowerCase() === TAC || a.ticker === 'TAC'; };
   const waits = (out, r, plan, now) => {
@@ -196,6 +196,69 @@
   setInterval(check, 60e3);
 })();
 
+// Reuse the stamped header's labels and glyphs, and the section tabs' routes.
+export function Sidebar({ brand, source, sections, hrefs }) {
+  const el = (tag, props) => Object.assign(source.ownerDocument.createElement(tag), props);
+  const panel = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16"/></svg>';
+  const sidebar = el('aside', { id: 'tacit-sidebar' });
+  sidebar.innerHTML = `<div class="ts-head"><button type="button" aria-controls="tacit-sidebar">${panel}</button></div>
+    <nav aria-label="Sections"></nav>`;
+  const logo = brand.cloneNode(true);
+  logo.querySelector('i')?.remove();
+  logo.setAttribute('aria-label', 'Tacit home');
+  sidebar.firstElementChild.prepend(logo);
+  const toggle = sidebar.querySelector('button');
+  const mark = logo.querySelector('svg')?.cloneNode(true);
+  if (mark) {
+    mark.classList.add('ts-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    toggle.append(mark);
+  }
+  const nav = sidebar.querySelector('nav');
+  const links = new Map();
+  function add(into, key, title, bare) {
+    const [area, view] = key.split('/');
+    const route = sections[area]?.[2].find(([id]) => id === view);
+    const href = route ? route[2] : hrefs[key] || key;
+    const original = source.querySelector(`a[href="${href}"]`);
+    const name = title || route?.[1] || original.title || original.textContent.trim();
+    const link = el('a', { href });
+    if (!bare) link.append(original.querySelector('svg').cloneNode(true));
+    link.append(el('span', { textContent: name }));
+    into.append(link);
+    links.set(key, { link, original, name });
+    return name;
+  }
+  // a row, or a section with what it holds under it: [key, [[key, name?], …]]
+  function group(rows) {
+    const section = el('div', { className: 'ts-group' });
+    for (const [key, subs, title] of rows) {
+      const name = add(section, key, title);
+      if (!subs) continue;
+      const under = el('div', { className: 'ts-sub' }), list = el('div', {});
+      under.setAttribute('role', 'group'); under.setAttribute('aria-label', name);
+      for (const [k, title] of subs) add(list, k, title, true);
+      under.append(list); section.append(under);
+    }
+    nav.append(section);
+  }
+  // the header's own (Starfish, its last, has the tile at the foot). Swapping, the pools, bridging, borrowing and paying are the front page's card (z, 12-24): no section here
+  group([
+    ['/'], ['portfolio'], ['tac'],
+    ['rewards'], ['/shop/', null, 'NFT shop'], ['/prove/'],
+  ]);
+  const last = el('div', { className: 'ts-group' }), more = el('a', { href: hrefs.menu });
+  more.append(source.querySelector('.sm > summary svg').cloneNode(true), el('span', { textContent: 'More' }));
+  last.append(more); links.set('menu', { link: more, original: null, name: 'More' });
+  add(last, '/starfish/');
+  nav.append(last);
+  const promo = links.get('/starfish/').link.cloneNode(true);
+  promo.className = 'ts-starfish';
+  promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span><svg class="ts-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8.5 7H17v8.5"/></svg>';
+  sidebar.append(promo);
+  return { sidebar, toggle, nav, links, promo };
+}
+
 // The sections' heads. A page that is a view of a section (the front page's card held to one thing, a part of TAC's page, the farm, the fast bridge,
 // borrowing, rewards) gets the section's name and line over it, and the section's views as tabs, so the seven sections of the header each read as
 // one place however many pages they are made of. Which view a page is, is read from its address alone: the front page's #/section/view, TAC's page's
@@ -207,44 +270,42 @@
 (() => {
   // (written as JSON: build/chrome.mjs reads this table to stamp the head into the pages that are a view by their path)
   const SEC = {
-    "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.", [
+    "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding it in Starfish, bridging and voting.", [
       ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
       ["orders", "Orders", "/trade/tac/orders/", "Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them."],
-      ["shield", "Shield", "/#/tac/shield", "Make your TAC private, or take it back out. ↕ flips to unshield."],
-      ["stake", "Stake", "/tac/?v=stake&in=tac#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."],
+      ["shield", "Shield", "/starfish/?asset=tac", "Shield TAC in Starfish: private, and earning from every spend on the chain."],
       ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
-      ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."],
       ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
-    "defi": ["DeFi", "Swap, farm and stake, privately when you want.", [
-      ["swap", "Swap", "/#/defi/swap", ""],
-      ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
-      ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."]]],
+    "defi": ["DeFi", "Farm, privately when you want.", [
+      ["swap", "Swap", "/#/defi/swap", "", "farm"],
+      ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", ""],
       ["request", "Request", "/#/payments/request", ""],
       ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
       ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
-      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC and tETH from Bitcoin can also go fast."],
-      ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private."],
-      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Your TAC on Bitcoin, note by note: bring it over, merge or split it, or follow notes still moving."],
+      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT, either way, with no provider fee."],
+      ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Back with Tacit V2."],
+      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Bring over, merge or split your TAC on Bitcoin, and follow notes still moving."],
       ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"],
-      ["providers", "Providers", "/providers/", "Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one."]]],
-    "borrow": ["Borrow", "Borrow without selling your BTC or TAC.", [
+      ["providers", "Providers", "/providers/", "Who swaps across the chains for a fee, how much each can take, and how to run one."]]],
+    "borrow": ["Borrow", "Borrow without selling your BTC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
-      ["tac", "Against TAC", "/vault/", "Keep your TAC, borrow TACD or TACE. No interest; one fee when you borrow."]]],
-    "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
+      ["tac", "Against TAC", "/vault/", "Paused: repay, add TAC or withdraw only."]]],
+    "rewards": ["Rewards", "What is yours to claim, and what pays TAC today.", []]
   };
-  // the More page's line for each page of the menu
-  const ABOUT = { '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
-    '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/starfish/': 'Tacit V2: private DeFi on Ethereum that earns, and its live tracker', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
-    '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin', '/govern/': 'TAC holders signal on proposals, voting from Bitcoin or Ethereum', '/crowd/': 'everyone building and backing Tacit' };
+  // the More page's line for each page of the menu: short, for a tile
+  const ABOUT = { '/#/chains': 'Between Bitcoin and Ethereum', '/vault/': 'Against BTC; TAC is paused', '/rewards/': 'Airdrop, points, leaderboard', '/starfish/': 'Private DeFi that earns',
+    '/assets/': 'What backs each one', '/tac/': 'How the Tacit chain works', '/pay/': 'BTC, TAC and ETH from one key',
+    '/trade/tac/orders/': 'Fixed, falling or private offers', '/etch/': 'Issue your own asset', '/shop/': 'Addresses that start with zeros', '/face/': 'Top TAC buyer wins the address', '/taxis/': 'Bitcoin locks a proof opens',
+    '/prove/': 'Run a prover', '/tasks/': 'Small jobs paid in TAC', '/praxis/': 'Smart contracts on Bitcoin', '/govern/': 'Signal on proposals with TAC', '/crowd/': 'Everyone building Tacit', '/pq/#qday': 'Post-quantum account backup' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
-  const TAC_VIEW = { links: 'payments', stake: 'defi', notes: 'chains' };
-  // Staking, the fast bridge and the notes are each one page in two sections: DeFi's or Chains' as it always was, and TAC's when its address says so
+  const TAC_VIEW = { links: 'payments', notes: 'chains' };
+  // The fast bridge and the notes are each one page in two sections: Chains' as it always was, and TAC's when its address says so
   // (?in=tac, which TAC's own tabs carry), so the head over the page is the section the holder came through. Govern is the menu's page as it
   // always was, and TAC's Vote tab by the same mark: opened from the menu it has no section over it.
   const inTac = (view) => new URLSearchParams(location.search).get('in') === 'tac' && SEC.tac[2].some((v) => v[0] === view);
@@ -260,6 +321,7 @@
     if (p.startsWith('/farm/')) return ['defi', 'farm'];
     if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
     if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
+    if (/^\/trade\/tac\/orders\/?(?:index\.html)?$/.test(p)) return ['tac', 'orders'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
     if (p.startsWith('/providers/')) return ['chains', 'providers'];
     if (p.startsWith('/govern/')) return inTac('vote') ? ['tac', 'vote'] : null;
@@ -295,7 +357,7 @@
     if (mine.length && document.readyState !== 'complete') addEventListener('load', tell, { once: true });
   };
   let head = document.getElementById('sec-head'), shown = null, first = true;      // (the head the build stamped into a page that is a view by its path)
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   // the pill under the current tab: put there at once, or slid there when the tabs were already on screen
   const place = (slide) => {
     const nav = head?.querySelector('.sh-t'), on = nav?.querySelector('a[aria-current="page"]'), ind = nav?.querySelector('.sh-i');
@@ -309,10 +371,14 @@
     if (nav.scrollWidth > nav.clientWidth) { const l = on.offsetLeft, r = l + on.offsetWidth; if (l < nav.scrollLeft || r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, l - 16); }
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
   };
-  addEventListener('resize', () => place(false));
+  // Put there without a slide: in the frame's own turn, once, since measuring lays the whole page out, and the page's other scripts are still
+  // changing it while this one runs (a phone laid the trade page out twice for this).
+  let placing = 0;
+  const settle = () => { placing ||= requestAnimationFrame(() => { placing = 0; place(false); }); };
+  addEventListener('resize', settle);
   let pressed = false;      // a tab of the head was just pressed (so focus stays on the tabs through the change of view)
   document.addEventListener('click', (e) => { if (e.target.closest?.('#sec-head .sh-t a')) { pressed = true; setTimeout(() => { pressed = false; }, 400); } }, true);
-  document.fonts?.ready.then(() => place(false));
+  document.fonts?.ready.then(settle);
   const sync = (nav = false) => {
     if (front() && ELSE[location.hash]) { location.replace(ELSE[location.hash]); return; }
     const a = at();
@@ -326,7 +392,7 @@
     document.dispatchEvent(new CustomEvent('tacit:sec', { detail: key }));
     folds(key);
     // the section's entry, in the header and in the bar; a page that is not a view of one keeps what the build marked
-    if (a || document.querySelector('.sn > a[data-sec-on], .bn a[data-sec-on]')) for (const l of document.querySelectorAll('.sn > a, .bn a')) {
+    if (a || document.querySelector('.sn > a[data-sec-on], .bn a[data-sec-on]')) for (const l of document.querySelectorAll('.sn > a, .sn-d a, .bn a')) {
       // (a section the phone's bar has no room for is reached through More there, so More is its entry in the bar)
       const mine = a ? HREF[a[0] === 'menu' ? 'menu' : a[0]] : '', href = l.getAttribute('href');
       const on = !!a && (href === mine || (href === HREF.menu && !!l.closest('.bn') && !document.querySelector(`.bn a[href="${mine}"]`)));
@@ -336,7 +402,7 @@
     // the bar's More when the section it is in now has a place in the bar)
     if (a && a[0] !== 'menu') {
       const mine = HREF[a[0]], secs = new Set(Object.values(HREF)), inBar = !!document.querySelector(`.bn a[href="${mine}"]`);
-      for (const l of document.querySelectorAll('.sn > a[aria-current], .bn a[aria-current], .sm-p a.pr[aria-current]')) {
+      for (const l of document.querySelectorAll('.sn > a[aria-current], .sn-d a[aria-current], .bn a[aria-current], .sm-p a.pr[aria-current]')) {
         const href = l.getAttribute('href');
         if (href !== mine && (href === HREF.menu ? inBar : secs.has(href))) l.removeAttribute('aria-current');
       }
@@ -347,11 +413,16 @@
     let slid = false;
     if (a[0] === 'menu') {
       const glyph = (href) => document.querySelector(`.sm-p a[href="${href}"] svg`)?.outerHTML || '<svg viewBox="0 0 24 24" aria-hidden="true"></svg>';
-      const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}<i aria-hidden="true">→</i></a></li>`;
-      const rest = [...document.querySelectorAll('.sm-p a:not(.pr)')].map((l) => row(l.getAttribute('href'), [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim(), ABOUT[l.getAttribute('href')] || ''));      // the name, not a count appended to it
-      // the sections a phone's bar has no room for come first: the menu's own first entries (.pr), which the build makes from the same list as the bar
-      const over = [...document.querySelectorAll('.sm-p a.pr')].map((l) => row(l.getAttribute('href'), l.textContent.trim(), ABOUT[l.getAttribute('href')] || ''));
-      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${over.join('')}${rest.join('')}</ul>`;
+      const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}</a></li>`;
+      // the menu's own groups, each under its name as the sidebar's are: the sections a phone's bar has no room for first (.pr, which the build makes from the
+      // same list as the bar), then the menu's named groups. The name of a page, not a count appended to it.
+      const nameOf = (l) => [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+      const groups = [];
+      for (const el of document.querySelector('.sm-p')?.children || []) {
+        if (el.matches('p.smg')) groups.push({ name: el.textContent.trim(), rows: [] });
+        else if (el.matches('a')) { if (!groups.length) groups.push({ name: 'Sections', phone: true, rows: [] }); groups.at(-1).rows.push(row(el.getAttribute('href'), nameOf(el), ABOUT[el.getAttribute('href')] || '')); }
+      }
+      head.innerHTML = `<h1 tabindex="-1">More</h1>${groups.map((g) => `<section class="sh-g${g.phone ? ' sh-ph' : ''}"><h2>${esc(g.name)}</h2><ul>${g.rows.join('')}</ul></section>`).join('')}`;
       head.dataset.of = 'menu';
     } else {
       // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
@@ -360,10 +431,11 @@
         // another view of the same section, in the same document (or the head the build stamped): the head stays, so the tab pressed keeps focus
         // and nothing under it moves; only what differs changes
         for (const l of head.querySelectorAll('.sh-t a')) { if (l.dataset.v === lit) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); }
-        place(!first); slid = true;
+        if (first) settle(); else place(true);
+        slid = true;
         if (pressed && !head.contains(document.activeElement)) head.querySelector('.sh-t a[aria-current="page"]')?.focus({ preventScroll: true });      // the page it opened took focus for its own heading: the tab pressed keeps it
         const n = head.querySelector('.sh-n');
-        if (n && n.textContent !== note) { n.textContent = note; if (!first && !calm()) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
+        if (n && n.textContent !== note) { n.textContent = note; if (!first && !reduceMotion.matches) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
       } else {
         // (the vault's two views are its two sides: a tab marked data-side is turned by the page's own switch, vault/app.js, with no reload)
         head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
@@ -371,17 +443,232 @@
       }
     }
     if (head.parentNode !== main || main.firstElementChild !== head) main.prepend(head);
-    if (!slid) place(false);
+    if (!slid) settle();
   };
   sync(true); first = false;
   addEventListener('hashchange', () => sync(true)); addEventListener('popstate', () => sync(true));
   // the front page and TAC's page change the address without leaving the document
   for (const k of ['pushState', 'replaceState']) { const was = history[k]; history[k] = function (...args) { const r = was.apply(this, args); queueMicrotask(sync); return r; }; }
+
+  // The stylesheet's media query is the single breakpoint for desktop navigation.
+  const header = document.querySelector('header.top');
+  const source = header?.querySelector('.sn');
+  const brand = header?.querySelector('.brand');
+  const styles = document.querySelector('link[href^="/sidebar.css?"]');
+  if (!source || !brand || !styles) return;
+  const desktop = matchMedia(styles.media);
+  let unmount;
+  function syncLayout() {
+    if (!desktop.matches) {
+      unmount?.();
+      unmount = null;
+      return;
+    }
+    if (styles.rel === 'preload') styles.rel = 'stylesheet';
+    if (!unmount && styles.sheet) unmount = mountSidebar({ main, brand, source, sections: SEC, hrefs: HREF, reduceMotion });
+  }
+  styles.addEventListener('load', syncLayout);
+  desktop.addEventListener('change', syncLayout);
+  syncLayout();
 })();
+
+function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
+  const root = document.documentElement;
+  // A failed request can still produce an empty sheet. Keep the original header in that case.
+  if (!getComputedStyle(root).getPropertyValue('--ts-expanded')) return;
+  const { sidebar, toggle, nav, links, promo } = Sidebar({ brand, source, sections, hrefs });
+  const controller = new AbortController();
+  const { signal } = controller;
+  const skip = document.querySelector('a[href="#main"]');
+  if (skip) skip.after(sidebar); else document.body.prepend(sidebar);
+
+  // The tile's starfish is the one of the Starfish page. It swims about the tile, never the same way twice, and comes to the pointer. It is drawn off the page's own
+  // thread (glyph-art.js), from when the page is first idle, and only while it is seen; until its first frame, and where there is no canvas, the tile has its outline.
+  const low = matchMedia('(max-height:820px)');
+  let fish, asked = false, visible = false, tile = null;
+  const swims = () => visible && root.dataset.sidebar !== 'icon';
+  async function swim() {
+    const { draw } = await import('/glyph-art-start.js?cb=701805f7');
+    if (signal.aborted) return;
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-hidden', 'true');
+    promo.prepend(canvas);
+    const it = await draw(canvas, { kind: 'star', width: 196, ratio: devicePixelRatio, low: low.matches, on: swims() });
+    if (signal.aborted) return it.drop();
+    fish = it; paint();
+    signal.addEventListener('abort', it.drop);
+    await it.shown;
+    canvas.classList.add('on');
+  }
+  function paint() {
+    if (fish) return fish.set({ on: swims() });
+    if (asked || !swims()) return;
+    asked = true;
+    (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => swim().catch(() => {}), { timeout: 2000 });
+  }
+  const aim = (e) => { if (e.pointerType !== 'touch' && tile) fish?.set({ aim: [257 + (e.clientX - tile.left) * 446 / tile.width, 70 + (e.clientY - tile.top) * 446 / tile.width] }); };
+  promo.addEventListener('pointerenter', (e) => { tile = promo.getBoundingClientRect(); aim(e); }, { signal });
+  promo.addEventListener('pointermove', aim, { signal });
+  promo.addEventListener('pointerleave', () => { tile = null; fish?.set({ aim: null }); }, { signal });
+  low.addEventListener('change', () => fish?.set({ low: low.matches }), { signal });
+  const visibility = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; paint(); });
+  visibility.observe(promo);
+
+  // The mark beside the page you are on: a short tick that moves to it. On the narrow rail a page DeFi or Pay holds is marked at its section.
+  const tick = document.createElement('i');
+  tick.className = 'ts-tick'; tick.setAttribute('aria-hidden', 'true');
+  nav.prepend(tick);
+  function place(move) {
+    let at = nav.querySelector('a[aria-current]');
+    const sub = at?.closest('.ts-sub'), inside = sub && root.dataset.sidebar !== 'icon';
+    if (sub && !inside) at = sub.previousElementSibling;
+    tick.hidden = !at?.offsetHeight;
+    if (tick.hidden) return;
+    const row = at.getBoundingClientRect(), box = nav.getBoundingClientRect();
+    tick.classList.toggle('slides', !!move);
+    tick.style.transform = `translate(${inside ? 31 : 13}px, ${Math.round(row.top + row.height / 2 - box.top + nav.scrollTop - 7)}px)`;
+  }
+  const rows = new ResizeObserver(() => place(false));
+  for (const el of [nav, ...nav.querySelectorAll('.ts-sub')]) rows.observe(el);
+
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(sidebar.id) === 'icon'; } catch {}
+
+  // The first pointer hover waits. Moving within the rail and keyboard focus are instant.
+  document.body.insertAdjacentHTML('beforeend', '<div id="ts-tip" hidden aria-hidden="true"></div>');
+  const tip = document.getElementById('ts-tip');
+  const finePointer = matchMedia('(hover:hover) and (pointer:fine)');
+  let tipTimer, firstHover, warmed = false;
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tip.hidden = true;
+  }
+  function resetTip() {
+    hideTip();
+    warmed = false;
+  }
+  function showTip(item, keyboard = false) {
+    hideTip();
+    if (!item || root.dataset.sidebar !== 'icon') return;
+    const instant = keyboard || warmed;
+    function reveal() {
+      const rect = item.getBoundingClientRect();
+      tip.textContent = item.getAttribute('aria-label');
+      tip.style.top = Math.max(18, Math.min(innerHeight - 18, rect.top + rect.height / 2)) + 'px';
+      tip.toggleAttribute('data-enter', !instant);
+      tip.hidden = false;
+      warmed = true;
+    }
+    if (instant) reveal();
+    else tipTimer = setTimeout(reveal, 300);
+  }
+  sidebar.addEventListener('pointerover', e => {
+    if (e.pointerType === 'touch' || !finePointer.matches) return;
+    const item = e.target.closest('.ts-group a, .ts-head button');
+    if (item?.contains(e.relatedTarget)) return;
+    if (!firstHover && item?.matches('a')) {
+      firstHover = item;
+      item.classList.add('ts-enter');
+    } else firstHover?.classList.remove('ts-enter');
+    showTip(item);
+  });
+  sidebar.addEventListener('pointerleave', () => {
+    firstHover?.classList.remove('ts-enter');
+    firstHover = null;
+    resetTip();
+  });
+  sidebar.addEventListener('focusin', e => {
+    if (e.target.matches(':focus-visible')) showTip(e.target, true);
+  });
+  sidebar.addEventListener('focusout', resetTip);
+  sidebar.addEventListener('pointerdown', resetTip);
+  nav.addEventListener('scroll', hideTip);
+  addEventListener('resize', resetTip, { signal });
+  addEventListener('blur', resetTip, { signal });
+  function render() {
+    resetTip();
+    root.dataset.sidebar = collapsed ? 'icon' : 'expanded';
+    toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    paint();
+    place(false);
+  }
+  let contentSlide;
+  function change(event) {
+    const animate = event.detail > 0 && !reduceMotion.matches;
+    // Lay out once at the new width. Retarget from the visible position on reversal.
+    const center = () => {
+      const box = main.getBoundingClientRect();
+      return box.left + box.width / 2;
+    };
+    const slide = animate && main.animate;
+    const from = slide && center();
+    contentSlide?.cancel();
+    root.toggleAttribute('data-sidebar-motion', animate);
+    collapsed = !collapsed;
+    render();
+    if (slide) {
+      const dx = from - center();
+      if (dx) contentSlide = main.animate([
+        { transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' },
+      ], { duration: collapsed ? 180 : 220, easing: 'cubic-bezier(.22,.8,.24,1)' });
+    }
+    try { localStorage.setItem(sidebar.id, root.dataset.sidebar); } catch {}
+  }
+  toggle.onclick = change;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') resetTip();
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b' && !e.repeat &&
+        !e.target.closest('input,textarea,[contenteditable]') && !document.querySelector('dialog:modal')) {
+      e.preventDefault();
+      change(e);
+    }
+  }, { signal });
+  render();
+  function syncSidebar() {
+    const section = root.dataset.sec;
+    const current = source.querySelector(':scope > a[aria-current], .sn-d a[aria-current], .sm-p a[aria-current]');
+    const path = location.pathname === '/' ? '/' + location.hash : location.pathname;
+    // a page or a section with no row here (the bridge, borrowing, the pools) is reached through More, so More is its row: the phone's bar says the same
+    const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
+      || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'))
+      || (section ? 'menu' : undefined);
+    for (const [key, {link, original, name}] of links) {
+      if (key === active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+      link.setAttribute('aria-label', original?.getAttribute('aria-label') || name);
+      link.classList.toggle('ts-dot', !!original?.querySelector('.bd:not([hidden])'));
+    }
+    for (const sub of nav.querySelectorAll('.ts-sub')) {
+      const over = sub.previousElementSibling;
+      over.classList.toggle('ts-in', !!sub.querySelector('[aria-current]'));
+      over.classList.toggle('ts-dot-in', !!sub.querySelector('.ts-dot'));
+    }
+    place(true);
+  }
+  const badges = new MutationObserver(syncSidebar);
+  badges.observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
+  addEventListener('hashchange', syncSidebar, { signal });
+  document.addEventListener('tacit:sec', syncSidebar, { signal });
+  syncSidebar();
+
+  return () => {
+    controller.abort();
+    badges.disconnect();
+    rows.disconnect();
+    visibility.disconnect();
+    contentSlide?.cancel();
+    hideTip();
+    tip.remove();
+    sidebar.remove();
+    root.removeAttribute('data-sidebar');
+    root.removeAttribute('data-sidebar-motion');
+  };
+}
 
 // The glyph layer (glyphs.js), drawn once the page is idle. A page works the same without it, and a failure to load it is ignored.
 (() => {
-  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js').then((g) => g.start(), () => {}));
+  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js?cb=523dbce5').then((g) => g.start(), () => {}));
   // The front page's field is part of its first look, so it starts as soon as the page is idle; on every other page it starts a moment after the page has loaded, so that
   // setting it up (about 140 ms on the main thread) is not spent while the page's own content is arriving.
   if (location.pathname === '/' || location.pathname === '/index.html') draw();

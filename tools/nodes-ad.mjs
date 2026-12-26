@@ -3,6 +3,7 @@
 //   OPERATOR_KEY=<32-byte hex> node tools/nodes-ad.mjs --eth https://eth.example.org [--eth-roles eth-reads,eth-logs] \
 //        --btc https://btc.example.org/api [--btc-roles btc-esplora] [--pay-to 0x…] [--name "my node"] [--days 30] \
 //        [--post https://api.tacit.finance/nodes/ad]
+// Put the operator key this prints in the ad at https://<host>/.well-known/tacit-node.txt, so the endpoint is yours and can earn.
 // Without --post the signed ad is printed. The ad is good for --days (at most 30); post it again to change or extend it.
 import process from 'node:process';
 import { secp, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';

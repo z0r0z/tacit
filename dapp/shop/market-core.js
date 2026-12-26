@@ -61,10 +61,16 @@ export function vsFloor(last, floor) {
 }
 
 // ---- which row ----
-// A Zorgified Zombi is a Project Zombi token: its numbers are the collection's
+// A Zorgified Zombi is a Project Zombi token, sold at prices of its own: the API counts each group of a collection apart (`groups`), and the row of a group carries that group's figures.
+// `part`: a group that is not the collection's main one, so the collection's own floor history is not this group's (it has one of its own).
 export const KIND_KEY = { zorgified: 'zombi' };
 export const keyOfKind = (kind) => (kind === 'all' ? null : KIND_KEY[kind] || kind);
-export const rowFor = (market, kind) => { const k = keyOfKind(kind); return k && market?.collections ? market.collections.find((r) => r.key === k) || null : null; };
+export const rowFor = (market, kind) => {
+  const k = keyOfKind(kind), r = (k && market?.collections?.find((x) => x.key === k)) || null, g = r?.groups?.find((x) => x.key === kind);
+  return g ? { ...r, ...g, group: g.key, part: g.key !== r.key } : r;
+};
+// the rows of a table of every collection: one for each group where a collection has them
+export const tableRows = (rows) => (rows || []).flatMap((r) => (r.groups?.length ? r.groups.map((g) => ({ ...r, ...g, group: g.key, part: g.key !== r.key })) : [r]));
 // the cheapest listing of each currency, from the shelf the page already holds (the API's numbers, when they have not arrived yet): { [address]: { tac, eth, listed } }
 export function floorsFromList(list) {
   const out = {};
@@ -80,12 +86,16 @@ export function floorsFromList(list) {
 export function cleanMarket(j) {
   if (!j || j.ok === false || !Array.isArray(j.collections)) return null;
   const win = (w) => (w && Number.isFinite(Number(w.count)) ? { count: Number(w.count), tac: weiOf(w.tac) === null ? '0' : String(w.tac), eth: weiOf(w.eth) === null ? '0' : String(w.eth) } : null);
-  const rows = j.collections.filter((r) => r && /^0x[0-9a-f]{40}$/.test(lc(r.c)) && typeof r.key === 'string').map((r) => ({
-    c: lc(r.c), key: r.key, name: String(r.name || r.key), listed: Number.isFinite(Number(r.listed)) ? Number(r.listed) : null,
+  const nums = (r) => ({
+    key: r.key, name: String(r.name || r.key), listed: Number.isFinite(Number(r.listed)) ? Number(r.listed) : null,
     floor: { tac: weiOf(r.floor?.tac) > 0n ? String(r.floor.tac) : null, eth: weiOf(r.floor?.eth) > 0n ? String(r.floor.eth) : null },
     sales24h: win(r.sales24h), sales7d: win(r.sales7d), salesAll: win(r.salesAll),
     last: r.last && weiOf(r.last.price) !== null && Number.isFinite(Number(r.last.at)) ? { price: String(r.last.price), eth: !!r.last.eth, at: Number(r.last.at), id: String(r.last.id) } : null,
-  }));
+  });
+  const rows = j.collections.filter((r) => r && /^0x[0-9a-f]{40}$/.test(lc(r.c)) && typeof r.key === 'string').map((r) => {
+    const groups = (Array.isArray(r.groups) ? r.groups : []).filter((g) => g && typeof g.key === 'string').map(nums);
+    return { c: lc(r.c), ...nums(r), ...(groups.length ? { groups } : {}) };
+  });
   return { block: Number(j.block) || 0, at: Number(j.at) || 0, truncated: !!j.salesTruncated, collections: rows };
 }
 // all rows together, for "all collections": counts add, and so does a volume within one currency (TAC with TAC, ETH with ETH), never across
@@ -117,20 +127,31 @@ export function pickPoints(points, days, now = Math.floor(Date.now() / 1000), ma
   for (let b = 0; b < max; b++) out.push(in_[Math.min(in_.length - 1, Math.floor((b + 1) * size) - 1)]);
   return out;
 }
+// The points from the first to the last one that has a floor (in either currency): the hours before anything was listed, and the quiet ones after the last listing went, are not part of
+// the picture (they stretch the time axis and leave the line crowded into one corner). When no point has a floor the points come back whole, so the caller can say nothing was listed.
+export function withFloors(points) {
+  const ps = points || [], has = (p) => weiOf(p.floorTac) !== null || weiOf(p.floorEth) !== null;
+  const a = ps.findIndex(has);
+  if (a < 0) return ps;
+  let b = ps.length - 1;
+  while (!has(ps[b])) b--;
+  return ps.slice(a, b + 1);
+}
 // the line for one currency: x spread over time (a lone point sits in the middle), y over that currency's own range (a flat line sits in the middle: nothing divides by zero),
 // a gap wherever the floor was null. Returns { d, area, dots: [{ i, x, y }], lo, hi } (lo/hi as BigInt wei, null when no point has a floor)
-export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12 } = {}) {
+// `range`: a scale to draw it in when it shares the picture with something else (the sales): [lo, hi] as BigInt wei
+export function lineFor(points, key, { w = 600, h = 140, px = 6, py = 12, flatAt = 0.5, range = null } = {}) {
   const ps = points || [], vals = ps.map((p) => weiOf(p[key]));
   const have = vals.filter((v) => v !== null);
   if (!have.length) return { d: '', area: '', dots: [], lo: null, hi: null };
-  const lo = have.reduce((a, b) => (b < a ? b : a)), hi = have.reduce((a, b) => (b > a ? b : a));
+  const lo = range ? range[0] : have.reduce((a, b) => (b < a ? b : a)), hi = range ? range[1] : have.reduce((a, b) => (b > a ? b : a));
   const t0 = ps[0].t, t1 = ps[ps.length - 1].t, span = t1 - t0;
   const X = (i) => (ps.length === 1 || span <= 0 ? w / 2 : px + ((ps[i].t - t0) / span) * (w - 2 * px));
-  const Y = (v) => (hi === lo ? h / 2 : h - py - Number(((v - lo) * 10000n) / (hi - lo)) / 10000 * (h - 2 * py));
+  const Y = (v) => (hi === lo ? h * flatAt : h - py - Number(((v - lo) * 10000n) / (hi - lo)) / 10000 * (h - 2 * py));
   const r = (n) => Math.round(n * 10) / 10;
   const dots = [];
   let d = '', area = '', run = [];
-  const flush = () => { if (run.length > 1) { d += `M${run.map((q) => `${q.x} ${q.y}`).join('L')}`; area += `M${run[0].x} ${h}L${run.map((q) => `${q.x} ${q.y}`).join('L')}L${run[run.length - 1].x} ${h}Z`; } run = []; };
+  const flush = () => { if (run.length > 1) { d += `M${run.map((q) => `${q.x} ${q.y}`).join('L')}`; if (hi !== lo) area += `M${run[0].x} ${h}L${run.map((q) => `${q.x} ${q.y}`).join('L')}L${run[run.length - 1].x} ${h}Z`; } run = []; };
   vals.forEach((v, i) => { if (v === null) { flush(); return; } const q = { i, x: r(X(i)), y: r(Y(v)) }; dots.push(q); run.push(q); });
   flush();
   return { d, area, dots, lo, hi };
@@ -142,15 +163,23 @@ export function nearest(xs, x) {
   for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - x) < Math.abs(xs[best] - x)) best = i;
   return best;
 }
+// the two ends of the time axis, for the labels under the chart: 'Dec 21 04:00' and 'Dec 21 11:00' (UTC, like every time the page shows); [] with no points
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function axisEnds(points) {
+  const ps = points || [];
+  if (!ps.length) return [];
+  const at = (t) => { const d = new Date(t * 1000); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+  return [at(ps[0].t), at(ps[ps.length - 1].t)];
+}
 const clock = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 // what the hover says of one point
-export function pointText(p) {
+// `cur` is the currency the chart is showing ('tac' or 'eth'); the other is left out, since the chart's scale is not its own.
+export function pointText(p, cur = 'tac') {
   if (!p) return '';
-  const bits = [clock(p.t)];
-  bits.push(`TAC floor ${p.floorTac ? priceText(p.floorTac) + ' TAC' : DASH}`);
-  if (p.floorEth) bits.push(`ETH floor ${priceText(p.floorEth, 4)} ETH`);
+  const eth = cur === 'eth', v = eth ? p.floorEth : p.floorTac;
+  const bits = [clock(p.t), `${eth ? 'ETH' : 'TAC'} floor ${v ? priceText(v, eth ? 4 : 2) + (eth ? ' ETH' : ' TAC') : DASH}`];
   if (p.listed !== null) bits.push(`${p.listed} listed`);
-  return bits.join(' · ');
+  return bits.join(' \u00b7 ');
 }
 // the chart in a sentence, for a screen reader and for anyone who wants the figures
 export function summaryText(points, days) {
@@ -164,6 +193,23 @@ export function summaryText(points, days) {
   const a = one('floorTac', 'TAC', 2), b = one('floorEth', 'ETH', 4);
   if (!a && !b) return ps.length ? `Nothing was listed in the last ${label}.` : '';
   return `Floor over the last ${label}: ${[a, b].filter(Boolean).join('; ')}.`;
+}
+// The sales of a window as places on the floor's chart, and the one scale both are drawn in. A sale far over the floor (a rare card) would press the floor line flat, so the scale
+// stops at two and a half times the highest floor and such a sale sits on its top edge, marked (`over`). -> { range: [lo, hi], dots: [{ x, y, price, at, id, over }] }
+export function salesOn(points, sales, key, { w = 600, h = 140, px = 6, py = 12 } = {}) {
+  const ps = points || [], floors = ps.map((p) => weiOf(p[key])).filter((v) => v !== null);
+  if (!floors.length) return { range: null, dots: [] };
+  const eth = key === 'floorEth', t0 = ps[0].t, span = ps[ps.length - 1].t - t0;
+  const fl = floors.reduce((a, b) => (b < a ? b : a)), fh = floors.reduce((a, b) => (b > a ? b : a)), cap = (fh * 3n) / 2n;      // a sale far over the floor is drawn at the top of the range, marked, so it does not press the floor's line flat
+  const mine = (sales || []).filter((s) => !!s.eth === eth && weiOf(s.price) > 0n && Number(s.at) >= t0 - 3600 && Number(s.at) <= t0 + span + 7200);
+  let lo = fl, hi = fh;
+  for (const s of mine) { const p = BigInt(s.price), q = p > cap ? cap : p; if (q < lo) lo = q; if (q > hi) hi = q; }
+  const r = (n) => Math.round(n * 10) / 10;
+  const dots = mine.map((s) => {
+    const p = BigInt(s.price), over = p > hi, f = Math.max(0, Math.min(1, span > 0 ? (Number(s.at) - t0) / span : 0.5));
+    return { x: r(px + f * (w - 2 * px)), y: r(hi === lo ? h / 2 : h - py - (Number((((over ? hi : p) - lo) * 10000n) / (hi - lo)) / 10000) * (h - 2 * py)), price: p, at: Number(s.at), id: String(s.id), over };
+  });
+  return { range: [lo, hi], dots };
 }
 // how much history there is, for the "builds up hour by hour" note: the whole hours covered by the points
 export const hoursCovered = (points) => (points && points.length > 1 ? Math.round((points[points.length - 1].t - points[0].t) / 3600) : 0);

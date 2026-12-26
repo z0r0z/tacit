@@ -128,6 +128,8 @@ const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screensho
 // a page on the harness. `ads`: what the board lists; `stubs`: the wallet module, the opener and the pair client are stood in for.
 async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true, addEth = false, adsDelay = 0 } = {}) {
   const page = await b.newPage({ viewport, colorScheme: scheme });
+  // new swaps wait for V2 (swap/atomic.js PAUSED): this test is of the live lane
+  await page.addInitScript(() => { globalThis.__TACIT_PAIR_SWAPS__ = 'on'; });
   const seen = [], errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
   // (the harness page's CSP has never listed tacit-node-gw, which eth-nodes.js reads: not the lane's, and left as it is)

@@ -823,6 +823,12 @@ func (c *Coordinator) UpgradeCommunity(tok, supporter string, level int, signals
 	if level < t.Community {
 		level = t.Community
 	}
+	// a wallet marks one place at a time: its mark moves here from any other
+	for _, o := range c.queue {
+		if o != t && strings.EqualFold(o.Supporter, supporter) {
+			o.Community, o.Supporter, o.Signals = 0, "", nil
+		}
+	}
 	t.Community, t.Supporter, t.Signals = level, strings.ToLower(supporter), append([]string(nil), signals...)
 	c.saveQueueL()
 	c.logf("queue: %s (%s) verified for community level %d (%s)", short(t.Token), t.Name, level, strings.Join(signals, ","))

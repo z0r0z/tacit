@@ -7,11 +7,13 @@
 
 import { createServer } from 'node:http';
 import { rateLimiter } from './lib/rate-limit.js';
+import { withNotFoundFallback } from './lib/not-found-retry.js';
 import { readFileSync } from 'node:fs';
 import { createPublicClient, createWalletClient, http, decodeEventLog, keccak256, toBytes, formatEther } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { CFG, ADDR } from './lib/config.js';
 import { publicClient, clientForChain } from './lib/chain.js';
+import { makeRpcAddressLogs, makeRpcTxLogs, makeRpcInternalTxs } from './lib/rpc-explorer.js';
 import { withNonceRetry } from './lib/nonce-retry.js';
 import { parseRateCapSchedule, rateCapForDay } from './lib/points-rate-cap.js';
 import { settleThroughDay as gateThroughDay } from './lib/points-settle-gate.js';
@@ -36,8 +38,12 @@ import { createBtcHold, btcHoldReaders, backPayCfg } from './lib/points-btchold-
 import { chainBinding } from './lib/points-btchold.js';
 import { createBtcPool, btcPoolReaders } from './lib/points-btcpool.js';
 import { makeLoopWatchdog } from './lib/loop-watchdog.js';
+import { makeLoopHoldWatch, routeOf } from './lib/loop-hold.js';
+import { makeTreeMemo } from './lib/points-tree-memo.js';
+import { makeClaimView } from './lib/points-claim-view.js';
 import { makeStageRunner } from './lib/stage-runner.js';
 import { parseLpSchedule, parseLpPools, parseLpSettings, parseLpFarms } from './lib/points-lp.js';
+import { parseLpTides } from './lib/points-tide.js';
 import { checkJob, stepChain } from './lib/points-tasks.js';
 import { quoteTacForEth } from './lib/tac-quote.js';
 import { clientKey } from './lib/token-bucket.js';
@@ -50,13 +56,13 @@ import { dayPot, dayBoard, dayHistory, dayShares, splitDayBudget } from './lib/p
 import { makeTtlMemo } from './lib/ttl-memo.js';
 import { parseBudgets, budgetsForDay, nextBudgets, allocateDay, groupResult, settledBudgets, checkSettledBudgets } from './lib/points-budgets.js';
 import { startStarfishPoints } from './lib/points-starfish-service.js';
+import { createSfBucket } from './lib/points-sfbucket.js';
 import Database from 'better-sqlite3';
 import { openStore } from './lib/points-store.js';
 import { parseBoostTiers, openTacBoost, scanTacTransfers } from './lib/tac-holder-boost.js';
 import { build as buildMerkleTree, formatTac, rewardEntries } from './lib/points-merkle.js';
 import { factoryListsPool } from './lib/pool-registry.js';
 import { wethPaidIntoPool, readPoolFeePpm, feeWeightOfLegs } from './lib/pool-swap-input.js';
-import { makeTtlCache } from './lib/ttl-cache.js';
 import { withReadCache } from './lib/read-cache-front.js';
 import { parseUrl, badRequest } from './lib/safe-url.js';
 import {
@@ -183,8 +189,15 @@ const readBondLock = async (outpoint) => {
 const CLAIMED_ABI = [
   { type: 'function', name: 'claimed', stateMutability: 'view', inputs: [{ name: 'account', type: 'address' }], outputs: [{ type: 'uint256' }] },
 ];
-// What /claim says the distributor shows as claimed is read once per ten seconds per account, whoever asks: each GET is otherwise a call to the RPC the scanners share.
-const claimedCache = makeTtlCache({ ttlMs: 10_000, max: 2000 });
+// What /claim answers (lib/points-claim-view.js). What the distributor shows as claimed is read once per ten seconds per account, whoever asks, and only for an
+// account with something published: each read is a call to the RPC the scanners share. Made when the HTTP server starts, which has the store.
+const claimViewFor = (store) => makeClaimView({
+  claimFor: (address) => store.claimFor(address), // { cumulativeAmount, proof } | null
+  readClaimed: (address) => publicClient.readContract({ address: ADDR.pointsDistributor, abi: CLAIMED_ABI, functionName: 'claimed', args: [address] }),
+  distributor: ADDR.pointsDistributor || null, ttlMs: 10_000, max: 2000, log,
+});
+// Says when the process could run nothing for half a second or more, and what it was doing (lib/loop-hold.js): the loop's stages and the requests share one thread.
+const loopHolds = makeLoopHoldWatch({ minMs: Number(process.env.POINTS_LOOP_HOLD_MS) || 500, log });
 
 // Built once at startup, reused for every settle cycle. null when publishing isn't configured yet (no
 // POINTS_ROOT_SETTER_KEY) — settleCycle still folds days into the local reward ledger either way; only the
@@ -259,6 +272,35 @@ const PP_BLOCKSCOUT_BASE = 'https://eth.blockscout.com/api/v2';
 async function blockscoutFetch(url) {
   return fetch(url, { signal: AbortSignal.timeout(15000) });
 }
+// The explorer's address-logs reads, with the node as the fallback: when the explorer does not answer its first page (its public API is behind a Cloudflare
+// challenge at times and answers 403 to everything) the walk is served from the node's own eth_getLogs, in the shape the scans read. After a failure the explorer is
+// not asked again for EXPLORER_RETRY_MS, so a down explorer costs one request in that time and not one per scan per cycle. A walk that began on the explorer and loses
+// it on a later page fails the cycle as before (the next cycle starts again, from the node).
+const EXPLORER_RETRY_MS = 10 * 60 * 1000;
+let explorerLogsDownUntil = 0;
+const rpcTxLogs = makeRpcTxLogs({ client: publicClient });
+const rpcAddressLogs = makeRpcAddressLogs({ client: publicClient, confirmations: CFG.pointsConfirmations, log });
+async function addressLogs(address, params, events, floor) {
+  if (params.startsWith('?rpc_to=')) return rpcAddressLogs({ address, events, cursor: params, floor });
+  if (Date.now() >= explorerLogsDownUntil) {
+    let why = null;
+    try {
+      const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${address}/logs${params}`);
+      if (res.ok) return await res.json();
+      why = `${res.status}`;
+    } catch (err) { why = err?.message || String(err); }
+    if (params) throw new Error(`blockscout address-logs ${why}`);
+    explorerLogsDownUntil = Date.now() + EXPLORER_RETRY_MS;
+    log(`blockscout address-logs ${why}: reading ${address} from the node for the next ${EXPLORER_RETRY_MS / 60000} minutes`);
+  } else if (params) throw new Error('blockscout address-logs unavailable');
+  return rpcAddressLogs({ address, events, cursor: '', floor });
+}
+// What each scan reads from its address (the ABI of those events only).
+const PP_EVENTS = ['event WithdrawalRelayed(address indexed _relayer, address indexed _recipient, address indexed _asset, uint256 _amount, uint256 _feeAmount)'];
+const CE_EVENTS = ['event EscrowPosted(bytes32 indexed outpoint, address indexed from, uint256 amount)', 'event CdpMinted(bytes32 indexed positionLeaf, uint256 debtValue, uint256 collateralUsd)'];
+const PM_EVENTS = ['event Created(uint256 indexed marketId, address indexed creator, address indexed resolver, address asset, uint48 close, bool canClose, uint16 feeBps, uint16 exitBps, uint16 lateBps, string description)', 'event Bet(uint256 indexed id, uint256 amount)', 'event Transfer(address caller, address indexed from, address indexed to, uint256 indexed id, uint256 amount)'];
+const NAME_EVENTS = ['event NameRegistered(uint256 indexed tokenId, string label, address indexed owner, uint256 expiresAt)', 'event Transfer(address indexed from, address indexed to, uint256 indexed id)'];
+const walkFloor = (priorCursor, deployBlock) => (priorCursor != null && priorCursor + 1n > deployBlock ? priorCursor + 1n : deployBlock);
 const NATIVE_ETH_SENTINEL = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 // PM.sol's own convention for "this market's collateral is native ETH" — the real zero address, NOT the
 // 0xEeee...EEeE sentinel Privacy Pools uses above (a different third-party protocol's own convention).
@@ -289,9 +331,7 @@ async function scanPrivacyPoolCycle(store) {
   let params = '';
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.ppEntrypoint}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.ppEntrypoint, params, PP_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -371,16 +411,25 @@ async function scanCollateralEngineCycle(store) {
   const cbtcEscrowHelperSet = new Set(ADDR.cbtcEscrowHelpers.map((a) => a.toLowerCase()));
   async function realCbtcDepositor(txHash, rawFrom, blockTime) {
     if (!cbtcEscrowHelperSet.has(rawFrom.toLowerCase())) return rawFrom;
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/transactions/${txHash}/logs`);
-    if (!res.ok) {
+    // The explorer first (skipped while it is known to be down), the node's own receipt when it does not answer.
+    let data = null, why = '';
+    if (Date.now() >= explorerLogsDownUntil) {
+      try {
+        const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/transactions/${txHash}/logs`);
+        if (res.ok) data = await res.json(); else why = String(res.status);
+      } catch (err) { why = err?.message || String(err); }
+    }
+    if (!data) {
+      try { data = await rpcTxLogs({ txHash }); } catch (err) { why = why || err?.message || String(err); }
+    }
+    if (!data) {
       // Retried with the whole page rather than recorded under the helper's address; but a transaction that still cannot be
       // read well after it happened stops holding the scan back (the grace settlement itself allows), so one bad transaction
       // cannot stop every bond after it.
-      if (Math.floor(Date.now() / 1000) - blockTime < CFG.pointsSettleMaxWaitSecs) throw new Error(`blockscout tx logs ${res.status}`);
-      log(`bond tx ${txHash}: logs unreadable ${res.status} long after it happened, credited to ${rawFrom}`);
+      if (Math.floor(Date.now() / 1000) - blockTime < CFG.pointsSettleMaxWaitSecs) throw new Error(`tx logs ${why}`);
+      log(`bond tx ${txHash}: logs unreadable (${why}) long after it happened, credited to ${rawFrom}`);
       return rawFrom;
     }
-    const data = await res.json();
     for (const item of data.items || []) {
       if (item.decoded && item.decoded.method_call.startsWith('HelperEscrowPosted(')) {
         const p = Object.fromEntries(item.decoded.parameters.map((x) => [x.name, x.value]));
@@ -396,9 +445,7 @@ async function scanCollateralEngineCycle(store) {
   }
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.collateralEngine}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.collateralEngine, params, CE_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -523,9 +570,7 @@ async function scanPmCycle(store) {
   const createdItems = [];
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.pm}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.pm, params, PM_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -662,9 +707,7 @@ async function scanWeinameCycle(store) {
   const registrars = new Set([ADDR.zRouter, ADDR.weiTerms].map((a) => a.toLowerCase()));
 
   for (;;) {
-    const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.nameNft}/logs${params}`);
-    if (!res.ok) throw new Error(`blockscout address-logs ${res.status}`);
-    const data = await res.json();
+    const data = await addressLogs(ADDR.nameNft, params, NAME_EVENTS, walkFloor(priorCursor, deployBlock));
     const items = data.items || [];
     if (items.length === 0) break;
     if (newestSeen === null) newestSeen = BigInt(items[0].block_number);
@@ -1021,17 +1064,42 @@ async function explorerGetWithRetry(url, attempts = 3) {
 // never as zero. Trusting an unindexed empty list as zero would have reopened the refund-overcounting fix
 // this same helper backs: an in-flight refund reading as "no refund" credits the unnetted gross value again.
 async function fetchInternalTxs(apiBase, txHash) {
+  // The explorer is asked first (and skipped for a while after it has failed). When it does not answer, the node's own call trace of the transaction
+  // stands in: its list is marked `definite`, because a trace is the whole truth about the transaction, so an empty list from it is a real "no internal
+  // transfers" and not an explorer that has not indexed it yet. A node that does not serve traces fails the read as the explorer did (retried next cycle).
+  const chainId = apiBase === PP_BLOCKSCOUT_BASE ? 1 : Number(Object.entries(CFG.evmPoolExplorerApis).find(([, u]) => u === apiBase)?.[0]);
+  const viaNode = async () => {
+    const trace = rpcInternalTxsFor(chainId);
+    if (!trace) throw new Error(`no node to trace on chain ${chainId}`);
+    const out = await trace({ txHash });
+    out.definite = true;
+    return out;
+  };
+  if (Date.now() < explorerLogsDownUntil) return viaNode();
   const items = [];
   let params = '';
-  for (let page = 0; page < 20; page++) {
-    const data = await explorerGetWithRetry(`${apiBase}/transactions/${txHash}/internal-transactions${params}`);
-    items.push(...(data.items || []));
-    if (!data.next_page_params) break;
-    params = '?' + new URLSearchParams(
-      Object.fromEntries(Object.entries(data.next_page_params).map(([k, v]) => [k, String(v)])),
-    ).toString();
+  try {
+    for (let page = 0; page < 20; page++) {
+      const data = await explorerGetWithRetry(`${apiBase}/transactions/${txHash}/internal-transactions${params}`);
+      items.push(...(data.items || []));
+      if (!data.next_page_params) break;
+      params = '?' + new URLSearchParams(
+        Object.fromEntries(Object.entries(data.next_page_params).map(([k, v]) => [k, String(v)])),
+      ).toString();
+    }
+  } catch (err) {
+    explorerLogsDownUntil = Date.now() + EXPLORER_RETRY_MS;
+    try { return await viaNode(); } catch (err2) { throw err; }
   }
   return items;
+}
+const rpcInternalTxsByChain = new Map();
+function rpcInternalTxsFor(chainId) {
+  if (!rpcInternalTxsByChain.has(chainId)) {
+    const client = chainId === 1 ? publicClient : ZROUTER_CHAINS.find((c) => c.chainId === chainId)?.client;
+    rpcInternalTxsByChain.set(chainId, client ? makeRpcInternalTxs({ client }) : null);
+  }
+  return rpcInternalTxsByChain.get(chainId);
 }
 async function internalEthTransferSum(apiBase, txHash, from, to) {
   const items = await fetchInternalTxs(apiBase, txHash);
@@ -1042,7 +1110,7 @@ async function internalEthTransferSum(apiBase, txHash, from, to) {
     const itemTo = item.to && String(item.to.hash).toLowerCase();
     if (itemFrom === from.toLowerCase() && itemTo === to.toLowerCase()) sum += BigInt(item.value || 0);
   }
-  return { sum, indexed: items.length > 0 };
+  return { sum, indexed: items.length > 0 || items.definite === true };
 }
 // A contract that forwards its whole balance onward (rather than a computed exact amount) relies on the
 // receiving side's own overpayment refund to make itself whole — that refund is a separate internal transfer
@@ -1059,7 +1127,7 @@ async function internalEthTransferNet(apiBase, txHash, from, to) {
     if (itemFrom === from.toLowerCase() && itemTo === to.toLowerCase()) net += BigInt(item.value || 0);
     else if (itemFrom === to.toLowerCase() && itemTo === from.toLowerCase()) net -= BigInt(item.value || 0);
   }
-  return { net, indexed: items.length > 0 };
+  return { net, indexed: items.length > 0 || items.definite === true };
 }
 // Throws rather than fails open on an unindexed or lookup-failed result: crediting the unnetted gross value
 // is exactly the overcounting this exists to prevent, so an ambiguous read should retry next cycle, not
@@ -1081,6 +1149,8 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
   // design (no backfill). Without this, a from = confirmedTip + 1 would keep being 1 block ahead of the
   // tip forever, since the cursor would never actually get saved to seed the next cycle.
   if (cursorBlock == null) {
+    const seed = CFG.zrouterStartBlocks?.[chainId] || 0;
+    if (seed > 0 && BigInt(seed) <= confirmedTip) { store.saveZrouterCursor(BigInt(seed) - 1n, chainId); return; }
     store.saveZrouterCursor(confirmedTip, chainId);
     return;
   }
@@ -1425,6 +1495,8 @@ export function dayBudgetWei(dayIndex) {
   return cumulativeTargetWei(dayIndex + 1) - cumulativeTargetWei(dayIndex);
 }
 
+// The settlement asks for the tree on every turn of the loop; it is built again only when the ledger's amounts have changed (lib/points-tree-memo.js).
+const rewardTree = makeTreeMemo({ build: (rewards) => buildRewardTree(rewards) });
 export function buildRewardTree(rewards) {
   return buildMerkleTree(rewardEntries(rewards));
 }
@@ -1633,10 +1705,11 @@ export async function settleCycle(store, coverage = null) {
 
   const rewards = store.allRewards();
   if (!rewards.length) return;
-  const tree = buildRewardTree(rewards);
-  if (tree.root === state.publishedRoot) return; // nothing new since the last successful publish
+  const pending = rewardTree.of(rewards);
+  if (pending.root === state.publishedRoot) { rewardTree.release(); return; } // nothing new since the last successful publish
   // A change to history that is already published (a task credit, a late credit) waits for the interval, so a run of them is one root.
   if (!mayPublishRoot({ nowSec, lastPublishSec: rootPublished.atSec, minIntervalSecs: CFG.pointsRootMinIntervalSecs, settledDay: state.lastSettledDay, publishedThroughDay: rootPublished.throughDay })) return;
+  const tree = pending.tree();
 
   const totalWei = BigInt(tree.totalWei);
   const [balance, totalClaimed] = await Promise.all([
@@ -1759,6 +1832,7 @@ function startHttp(store, evmState) {
     const startDay = Math.floor(CFG.pointsProgramStartSec / 86400), todayDay = Math.floor(Date.now() / 1000 / 86400);
     return memo(`today:${todayDay}`, () => dayShares(counted.rows(todayDay), dayBudgetWei(todayDay - startDay), rateCapForDay(rateCapSchedule, todayDay), groupsFor(todayDay)));
   };
+  const claimView = claimViewFor(store);
   const history = dayHistory({
     dayRowsFor: (d) => sharedRows(d),
     budgetFor: (d) => dayBudgetWei(d - Math.floor(CFG.pointsProgramStartSec / 86400)),
@@ -1852,6 +1926,8 @@ function startHttp(store, evmState) {
           tacBoostLastScannedBlock: tacBoost ? String(tacBoost.coveredThrough()) : null,
           // Same, for the Z-share holder boost.
           zShareBoostLastScannedBlock: zShareBoost ? String(zShareBoost.coveredThrough()) : null,
+          // When the process could run nothing for half a second or more since it started, and what it was doing (lib/loop-hold.js): routes only, no address.
+          loop: loopHolds.report(),
         }));
         return;
       }
@@ -1987,6 +2063,21 @@ function startHttp(store, evmState) {
         res.end(JSON.stringify({ day, ...kept }));
         return;
       }
+      // The Starfish bucket (lib/points-sfbucket.js), when it is on: its terms and pocket, with ?address= what that account has been credited; /sfbucket/day/<n> is a paid
+      // day's record (the terms and the ledger's rows) with its hash. Off, there is no such route.
+      const sfRoute = sfbucket && url.pathname.match(/^\/sfbucket(?:\/day\/(\d{1,6}))?$/);
+      if (sfRoute) {
+        if (!sfRoute[1]) {
+          res.setHeader('Cache-Control', 'public, max-age=30');
+          res.end(JSON.stringify(sfbucket.view({ address: /^0x[0-9a-fA-F]{40}$/.test(url.searchParams.get('address') ?? '') ? url.searchParams.get('address') : null })));
+          return;
+        }
+        const day = Number(sfRoute[1]), kept = sfbucket.dayRecord(day);
+        if (!kept) { res.statusCode = 404; res.end(JSON.stringify({ error: 'no record for that day' })); return; }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.end(JSON.stringify({ day, ...kept }));
+        return;
+      }
       if (url.pathname === '/tasks/claim') {
         if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'POST the transaction hashes' })); return; }
         const r = tasks ? await tasks.claim(await readJson(req), { client: clientKey(req) }) : { status: 404, body: { error: 'not enabled' } };
@@ -2055,9 +2146,14 @@ function startHttp(store, evmState) {
         const startDay = Math.floor(CFG.pointsProgramStartSec / 86400);
         const todayDay = Math.floor(Date.now() / 1000 / 86400);
         const lastSettledDay = store.loadSettleState()?.lastSettledDay ?? startDay - 1;
+        // The program's days and no further: a day after its last one pays nothing and is never settled, so each was read afresh on every request
+        // (half a second a day, four days after the first season ended, and one more each day).
+        const throughDay = CFG.pointsProgramDays > 0 ? Math.min(todayDay, startDay + CFG.pointsProgramDays - 1) : todayDay;
+        // the settled days not split yet (all of them after a start, if the pass begun at the start has not finished) are split with pauses between them
+        await history.warm({ fromDay: startDay, throughDay, lastSettledDay });
         res.end(JSON.stringify({
           address: daysMatch[1].toLowerCase(), startDay, programDays: CFG.pointsProgramDays, today: todayDay, lastSettledDay,
-          ...history(daysMatch[1], { fromDay: startDay, throughDay: todayDay, lastSettledDay }),
+          ...history(daysMatch[1], { fromDay: startDay, throughDay, lastSettledDay }),
         }));
         return;
       }
@@ -2068,29 +2164,8 @@ function startHttp(store, evmState) {
       // right now and how much of it hasn't been picked up yet.
       const claimMatch = url.pathname.match(/^\/claim\/(0x[0-9a-fA-F]{40})$/);
       if (claimMatch) {
-        const address = claimMatch[1];
-        const claim = store.claimFor(address); // { cumulativeAmount, proof } | null
-        const cumulativeAmount = claim?.cumulativeAmount ?? '0';
-        let claimedWei = '0';
-        if (ADDR.pointsDistributor) {
-          try {
-            const onChain = await claimedCache.get(address.toLowerCase(), () => publicClient.readContract({
-              address: ADDR.pointsDistributor, abi: CLAIMED_ABI, functionName: 'claimed', args: [address],
-            }));
-            claimedWei = onChain.toString();
-          } catch (err) {
-            log(`/claim read failed for ${address}:`, err?.message || err); // report 0 claimed rather than fail the response over a transient RPC hiccup
-          }
-        }
-        const unclaimedWei = (BigInt(cumulativeAmount) > BigInt(claimedWei) ? BigInt(cumulativeAmount) - BigInt(claimedWei) : 0n).toString();
-        res.end(JSON.stringify({
-          address,
-          distributor: ADDR.pointsDistributor || null,
-          cumulativeAmount,
-          claimedWei,
-          unclaimedWei,
-          proof: claim?.proof ?? null,
-        }));
+        // ?chain=0: a client that reads the distributor itself is given the proof without the service's own read of it (claimedWei and unclaimedWei null).
+        res.end(JSON.stringify(await claimView(claimMatch[1], { chain: url.searchParams.get('chain') !== '0' })));
         return;
       }
       // Monitoring view of the reward settlement itself — separate from /points, which is real-time. A day's
@@ -2147,9 +2222,25 @@ function startHttp(store, evmState) {
       res.end(JSON.stringify({ error: res.statusCode === 500 ? 'internal error' : String(err?.message || err) }));
     }
   };
-  const server = createServer(withReadCache(handleRequest, { parse: (req) => parseUrl(req, 'http://localhost'), ttlMs: CFG.pointsReadCacheMs }));
+  const answer = withReadCache(handleRequest, { parse: (req) => parseUrl(req, 'http://localhost'), ttlMs: CFG.pointsReadCacheMs });
+  const server = createServer((req, res) => {
+    const leave = loopHolds.enter(routeOf(req.url));
+    res.once('close', leave);
+    return answer(req, res);
+  });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000; server.maxConnections = 1000;
   server.listen(CFG.pointsHttpPort, () => log(`http listening on :${CFG.pointsHttpPort}`));
+  // The settled days' splits, which /points/<address>/days answers from, are made now, a day at a time between requests, and not all at once by the first to ask.
+  if (CFG.pointsProgramStartSec) {
+    const startDay = Math.floor(CFG.pointsProgramStartSec / 86400), todayDay = Math.floor(Date.now() / 1000 / 86400);
+    const throughDay = CFG.pointsProgramDays > 0 ? Math.min(todayDay, startDay + CFG.pointsProgramDays - 1) : todayDay;
+    const lastSettledDay = store.loadSettleState()?.lastSettledDay ?? startDay - 1;
+    const t0 = Date.now();
+    history.warm({ fromDay: startDay, throughDay, lastSettledDay }).then(
+      () => log(`points by day: ${Math.max(0, Math.min(throughDay, lastSettledDay) - startDay + 1)} settled day(s) split in ${Math.round((Date.now() - t0) / 1000)} s`),
+      (err) => log('points by day: the settled days were not split ahead:', err?.message || err),
+    );
+  }
 }
 
 // Task rewards (lib/points-tasks-service.js): off unless POINTS_TASKS_BUDGET_WEI and POINTS_TASKS_END_SEC are set. The jobs are
@@ -2184,10 +2275,10 @@ function setupTasks(store) {
 }
 
 // The liquidity campaign (lib/points-lp-service.js): off unless POINTS_LP_SCHEDULE, POINTS_LP_POOLS, POINTS_LP_POCKET_WEI and POINTS_LP_END_SEC are set.
-let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null, btcholdBack = null, btcpool = null, btcpoolPay = null;
-// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining, tETH held on Bitcoin and tETH
-// in the Bitcoin pool.
-const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay, btcholdBack, btcpoolPay].filter(Boolean);
+let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null, btcholdBack = null, btcpool = null, btcpoolPay = null, sfbucket = null;
+// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining, tETH held on Bitcoin, tETH
+// in the Bitcoin pool and the Starfish bucket.
+const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay, btcholdBack, btcpoolPay, sfbucket].filter(Boolean);
 // What the campaigns have yet to credit (a pocket less what it has paid, while the campaign runs): the distributor holds it for them, so the
 // headroom that is the regular pot's is what is left after it.
 function lpFundingFields(funding) {
@@ -2228,20 +2319,31 @@ function setupLpFarms(store) {
   }
   return out;
 }
+// POINTS_LP_STAKED_IN="<pool>=<farm>,…": only a listed pool, a well-formed address each; anything else is reported and skipped.
+function parseStakedIn(raw, listed, logf) {
+  const out = [];
+  for (const item of String(raw || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = item.match(/^(0x[0-9a-fA-F]{40})=(0x[0-9a-fA-F]{40})$/);
+    if (!m || !listed.includes(m[1].toLowerCase())) { logf(`ignoring POINTS_LP_STAKED_IN entry "${item.slice(0, 90)}": it is <listed pool>=<farm address>`); continue; }
+    out.push({ pool: m[1].toLowerCase(), farm: m[2].toLowerCase() });
+  }
+  return out;
+}
 function setupLp(store) {
   const schedule = parseLpSchedule(CFG.pointsLpSchedule, log), pools = parseLpPools(CFG.pointsLpPools, log);
   const set = parseLpSettings({
     pocket: CFG.pointsLpPocket, endSec: CFG.pointsLpEndSec, fromBlock: CFG.pointsLpFromBlock, reserveDays: CFG.pointsLpReserveDays, minUsd: CFG.pointsLpMinUsd, minSamples: CFG.pointsLpMinSamples,
   }, log);
   if (!set || !CFG.pointsProgramStartSec || !schedule.length || !pools.length) return null;
+  const listed = pools.map((p) => p.pool.toLowerCase()), stakedIn = parseStakedIn(CFG.pointsLpStakedIn, listed, log), tides = parseLpTides(CFG.pointsLpTide, listed, log);
   const l = createLp({
     ...lpDeps(store),
     cfg: {
       schedule, pools, ...set, exclude: CFG.pointsLpExclude.split(',').map((a) => a.trim()).filter(Boolean).filter((a) => { const ok = /^0x[0-9a-fA-F]{40}$/.test(a); if (!ok) log(`ignoring POINTS_LP_EXCLUDE entry "${a}": not an address`); return ok; }),
-      usdc: CFG.pointsLpUsdc, ethUsdFeed: CFG.pointsLpEthUsdFeed, confirmations: CFG.pointsConfirmations,
+      usdc: CFG.pointsLpUsdc, ethUsdFeed: CFG.pointsLpEthUsdFeed, confirmations: CFG.pointsConfirmations, stakedIn, tides,
     },
   });
-  log(`liquidity campaign on: ${pools.length} pool(s), pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
+  log(`liquidity campaign on: ${pools.length} pool(s)${tides.length ? `, ${tides.length} Tide Pool(s) counted` : ''}, pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
   return l;
 }
 
@@ -2339,6 +2441,20 @@ function setupBtcPool(store) {
   return { service, campaign };
 }
 
+// The Starfish bucket (lib/points-sfbucket.js): a pocket of TAC for Starfish depositors, paid each day from the Starfish ledger's rows. Off unless POINTS_SFBUCKET_SCHEDULE,
+// _POCKET_WEI and _END_SEC are all set, and it reads the Starfish points, so it needs them on too (POINTS_STARFISH=1 and its private exclusion list). Nothing here runs, and
+// nothing is created, without those three. POINTS_SFBUCKET_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off".
+function setupSfBucket(store) {
+  const schedule = parseLpSchedule(CFG.pointsSfBucketSchedule, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_SFBUCKET_SCHEDULE')));
+  const set = parseLpSettings({ pocket: CFG.pointsSfBucketPocket, endSec: CFG.pointsSfBucketEndSec }, (m) => log(m.replace(/POINTS_LP_/g, 'POINTS_SFBUCKET_')));
+  if (!set || !CFG.pointsProgramStartSec || !schedule.length) return null;
+  if (!starfishPoints) { log('Starfish bucket not started: it pays from the Starfish points, which are off (POINTS_STARFISH=1 and a private exclusion list)'); return null; }
+  if (schedule.some((e) => e.createWei > 0n)) log('Starfish bucket: create= in POINTS_SFBUCKET_SCHEDULE pays nothing, only daily= and cap= are used');
+  const b = createSfBucket({ ...lpDeps(store), ledger: starfishPoints.service, cfg: { schedule, pocketWei: set.pocketWei, endSec: set.endSec, minDay: Math.floor(CFG.pointsProgramStartSec / 86400) } });
+  log(`Starfish bucket on: pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
+  return b;
+}
+
 // POINTS_VOID_TXS: scored rows credited in error are taken back at start, once; a
 // row already gone is skipped, so the list can stay in place. A settled day's rows are left, and said so.
 function voidListedRows(store) {
@@ -2396,15 +2512,21 @@ async function main() {
   try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; btcholdBack = b?.back ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = btcholdBack = null; }
   try { const b = setupBtcPool(store); btcpool = b?.service ?? null; btcpoolPay = b?.campaign ?? null; } catch (err) { log('tETH in the Bitcoin pool campaign not started:', err?.message || err); btcpool = btcpoolPay = null; }
   starfishPoints = startStarfishPoints({
-    client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
+    // A public RPC sometimes says a real receipt "could not be found": ask the other endpoints before the scan gives up.
+    client: withNotFoundFallback(
+      process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
+      CFG.rpcUrls.slice(1).map((u) => createPublicClient({ transport: http(u) })),
+    ),
     pointsDbPath: CFG.pointsDbPath, also: CFG.evmPoolPointsExclude, log,
   });
+  try { sfbucket = setupSfBucket(store); } catch (err) { log('Starfish bucket not started:', err?.message || err); sfbucket = null; }
   startHttp(store, evmState);
 
   // One loop runs every scanner, the daily settlement and every campaign's payout in turn, so a call that never answers would hold all of them back
   // (it went quiet for an hour on 2026-11-14 and a day's payout waited). Each stage says it has begun; one that runs past POINTS_STALL_SECS restarts the service.
-  const wd = makeLoopWatchdog({ limitMs: CFG.pointsStallSecs * 1000, warnMs: 5 * 60_000, onSlow: ({ stage, idleMs }) => log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min`), onStall: ({ stage, idleMs }) => { log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min: restarting the service`); process.exit(1); } });
+  const wd = makeLoopWatchdog({ limitMs: CFG.pointsStallSecs * 1000, warnMs: 5 * 60_000, onStage: (name) => loopHolds.stage(name), onSlow: ({ stage, idleMs }) => log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min`), onStall: ({ stage, idleMs }) => { log(`watchdog: the loop has been in "${stage}" for ${Math.round(idleMs / 60000)} min: restarting the service`); process.exit(1); } });
   wd.start();
+  loopHolds.start();
   // Each stage below runs through `stage`: one that is still running after POINTS_STAGE_BUDGET_SECS is left to finish and the loop goes on (its next turn is skipped until it
   // ends), so a scanner stuck on a hung call cannot hold the others, the daily settlement or any campaign's payout back (lib/stage-runner.js).
   const stage = makeStageRunner({ budgetMs: CFG.pointsStageBudgetSecs * 1000, log });
@@ -2512,7 +2634,7 @@ async function main() {
     if (btcpool) { wd.stage('tethbtc-pool-verify'); try { await stage('tethbtc-pool-verify', () => btcpool.verifyPending()); } catch (err) { log('tETH in the Bitcoin pool: waiting deposits not checked:', err?.message || err); } }
     wd.stage('campaigns');
     // After the regular settlement, which comes first: the campaign's own scan and credits can wait a cycle, the daily pot cannot.
-    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c === btcpoolPay ? 'tethbtc-pool' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c === btcpoolPay ? 'tETH in the Bitcoin pool' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
+    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c === btcpoolPay ? 'tethbtc-pool' : c === sfbucket ? 'sfbucket' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c === btcpoolPay ? 'tETH in the Bitcoin pool' : c === sfbucket ? 'sfbucket' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
     wd.stage('holding');
     if (holding) { try { await stage('holding', () => holding.cycle()); } catch (err) { log('holding cycle failed:', err?.message || err); } }
     wd.stage('sleep');

@@ -20,11 +20,12 @@ contract DeployTacitHeadersCreateX is Script {
         address expected = vm.envAddress("EXPECTED_TACIT_HEADERS");
         address pool = vm.envOr("POOL_ADDR", address(0x000000000Ed1eabD231Be41d93b719056F7febFC));
         address relay = vm.envOr("HEADER_RELAY_ADDR", address(0x20A6ddc2C6E620c6248B5A34E85996516FDd19D0));
-        require(uint8(salt[20]) == 0x00, "salt byte[20] must be 0x00: guarded to the deployer, the same address on every chain");
         bytes memory initCode = abi.encodePacked(type(TacitHeaders).creationCode, abi.encode(IPoolView(pool), IRelayView(relay)));
         // From any other sender CreateX would guard the salt differently and deploy elsewhere: the check below fails in forge's simulation,
         // before anything is broadcast.
         vm.startBroadcast();
+        (, address deployer,) = vm.readCallers();
+        require(address(bytes20(salt)) == deployer && salt[20] == 0x00, "salt must lead with the deployer's address, flag byte 0x00");
         address deployed = CREATEX.deployCreate3(salt, initCode);
         vm.stopBroadcast();
         console2.log("TacitHeaders deployed at:", deployed);

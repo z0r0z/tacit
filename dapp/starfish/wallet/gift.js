@@ -143,7 +143,8 @@ export async function giftAt(env, index, pinned) {
 
 /// Pays `amount` (value units) of `asset` privately to a new one-time wallet and returns its link (and PIN). The record is written before anything is
 /// sent and says 'sending'; it says 'sent' once the node has taken the spend. `hooks.onStage` is the wallet's: 'fee', 'proof', 'accepted', 'landed'.
-/// A failure before the node accepted the spend marks the record 'failed': nothing was sent, and the same number is used again.
+/// A failure before the node accepted the spend marks the record 'failed': nothing was sent, and the same number is used again. A try the wallet's own lock
+/// turns away leaves the number's earlier record as it was. A number whose wallet already holds or awaits money is refused: one link never pays for two gifts.
 export async function makeGift(env, { asset, amount, pinned = false }, hooks = {}) {
   const w = env.wallet();
   if (!w) throw said('Connect your wallet first.');
@@ -153,10 +154,17 @@ export async function makeGift(env, { asset, amount, pinned = false }, hooks = {
   await w.balances();   // a scan first: the index and the notes the send will spend are the latest this wallet can know
   const index = giftIndexOf(await w.notes());
   const gift = await giftAt(env, index, pinned);
+  // A number is one link, so two payments to it are one gift that the first claimer takes whole. The wallet's lock on a second send is this browser's
+  // alone: the number's own wallet is read first, since another device or tab may have paid it with the payment still waiting for its block.
+  const there = await giftContents(gift.adapter);
+  if (Object.keys(there.have).length || Object.keys(there.coming).length) throw said('A gift you made is still landing (perhaps on another device or tab). Make the next one once its block is in. Nothing was sent.');
+  // (an earlier record under this number is put back if the wallet's own lock turns this try away, which it does before it reports any stage)
+  const before = readGifts(short).find((r) => r.i === index) || null;
   const rec = { i: index, asset: Number(asset), amount: String(value), pinned: !!pinned, at: Date.now(), state: 'sending' };
   putGift(short, rec);
-  let accepted = false;
+  let accepted = false, started = false;
   const onStage = (stage, info) => {
+    started = true;
     if (stage === 'accepted' && !accepted) { accepted = true; putGift(short, { ...rec, state: 'sent' }); }
     hooks.onStage?.(stage, info, gift);
   };
@@ -170,7 +178,7 @@ export async function makeGift(env, { asset, amount, pinned = false }, hooks = {
     if (!accepted) { accepted = true; putGift(short, { ...rec, state: 'sent' }); }
     return { ...gift, record: { ...rec, state: 'sent' }, sent };
   } catch (e) {
-    if (!accepted) putGift(short, { ...rec, state: 'failed' });
+    if (!accepted) putGift(short, !started && before ? before : { ...rec, state: 'failed' });
     throw e;
   }
 }

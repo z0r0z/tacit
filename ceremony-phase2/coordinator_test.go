@@ -566,6 +566,22 @@ func TestLeaveAndOperatorKick(t *testing.T) {
 	if len(c.Queue()) != 0 {
 		t.Fatal("the queue is empty")
 	}
+	for name, value := range map[string]string{"Origin": "https://example.org", "Sec-Fetch-Site": "cross-site", "Host": "example.org"} {
+		r, _ := http.NewRequest("GET", admin.URL+"/admin/queue", nil)
+		if name == "Host" {
+			r.Host = value
+		} else {
+			r.Header.Set(name, value)
+		}
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("admin with %s %s: %d", name, value, res.StatusCode)
+		}
+	}
 	req := httptest.NewRequest("GET", "/admin/queue", nil)
 	req.RemoteAddr = "192.0.2.9:4000"
 	rec := httptest.NewRecorder()
@@ -933,8 +949,15 @@ func TestCommunityLaneSelectsOnlyAtNewTurn(t *testing.T) {
 	c.mu.Lock()
 	c.state.HeadIndex = c.state.BaseIndex + 2
 	c.mu.Unlock()
+	// the same wallet's mark moves to the place it last proved
+	if _, err := c.UpgradeCommunity(bob, "0x1111111111111111111111111111111111111111", 2, []string{"tac", "wei"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.UpgradeCommunity(carol, "0x1111111111111111111111111111111111111111", 2, []string{"tac", "wei"}); err != nil {
 		t.Fatal(err)
+	}
+	if st, _ := c.Poll(bob); st.Community != 0 {
+		t.Fatalf("one marked place for a wallet: %+v", st)
 	}
 	if st, _ := c.Poll(alice); st.Ahead != 0 || st.State != "claim" {
 		t.Fatalf("an offered turn must not move: %+v", st)

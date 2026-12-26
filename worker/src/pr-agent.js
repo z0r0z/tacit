@@ -347,7 +347,7 @@ export async function bugReport(env, b, fetchImpl = fetch, now = new Date()) {
   if (String(b.channel) !== String(env.BUGS_CHANNEL_ID) && !(tag && b.open === true)) return { status: 200, body: { ok: true, ignored: tag ? 'not an open channel' : 'not the bugs channel' } };
   if (tag) {
     const roles = (Array.isArray(b.author.roles) ? b.author.roles : []).map(String).filter((x) => SNOW.test(x)).slice(0, 60);
-    if (mayAsk(env, { member: { user: { id: String(b.author.id) }, roles } }).ok) return bugApprove(env, { guild: b.guild, channel: b.channel, message: b.message, user: { id: b.author.id, roles }, ...(b.open === true ? { open: true } : {}) }, fetchImpl, now);
+    if (mayAsk(env, { member: { user: { id: String(b.author.id) }, roles } }).ok) return bugApprove(env, { guild: b.guild, channel: b.channel, message: b.message, user: { id: b.author.id, roles }, ...(b.open === true ? { open: true } : {}) }, fetchImpl, now, { tagged: true });
   }
   if (await env.REGISTRY_KV.get(`bug:${b.message}`)) return { status: 200, body: { ok: true, duplicate: true } };
   const text = cleanText(b.text, 1500).trim(), shots = Math.min(10, Math.max(0, Math.floor(Number(b.images)) || 0));
@@ -363,16 +363,48 @@ export async function bugReport(env, b, fetchImpl = fetch, now = new Date()) {
   return { status: 200, body: { ok: true, status: rec.status, acked: r.ok, ...(r.ok ? {} : { error: r.error }) } };
 }
 
+// What Discord itself says about a go-ahead: the person's roles in the server, and that they reacted with ✅ (or, for a tag, wrote the message that mentions
+// the bot). Without DISCORD_GUILD_ID there is nothing to ask. -> { roles } | { no: true } | { retry: true } | {}
+async function seenByDiscord(env, b, tagged, fetchImpl) {
+  if (!env.DISCORD_BOT_TOKEN || !SNOW.test(String(env.DISCORD_GUILD_ID || ''))) return {};
+  const user = String(b.user.id);
+  const read = async (path) => {
+    try {
+      const r = await fetchImpl(`https://discord.com/api/v10${path}`, { method: 'GET', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }, signal: AbortSignal.timeout(8000) });
+      return r.ok ? { json: await r.json() } : { status: r.status };
+    } catch { return { status: 0 }; }
+  };
+  const missing = (r) => r.status === 404 ? { no: true } : { retry: true };
+  const member = await read(`/guilds/${env.DISCORD_GUILD_ID}/members/${user}`);
+  if (!member.json) return missing(member);
+  const roles = (Array.isArray(member.json.roles) ? member.json.roles : []).map(String);
+  if (tagged) {
+    const m = await read(`/channels/${b.channel}/messages/${b.message}`);
+    if (!m.json) return missing(m);
+    const app = String(env.DISCORD_APPLICATION_ID || '');
+    const mention = SNOW.test(app) ? new RegExp(`<@!?${app}>`) : /<@!?\d+>/;
+    return m.json.author?.id === user && mention.test(String(m.json.content || '')) ? { roles } : { no: true };
+  }
+  const who = await read(`/channels/${b.channel}/messages/${b.message}/reactions/%E2%9C%85?limit=1&after=${BigInt(user) - 1n}`);
+  if (!who.json) return missing(who);
+  return Array.isArray(who.json) && who.json[0]?.id === user ? { roles } : { no: true };
+}
+
 // POST /bugs/approve { guild, channel, message, user: { id, roles }, open?, around? }: a ✅ on a report, or on any message a maintainer wants looked at. Only the people who may /improve are heard. The bugs
 // channel is always heard; any other channel only when the watcher says `open: true` (it checked that everyone in the server can read it: what the run is given, and what a pull request then says, was already public
 // there), and the answers go under the message in ITS channel. `around` (cleanAround) is the checked message as it is now and the messages around it, with their pictures: the run is given them as context, and the
 // pictures are read by the runner. -> { status, body }
-export async function bugApprove(env, b, fetchImpl = fetch, now = new Date()) {
+export async function bugApprove(env, b, fetchImpl = fetch, now = new Date(), { tagged = false } = {}) {
   if (bugsOff(env)) return { status: 200, body: { ok: true, ignored: 'not configured' } };
   if (!b || typeof b !== 'object' || !SNOW.test(String(b.channel)) || !SNOW.test(String(b.message)) || !SNOW.test(String(b.user?.id)) || (b.guild != null && !SNOW.test(String(b.guild)))) return { status: 400, body: { ok: false, error: 'channel, message and user must be Discord ids' } };
   if (String(b.channel) !== String(env.BUGS_CHANNEL_ID) && b.open !== true) return { status: 200, body: { ok: true, ignored: 'not an open channel' } };
-  const roles = (Array.isArray(b.user.roles) ? b.user.roles : []).map(String).filter((x) => SNOW.test(x)).slice(0, 60);
-  if (!mayAsk(env, { member: { user: { id: String(b.user.id) }, roles } }).ok) return { status: 200, body: { ok: true, ignored: 'not allowed' } };   // anyone can react: only those who may ask are heard
+  const claimed = (Array.isArray(b.user.roles) ? b.user.roles : []).map(String).filter((x) => SNOW.test(x)).slice(0, 60);
+  const notAllowed = { status: 200, body: { ok: true, ignored: 'not allowed' } };
+  if (!mayAsk(env, { member: { user: { id: String(b.user.id) }, roles: claimed } }).ok) return notAllowed;   // anyone can react: only those who may ask are heard
+  const seen = await seenByDiscord(env, b, tagged, fetchImpl);
+  if (seen.retry) return { status: 502, body: { ok: false, error: 'could not read Discord' } };
+  const roles = seen.roles || claimed;
+  if (seen.no || !mayAsk(env, { member: { user: { id: String(b.user.id) }, roles } }).ok) return notAllowed;
   const around = cleanAround(env, b.around);
   let rec = JSON.parse((await env.REGISTRY_KV.get(`bug:${b.message}`)) || 'null');
   // A run that found nothing leaves the report free: a maintainer may try again (the agent gets better, and so can the report). One that ended in a PR or a suggestion is done.

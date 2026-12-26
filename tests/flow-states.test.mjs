@@ -4,6 +4,7 @@
 //
 //   owner   every state the owner module writes is in the list, and every state in the list is still in the owner
 //   over    a list of the states that are over holds exactly those
+//   under   a list of the states that are not over holds exactly those
 //   words   a table of words, or of steps, has an entry for every state
 //   same    lists that repeat each other hold the same entries
 //   keys    a storage key written out in several files is the same key in each
@@ -17,7 +18,9 @@ import { FLOWS, KEYS } from './flow-states.mjs';
 const ROOT = new URL('../', import.meta.url);
 const cache = new Map();
 // (every file is read with its comments taken out: a state named in a comment is not an entry, nor a list given as an example the list itself)
-const read = (file) => { if (!cache.has(file)) cache.set(file, bare(readFileSync(new URL(file, ROOT), 'utf8'))); return cache.get(file); };
+// (of a page, only its inline scripts: an apostrophe in its text would open a string)
+const source = (file) => { const s = readFileSync(new URL(file, ROOT), 'utf8'); return file.endsWith('.html') ? [...s.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n;\n') : s; };
+const read = (file) => { if (!cache.has(file)) cache.set(file, bare(source(file))); return cache.get(file); };
 // The source with its comments blanked (line and block) and each regex literal cut to /re/; strings and templates are left as they are. A `/` opens a regex literal
 // where an expression may start: after an operator, an opening bracket, a comma, or a word such as return.
 export function bare(src) {
@@ -113,6 +116,9 @@ export function writes(src, field, tables = []) {
   }
   return [...out];
 }
+// An owner whose `field` is a common word (`state`) says how it writes its own instead: patterns whose first group is the expression written. A
+// pattern may name another file that writes the same record. A word the expression only compares with is not one it writes.
+const wrote = (list, owner) => [...new Set(list.flatMap(({ file = owner, at }) => [...read(file).matchAll(at)].flatMap((m) => [...m[1].matchAll(/([=!]==?)?\s*'([a-z][a-z-]*)'/g)].filter((q) => !q[1]).map((q) => q[2]))))];
 const copyEntries = (c) => {
   const src = read(c.file);
   if (c.at) { const m = c.at.exec(src); return m ? quoted(m[1]) : null; }
@@ -142,13 +148,14 @@ for (const [id, flow] of Object.entries(FLOWS)) {
   const all = Object.keys(flow.states), over = all.filter((s) => flow.states[s] === 'end');
   const owner = read(flow.owner);
   check(`every ${flow.field} ${flow.owner} writes is in the list`, () => {
-    const written = writes(owner, flow.field, flow.tables || []);
+    const written = flow.wrote ? wrote(flow.wrote, flow.owner) : writes(owner, flow.field, flow.tables || []);
     assert.ok(written.length >= 3, 'no states were found in the owner: has the way it writes them changed?');
     const unknown = written.filter((s) => !all.includes(s));
     assert.equal(unknown.length, 0, `${unknown.map((s) => `'${s}'`).join(', ')} is written by ${flow.owner} and is not in tests/flow-states.mjs. Add it there (open, held or end); the copies that do not know it are named next.`);
   });
   check(`every state in the list is still in ${flow.owner}`, () => {
-    const gone = all.filter((s) => !new RegExp(`['"]${esc(s)}['"]`).test(owner));
+    const from = [owner, ...(flow.wrote || []).filter((w) => w.file).map((w) => read(w.file))].join('\n');
+    const gone = all.filter((s) => !new RegExp(`['"]${esc(s)}['"]`).test(from));
     assert.equal(gone.length, 0, `${gone.map((s) => `'${s}'`).join(', ')} is in tests/flow-states.mjs and nowhere in ${flow.owner}: take it out of the list and of the copies.`);
   });
   const groups = new Map();
@@ -156,6 +163,7 @@ for (const [id, flow] of Object.entries(FLOWS)) {
     const got = copyEntries(c);
     if (c.kind === 'same') { if (!groups.has(c.as)) groups.set(c.as, []); groups.get(c.as).push([c, got]); }
     if (c.kind === 'over') check(`${where(c)} holds the states that are over`, () => { assert.ok(got, 'not found: was it renamed or moved? Point tests/flow-states.mjs at it.'); hold(c, got, over); });
+    if (c.kind === 'under') check(`${where(c)} holds the states that are not over`, () => { assert.ok(got, 'not found: was it renamed or moved? Point tests/flow-states.mjs at it.'); hold(c, got, all.filter((s) => !over.includes(s))); });
     if (c.kind === 'words') check(`${where(c)} has an entry for every state`, () => {
       assert.ok(got, 'not found: was it renamed or moved? Point tests/flow-states.mjs at it.');
       hold(c, got, all);

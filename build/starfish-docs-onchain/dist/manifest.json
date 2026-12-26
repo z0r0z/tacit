@@ -1,0 +1,64 @@
+{
+  "name": "starfish-docs",
+  "title": "Tacit V2 docs: Starfish (snapshot)",
+  "description": "The Starfish beta docs page with its For researchers section, how it works and privacy, as one self-contained HTML document.",
+  "page": "starfish-docs.html",
+  "bytes": 81479,
+  "sha256": "17895762e16ba5d8a1df5c6197772808a783c7483cc3b8dc2859c1cf49b36aba",
+  "keccak256": "0xe550c1d82dfa97ea1cca8e02f728a302352cbc79d56d40c52b37bd0147ca4db3",
+  "sources": [
+    {
+      "path": "dapp/starfish/docs/index.html",
+      "sha256": "a23598f302ae248732aba513064ac8f1253f923d720da57f4f78e3215fa5a9d8"
+    },
+    {
+      "path": "dapp/starfish/docs/how-it-works/index.html",
+      "sha256": "635d93f4e515f893125230123191e3da8f034b2ea0d02570900abea3a373709f"
+    },
+    {
+      "path": "dapp/starfish/docs/privacy/index.html",
+      "sha256": "2ebbad6321df1edd911af3153ac88bf6a4f3635c1b27e0544e60e0ce4e4f58f9"
+    }
+  ],
+  "chunks": {
+    "artifact": "StarfishDocs8244",
+    "maxPayload": 24575,
+    "prefix": "00",
+    "count": 4,
+    "plan": [
+      {
+        "n": 1,
+        "payloadBytes": 24575,
+        "runtimeBytes": 24576,
+        "payloadSha256": "8d4f7ed5233098d44eb617b31e09f0d9d8b3896db4acfdad0d4625681da15415",
+        "runtimeCodehash": "0x0d552400b4496e1116a851b2026e9401e2b836821eb12a68615d36f8e55d6b38",
+        "initcodeKeccak256": "0x0964e09ecfeca861e26e7187ac0bc0146f2e29e8d0c1a5b239181bc9d0353f97"
+      },
+      {
+        "n": 2,
+        "payloadBytes": 24575,
+        "runtimeBytes": 24576,
+        "payloadSha256": "510103235e1ff076ac18566350a95289b641f4beb407da106883cc8cf708cc6e",
+        "runtimeCodehash": "0xaf39e93f53a73b84eb655d879e4050e7f1183cc74fb416e58796e651c0503675",
+        "initcodeKeccak256": "0xf7991090e08b5216291874a17eb7ee042588afc7c4a7f609c04be6ec9e0e39b8"
+      },
+      {
+        "n": 3,
+        "payloadBytes": 24575,
+        "runtimeBytes": 24576,
+        "payloadSha256": "aee3b228e7d3188ccf7f4b190083165c6fc1822ed9e90bf8b467fc962e7d8d80",
+        "runtimeCodehash": "0x4b256756fb219200cd373f727a25087b163ec34fa7bdce646eae070642e5b6ee",
+        "initcodeKeccak256": "0x2069bd951ecb2b1d2f7dc3701beabe9139a98d6f777217a9f4062294bd4abf91"
+      },
+      {
+        "n": 4,
+        "payloadBytes": 7754,
+        "runtimeBytes": 7755,
+        "payloadSha256": "c6dee4b0e2d31dd7e6dfe7a8df7c0b7254f95d53541bb40acbbd6dc0f1b88050",
+        "runtimeCodehash": "0x221164b489b4a0c65f2e4380b941de4d4d6148771b26e76953eed0d1d2ef434f",
+        "initcodeKeccak256": "0x0b24c97a3ed96ffae0dbfa97d978a410552035cd1ed38a49a038f99418f60ef3"
+      }
+    ]
+  },
+  "deployment": null
+}

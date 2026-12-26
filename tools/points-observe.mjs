@@ -16,7 +16,7 @@ const ROBINHOOD = process.env.RPC_4663 || '';
 const A = {
   tac: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', airdrop: '0x4b4cb98D0C836c2783Ac46f0078b904dab533AE8',
   ops: '0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2', wtac: '0x2018139a8fdd3666855be3315c7683b4d6ab7aef',
-  distributor: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', precisionFarm: '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0',
+  distributor: '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', distributor2: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', precisionFarm: '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0',
   precisionPool: '0x0155358241411dB868BA714aE7c83A27087e3D6E', v1Pool: '0x000000000Ed1eabD231Be41d93b719056F7febFC',
   evmPool: '0x000000c2A20657CE25f2Ba99737933D031AFBEE9',
 };
@@ -88,10 +88,11 @@ await part('pools: ETH held, and what came in against what stayed', async () => 
 });
 
 await part('farms, airdrop and TAC', async () => {
-  const [farm, supply, airdrop, ops, wtac, pFarm, pPoolTac, pPoolEth, dist] = await Promise.all([
+  const [farm, supply, airdrop, ops, wtac, pFarm, pPoolTac, pPoolEth, dist1, dist2] = await Promise.all([
     checkFarm({ rpc }), rpc.call(A.tac, SEL.totalSupply, 'latest').then(n), bal(A.tac, A.airdrop), bal(A.tac, A.ops), bal(A.tac, A.wtac),
-    bal(A.tac, A.precisionFarm), bal(A.tac, A.precisionPool), ethBalance(L1[0], A.precisionPool), bal(A.tac, A.distributor),
+    bal(A.tac, A.precisionFarm), bal(A.tac, A.precisionPool), ethBalance(L1[0], A.precisionPool), bal(A.tac, A.distributor), bal(A.tac, A.distributor2),
   ]);
+  const dist = dist1 + dist2;   // both seasons' distributors
   const ep = publicProgram(farm.program).epoch ?? {};
   console.log(`  private farms ${farm.health.status}: ${ep.ratePerDayTac} TAC/day, ${(Number(ep.remainingSeconds) / 86400).toFixed(0)} days of emission, treasury ${Number(ep.treasuryTac).toLocaleString('en-US', { maximumFractionDigits: 0 })} vs ${Number(ep.requiredTac).toLocaleString('en-US', { maximumFractionDigits: 0 })} required`);
   const rate = await rpc.call(A.precisionFarm, SEL.rewardRate, 'latest').then(n), fin = await rpc.call(A.precisionFarm, SEL.periodFinish, 'latest').then(n);

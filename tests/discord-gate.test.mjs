@@ -210,6 +210,19 @@ ok('the private reply edit cannot ping the role and uses the interaction credent
   && notifications[0].init.headers.Authorization === undefined && !notifications[0].url.includes('/channels/'));
 ok('the verified record no longer retains the interaction credential', !('interaction_reply' in after));
 
+// ── one holder, one account at a time ──
+{ const U2 = '2'.repeat(18), who = 'eth:0x' + 'cd'.repeat(20), link = (u) => ({ ...rec, discord_user_id: u, interaction_reply: undefined });
+  await workerMod.completeDiscordGate(env, 'n1', link(U), who);
+  const seen = []; const before = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => { seen.push(`${init.method} ${url}`); return new Response(null, { status: 204 }); };
+  const moved = await workerMod.completeDiscordGate(env, 'n2', link(U2), who);
+  await workerMod.completeDiscordGate(env, 'n3', link(U), 'btc:' + 'ef'.repeat(32));
+  const n = seen.length;
+  const kept = await workerMod.completeDiscordGate(env, 'n4', link(U2), 'btc:' + 'ef'.repeat(32));
+  globalThis.fetch = before;
+  ok('a wallet holder verifying another account moves the role to it', moved.ok && seen[0].startsWith('DELETE ') && seen[0].includes(`/members/${U}/`) && seen[1].startsWith('PUT '), seen);
+  ok('a Bitcoin holder keeps the first account', !kept.ok && kept.status === 409 && seen.length === n, kept); }
+
 // ── an Ethereum holder, through the route the page uses ──
 env.GOV_TAC_ERC20_MAINNET = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
 const holderOf = (seed) => {

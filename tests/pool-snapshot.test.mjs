@@ -13,6 +13,8 @@ import * as secp from '../node_modules/@noble/secp256k1/index.js';
 import { hmac } from '../node_modules/@noble/hashes/hmac.js';
 import { sha256 as nobleSha256 } from '../node_modules/@noble/hashes/sha2.js';
 import { ETH_NODES, ETH_LOG_NODES } from '../dapp/eth-nodes.js';
+import { makeConfidentialMemo } from '../dapp/confidential-memo.js';
+import { makeMemoProbe } from '../dapp/confidential-memo-probe.js';
 import { SNAPSHOT, rawCid, cidSha, packPiece, unpackPiece, cutPieces, encodePiece, packInputs, unpackInputs, cutInputs, encodeInputs, gunzip, treesOf, poolTrees, sameTrees, loadSnapshot, fetchBlock, pointerCall, readPointer, selectLogs, TREE_SLOTS } from '../dapp/pool-snapshot.js';
 
 const mem = new Map();
@@ -105,10 +107,10 @@ function storageFor(t) {
 }
 
 // A snapshot of `logs` up to `to`, served by gateways: { cid, files }.
-async function snapshotOf(logs, to, inputs = null) {
+async function snapshotOf(logs, to, inputs = null, cut = 3000) {
   const addresses = [cfg.pool, cfg.farm.manager];
   const pieces = [];
-  for (const p of cutPieces(logs, 3000)) pieces.push(...await encodePiece(p, addresses, sha256));
+  for (const p of cutPieces(logs, cut)) pieces.push(...await encodePiece(p, addresses, sha256));
   const topics = [T.LeavesInserted, T.NullifiersSpent, T.LockLeavesInserted, T.Wrap, T.CdpPositionInserted, T.CrossOutRecorded, T.Bonded, T.Harvested];
   const inPieces = [];
   if (inputs) for (const g of cutInputs(inputs, 600)) inPieces.push(...await encodeInputs(g, sha256));
@@ -263,7 +265,7 @@ test('the record is read from the WNS text record', () => {
 
 // The page, its nodes and gateways stood in for. `chain`: every log on chain; `snap`: what the snapshot holds (up to snapTo); `storage`: the pool's words.
 // A JSON-RPC batch is answered item by item (`batches` counts them); `swap(h)` → the transaction a lying node hands back in a batch in place of h.
-function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null, retryMs = null, slowMs = 0, auditMs = 0 }) {
+function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null, retryMs = null, slowMs = 0, auditMs = 0, hold = null }) {
   const asked = [], txAsked = [], batches = [];
   const record = snap ? (() => { const v = enc.encode(JSON.stringify({ v: 1, cid: snap.cid, to: snapTo })); return '0x' + W(32) + W(v.length) + hex(v).padEnd(Math.ceil(v.length / 32) * 64, '0'); })() : '0x' + W(32) + W(0);
   const node = (method, params) => {
@@ -281,7 +283,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
   };
   const files = snap ? snap.files : new Map();
   const fetchImpl = async (url, opts) => {
-    if (/\/ipfs\//.test(url)) { if (slowMs) await new Promise((r) => setTimeout(r, slowMs)); return gatewayFetch(files, { lie: lie ? new Set(SNAPSHOT.gateways.map((g) => new URL(g).host)) : new Set() })(url); }
+    if (/\/ipfs\//.test(url)) { if (hold) await hold(url); if (slowMs) await new Promise((r) => setTimeout(r, slowMs)); return gatewayFetch(files, { lie: lie ? new Set(SNAPSHOT.gateways.map((g) => new URL(g).host)) : new Set() })(url); }
     if (/\/pool\/snapshot$/.test(url)) return new Response('no', { status: 503 });
     const body = JSON.parse(opts.body);
     if (Array.isArray(body)) {
@@ -769,4 +771,112 @@ test('the own-lock finder reads the pool module\'s lock set: a snapshot\'s input
   assert.deepEqual(await makeOwnLockFinder({ ux: bare, hmacSha256, walletPriv: new Uint8Array(32).fill(7) })(), []);
   assert.equal(new Set(q.txAsked).size, lockTxs(chain).length);
   assert.ok(q.batches.length >= 1, 'in batches');
+});
+
+// ── a balance's first read: the memos are tried while the history is on its way ──
+// A pool of strangers' notes with three of the key's own among them, in pieces of about 80 leaves (enough for the memo workers to be asked), and a stand-in for the browser's workers that
+// runs the real probe and keeps what it was asked, in order.
+const memoLib = makeConfidentialMemo({ secp, sha256, keccak256: keccak_256 }), notePool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 }), memoProbe = makeMemoProbe({ secp, sha256, keccak256: keccak_256 });
+const scalar = (n) => BigInt('0x' + hex(sha256(enc.encode(`read-ahead ${n}`)))) >> 4n;
+const pubOf = (p) => '0x' + hex(secp.getPublicKey(W(p), true));
+function sealed(value, to, i) {
+  const nk = h32(scalar(`nk${i}`)), note = { value, blinding: scalar(`b${i}`), secret: nk, asset: cfg.assets?.[0]?.assetId || h32(0xa5), owner: notePool.nkToOwner(nk) };
+  const c = memoLib.commitXY(note.value, note.blinding);
+  return { leaf: memoLib.leafHash(note.asset, c.cx, c.cy, note.owner), memo: memoLib.encodeMemo(memoLib.sealMemo(to, note, () => scalar(`e${i}`))) };
+}
+function memoLeaves(block, first, ns) {
+  const len = (m) => (m.length - 2) / 2, pad = (m) => m.slice(2).padEnd(Math.ceil(len(m) / 32) * 64, '0');
+  let at = 32 * ns.length; const heads = ns.map(({ memo }) => { const h = W(at); at += 32 + pad(memo).length / 2; return h; }).join('');
+  return { address: cfg.pool, topics: [T.LeavesInserted, h32(first)], data: '0x' + W(64) + W(64 + 32 * (1 + ns.length)) + bytes32s(ns.map((n) => n.leaf)) + W(ns.length) + heads + ns.map(({ memo }) => W(len(memo)) + pad(memo)).join(''),
+    blockNumber: '0x' + block.toString(16), logIndex: '0x0', transactionHash: h32(block * 1000) };
+}
+const ME = W(scalar('me')), OTHER = pubOf(scalar('other')), OWN = new Map([[7, 11n], [150, 12n], [318, 13n]]), LEAVES = 320;
+const crowd = (() => { let made = null; return async () => (made ||= (async () => {
+  const ns = Array.from({ length: LEAVES }, (_, i) => sealed(OWN.get(i) ?? BigInt(1000 + i), OWN.has(i) ? pubOf(scalar('me')) : OTHER, i)), chain = [];
+  for (let i = 0; i < LEAVES; i += 10) chain.push(memoLeaves(Number(cfg.deployBlock) + 10 + i, i, ns.slice(i, i + 10)));
+  const to = Number(BigInt(chain[chain.length - 1].blockNumber)), snap = await snapshotOf(chain, to, null, 80 * (memoLeaves(1, 0, ns.slice(0, 10)).data.length / 10));
+  return { ns, chain, to, snap, last: [...snap.files.keys()].at(-2) };
+})()); })();
+function fakeWorkers(slowMs = 0) {
+  const asked = [], was = globalThis.Worker;
+  globalThis.Worker = class {
+    constructor(url) { this.memo = /confidential-memo-worker/.test(String(url)); }
+    postMessage({ id, key, memos }) {
+      if (!this.memo) { setTimeout(() => this.onerror?.(new Error('not in this test')), 0); return; }
+      asked.push(...memos);
+      setTimeout(() => this.onmessage?.({ data: { id, said: Int8Array.from(memos, (m) => (memoProbe.maybeMine(key, m) ? 1 : 0)) } }), slowMs);
+    }
+    terminate() { }
+  };
+  return { asked, end: () => { if (was) globalThis.Worker = was; else delete globalThis.Worker; } };
+}
+const held = (r) => r.notes.map((n) => `${n.leafIndex}:${n.value}`).sort();
+const wantHeld = [...OWN].map(([i, v]) => `${i}:${v}`).sort(), READ = { bridge: false, cbtc: false, spent: true };
+
+test('a balance tries the memos of each piece while the rest of the history is on its way, each once, and finds the same notes as without', async () => {
+  const { chain, to, snap, last } = await crowd();
+  mem.clear();
+  const plain = await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux.balance(ME, READ);
+  assert.deepEqual(held(plain), wantHeld, 'with no workers: the scan alone');
+  mem.clear();
+  const w = fakeWorkers();
+  try {
+    let early = null;
+    const hold = async (url) => { if (!url.includes(last)) return; for (let i = 0; i < 200 && w.asked.length < 200; i++) await new Promise((r) => setTimeout(r, 20)); early ??= w.asked.length; };   // (the first gateway asked for it: a second one is asked after a pause)
+    const r = await page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3, hold }).ux.balance(ME, READ);
+    assert.ok(early >= 200, `the last piece was still on its way when ${early} memos had been tried`);
+    assert.deepEqual(held(r), wantHeld, 'the same notes');
+    const times = new Map(); for (const m of w.asked) times.set(m, (times.get(m) || 0) + 1);
+    assert.equal(times.size, LEAVES, 'every memo was tried');
+    assert.equal([...times.values()].filter((n) => n > 1).length <= OWN.size, true, 'a stranger\'s memo is never tried again');
+  } finally { w.end(); }
+});
+
+test('the quick pass over the newest notes does not wait for the rest to be tried', async () => {
+  const { chain, to, snap } = await crowd();
+  mem.clear();
+  const w = fakeWorkers(150);
+  try {
+    const { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 });
+    const first = await ux.balance(ME, { ...READ, recent: 70 }), then = w.asked.length;
+    assert.equal(first.reading, true, 'the first answer says the rest is still to come');
+    assert.ok(held(first).includes('318:13'), 'a note among the newest is in it');
+    assert.ok(then < LEAVES, `it came when ${then} of ${LEAVES} memos had been tried`);
+    assert.deepEqual(held(await ux.balance(ME, READ)), wantHeld, 'the full read has them all');
+  } finally { w.end(); }
+});
+
+test('two keys read at once: each gets its own notes, and nothing of one is taken for the other\'s', async () => {
+  const { chain, to, snap } = await crowd();
+  mem.clear();
+  const w = fakeWorkers();
+  try {
+    const { ux } = page({ chain, head: to + 200, snap, snapTo: to, storage: storageFor(treesFor(chain)), auditMs: 60e3 });
+    const [a, b] = await Promise.all([ux.balance(ME, READ), ux.balance(W(scalar('other')), READ)]);
+    assert.deepEqual(held(a), wantHeld);
+    assert.equal(b.notes.length, LEAVES - OWN.size);
+  } finally { w.end(); }
+});
+
+test('a key this browser knows, whose bridge search was cut short: the first answer comes before the search, and the full read after it is whole', async () => {
+  const { ns } = await crowd(), at = Number(cfg.deployBlock) + 10, chain = [];
+  chain.push(memoLeaves(at, 0, ns.slice(0, 160)));
+  // settles that spent something and left a leaf with no memo: what the bridge search has to look through
+  const bare = (n) => { for (let i = 0; i < n; i++) { const b = at + 10 + chain.length, l = memoLeaves(b, 160 + (chain.length - 1) / 2, [{ leaf: h32(70000 + chain.length), memo: '0x' }]); chain.push(l, { ...spent(b, 1, [h32(90000 + chain.length)]), transactionHash: l.transactionHash }); } };
+  const open = () => { const to = Number(BigInt(chain[chain.length - 1].blockNumber)); return page({ chain, head: to + 200, snap: null, snapTo: 0, storage: storageFor(treesFor(chain)), auditMs: 60e3 }).ux; };
+  const mine = ['7:11', '150:12'].sort(), first = { btcHistory: () => new Promise((ok) => setTimeout(ok, waits, { anchors: [], lockOutputs: [] })), spent: true, recent: 150 };
+  let waits = 0;
+  mem.clear(); bare(3);
+  await open().balance(ME, READ);                                      // an earlier visit: the notes are known, the bridge search not begun
+  const few = await open().balance(ME, first);
+  assert.equal(few.reading, false, 'a search of a few transactions is done at once');
+  mem.clear(); bare(70);
+  await open().balance(ME, READ);
+  waits = 60e3;
+  const ux = open(), quick = await Promise.race([ux.balance(ME, first), new Promise((ok) => setTimeout(ok, 30e3, { diag: { bridge: {} }, notes: [], reading: 'it waited for the key\'s Bitcoin history' }).unref())]);
+  assert.equal(quick.reading, true, 'with 73 to look through, the answer says the rest is still to come');
+  assert.equal(quick.diag.bridge.searchSkipped, true);
+  assert.deepEqual(held(quick), mine, 'and has every note known so far, not only the newest');
+  const whole = await ux.balance(ME, { cbtc: false, spent: true });
+  assert.equal(whole.reading, false); assert.equal(whole.diag.bridge.attempted, true); assert.deepEqual(held(whole), mine);
 });

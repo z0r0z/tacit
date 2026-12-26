@@ -44,6 +44,7 @@ const asset = assetField(Uint8Array.from([...new Array(12).fill(0), ...bytes(TAC
 const assetHex = '0x' + asset.toString(16).padStart(64, '0');
 const env = { ...process.env, TACIT_NODE_ASSET: assetHex };
 delete env.TACIT_NODE_ADMIN;   // the test is the leader, from loopback
+env.TACIT_NODE_LOOPBACK_ADMIN = '1';
 const server = spawn(BIN, ['serve', '1', `${BLOCKS}@127.0.0.1:${PORT}`], { stdio: ['ignore', 'ignore', 'inherit'], env });
 const api = async (method, path, body) => { const r = await fetch(LEADER + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { ok: r.ok, status: r.status, ...(await r.json()) }; };
 const node = async (method, path, body) => { const r = await api(method, path, body); if (!r.ok) throw new Error(`${path}: ${r.error}`); return r; };

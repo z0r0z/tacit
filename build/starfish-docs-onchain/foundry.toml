@@ -1,0 +1,12 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "forge-out"
+cache_path = "cache"
+solc_version = "0.8.37"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+cbor_metadata = false
+fs_permissions = [{ access = "read", path = "./dist" }]

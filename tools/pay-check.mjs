@@ -29,6 +29,10 @@
 //          a reload opens it again through the kept session, Disconnect ends the session and locks the key
 //   saved  no network: the key saved in this browser, behind a passphrase, opens on /pay/ and /pay/eth/ through the passphrase
 //          dialog (Escape closes it quietly, a wrong passphrase asks again)
+//   points no network: the TAC points card on /pay/eth/ across the seasons, on a fixed clock with the Tacit services, the chain's nodes and the wallet stood in for: season 1's wording
+//          and three figures through December 21; from December 22 season 2's wording and two figures, with the TAC season 2's own service and its own distributor say is owed added to
+//          season 1's (a service that fails, answers empty, names no distributor or another one adds nothing); after its 90 days nothing is promised, and what is owed is still counted;
+//          a page left open across the first day repaints
 //   anyone the same fork with a real keeper relaying: pay an 0x address now, or hold it until it blends in (after a
 //          deposit made for it when the balance is short); save a name for an address; pay by link, taken by a keyless
 //          recipient to their address and into another key's private balance, or taken back; the links found again
@@ -44,7 +48,7 @@ import { extname, join, normalize } from 'node:path';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
-const ONLY = new Set((process.argv[2] || 'live,hub,firstrun,wc,saved,fork,anyone').split(','));
+const ONLY = new Set((process.argv[2] || 'live,hub,firstrun,wc,saved,points,fork,anyone').split(','));
 const SHOTS = process.env.SHOTS || null;
 const WEB = 21000 + Math.floor(Math.random() * 2000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -623,6 +627,113 @@ try {
       ok(!errors.some((e) => !/ERR_FAILED|net::/.test(e)), `${path}: no page errors ${errors.join(' | ').slice(0, 200)}`);
       await ctx.close();
     }
+  }
+
+  if (ONLY.has('points')) {
+    console.log('TAC points over the seasons (/pay/eth, no network)');
+    const origin = new URL(URL_).origin, ADDR = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+    const D1 = '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', D2 = '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0';
+    const D1C = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', D2C = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0';
+    const E18 = 10n ** 18n, hex32 = (n) => n.toString(16).padStart(64, '0');
+    const LEDE1 = 'Deposit ETH into the pool and earn TAC: up to 1,111 TAC a day is shared by points, through December 21. Season 2 starts December 22.';
+    const LEDE2 = 'Deposit ETH into the pool and earn TAC: in season 2, 100,000 TAC over 90 days from December 22 (up to 1,111.11 a day) is shared by points.';
+    const LEDE3 = 'Deposit ETH into the pool and earn points.';
+    const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+    const wallet = `window.ethereum = { isMetaMask: true, on() {}, removeListener() {}, request: async ({ method }) => {
+      if (method === 'eth_requestAccounts' || method === 'eth_accounts') return ['${ADDR}'];
+      if (method === 'eth_chainId') return '0x1';
+      throw Object.assign(new Error('not used by this check: ' + method), { code: -32601 });
+    } }; try { sessionStorage.setItem('tacit-pay-pts-ok-v1', '${ADDR}'); } catch {}`;
+    // One visit: s1 is the TAC season 1's distributor says is owed (0 for none); s2 is what season 2's service does ('none' is a 404, as before its route is out) with owed2 the TAC its distributor
+    // says is owed under the proof it was given ('claimedalready': 0).
+    const visit = async (name, { at, s1 = 0n, s2 = 'none', owed2 = 5n, lede, two, claim, link, boundary = null }) => {
+      const seen = [], reads = [];
+      const { ctx, p, errors } = await page(browser, {
+        viewport: { width: 700, height: 900 },
+        init: wallet,
+        route: (c) => c.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
+          const r = route.request(), u = new URL(r.url());
+          if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+          const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: CORS, body: JSON.stringify(body) });
+          if (u.host === 'api.tacit.finance') {
+            const m = u.pathname.match(/^\/(s2\/)?(points|claim)\/(0x[0-9a-fA-F]{40})$/);
+            if (m && m[1]) {
+              seen.push({ url: r.url(), method: r.method(), headers: r.headers() });
+              if (s2 === '502') return route.fulfill({ status: 502, headers: CORS, body: '' });
+              if (s2 === 'none') return route.fulfill({ status: 404, headers: CORS, body: '' });
+              if (s2 === 'empty') return json({ cumulativeAmount: '0', claimedWei: '0', unclaimedWei: '0', proof: null, distributor: D2C });
+              const body = { address: ADDR, distributor: s2 === 'other' ? D1C : D2C, cumulativeAmount: (owed2 * E18).toString(), claimedWei: '0', unclaimedWei: (owed2 * E18).toString(), proof: ['0x' + '22'.repeat(32)] };
+              if (s2 === 'nodist') delete body.distributor;
+              return json(body);
+            }
+            if (m && m[2] === 'points') return json({ address: ADDR, points: 1234.5, deposit_count: 0, deposits: [], today: { points: 100, totalPoints: 1000, dayBudgetWei: '1111111111111111111111' } });
+            if (m && m[2] === 'claim') return json(s1 > 0n ? { distributor: D1C, cumulativeAmount: (s1 * E18).toString(), claimedWei: '0', unclaimedWei: (s1 * E18).toString(), proof: ['0x' + '11'.repeat(32)] } : { cumulativeAmount: '0', claimedWei: '0', unclaimedWei: '0', proof: null });
+            return route.fulfill({ status: 404, headers: CORS, body: '' });
+          }
+          if (r.method() === 'POST') {
+            try {
+              const one = (q) => {
+                let result = '0x0';
+                if (q.method === 'eth_chainId') result = '0x1';
+                else if (q.method === 'eth_call') {
+                  const c = q.params?.[0] || {}, to = String(c.to || '').toLowerCase(), data = String(c.data || c.input || '').toLowerCase();
+                  reads.push({ to, data });
+                  result = '0x' + hex32(data.startsWith('0x787eef2e') ? (to === D2 ? (s2 === 'claimedalready' ? 0n : owed2 * E18) : to === D1 ? s1 * E18 : 0n) : 0n);
+                }
+                return { jsonrpc: '2.0', id: q.id, result };
+              };
+              const b = JSON.parse(r.postData() || 'null');
+              return json(Array.isArray(b) ? b.map(one) : one(b));
+            } catch { /* not a node call */ }
+          }
+          return route.abort();
+        }),
+      });
+      await ctx.clock.setFixedTime(new Date(at));
+      await p.goto(origin + '/pay/eth/');
+      await p.waitForSelector('#points', { state: 'attached', timeout: 60e3 });
+      await p.click('#points summary');
+      await p.waitForSelector('#pts-conn', { timeout: 30e3 });
+      await p.click('#pts-conn');
+      const read = () => p.evaluate(() => ({
+        lede: document.querySelector('#pts-lede')?.textContent || '',
+        two: !!document.querySelector('#points-body .earn.two'),
+        figs: [...document.querySelectorAll('#points-body .earn > div')].map((d) => d.textContent.replace(/\s+/g, ' ').trim()),
+        link: document.querySelector('#pts-claim')?.textContent.trim() || '',
+      }));
+      const owedOf = (v) => (v.figs.find((f) => /TAC to claim$/.test(f)) || '').replace(/\s*TAC to claim$/, '');
+      let v = null;
+      for (let i = 0; i < 80; i++) { v = await read(); if (v.figs.length && owedOf(v) === claim) break; await sleep(250); }
+      for (let i = 0; i < 40 && !seen.length; i++) await sleep(250);        // season 2's answer is read after season 1's card is drawn: let it be asked and taken before judging
+      await sleep(800); v = await read();
+      ok(v.lede === lede, `${name}: the card says ${JSON.stringify(v.lede.slice(0, 90))}`);
+      ok(v.two === two && v.figs.length === (two ? 2 : 3), `${name}: ${v.figs.length} figures, ${v.two ? 'two' : 'three'} across (${v.figs.join(' | ')})`);
+      ok(owedOf(v) === claim && v.link === link, `${name}: TAC to claim is ${owedOf(v)}, the link says "${v.link}"`);
+      if (boundary) {
+        await ctx.clock.setFixedTime(new Date(boundary.to));
+        let w = null;
+        for (let i = 0; i < 60; i++) { w = await read(); if (w.lede === boundary.lede) break; await sleep(250); }
+        ok(w.lede === boundary.lede && w.two === boundary.two && w.figs.length === (boundary.two ? 2 : 3), `${name}: an open page repaints across the first day of season 2 (${w.figs.length} figures)`);
+      }
+      const odd = seen.filter((r) => r.method !== 'GET' || 'cookie' in r.headers || 'authorization' in r.headers || Object.keys(r.headers).some((k) => k.startsWith('x-')));
+      ok(odd.length === 0 && seen.every((r) => new URL(r.url).pathname.startsWith('/s2/claim/')), `${name}: season 2's service was asked ${seen.length} time(s), by plain GETs on /s2/claim/ only`);
+      ok(!errors.some((e) => !/ERR_FAILED|net::/.test(e)), `${name}: no page errors ${errors.join(' | ').slice(0, 200)}`);
+      await ctx.close();
+      return { reads };
+    };
+    const fromS2 = { at: '2026-12-23T12:00:00Z', lede: LEDE2, two: true };
+    await visit('before season 2', { at: '2026-12-20T12:00:00Z', s1: 2n, s2: 'none', lede: LEDE1, two: false, claim: '2', link: 'Claim your TAC →' });
+    await visit('season 2, its service down', { ...fromS2, s1: 2n, s2: '502', claim: '2', link: 'Claim your TAC →' });
+    const proof = await visit('season 2, with a proof', { ...fromS2, s1: 2n, s2: 'proof', claim: '7', link: 'Claim your TAC →' });
+    ok(proof.reads.some((x) => x.to === D2 && x.data === '0x787eef2e' + '0'.repeat(24) + ADDR.slice(2) + hex32(5n * E18)), 'season 2, with a proof: its own distributor was asked what is owed under that total');
+    await visit('season 2 only', { ...fromS2, s1: 0n, s2: 'proof', claim: '5', link: 'Claim your TAC →' });
+    const other = await visit('season 2, service names season 1\'s distributor', { ...fromS2, s1: 2n, s2: 'other', claim: '2', link: 'Claim your TAC →' });
+    ok(!other.reads.some((x) => x.to === D2), 'season 2, service names season 1\'s distributor: season 2\'s distributor is not read');
+    await visit('season 2, service names none', { ...fromS2, s1: 2n, s2: 'nodist', claim: '2', link: 'Claim your TAC →' });
+    await visit('season 2, nothing yet', { ...fromS2, s1: 0n, s2: 'empty', claim: '0', link: 'Track and claim your TAC →' });
+    await visit('season 2, already claimed', { ...fromS2, s1: 0n, s2: 'claimedalready', claim: '0', link: 'Track and claim your TAC →' });
+    await visit('after its 90 days', { at: '2027-03-23T12:00:00Z', s1: 2n, s2: 'proof', lede: LEDE3, two: true, claim: '7', link: 'Claim your TAC →' });
+    await visit('the first day, page left open', { at: '2026-12-21T23:59:50Z', s1: 2n, s2: 'none', lede: LEDE1, two: false, claim: '2', link: 'Claim your TAC →', boundary: { to: '2026-12-22T00:00:30Z', lede: LEDE2, two: true } });
   }
 
   if (ONLY.has('btcsend')) {

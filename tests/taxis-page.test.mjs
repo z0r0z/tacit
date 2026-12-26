@@ -1,5 +1,5 @@
 // The /taxis/ page on its own HTML and its real data file (dapp/taxis/demos.json), with no network:
-//   the page's order, its credit and a short head; the demo rows (three finished locks and the first run inside the 75 ETH one, three nodes each, a link to each proof) and the pool line of the 75 ETH lock (its balance
+//   the page's order, its credit and a short head; the demo rows (three finished locks and the first run inside the 75 ETH one, and the claimant-bound output; three nodes each, a link to each proof) and the pool line of the 75 ETH lock (its balance
 //   read from Ethereum, hidden until read, the last figure kept when a read fails); the tech and the lab in one closed section that opens when something points into it;
 //   the step-through, the tabs and the statement decoder; and the rules the page keeps: where it reads from, the words it never uses, and what must never be on it
 //   (the production lock's facts: a new long hex string, address or storage id fails here until someone says it is public).
@@ -31,6 +31,9 @@ const POOL = '0x000000000000001a8f86d612db457d7c0252a282';
 const GIST = 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76';
 // the 75 ETH lock's two Bitcoin transactions, both public now: the funding of the lock output and the spend that opened it
 const FUNDING = '4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682', SWEEP = 'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513';
+// the claimant-bound output's two Bitcoin transactions: its funding and the spend with both keys
+const BOUND_FUNDING = '6a540eca197dac790b8429453c209a54db8c20b5b4301d34ba447ba8819a913d', BOUND_SPEND = 'e10f2b490d5adfad27b056af8aaf2a32e8f850306706f6602c50617180a9fc28';
+const BOUND_ADDRESS = 'bc1phrkwvwvz78t8ggr77uxlvkarl34dep70gggrmtqpfevdj9594kls6efkq8';
 const txt = (e) => e.textContent.replace(/\s+/g, ' ').trim();
 
 // the page's own copy: the page without the chrome the build stamps in (header, menu, footer, preload list)
@@ -176,21 +179,21 @@ test('pool read: asks the latest and the finalized balance and block, falls back
 const cardsOf = (data = DATA) => { const d = doc(); const handles = ui.renderDemos(d.getElementById('demo-list'), data); return { d, handles, cards: [...d.querySelectorAll('#demo-list > article')] }; };
 const hrefs = (e) => [...e.querySelectorAll('a')].map((a) => a.getAttribute('href'));
 
-test('demo rows: three, in order, from the data file, with the first run as a line inside the first; each has its route, a plain sentence, three nodes and a status with its day, and says little before "All steps"', () => {
+test('demo rows: four, in order, from the data file, with the first run as a line inside the first; each has its route, a plain sentence, three nodes and a status with its day, and says little before "All steps"', () => {
   const { cards, handles } = cardsOf();
-  assert.deepEqual(cards.map((c) => c.id), ['demo-eth-75', 'demo-vending', 'demo-tripwire']);
-  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'done']);
-  assert.deepEqual(cards.map((c) => txt(c.querySelector('h3'))), ['The 75 ETH lock', 'Vending lock', 'Tripwire lock']);
-  assert.deepEqual(cards.map((c) => txt(c.querySelector('.chip'))), ['Done \u00b7 20 Dec', 'Done \u00b7 19 Dec', 'Done \u00b7 19 Dec']);
+  assert.deepEqual(cards.map((c) => c.id), ['demo-eth-75', 'demo-vending', 'demo-tripwire', 'demo-claimant-bound']);
+  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'done', 'done']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('h3'))), ['The 75 ETH lock', 'Vending lock', 'Tripwire lock', 'Claimant-bound output']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.chip'))), ['Done \u00b7 20 Dec', 'Done \u00b7 19 Dec', 'Done \u00b7 19 Dec', 'Open research \u00b7 21 Dec']);
   assert.deepEqual(cards.map((c) => txt(c.querySelector('.plain'))), DATA.demos.filter((d) => !d.fold).map((d) => d.plain));
-  assert.deepEqual(cards.map((c) => txt(c.querySelector('.route'))), ['Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.route'))), ['Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin']);
   for (const c of cards) assert.equal(c.querySelectorAll('.rail > li').length, 3, c.id);
-  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.route use')].map((u) => u.getAttribute('href'))), [['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
+  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.route use')].map((u) => u.getAttribute('href'))), [['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
   assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li')].map((li) => li.querySelector('.ic use').getAttribute('href'))),
-    [['#tk-btc', '#tk-eth', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc']], 'each node wears the logo of the chain it happened on');
+    [['#tk-btc', '#tk-eth', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc']], 'each node wears the logo of the chain it happened on');
   assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li .badge use')].map((u) => u.getAttribute('href'))), cards.map(() => ['#i-lock', '#i-unlock']), 'the coin that is locked and the coin that moves');
-  assert.deepEqual(Object.keys(handles), ['eth-75', 'vending', 'tripwire']);
-  assert.ok(handles['eth-75'].pool && !handles.vending.pool && !handles.tripwire.pool, 'only the 75 ETH lock has a pool line');
+  assert.deepEqual(Object.keys(handles), ['eth-75', 'vending', 'tripwire', 'claimant-bound']);
+  assert.ok(handles['eth-75'].pool && !handles.vending.pool && !handles.tripwire.pool && !handles['claimant-bound'].pool, 'only the 75 ETH lock has a pool line');
   for (const c of cards) { const clone = c.cloneNode(true); clone.querySelector('details').remove(); assert.ok(txt(clone).length < (c.querySelector('p.first') ? 560 : 320), `${c.id}: a row says little before "All steps" (${txt(clone).length} characters)`); assert.ok(c.querySelector('details').open === false); }
 });
 
@@ -202,8 +205,9 @@ test('demo rows: each node links its proof, the Bitcoin transaction or the Ether
   assert.deepEqual([...cards[0].querySelectorAll('p.first a')].map((a) => a.getAttribute('href')), [tx('b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f'), 'https://etherscan.io/block/26664910', tx('b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea')]);
   assert.deepEqual(proofs(cards[1]), [tx('915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664'), tx('d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899'), tx('97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175')]);
   assert.deepEqual(proofs(cards[2]), [tx('ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef'), tx('892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4'), tx('90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7')]);
+  assert.deepEqual(proofs(cards[3]), [tx(BOUND_FUNDING), tx(BOUND_SPEND)]);
   assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li .fig')].map((e) => txt(e))),
-    [['7,000 sats', '76.24 ETH', '6,850 sats'], ['1,000 sats', '600 sats', '850 sats'], ['1,000 sats', '738 sats', '850 sats']]);
+    [['7,000 sats', '76.24 ETH', '6,850 sats'], ['1,000 sats', '600 sats', '850 sats'], ['1,000 sats', '738 sats', '850 sats'], ['1,000 sats', 'refused', '700 sats']]);
   for (const c of cards) for (const a of c.querySelectorAll('a[href^="https://"]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
 });
 
@@ -236,9 +240,37 @@ test('demo rows: the first run is one line inside the 75 ETH card, with its id a
   for (const a of line.querySelectorAll('a')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
   assert.ok(!line.querySelector('script, img, iframe'), 'text only');
   const orphan = { ...DATA, demos: DATA.demos.filter((x) => x.id !== 'eth-75') };
-  assert.deepEqual(cardsOf(orphan).cards.map((c) => c.id), ['demo-eth-canary', 'demo-vending', 'demo-tripwire'], 'without its parent it is drawn on its own');
+  assert.deepEqual(cardsOf(orphan).cards.map((c) => c.id), ['demo-eth-canary', 'demo-vending', 'demo-tripwire', 'demo-claimant-bound'], 'without its parent it is drawn on its own');
   const self = { ...DATA, demos: DATA.demos.map((x) => (x.id === 'eth-canary' ? { ...x, fold: 'eth-canary' } : x)) };
-  assert.equal(cardsOf(self).cards.length, 4, 'a demo cannot sit inside itself');
+  assert.equal(cardsOf(self).cards.length, 5, 'a demo cannot sit inside itself');
+});
+
+test('demo rows: the claimant-bound output is a card of its own: a proof on the first and last node and none in the middle, a tacitscan link on each of its two transactions, a row for the gist and a row for the quick start', () => {
+  const { cards, d } = cardsOf(), c = cards[3];
+  assert.equal(c.id, 'demo-claimant-bound');
+  const tx = (id) => `https://mempool.space/tx/${id}`;
+  assert.deepEqual([...c.querySelectorAll('.rail > li')].map((li) => [...li.querySelectorAll('.pf a')].map((a) => a.getAttribute('href'))), [[tx(BOUND_FUNDING)], [], [tx(BOUND_SPEND)]], 'the node where a key is refused has no transaction to link');
+  assert.deepEqual([...c.querySelectorAll('.rail > li .lbl')].map((e) => txt(e)), ['Locked', 'One key alone', 'Both keys']);
+  assert.equal(c.querySelectorAll('.rail > li.pending').length, 0);
+  const det = c.querySelector('details'), links = [...det.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+  for (const [t, block] of [[BOUND_FUNDING, 981052], [BOUND_SPEND, 981053]]) { assert.ok(links.includes(tx(t)), `tx ${t.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); }
+  assert.deepEqual(links.filter((h) => h.startsWith('https://tacitscan.io/')), [`https://tacitscan.io/tx/${BOUND_FUNDING}`, `https://tacitscan.io/tx/${BOUND_SPEND}`], 'each of the two transactions links to its tacitscan page');
+  assert.equal(c.querySelectorAll('ol.steps li.s.done').length, 4);
+  const refs = [...c.querySelectorAll('.refs')].map((r) => txt(r)).join(' | ');
+  for (const t of ['21 Dec 11:15 UTC', '21 Dec 11:24 UTC']) assert.ok(refs.includes(t), `a step shows ${t}`);
+  assert.equal(txt(c.querySelector('.headline')), 'Funded in Bitcoin block 981,052; spent in block 981,053.');
+  const rows = Object.fromEntries([...c.querySelectorAll('dl.facts dt')].map((dt) => [txt(dt), dt.nextElementSibling]));
+  assert.deepEqual(Object.keys(rows), ['Bound address', 'Made from', 'Fees', 'Verify', 'Build it']);
+  assert.equal(rows['Bound address'].querySelector('a').getAttribute('href'), `https://mempool.space/address/${BOUND_ADDRESS}`);
+  assert.equal(rows.Verify.querySelector('a').getAttribute('href'), `${GIST}#file-9-claimant-bound-md`);
+  const build = rows['Build it'].querySelector('a');
+  assert.equal(build.getAttribute('href'), '#qs-bound'); assert.equal(build.hasAttribute('target'), false, 'a link into the page opens in the page'); assert.equal(build.hasAttribute('rel'), false);
+  assert.ok(d.getElementById('qs-bound'), 'the quick start path it points at is on the page');
+  assert.ok(!c.querySelector('script, img, iframe'), 'text only');
+  // the two rules of the renderer it uses: a step can say its transaction has no tacitscan page, and a row can point at a part of this page by an id of the right shape
+  const t = ui.demoCard(d, { id: 'k', title: 'K', steps: [{ label: 'A', state: 'done', btc: { tx: 'ab'.repeat(32) } }, { label: 'B', state: 'done', btc: { tx: 'cd'.repeat(32) }, scan: false }], facts: [{ k: 'Page', v: 'ok', page: 'qs-bound' }, { k: 'Odd', v: 'bad', page: 'a b"<' }, { k: 'Off', v: 'off', page: '//evil.example/x' }] }, DATA.links).card;
+  assert.deepEqual([...t.querySelectorAll('ol.steps > li')].map((li) => [...li.querySelectorAll('a')].map((a) => a.textContent).filter((x) => x === 'on tacitscan').length), [1, 0]);
+  assert.deepEqual([...t.querySelectorAll('dl.facts dd')].map((dd) => dd.querySelector('a')?.getAttribute('href') ?? null), ['#qs-bound', null, null]);
 });
 
 test('demo rows: a node whose step has not happened is dimmed and links nothing, an active one is shown plainly; an unknown status is "planned"; a list with nothing says so', () => {
@@ -309,7 +341,7 @@ test('every part of the page has an address: the sections, the cards, "All steps
     assert.deepEqual(rows.map((r) => txt(r)), x.facts.map((f) => f.k), `${x.id}: every row is there`);
     for (const r of rows) assert.ok(/^demo-[a-z0-9-]+$/.test(r.id) && r.id.startsWith(`demo-${x.id}-`), `${x.id}: ${r.id}`);
   }
-  for (const id of ['demo-eth-75-verify', 'demo-eth-75-open-the-lock', 'demo-vending-verify', 'demo-tripwire-verify', 'demo-tripwire-open-the-lock']) {
+  for (const id of ['demo-eth-75-verify', 'demo-eth-75-open-the-lock', 'demo-vending-verify', 'demo-tripwire-verify', 'demo-tripwire-open-the-lock', 'demo-claimant-bound-verify']) {
     const r = d.getElementById(id); assert.ok(r && r.localName === 'dt' && r.closest('details'), `${id} is a row behind "All steps"`);
     assert.ok(r.nextElementSibling.querySelector(`a[href^="${GIST}#file-"]`), `${id} links the gist`);
   }
@@ -557,7 +589,10 @@ test('build with Taxis: four steps, the gates that ran on mainnet each linking i
   assert.deepEqual([...onMainnet.querySelectorAll('.gn')].map(txt), ['Balance', 'Payment', 'Spent coin']);
   const linked = [...onMainnet.querySelectorAll('.pf a')].map((a) => a.getAttribute('href'));
   assert.deepEqual(linked, ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']);
-  for (const x of DATA.demos) assert.ok(linked.includes(`#demo-${x.id}`), `${x.id} is reachable from its gate`);
+  // the claimant-bound output is not a gate: its card is reached from the quick start path that builds it, which points at it
+  const fromBound = [...d.querySelectorAll('#qs-bound a')].map((a) => a.getAttribute('href')).filter((h) => h.startsWith('#demo-'));
+  assert.deepEqual(fromBound, ['#demo-claimant-bound']);
+  for (const x of DATA.demos) assert.ok(linked.includes(`#demo-${x.id}`) || fromBound.includes(`#demo-${x.id}`), `${x.id} is reachable from its gate or its quick start path`);
   for (const h of linked) assert.ok(DATA.demos.some((x) => `#demo-${x.id}` === h), `${h} names a demo in the data file`);
   assert.deepEqual([...next.querySelectorAll('.gn')].map(txt), ['Storage gate', 'txBTC', 'Tacit V2']);
   assert.deepEqual([...next.querySelectorAll('.pf')].map(txt), ['Next', 'In development', 'Deployment pending']);
@@ -578,7 +613,7 @@ test('build with Taxis: four steps, the gates that ran on mainnet each linking i
   assert.equal(b.querySelector('a[data-tab-link="decode"]')?.getAttribute('href'), '#lab');
   const rest = b.cloneNode(true); rest.querySelector('#quickstart').remove();
   assert.ok(txt(rest).length < 1800, `the section outside the quick start stays short (${txt(rest).length} characters)`);
-  assert.ok(txt(b.querySelector('#quickstart')).length < 9000, `the quick start stays within a page or two (${txt(b.querySelector('#quickstart')).length} characters)`);
+  assert.ok(txt(b.querySelector('#quickstart')).length < 10000, `the quick start stays within a page or two (${txt(b.querySelector('#quickstart')).length} characters)`);
 });
 
 // ---- the data file ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -590,17 +625,19 @@ test('data file: the account the pool line reads, unique demos, valid steps and 
   const t = DATA.tracker;
   assert.deepEqual(Object.keys(t).sort(), ['address', 'chainId', 'refreshSeconds'], 'the rule of the 75 ETH lock is in its demo; this entry only says which account the pool line reads');
   assert.equal(t.chainId, 1); assert.equal(t.address, POOL); assert.ok(t.refreshSeconds >= 30 && t.refreshSeconds <= 60, 'refreshes about every 30 to 60 s');
-  assert.deepEqual(DATA.demos.map((d) => d.id), ['eth-75', 'eth-canary', 'vending', 'tripwire']);
+  assert.deepEqual(DATA.demos.map((d) => d.id), ['eth-75', 'eth-canary', 'vending', 'tripwire', 'claimant-bound']);
   assert.equal(new Set(DATA.demos.map((d) => d.id)).size, DATA.demos.length);
   for (const d of DATA.demos) {
     assert.ok(['done', 'running', 'planned'].includes(d.status), d.id); assert.ok(d.title && d.route && d.summary && d.plain, d.id);
     assert.ok(d.plain.length <= 80 && /\.$/.test(d.plain), `${d.id}: one short sentence (${d.plain.length} characters)`);
-    assert.match(d.date, /^\d{4}-\d{2}-\d{2}$/); assert.ok(Array.isArray(d.chains) && d.chains.length === 2 && d.chains.every((c) => c === 'btc' || c === 'eth'), `${d.id}: its two chains`);
+    assert.match(d.date, /^\d{4}-\d{2}-\d{2}$/); assert.ok(Array.isArray(d.chains) && d.chains.length >= 1 && d.chains.length <= 2 && d.chains.every((c) => c === 'btc' || c === 'eth'), `${d.id}: its chains, one or two`);
     assert.equal(d.flow.length, 3, `${d.id}: three nodes`); assert.deepEqual(d.flow.map((n) => n.badge || null), ['lock', null, 'unlock'], `${d.id}: the locked coin and the coin that moves`);
     for (const [i, n] of d.flow.entries()) {
       assert.ok(n.label && n.fig && ['btc', 'eth'].includes(n.chain), `${d.id} node ${i}`);
       const s = d.steps[n.step]; assert.ok(s, `${d.id} node ${i} points at one of its steps`);
-      if (d.status === 'done') assert.ok(n.chain === 'eth' ? s.eth?.block : s.btc?.tx, `${d.id} node ${i}: its step carries the proof its link needs`);
+      // a node read from the chain carries the proof its link needs; one read from our run log (the keys tried alone) is marked so and has none
+      if (d.status === 'done' && s.src !== 'log') assert.ok(n.chain === 'eth' ? s.eth?.block : s.btc?.tx, `${d.id} node ${i}: its step carries the proof its link needs`);
+      if (s.src === 'log') assert.ok(!s.btc && !s.eth, `${d.id} node ${i}: a step from the log links no chain`);
     }
     for (const s of d.steps) {
       assert.ok(['done', 'active', 'pending'].includes(s.state), `${d.id} ${s.label}`); assert.ok(!s.src || ['chain', 'log'].includes(s.src));
@@ -689,6 +726,7 @@ const PUBLIC_HEX = new Set([
   '4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682',
   '57b2632a0b312f584a4a00d7d404ef375afce8b2',
   '5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa',
+  '6a540eca197dac790b8429453c209a54db8c20b5b4301d34ba447ba8819a913d',
   '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4',
   '903a3a298ec6029681c769fc760f59f793541995f55cd6eba7269cc450be8fb8',
   '90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7',
@@ -702,6 +740,7 @@ const PUBLIC_HEX = new Set([
   'bcd6e839f326f9c6bc9e308f3020384c082a3bdd6853eb85877ed8c91b078632',
   'bee8798789a88ad622117d9732f976b22cb4518ca2effcbbdc3a447648c0d850',
   'd421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899',
+  'e10f2b490d5adfad27b056af8aaf2a32e8f850306706f6602c50617180a9fc28',
   'e1d73f59bfb73b37983f70e61993b5572ed6bc804a96588b0a48eb43269460e1',
   'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513',
   'e96ff6a56bb0a0615011e62540bee9263abbc797c90aaa32bd3dbbab135dc1fd',
@@ -717,6 +756,7 @@ const PUBLIC_ADDRESSES = new Set([
   'bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc',
   'bc1pqswn9wmk8u93ywd92tpth0quk46w3avnmc92yqlyqug4gk96fvvq99ctwx',
   'bc1ptkdylwc908n27yquv9jvrlx6x59zpq8gtcs3xudty77m8vvpjvgsjuqvg3',
+  'bc1phrkwvwvz78t8ggr77uxlvkarl34dep70gggrmtqpfevdj9594kls6efkq8',
   'bc1qw6llxtrzlp0y5uthc7529lsns5erv5jn34e2vk',
 ]);
 
@@ -784,22 +824,23 @@ test('the build stamps every script of the page, and names no file that is gone'
 // ---- the quick start -----------------------------------------------------------------------------------------------------------------------------------------
 
 const LLMS = read('llms.txt');
-const QS_PATHS = ['qs-lock', 'qs-gate', 'qs-verify', 'qs-open', 'qs-agents'];
+const QS_PATHS = ['qs-lock', 'qs-bound', 'qs-gate', 'qs-verify', 'qs-open', 'qs-agents'];
 // the commands of the quick start as written in the page (the clone line is filled in by a script)
 const blocks = (d) => [...d.querySelectorAll('#quickstart .cmd code')].filter((c) => !c.hasAttribute('data-clone')).map((c) => c.textContent);
 
-test('quick start: one closed dropdown in the build section with five paths, the first open; every step has a title, a note and its commands', () => {
+test('quick start: one closed dropdown in the build section with six paths, the first open; every step has a title, a note and its commands', () => {
   const d = doc(), q = d.getElementById('quickstart');
   assert.equal(q.localName, 'details'); assert.equal(q.open, false); assert.ok(d.getElementById('build').contains(q), 'it sits in the build section');
   const paths = [...q.querySelectorAll(':scope > .qs-body > details')];
-  assert.deepEqual(paths.map((x) => x.id), QS_PATHS); assert.deepEqual(paths.map((x) => x.open), [true, false, false, false, false]);
+  assert.deepEqual(paths.map((x) => x.id), QS_PATHS); assert.deepEqual(paths.map((x) => x.open), [true, false, false, false, false, false]);
   const steps = [...q.querySelectorAll('.qs-steps > li')];
-  assert.equal(steps.length, 14);
+  assert.equal(steps.length, 17);
   for (const li of steps) {
     assert.match(li.id, /^qs-[a-z-]+$/); assert.ok(txt(li.querySelector('.qs-t')).length > 3 && txt(li.querySelector('.qs-n')).length > 20, `${li.id} has a title and a note`);
     if (li.id !== 'qs-gate-edit') assert.ok(li.querySelectorAll('.cmd code').length >= 1, `${li.id} has a command`);
   }
   assert.deepEqual([...d.querySelectorAll('#qs-lock .qs-steps > li')].map((x) => x.id), ['qs-contract', 'qs-files', 'qs-tools', 'qs-terms', 'qs-inputs', 'qs-share', 'qs-bitcoin', 'qs-prove', 'qs-spend']);
+  assert.deepEqual([...d.querySelectorAll('#qs-bound .qs-steps > li')].map((x) => x.id), ['qs-bound-point', 'qs-bound-check', 'qs-bound-spend']);
   assert.equal(d.querySelectorAll('#quickstart pre').length, d.querySelectorAll('#quickstart .cmd').length, 'every code block is a command box that gets a Copy button');
 });
 
@@ -808,7 +849,10 @@ test('quick start: the commands carry what the runs showed they need, send no Bi
   for (const must of ['--no-default-features --features mainnet', 'bash vendor-sp1.sh', 'cargo build --release --locked --features parallel --example balancestatement', '--seed 0x$SEED',
     '--example balancestatement --example balancestatementfast', 'balancestatementfast data__75eth__export-proof.txt', 'statement.json 946275 8', 'praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER', '--nonce $NONCE --other-groth16-key',
     'git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1', 'SP1=$PWD/our-sp1', 'bash use-bls-sp1.sh $SP1', 'forge create src/Pot.sol:Pot', '--account deployer --broadcast', 'pragma solidity ^0.8.30;', 'receive() external payable {}', 'umask 077',
-    'VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7']) assert.ok(all.includes(must), `a command has: ${must}`);
+    'VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7',
+    'python3 claimant_bound.py point --lock-point $(head -1 pot.lock.share) --claimant $REDEEMER', '$BTC address --point $POINT --refund-key refund.key',
+    'python3 claimant_bound.py check --lock pot.lock --share pot.lock.share --statement statement.json --btc lock.json',
+    'python3 claimant_bound.py secret --lock-key pot.lock.key --claimant-key redeemer.key --out spend.key --btc lock.json', '$BTC sweep --lock lock.json --opened spend.key']) assert.ok(all.includes(must), `a command has: ${must}`);
   assert.ok(!/--send\b/.test(all), 'no command in the quick start sends a Bitcoin transaction');
   assert.ok(!/--private-key|--mnemonic|PRIVATE_KEY/i.test(all), 'a key is never given on a command line');
   assert.ok(!/\t/.test(all), 'no tab characters: they do not survive a paste');
@@ -843,6 +887,7 @@ test('quick start: a link into it opens what it points at: the dropdown, a path,
   o = open('#qs-gate'); assert.equal(o('quickstart'), true); assert.equal(o('qs-gate'), true);
   o = open('#qs-open-run'); assert.equal(o('quickstart'), true); assert.equal(o('qs-open'), true); assert.equal(o('qs-gate'), false);
   o = open('#qs-spend'); assert.equal(o('quickstart'), true); assert.equal(o('qs-lock'), true);
+  o = open('#qs-bound-check'); assert.equal(o('quickstart'), true); assert.equal(o('qs-bound'), true); assert.equal(o('qs-gate'), false);
   assert.equal(open('#deep')('deep'), true, 'a link to the tech section opens it too');
 });
 

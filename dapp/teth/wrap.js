@@ -1,6 +1,6 @@
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { WRAP_TIP, WRAP_WITH_TIP, CETH_ID, POOL } from '/teth/read.js?cb=45afa78d';
-import { strip, word, rpc, ethCall, api, E10 } from '/trade/util.js?cb=9c8b4133';
+import { WRAP_TIP, WRAP_WITH_TIP, CETH_ID, POOL } from '/teth/read.js?cb=0c798417';
+import { strip, word, rpc, ethCall, api, E10 } from '/trade/util.js?cb=d4b2bf29';
 
 export { getUx, forgetUx };
 

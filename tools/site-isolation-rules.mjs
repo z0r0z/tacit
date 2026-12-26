@@ -17,6 +17,7 @@ export const ISOLATION_RULES = [
   ['/tac/*', COOP, 'same-origin'], ['/tac/*', COEP, 'credentialless'],
   ['/spx/*', COOP, 'same-origin'], ['/spx/*', COEP, 'credentialless'],
   ...FRONT_VIEWS.flatMap((v) => [`/${v}`, `/${v}/*`]).flatMap((p) => [[p, COOP, 'same-origin'], [p, COEP, 'credentialless']]),
+  ['/lander/worker.js', COEP, 'credentialless'],
   ['/evm-pool-prove-worker.js', COEP, 'credentialless'],
   ['/evm-pool-sync-worker.js', COEP, 'credentialless'],
   ['/holding-prove-worker.js', COEP, 'credentialless'],

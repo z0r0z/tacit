@@ -210,8 +210,11 @@ test('nearest: the closest x, ties to the first, -1 for none or a bad x', () => 
 
 test('pointText and summaryText say the time, the floors in their own currency, and dash a missing floor', () => {
   const p = { t: 1_796_140_800, floorTac: W(13), floorEth: '5000000000000000', listed: 49 };
-  assert.equal(M.pointText(p), '2026-12-01 16:00 UTC · TAC floor 13 TAC · ETH floor 0.005 ETH · 49 listed');
+  // the chart draws one currency at a time (two units cannot share a vertical scale), so the readout says that one and not the other
+  assert.equal(M.pointText(p), '2026-12-01 16:00 UTC · TAC floor 13 TAC · 49 listed');
+  assert.equal(M.pointText(p, 'eth'), '2026-12-01 16:00 UTC · ETH floor 0.005 ETH · 49 listed');
   assert.equal(M.pointText({ t: 1_796_140_800, floorTac: null, floorEth: null, listed: 0 }), '2026-12-01 16:00 UTC · TAC floor – · 0 listed');
+  assert.equal(M.pointText({ t: 1_796_140_800, floorTac: null, floorEth: null, listed: 0 }, 'eth'), '2026-12-01 16:00 UTC · ETH floor – · 0 listed');
   assert.equal(M.pointText(null), '');
   const ps = [pt(2, 10), pt(1, 13), pt(0, 12)];
   assert.equal(M.summaryText(ps, 7), 'Floor over the last 7 d: TAC floor 10 then 12, low 10, high 13.');
@@ -244,4 +247,45 @@ test('nextIndex: an on-screen picture before the ones found earlier; the first w
   assert.equal(M.nextIndex(q, new Set()), 0);
   assert.equal(M.nextIndex([], new Set(['a'])), 0);
   assert.equal(M.nextIndex(null, new Set(['a'])), 0);
+});
+
+test('withFloors: the hours before the first listing and after the last are cut, so the line fills the chart; no floor anywhere leaves the points whole', () => {
+  // the shape of a real new collection: seven empty hours, then a floor
+  const ps = [pt(14, null, null, 0), pt(13, null, null, 0), pt(12, null, null, 0), pt(6, 240, null, 5), pt(5, 240, null, 5), pt(4, 240, 1.04, 6), pt(3, 240, 1.04, 6), pt(1, null, null, 0)];
+  const cut = M.withFloors(ps);
+  assert.deepEqual(cut.map((p) => p.t), [NOW - 6 * H, NOW - 5 * H, NOW - 4 * H, NOW - 3 * H], 'first to last point with a floor in either currency');
+  const g = M.lineFor(cut, 'floorTac', { w: 600, h: 140, px: 6, py: 12 });
+  assert.equal(g.dots[0].x, 6); assert.equal(g.dots[g.dots.length - 1].x, 594, 'the line runs from edge to edge');
+  const ge = M.lineFor(cut, 'floorEth', { w: 600, h: 140, px: 6, py: 12 });
+  assert.equal(ge.dots[0].i, 2, 'the ETH floor starts where it started');
+  assert.equal(M.withFloors([pt(2, null), pt(1, null)]).length, 2, 'nothing listed: the points are left as they were');
+  assert.deepEqual(M.withFloors([]), []); assert.deepEqual(M.withFloors(null), []);
+});
+
+test('lineFor: a level floor is a line in the middle with no shaded block under it; a floor that moved is shaded', () => {
+  const flat = M.lineFor([pt(3, 240), pt(2, 240), pt(1, 240)], 'floorTac', { w: 600, h: 140 });
+  assert.ok(flat.d.startsWith('M')); assert.equal(flat.area, '', 'nothing to shade for a level floor');
+  assert.ok(flat.dots.every((q) => q.y === 70));
+  const moved = M.lineFor([pt(3, 240), pt(2, 300), pt(1, 280)], 'floorTac', { w: 600, h: 140 });
+  assert.ok(moved.area.startsWith('M') && moved.area.endsWith('Z'));
+});
+
+test('axisEnds: the first and last time of the points in UTC, nothing for no points; lineFor puts a level line where it is asked to', () => {
+  assert.deepEqual(M.axisEnds([]), []); assert.deepEqual(M.axisEnds(null), []);
+  assert.deepEqual(M.axisEnds([{ t: 1797840000 }, { t: 1797868800 + 60 }]), ['Dec 21 08:00', 'Dec 21 16:01']);
+  const lo = M.lineFor([pt(2, 5), pt(1, 5)], 'floorTac', { w: 600, h: 100, flatAt: 0.4 });
+  assert.ok(lo.dots.every((q) => q.y === 40), 'flatAt sets the height of a level line');
+});
+
+test('a group inside a collection (Zorgified beside Zombis): its own row, its own figures, and a table line for each', () => {
+  const g = (key, name, tac, n) => ({ key, name, floor: { tac: W(tac), eth: null }, listed: n, sales24h: { count: 0, tac: '0', eth: '0' }, sales7d: { count: n, tac: W(n), eth: '0' }, salesAll: { count: n, tac: W(n), eth: '0' }, last: null });
+  const d = M.cleanMarket({ ok: true, collections: [ROW({ groups: [g('zombi', 'Zombis', 4, 40), g('zorgified', 'Zorgified', 102, 9), null, { key: 7 }] }), ROW({ c: '0x' + '2'.repeat(40), key: 'zorgz', name: 'zOrgz' })] });
+  assert.equal(d.collections[0].groups.length, 2, 'a bad group is dropped');
+  const zo = M.rowFor(d, 'zorgified'), zi = M.rowFor(d, 'zombi');
+  assert.deepEqual([zo.key, zo.name, zo.c, zo.floor.tac, zo.listed, zo.salesAll.count, zo.group, zo.part], ['zorgified', 'Zorgified', '0x' + '1'.repeat(40), W(102), 9, 9, 'zorgified', true]);
+  assert.deepEqual([zi.key, zi.floor.tac, zi.salesAll.count, zi.part], ['zombi', W(4), 40, false], 'the main group keeps the collection\'s own history');
+  assert.deepEqual(M.tableRows(d.collections).map((r) => [r.key, r.name, !!r.part]), [['zombi', 'Zombis', false], ['zorgified', 'Zorgified', true], ['zorgz', 'zOrgz', false]]);
+  const old = M.cleanMarket({ ok: true, collections: [ROW()] });
+  assert.deepEqual([M.rowFor(old, 'zorgified').key, M.rowFor(old, 'zorgified').group], ['zombi', undefined], 'an answer without groups: the collection\'s row, as before');
+  assert.equal(M.totals(d.collections).listed, 98, 'the totals count each collection once, not its groups again');
 });

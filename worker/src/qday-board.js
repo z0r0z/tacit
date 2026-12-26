@@ -39,13 +39,14 @@ const TEAM = ['tacit', 'tacitfinance', 'admin', 'administrator', 'moderator', 's
 export const nameOk = (name) => { const f = fold(name); return f.length > 0 && !BAD.some((b) => f.includes(b)) && (name.includes('.') || !TEAM.includes(f)); };
 
 // Keeps one entry per name, the best score (ties keep the earlier run), sorted best first, at most KEEP long. The address shown is the one posted with
-// a run that beats or ties the kept best: a name is not an account, so a weaker run cannot move it, and a post with no address leaves an earlier one alone.
+// the kept best run or a better one: a name is not an account, so another run that only ties it cannot move it, and a post with no address leaves an earlier one alone.
 function merged(list, entry) {
   const had = named(list, entry.n);
   if (!had) { list.push(entry); return list.sort((a, b) => b.s - a.s || a.at - b.at).slice(0, KEEP); }
-  const atLeast = entry.s >= had.s;
+  // the address moves with a better score, with the same run posted again, or onto a name that has none
+  const takesAddr = entry.s > had.s || (entry.s === had.s && (!had.addr || entry.at === had.at));
   if (entry.s > had.s || (entry.s === had.s && entry.at < had.at)) { had.s = entry.s; had.w = entry.w; had.at = entry.at; if ('d' in entry) had.d = entry.d; }
-  if (entry.addr && atLeast) had.addr = entry.addr;
+  if (entry.addr && takesAddr) had.addr = entry.addr;
   list.sort((a, b) => b.s - a.s || a.at - b.at);
   return list.slice(0, KEEP);
 }
@@ -118,8 +119,8 @@ export async function handleQday(req, env, url, cors, { now = Date.now(), ip = '
   // only ever stopped that within the one process handling it — no help across a redeploy's old and new
   // instance briefly running together, which is exactly how the all-time board lost rows once. withJsonLock
   // is the real lock: the database enforces it, not this process's memory.
-  const mergeIn = (entry) => (list) => merged((Array.isArray(list) ? list : []).filter((e) => e && Number.isFinite(e.s)), entry);
-  const top = await env.REGISTRY_KV.withJsonLock(dayKey(seed), [], mergeIn({ n: name, s: S.score, w: S.wave, at: now, addr }), { expirationTtl: TTL });
-  const allTop = await env.REGISTRY_KV.withJsonLock(ALL_KEY, [], mergeIn({ n: name, s: S.score, w: S.wave, at: now, d: String(seed), addr }));
+  const mergeIn = (entry) => (list) => merged((Array.isArray(list) ? list : []).filter((e) => e && Number.isFinite(e.s)), { ...entry });
+  const top = await env.REGISTRY_KV.withJsonLock(dayKey(seed), [], mergeIn({ n: name, s: S.score, w: S.wave, at: claim.at, addr }), { expirationTtl: TTL });
+  const allTop = await env.REGISTRY_KV.withJsonLock(ALL_KEY, [], mergeIn({ n: name, s: S.score, w: S.wave, at: claim.at, d: String(seed), addr }));
   return json({ rank: rankOf(top, name) || null, allRank: rankOf(allTop, name) || null, score: S.score, wave: S.wave, total: top.length, allTotal: allTop.length, top: viewDay(top, show), allTop: viewAll(allTop, show) });
 }

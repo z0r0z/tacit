@@ -14,9 +14,10 @@ contract DeploySettleTipForwarderCreateX is Script {
         address pool = vm.envOr("SETTLE_POOL", address(0x000000000Ed1eabD231Be41d93b719056F7febFC));
         bytes32 salt = vm.envBytes32("SALT_SETTLE_TIP_FORWARDER");
         address expected = vm.envAddress("EXPECTED_SETTLE_TIP_FORWARDER");
-        require(uint8(salt[20]) != 0x01, "salt byte[20] == 0x01 (redeploy-protection flag) - pick another");
         bytes memory initCode = abi.encodePacked(type(SettleTipForwarder).creationCode, abi.encode(pool));
         vm.startBroadcast();
+        (, address deployer,) = vm.readCallers();
+        require(address(bytes20(salt)) == deployer && salt[20] == 0x00, "salt must lead with the deployer's address, flag byte 0x00");
         address deployed = CREATEX.deployCreate3(salt, initCode);
         vm.stopBroadcast();
         console2.log("SettleTipForwarder deployed at:", deployed);

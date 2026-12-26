@@ -2,25 +2,30 @@
 // and a last one after 25. A wallet that has lost its link to the page (an extension that was put to sleep) shows nothing and answers nothing, and
 // all a page can do is say so and let the person start again. The front page's own sheet (index.html wireSignIn) says the same words.
 
-export const SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
+export const SAY = { account: 'Reading your wallet…', switch: 'Switch account in your wallet.', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
 export const STILL = 'Still waiting. Open your wallet to answer.';
 export const LOST = 'Nothing in your wallet? Cancel, then press again. If it keeps happening, reload this page.';
 export const STILL_MS = 10e3, LOST_MS = 25e3;
 
 // the words for a step the sign-in reports ({ of: 2 } on a first sign-in, which asks twice)
-export const stepWords = (x, info) => (SAY[x] ? `${SAY[x]}${info?.of === 2 ? ` Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : null);
+const short = (a) => (a ? `${String(a).slice(0, 6)}…${String(a).slice(-4)}` : '');
+// `switch`: the wallet is on another account (`have`) than the one this Tacit wallet was opened with (`want`). The sign-in waits and goes on by itself.
+export const stepWords = (x, info) => (x === 'switch' && info?.want
+  ? `Switch your wallet to ${short(info.want)}: this Tacit wallet was opened with it. Your wallet is on ${short(info.have)} now. This goes on by itself once it is switched.`
+  : SAY[x] ? `${SAY[x]}${info?.of === 2 ? ` Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : null);
 
 // `say(text)` shows a line. text(t) shows one and starts the clock again; step(x, info) shows a step's words; stop() ends it.
 export function waitSay(say, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let first = null, second = null, over = false;
   const clear = () => { clearTimer(first); clearTimer(second); };
-  const text = (t) => {
+  // `untimed`: a line that waits on the person, not on a wallet that may have stopped answering (the account to switch to): it stays up
+  const text = (t, { untimed = false } = {}) => {
     if (over) return;
     clear();
     say(t);
-    first = setTimer(() => { say(STILL); second = setTimer(() => say(LOST), LOST_MS - STILL_MS); }, STILL_MS);
+    if (!untimed) first = setTimer(() => { say(STILL); second = setTimer(() => say(LOST), LOST_MS - STILL_MS); }, STILL_MS);
   };
-  return { text, step: (x, info) => { const w = stepWords(x, info); if (w) text(w); }, stop: () => { over = true; clear(); } };
+  return { text, step: (x, info) => { const w = stepWords(x, info); if (w) text(w, { untimed: x === 'switch' }); }, stop: () => { over = true; clear(); } };
 }
 
 // The line in a sheet: a <p> holding the words and a Cancel link that calls `cancel`. → { text, step, stop, el }

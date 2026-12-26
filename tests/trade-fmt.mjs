@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// dapp/trade/fmt.js gives exactly what the toLocaleString calls it replaces gave, over a spread of values (the cached formatters are the point: a
-// render of the order book formats thousands of numbers), and dapp/btc-book.js's own formatters were made once without changing a character.
+// dapp/trade/fmt.js gives exactly what the toLocaleString calls it replaces gave, over a spread of values (a render of the order book formats thousands
+// of numbers, and the first use of Intl alone is slow), and so do dapp/btc-book.js's own formatters.
 import assert from 'node:assert';
 import { grp, sig, group, satsFmt, day, zone } from '../dapp/trade/fmt.js';
 import { fmtUnit, fmtSats, fmtAmount } from '../dapp/btc-book.js';
@@ -32,12 +32,33 @@ for (const v of [0, 1.5, 150.4, 2099993.7, null, NaN]) assert.equal(fmtSats(v), 
 assert.equal(fmtAmount(1234567890123n, 8), '12,345.67890123'); assert.equal(fmtAmount(-5n, 0), '-5'); assert.equal(fmtAmount(10n ** 20n, 8, 2), '1,000,000,000,000');
 ok('btc-book\'s fmtUnit, fmtSats and fmtAmount give what they gave');
 
+// the same over many more numbers, ties and edges included, against Intl formatters made once
+{
+  const made = new Map(), intl = (x, o) => { const k = JSON.stringify(o); if (!made.has(k)) made.set(k, new Intl.NumberFormat('en-US', o)); return made.get(k).format(x); };
+  const many = [-0, NaN, Infinity, -Infinity, 1e21, 1.2345e21, 5e-324, 1.7976931348623157e308, 1e-7, 1.5e-7, 9.995e-5, 0.995, 0.99995, 99.995, 999.995, 999999.5, 0.1 + 0.2, -0.001, -1234.565];
+  for (let i = 0; i < 6000; i++) { const m = Math.random(), x = m * 10 ** (Math.floor(Math.random() * 28) - 14); many.push(x, -x, (Math.floor(m * 1e5) + 0.5) / 10 ** Math.floor(Math.random() * 6)); }
+  for (const x of many) {
+    for (const max of [0, 1, 2, 4]) assert.equal(grp(x, max), intl(x, { maximumFractionDigits: max }), `grp(${x}, ${max})`);
+    assert.equal(group(x), intl(x, {}), `group(${x})`);
+    if (!(x >= 1)) assert.equal(sig(x), intl(x, { maximumSignificantDigits: 3, maximumFractionDigits: 20 }), `sig(${x})`);
+    if (x > 0 && x < 1e15) { assert.equal(satsFmt(x), refSats(x), `satsFmt(${x})`); assert.equal(fmtUnit(x), refUnit(x), `fmtUnit(${x})`); }
+  }
+  ok(`${many.length} random numbers, ties and edges are written as Intl writes them`);
+}
+// and with no Intl at all: the first of these in a page would read the locale's data, tens of milliseconds of a phone's first draw
+{
+  const { NumberFormat, DateTimeFormat } = Intl, local = Number.prototype.toLocaleString;
+  Intl.NumberFormat = Intl.DateTimeFormat = class { constructor() { throw new Error('Intl was asked'); } }; Number.prototype.toLocaleString = () => { throw new Error('Intl was asked'); };
+  try { for (const v of values) { grp(v, 4); sig(v); group(v); satsFmt(v); fmtUnit(v); fmtSats(v); } day(1700000000); fmtAmount(12345678901n, 8); zone(new Date(1700000000e3)); } finally { Object.assign(Intl, { NumberFormat, DateTimeFormat }); Number.prototype.toLocaleString = local; }
+  ok('and none of them asks Intl (the time zone\'s name only the first time)');
+}
+
 // speed: the reason for the change
 const N = 20000, t0 = performance.now();
 for (let i = 0; i < N; i++) grp(i * 1.37, 2), satsFmt(i * 3.1);
 const fast = performance.now() - t0, t1 = performance.now();
 for (let i = 0; i < N; i++) refGrp(i * 1.37, 2), refSats(i * 3.1);
 const slow = performance.now() - t1;
-assert.ok(fast * 3 < slow, `cached ${fast.toFixed(1)} ms against ${slow.toFixed(1)} ms for ${N * 2} numbers`);
+assert.ok(fast * 3 < slow, `${fast.toFixed(1)} ms against ${slow.toFixed(1)} ms for ${N * 2} numbers`);
 ok(`${N * 2} numbers format ${(slow / fast).toFixed(0)}x faster (${fast.toFixed(0)} ms against ${slow.toFixed(0)} ms)`);
 console.log(`\n${n} trade-fmt checks passed`);

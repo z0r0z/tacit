@@ -78,7 +78,7 @@ export function dayHistory({ dayRowsFor, budgetFor, capFor, ledgerFor, groupsFor
     if (settled) final.set(day, by);
     return by;
   };
-  return (address, { fromDay, throughDay, lastSettledDay }) => {
+  const history = (address, { fromDay, throughDay, lastSettledDay }) => {
     const a = address.toLowerCase(), days = [];
     let resplit = 0n;
     for (let day = fromDay; day <= throughDay; day++) {
@@ -93,4 +93,25 @@ export function dayHistory({ dayRowsFor, budgetFor, capFor, ledgerFor, groupsFor
       days: days.reverse().map((d) => ({ day: d.day, points: d.points, raw: d.raw, factor: d.factor, tacWei: d.settled && !reconciled ? null : d.wei.toString(), settled: d.settled })),
     };
   };
+  // Splits the settled days that are not kept yet, one at a time with `pause()` between them, so that the first request after a start does not split
+  // them all in one go: on the first season's service that was every settled day read and split without a pause, 34 s in which nothing else was
+  // answered (2026-12-25). Callers at the same time share one pass. What `history` answers is the same with or without it: it only finds the days kept.
+  let warming = null;
+  history.warm = ({ fromDay, throughDay, lastSettledDay }, pause = () => new Promise((resolve) => setImmediate(resolve))) => {
+    const through = Math.min(throughDay, lastSettledDay);
+    const missing = () => { for (let day = fromDay; day <= through; day++) if (!final.has(day)) return day; return null; };
+    if (missing() === null) return Promise.resolve();
+    if (!warming) {
+      warming = (async () => {
+        for (let day = missing(); day !== null; day = missing()) {
+          split(day, true);
+          await pause();
+        }
+      })().finally(() => { warming = null; });
+      return warming;
+    }
+    // a pass is under way, for a range that may end before this one: wait for it, then take what is still missing
+    return warming.then(() => history.warm({ fromDay, throughDay, lastSettledDay }, pause), () => history.warm({ fromDay, throughDay, lastSettledDay }, pause));
+  };
+  return history;
 }

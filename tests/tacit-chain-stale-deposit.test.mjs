@@ -68,7 +68,7 @@ async function read(list, states, { inbox = null } = {}) {
     hopsWaiting: async () => [],
   };
   mine.p = Promise.resolve(c);
-  const { chainKeptRead } = run(readSrc, { CH: mine, E10: 10n ** 10n, hxPathPaint() {}, dashSoon() {} }, 'chainKeptRead');
+  const { chainKeptRead } = run(readSrc, { CH: mine, S: { address: null }, E10: 10n ** 10n, hxPathPaint() {}, dashSoon() {} }, 'chainKeptRead');
   return { out: await chainKeptRead(c), forgot };
 }
 const entry = (id, amount, extra = {}) => ({ id, deposit: { amount, shares: '1' }, at: 1, inbox: '0x1d674a1d5ec50cd0d82bc4028b6e219c7f0f2f8f', ...extra });

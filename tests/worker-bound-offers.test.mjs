@@ -100,6 +100,7 @@ await refused('an atomic-intent (TAC) bid', offerOf(), { bid: 'aa'.repeat(16) },
   ok(lf.json.count === 1 && lf.json.offers[0].id === id2 && lf.json.offers[0].reveal_txid === rt, '?status=filled lists the bid\'s fills with their reveal (how the owner finds what it bought)');
   const cancel = await call(env, 'DELETE', `/assets/${ASSET}/bound-offers/${id}?network=${NET}`, { sig: await sign(wbo.boundOfferCancelMsg(NET, ASSET, id), SELLER) });
   ok(cancel.status === 200 && (await call(env, 'GET', `/assets/${ASSET}/bound-offers?network=${NET}`)).json.count === 0, 'the seller cancels its own offer, and the list is empty');
+  ok((await posted(offerOf())).status === 409 && (await call(env, 'GET', `/assets/${ASSET}/bound-offers?network=${NET}`)).json.count === 0, 'posting a cancelled offer again leaves it cancelled');
 }
 
 // a self-take bid: registered with no encrypted key (the signed record names 32 zero bytes in its place), offers go into it as into any
@@ -131,6 +132,10 @@ await refused('an atomic-intent (TAC) bid', offerOf(), { bid: 'aa'.repeat(16) },
   await fill(p2.json.id, '65'.repeat(32));
   b = await env.REGISTRY_KV.get(`wtbid:${NET}:${h160(OWNER_PUB)}:${SID}`, 'json');
   ok(b.filled_base === '800' && b.status === 'filled', 'and a bid filled in full is closed');
+  await env.REGISTRY_KV.put(`wtbid:${NET}:${h160(OWNER_PUB)}:${SID}`, JSON.stringify({ ...b, created_at: 1 }));
+  const r3 = await reg({ self_take: true, auth_sig: await sign(regMsg('00'.repeat(32)), OWNER) });
+  b = await env.REGISTRY_KV.get(`wtbid:${NET}:${h160(OWNER_PUB)}:${SID}`, 'json');
+  ok(r3.status === 200 && b.filled_base === '800' && b.status === 'filled' && b.created_at === 1, 'registering the same bid again keeps its count');
   const wb = await env.REGISTRY_KV.get(`wtbid:${NET}:${h160(OWNER_PUB)}:${BID_ID}`, 'json');
   ok(wb.filled_base === '0', 'a watchtower bid\'s count is left to the watchtower');
 }

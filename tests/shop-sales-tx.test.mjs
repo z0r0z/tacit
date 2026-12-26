@@ -33,7 +33,7 @@ test('each sale keeps its transaction hash, compact (64 hex, no 0x), and the buy
   const rows = JSON.parse(kv.m.get('shop:sales'));
   assert.equal(rows[0].length, 9);
   assert.equal(rows[0][8], txh(5).slice(2));
-  assert.deepEqual(JSON.parse(kv.m.get('shop:sales:state')), { block: 197, v: VERSION });
+  assert.deepEqual(JSON.parse(kv.m.get('shop:sales:state')), { block: 197, v: VERSION, shop: SHOP });   // the state says which shops its block covers
   for (const blob of [kv.m.get('shop:sales'), JSON.stringify(await s.view()), JSON.stringify(await s.rows()), JSON.stringify(await s.ofCard(ZOMBI, 7))]) {
     assert.ok(!/abab/i.test(blob), 'no buyer / recipient');
     assert.ok(!/shielded|recipient|buyer/i.test(blob));

@@ -32,7 +32,7 @@ const dated = async (a, at, priv = PRIV) => ({ ...(await undated(a)), at, sig2: 
 
 const dir = mkdtempSync(join(tmpdir(), 'tacit-keyrec-'));
 const PORT = 19700 + Math.floor(Math.random() * 90), LEADER = `http://127.0.0.1:${PORT}`;
-const start = () => spawn(BIN, ['serve', '1', `${BLOCKS}@127.0.0.1:${PORT}`], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, TACIT_NODE_DIRECTORY: join(dir, 'directory.txt') } });
+const start = () => spawn(BIN, ['serve', '1', `${BLOCKS}@127.0.0.1:${PORT}`], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, TACIT_NODE_LOOPBACK_ADMIN: '1', TACIT_NODE_DIRECTORY: join(dir, 'directory.txt') } });
 const up = async () => { for (let i = 0; i < 60; i++) { try { await fetch(LEADER + '/state'); return; } catch { await new Promise((r) => setTimeout(r, 300)); } } throw new Error('the node did not start'); };
 const api = async (method, path, body) => { const r = await fetch(LEADER + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { ok: r.ok, ...(await r.json()) }; };
 const post = (b) => api('POST', '/address', b);

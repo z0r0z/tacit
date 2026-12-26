@@ -300,12 +300,13 @@
  {
   "q": "What can I actually do with TAC?",
   "src": "TAC.md",
-  "a": "TAC makes private payments on Bitcoin and on the Tacit chain on Ethereum, pays for gas on a public swap or pool entry instead of ETH, pays people who prove for the network, works as collateral to borrow TACD (a dollar) or TACE (ether) while you keep the TAC, lowers your relayed exit fee, boosts your points, and gives you a vote. You can also deposit it into Starfish, where it sits in its own pool.",
+  "a": "TAC makes private payments on Bitcoin and on the Tacit chain on Ethereum, pays for gas on a public swap or pool entry instead of ETH, pays people who prove for the network, lowers your relayed exit fee, boosts your points, and gives you a vote. You can also deposit it into Starfish, where it sits in its own pool. TAC is also the collateral for the TACD (a dollar) and TACE (ether) vaults. The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw.",
   "facts": [
    "Private payments, on Bitcoin and on Ethereum",
    "Pays for gas",
    "Pays for proofs",
-   "Borrow TACD (a dollar) or TACE (ether) against TAC",
+   "TAC is the collateral for the TACD (a dollar) and TACE (ether) vaults",
+   "The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw",
    "Cheaper exits",
    "Boosted points",
    "A vote"
@@ -323,12 +324,16 @@
  },
  {
   "q": "Can I borrow against my TAC without selling it?",
-  "src": "TAC.md",
-  "a": "Yes. You can borrow TACD (a dollar) or TACE (ether) against TAC and keep the TAC: there is no interest, one fee when you borrow, and prices move slowly. The fee goes to the reserve.",
+  "src": [
+   "TAC.md",
+   "README.md"
+  ],
+  "a": "No. The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw. If you already have a TACD (a dollar) or TACE (ether) loan against TAC, repay it, add TAC to keep it safe, or withdraw at tacit.finance/vault. Borrowing cUSD against cBTC, which you mint by locking Bitcoin, is separate and stays live.",
   "facts": [
-   "no interest, one fee when you borrow",
-   "prices that move slowly",
-   "The fee goes to the reserve"
+   "The TAC vaults are paused in the app. V2 is coming. You can still repay, add TAC to a vault you have, and withdraw",
+   "tacit.finance/vault",
+   "Borrow cUSD against cBTC collateral",
+   "Mint cBTC against reflected BTC locks"
   ]
  },
  {

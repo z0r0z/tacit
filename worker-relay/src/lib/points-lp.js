@@ -111,17 +111,25 @@ const ZERO = '0x0000000000000000000000000000000000000000';
 // { ts, from, to, value }, oldest first, every one up to the end of the day; `from` the zero address is a mint and `to` it a burn).
 // An address that held shares at the start and was never touched held them all day; one that first received them in the day held
 // nothing at the start, so its lowest is nothing. Transfers at the very start of the day count as in it.
-export function dayMinimums(events, dayStart, dayEnd) {
+export function dayMinimums(events, dayStart, dayEnd, { batch = false } = {}) {
   const bal = new Map(), min = new Map();
   let started = false;
   const start = () => { for (const [a, b] of bal) if (b > 0n) min.set(a, b); started = true; };
+  const lower = (a) => { const b = bal.get(a), m = min.has(a) ? min.get(a) : 0n; min.set(a, b < m ? b : m); };
+  // `batch`: what happens in one block (one time) counts as one moment, so a stake that is a transfer and a staked-event in the same transaction
+  // cannot show a dip between its two halves. Off by default: a pool with no farm reads every transfer as its own moment.
+  let pending = new Set(), pendingTs = null;
+  const flush = () => { if (started) for (const a of pending) lower(a); pending = new Set(); };
   for (const e of events) {
     if (e.ts >= dayEnd) break;
+    if (batch && pendingTs !== null && e.ts !== pendingTs) flush();
     if (!started && e.ts >= dayStart) start();
     if (e.from !== ZERO) bal.set(e.from, (bal.get(e.from) ?? 0n) - e.value);
     if (e.to !== ZERO) bal.set(e.to, (bal.get(e.to) ?? 0n) + e.value);
-    if (started) for (const a of [e.from, e.to]) if (a !== ZERO) { const b = bal.get(a), m = min.has(a) ? min.get(a) : 0n; min.set(a, b < m ? b : m); }
+    if (batch) { for (const a of [e.from, e.to]) if (a !== ZERO) pending.add(a); pendingTs = e.ts; }
+    else if (started) for (const a of [e.from, e.to]) if (a !== ZERO) lower(a);
   }
+  if (batch) flush();
   if (!started) start();
   return min;
 }

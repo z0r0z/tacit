@@ -37,7 +37,7 @@ const relayTake = makeServiceGateway({ secret: relayKey, serve: relayServe, json
 const walletGw = makeRpcGateway({ secret: rpcKey, nodes: nodesOf('{"1":["https://upstream.test"]}'), forwarders: ['198.51.100.7'],
   fetchImpl: async (url, init) => { const b = JSON.parse(init.body); seen.walletCalls.push(b.method); if (seen.throttled) return new Response('{"error":"rate limited"}', { status: 429 }); return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result: b.method === 'eth_getBalance' ? '0x10' : '0x1000' })); } });
 
-let walletUp = true, relayUp = true;
+let walletUp = true, relayUp = true, gwNow = walletGw;
 const synth = (init, run) => {
   const bytes = Buffer.from(init.body);
   const req = Readable.from([bytes]); req.method = 'POST'; req.url = '/sealed'; req.headers = { 'content-length': String(bytes.length), 'x-forwarded-for': '198.51.100.7' }; req.socket = { remoteAddress: '198.51.100.7' };
@@ -50,7 +50,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u === 'https://f1.test/f/k') { if (!relayUp) throw new Error('connection refused'); seen.envelopes.k++; return synth(init, (rq, rs) => relayTake(rq, rs)); }
-  if (u === 'https://f1.test/f/r') { if (!walletUp) throw new Error('connection refused'); seen.envelopes.r++; return synth(init, (rq, rs) => walletGw.handler(rq, rs)); }
+  if (u === 'https://f1.test/f/r') { if (!walletUp) throw new Error('connection refused'); seen.envelopes.r++; return synth(init, (rq, rs) => gwNow.handler(rq, rs)); }
   if (u.startsWith('https://node.test')) { seen.node++; const b = JSON.parse(init.body); const one = (c) => ({ jsonrpc: '2.0', id: c.id, result: '0xd1' }); return new Response(JSON.stringify(Array.isArray(b) ? b.map(one) : one(b))); }
   throw new Error(`unexpected fetch ${u}`);
 };
@@ -163,6 +163,31 @@ await check('a "no" sends nothing and fails, and is not asked again while the ro
   walletUp = true; clock += 61_000;
   assert.equal((await bf('https://public.pimlico.io/v2/1/rpc', { method: 'POST', body })).status, 200, 'and the road carries it when it is back');
   assert.deepEqual(direct, []);
+});
+
+// The pages that compare answers (dapp/starfish/wallet/starfish-v2-wallet.js `readEach`, `txStatus`): their three readers, cut from the pages' own source, over a gateway of three nodes.
+await check('three readers with a voice each are answered by three nodes, and one that answers otherwise is one of three', async () => {
+  const asked = [], odd = 'https://a.test';
+  const gw = makeRpcGateway({ secret: rpcKey, nodes: nodesOf('{"1":["https://a.test","https://b.test","https://c.test"]}'), forwarders: ['198.51.100.7'], historySeed: null,
+    fetchImpl: async (url, init) => { asked.push(url); const b = JSON.parse(init.body); return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, result: url === odd ? '0xbad' : '0x600d' })); } });
+  gwNow = gw;
+  try {
+    for (const page of ['starfish/wallet/page.js', 'starfish/card.js', 'spx/read-worker.js', 'spx/tide.js']) {
+      asked.length = 0;
+      const made = /\beach = (URLS\.map\(.*?\}\)\)\))[;,]/.exec(readFileSync(new URL(`../dapp/${page}`, import.meta.url), 'utf8'))?.[1];
+      assert.ok(made, `${page}: its readers`);
+      const each = new Function('URLS', 'jsonRpc', 'jr', 'walletRpcFetch', `return ${made}`)(['https://x.test', 'https://y.test', 'https://z.test'], jsonRpc, { jsonRpc }, walletRpcFetch);
+      const got = await Promise.all(each.map((r) => r('eth_call', [{ to: '0x' + 'aa'.repeat(20), data: '0x' }, 'latest'])));
+      assert.deepEqual([...asked].sort(), ['https://a.test', 'https://b.test', 'https://c.test'], page);
+      assert.deepEqual(got, ['0xbad', '0x600d', '0x600d'], page);
+    }
+  } finally { gwNow = walletGw; }
+});
+
+await check('a voice the gateway has no node for is no answer, and nothing is asked in the open', async () => {
+  reset();
+  await assert.rejects(jsonRpc([NODE], walletRpcFetch(1, { voice: 2 }))('eth_getBalance', ['0xaa', 'latest']), /no node answered/);
+  assert.equal(seen.node, 0);
 });
 
 globalThis.fetch = realFetch;

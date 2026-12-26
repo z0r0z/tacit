@@ -35,7 +35,7 @@ const pool = makePlantPool({ sample: () => scan.sample(), source: (c, f) => scan
 scan = makeScanFeed({ repo, ref: 'main', inbox: P.inbox, results: P.results, resultsEveryMs: 60000, cursorFile: P.cursor, refreshMs: 1e9, lenses: true, examBook: book, pool, rand });
 const checkFeed = makeCheckFeed({ source: scan.source, sample: scan.sample, inbox: P.inbox, checks: votes, exam: book, pool, examEvery: 4, rand });
 pool.fill(20);
-const L = makeLeases({ ledger: P.ledger, scan, check: checkFeed, checkShare: 0.5, rand, scanPerHour: 100000, waitMs: 10, points: { answer: 1, canary: 1, scan: 1, check: 1 }, clientMaxPerDay: 30, payable: (kind, ctx) => book.payable(kind, ctx.node) });
+const L = makeLeases({ ledger: P.ledger, scan, check: checkFeed, checkShare: 0.5, rand, scanPerHour: 100000, waitMs: 10, points: { answer: 1, canary: 1, scan: 1, check: 1 }, clientMaxPerDay: 30, payable: (kind, ctx) => book.payable(kind, ctx.node) || ctx.tier === 'big' });   // (the bigger machines count as having a record)
 
 const machines = Array.from({ length: 20 }, (_, k) => ({ miner: '0x' + String(k).padStart(2, '0').repeat(20), ip: `10.0.0.${k + 1}`, hw: { ram: k % 2 ? 64 : 16, vram: k % 2 ? 24 : 6, cores: 8, os: 'linux', arch: 'x64' }, model: k % 3 ? 'qwen3.5-4b' : 'gemma-3-4b' }));
 // a scout files a finding now and then (a comparison it would flip), so the inbox grows while the gateway runs, as it does with a community

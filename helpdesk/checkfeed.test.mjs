@@ -256,6 +256,15 @@ const mkFeed = (o = {}) => makeCheckFeed({ source: () => SRC, sample: () => ({ f
   const s = feed.summary();
   check('the summary counts findings the same way', s.findings.confirmed === 1);
 }
+// --- one client, one say
+{
+  put(F.inbox, [find({ id: 'C9', node: 'nodeP', miner: '0xaa', client: 'c1' })]);
+  put(F.checks, [vote('C9', 'nodeQ', 'real', { client: 'c1' }), vote('C9', 'nodeR', 'real', { client: 'c2' }), vote('C9', 'nodeS', 'real', { client: 'c2' })]);
+  const feed = mkFeed({ examEvery: 0 }), d = feed.decision('C9');
+  check('the proposer\'s client has no vote, and another client has one', d.n === 1 && d.yes === 1 && d.state === 'pending');
+  check('neither is asked again', (await feed.next({ node: 'nodeT', client: 'c1' })) === null && (await feed.next({ node: 'nodeT', client: 'c2' })) === null);
+  check('a third client is', (await feed.next({ node: 'nodeT', client: 'c3' }))?.meta.fid === 'C9');
+}
 // --- invalid replies are said, and the summary shows accuracy on true and on false claims
 {
   const lines = []; const feed = mkFeed({ say: (m) => lines.push(m) });

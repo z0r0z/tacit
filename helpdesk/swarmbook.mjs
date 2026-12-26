@@ -36,12 +36,13 @@ const parse = (txt) => txt.split('\n').filter(Boolean).map((l) => { try { return
 const sigOf = (file) => { if (!file || !existsSync(file)) return '0'; const st = statSync(file); return `${st.size}:${st.mtimeMs}`; };
 const short = (a) => (/^0x[0-9a-fA-F]{40}$/.test(String(a)) ? `${a.slice(0, 8)}…${a.slice(-4)}`.toLowerCase() : '?');
 
-export function makeExamBook({ file, keep = 100_000, window = 200, lensWindow = 100, scoutWindow = 40, minExam = 6, scoutProbation = 20 }) {
-  let sig = null, lines = 0, version = 0, sum, skeptic, scout, byMiner, byLens;
-  const reset = () => { sum = emptySummary(); skeptic = new Map(); scout = new Map(); byMiner = new Map(); byLens = new Map(); lines = 0; };
+export function makeExamBook({ file, keep = 100_000, window = 200, lensWindow = 100, scoutWindow = 40, minExam = 6, verdictWindow = 20, minVerdicts = 5 }) {
+  let sig = null, lines = 0, version = 0, sum, skeptic, scout, byMiner, byLens, verdicts;
+  const reset = () => { sum = emptySummary(); skeptic = new Map(); scout = new Map(); byMiner = new Map(); byLens = new Map(); verdicts = new Map(); lines = 0; };
   const push = (map, k, v, n) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); if (a.length > n) a.shift(); };
   function take(r) {
     examAdd(sum, r); lines++;
+    if (r.role === 'skeptic' && r.node && r.outcome !== 'invalid') push(verdicts, r.node, r.outcome !== 'unsure', verdictWindow);   // whether an answer gave a verdict at all
     const graded = r.role === 'skeptic' ? r.outcome === 'right' || r.outcome === 'wrong' : r.role === 'scout' && ['restored', 'near', 'miss'].includes(r.outcome);
     if (!graded) return;
     const ok = r.role === 'skeptic' ? r.outcome === 'right' : r.outcome !== 'miss';
@@ -91,12 +92,12 @@ export function makeExamBook({ file, keep = 100_000, window = 200, lensWindow = 
       },
     };
   }
-  // Whether review work of this kind earns points for this machine: a skeptic whose recent answers are at chance or worse does not; nor a scout that has found none
-  // of its last scoutProbation planted bugs or more. A machine without that much on record is paid.
+  // Whether review work of this kind earns points for this machine, which it does once its record shows the work: a skeptic with enough graded answers, more of
+  // them right than wrong, that still mostly picks a side (at least minVerdicts of its last verdictWindow); a scout that has found a planted bug among its recent ones.
   function payable(kind, node) {
     if (!node) return true;
-    if (kind === 'check') { const w = skill().get(node); return w === undefined || w > 0; }
-    if (kind === 'scan') { sync(); const a = scout.get(node) || []; return a.length < scoutProbation || a.some(Boolean); }
+    if (kind === 'check') { if (!(skill().get(node) > 0)) return false; const a = verdicts.get(node) || []; return a.length < verdictWindow || a.filter(Boolean).length >= minVerdicts; }
+    if (kind === 'scan') { sync(); return (scout.get(node) || []).some(Boolean); }
     return true;
   }
   // each address's recent record, for the public stats: skeptic answers right of graded, planted bugs found of graded; the busiest first

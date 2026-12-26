@@ -49,6 +49,10 @@ const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 
 // The most all the bumps of a lock may pay: 1% of the amount, or more for a small amount (up to `lockBumpMaxSats` and `lockBumpShareBps` of it), never past what its change holds
+// The phases in which a swap seen from this side is over: nothing steps it, counts it or holds its notes. Said here, once; readers import it, and tests/flow-states.mjs
+// (the map is docs/STATE-MACHINES.md) holds the few that cannot. A new phase goes there too, and the test then names every place that does not know it.
+export const BL_ENDED = ['done', 'refunded', 'counter-took', 'aborted'];
+
 export function lockBumpCap(amount, changeValue, policy = {}) {
   const a = Number(amount), pct = Math.floor((a * (policy.lockBumpMaxBps ?? 100)) / 10000);
   const small = Math.min(policy.lockBumpMaxSats ?? 1500, Math.floor((a * (policy.lockBumpShareBps ?? 600)) / 10000));

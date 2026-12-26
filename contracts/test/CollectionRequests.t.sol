@@ -230,6 +230,15 @@ contract CollectionRequestsTest is Test {
         assertEq(tac.balanceOf(bob), 10_000e18); assertEq(_pending(), 0);
     }
 
+    function test_a_request_naming_a_max_fee() public {
+        vm.prank(alice);
+        vm.expectRevert(CollectionRequests.BadFee.selector);
+        req.request(address(nft), "", FEE - 1);
+        vm.prank(alice);
+        req.request(address(nft), "", FEE);
+        assertEq(_pending(), FEE);
+    }
+
     function test_the_fee_has_bounds() public {
         uint256 max = req.MAX_FEE();
         vm.startPrank(owner);

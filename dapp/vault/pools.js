@@ -97,7 +97,8 @@ export function reopenSteps(m, pool, factory, plan, from) {
   return steps;
 }
 
-export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthOf, symOf, connect, txLink, onChange }) {
+// `paused`: nothing goes into a market from here (no liquidity added, no pool created, no market reopened); a holder's own liquidity can still be withdrawn
+export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthOf, symOf, connect, txLink, onChange, paused = false }) {
   // `add`: whether the add-liquidity form is open, null until the holder opens or closes it (until then a market not yet open, a holder's own
   // liquidity or an amount typed opens it)
   const P = { by: {}, busy: false, key: null, sel: {}, side: 's', text: { s: '', q: '' }, shape: '', msg: '', reading: {}, failed: false, camp: null, campAt: 0, campFor: null, add: null, rm: null };
@@ -287,7 +288,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
           : '<div class="kv"><span>Opens at</span><b class="num" id="pl-px"></b></div><div class="kv"><span>Range</span><b class="num" id="pl-range"></b></div>'}
           </div>
         <div class="reward" id="pl-reward" hidden><p class="rwd-h">Earn TAC here</p><div class="kv" id="pl-kb" hidden><span>Opening bonus</span><b id="pl-bonus"></b></div><div class="kv" id="pl-ke" hidden><span>Daily rewards</span><b id="pl-earn"></b></div><div class="kv" id="pl-km" hidden><span>Earned so far</span><b class="num" id="pl-got"></b></div></div>
-        <details class="pl-add" id="pl-add"${showAdd ? ' open' : ''}><summary>Add liquidity</summary>
+        ${paused ? `<p class="note" id="pl-paused">Adding liquidity is paused. V2 is coming.${st.mine > 0n ? ' You can still withdraw yours.' : ''}</p>` : ''}
+        <details class="pl-add" id="pl-add"${showAdd ? ' open' : ''}${paused ? ' hidden' : ''}><summary>Add liquidity</summary>
         <div id="pl-in">
         <div class="lbl"><span>${esc(sym)}</span><button class="linkbtn" id="pl-bs" type="button"></button></div>
         <div class="amt"><input id="pl-s" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(sym)} to add"><span class="u">${ico(sym.toLowerCase())}${esc(sym)}</span></div>
@@ -317,7 +319,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       const r = bit(row); if (!r) continue;
       r.hidden = html == null; if (html != null) setText(cell, html);
     }
-    const block = bit('#pl-reward'); if (block) block.hidden = camp.bonus == null && camp.earn == null;
+    const block = bit('#pl-reward'); if (block) block.hidden = paused || (camp.bonus == null && camp.earn == null);
     drawRm(st);
     setText('#pl-bs', st.balS == null ? '' : `Balance ${esc(sFmt(st.balS, 4))} · Max`);
     setText('#pl-bq', st.balQ == null ? '' : `Balance ${esc(qFmt(m, st.balQ, 4))} · Max`);
@@ -459,6 +461,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
   };
 
   async function act() {
+    if (paused) return;
     if (!W.account) { connect(); return; }
     const key = P.key, from = W.account, pick = P.sel[key], shown = { ...P.text }, side = P.side;
     await guard(async () => {

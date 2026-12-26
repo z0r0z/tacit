@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Tacit V2 docs: Starfish (snapshot)</title>
+<style>
+:root {
+  --paper: #E6E6E4; --card: #F1F1EF; --ink: #17181B; --mute: #55565B;
+  --hair: rgba(23,24,27,.11); --hair-2: rgba(23,24,27,.24); --kem: #3F6B5A; --orange: #f7931a; --clay: #9a5a2a;
+  --tint-1: #eee9df; --tint-2: #e5ebe5; --tint-3: #e8e7ee; --tint-4: #e4eaee; --tint-5: #eee6e6;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', Georgia, serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #131417; --card: #1A1B1F; --ink: #E4E4E1; --mute: #A3A4AA; --hair: rgba(228,228,225,.10); --hair-2: rgba(228,228,225,.24); --kem: #8FC2AC; --clay: #e5a072;
+    --tint-1: #24221e; --tint-2: #1c2723; --tint-3: #21222a; --tint-4: #1b2328; --tint-5: #261f1f; color-scheme: dark; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .star *, .star { animation: none !important; } }
+body { margin: 0; min-width: 320px; background: var(--paper); color: var(--ink); font: 15px/1.65 var(--mono); letter-spacing: -.01em;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px; }
+a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+code { font: inherit; font-size: .94em; padding: 1px 5px; border-radius: 4px; background: var(--hair); overflow-wrap: anywhere; }
+.skip { position: absolute; left: 12px; top: -48px; padding: 8px 14px; background: var(--ink); color: var(--paper); border-radius: 999px; font-size: 12px; z-index: 2; }
+.skip:focus { top: 12px; }
+.shell { width: min(1180px, calc(100% - 48px)); margin: 0 auto; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0 0; }
+.brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+.brand svg { width: 30px; height: 30px; flex: none; }
+.brand b { font: italic 400 32px/1 var(--serif); }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+.pill { padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border-radius: 999px; text-decoration: none; white-space: nowrap; }
+.pill:hover { opacity: .85; }
+.hero { padding: 64px 0 48px; }
+.hero-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px 64px; }
+.eyebrow, .label { margin: 0 0 14px; color: var(--kem); font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+h1, h2, h3 { margin: 0; font-weight: 400; }
+h1 { max-width: 16ch; font: 400 clamp(40px, 6.2vw, 80px)/1.02 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+h1 em { font-style: italic; }
+.lede { max-width: 58ch; margin: 22px 0 0; color: var(--mute); font-size: 15px; line-height: 1.7; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 36px 0 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.facts div { padding: 16px 20px 0 0; min-width: 0; }
+.facts div + div { padding-left: 20px; border-left: 1px solid var(--hair); }
+.facts dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.facts dd { margin: 4px 0 0; font: 400 clamp(19px, 1.8vw, 24px)/1.2 var(--serif); overflow-wrap: anywhere; }
+.facts dd small { display: block; margin-top: 4px; font: 12px/1.5 var(--mono); color: var(--mute); }
+.layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 64px; align-items: start; padding: 28px 0 80px; border-top: 1px solid var(--hair); }
+.toc { position: sticky; top: 24px; padding-top: 6px; }
+.toc p { margin: 0 0 10px; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: t -1; }
+.toc li { counter-increment: t; margin: 0; font-size: inherit; }
+.toc a { display: flex; gap: 10px; padding: 5px 0; color: var(--mute); font-size: 12.5px; text-decoration: none; }
+.toc a::before { content: counter(t, decimal-leading-zero); min-width: 2ch; color: var(--kem); font-size: 11px; padding-top: 1px; }
+.toc li:first-child a::before { content: '\2192'; }
+.toc a:hover { color: var(--ink); }
+.content { min-width: 0; }
+section { scroll-margin-top: 20px; padding: 40px 0 52px; }
+section + section { border-top: 1px solid var(--hair); }
+h2 { margin-bottom: 14px; font: 400 clamp(32px, 4vw, 50px)/1.05 var(--serif); letter-spacing: -.015em; text-wrap: balance; }
+h3 { margin-bottom: 8px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+p { margin: 0 0 16px; }
+.intro { max-width: 70ch; color: var(--mute); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+.card { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.card:nth-child(6n + 2) { background: var(--tint-1); } .card:nth-child(6n + 3) { background: var(--tint-2); } .card:nth-child(6n + 4) { background: var(--tint-3); }
+.card:nth-child(6n + 5) { background: var(--tint-4); } .card:nth-child(6n) { background: var(--tint-5); }
+.card p { margin: 0; color: var(--mute); font-size: 13px; }
+.flow { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 26px 0 0; padding: 0; counter-reset: s; border-top: 1px solid var(--hair-2); }
+.flow li { counter-increment: s; margin: 0; padding: 16px 18px 4px 0; min-width: 0; color: var(--ink); font-size: inherit; }
+.flow li + li { padding-left: 18px; border-left: 1px solid var(--hair); }
+.flow li::before { content: counter(s, decimal-leading-zero); display: block; margin-bottom: 12px; color: var(--clay); font-size: 12px; }
+.flow p { margin: 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
+.tablewrap { margin-top: 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); overflow: hidden; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+caption { text-align: left; padding: 14px 20px 0; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+th, td { padding: 12px 20px; text-align: left; vertical-align: top; border-top: 1px solid var(--hair); }
+thead th { border-top: 0; padding-top: 14px; color: var(--mute); font-size: 11px; font-weight: 400; letter-spacing: .12em; text-transform: uppercase; }
+tbody th { font-weight: 600; white-space: nowrap; }
+td { color: var(--mute); }
+td.v { color: var(--ink); font-variant-numeric: tabular-nums; }
+.addr { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; word-break: break-all; }
+.aside { color: var(--mute); }
+.xl { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; }
+.xl a { color: var(--kem); }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+.panel { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.panel.live { box-shadow: inset 0 3px 0 var(--kem); }
+.panel.next { box-shadow: inset 0 3px 0 var(--orange); }
+ul { margin: 10px 0 0; padding-left: 18px; }
+li { margin: 7px 0; color: var(--mute); font-size: 13px; }
+.panel li::marker { color: var(--kem); }
+.shelf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 28px; margin-top: 26px; align-items: start; }
+.shelfcol { display: grid; gap: 30px; align-content: start; min-width: 0; }
+.shelfgroup h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 500; }
+.links { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.links a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hair); font-size: 13px; text-decoration: none; }
+.tally { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 26px 0 6px; padding: 0; border-top: 1px solid var(--hair-2); }
+.tally div { padding: 14px 16px 0 0; min-width: 0; }
+.tally div + div { padding-left: 16px; border-left: 1px solid var(--hair); }
+.tally dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.tally dd { margin: 4px 0 0; font: 400 clamp(22px, 2.2vw, 30px)/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.tally dd small { display: block; margin-top: 6px; font: 11px/1.45 var(--mono); color: var(--mute); }
+.tally.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+td.n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.more { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 20px 0 0; font-size: 13px; }
+.more a { text-decoration: none; color: var(--kem); }
+.more a::after { content: ' \2197'; }
+.more a:hover { text-decoration: underline; }
+.links a::after { content: '\2197'; color: var(--kem); }
+.links a:hover { color: var(--kem); }
+.fine { margin-top: 20px; color: var(--mute); font-size: 12px; }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding: 24px 0 40px; border-top: 1px solid var(--hair); color: var(--mute); font-size: 12px; }
+footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
+@media (max-width: 1000px) {
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts div:nth-child(3) { padding-left: 0; border-left: 0; }
+  .facts div:nth-child(n + 3) { margin-top: 16px; border-top: 1px solid var(--hair); }
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally, .tally.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally div, .tally div + div { padding: 12px 12px 10px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
+  .flow li, .flow li + li { padding: 14px 18px 12px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
+  .flow li:nth-child(even) { padding-left: 18px; border-left: 1px solid var(--hair); }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .toc { position: static; padding: 4px 0 8px; }
+  .toc ol { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .toc a { white-space: nowrap; padding: 5px 12px; border: 1px solid var(--hair-2); border-radius: 999px; }
+@media (max-width: 640px) {
+  .shell { width: calc(100% - 32px); }
+  .top { padding-top: 16px; }
+  .brand b { font-size: 28px; }
+  .hero { padding: 40px 0 32px; }
+  .hero-row { grid-template-columns: minmax(0, 1fr); }
+  .grid, .split, .shelf { grid-template-columns: minmax(0, 1fr); }
+  .stack td.n { text-align: left; }
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .flow li, .flow li + li, .flow li:nth-child(even) { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 8px; padding: 14px 0; border-left: 0; }
+  .flow li::before { grid-row: 1 / 3; margin: 1px 0 0; }
+  section { padding: 32px 0 40px; }
+  .card, .panel { padding: 18px; }
+  th, td { padding: 11px 14px; }
+  tbody th { white-space: normal; }
+  caption { padding: 12px 14px 0; }
+  .stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stack tr { display: block; padding: 10px 14px; border-top: 1px solid var(--hair); }
+  .stack tbody tr:first-child { border-top: 0; }
+  .stack th, .stack td { display: block; padding: 2px 0; border: 0; }
+  .stack td[data-k]::before { content: attr(data-k) ': '; color: var(--mute); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+pre { margin: 22px 0; padding: 16px 20px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); overflow-x: auto; font-size: 12.5px; line-height: 1.65; }
+pre code { padding: 0; background: none; overflow-wrap: normal; }
+.shelf + .intro { margin-top: 26px; }
+</style>
+<style>
+.snap { margin: 0 auto; max-width: 1180px; padding: 20px 20px 0; }
+.snap .box { border: 1px solid var(--hair-2); border-radius: 14px; background: var(--card); padding: 16px 20px; color: var(--mute); font-size: 13px; }
+.snap h1 { font: 400 28px/1.15 var(--serif); margin: 0 0 8px; color: var(--ink); max-width: none; }
+.snap p { margin: 6px 0; }
+.snap ul { margin: 8px 0 0; padding-left: 18px; }
+.snap code { word-break: break-all; }
+.part { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+.part + .part { border-top: 2px solid var(--hair-2); margin-top: 40px; padding-top: 24px; }
+</style>
+</head>
+<body>
+<div class="shell">
+<aside class="snap"><div class="box">
+<h1>Tacit V2 Starfish docs: a copy stored on Ethereum</h1>
+<p>This page is a snapshot of the Starfish beta docs, including the section For researchers, kept as an ERC-8244 page so it can be read without tacit.finance. It has three parts: <a href="#part-docs">the docs</a> (<a href="#researchers">For researchers</a> is in it), <a href="#part-how">how it works</a> and <a href="#part-privacy">privacy</a>.</p>
+<p>It loads nothing: no script, no font, no image. Its links go to tacit.finance, GitHub and IPFS; they are plain links to pages that may have changed since. The numbers, hashes and addresses written on this page are those of the snapshot. If this page and the code disagree, the code is right.</p>
+<p>The pages it was made from, by SHA-256 of each file in the repository <code>z0r0z/tacit</code>:</p>
+<ul><li><code>dapp/starfish/docs/index.html</code> <code>a23598f302ae248732aba513064ac8f1253f923d720da57f4f78e3215fa5a9d8</code></li><li><code>dapp/starfish/docs/how-it-works/index.html</code> <code>635d93f4e515f893125230123191e3da8f034b2ea0d02570900abea3a373709f</code></li><li><code>dapp/starfish/docs/privacy/index.html</code> <code>2ebbad6321df1edd911af3153ac88bf6a4f3635c1b27e0544e60e0ce4e4f58f9</code></li></ul>
+<p>The tooling that built it, and how to check it against the contract that stores it, is in <code>build/starfish-docs-onchain/README.md</code> of the same repository.</p>
+</div></aside>
+<main id="main">
+<section class="part" id="part-docs" aria-label="Docs and For researchers">
+
+    <div class="hero">
+      <div class="hero-row"><div class="hero-copy">
+      <p class="eyebrow">Tacit Starfish beta docs</p>
+      <h1>Private money on <em>Ethereum</em>.</h1>
+      <p class="lede">Deposit ETH, TAC, DAI or wstETH, pay privately and withdraw to any address. Blocks usually land 5 to 20 minutes apart. This page covers how it works; to try it, open the <a href="https://tacit.finance/starfish/wallet/">wallet</a>.</p>
+      </div></div>
+      <dl class="facts">
+        <div><dt>Network</dt><dd>Ethereum mainnet<small>chain contract TacitBlocksV2</small></dd></div>
+        <div><dt>Deployed</dt><dd>Beta, 16 Dec 2026<small>block 26645808</small></dd></div>
+        <div><dt>Alpha</dt><dd>Since 10 Dec 2026<small><a href="https://tacit.finance/starfish/?alpha#sf-tracker">stats</a> and <a href="https://tacit.finance/starfish/wallet/?net=alpha">exits</a></small></dd></div>
+        <div><dt>Proofs per block</dt><dd>Two, both required<small>Ziren (hash-based) and SP1</small></dd></div>
+      </dl>
+    </div>
+    <div class="layout">
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#part-how">New here? Start here</a></li>
+          <li><a href="#glance">At a glance</a></li>
+          <li><a href="#flow">How a payment moves</a></li>
+          <li><a href="#leaders">Who lands a block</a></li>
+          <li><a href="#privacy">What is visible</a></li>
+          <li><a href="#exits">Your exits</a></li>
+          <li><a href="#contract">What the contract enforces</a></li>
+          <li><a href="#params">Parameters</a></li>
+          <li><a href="#contracts">Deployed contracts</a></li>
+          <li><a href="#checked">How it is checked</a></li>
+          <li><a href="#status">What is live</a></li>
+          <li><a href="#source">Read the source</a></li>
+          <li><a href="#researchers">For researchers</a></li>
+          <li><a href="#run-it-yourself">Run it yourself</a></li>
+        </ol>
+      </nav>
+      <div class="content">
+        <section id="glance" aria-labelledby="h-glance">
+          <p class="label">01 / Overview</p>
+          <h2 id="h-glance">What Starfish is.</h2>
+          <p class="intro">Tacit V2 is a private chain that settles on Ethereum. Your balance is held in private notes and your wallet spends them. A leader batches spends into a block, and the Ethereum contract accepts the block only if its proofs check out.</p>
+          <div class="grid">
+            <article class="card"><h3>Your balance earns</h3><p>ETH, TAC, DAI and wstETH each have their own pool, backed by what was deposited. There is no lending. Each spend's base fee stays in the pool and exits charge 10 bps, which the pool keeps too, so a share is worth more as the chain is used. Any fee above the base is a tip, paid to the address the leader names in the block (the pool keeps it if none is named).</p></article>
+            <article class="card"><h3>Private notes</h3><p>A spend takes two notes and makes two new ones, in one asset. Commitments and nullifiers stop double-spends without revealing the owner, the amount or which notes are linked. The recipient gets the details in an encrypted memo. Every memo is 1,152 bytes.</p></article>
+            <article class="card"><h3>Quantum resistant</h3><p>Every block carries a hash-based STARK proof, which uses no elliptic curves and has no known quantum attack. Memos pair ML-KEM-768 with secp256k1, so reading one takes breaking both. That protects them from harvest-now-decrypt-later.</p></article>
+            <article class="card"><h3>Two proofs per block</h3><p>Each block is proved twice, once with Ziren (hash-based) and once with SP1. The contract needs both while both are active. A quantum computer that breaks SP1's elliptic-curve proof would still have to get past Ziren.</p></article>
+            <article class="card"><h3>Upgrades by moving</h3><p>The contract can't be upgraded in place. Instead a chain can retire once to a successor with new cryptography. You move your notes over in one spend; the chain shows only each move's item and each asset's total. Exits stay open and the history stays on Ethereum.</p></article>
+            <article class="card"><h3>You can always leave</h3><p>If a leader ignores you, you can post your withdrawal to Ethereum yourself. If the chain stops altogether, anyone can freeze it once a posted withdrawal is 30 days overdue, and everyone can then withdraw their notes directly from the contract. See <a href="#exits">your exits</a>.</p></article>
+          </div>
+        </section>
+        <section id="flow" aria-labelledby="h-flow">
+          <p class="label">02 / Payments</p>
+          <h2 id="h-flow">How a payment moves.</h2>
+          <p class="intro">From deposit to a landed block, in five steps. Blocks usually land 5 to 20 minutes apart.</p>
+          <ol class="flow">
+            <li><h3>Deposit</h3><p>You send assets to the contract and your wallet gets a private note for them.</p></li>
+            <li><h3>Spend</h3><p>Your wallet proves you own the notes, makes the new ones and encrypts a memo for the recipient.</p></li>
+            <li><h3>Batch</h3><p>The leader puts spends, deposits, queued entries and exits into one block.</p></li>
+            <li><h3>Prove</h3><p>Ziren and SP1 each prove the block. For Ziren the block is first proven inside a zero-knowledge wrap, and only a small final proof of that is posted: zero knowledge inside, plain outside.</p></li>
+            <li><h3>Land</h3><p>The Ziren proof settles on Ethereum in two transactions. Then <code>land</code> checks both proofs and updates the roots and pools.</p></li>
+          </ol>
+        </section>
+        <section id="leaders" aria-labelledby="h-leaders">
+          <p class="label">03 / Leaders</p>
+          <h2 id="h-leaders">Who lands a block.</h2>
+          <p class="intro">The Turns contract names the leader in turn. That leader goes first after each block, and if it doesn't deliver, anyone can.</p>
+          <div class="split">
+            <div class="panel"><h3>In turn</h3><ul><li>For 20 minutes after each landing (the chain's <code>WINDOW</code>), only the leader in turn may land the next block.</li><li>The leader picks the address that receives the tips above the base fee.</li><li>A block must land within an hour of its timestamp, so it can't be held back and landed late.</li></ul></div>
+            <div class="panel"><h3>Open to anyone</h3><ul><li>Once 20 minutes pass with no new block, anyone may land one.</li><li>If a queued entry has waited its forced delay plus that window, anyone may land a block that includes it, even during the leader's turn.</li><li>Every block needs both proofs, whoever lands it.</li></ul></div>
+          </div>
+        </section>
+        <section id="privacy" aria-labelledby="h-privacy">
+          <p class="label">04 / Privacy</p>
+          <h2 id="h-privacy">What is visible.</h2>
+          <p class="intro">Payments inside Starfish are private. Deposits and withdrawals happen on Ethereum, so they are public. What is hidden, what is public and what a machine has checked is on the <a href="#part-privacy">privacy page</a>.</p>
+          <div class="tablewrap">
+            <table>
+              <caption>Who sees what</caption>
+              <thead><tr><th scope="col">Kind</th><th scope="col">What it covers</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Private</th><td>Amounts, owners, and which notes a spend connects. Recipient details travel in encrypted memos.</td></tr>
+                <tr><th scope="row">Public</th><td>Deposits, exits, pool totals, commitments, nullifiers, list hashes and the other public words needed to verify a block.</td></tr>
+                <tr><th scope="row">The prover</th><td>Whoever proves a block can tell which nullifiers, outputs, deposit and exit came from the same spend. The published lists don't show this.</td></tr>
+                <tr><th scope="row">Forced entries</th><td>A spend you post to Ethereum yourself is fully public and linked to the address that posts it.</td></tr>
+                <tr><th scope="row">Cryptography</th><td>Privacy rests on hash-based proofs and ML-KEM-768 memos. SP1's Groth16 / BN254 proof, wallet sign-in, exodus payouts and box signatures use classical curves. Forging a block takes both proofs, so a quantum computer alone can't do it.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="exits" aria-labelledby="h-exits">
+          <p class="label">05 / Withdrawals</p>
+          <h2 id="h-exits">How to get your money out.</h2>
+          <p class="intro">Most of the time you just withdraw from the wallet. The other paths are there if a leader won't include you or the chain stops.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>Ways out of the chain</caption>
+              <thead><tr><th scope="col">Path</th><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Exit</th><td data-k="when">In any block</td><td data-k="what">Withdraw to any Ethereum address. 10 bps stays in the pool. The block pays it out as it lands. A payout that fails (an ETH receiver that needs more than 10,000 gas, or a token that refuses the transfer) is credited to that address instead, and anyone can send it on with <code>withdraw</code>.</td></tr>
+                <tr><th scope="row">Forced spend</th><td data-k="when">Due 1 hour after posting</td><td data-k="what">Post the spend to the contract yourself (<code>force</code>) with an ETH escrow of at least <code>forceFeeNow()</code> (0.001 ETH, rising with the base fee to 0.01 ETH at most). Once it is due, every block must read the due entries in queue order, all of them or at least four, and takes in each valid spend. If a leader leaves it out, anyone may land a block that reads it. The escrow goes to the address the block names for its tips, or to the lander if it names none, whether or not your spend is valid. A block may pass due entries over unread only when nothing has landed for 7 days (the wait doubles in a repeated run) and the first unread entry has been due all that time. A passed-over entry loses its place and its escrow, so post it again, and after such a block none is owed for a day.</td></tr>
+                <tr><th scope="row">Deposit reclaim</th><td data-k="when">7 days after depositing</td><td data-k="what">If no block has picked up your deposit, anyone can send it back to its refund address (<code>reclaim</code>). It can go back before then, at once, when no block could take it in (the pool's rate moved so it no longer buys its shares, its asset's cap has no room, or the chain is frozen). It stays while a forced spend queued to take it in is still unread.</td></tr>
+                <tr><th scope="row">Exodus</th><td data-k="when">30 days overdue, at the earliest</td><td data-k="what">Anyone may freeze the chain once a queued entry that no block has read is 30 days past due and either nothing has landed for 8 days or the entry's extra wait is over: none for an entry posted to an empty queue, and behind unread entries at most the time to read them at 192 a day, never more than 335 days. Blocks that pass entries over unread can also open the freeze. A chain with no unread entry queued never freezes. Each note can then be withdrawn on its own, with no proof system (<code>commit</code>, then <code>bind</code> an hour later, then <code>exit</code> a day after that). Pending deposits can then be reclaimed at once, and the escrow on entries no block read goes back to whoever posted them (<code>refundForced</code>, then <code>withdraw</code>).</td></tr>
+                <tr><th scope="row">Move to a new chain</th><td data-k="when">After a retirement</td><td data-k="what">Deposits stop, and blocks and exits keep going. You move your notes over with a spend that publishes only each move's item and the new chain's total per asset.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="contract" aria-labelledby="h-contract">
+          <p class="label">06 / The contract</p>
+          <h2 id="h-contract">What the contract enforces.</h2>
+          <p class="intro">TacitBlocksV2 holds every deposited token and pays every exit. It has a fixed set of verifiers and it can't be upgraded.</p>
+          <div class="split">
+            <div class="panel"><h3>What it does</h3><ul><li>Keeps four asset pools, the note roots, the nullifier state, the forced queue and the current block digest.</li><li>Requires every verifier not dropped to accept each landed block.</li><li>Enforces per-asset caps, share accounting, deposits, exits, and the timing windows for forced entries and reclaim.</li><li>Runs the freeze, commit, bind and exit steps of the exodus.</li><li>Can retire once. Deposits stop, blocks and exits keep going.</li></ul></div>
+            <div class="panel"><h3>What governance can and cannot do</h3><ul><li>Governance is the ops multisig. There is no owner and no upgrade path.</li><li>It can set the caps, retire the chain once and switch TAC once. The switch takes effect at once: TAC is then paid in a new token, and the old TAC stays in the chain.</li><li>It can schedule or cancel dropping a verifier, with 7 days' notice, and anyone can make the drop once it is due. The hash-based Ziren verifier can go only from a retired chain that has landed nothing for 8 days or more while a queued entry sat due and unread. One verifier always stays.</li><li>It can't add a verifier. Apart from the TAC switch, it can't move funds or change what a block may do or what an exit pays.</li><li>Caps only limit deposits. Exits, moves and reclaims are unaffected, and after a freeze governance has no say over the exodus.</li></ul></div>
+          </div>
+        </section>
+        <section id="params" aria-labelledby="h-params">
+          <p class="label">07 / Reference</p>
+          <h2 id="h-params">Parameters.</h2>
+          <p class="intro">These are fixed in the contract and the block program, except the caps, which governance sets. The <a href="https://tacit.finance/starfish/">tracker</a> shows the live values.</p>
+          <div class="tablewrap">
+            <table>
+              <caption>TacitBlocksV2 and the block program</caption>
+              <thead><tr><th scope="col">Parameter</th><th scope="col">Value</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Assets</th><td class="v">ETH, TAC, DAI, wstETH</td></tr>
+                <tr><th scope="row">Deposit caps</th><td class="v">Per asset, shown live on the <a href="https://tacit.finance/starfish/">Starfish page</a>. Caps never limit withdrawals.</td></tr>
+                <tr><th scope="row">Exit fee</th><td class="v">10 bps, kept by the pool</td></tr>
+                <tr><th scope="row">Base spend fee</th><td class="v">0.00001 ETH, 0.01 TAC, 0.02 DAI, 0.00001 wstETH <span class="aside">(on a spend of notes, kept by the pool; anything above it is the tip, and a deposit alone has no base fee)</span></td></tr>
+                <tr><th scope="row">Spend shape</th><td class="v">2 inputs, 2 outputs, one asset</td></tr>
+                <tr><th scope="row">Memo size</th><td class="v">1,152 bytes</td></tr>
+                <tr><th scope="row">Note tree</th><td class="v">depth 32, up to 2<sup>32</sup> notes</td></tr>
+                <tr><th scope="row">Proof legs</th><td class="v">2: Ziren (hash-based STARK) and SP1</td></tr>
+                <tr><th scope="row">Hashes</th><td class="v">Poseidon2 for notes, nullifiers and the note tree; SHA-256 for the sorted nullifier tree</td></tr>
+                <tr><th scope="row">Gas per block</th><td class="v">18.4M to 19.0M over three transactions <span class="aside">(about 18M to settle the Ziren proof in two, 0.45M to 1.06M for <code>land</code>; measured on mainnet, paid by the leader whatever the block holds)</span></td></tr>
+                <tr><th scope="row">Leader window</th><td class="v">20 minutes after each landing</td></tr>
+                <tr><th scope="row">Block time</th><td class="v">within the hour before its landing</td></tr>
+                <tr><th scope="row">Forced delay</th><td class="v">1 hour</td></tr>
+                <tr><th scope="row">Deposit reclaim</th><td class="v">after 7 days, or at once when no block could take the deposit in</td></tr>
+                <tr><th scope="row">Verifier drop notice</th><td class="v">7 days</td></tr>
+                <tr><th scope="row">Exodus</th><td class="v">30 days overdue, and either nothing landed for 8 days or the entry's extra wait (up to 335 days) is over <span class="aside">(see the ways out above)</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="contracts" aria-labelledby="h-contracts">
+          <p class="label">08 / On Ethereum</p>
+          <h2 id="h-contracts">Deployed contracts.</h2>
+          <p class="intro">Every Starfish contract below is verified on Sourcify.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>Ethereum mainnet</caption>
+              <thead><tr><th scope="col">Contract</th><th scope="col">Role</th><th scope="col">Address</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">TacitBlocksV2</th><td data-k="role">The chain: blocks, deposits, exits</td><td><span class="addr">0x000000000000001a8f86d612db457d7c0252a282</span><span class="xl"><a href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282#code" rel="noopener noreferrer" aria-label="TacitBlocksV2 on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000000001a8f86d612db457d7c0252a282" rel="noopener noreferrer" aria-label="TacitBlocksV2 source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Turns</th><td data-k="role">Who may land a block, and when</td><td><span class="addr">0x000000000001c30175a9c8d3f72cd1b756fcd312</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001c30175a9c8d3f72cd1b756fcd312#code" rel="noopener noreferrer" aria-label="Turns on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001c30175a9c8d3f72cd1b756fcd312" rel="noopener noreferrer" aria-label="Turns source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Boxes</th><td data-k="role">Deposit boxes</td><td><span class="addr">0x0000000000004a589ba6e2eda4b4f4909bba600c</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000004a589ba6e2eda4b4f4909bba600c#code" rel="noopener noreferrer" aria-label="Boxes on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000004a589ba6e2eda4b4f4909bba600c" rel="noopener noreferrer" aria-label="Boxes source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Zap</th><td data-k="role">One-step deposit</td><td><span class="addr">0x0000000000005d6d505cda49ff6c6b2fa23c3632</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000005d6d505cda49ff6c6b2fa23c3632#code" rel="noopener noreferrer" aria-label="Zap on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000005d6d505cda49ff6c6b2fa23c3632" rel="noopener noreferrer" aria-label="Zap source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Calls</th><td data-k="role">Exit and call</td><td><span class="addr">0x000000000001d6c63b3b5a3013ab50215c407afb</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001d6c63b3b5a3013ab50215c407afb#code" rel="noopener noreferrer" aria-label="Calls on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001d6c63b3b5a3013ab50215c407afb" rel="noopener noreferrer" aria-label="Calls source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Lens</th><td data-k="role">Read-only checks</td><td><span class="addr">0x0000000000013d13b17f26ed92c1a145c047ef05</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000013d13b17f26ed92c1a145c047ef05#code" rel="noopener noreferrer" aria-label="Lens on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000013d13b17f26ed92c1a145c047ef05" rel="noopener noreferrer" aria-label="Lens source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Ziren leg</th><td data-k="role">Hash-based proof check</td><td><span class="addr">0x0000000000005e0ddc8e5d477bcda62e21b5f1fc</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000005e0ddc8e5d477bcda62e21b5f1fc#code" rel="noopener noreferrer" aria-label="Ziren leg on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000005e0ddc8e5d477bcda62e21b5f1fc" rel="noopener noreferrer" aria-label="Ziren leg source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Ziren verifier</th><td data-k="role">Checks the Ziren proof</td><td><span class="addr">0x000000000001a133bb85ca514d60ef5a62acbeea</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001a133bb85ca514d60ef5a62acbeea#code" rel="noopener noreferrer" aria-label="Ziren verifier on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001a133bb85ca514d60ef5a62acbeea" rel="noopener noreferrer" aria-label="Ziren verifier source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SP1 leg</th><td data-k="role">Second proof check</td><td><span class="addr">0x000000000000d3a9d3c6ca12d444d32e4e42681b</span><span class="xl"><a href="https://etherscan.io/address/0x000000000000d3a9d3c6ca12d444d32e4e42681b#code" rel="noopener noreferrer" aria-label="SP1 leg on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000000d3a9d3c6ca12d444d32e4e42681b" rel="noopener noreferrer" aria-label="SP1 leg source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SP1 verifier</th><td data-k="role">Checks the SP1 proof</td><td><span class="addr">0x000000000000fa120efbce808fb2e21a1fba21f6</span><span class="xl"><a href="https://etherscan.io/address/0x000000000000fa120efbce808fb2e21a1fba21f6#code" rel="noopener noreferrer" aria-label="SP1 verifier on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000000fa120efbce808fb2e21a1fba21f6" rel="noopener noreferrer" aria-label="SP1 verifier source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Hasher</th><td data-k="role">Hash the exodus uses</td><td><span class="addr">0x000000000000d60948f04bae9eef705346924947</span><span class="xl"><a href="https://etherscan.io/address/0x000000000000d60948f04bae9eef705346924947#code" rel="noopener noreferrer" aria-label="Hasher on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000000d60948f04bae9eef705346924947" rel="noopener noreferrer" aria-label="Hasher source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Governance</th><td data-k="role">Ops multisig</td><td><span class="addr">0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2</span><span class="xl"><a href="https://etherscan.io/address/0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2#code" rel="noopener noreferrer" aria-label="Governance on Etherscan">Etherscan</a></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="checked" aria-labelledby="h-checked">
+          <p class="label">09 / Verification</p>
+          <h2 id="h-checked">How it is checked.</h2>
+          <p class="intro">We wrote machine-checked Lean proofs about models of the block program and the contract. We also ran symbolic checks and fuzzing on the compiled contract, and planted bugs to make sure the tests catch them. Every external state-changing function of the core contract (17 of 17) and of the seats contract (9 of 9) has its Lean model and theorems in a function-by-function map. Each report states its scope. The results below are for the beta contract deployed on 16 December (block 26,645,808).</p>
+          <dl class="tally">
+            <div><dt>Lean theorems</dt><dd>1,263<small>kernel-checked, no <code>sorry</code></small></dd></div>
+            <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
+            <div><dt>Symbolic checks</dt><dd>28 / 28<small>Halmos, on the compiled contract</small></dd></div>
+            <div><dt>Fuzzed calls</dt><dd>12,000,000<small>calls on the chain contract, attacker picks every proof answer</small></dd></div>
+            <div><dt>Contract mutants</dt><dd>129 / 129<small>planted bugs, all caught</small></dd></div>
+          </dl>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>What the 1,263 Lean theorems cover</caption>
+              <thead><tr><th scope="col">Area</th><th scope="col">Theorems</th><th scope="col">What is shown</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">271</td><td>Deposit cost, refunds, fees, tips and exits add up; every asset stays solvent over any sequence of contract calls; exodus payouts stay within what is held; forced-entry escrow, stake claims and the house transfer.</td></tr>
+                <tr><th scope="row">What a block may do</th><td data-k="theorems" class="n">117</td><td>Spend order, cap and conflict rejection, queue order, the checks made before a proof is verified, a block's effects and the encoding of its 18 public words.</td></tr>
+                <tr><th scope="row">Block words and records</th><td data-k="theorems" class="n">116</td><td>How the block program builds the bytes the contract reads and hashes: words, fixed-width records, hash domains, tagged hashes and list digests, and that the 18-word statement binds its seven lists.</td></tr>
+                <tr><th scope="row">Landing and liveness</th><td data-k="theorems" class="n">62</td><td>Settlement clears before it advances, rolls back on failure and refuses replays; under stated fairness premises, a block that can land eventually does.</td></tr>
+                <tr><th scope="row">Governance and payout helpers</th><td data-k="theorems" class="n">127</td><td>Who may call <code>setCaps</code> and <code>retire</code>, the cap history and a deposit's cap check, the verifier drop path, and how a failed payout is credited, never counted as paid.</td></tr>
+                <tr><th scope="row">Seats and the leader draw</th><td data-k="theorems" class="n">98</td><td>Joining and leaving a seat, the leader draw over the seat table, and what <code>turn</code> may write. The hash and <code>prevrandao</code> are parameters of the model, so it makes no claim about the draw's randomness.</td></tr>
+                <tr><th scope="row">Trees and openings</th><td data-k="theorems" class="n">88</td><td>Note-tree and nullifier-tree updates keep their invariants; an accepted opening is genuine or exhibits a hash collision.</td></tr>
+                <tr><th scope="row">Spend relation and encoding</th><td data-k="theorems" class="n">152</td><td>Value balance and range checks of the spend constraints; byte codecs that round-trip and parse one way only.</td></tr>
+                <tr><th scope="row">Parameter arithmetic</th><td data-k="theorems" class="n">214</td><td>The arithmetic behind the proof systems' parameters: query counts, folding and list-decoding bounds.</td></tr>
+                <tr><th scope="row">Memos and bookkeeping</th><td data-k="theorems" class="n">18</td><td>The memo encoding is unambiguous; query-budget accounting.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="split">
+            <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed by hand from the Rust block program or the Solidity contract, with line references. For pricing (156,751 comparisons with no mismatch), statements, nullifiers, codecs, spend layout and block selection, differential tests also run the real code against the model. The newest models (block words and records, governance and seats: 341 theorems) rest on the transcription and the source hash alone; their differential tests are listed as remaining work.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
+            <div class="panel"><h3>Scope</h3><ul><li>The proofs and test suites are for the beta contracts deployed on 16 December, at the commits pinned in the Lean source lock.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Quantum security is in the <a href="https://github.com/z0r0z/tacit/blob/main/docs/QUANTUM-STATUS.md">quantum status note</a>.</li></ul></div>
+          </div>
+          <p class="fine">Privacy: hiding lemmas for the spend proof and the block wrap, 333 declarations in a separate Lean package, not part of the 1,263. It checks a model, not the running system; its scope is on the <a href="#part-privacy">privacy page</a>.</p>
+          <p class="fine">Outside review: JadeWard, an independent security reviewer, reviewed the contracts, the block program, the spend relation, the leader and the Ziren verifier leg in five reviews, December 8 to 17. The summary and the last report are under <a href="#researchers">For researchers</a>.</p>
+          <p class="more"><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,263 theorems</a></p>
+        </section>
+        <section id="status" aria-labelledby="h-status">
+          <p class="label">10 / Status</p>
+          <h2 id="h-status">What is live.</h2>
+          <div class="split">
+            <div class="panel live"><h3>Live on Ethereum</h3><ul><li>TacitBlocksV2 at <code>0x000000000000001a8f86d612db457d7c0252a282</code>, deployed in block <code>26645808</code>.</li><li>Every block is checked by both the Ziren and SP1 verifiers.</li><li>Independently reviewed: five reviews by JadeWard, December 8 to 17. <a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf">Summary (PDF)</a>.</li><li>The <a href="https://tacit.finance/starfish/">tracker</a> shows blocks, spends, pools and yield, read straight from the chain.</li></ul></div>
+            <div class="panel next"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Bigger blocks, with more spends per proof on larger proving machines.</li><li>More of the code covered by formal proofs, and continued public review.</li></ul></div>
+          </div>
+        </section>
+        <section id="source" aria-labelledby="h-source">
+          <p class="label">11 / Source</p>
+          <h2 id="h-source">Read the source.</h2>
+          <p class="intro">Specs and code are in the public repo, on <code>main</code>. If this page and the code disagree, the code is right. Reviews, proofs and rebuild instructions are under <a href="#researchers">For researchers</a>.</p>
+          <div class="shelf">
+            <div class="shelfgroup"><h3>Start here</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/V2-START-HERE.md">Map of every V2 document</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/TacitV2.md">Tacit V2 in brief</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/V2-README.md">The complete guide</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Specification and code</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/TACITBLOCKS-V2.md">TacitBlocks V2 specification</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/src/TacitBlocksV2.sol">TacitBlocksV2.sol, the chain contract</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/block">Block program</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/spend">Spend relation</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/wallet">Wallet core</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/programs/pins.json">Deployed program pins</a></li>
+            </ul></div>
+          </div>
+        </section>
+        <section id="researchers" aria-labelledby="h-researchers">
+          <p class="label">12 / Researchers</p>
+          <h2 id="h-researchers">Rebuild what runs on chain.</h2>
+          <p class="intro">Compare the rebuilt Ziren program key with the release pin and check the deployed contracts against the source. Rebuild the verifier from the sample proof or make your own proof, then compare the runtime code hash with the one on Ethereum. The formal-verification results can be re-run from the same repository. JadeWard conducted five independent reviews from December 8 to 17.</p>
+          <dl class="tally">
+            <div><dt>Independent reviews</dt><dd>5<small>JadeWard, December 8 to 17; no Critical or High finding open at the last review of each part</small></dd></div>
+            <div><dt>Lean theorems</dt><dd>1,263<small>each with a plain-English statement and a pinned source link</small></dd></div>
+            <div><dt>Functions mapped</dt><dd>26 of 26<small>external state-changing functions, 17 core and 9 seats, each with a Lean model and theorems</small></dd></div>
+            <div><dt>Privacy package</dt><dd>333<small>declarations in a separate Lean package; it checks a model and says what it leaves out</small></dd></div>
+            <div><dt>CI re-run</dt><dd>&lt; 5 min<small>the Lean check, on a public GitHub workflow</small></dd></div>
+          </dl>
+          <div class="shelf">
+            <div class="shelfcol">
+            <div class="shelfgroup"><h3>Independent review</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf">Summary of the five reviews and of what is deployed (PDF)</a></li>
+              <li><a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Beta-Pre-Deploy-Review.pdf">Pre-Deploy Review of the beta (PDF)</a></li>
+              <li><a href="https://github.com/z0r0z/starfish-beta/tree/main/review/jadeward">The reviewers' tests, patches and commands to reproduce them</a></li>
+              <li><a href="https://github.com/z0r0z/starfish-beta/">starfish-beta: the beta source as deployed</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Security notes</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/V2-AUDIT-GUIDE.md">Audit guide</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/SOUNDNESS.md">What breaks if one part fails</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/QUANTUM-STATUS.md">Quantum status</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Reproduce the beta</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md">Step-by-step guide</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/programs/pins.json">Pinned hashes and keys</a></li>
+              <li><a href="https://github.com/z0r0z/Ziren/tree/starfish-beta"><span>Ziren fork, tag <code>starfish-beta</code> (commit <code>9dad0989</code>)</span></a></li>
+              <li><a href="https://github.com/z0r0z/OPSuccinct/tree/starfish-beta"><span>Ziren prover generator, tag <code>starfish-beta</code></span></a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/programs/ziren-beta-proof">A real Ziren proof to rebuild the verifier from</a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682">IPFS backup of the sources, sample proof and Lean proofs (manifest)</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/starfish-beta-fv-2026-12-20/contracts/starfish/fv/lean"><span>Lean state pinned at tag <code>starfish-beta-fv-2026-12-20</code></span></a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#6-the-sp1-side">Starfish SP1 guest build</a></li>
+            </ul></div>
+            </div>
+            <div class="shelfcol">
+            <div class="shelfgroup"><h3>Check the Lean proofs</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/CONTRACT.md">Function-by-function map: each contract function, its Lean model and its theorems</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,263 theorems, each with a plain-English statement and a pinned source link</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/AXIOMS.md">Axioms and named premises</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/LIMITATIONS.md">What the Lean proofs do not cover</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result and its scope</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#7-the-formal-verification-results">Re-run the formal verification (Lean, Halmos, fuzzing, mutation testing)</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean.yml">The Lean CI workflow</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Reproduce the app (one file)</h3><ul class="links">
+              <li><a href="https://tacit.finance/starfish/app/">The app as one file: download, hash and how to rebuild it</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/63d9458b34f9a78a9575c81967f7e90aeb5d1e08/build/tacit-v2-dapp"><span>Build source at commit <code>63d9458b</code></span></a></li>
+              <li><a href="https://tacit.finance/starfish/app/SHA256SUMS"><span>SHA-256 of the file <code>e2610441ae56…43e088</code>: the same bytes on Node 20, 22 and 24</span></a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP"><span>IPFS pin of the same file (<code>QmW9bzoyQEfq…</code>)</span></a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/build/tacit-v2-dapp/README.md">What the file contacts, how it keeps data and how to rebuild it</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Check the privacy package</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md">Package README: theorems and status tables</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#6-not-covered">What it does not cover</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#10-how-to-try-to-break-it">How to try to break it</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#8-the-privacy-check-lean">Re-run the privacy check (Lean)</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean-privacy.yml">The privacy CI workflow</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#5-how-the-lean-model-is-tied-to-the-rust-code">How the model is tied to the code</a></li>
+            </ul></div>
+            </div>
+          </div>
+          <p class="fine">The reviews are time-boxed and each names its commit. Together they cover the contracts, the block program, the spend relation, the leader and the Ziren verifier leg. The leader has changed since its last review. The web app and the hiding property of the proofs were not part of them; what we have checked about privacy, and what it leaves out, is on the <a href="#part-privacy">privacy page</a>.</p>
+        </section>
+        <section id="run-it-yourself" aria-labelledby="h-run-it-yourself">
+          <p class="label">13 / Run it yourself</p>
+          <h2 id="h-run-it-yourself">Use your own copy of the app.</h2>
+          <p class="intro">The Starfish beta app is also one file. It holds its own code, proof program and fonts and loads no other script, so you can keep a copy, check its hash and open it from your own disk or your own server instead of trusting a site to serve it each time. It reads Ethereum through endpoints you choose and sends spends to leaders you choose.</p>
+          <div class="shelf">
+            <div class="shelfgroup"><h3>Get and check the file</h3><ul class="links">
+              <li><a href="https://tacit.finance/starfish/app/">Download page, with the file's hash and how to check it</a></li>
+              <li><a href="https://tacit.finance/starfish/app/tacit-v2.html">tacit-v2.html</a></li>
+              <li><a href="https://tacit.finance/starfish/app/SHA256SUMS">SHA256SUMS: the hash of that file</a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP"><span>The same file in IPFS (CID <code>QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP</code>)</span></a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Guides</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/STARFISH-SELF-HOST.md">Self-host guide: from disk, on localhost, on IPFS, your own node and leader</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/build/tacit-v2-dapp/README.md">The build: what the file contacts, how it keeps data, how to rebuild it</a></li>
+            </ul></div>
+          </div>
+          <p class="fine">Rebuild it and get the same file: <code>git checkout 63d9458b34f9a78a9575c81967f7e90aeb5d1e08</code>, then <code>npm ci</code> and <code>node build/tacit-v2-dapp/build.mjs</code>. The hash is <code>e2610441ae56b7815f7a2e44e6f58cad350bf1c1d99becaf97ef47f17f43e088</code>, the same on Node 20, 22 and 24 with the esbuild version in <code>package-lock.json</code>. The same bytes are pinned in IPFS (CID <code>QmW9bzoyQEfqT4RdneYt7JToBxdApmYgvUvRL2EX4sE1jP</code>): fetch them from a gateway and hash them, or run <code>ipfs add --only-hash tacit-v2.html</code> on your copy and compare the CID.</p>
+          <p class="fine">Check the file with <code>shasum -a 256 -c SHA256SUMS</code> next to it, and compare the hash with a second source: a rebuild from the commit the file names (under "Verify this file" in the app), or the release notes. Open it by double-clicking it, or serve its folder on your own computer and use <code>http://localhost</code>. Under Settings you can add your own Ethereum node, switch the house leader off and add your own. Sign in with your wallet or a 24-word phrase only on a copy you trust: the app asks first on a host it does not know. A copy of the app on Ethereum, as an ERC-8244 page of the tacit.wei line, is being prepared; nothing is stored on chain yet. The app is a beta, and the limits above and under <a href="#researchers">For researchers</a> apply to it too.</p>
+          <p class="fine"><b>If Tacit goes away.</b> The first section of Settings gathers the ways out: send to a leader of your own and switch the house leader off; post a spend to Ethereum yourself when no leader answers (the card offers it after about five minutes, and Settings an hour after a leader took a spend that no block has taken); the emergency exit if blocks stop for good (a freeze after 30 days, then your payout address is committed, bound an hour later and paid out a day after that); and your own Ethereum node. We rehearsed all of it on a fork of the beta, with the file opened from disk, Tacit's servers blocked and one leader running on the same computer. The block proofs were stubbed there, so it tests the app and the contract's timing, not the prover. Not built yet: an exit with no leader at all. It still asks a leader, any one, for the frozen state and the proofs that a note is unspent, and Ethereum checks what it gets.</p>
+        </section>
+      </div>
+    </div>
+  
+</section>
+<section class="part" id="part-how" aria-label="How it works">
+
+    <div class="hero">
+      <div class="hero-row"><div class="hero-copy">
+      <p class="eyebrow">How it works / beta</p>
+      <h1>Private, post-quantum money that <em>earns</em>.</h1>
+      <p class="lede">Deposit ETH, TAC, DAI or wstETH and it turns into a private balance on Ethereum. You can send it, earn on it, and withdraw it whenever you like.</p>
+      </div></div>
+      <dl class="facts">
+        <div><dt>Runs on</dt><dd>Ethereum mainnet<small>live in beta</small></dd></div>
+        <div><dt>Assets</dt><dd>ETH, TAC, DAI, wstETH<small>one pool each</small></dd></div>
+        <div><dt>Proofs per block</dt><dd>Two, both required<small>one of them hash-based</small></dd></div>
+        <div><dt>Admin keys over funds</dt><dd>Only a TAC switch<small>once; no owner, no upgrade path</small></dd></div>
+      </dl>
+    </div>
+    <div class="layout">
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#hiw-idea">What it is</a></li>
+          <li><a href="#hiw-flow">How to use it</a></li>
+          <li><a href="#hiw-yield">Yield</a></li>
+          <li><a href="#hiw-private">What's private</a></li>
+          <li><a href="#hiw-out">Your way out</a></li>
+          <li><a href="#hiw-quantum">Under the hood</a></li>
+          <li><a href="#hiw-checked">Read the code</a></li>
+        </ol>
+      </nav>
+      <div class="content">
+        <section id="hiw-idea" aria-labelledby="hiw-h-idea">
+          <p class="label">01 / What it is</p>
+          <h2 id="hiw-h-idea">A private balance on Ethereum.</h2>
+          <p class="intro">Normally anyone can look up what you hold and who you've paid. In Starfish your balance is held in encrypted notes that only your wallet can open. When you pay someone inside Starfish, the amount, the sender and the recipient stay private.</p>
+        </section>
+        <section id="hiw-flow" aria-labelledby="hiw-h-flow">
+          <p class="label">02 / How to use it</p>
+          <h2 id="hiw-h-flow">Deposit, send, withdraw, receive.</h2>
+          <p class="intro">It all happens on the <a href="https://tacit.finance/starfish/">Starfish page</a>, with the Ethereum wallet you already use. Your device makes the proof, and a block takes each step in, usually 5 to 20 minutes after the last. The fee is shown before you confirm.</p>
+          <div class="grid">
+            <article class="card"><h3>Connect</h3><p>Press <b>Connect wallet</b> and sign the Starfish message. That opens your private wallet.</p></article>
+            <article class="card"><h3>Deposit</h3><p>On <b>Deposit</b>, pick an asset, type an amount and confirm in your wallet. It shows up in your private balance once the block lands.</p></article>
+            <article class="card"><h3>Send</h3><p>On <b>Send</b>, type an amount and the recipient's <code>.wei</code> name or <code>tacit2:</code> address. Press <b>Send privately</b>.</p></article>
+            <article class="card"><h3>Withdraw</h3><p>On <b>Withdraw</b>, type an amount and an Ethereum address. Leave the address empty to use your connected wallet. A fresh address gives you the most privacy.</p></article>
+            <article class="card"><h3>Receive</h3><p>On <b>Receive</b>, press <b>Show my address</b> and send the asset there from any wallet or exchange. When it arrives, press <b>Complete</b> to move it into your private balance.</p></article>
+            <article class="card"><h3>Get paid at your .wei name</h3><p>Own a name like <code>alice.wei</code>? Enter it on <b>Receive</b> and press <b>Add</b>. It's one transaction, which puts your tacit2 address on the name publicly. After that people can pay the name, and the payments stay private.</p></article>
+          </div>
+        </section>
+        <section id="hiw-yield" aria-labelledby="hiw-h-yield">
+          <p class="label">03 / Yield</p>
+          <h2 id="hiw-h-yield">Your balance earns while it sits.</h2>
+          <p class="intro">Each asset has its own pool, and you own a share of it. Payments and withdrawals leave a fee in the pool, so your share is worth more as people use Starfish. There's nothing to claim.</p>
+          <p class="intro">Depositing ETH? Pick <b>Earn as wstETH</b> and you get Lido staking on top of the pool fees.</p>
+        </section>
+        <section id="hiw-private" aria-labelledby="hiw-h-private">
+          <p class="label">04 / What's private</p>
+          <h2 id="hiw-h-private">What other people can see.</h2>
+          <div class="split">
+            <div class="panel"><h3>Hidden</h3><ul><li>Who owns a note</li><li>How much is in it</li><li>Who paid whom inside Starfish</li><li>Which deposit a withdrawal came from, on the chain</li></ul></div>
+            <div class="panel"><h3>Visible</h3><ul><li>Deposits: your address, the asset and the amount</li><li>Withdrawals: the receiving address, the asset and the amount</li><li>Each pool's totals</li><li>To whoever proves a block: which parts of it belong to the same payment</li></ul></div>
+          </div>
+          <p class="fine">How well this hides you depends on how many people use the pool at the same time. What is hidden, what is public and what a machine has checked is on the <a href="#part-privacy">privacy page</a>.</p>
+        </section>
+        <section id="hiw-out" aria-labelledby="hiw-h-out">
+          <p class="label">05 / Your way out</p>
+          <h2 id="hiw-h-out">You can always get your money out.</h2>
+          <ol class="flow">
+            <li><h3>Usually</h3><p>Press Withdraw. It goes out in an upcoming block.</p></li>
+            <li><h3>If you're being ignored</h3><p>After an hour the wallet lets you send the withdrawal to the contract yourself. You pay the gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block includes it), and it's public. An hour after you post it, blocks have to include it in order (unless nothing has landed for a week), and 20 minutes after that anyone can build one.</p></li>
+            <li><h3>If a deposit is stuck</h3><p>If no block picks it up, reclaim it from the contract after 7 days.</p></li>
+            <li><h3>If the chain stops</h3><p>If no block lands for 8 days and a request posted to the contract has gone unserved for 30 days past its due time, anyone can freeze the chain. Every note can then be withdrawn on its own, with no proofs needed.</p></li>
+          </ol>
+        </section>
+        <section id="hiw-quantum" aria-labelledby="hiw-h-quantum">
+          <p class="label">06 / Under the hood</p>
+          <h2 id="hiw-h-quantum">How it works, and why it's post-quantum.</h2>
+          <p class="intro">When you spend, your wallet makes a zero-knowledge proof that the money is yours, hasn't been spent and adds up. A leader batches spends into a block. Two proof systems, Ziren and SP1, each prove the whole block, and Ethereum checks both before it accepts it. What a machine has checked about this, and what it has not, is on the <a href="#part-privacy">privacy page</a>.</p>
+          <p class="intro">Most private payment systems depend on elliptic curves, which a big enough quantum computer would break, and anything on a blockchain can be saved now and attacked later. Ziren's proof is a STARK, built from hash functions, with no known efficient quantum attack. Payment details are encrypted with ML-KEM-768, the NIST post-quantum standard, combined with secp256k1, so reading them means breaking both.</p>
+          <p class="intro">When better cryptography comes along, the chain can hand over to a new one and notes can move across privately. That's where the starfish comes from: it can regrow.</p>
+        </section>
+        <section id="hiw-checked" aria-labelledby="hiw-h-checked">
+          <p class="label">07 / Read the code</p>
+          <h2 id="hiw-h-checked">It's all public.</h2>
+          <p class="intro">Starfish is live on Ethereum mainnet. The code is open, the contracts are source-verified, and the chain contract has no owner and no upgrade path. We've written 1,263 machine-checked Lean theorems about models of the block program and the contract, and run symbolic checks and millions of fuzzed calls against the compiled contract. These results are for the beta contract deployed on 16 December. JadeWard, an independent security reviewer, has also reviewed it, in five reviews. The summary and the last report are public.</p>
+          <p class="intro"><a href="https://tacit.finance/starfish/">Open Starfish</a> &nbsp;/&nbsp; <a href="#part-docs">Full technical docs</a> &nbsp;/&nbsp; <a href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282" rel="noopener" target="_blank">Contract on Etherscan</a> &nbsp;/&nbsp; <a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf" rel="noopener" target="_blank">Independent review (PDF)</a></p>
+        </section>
+      </div>
+    </div>
+  
+</section>
+<section class="part" id="part-privacy" aria-label="Privacy">
+
+    <div class="hero">
+      <div class="hero-row"><div class="hero-copy">
+      <p class="eyebrow">Privacy / beta</p>
+      <h1>What stays private, and what we have <em>checked</em>.</h1>
+      <p class="lede">Starfish is built to hide who pays whom inside the pool. This page says what that covers, what it does not, and how much of it a machine has checked.</p>
+      </div></div>
+      <dl class="facts">
+        <div><dt>Checked in</dt><dd>Lean 4 with Mathlib<small>version 4.19.0</small></dd></div>
+        <div><dt>Declarations</dt><dd>333<small>no <code>sorry</code></small></dd></div>
+        <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
+        <div><dt>What it checks</dt><dd>A model<small>not the running system</small></dd></div>
+      </dl>
+    </div>
+    <div class="layout">
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#prv-private">What stays private</a></li>
+          <li><a href="#prv-public">What is public</a></li>
+          <li><a href="#prv-checked">What a machine has checked</a></li>
+          <li><a href="#prv-gaps">What it does not cover</a></li>
+          <li><a href="#prv-tests">Tests</a></li>
+          <li><a href="#prv-researchers">Check it yourself</a></li>
+        </ol>
+      </nav>
+      <div class="content">
+        <section id="prv-private" aria-labelledby="prv-h-private">
+          <p class="label">01 / What stays private</p>
+          <h2 id="prv-h-private">What the design hides.</h2>
+          <p class="intro">These are the properties Starfish is built for. The machine check in section 03 covers only part of them.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>What stays private</caption>
+              <thead><tr><th scope="col">Part</th><th scope="col">What it means</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Your spend</th><td>When you spend inside a pool, your wallet makes a zero-knowledge proof on your own device and sends the spend and its proof to the leader. Your keys and the secrets of the notes you spend never leave your device. The proof is built to show nothing about which notes you spent, who owns them or what they hold.</td></tr>
+                <tr><th scope="row">Spends in a block</th><td>A block publishes its nullifiers and its new note commitments as sorted lists, so their order says nothing about which spend an entry came from.</td></tr>
+                <tr><th scope="row">Inside the pool</th><td>A spend does not name the note it spends. As far as the proof and the lists go, the spender could be anyone who holds a note of that asset. A spend does show the tree root it was checked against, so the note was in the tree by then.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="prv-public" aria-labelledby="prv-h-public">
+          <p class="label">02 / What is public</p>
+          <h2 id="prv-h-public">What anyone can see.</h2>
+          <p class="intro">Some things are public on purpose, and some are outside what a proof can hide.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>What is public</caption>
+              <thead><tr><th scope="col">Part</th><th scope="col">What it means</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Deposits and exits</th><td>A deposit shows your address, the asset and the amount. An exit shows where the money goes and how much. Someone watching both ends can try to match them, and the pool makes that hard only as far as other people use it at the same time. A quiet pool is a small crowd.</td></tr>
+                <tr><th scope="row">The leader</th><td>The leader, and whoever proves its block, sees each spend whole: which nullifiers, new notes, deposit and exit belong to the same spend, and the deposit, exit and fee amounts. It cannot open the notes or the memos, and it never sees keys or note secrets.</td></tr>
+                <tr><th scope="row">Forced spends</th><td>If a leader ignores a spend and you post it to Ethereum yourself, the whole spend is public and linked to the address that posts it.</td></tr>
+                <tr><th scope="row">Around the proof</th><td>Timing and network details are outside what a proof can hide.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="prv-checked" aria-labelledby="prv-h-checked">
+          <p class="label">03 / What a machine has checked</p>
+          <h2 id="prv-h-checked">A Lean check of a model.</h2>
+          <p class="intro">A Lean 4 package, checked with Mathlib, covers parts of the spend proof and of the block proof's zero-knowledge wrap. It checks a model of the proofs. It is not a proof about the running system.</p>
+          <div class="panel">
+            <ul>
+              <li><b>The statement.</b> In a stated model (ideal hash commitments, independent uniform blinding), the numbers in the covered parts have the same distribution whatever the secret witness is, under conditions the package lists one by one.</li>
+              <li><b>What is covered.</b> For the spend proof: the trace, quotient and random columns, at the points the verifier asks for. For the block wrap: column openings, round messages, layer values, seeds and stage masks. The wrap is the zero-knowledge Ziren proof of a block; a recursion program checks it, and only a plain proof of that goes on chain. A composition theorem joins any number of such parts, as long as each one depends only on the parts before it.</li>
+              <li><b>Tied to the code.</b> The sizes in the Lean files are generated from the Rust sources, and the check also pins the source lines whose shape the model relies on. If a constant or one of those lines changes, the check fails. The spend constants are read from this repository and from Plonky3 at the revision the spend crate pins (<code>0d803737</code>). The wrap constants are read from the public Ziren fork at its pinned revision (tag <code>starfish-beta</code>, <code>9dad0989</code>). This ties numbers to the code. It does not prove that the code does what the model says.</li>
+              <li><b>The package.</b> 333 declarations, no <code>sorry</code>, and only Lean's three standard axioms. Each counting condition has a negative control: drop it and the Lean model leaks. The side conditions of the spend theorem can all be met at once at the real sizes, and those of each wrap family can be met, so the theorems are not empty.</li>
+              <li><b>Re-check it.</b> The commands are in section 06 below and in section 8 of the <a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#8-build-and-check">package README</a>. <a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean-privacy.yml">CI</a> runs them whenever the package, or a source file it binds constants from, changes.</li>
+            </ul>
+          </div>
+        </section>
+        <section id="prv-gaps" aria-labelledby="prv-h-gaps">
+          <p class="label">04 / What it does not cover</p>
+          <h2 id="prv-h-gaps">What the check leaves out.</h2>
+          <p class="intro">A machine check of a model is not a proof about the running system. It does not cover:</p>
+          <div class="panel next">
+            <ul>
+              <li>The Rust code itself, and whether the deployed binaries are built from the sources whose constants were bound.</li>
+              <li>Soundness: that a false statement cannot be proven. That is a separate question.</li>
+              <li>The FRI query phase of the spend proof (the randomizer polynomial, the batched polynomial and the folding layers). Lean checks only an abstract reduction there. Hiding in this part rests on a random polynomial, not on counting. The upstream Plonky3 source notes that this approach is only statistically zero-knowledge, not perfectly (the comment at <code>contracts/starfish/vendor/p3-uni-stark/src/prover.rs:365</code>), and the Lean package does not prove even the statistical claim.</li>
+              <li>The hash commitments, Fiat-Shamir and the random generator: they are modelled as ideal.</li>
+              <li>That the real proofs meet every condition the theorems need, for example that a particular matrix has full rank at the real challenges. These are argued from the code and tested on small cases, not proved.</li>
+              <li>Side channels, proof length and timing, the memo encryption, the anonymity set, and what the leader learns.</li>
+              <li>Grinding, and the compilation of the interactive protocol into the non-interactive one.</li>
+            </ul>
+          </div>
+          <p class="fine">The full list, 16 items, is section 6 of the <a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#6-not-covered">package README</a>.</p>
+        </section>
+        <section id="prv-tests" aria-labelledby="prv-h-tests">
+          <p class="label">05 / Tests</p>
+          <h2 id="prv-h-tests">Tests are not proofs.</h2>
+          <p class="intro">We also ran leak scans on real proofs from the shipped build. They found nothing; a scan can only fail to find a leak, so we count them as tests, not proofs, and we have not published them yet.</p>
+        </section>
+        <section id="prv-researchers" aria-labelledby="prv-h-researchers">
+          <p class="label">06 / Researchers</p>
+          <h2 id="prv-h-researchers">Check it yourself.</h2>
+          <p class="intro">Everything the check reads is public. You need git, Python 3 and the Lean launcher <code>elan</code>, which installs Lean 4.19.0 from the package's <code>lean-toolchain</code>.</p>
+          <div class="shelf">
+            <div class="shelfgroup"><h3>Read</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#headline-theorems">Package README: the theorem table</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#4-status-tables">Status tables, spend and wrap</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#6-not-covered">What is not covered</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#10-how-to-try-to-break-it">How to try to break it</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Re-run</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean-privacy.yml">The CI workflow</a></li>
+              <li><a href="https://github.com/z0r0z/Ziren/commit/9dad0989406fb25943e8ffd2945a7abc8e5b321f">Ziren fork, pinned commit <code>9dad0989</code></a></li>
+              <li><a href="https://github.com/Plonky3/Plonky3/commit/0d803737b681774186cd283b1fd2d8e493655c82">Plonky3, pinned commit <code>0d803737</code></a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#5-how-the-lean-model-is-tied-to-the-rust-code">How the model is tied to the code</a></li>
+            </ul></div>
+          </div>
+          <p class="intro">Clone this repository, fetch the two sources at their exact commits, then build and check:</p>
+<pre><code># this repository
+git clone https://github.com/z0r0z/tacit
+# the Ziren fork (the wrap constants)
+git init ziren-pin &amp;&amp; cd ziren-pin
+git remote add origin https://github.com/z0r0z/Ziren.git
+git fetch --depth 1 origin 9dad0989406fb25943e8ffd2945a7abc8e5b321f
+export ZIREN_DIR="$PWD"; cd ..
+# Plonky3 (the spend constants)
+git init plonky3-pin &amp;&amp; cd plonky3-pin
+git remote add origin https://github.com/Plonky3/Plonky3.git
+git fetch --depth 1 origin 0d803737b681774186cd283b1fd2d8e493655c82
+git checkout --detach FETCH_HEAD
+export PLONKY3_DIR="$PWD"; cd ..
+# the package (ends with "check_clean: OK")
+cd tacit/contracts/starfish/fv/privacy
+lake exe cache get
+lake build
+bash scripts/check_clean.sh</code></pre>
+          <p class="intro"><a href="#part-how">How it works</a> &nbsp;/&nbsp; <a href="#part-docs">Full technical docs</a> &nbsp;/&nbsp; <a href="https://tacit.finance/starfish/">Open Starfish</a></p>
+        </section>
+      </div>
+    </div>
+  
+</section>
+</main>
+</div>
+</body>
+</html>

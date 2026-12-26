@@ -104,7 +104,7 @@ await t('an Ethereum wallet: the same root from this branch\'s deriveV2Root, sta
 await t('no root from another account\'s signature or a high-s one', async () => {
   const other = wallet('22'.repeat(32), { signer: '33'.repeat(32) });
   const pickOther = async (list) => list.find((w) => w.uuid === 'uuid-2222')?.uuid;
-  await assert.rejects(makeEvmWallet(deps).deriveV2Root({ pick: pickOther, expect: other.addr }), /the v2 signature is from/);
+  await assert.rejects(makeEvmWallet(deps).deriveV2Root({ pick: pickOther, expect: other.addr }), /Your wallet signed as 0x[0-9a-f]{4}…[0-9a-f]{4}, not 0x[0-9a-f]{4}…[0-9a-f]{4}\. Switch it to /);
   const high = wallet('44'.repeat(32), { highS: true });
   const pickHigh = async (list) => list.find((w) => w.uuid === 'uuid-4444')?.uuid;
   await assert.rejects(makeEvmWallet(deps).deriveV2Root({ pick: pickHigh, expect: high.addr }), /high-s/);

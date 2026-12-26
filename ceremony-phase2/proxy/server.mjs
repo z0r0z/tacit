@@ -20,6 +20,10 @@
 // COORDINATOR_URL=final: the ceremony is over and no coordinator is left. The same read-only answers come from the record
 // committed in ../final/ (transcript.json, files.json): head and transcript say closed, mirror lists every file with its
 // CID, the credits feed is tallied from the record, and nothing can be written.
+// With CEREMONY=phase1, pool or wrap the same: no coordinator is left, and head and transcript come from ../final/<CEREMONY>/
+// (head.json and transcript.json, as the window last served them from the closed coordinator). There is no mirror to list, and the
+// credits feed is tallied from the record's signed receipts with this window's CEREMONY_POINTS and CEREMONY_EXCLUDE, so set them as
+// the window had them: the points a credit carries are not in the record.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { startMirror } from './mirror.mjs';
@@ -36,12 +40,21 @@ if (!FINAL && !/^https?:\/\//.test(UPSTREAM)) { console.error('COORDINATOR_URL i
 const CEREMONY = String(process.env.CEREMONY || 'praxis');
 const PIN = Object.hasOwn(CEREMONIES, CEREMONY) ? CEREMONIES[CEREMONY] : null;
 if (!PIN) { console.error(`CEREMONY must be one of: ${Object.keys(CEREMONIES).join(', ')}`); process.exit(1); }
-if (FINAL && CEREMONY !== 'praxis') { console.error('COORDINATOR_URL=final serves the Praxis ceremony\'s record only'); process.exit(1); }
 if (process.env.COORDINATOR_KEY && process.env.COORDINATOR_KEY !== PIN.key) console.error(`warning: COORDINATOR_KEY is not the ${CEREMONY} ceremony's pinned key: its receipts credit nobody`);
 
 const record = FINAL ? finalRecord() : null;
 function finalRecord() {
-  const read = (name) => JSON.parse(readFileSync(new URL(`../final/${name}`, import.meta.url), 'utf8'));
+  const dir = CEREMONY === 'praxis' ? '' : `${CEREMONY}/`;
+  const read = (name) => JSON.parse(readFileSync(new URL(`../final/${dir}${name}`, import.meta.url), 'utf8'));
+  if (CEREMONY !== 'praxis') {
+    const t = read('transcript.json'), head = read('head.json');
+    if (head.closed !== true || t.closed !== true || head.index !== t.head_index || head.sha256 !== t.head_sha256) throw new Error(`the ${CEREMONY} record is not one closed chain`);
+    return {
+      '/api/head': JSON.stringify(head),
+      '/api/transcript': JSON.stringify(t),
+      '/api/coordinator': JSON.stringify({ open: false, coordinator: null, key: t.coordinator_pubkey, queue: 0, index: t.head_index, browser: false, community: false }),
+    };
+  }
   const t = read('transcript.json'), files = read('files.json');
   const head = { closed: true, index: t.head_index, queue: 0, sha256: t.head_sha256, size: 1040779531, url: `/f/phase2-${t.head_index}` };
   return {

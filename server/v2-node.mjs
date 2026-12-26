@@ -17,6 +17,8 @@ export const V2_CARRIED = [
 ];
 // the same calls for the node of the Starfish beta, served under /v2-beta/ (V2_BETA_NODE_URL names it); /v2/ stays the alpha's
 export const V2_BETA_CARRIED = V2_CARRIED.map(([m, re]) => [m, new RegExp(re.source.replace('v2', 'v2-beta'))]);
+// and for the Tide Pool's node, served under /tide/ (TIDE_NODE_URL names it)
+export const TIDE_NODE_CARRIED = V2_CARRIED.map(([m, re]) => [m, new RegExp(re.source.replace('v2', 'tide'))]);
 export const V2_CLIENT_HEADER = 'x-tacit-v2-client';
 const BODY_MAX = 1 << 20;   // the node's own limit on a body
 const json = (res, code, body) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
@@ -34,7 +36,7 @@ export function peerBases(list) {
   return out;
 }
 
-export function makeV2NodeProxy({ url, env = {}, prefix = '/v2', carried = prefix === '/v2-beta' ? V2_BETA_CARRIED : V2_CARRIED, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
+export function makeV2NodeProxy({ url, env = {}, prefix = '/v2', carried = prefix === '/v2-beta' ? V2_BETA_CARRIED : prefix === '/tide' ? TIDE_NODE_CARRIED : V2_CARRIED, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
   const base = String(url || '').trim().replace(/\/+$/, '');
   if (!base) return null;
   return async (nodeReq, nodeRes) => {

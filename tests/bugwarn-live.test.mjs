@@ -32,7 +32,8 @@ const getJson = (path) => fetch(`${base}${path}`, { headers: { Authorization: `B
 let sSeq = 0; const sid = (agoMs = 0) => String((BigInt(Math.floor(Date.now() - agoMs) - 1420070400000) << 22n) + BigInt(++sSeq));
 let uSeq = 0; const user = () => `60000000000${String(++uSeq + 6000).padStart(7, '0')}`;
 const sb = (o = {}) => ({ guild: G, channel: CHAN, channelName: 'general', message: sid(), author: { id: MEMBER, username: 'newbie', roles: [] }, snippet: 'my swap is not working on the TAC page', matched: ['not working', 'swap', 'my'], joinedDays: 3, ...o });
-const stray = (o) => post('/mod/stray', sb(o));
+const written = new Map(), unsent = new Set();   // messages: id -> who wrote it; `unsent`: deleted since
+const stray = (o) => { const b = sb(o); written.set(b.message, b.author.id); return post('/mod/stray', b); };
 
 // Discord stand-in: members with roles, DMs that can be closed, channels that can be made, and a record of every call
 const calls = []; let seq = 0, answer = null;
@@ -45,6 +46,7 @@ const defaultAnswer = (m, p, body) => {
   if (m === 'POST' && p === '/users/@me/channels') return { status: 200, json: { id: `dm-${body.recipient_id}` } };
   if (m === 'POST' && (x = p.match(/^\/channels\/dm-(\d+)\/messages$/))) return dmClosed.has(x[1]) ? { status: 403, json: { code: 50007 } } : { status: 200, json: { id: `1${String(++seq).padStart(17, '0')}` } };
   if (m === 'POST' && /^\/guilds\/\d+\/channels$/.test(p)) { const id = `2${String(++seq).padStart(17, '0')}`; channels.set(id, body); return { status: 201, json: { id } }; }
+  if (m === 'GET' && (x = p.match(/^\/channels\/\d+\/messages\/(\d+)$/))) return written.has(x[1]) && !unsent.has(x[1]) ? { status: 200, json: { id: x[1], author: { id: written.get(x[1]) } } } : { status: 404, json: {} };
   if (m === 'POST' && /^\/channels\/[^/]+\/messages$/.test(p)) return { status: 200, json: { id: `1${String(++seq).padStart(17, '0')}` } };
   if (m === 'GET' && (x = p.match(/^\/guilds\/\d+\/members\/(\d+)$/))) return gone.has(x[1]) ? { status: 404, json: {} } : { status: 200, json: { user: { id: x[1], bot: !!members.get(x[1])?.bot }, roles: members.get(x[1])?.roles || [], joined_at: '2020-01-01T00:00:00Z' } };
   if (m === 'GET' && /^\/guilds\/\d+\/roles$/.test(p)) return { status: 200, json: roleList };

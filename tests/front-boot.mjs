@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -30,7 +31,7 @@ const server = http.createServer((req, res) => {
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const TILE = '#hx-swap #amt', LINE = '.hx-say';
+const TILE = '#hx-swap #amt:visible, #sf-amt', LINE = '.hx-say';   // the swap card's amount, or Starfish beta's on Shield, the card a newcomer without the promo opens on
 const GUARD = existsSync(join(DAPP, 'front-guard.js')) ? readFileSync(join(DAPP, 'front-guard.js'), 'utf8') : '';
 const BOOT_FILE = /\/activity\.js(\?|$)/;      // a file the page's module imports (and the head preloads)
 
@@ -56,7 +57,7 @@ async function open({ refuseStorage = false, holdOthers = false, drop = null, st
   s.page.on('framenavigated', (f) => { if (f === s.page.mainFrame()) s.navs++; });
   return s;
 }
-const go = (s) => s.page.goto(BASE + '/', { waitUntil: 'commit' });
+const go = async (s) => (await openCard(s.page), s.page).goto(BASE + '/', { waitUntil: 'commit' });
 const drawn = (s, t = 30000) => s.page.waitForSelector(TILE, { timeout: t });
 const skeleton = (s) => s.page.evaluate(() => !!document.querySelector('#hx-body > .hx-sk'));
 const line = (s) => s.page.evaluate((sel) => { const e = document.querySelector(sel); return e ? { text: e.querySelector('span')?.textContent, button: e.querySelector('button')?.textContent, role: e.getAttribute('role') } : null; }, LINE);

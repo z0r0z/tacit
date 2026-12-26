@@ -156,7 +156,7 @@ async function runTac() {
   await page.click('#ws-in [data-in="paste"]');
   await page.fill('#ws-hex', A);
   await page.click('#ws-in [data-in="key"]');
-  await page.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 90e3 });
+  await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 90e3 });
   await page.evaluate(() => { const d = document.querySelector('#sheet-wallet'); if (d?.open) d.close(); });
   await page.waitForFunction(() => /^1(\.0+)? TAC shielded, in 1 note\b/.test((document.querySelector('#tp-bal')?.textContent || '').trim()), null, { timeout: 90e3 });
   ok(true, 'tac: the stubbed shielded balance reads 1 TAC');

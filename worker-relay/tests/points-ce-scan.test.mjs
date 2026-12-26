@@ -33,7 +33,9 @@ function build({ items, txLogs = () => ({ ok: true, json: async () => ({ items: 
   };
   const stubs = {
     CFG: { collateralEngineDeployBlock: 1, pointsSettleMaxWaitSecs: 21600 }, ADDR: { cbtcEscrowHelpers: [HELPER], collateralEngine: ENGINE },
-    blockscoutFetch, PP_BLOCKSCOUT_BASE: 'https://explorer.test', HELPER_ESCROW_POSTED_TOPIC: '0xtopic', log: (...a) => calls.logs.push(a.join(' ')),
+    blockscoutFetch, PP_BLOCKSCOUT_BASE: 'https://explorer.test', CE_EVENTS: [], walkFloor: () => 0n, explorerLogsDownUntil: 0,
+    addressLogs: async () => ({ items, next_page_params: null }), rpcTxLogs: async () => { throw new Error('node has no such transaction'); },
+    HELPER_ESCROW_POSTED_TOPIC: '0xtopic', log: (...a) => calls.logs.push(a.join(' ')),
     tacMultiplier: () => 1, zShareMultiplier: () => 1, capToBoostCoverage: cover,
     pointsForCbtcEscrow: (amt, count) => (Number(amt) / 1e18) * 1000 * (1 + 4 / (1 + count / 200)), pointsForCusdMint: () => 1,
     publicClient: { getTransaction: async () => ({ from: U3 }) },
@@ -71,13 +73,13 @@ try {
   // A helper transaction the explorer cannot give: retried while it is recent, given up on once it is old.
   const bad = () => ({ ok: false, status: 500, json: async () => ({}) });
   const recent = build({ items: [item(3, 170, HELPER, out(3), 60)], txLogs: bad });
-  await assert.rejects(recent.scan(store), /blockscout tx logs 500/);
+  await assert.rejects(recent.scan(store), /tx logs 500/);
   assert.equal(store.depositorOfTx(tx(3)), null, 'a recent one is not recorded under the helper');
   assert.equal(store.loadCeCursor(), 160n, 'and the cursor stays, so the page is read again');
   const old = build({ items: [item(4, 171, HELPER, out(4), 7 * 3600)], txLogs: bad });
   await old.scan(store);
   assert.equal(store.depositorOfTx(tx(4)), HELPER, 'one that cannot be read long after it happened no longer holds the scan back');
-  assert.match(old.calls.logs.join('\n'), /logs unreadable 500/);
+  assert.match(old.calls.logs.join('\n'), /logs unreadable \(500\)/);
   assert.equal(store.loadCeCursor(), 171n);
   console.log('ok - an unreadable helper transaction is retried while recent and given up on once old');
 

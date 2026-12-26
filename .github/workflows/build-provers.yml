@@ -22,11 +22,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install build deps (protoc for sp1-prover-types)
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
-      - name: Install SP1 toolchain
-        run: |
-          curl -L https://sp1.succinct.xyz | bash
-          echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
-          "$HOME/.sp1/bin/sp1up" || true
+      - name: Install SP1 v6.9.0
+        uses: ./.github/actions/install-sp1
+        with:
+          version: v6.9.0
       - name: Patch harnesses → network + portable ELF
         run: |
           cd contracts/sp1/confidential

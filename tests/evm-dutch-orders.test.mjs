@@ -8,7 +8,7 @@ import {
   E18, TAC_ERC20, WETH, ZERO_ADDR, curveLegs, buildPlaceCurve, buildDutchFill, buildDutchCancel, decListings, classifyDutch, priceAt, dutchRow, swapRow, unitAt,
   visibleTo, canTake, bestPlan, topOfBook, decTakeFor,
 } from '../dapp/evm-dutch-orders.js';
-import { niceSpan, horizonFor, pctFrom, durText } from '../dapp/trade/orders/curves.js';
+import { niceSpan, horizonFor, pctFrom, durText, axisTicks, axisText } from '../dapp/trade/orders/curves.js';
 import { kindOf, nameOf } from '../dapp/trade/orders/names.js';
 
 let n = 0;
@@ -149,6 +149,9 @@ t('the curve drawing helpers', () => {
   assert.equal(horizonFor([{ fixed: true }]), 6 * 3600, 'an hour plus headroom steps up to six'); assert.equal(horizonFor([{ fixed: false, t1: 80000 }]), 3 * 86400, 'a day less a little plus headroom steps up to three days'); assert.equal(horizonFor([{ fixed: false, t1: 3000 }]), 3600 * 6);
   assert.equal(horizonFor([{ fixed: false, t1: 86400 * 40 }]), 30 * 86400);
   assert.equal(Math.round(pctFrom(1.1, 1)), 10); assert.equal(pctFrom(1, 0), 0);
+  assert.deepEqual(axisTicks(6 * 3600).map(axisText), ['now', '+2h', '+4h', '+6h'], 'a six-hour axis is read in round steps (its quarters, 1h 30m and 4h 30m, used to read +2h and +5h)');
+  assert.deepEqual(axisTicks(3600).map(axisText), ['now', '+15m', '+30m', '+45m', '+1h']); assert.deepEqual(axisTicks(3 * 86400).map(axisText), ['now', '+1d', '+2d', '+3d']);
+  for (const h of [3600, 6 * 3600, 86400, 3 * 86400, 7 * 86400, 14 * 86400, 30 * 86400]) { const t = axisTicks(h); assert.ok(t.length >= 3 && t.length <= 5 && t[0] === 0 && t.every((x, i) => x <= h && (i === 0 || x > t[i - 1])), `the axis of ${h}s has 3 to 5 ticks inside it`); assert.ok(t.every((x) => !/ /.test(axisText(x))), 'and every label is one number and one unit'); }
   assert.equal(durText(45), '45s'); assert.equal(durText(3 * 3600), '3h'); assert.equal(durText(3 * 86400), '3d');
 });
 

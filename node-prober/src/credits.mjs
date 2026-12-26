@@ -8,7 +8,8 @@ export const CAPS = { operatorShare: 0.05 };   // one operator's share of a day'
 export function credits({ endpoints, day, now, enabled }) {
   if (!enabled) return { enabled: false, day, credits: [] };
   if (day >= dayOf(now)) return { enabled: true, day, done: false, credits: [] };
-  const eps = endpoints.filter((e) => !e.baseline);
+  // only endpoints whose host names its operator earn
+  const eps = endpoints.filter((e) => !e.baseline && e.owned);
   // the day's figures, as of the day's end
   const b = board(eps, (day + 1) * 86400 + 3600);
   const pay = new Map(eps.map((e) => [e.operator, e.payTo]));

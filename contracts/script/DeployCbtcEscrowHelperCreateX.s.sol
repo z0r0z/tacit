@@ -13,12 +13,13 @@ contract DeployCbtcEscrowHelperCreateX is Script {
 
     function run() external {
         address collateralEngine = vm.envAddress("COLLATERAL_ENGINE");
-        bytes32 salt = vm.envOr("SALT_CBTC_ESCROW_HELPER", keccak256("tacit-cbtc-escrow-helper-v1"));
+        bytes32 salt = vm.envBytes32("SALT_CBTC_ESCROW_HELPER");
         address expected = vm.envAddress("EXPECTED_CBTC_ESCROW_HELPER");
-        require(uint8(salt[20]) != 0x01, "salt byte[20] == 0x01 (redeploy-protection flag) - pick another");
         bytes memory initCode =
             abi.encodePacked(type(CbtcEscrowHelper).creationCode, abi.encode(collateralEngine));
         vm.startBroadcast();
+        (, address deployer,) = vm.readCallers();
+        require(address(bytes20(salt)) == deployer && salt[20] == 0x00, "salt must lead with the deployer's address, flag byte 0x00");
         address deployed = CREATEX.deployCreate3(salt, initCode);
         vm.stopBroadcast();
         console2.log("CbtcEscrowHelper deployed at:", deployed);

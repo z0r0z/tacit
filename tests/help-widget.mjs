@@ -95,7 +95,7 @@ for (const rel of PAGES) {
   const shown = await page.locator('#hw-p').isVisible();
   await page.click('.hw-x');
   const back = await page.evaluate(() => document.activeElement && document.activeElement.className);
-  ok(g.w === 48 && g.right >= 14 && g.right <= 26 && g.bottom >= 14 && g.bottom <= 26, `${rel}: the launcher is bottom right (${g.right}/${g.bottom} px from the edges)`);
+  ok(g.w === 52 && g.right >= 14 && g.right <= 26 && g.bottom >= 14 && g.bottom <= 26, `${rel}: the launcher is bottom right (${g.right}/${g.bottom} px from the edges)`);
   ok(early.frames === 0 && early.calls === 0, `${rel}: nothing is fetched before it is pressed`);
   ok(shown && framed.embed && framed.top === 'none' && framed.foot === 'none' && !framed.widget, `${rel}: the panel opens with the framed layout and no launcher inside it`);
   ok(refused.length === 0, `${rel}: no frame or CSP refusal${refused.length ? ': ' + refused[0] : ''}`);

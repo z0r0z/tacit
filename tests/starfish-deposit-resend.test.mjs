@@ -1,0 +1,171 @@
+// A deposit on Ethereum whose spend the leader lost (receipt 404) or could not take (restarting: 503) is resent by itself, calmly, on a backoff;
+// a refused deposit offers "Take it back" only from its reclaimAt, and never for one whose transaction never mined.
+//   node --test tests/starfish-deposit-resend.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+
+const DAPP = new URL('../dapp/', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  if (s.startsWith('/') && s.endsWith('.js')) return { url: new URL('.' + s, ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  const r = await next(s, c);
+  return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
+}`));
+let store = new Map();
+globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); }, key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } };
+const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+let leader = { receipt: () => reply(404, {}), spend: () => reply(200, { id: 'new1', status: 'queued' }) }, posts = 0;
+(globalThis.__tacitV2 ||= {}).routeFetch = async (url) => {
+  if (String(url).includes('/receipt/')) return leader.receipt();
+  if (String(url).endsWith('/spend')) { posts++; return leader.spend(); }
+  return reply(404, {});
+};
+const wm = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const T = wm.__test;
+wm.configureV2Wallet({ chainId: 1 });
+const wallet = { shortAddress: () => 'd00d' };
+const rows = () => JSON.parse(store.get('tacit-v2-pending:d00d') || '[]');
+const row = (id, extra = {}) => ({ id, kind: 'deposit', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 60_000, status: 'queued', txHash: '0x' + '11'.repeat(32), ...extra });
+
+test('receipt 404 on a mined deposit: the kept spend is resent and the row follows the new id', async () => {
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([row('old1')]));
+  leader = { receipt: () => reply(404, {}), spend: () => reply(200, { id: 'new1', status: 'queued' }) };
+  const stages = [];
+  await T.reconcilePending(wallet, { onStage: (s) => stages.push(s) });
+  assert.equal(posts, 1, 'sent once');
+  assert.ok(stages.includes('retrying'));
+  assert.deepEqual(rows().map((r) => r.id), ['new1']);
+  assert.ok(!rows()[0].leader, 'back to waiting for a block');
+  assert.equal(T.standing({ kind: 'deposit', state: 'waiting', mined: true, at: Date.now() }, { receipt: { status: 'missing' } }).state, 'resending', 'shown as resending while the receipt is missing');
+});
+test('leader restarting (503): kept, retried on a backoff, then accepted', async () => {
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([row('r1')]));
+  let up = false;
+  leader = { receipt: () => reply(404, {}), spend: () => (up ? reply(200, { id: 'r1', status: 'queued' }) : reply(503, { error: 'starting' })) };
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  assert.equal(rows().length, 1, 'never dropped');
+  assert.equal(rows()[0].leader, 'restarting');
+  assert.equal(rows()[0].tries, 1);
+  assert.ok(rows()[0].retryAt > Date.now() + 10_000 && rows()[0].retryAt <= Date.now() + 15_000, 'next try in 15 s');
+  assert.notEqual(rows()[0].status, 'refused', 'never shown as refused');
+  assert.equal(T.standing({ kind: 'deposit', state: 'waiting', mined: true, at: Date.now() }, rows()[0]).state, 'restarting');
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1, 'not before its time');
+  await T.reconcilePending(wallet, { now: Date.now() + 16_000 });
+  assert.equal(posts, 2);
+  assert.equal(rows()[0].tries, 2);
+  assert.ok(rows()[0].retryAt > Date.now() + 25_000, 'then 30 s');
+  assert.deepEqual([1, 2, 3, 4, 9].map(T.resendDelay), [15_000, 30_000, 60_000, 120_000, 120_000], 'capped at 2 minutes');
+  up = true;
+  await T.reconcilePending(wallet, { now: Date.now() + 40_000 });
+  assert.equal(posts, 3);
+  assert.equal(rows()[0].leader, null);
+  assert.equal(rows()[0].tries, 0);
+});
+test('a leader that does not answer the receipt read shows as restarting, not refused', async () => {
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([row('u1')]));
+  leader = { receipt: () => reply(503, {}), spend: () => reply(503, {}) };
+  await T.reconcilePending(wallet);
+  assert.equal(rows()[0].leader, 'restarting');
+  assert.equal(posts, 0, 'a receipt that could not be read is not a lost spend');
+});
+test('a mined deposit with no live receipt after 15 minutes: safe, with Resend now', async () => {
+  const r = { kind: 'deposit', state: 'waiting', mined: true, at: Date.now() - 16 * 60_000 };
+  assert.equal(T.standing(r, { receipt: { status: 'missing' } }).state, 'stalled');
+  assert.equal(T.standing(r, { receipt: { status: 'queued' } }).state, 'waiting', 'a live receipt is just waiting');
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([row('s1', { retryAt: Date.now() + 100_000, tries: 3 })]));
+  leader = { receipt: () => reply(404, {}), spend: () => reply(200, { id: 's1', status: 'queued' }) };
+  await T.resendNow(wallet, 's1');
+  assert.equal(posts, 1, 'Resend now does not wait for the backoff');
+  assert.equal(rows()[0].leader, null);
+});
+test('Take it back: only from reclaimAt, and never for a deposit that never mined', () => {
+  const refused = { kind: 'deposit', state: 'reclaimable' }, now = Date.now();
+  assert.equal(T.standing(refused, { onChain: true, reclaimAt: now / 1000 + 3600 }).state, 'held');
+  assert.equal(T.standing(refused, { onChain: true, reclaimAt: now / 1000 + 3600 }).reclaimAt > 0, true, 'with the date it can be taken back');
+  assert.equal(T.standing(refused, { onChain: true, reclaimAt: now / 1000 - 1 }).state, 'reclaimable');
+  assert.equal(T.standing(refused, { onChain: true, reclaimAt: now / 1000 + 3600, reclaimNow: true }).state, 'reclaimable', 'the node says it may be reclaimed now');
+  assert.equal(T.standing(refused, { onChain: false }).state, 'notmade');
+  assert.equal(T.standing(refused, {}).state, 'held', 'not yet read: no offer');
+});
+
+test('a spend refused when it is sent again: said as refused, tried ever less often, and back in line once a leader takes it', async () => {
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([{ id: 'f1', kind: 'send', payload: '0x' + 'cd'.repeat(400), acceptedAt: Date.now() - 60_000, status: 'queued' }]));
+  let up = false;
+  leader = { receipt: () => reply(404, {}), spend: () => (up ? reply(200, { id: 'f1', status: 'queued' }) : reply(400, { error: 'its anchor is too old' })) };
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 1);
+  assert.equal(rows()[0].status, 'refused');
+  assert.ok(rows()[0].retryAt > Date.now() + 50_000, 'a minute before it is tried again');
+  assert.equal(T.standing({ kind: 'send', state: 'waiting' }, rows()[0]).state, 'refused', 'not shown as in line');
+  await T.reconcilePending(wallet);
+  await T.reconcilePending(wallet, { now: Date.now() + 30_000 });
+  assert.equal(posts, 1, 'not before its time');
+  await T.reconcilePending(wallet, { now: Date.now() + 61_000 });
+  assert.equal(posts, 2);
+  assert.equal(rows()[0].refusals, 2);
+  assert.ok(rows()[0].retryAt > Date.now() + 110_000, 'then two minutes');
+  up = true;
+  await T.reconcilePending(wallet, { now: Date.now() + 125_000 });
+  assert.equal(posts, 3);
+  assert.deepEqual([rows()[0].status, rows()[0].refusals, rows()[0].refusedAt], ['queued', 0, 0]);
+  assert.equal(T.standing({ kind: 'send', state: 'waiting' }, rows()[0]).state, 'waiting');
+  const deposit = { kind: 'deposit', state: 'waiting', mined: true, at: Date.now() };
+  assert.equal(T.standing(deposit, { refusedAt: 1, onChain: true, reclaimAt: Date.now() / 1000 + 3600 }).state, 'held', 'a deposit the contract holds says it is safe and waiting');
+  assert.notEqual(T.standing(deposit, { refusedAt: 1, onChain: false }).state, 'notmade', 'one not on Ethereum yet is not called failed');
+});
+
+
+// The one-file page's private route: when it carries nothing and the reader has not allowed a straight request, the leader was never asked. That is
+// not a leader restarting, the card must say which it is, and a reader's "Not now" is an answer: the same spend is not pushed at them again.
+const ROUTE = 'The private route to the house leader is not answering, so nothing was sent to it straight. Try again in a minute, or use another leader (Settings → Leaders).';
+const noRoute = () => reply(502, { error: ROUTE, routeDown: true });
+
+test('a receipt the private route cannot carry marks the row as waiting for the route, and the mark goes once the leader is read', async () => {
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([row('w1')]));
+  leader = { receipt: noRoute, spend: noRoute };
+  await T.reconcilePending(wallet);
+  assert.equal(posts, 0, 'a receipt that cannot be read posts nothing');
+  assert.equal(rows()[0].leader, 'restarting');
+  assert.equal(rows()[0].routeDown, true);
+  // "Resend now" while the route is still down: the card is told it was the route
+  assert.deepEqual(await T.resendNow(wallet, 'w1'), { status: 'restarting', routeDown: true });
+  leader = { receipt: () => reply(200, { id: 'w1', status: 'queued' }), spend: () => reply(200, { id: 'w1', status: 'queued' }) };
+  await T.reconcilePending(wallet, { now: Date.now() + 120_000 });
+  assert.equal(rows()[0].leader, null);
+  assert.equal(rows()[0].routeDown, false);
+});
+test('a leader that is really restarting is not called a route fault', async () => {
+  store = new Map(); posts = 0;
+  store.set('tacit-v2-pending:d00d', JSON.stringify([row('w2')]));
+  leader = { receipt: () => reply(503, { error: 'starting' }), spend: () => reply(503, { error: 'starting' }) };
+  await T.reconcilePending(wallet);
+  assert.equal(rows()[0].leader, 'restarting');
+  assert.equal(rows()[0].routeDown, false);
+  assert.deepEqual(await T.resendNow(wallet, 'w2'), { status: 'restarting' });
+});
+test('a reader who said "Not now" is answered: the spend is tried once, and a deposit says nothing was taken', async () => {
+  store = new Map(); posts = 0;
+  leader = { receipt: noRoute, spend: noRoute };
+  const spent = { payload: () => new Uint8Array(400).fill(0xab) };
+  const t0 = Date.now();
+  const dep = await T.announce(spent, { short: 'd00d', pending: { kind: 'deposit' }, postDelayMs: 1, postWindowMs: 60_000 }, false).then(() => null, (x) => x);
+  assert.equal(posts, 1, 'not tried again');
+  assert.ok(Date.now() - t0 < 5_000);
+  assert.equal(dep.message, `${ROUTE} Nothing was taken from your wallet.`);
+  assert.equal(rows().length, 0, 'a deposit keeps no row before its Ethereum transaction');
+  posts = 0;
+  const send = await T.announce(spent, { short: 'd00d', pending: { kind: 'send' }, postDelayMs: 1, postWindowMs: 60_000 }, false).then(() => null, (x) => x);
+  assert.equal(posts, 1);
+  assert.equal(send.message, ROUTE);
+  assert.equal(rows().length, 1, 'the proven spend is kept, to send again or post to Ethereum');
+  assert.equal(rows()[0].status, 'unsent');
+});

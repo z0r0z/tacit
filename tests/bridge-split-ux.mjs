@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { openCard } from './open-card.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = process.env.DAPP || new URL('../dapp/', import.meta.url).pathname;
@@ -86,6 +87,7 @@ await ctx.route('**/*', (r) => {
   return r.abort();
 });
 const page = await ctx.newPage();
+await openCard(page);
 const errors = []; page.on('pageerror', (e) => errors.push(String(e.message || e)));
 const text = (sel) => page.$eval(sel, (e) => e.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
 const rows = () => page.$$eval('#hx-routes [data-hxr]', (xs) => xs.map((e) => ({ t: e.innerText.replace(/\s+/g, ' ').trim(), off: e.disabled }))).catch(() => []);
@@ -105,7 +107,7 @@ async function openWallet() {
   await page.click('#ws-in [data-in="paste"]');
   await page.fill('#ws-hex', KEY);
   await page.click('#ws-in [data-in="key"]');
-  await page.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
+  await page.waitForFunction(() => !!document.querySelector('#wallet-dot.on') && !/Opening/.test(document.querySelector('#wallet-label').textContent), null, { timeout: 30000 });
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('dialog.sheet[open]'), null, { timeout: 10000 }).catch(() => {});
 }

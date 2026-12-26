@@ -251,6 +251,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _REG_KEY = `tacit-pool-registered-v1:${cfg.chainId}`;
   // mainnet's registrations up to the block named (each with the block it was registered in), so a first visit reads only what came after
   const _REG_SEED = Number(cfg.chainId) === 1 ? { through: 26412611, list: [['0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', 25998751], ['0x62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8', '0xdf1d99148beb7a9aff1d95c49b3d22b7ed90d696', 25998751], ['0x8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d', '0x23cacffac2674514a6d4f6cd420b4cc2ac921564', 25998751], ['0xc50e8dd9666f64a23e5457d686382901f08aaea3554328fc4ac25d2f9fac6c00', '0xdac17f958d2ee523a2206206994597c13d831ec7', 26012097], ['0xb649504659bb1ec4d8680cfae2e9d14b7bc151f8ba75d983e3323d8015dccd06', '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0', 26020176], ['0xc05bfed4c4eb61d2b39b643f841b78964ec96715a5795853b94be0dbc569c1d6', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 26020202], ['0x1097c9e552ae4fce2a8c416b93403953fa445a5f2cdae8ced36d9a78cfe40832', '0x2018139a8fdd3666855be3315c7683b4d6ab7aef', 26021073], ['0x9cb6a17c0a61a40fa936296e9ec2b428e2a3b7c70cdb76ed25c6937124a3cc11', '0xa0f6b02561c8ef08335b69ad25e022c0b342147c', 26201988], ['0xda4acdbe7c276dd82c39c3fd470aa1d18d562504b678cfa5a8144c8afddd5db4', '0x9de27883c5dc9db47be12e595d59b8f1abec8570'], ['0x45addc633189749428e8fc36ea4ca067fcb4b0c7abc186a095360db10dbe0b48', '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 26336918]].map(([assetId, underlying, block]) => ({ assetId, underlying, ...(block ? { block } : {}) })) } : null;
+  // Read-only fallback for the explorer if the log service is offline.
+  const knownRegistrations = () => withoutShadowRegistrations(cfg.chainId, _REG_SEED?.list || []);
   let _regP = null, _regAt = 0;
   function registeredTokens() {
     if (_regP && Date.now() - _regAt < 10 * 60e3) return _regP;
@@ -509,8 +511,27 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     if (!ptr && cfg.relayBase) ptr = await _fetch(`${cfg.relayBase}/pool/snapshot`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => { erred = true; return null; });
     if (!ptr || !ptr.cid) return { got: null, retry: erred };
     try {
-      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() } }), retry: false };
+      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() }, onPiece: _landed }), retry: false };
     } catch { return { got: null, retry: true }; }
+    finally { if (!_ahead.who) _ahead.pieces = []; }
+  }
+  // A browser's first read of the pool downloads the pool's whole history and then tries the key on every memo in it: the link busy and the processor idle, then the other way round
+  // (2026-12-25, a 5 Mbps link: 33 s, then 29 s). So while a balance waits for the history, the memos of each piece are tried as it lands, one piece at a time, and it stops when the
+  // history is in, so the quick pass over the newest notes never waits behind it for longer than a piece. All that comes of it is which memos are NOT the key's, which the scan then passes
+  // over (scanSliced keeps that by leaf and memo, whatever list they came in). The notes, the checks against the pool's trees and what is stored are the scan's own, as before. With no
+  // workers it does nothing: the page's own thread is not given this while the page is still opening. The key is let go when the balance has its history.
+  const _ahead = { who: null, pieces: [], busy: false, step: null };
+  function _landed(logs) { _ahead.pieces.push(logs); _tryAhead(); }
+  async function _tryAhead() {
+    if (_ahead.busy || !_ahead.who || typeof Worker !== 'function') return;
+    _ahead.busy = true;
+    try {
+      const pool = String(cfg.pool).toLowerCase(), topic = String(evmLog.TOPIC0.LeavesInserted).toLowerCase();
+      while (_ahead.who && _ahead.pieces.length) {
+        const logs = _ahead.pieces.shift().filter((l) => String(l.address).toLowerCase() === pool && String(l.topics[0]).toLowerCase() === topic);
+        await (_ahead.step = memo.scanSliced(_ahead.who.key, indexer.index(evmLog.decodeLogs(logs)).leaves.filter(Boolean), [], () => '', { filter: _memoFilter }));
+      }
+    } catch { /* the scan tries whatever this did not */ } finally { _ahead.busy = false; }
   }
   async function _treesHold(logs, to) {
     try {
@@ -737,7 +758,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     return promise;
   }
   let _forgets = 0;
-  const forget = () => { _forgets++; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); };
+  const forget = () => { _forgets++; _ahead.who = null; _ahead.pieces = []; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); };
   _keyForgetters.add(forget);
   const _lockVBtcCache = new Map();
   async function _cbtcLockVBtcMany(outputs) {
@@ -1067,6 +1088,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       }
       diag.bridge.unexplainedLeaves = [...todo.values()].reduce((sN, a) => sN + a.length, 0);
       if (!bridge) { diag.bridge.searchSkipped = true; todo.clear(); }
+      // A first answer (`recent`) does not wait for a long search either. With `covered` the notes are known at once, but a search that was cut short (the page closed in its first minutes)
+      // was finished here before anything was shown: 1,069 transactions, most of a minute. It is left to the full read the caller makes next, as on a first visit; a short one is done here.
+      else if (recent > 0 && todo.size > 64) { diag.quick = true; diag.bridge.searchSkipped = true; cbtc = false; todo.clear(); }
       if (todo.size) {
         diag.bridge.attempted = true;
         try {
@@ -1102,7 +1126,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     }
 
     diag.cbtc = { attempted: false, found: 0, anchors: 0, lockOutputs: 0, locksRecorded: 0 };
-    if (btcHist && unexplained().length) {
+    if (cbtc && btcHist && unexplained().length) {
       diag.cbtc.attempted = true;
       try {
         const h = await btcHist;
@@ -1158,7 +1182,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   async function balance(scanPriv, opts) {
     const o = opts || {};
     treeWorkers.warm?.().catch(() => {});          // the workers that make the tree's levels start while the history is read
-    const events = withSavedMemos(await fetchEvents({ fromBlock: o.fromBlock, toBlock: o.toBlock, include: o.positions ? ['wraps', 'bonds'] : ['wraps'] }));
+    const who = _ahead.who = { key: _scanKeyHex(identity(scanPriv).priv) };      // (its memos are tried as the history lands: _tryAhead)
+    _tryAhead();
+    let events;
+    try { events = withSavedMemos(await fetchEvents({ fromBlock: o.fromBlock, toBlock: o.toBlock, include: o.positions ? ['wraps', 'bonds'] : ['wraps'] })); }
+    finally { if (_ahead.who === who) { _ahead.who = null; _ahead.pieces = []; } }
+    await _ahead.step?.catch(() => {});      // the piece in hand is finished first: the same workers do both, one request at a time, and the scan would only try it again
     const st = await _scanNotes({ walletPriv: scanPriv, events, cbtc: o.cbtc !== false, btcHistory: o.btcHistory || null, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [], recent: o.recent || 0 });
     const notes = st.notes;
     const byAsset = {};
@@ -4221,7 +4250,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     ux: { cfg, assetByTicker, buildWrap, nextWrapIndex, submitWrapSettle },
   });
 
-  return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, rpc, ownRpc, ownEthCall: ownCall, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
+  return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, knownRegistrations, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, rpc, ownRpc, ownEthCall: ownCall, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
     deriveOutput, receiveCode, parseReceiveCode, buildWrap, buildShareWrap, nextShareIndex, releaseShareIndex, shareDeposits, nextWrapIndex, warmWrapLogs, releaseWrapIndex, wrap, submitWrapSettle, buildRouterWrap, routerWrap, routerConfigured, buildWrapTransferOp, wrapAndSend, wrapAndMintCusdCall, resumeWrapAndSend, proveWrap, wrapProofFits, wrapSettleCall, sendPreparedTx, buildTransferOp, transfer, stealthSend, scanStealthLocks, scanLockSet, lockReaders, readTxs, stealthClaim, stealthRefund, stealthLockPosition, forgetLockSet, crossOut, payInvoice, quoteUnwrapFee, ladderFee: _ladderFee, poolLeafCount, refreshFarmPending, holderFeeBps, setPublicTacHeld, quoteTransferFee, quoteOpFee: gasAwareMinFee, feeUsdFor, relayFeeEligible, buildUnwrap, unwrap, sendUnwrap, sendUnwrapExitOp: _sendUnwrapExit, exitAhead, exitAheadSend, exitForAnyone, watchSpent, cutForAnyone, lockForAnyone, addBridgeAmountHint, buildAttestMeta, chainBindingHex,
     settleFromAccount, erc2612Nonce: _erc2612Nonce, waitReceipt: _waitReceipt, poolReserves, poolFeeApr, poolCurrentRoot, sameRoot, routePoolId, quoteRoute, route, routeMoved, swapRetry, routeAhead, routeAheadSend, transferAhead, transferAheadSend, stealthSendAhead, stealthSendAheadSend, swapBatched, swapBatchPending, swapBatchFlush, lpBondPosition, buildLpBondOp, lpBond, farmProgram, farmBond, farmPositions, importFarmPosition, lpBondRecord, keepFarmPosition, recoverSoloFarmPositions, decodeCdpMints: (pv) => recovery().decodeCdpFields(pv).mints, recover, recoverCdpPositions, scanSentLocks, farmHarvest, farmUnbond, farmRedeem, buildFastlaneExitOp, fastlaneExit, lpAdd, lpRemove, quoteLpAdd, wrapLp, wrapSwap, buildWrapSwap, submitWrapSwap, proveWrapSwap, ensureExactNote, mintCbtc, defiActions, cdp: _cdp, cdpPositionTree, submitSettle, settleCalldata,
     cbtcLockState, syncCbtcLockReservations, cbtcBonds, forgetKeys: forget,

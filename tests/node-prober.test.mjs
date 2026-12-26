@@ -329,12 +329,24 @@ test('an operator that starts to lie is struck and removed from the list', async
 });
 
 test('points are off by default and the feed says so; on, a payee is capped and ids are per day', () => {
-  const e = ep({ firstSeen: T0 - 30 * DAY, payTo: '0x' + 'AB'.repeat(20) });
+  const e = ep({ firstSeen: T0 - 30 * DAY, payTo: '0x' + 'AB'.repeat(20), owned: true });
   for (let d = 1; d < 3; d++) feed(e, 10, () => ({}), T0 - d * DAY);
   assert.deepEqual(credits({ endpoints: [e], day: D, now: T0, enabled: false }), { enabled: false, day: D, credits: [] });
   const on = credits({ endpoints: [e], day: D, now: T0, enabled: true });
   assert.equal(on.credits.length, 1); assert.equal(on.credits[0].id, `pn:day:${D}:0x${'ab'.repeat(20)}`); assert.ok(on.credits[0].points > 0);
   assert.equal(credits({ endpoints: [e], day: Math.floor(T0 / DAY), now: T0, enabled: true }).credits.length, 0, 'a day not over pays nothing');
+});
+
+test('a host that names its operator: the endpoint is theirs and can earn', async () => {
+  const f = mkF({ 'good.example': { kind: 'eth', o: {} } });
+  const fetch = async (url, o) => (url.endsWith('/.well-known/tacit-node.txt') ? { status: 200, text: pub(2) + '\n' } : { ...(await f(url, o)), headers: {} });
+  const s = makeService({ key: KEY, fetch, now: () => T0, baseline: [], refs: REFS });
+  const ad = (n) => adFor(n, { endpoints: [{ kind: 'eth', url: 'https://good.example', roles: ['eth-reads'] }] });
+  assert.equal((await post(s, '/nodes/ad', ad(1))).code, 200);
+  assert.equal(s.endpoints()[0].owned, false);
+  assert.equal((await post(s, '/nodes/ad', ad(2))).code, 200);
+  assert.deepEqual([s.endpoints().length, s.endpoints()[0].operator, s.endpoints()[0].owned], [1, pub(2), true]);
+  assert.equal((await post(s, '/nodes/ad', ad(1))).code, 409);
 });
 
 test('the prober never connects to a private address', () => {

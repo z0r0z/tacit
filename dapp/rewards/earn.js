@@ -19,11 +19,12 @@ export async function readBtcPool(json) {
   return { perTeth: Math.min(cap, units > 0 ? tac(t.dailyWei) / units : cap) * 1000, lastDay: j.endSec ? Math.floor(j.endSec / 86400) : null };
 }
 
-// Points for deposits into Starfish V2: totals and every account, so an account's own points are found here in the page and no address is sent
-export async function readStarfish(json) {
-  const j = await json(`${POINTS}/starfish`), t = j?.totals;
+// Points for deposits into Starfish V2, from the ledger's own answer (season 2's /starfish): totals and every account, highest first, so an account's own points
+// are found here in the page and no address is sent. Null for an answer that is off or malformed.
+export function starfishView(j) {
+  const t = j?.totals;
   if (!j?.enabled || !t || !Array.isArray(j.accounts) || ![t.points, t.unlocking].every(Number.isFinite)) return null;
-  const accounts = j.accounts.filter((a) => /^0x[0-9a-f]{40}$/.test(a?.address) && Number.isFinite(a.points) && Number.isFinite(a.unlocking));
+  const accounts = j.accounts.filter((a) => /^0x[0-9a-f]{40}$/.test(a?.address) && Number.isFinite(a.points) && Number.isFinite(a.unlocking)).sort((a, b) => (b.points + b.unlocking) - (a.points + a.unlocking));
   return { points: t.points, unlocking: t.unlocking, accounts, unlockDays: Number(j.terms?.unlockDays) || 30 };
 }
 

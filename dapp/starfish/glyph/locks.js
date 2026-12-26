@@ -5,7 +5,7 @@
 // Everything that moves is a sprite, so it slides between the glyph cells, and every straight
 // edge sits on a cell boundary, so it is drawn crisp.
 
-import { clamp01, easeOut, span, lin, mix, CW, CH, PADY } from "/starfish/glyph/engine.js?cb=e3684813";
+import { clamp01, easeOut, span, lin, mix, CW, CH, PADY } from "/starfish/glyph/engine.js?cb=4917db72";
 
 const T = 8.1;
 const rowY = (r) => PADY + r * CH;                  // the top of row r of the glyph grid

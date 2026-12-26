@@ -76,7 +76,8 @@ deployment against this repository.
 
 | Contract | Address |
 | --- | --- |
-| PointsDistributor | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (season 1) | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (season 2; same verified source as season 1) | [`0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0`](https://etherscan.io/address/0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0) |
 | FarmManager | [`0x000031C47Cb61faB1CE2790a69625FABB71EDE24`](https://etherscan.io/address/0x000031C47Cb61faB1CE2790a69625FABB71EDE24) |
 | WrappedTac (wTAC) | [`0x2018139a8FDd3666855BE3315C7683b4D6aB7AEf`](https://etherscan.io/address/0x2018139a8FDd3666855BE3315C7683b4D6aB7AEf) |
 | PrecisionFarm | [`0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0`](https://etherscan.io/address/0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0) |

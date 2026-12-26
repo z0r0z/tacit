@@ -15,11 +15,18 @@ import { join, extname } from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
-const ARTIFACT = process.env.SHOP_ARTIFACT || new URL('../contracts/out/TacitShop.sol/TacitShop.json', import.meta.url).pathname;
+// Which shop this run exercises. Both are open on the site: SHOP_V=2 (the default) deploys the royalty shop and serves it as the only board, SHOP_V=1 the first shop.
+// The page's own code decides which board a new listing is signed for, so the same scenes run either way; what differs is the shape of the listing and its selectors.
+const SHOP_V = process.env.SHOP_V === '1' ? '1' : '2';
+// The selectors of the calls that carry a listing: a different function at each shop, because the royalty shop's listing carries two more words.
+const SEL = SHOP_V === '2'
+  ? { post: '0x072ee7b4', buy: '0x769ac888', buyWithTac: '0xba1fdc83', fill: '0x3144d460', cancel: '0x0f509722' }
+  : { post: '0x1f215b02', buy: '0xe39f80ab', buyWithTac: '0x1ebd4866', fill: '0xfae4b389', cancel: '0x3cdc4632' };
+const ARTIFACT = process.env.SHOP_ARTIFACT || new URL(SHOP_V === '2' ? '../contracts/out/TacitShopV2.sol/TacitShopV2.json' : '../contracts/out/TacitShop.sol/TacitShop.json', import.meta.url).pathname;
 const FORK = process.env.FORK || 'https://ethereum-rpc.publicnode.com', SHOTS = process.env.SHOTS || null;   // fast per-slot state for the fork's many reads (the Zombi logs it needs are recent enough)
 const PORT = 22000 + Math.floor(Math.random() * 1000), WEB = PORT + 1, ANVIL = `http://127.0.0.1:${PORT}`;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-if (!existsSync(ARTIFACT)) { console.error(`no TacitShop artifact at ${ARTIFACT} (set SHOP_ARTIFACT)`); process.exit(2); }
+if (!existsSync(ARTIFACT)) { console.error(`no shop artifact at ${ARTIFACT} (set SHOP_ARTIFACT)`); process.exit(2); }
 
 const anvil = spawn('anvil', ['--port', String(PORT), '--fork-url', FORK, '--chain-id', '1', '--silent', '--no-rate-limit'], { stdio: 'ignore' });
 let server;
@@ -68,9 +75,21 @@ server = http.createServer((req, res) => {
   if (stubs.on && p === '/trade/key.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(KEY_STUB); }
   if (stubs.on && p === '/private-route.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(ROUTE_STUB); }
   if (stubs.on && p === '/trade/poolux.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(POOL_STUB); }
-  if (p === '/shop/cards.js' && !patch.on) body = String(body).replace(/export const CARDS_SHOP = [^;]*;/, 'export const CARDS_SHOP = null;');
-  if (p === '/shop/cards.js' && patch.on && patch.shop) {
-    body = String(body).replace(/export const CARD_ZAP = [^;]*;/, `export const CARD_ZAP = ${patch.zap ? `'${patch.zap.toLowerCase()}'` : 'null'};`).replace(/export const CARDS_SHOP = [^;]*;/, `export const CARDS_SHOP = '${patch.shop.toLowerCase()}';`).replace(/export const CARDS_FROM_BLOCK = \d+;/, `export const CARDS_FROM_BLOCK = ${patch.from};`);
+  if (p === '/shop/cards.js') {
+    // the board under test is the one the page is given; the other is served as none, so the page runs on one shop against this anvil
+    const live = patch.on && patch.shop ? `'${patch.shop.toLowerCase()}'` : 'null';
+    body = String(body)
+      .replace(/export const CARDS_SHOP = [^;]*;/, `export const CARDS_SHOP = ${SHOP_V === '1' ? live : 'null'};`)
+      .replace(/export const CARDS_SHOP_V2 = [^;]*;/, `export const CARDS_SHOP_V2 = ${SHOP_V === '2' ? live : 'null'};`)
+      .replace(/export const PRIVATE_VERSIONS = [^;]*;/, "export const PRIVATE_VERSIONS = ['1', '2'];");   // (this file stands in for the relay, at either shop)
+    if (patch.on && patch.shop) {
+      // (each shop has its own zap, which holds that shop's address for good: the live ones would refuse a listing signed for the shop under test, so neither is served)
+      const zap = patch.zap ? `'${patch.zap.toLowerCase()}'` : 'null';
+      body = String(body).replace(/export const CARD_ZAP = [^;]*;/, `export const CARD_ZAP = ${SHOP_V === '1' ? zap : 'null'};`)
+        .replace(/export const CARD_ZAP_V2 = [^;]*;/, `export const CARD_ZAP_V2 = ${SHOP_V === '2' ? zap : 'null'};`)
+        .replace(/export const CARDS_FROM_BLOCK = \d+;/, `export const CARDS_FROM_BLOCK = ${patch.from};`)
+        .replace(/export const CARDS_V2_FROM_BLOCK = \d+;/, `export const CARDS_V2_FROM_BLOCK = ${patch.from};`);
+    }
   }
   res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   res.end(body);
@@ -144,7 +163,7 @@ async function stubWallet(ctx, w) {
 
 const stray = [];
 async function openPage(viewport, wallet = null, hash = '#zombis') {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});   // CHROME: a Chrome on this machine, when playwright's own is not installed
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
   const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
   await ctx.route(/^https:\/\//, async (route) => {
@@ -185,10 +204,13 @@ async function openPage(viewport, wallet = null, hash = '#zombis') {
   await page.goto(`http://127.0.0.1:${WEB}/shop/${hash}`);
   return { browser, page, errors, blocked, walletLog };
 }
-const tiles = (p, sel) => p.$$eval(`${sel} .card`, (a) => a.map((c) => ({ id: c.dataset.id || c.dataset.k, name: c.querySelector('.cname b')?.textContent.trim(), small: c.querySelector('.cname small:not(.rank)')?.textContent.trim(),
+const tiles = (p, sel) => p.$$eval(`${sel} .card[data-id], ${sel} .card[data-k]`, (a) => a.map((c) => ({ id: c.dataset.id || c.dataset.k, name: c.querySelector('.cname b')?.textContent.trim(), small: c.querySelector('.cflags')?.textContent.replace(/\s+/g, ' ').trim() || c.querySelector('.cprice.q')?.textContent.trim() || '',
   buttons: [...c.querySelectorAll('.cbuy button')].map((b) => b.textContent.replace(/\s+/g, ' ').trim()),
   prices: [...c.querySelectorAll('.cprice')].map((b) => { const k = b.cloneNode(true); k.querySelector('.usd')?.remove(); return k.textContent.replace(/\s+/g, ' ').trim(); }),
   usd: [...c.querySelectorAll('.cprice .usd')].map((u) => u.textContent.trim()), img: !!c.querySelector('img.art[src^="data:image/"]') })));
+// the tab's views: Items, Order book, Activity, Your NFTs. A card's page that is open is closed first (the shop behind one takes no presses).
+const shut = async (p) => { if (await p.evaluate(() => document.querySelector('#cmodal')?.open)) { await p.keyboard.press('Escape'); await until(p, () => !document.querySelector('#cmodal')?.open, null, 10000); } };
+const pane = async (p, name) => { await shut(p); await p.click(`.panes [data-pane="${name}"]`); };
 const noteHas = (p, re, timeout = 180000) => until(p, (s) => new RegExp(s, 'i').test(document.querySelector('#cnote')?.textContent || ''), re.source, timeout);
 const shot = (p, name) => (SHOTS ? p.screenshot({ path: join(SHOTS, name + '.png'), fullPage: true }) : null);
 
@@ -201,10 +223,15 @@ try {
   const rc = await sendAs(deployer.account, null, code + args.slice(2));
   patch.shop = rc.contractAddress; patch.from = Number(BigInt(rc.blockNumber));
   // CardZap beside it, on the real zRouter and TAC (served to the page only where the test turns it on)
-  const zapArt = JSON.parse(readFileSync(ARTIFACT.replace('TacitShop.sol/TacitShop.json', 'CardZap.sol/CardZap.json'), 'utf8'));
-  const zrc = await sendAs(deployer.account, null, (zapArt.bytecode?.object || zapArt.bytecode) + cast('abi-encode', 'f(address,address,address)', '0x000000000000FB114709235f1ccBFfb925F600e4', TAC, patch.shop).slice(2));
-  const ZAP = zrc.contractAddress;
-  ok(/^0x[0-9a-f]{40}$/i.test(patch.shop), `the shop is deployed on the fork at ${patch.shop}`);
+  // CardZap holds the first shop's listing shape and its address for good, so there is no zap for the royalty shop: a card priced in TAC is then paid for with ETH in
+  // two steps (swap into the buyer's own wallet, then buy), which this test exercises in both runs.
+  let ZAP = null;
+  if (SHOP_V === '1') {
+    const zapArt = JSON.parse(readFileSync(new URL('../contracts/out/CardZap.sol/CardZap.json', import.meta.url).pathname, 'utf8'));
+    const zrc = await sendAs(deployer.account, null, (zapArt.bytecode?.object || zapArt.bytecode) + cast('abi-encode', 'f(address,address,address)', '0x000000000000FB114709235f1ccBFfb925F600e4', TAC, patch.shop).slice(2));
+    ZAP = zrc.contractAddress;
+  }
+  ok(/^0x[0-9a-f]{40}$/i.test(patch.shop), `the ${SHOP_V === '2' ? 'royalty ' : ''}shop is deployed on the fork at ${patch.shop}`);
 
   // ---- before the shop is live: the tab says when it opens
   patch.on = false;
@@ -212,7 +239,7 @@ try {
   await until(r0.page, () => /outside review/.test(document.querySelector('#cards')?.textContent || ''));
   ok(!(await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.$('#tab-addresses').then((e) => e.isHidden())), 'the shop opens on the NFTs tab, the addresses hidden');
   ok((await r0.page.$$eval('#tabs [data-tab]', (a) => a.map((b) => b.dataset.tab))).join() === 'cards,addresses', 'NFTs is the first tab');
-  ok(/opens once its contract has had an outside review/.test(await text(r0.page, '#cards')) && /Connect a wallet/.test(await text(r0.page, '#mine')), 'before the shop is deployed the tab says it opens after review, and offers to show your cards');
+  ok(/opens once its contract has had an outside review/.test(await text(r0.page, '#cards')), 'before the shop is deployed the tab says it opens after review');
   await r0.page.click('[data-tab="addresses"]');
   ok(!(await r0.page.$('#tab-addresses').then((e) => e.isHidden())) && (await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.evaluate(() => location.hash)) === '#addresses', 'the Addresses tab shows the vanity shelf, at #addresses');
   await r0.page.click('[data-tab="cards"]');
@@ -233,10 +260,11 @@ try {
 
   r1 = await openPage({ width: 1280, height: 900 }, seller);
   const s = r1.page, SW = r1.walletLog;
-  await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''));
+  await until(s, () => /None of these for sale right now|Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''));
   ok(true, 'with the shop live and nothing posted, the shelf says nothing is for sale');
   // the holdings index answers (the way a wallet's cards are found); the slow scan of every id is the fallback when it does not, and is slow on a cold fork
   holdings.on = true; holdings.cards = [[ZOMBI, zid], [ZOMBI, HYBRID], [ZORGZ, 1n], [ZORGZ, 3n], [ZORGZ, 4n], [ZORGZ, 5n]].map(([collection, id]) => ({ collection, tokenId: String(id) }));
+  await pane(s, 'yours');
   await s.click('#mconnect');
   await until(s, () => document.querySelectorAll('#mine .card').length === 6, null, 240000);
   holdings.on = false;
@@ -262,9 +290,10 @@ try {
 
   // list the Zombi for 50 TAC or 0.02 ETH: the collection's approval, then the post
   const sellFor = async (name, tac, eth, days = '7', submit = true) => {
+    await pane(s, 'yours');
     const k = (await tiles(s, '#mine')).find((x) => x.name === name).id;
-    await s.click(`[data-sell="${k}"]`);
-    await s.waitForSelector('#sellform');
+    await s.click(`#mine [data-sell="${k}"]`);
+    await s.waitForSelector('#cmodal #sellform');
     // one price by default (TAC, or the ETH choice); both prices through Advanced
     if (tac && eth) { await s.click('#sellmore'); await s.fill('#sellform [name=tac]', tac); await s.fill('#sellform [name=eth]', eth); }
     else if (eth) { await s.check('#sellform input[name=cur][value=eth]'); await s.fill('#sellform [name=eth]', eth); }
@@ -273,7 +302,7 @@ try {
     if (submit) await s.click('#sellform button[type=submit]');
   };
   await sellFor(`Zombi #${zid}`, '', '', '7', false);
-  ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /Name a price/.test(await text(s, '#sellsum')), 'with no price the form says to name one and List it cannot be pressed');
+  ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /Enter a price/.test(await text(s, '#sellsum')), 'with no price the form says to name one and List it cannot be pressed');
   await s.fill('#sellform [name=tac]', '1.123456789');
   ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /at most eight decimals/.test(await text(s, '#sellsum')), 'a price finer than eight decimals is refused before anything is asked');
   ok(await s.$eval('#sellform input[name=cur][value=tac]', (i) => i.checked) && !(await s.$('#sellform [name=eth]')), 'the form starts with one price, in TAC, and a toggle for ETH');
@@ -296,9 +325,12 @@ try {
   await s.click('#sellform button[type=submit]');
   await noteHas(s, /^Listed\./, 300000);
   const posted1 = SW.sends.slice(before);
-  ok(SW.typed.length === 1 && SW.typed[0].primaryType === 'Listing' && SW.typed[0].domain.name === 'TacitShop' && same(SW.typed[0].domain.verifyingContract, patch.shop), 'the wallet is asked to sign one Listing, in the shop\'s own domain');
-  ok(posted1.length === 2 && same(posted1[0].to, ZOMBI) && posted1[0].data.startsWith('0xa22cb465') && same(posted1[1].to, patch.shop) && posted1[1].data.startsWith('0x1f215b02'), 'a wallet that cannot batch sends the collection\'s approval, then the post');
-  await until(s, () => document.querySelectorAll('#cards .card').length === 1, null, 120000);
+  ok(SW.typed.length === 1 && SW.typed[0].primaryType === 'Listing' && SW.typed[0].domain.name === 'TacitShop' && SW.typed[0].domain.version === SHOP_V && same(SW.typed[0].domain.verifyingContract, patch.shop), `the wallet is asked to sign one Listing, in the shop's own domain (version ${SHOP_V})`);
+  ok(SW.typed[0].types.Listing.length === (SHOP_V === '2' ? 12 : 10) && (SHOP_V === '1' || SW.typed[0].message.royaltyBps !== undefined), `the listing signed carries ${SHOP_V === '2' ? 'its fee and royalty rates' : 'the first shop\'s ten fields'}`);
+  ok(posted1.length === 2 && same(posted1[0].to, ZOMBI) && posted1[0].data.startsWith('0xa22cb465') && same(posted1[1].to, patch.shop) && posted1[1].data.startsWith(SEL.post), 'a wallet that cannot batch sends the collection\'s approval, then the post');
+  await shot(s, '1b-listed');
+  await pane(s, 'items');
+  await until(s, () => document.querySelectorAll('#cards .card[data-id]').length === 1, null, 120000);
   let shelf = await tiles(s, '#cards');
   ok(shelf[0].name === `Zombi #${zid}` && /yours/.test(shelf[0].small) && shelf[0].buttons.join() === 'Take it off sale', 'the seller sees the card on the shelf as theirs, with Take it off sale instead of Buy');
 
@@ -314,16 +346,18 @@ try {
 
   // a new price for the zOrg: the old listing called back and the new one posted
   before = SW.sends.length;
+  await pane(s, 'yours');
   const zk = (await tiles(s, '#mine')).find((x) => x.name === 'zOrg #1');
-  ok(zk.buttons[0] === 'Change price' && /0\.01 ETH · 30 days left/.test(zk.small), 'a listed card says its price and time left, with Change price');
-  await s.click(`[data-sell="${zk.id}"]`);
-  await s.waitForSelector('#sellform');
+  ok(zk.buttons[0] === 'Change' && zk.prices.join() === '0.01 ETH' && /30 days left/.test(zk.small), `a listed card says its price and time left, with Change (${JSON.stringify(zk)})`);
+  await s.click(`#mine [data-sell="${zk.id}"]`);
+  await s.waitForSelector('#cmodal #sellform');
   ok((await s.$eval('#sellform [name=eth]', (i) => i.value)) === '0.01', 'the form starts from the price it has');
   await s.fill('#sellform [name=eth]', '0.015');
   await s.click('#sellform button[type=submit]');
   await noteHas(s, /^Listed\./, 300000);
-  ok(SW.sends.length - before === 2 && SW.sends[before].data.startsWith('0x3cdc4632') && SW.sends[before + 1].data.startsWith('0x1f215b02'), 'changing a price calls the old listing back, then posts the new one');
-  await until(s, () => document.querySelectorAll('#cards .card').length === 3, null, 120000);
+  ok(SW.sends.length - before === 2 && SW.sends[before].data.startsWith(SEL.cancel) && SW.sends[before + 1].data.startsWith(SEL.post), 'changing a price calls the old listing back, then posts the new one');
+  await pane(s, 'items');
+  await until(s, () => document.querySelectorAll('#cards .card[data-id]').length === 3, null, 120000);
   before = SW.sends.length;
   await sellFor('zOrg #3', '', '0.03', '7');
   await noteHas(s, /^Listed\./, 300000);
@@ -331,50 +365,72 @@ try {
   await noteHas(s, /^Listed\./, 300000);
   await sellFor('zOrg #5', '3', '0.05', '7');      // both prices, the ETH one far above what 3 TAC costs through the pool
   await noteHas(s, /^Listed\./, 300000);
-  await until(s, () => document.querySelectorAll('#cards .card').length === 6, null, 120000);
+  await pane(s, 'items');
+  await until(s, () => document.querySelectorAll('#cards .card[data-id]').length === 6, null, 120000);
+  await pane(s, 'yours');
+  await shot(s, '1c-your-cards-listed');
   await s.click('#mine [data-sell]');
-  await s.waitForSelector('#sellform');
+  await s.waitForSelector('#cmodal #sellform');
   await s.fill('#sellform .pricein input', '1,000');
   ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /write 1000, or 1,000\.00, for a thousand/.test(await text(s, '#sellsum')), '"1,000" is refused, not read as one TAC, and the form says how to write a thousand');
   await s.fill('#sellform .pricein input', '1,000.5');
   ok(/990\.495 TAC/.test(await text(s, '#sellrecv')), 'a price is read in full, and what the seller receives shown');
+  await shot(s, '1d-sell-form');
   await s.click('#sellcancel');
+  ok(!(await s.$('#sellform')) && await s.evaluate(() => document.querySelector('#cmodal').open), 'Not now puts the form away and leaves the card\'s page open');
+  await shut(s);
   ok(r1.errors.length === 0 && r1.blocked.length === 0, `the seller's page: no errors or CSP refusals (${[...r1.errors, ...r1.blocked].join(' | ').slice(0, 300)})`);
 
   // ---- a buyer
   const buyer = await fundedWallet(2n * E18, 500n * E18), fresh = JSON.parse(cast('wallet', 'new', '--json'))[0].address;
   r2 = await openPage({ width: 1280, height: 900 }, buyer);
   const b = r2.page, BW = r2.walletLog;
-  await until(b, () => document.querySelectorAll('#cards .card').length === 6);
+  await until(b, () => document.querySelectorAll('#cards .card[data-id]').length === 6);
   shelf = await tiles(b, '#cards');
   const byName = (nm) => shelf.find((x) => x.name === nm);
   ok(byName(`Zombi #${zid}`).prices.join(' | ') === '50 TAC | 0.02 ETH' && byName('zOrg #1').prices.join() === '0.015 ETH' && byName('Zorgified #1410').prices.join() === '25 TAC', `each card shows its prices, the zOrg at its new price (${shelf.map((x) => `${x.name}: ${x.prices.join('/')}`).join('; ')})`);
   ok(shelf.every((x) => x.buttons.join() === 'Buy' && x.usd.length === x.prices.length && x.usd.every((u) => /^\$\d/.test(u))), 'each card has one Buy button, and each price its dollar value');
   ok(/^NFT listings$/.test(await text(b, '#cards h2')), 'the shelf heading no longer lists the collections by name');
-  ok((await b.$$eval('#cards .kc[data-kind]', (a) => a.map((c) => c.textContent.replace(/\s+/g, ' ').trim()))).join() === 'All 6,Zombis 1,Zorgified 1,zOrgz 4', 'the filters count each kind');
+  ok((await b.$$eval('#cards .kc[data-kind]', (a) => a.map((c) => c.textContent.replace(/\s+/g, ' ').trim()))).filter((t) => !/ 0$/.test(t)).join() === 'All 6,zOrgz 4,Zombis 1,Zorgified 1', 'the collections, the fullest first, each with its count');
   const chipThumbs = await b.$$eval('#cards .kc[data-kind]', (a) => a.map((c) => ({ kind: c.dataset.kind, hasThumb: !!c.querySelector('.kcthumb') })));
   ok(chipThumbs.find((x) => x.kind === 'all') && !chipThumbs.find((x) => x.kind === 'all').hasThumb, 'the All filter shows no thumbnail (no one card stands for all of them)');
   ok(['zombi', 'zorgified', 'zorgz'].every((k) => chipThumbs.find((x) => x.kind === k)?.hasThumb), 'every other filter shows a small preview of one of its cards, so a kind can be told apart by eye');
   await until(b, () => document.querySelector('#cards .kc[data-kind="zorgz"] .kcthumb img.art'), null, 20000);
   ok(await b.$eval('#cards .kc[data-kind="zorgz"] .kcthumb img.art', (img) => /^data:image\/svg\+xml/.test(img.getAttribute('src') || '')), 'the zOrgz filter draws its preview locally, with no network wait');
-  await until(b, () => /Rank 12 of 10,000/.test(document.querySelector('#cards')?.textContent || ''), null, 60000);
-  const rankOfTile = async (nm) => b.$$eval('#cards .card', (a, n) => a.find((c) => c.querySelector('.cname b')?.textContent.trim() === n)?.querySelector('.rank')?.textContent.trim() || '', nm);
-  ok((await rankOfTile('zOrg #3')) === 'Rank 12 of 10,000' && (await rankOfTile('Zorgified #1410')) === 'Rank 5 of 73' && (await rankOfTile(`Zombi #${zid}`)) === '', 'each card shows its rarity rank in its group, and an unranked one shows none');
-  await b.click('#cards .kc[data-sort="rare"]');
+  await until(b, () => /Top 0\.1%/.test(document.querySelector('#cards')?.textContent || ''), null, 60000);
+  const rankOfTile = async (nm) => b.$$eval('#cards .card', (a, n) => { const e = a.find((c) => c.querySelector('.cname b')?.textContent.trim() === n)?.querySelector('.rank'); return e ? `${e.textContent.trim()} | ${e.title.match(/rank ([\d,]+ of [\d,]*\d)/)?.[1]}` : ''; }, nm);
+  ok((await rankOfTile('zOrg #3')) === 'Top 0.1% | 12 of 10,000' && (await rankOfTile('Zorgified #1410')) === 'Top 7% | 5 of 73' && (await rankOfTile('zOrg #4')) === 'Rank 5,000 | 5,000 of 10,000' && (await rankOfTile(`Zombi #${zid}`)) === '', `each card shows its rarity in its group, the rarest tenth as a share, and an unranked one shows none (${await rankOfTile('zOrg #3')}; ${await rankOfTile('Zorgified #1410')})`);
+  await b.selectOption('#csort', 'rare');
   const rareOrder = await b.$$eval('#cards .card .cname b', (a) => a.map((x) => x.textContent.trim()));
   ok(rareOrder.slice(0, 3).join() === 'zOrg #3,Zorgified #1410,zOrg #1' && rareOrder[rareOrder.length - 1] === `Zombi #${zid}`, `Rarest first sorts by rank within each group, unranked last (${rareOrder.join(', ')})`);
-  await b.click('#cards .kc[data-sort="cheap"]');
+  await b.selectOption('#csort', 'cheap');
+  // found by number, by name and by trait; narrowed by what it can be paid with
+  await b.fill('#cq', '1410');
+  await until(b, () => document.querySelectorAll('#cards .card[data-id]').length === 1, null, 10000);
+  ok((await tiles(b, '#cards'))[0].name === 'Zorgified #1410', 'a number typed in the search finds the card');
+  await b.fill('#cq', '');
+  await until(b, () => document.querySelectorAll('#cards .card[data-id]').length === 6, null, 10000);
+  await b.click('#cfbtn');
+  await b.click('#cfilt [data-pay="eth"]');
+  ok((await tiles(b, '#cards')).map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'zOrg #1', 'zOrg #3', 'zOrg #5'].sort().join(), 'the ETH filter leaves the cards with an ETH price');
+  await b.click('#cfilt [data-clear]');
+  await b.click('#cfbtn');
   await b.click('#cards .kc[data-kind="zorgified"]');
   ok((await tiles(b, '#cards')).map((x) => x.name).join() === 'Zorgified #1410', 'Zorgified shows the transmuted one alone');
   await b.click('#cards .kc[data-kind="all"]');
   await until(b, () => { const a = [...document.querySelectorAll('#cards .card .art')]; a.find((x) => x.tagName !== 'IMG')?.scrollIntoView({ block: 'center' }); return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
   await shot(b, '2-shelf');
 
-  // the sales under the shelf: the newest first with each price in its own currency, and the totals
-  await until(b, () => document.querySelectorAll('#cards .sales .salelist li').length >= 3, null, 60000);
-  const sl = await b.$$eval('#cards .sales .salelist li', (a) => a.map((li) => li.innerText.replace(/\s+/g, ' ').trim()));
-  ok(sl.length === 3 && /^zOrg #3 2 h ago 0\.025 ETH$/.test(sl[0]) && /^Zombi #266 5 h ago 12 TAC$/.test(sl[1]) && /^zOrg #12 2 days ago 0\.03 ETH$/.test(sl[2]), `Recent sales lists each sale with its name, how long ago and its price (${sl.join(' | ')})`);
-  ok(/7 sold · 80 TAC and 0\.09 ETH traded/.test(await text(b, '#cards .salestat')) && !/0x[0-9a-fA-F]{6}/.test(await text(b, '#cards .sales')), 'with the totals, and no address anywhere in it');
+  // the activity view: the sales, the newest first, each with its price in its own currency, among the listings; nothing about who bought
+  await pane(b, 'activity');
+  await b.click('#cards [data-feed="sale"]');
+  await until(b, () => document.querySelectorAll('#cards .feed .fk.sale').length >= 3, null, 60000);
+  const sl = await b.$$eval('#cards .feed .fe', (a) => a.map((li) => li.innerText.replace(/\s+/g, ' ').trim()));
+  ok(sl.length === 3 && /zOrg #3 .*0\.025 ETH.*2 h ago/.test(sl[0]) && /Zombi #266 .*12 TAC.*5 h ago/.test(sl[1]) && /zOrg #12 .*0\.03 ETH.*2 days ago/.test(sl[2]), `the feed lists each sale with its name, its price and how long ago (${sl.join(' | ')})`);
+  ok(!/0x[0-9a-fA-F]{6}/.test(await text(b, '#cards .feed')), 'and no address anywhere in it');
+  await b.click('#cards [data-feed="all"]');
+  await shot(b, '2a-activity');
+  await pane(b, 'items');
 
   // a card's page: the art opens it, with its rank, story, traits and links; Esc closes it and the keyboard is back on the card
   const z3 = (await tiles(b, '#cards')).find((x) => x.name === 'zOrg #3').id;
@@ -396,17 +452,23 @@ try {
     const id = (await tiles(b, '#cards')).find((x) => x.name === name).id;
     // the card's page, open on its buy panel: another card's page is closed first (the shop behind an open one takes no presses)
     if (!(await b.evaluate((nm) => document.querySelector('#cmodal')?.open && document.querySelector('#buyform h3')?.textContent.trim() === `Pay for ${nm}`, name))) {
-      if (await b.evaluate(() => document.querySelector('#cmodal')?.open)) { await b.keyboard.press('Escape'); await until(b, () => !document.querySelector('#cmodal')?.open, null, 10000); }
+      await shut(b);
       await b.click(`#cards [data-pick="${id}"]`);
     }
     await b.waitForSelector('#cmodal #buyform');
+    // the ways are on two sides: from the wallet, and privately
+    const side = way === 'private' || way === 'chain' ? 'private' : 'wallet';
+    if (!(await b.$(`#buyform [data-side="${side}"][aria-pressed="true"]`))) await b.click(`#buyform [data-side="${side}"]`);
     if (way) await b.check(`#buyform input[name=way][value=${way}]`);
     return id;
   };
+  const waysOn = () => b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`).join());
+  const bothSides = async () => { const w = await waysOn(); await b.click('#buyform [data-side="private"]'); const p = await waysOn(); await b.click('#buyform [data-side="wallet"]'); return `${w} / ${p}`; };
   await pick(`Zombi #${zid}`);
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac,chain', 'a card with both prices offers ETH (chosen), private tETH, TAC and the Tacit chain in one panel');
   await until(b, () => document.activeElement?.matches?.('#buyform h3'), null, 10000).catch(() => {});
   ok(await b.evaluate(() => document.activeElement?.matches?.('#buyform h3')), 'the panel opened is where the keyboard goes');
+  let sides = await bothSides();
+  ok(sides === 'eth*,tac / private*,chain', `a card with both prices offers ETH (chosen) and TAC from the wallet, private tETH (chosen) and the Tacit chain privately (${sides})`);
   await b.click('#buycancel');
 
   // zOrg #1 for ETH, sent to a fresh address
@@ -421,12 +483,13 @@ try {
   await until(b, () => /Yours: zOrg #1/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZORGZ, 1n), fresh), 'zOrg #1 went to the fresh address named, not the buyer\'s wallet');
   ok((await ethBal(seller.account)) - sellerEth0 === 14850000000000000n && (await ethBal(BUYBACK)) - bbEth0 === 150000000000000n, 'the seller got 0.01485 ETH in public (no note named) and the buyback the 1% fee');
-  ok(BW.sends.length === 1 && same(BW.sends[0].to, patch.shop) && BW.sends[0].data.startsWith('0xe39f80ab') && BigInt(BW.sends[0].value) === 15000000000000000n && BW.typed.length === 0, 'one transaction, the buy, carrying exactly the price, nothing signed');
+  ok(BW.sends.length === 1 && same(BW.sends[0].to, patch.shop) && BW.sends[0].data.startsWith(SEL.buy) && BigInt(BW.sends[0].value) === 15000000000000000n && BW.typed.length === 0, 'one transaction, the buy, carrying exactly the price, nothing signed');
 
   // too little TAC for the Zorgified one
   await setTac(buyer.account, 10n * E18);
   const hyId = await pick('Zorgified #1410');
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => i.value))).join() === 'tac,ethswap,chain', 'a TAC-only card offers TAC, ETH swapped to TAC, or the Tacit chain, TAC chosen');
+  sides = await bothSides();
+  ok(sides === 'tac*,ethswap / chain*', `a TAC-only card offers TAC (chosen) or ETH swapped to TAC from the wallet, and the Tacit chain privately (${sides})`);
   await b.fill('#cto', '');
   await b.click('#paygo');
   void hyId;
@@ -443,12 +506,11 @@ try {
   await until(b, () => new RegExp(`Yours: Zombi #`).test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   ok(same(await ownerOf(ZOMBI, zid), buyer.account), `Zombi #${zid} is the buyer's`);
   ok(buyerTac0 - (await tacBal(buyer.account)) === 50n * E18 && (await tacBal(seller.account)) - sellerTac0 === 495n * E18 / 10n && (await tacBal(RESERVE)) - reserve0 === E18 / 2n, 'the buyer paid 50 TAC: 49.5 to the seller, 0.5 to the reserve');
-  ok(BW.typed.length === 1 && BW.typed[0].primaryType === 'Permit' && BW.sends.length === 2 && BW.sends[1].data.startsWith('0x1ebd4866'), 'a TAC permit was signed and the buy sent as one transaction (no approval)');
+  ok(BW.typed.length === 1 && BW.typed[0].primaryType === 'Permit' && BW.sends.length === 2 && BW.sends[1].data.startsWith(SEL.buyWithTac), 'a TAC permit was signed and the buy sent as one transaction (no approval)');
 
   // ---- zOrg #4 is priced in TAC alone: the buyer, who holds no TAC, pays with ETH swapped through zRouter (two transactions: this wallet sends no batches)
   await setTac(buyer.account, 0n);
   await pick('zOrg #4');
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => i.value))).join() === 'tac,ethswap,chain', 'a TAC-only card offers TAC, ETH swapped to TAC, or the Tacit chain');
   await b.check('#buyform input[name=way][value=ethswap]');
   ok(/Pay with ETH for 2 TAC/.test(await text(b, '#paygo')), 'the button says what the swap buys');
   const s0 = BW.sends.length, sellerTac2 = await tacBal(seller.account);
@@ -456,32 +518,38 @@ try {
   await until(b, () => /Yours: zOrg #4/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
   const swapSend = BW.sends[s0], buySend = BW.sends[s0 + 1];
   ok(same(await ownerOf(ZORGZ, 4n), buyer.account), 'zOrg #4 is the buyer\'s, paid with ETH');
-  ok(same(swapSend.to, '0x000000000000fb114709235f1ccbffb925f600e4') && BigInt(swapSend.value) > 0n && buySend.data.startsWith('0x1ebd4866') && BW.sends.length - s0 === 2, 'the swap went to zRouter with the ETH, then the TAC buy (a permit signed, no approval)');
+  ok(same(swapSend.to, '0x000000000000fb114709235f1ccbffb925f600e4') && BigInt(swapSend.value) > 0n && buySend.data.startsWith(SEL.buyWithTac) && BW.sends.length - s0 === 2, 'the swap went to zRouter with the ETH, then the TAC buy (a permit signed, no approval)');
   ok((await tacBal(seller.account)) - sellerTac2 === 198n * E18 / 100n, 'the seller got 1.98 TAC');
   // ---- zOrg #5 (3 TAC) with CardZap live: the swap and the buy in one transaction, whatever the wallet
   // priced in both, with no zap live: the ETH price, private tETH and TAC, nothing about a swap
   await pick('zOrg #5');
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac,chain', 'a card priced in both, with no zap live, offers ETH (chosen), private tETH, TAC and the Tacit chain');
+  sides = await bothSides();
+  ok(sides === 'eth*,tac / private*,chain', `a card priced in both, with no zap live, offers the same (${sides})`);
+  await b.click('#buyform [data-side="private"]');
   ok(await b.evaluate(() => !![...document.querySelectorAll('#buyform .way')].find((w) => w.querySelector('input').value === 'chain')?.querySelector('.wico-badge')), 'the Tacit chain way has its own icon, not the plain ETH or TAC mark');
-  const align = await b.$$eval('#buyform .way', (ways) => ways.map((w) => { const icon = w.querySelector('.wico').getBoundingClientRect(), title = w.querySelector('b').getBoundingClientRect(); return Math.round((icon.top + icon.height / 2) - (title.top + title.height / 2)); }));
-  ok(align.every((d) => Math.abs(d) <= 6), `each way's icon sits level with its title, not visibly high or low (${align.join(', ')} px off)`);
-  patch.zap = ZAP;
-  await b.reload();
-  await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
-  for (let i = 0; i < 20 && !(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'))); i++) await sleep(500);
-  await pick('zOrg #5');
-  // with the zap live the page asks the pool: 3 TAC costs far less ETH than 0.05, so the swap path is first and chosen, said plainly, with what it costs
-  await until(b, () => document.querySelector('#buyform input[name=way]')?.value === 'ethswap' && document.querySelector('#buyform input[name=way]').checked, null, 60000);
-  const better = await b.evaluate(() => ({ way: document.querySelector('#buyform .way .best')?.textContent.trim(), go: document.querySelector('#paygo')?.textContent.trim(), ways: [...document.querySelectorAll('#buyform input[name=way]')].map((i) => i.value).join() }));
-  ok(/^Best price · saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,private,tac,chain', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
-  ok(/one transaction/.test(await text(b, '#buyform')), 'with the zap live, the ETH way says one transaction');
-  const s1 = BW.sends.length, typed1 = BW.typed.length;
-  await b.click('#paygo');
-  if (!(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect')))) { await until(b, () => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'), null, 60000); await b.click('#paygo'); }
-  await until(b, () => /Yours: zOrg #5/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
-  ok(same(await ownerOf(ZORGZ, 5n), buyer.account) && BW.sends.length - s1 === 1 && same(BW.sends[s1].to, ZAP) && BW.sends[s1].data.startsWith('0x3e2a9095') && BW.typed.length === typed1, 'zOrg #5 bought in one transaction to the zap, nothing signed');
-  ok((await tacBal(ZAP)) === 0n && BigInt(await rpcA('eth_getBalance', [ZAP, 'latest'])) === 0n, 'the zap keeps nothing');
-  patch.zap = null;
+  await b.click('#buyform [data-side="wallet"]');
+  const align = await b.$$eval('#buyform .way', (ways) => ways.map((w) => { const icon = w.querySelector('.wico').getBoundingClientRect(), row = w.getBoundingClientRect(); return Math.round((icon.top + icon.height / 2) - (row.top + row.height / 2)); }));
+  ok(align.length === 2 && align.every((d) => Math.abs(d) <= 3), `each way's icon sits in the middle of its row (${align.join(', ')} px off)`);
+  // the zap's own scenes: the first shop only (the royalty shop has none, and its TAC cards are paid for with ETH in the two steps the next scene covers)
+  if (ZAP) {
+    patch.zap = ZAP;
+    await b.reload();
+    await until(b, () => document.querySelectorAll('#cards .card[data-id]').length >= 2);
+    for (let i = 0; i < 20 && !(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'))); i++) await sleep(500);
+    await pick('zOrg #5');
+    // with the zap live the page asks the pool: 3 TAC costs far less ETH than 0.05, so the swap path is first and chosen, said plainly, with what it costs
+    await until(b, () => document.querySelector('#buyform input[name=way]')?.value === 'ethswap' && document.querySelector('#buyform input[name=way]').checked, null, 60000);
+    const better = await b.evaluate(() => ({ way: document.querySelector('#buyform .way .best')?.textContent.trim(), go: document.querySelector('#paygo')?.textContent.trim(), ways: [...document.querySelectorAll('#buyform input[name=way]')].map((i) => i.value).join() }));
+    ok(/^Best price · saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,tac', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
+    ok(/one transaction/.test(await text(b, '#buyform')), 'with the zap live, the ETH way says one transaction');
+    const s1 = BW.sends.length, typed1 = BW.typed.length;
+    await b.click('#paygo');
+    if (!(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect')))) { await until(b, () => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'), null, 60000); await b.click('#paygo'); }
+    await until(b, () => /Yours: zOrg #5/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
+    ok(same(await ownerOf(ZORGZ, 5n), buyer.account) && BW.sends.length - s1 === 1 && same(BW.sends[s1].to, ZAP) && BW.sends[s1].data.startsWith('0x3e2a9095') && BW.typed.length === typed1, 'zOrg #5 bought in one transaction to the zap, nothing signed');
+    ok((await tacBal(ZAP)) === 0n && BigInt(await rpcA('eth_getBalance', [ZAP, 'latest'])) === 0n, 'the zap keeps nothing');
+    patch.zap = null;
+  }
   await setTac(buyer.account, 500n * E18);
 
   // the seller withdraws the shop's approval for Zombi: the Zorgified one is not offered as for sale any more
@@ -497,7 +565,7 @@ try {
   // ---- zOrg #3 privately, from shielded tETH: the key and the pool are stood in for, the relay is this test
   stubs.on = true;
   await b.reload();
-  await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
+  await until(b, () => document.querySelectorAll('#cards .card[data-id]').length >= 2);
   // the wallet back after the reload: on its own, or by pressing Pay the way a buyer would (Pay connects first)
   const connectedNow = () => b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'));
   for (let i = 0; i < 20 && !(await connectedNow()); i++) await sleep(500);
@@ -523,8 +591,10 @@ try {
   const box = '0x' + boxR.slice(-40);
   ok(same(un.to, box) && un.bps === 0 && BigInt(un.amount) - BigInt(un.fee) === 3000000n && un.note === '100000000', `the unwrap pays the order's box exactly the price (the fee ${un.fee} pinned on top), from the note that covers it`);
   ok((await ethBal(box)) === 30000000000000000n, 'the box holds exactly 0.03 ETH');
-  const { fillData } = await import('../dapp/shop/cards.js');
+  const { fillData } = await import('../dapp/shop/cards.js'), { checkShopEntry } = await import('../worker/src/shop-board.js');
+  const taken = (x) => checkShopEntry(x, SHOP_V === '2' ? { shop: '0x' + '9'.repeat(40), shopV2: patch.shop } : { shop: patch.shop });   // the API's own look at what the page posted
   const e = posted[0];
+  ok(taken(e) === null, `the API's board takes the order as the page posted it (${taken(e) || 'ok'})`);
   const relayer = await fundedWallet(1n * E18);
   await sendAs(relayer.account, patch.shop, fillData(e.listing, e.sig, e.order));
   await until(b, () => /Yours: zOrg #3, paid from your private tETH/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 180000);
@@ -534,21 +604,23 @@ try {
 
   // the seller calls the Zorgified one back
   holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }];       // their one card left, from the index (the id scan is slow on a cold fork)
-  await s.reload();
-  await until(s, () => document.querySelectorAll('#cards .card').length === 1, null, 180000);
-  const back = (await tiles(s, '#cards'))[0];
-  ok(back.name === 'Zorgified #1410' && back.buttons.join() === 'Take it off sale', 'after the sales the seller\'s shelf has the one left, theirs');
+  await s.reload();                                     // (the page opens again on the view it was left on, their own cards: back to the shelf)
+  await s.waitForSelector('.panes [data-pane="items"]', { timeout: 180000 }); await pane(s, 'items');
+  // (zOrg #5 is for sale too when the zap's own scene, the one that buys it, did not run)
+  await until(s, () => [...document.querySelectorAll('#cards .card[data-id]')].some((c) => /#1410/.test(c.textContent)), null, 180000);
+  const onSale = await tiles(s, '#cards'), back = onSale.find((x) => x.name === 'Zorgified #1410');
+  ok(onSale.length === (ZAP ? 1 : 2) && back.buttons.join() === 'Take it off sale', `after the sales the seller's shelf has what is left, the Zorgified one theirs (${onSale.map((x) => x.name).join(', ')})`);
   before = SW.sends.length;
   await s.click(`[data-call="${back.id}"]`);
-  await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''), null, 300000);
-  ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith('0x3cdc4632'), 'Take it off sale is one transaction, and the shelf is empty after it');
+  await until(s, () => ![...document.querySelectorAll('#cards .card[data-id]')].some((c) => /#1410/.test(c.textContent)), null, 300000);
+  ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith(SEL.cancel), 'Take it off sale is one transaction, and the card is off the shelf after it');
   // ---- the Tacit chain way: the Zorgified one on the shelf again at 30 TAC, bought privately from shielded chain TAC. The page makes the order and the link to the Tacit wallet;
   // the exit's landing is stood in for by TAC in the order's box (the shop takes in what the chain owes the box: contracts/test/TacitShop.t.sol), then the relay's fill.
   await sellFor('Zorgified #1410', '30', '', '1');
   await noteHas(s, /^Listed\./, 300000);
   stubs.on = true;
   await b.reload();
-  await until(b, () => document.querySelectorAll('#cards .card').length >= 1, null, 180000);
+  await until(b, () => [...document.querySelectorAll('#cards .card[data-id]')].some((c) => /#1410/.test(c.textContent)), null, 180000);
   const fc = await fundedWallet(1n * E18), freshC = fc.account;
   const postedBefore = posted.length, sellerTacC0 = await tacBal(seller.account);
   await pick('Zorgified #1410', 'chain');
@@ -565,6 +637,7 @@ try {
   await setTac(boxC, 30n * E18);                      // the exit lands: what the chain owed the box reaches it
   await until(b, () => /landed on Ethereum/.test(document.querySelector('#chainpay .chainstate')?.textContent || ''), null, 120000);
   ok(true, 'once the TAC reaches the box the page says it landed and the card is being handed over');
+  ok(taken(cp) === null, `the API's board takes this one too (${taken(cp) || 'ok'})`);
   const relayerC = await fundedWallet(1n * E18);
   await sendAs(relayerC.account, patch.shop, fillData(cp.listing, cp.sig, cp.order));
   await until(b, () => /Yours: Zorgified #1410, paid from your private Tacit chain TAC/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 180000);
@@ -614,18 +687,17 @@ try {
   holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }, { collection: ZORGZ, tokenId: '1' }];
   r1 = await openPage({ width: 390, height: 844 }, { account: seller.account, key: seller.key });
   const ph = r1.page;
+  await pane(ph, 'yours');
   await ph.click('#mconnect');
   await until(ph, () => document.querySelectorAll('#mine .card').length === 1, null, 120000);
   ok((await tiles(ph, '#mine'))[0].name === 'Zorgified #1410', 'Your cards from the holdings index: the card still held, and zOrg #1 (sold since) dropped by the check against the collection');
-  await ph.click('#mine [data-sell]');
-  await ph.waitForSelector('#sellform');
-  const wideEls = await ph.evaluate(() => [...document.querySelectorAll('#cards *, #mine *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).map((e) => `${e.tagName.toLowerCase()}.${e.className && e.className.baseVal === undefined ? e.className : ''}@${Math.round(e.getBoundingClientRect().right)}`).slice(0, 8));
+  // (what scrolls sideways on its own, the row of collections and the row of figures, runs past the edge on purpose)
+  const wideEls = await ph.evaluate(() => [...document.querySelectorAll('#cards *, #mine *')].filter((e) => !e.closest('.kcs.kinds, .mk-stats, .panes') && e.getBoundingClientRect().right > innerWidth + 1).map((e) => `${e.tagName.toLowerCase()}.${e.className && e.className.baseVal === undefined ? e.className : ''}@${Math.round(e.getBoundingClientRect().right)}`).slice(0, 8));
   const wide = wideEls.length;
   if (wide) console.log('  runs off:', wideEls.join(' '));
   ok(wide === 0 && (await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), `at 390 px nothing runs off the page (${wide} elements)`);
   await shot(ph, '3-phone');
-  // the card's page on a phone: a sheet from the bottom, the full width and no wider, with Change price or Sell taking the seller to the form
-  await ph.click('#sellcancel');
+  // the card's page on a phone: a sheet from the bottom, the full width and no wider, with the sell form on it
   await ph.click('#mine .artlink');
   await until(ph, () => document.querySelector('#cmodal')?.open && !!document.querySelector('#cmodal [data-sell]'), null, 30000);
   const sheet = await ph.evaluate(() => { const r = document.querySelector('#cmodal .cm').getBoundingClientRect(); return { l: Math.round(r.left), w: Math.round(r.width), wide: [...document.querySelectorAll('#cmodal *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length }; });
@@ -634,7 +706,8 @@ try {
   await ph.click('#cmodal [data-sell]');
   await ph.waitForSelector('#sellform');
   await until(ph, () => document.activeElement?.matches?.('#sellform input'), null, 5000).catch(() => {});
-  ok(await ph.evaluate(() => !document.querySelector('#cmodal').open && document.activeElement?.matches?.('#sellform input')), 'Sell from the card\'s page closes it and opens the sell form, the keyboard on the price');
+  ok(await ph.evaluate(() => document.querySelector('#cmodal').open && document.activeElement?.matches?.('#cmodal #sellform input')), 'Sell on the card\'s page opens the form there, the keyboard on the price');
+  await shot(ph, '3c-phone-sell');
 
   // ---- zOrg #2907 is a real one already transmuted (its hybrid, Zorgified #2907, already exists): a community report asked why the shop still shows an already-used
   // zOrg as sellable with nothing said about it. Not a bug (transmuting burns the Zombi, never the zOrg, by design), but the shelf should still say so.
@@ -643,6 +716,7 @@ try {
   holdings.on = true; holdings.cards = [{ collection: ZORGZ, tokenId: '2907' }];
   r3 = await openPage({ width: 1280, height: 900 }, { account: sold.account, key: sold.key });
   const tp = r3.page;
+  await pane(tp, 'yours');
   await tp.click('#mconnect');
   await until(tp, () => document.querySelectorAll('#mine .card').length === 1, null, 120000);
   // the badge needs its own on-chain read (readHybrids), after the card itself is already drawn: wait for it rather than the card count alone
@@ -657,6 +731,7 @@ try {
 } catch (e) {
   fails++; console.log('FAIL   ' + (e?.stack || e));
   if (r1) console.log('  #mine:', JSON.stringify(await r1.page.evaluate(() => document.querySelector('#mine')?.textContent.replace(/\s+/g, ' ').slice(0, 300))).slice(0, 400));
+  for (const r of [r1, r2]) if (r) console.log('  #cnote:', JSON.stringify(await r.page.evaluate(() => document.querySelector('#cnote')?.textContent || '').catch(() => '')).slice(0, 300), '· last sent:', JSON.stringify((r.walletLog?.sends || []).slice(-2).map((x) => [x.to, String(x.data).slice(0, 10)])));
   for (const r of [r1, r2]) if (r) console.log('  page errors:', JSON.stringify([...r.errors, ...r.blocked]).slice(0, 1500));
 } finally {
   for (const r of [r0, r1, r2, r3]) await r?.browser.close().catch(() => {});

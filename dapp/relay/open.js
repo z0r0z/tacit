@@ -4,8 +4,8 @@
 import { makeConfidentialRelay } from '/confidential-relay.js?cb=06c803cd';
 import { CONFIDENTIAL_DEPLOYMENTS, shownTicker } from '/confidential-deployments.js?cb=fa423929';
 import { pvFees, pvDeadline, settleCalldata, typeWords } from '/relay/abi.js?cb=190ea12d';
-import { UserStopped } from '/trade/wallet.js?cb=497e124b';
-import { rpc, esc, fmtUnits, short } from '/trade/util.js?cb=9c8b4133';
+import { UserStopped } from '/trade/wallet.js?cb=91ef0c11';
+import { rpc, esc, fmtUnits, short } from '/trade/util.js?cb=d4b2bf29';
 
 const API = 'https://api.tacit.finance';
 const SCAN = 'https://etherscan.io/';

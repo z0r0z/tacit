@@ -112,7 +112,7 @@ test('the pages that link to the trade page name where the link is', () => {
   const root = new URL('..', import.meta.url).pathname;
   const read = (f) => frontPage(join(root, f));
   assert.match(read('build/chrome.mjs'), /'\/trade\/tac\/\?src=menu', '\$TAC'/);
-  assert.match(read('dapp/chrome.js'), /'\/trade\/tac\/\?src=menu':/, 'the More page has a line for it');
+  assert.match(read('dapp/chrome.js'), /tac: '\/trade\/tac\/\?src=menu'/, 'the menu\'s own address for it (the More page leaves out what the menu shows)');
   const lander = read('dapp/index.html');
   assert.match(lander, /href="\/trade\/tac\/\?src=lander"/); assert.match(lander, /\/trade\/tac\/\?src=chip/, 'the Trade TAC hint says where it was followed from');   // (the Bitcoin-lane trade pill is gone)
   assert.match(read('dapp/assets/index.html'), /href="\/trade\/tac\/\?src=assets"/);

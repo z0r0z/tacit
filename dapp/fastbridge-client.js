@@ -1,5 +1,5 @@
 
-import { makeBitcoinLocker } from './fastbridge-bl.js';
+import { makeBitcoinLocker, BL_ENDED } from './fastbridge-bl.js';
 import { makeHttpCounter } from './fastbridge-http.js';
 import * as X from './adaptor-xswap.js';
 import { feeOf, noWorse, offersLineage } from './fastbridge-price.js';
@@ -11,7 +11,7 @@ const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
 const big = (v, what) => { try { const b = BigInt(v); if (b < 0n) throw 0; return b; } catch { throw new Error(`the provider's ${what} is not a number`); } };
 // ('aborted': the lock never went out before the quote ran out, so nothing moved and the notes are free; a lock found on Bitcoin later is found again from the key)
-const TERMINAL = new Set(['done', 'refunded', 'counter-took', 'aborted']);
+const TERMINAL = new Set(BL_ENDED);
 const locked = (name, fn) => (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request ? navigator.locks.request(name, fn) : fn());
 const MAX_INPUTS = 6;
 

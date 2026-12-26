@@ -28,8 +28,9 @@
 //!   POST /forced                 a spend as /spend takes it → { payload }: the bytes TacitBlocks.force takes for it (its hints worked out
 //!                                here), for a spend no leader takes. Any node serves it; it is checked as /spend checks a spend.
 //!
-//! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`, or, with none set, a loopback caller; `/landed` takes the caller's word
-//! that a block landed, so the public must never reach these):
+//! The leader's own (`Authorization: Bearer $TACIT_NODE_ADMIN`; with none set, nobody's, unless TACIT_NODE_LOOPBACK_ADMIN=1 says a loopback
+//! caller is the leader, for a node with no proxy in front; `/landed` takes the caller's word that a block landed, so the public must
+//! never reach these):
 //!   POST /build                  { time, blobs?: bool, queue?: [payload…], max?: n, exclude?: [id…], only?: [id…] } → the block: guest
 //!                                input, public values, lists. Only spends in `only` are taken when it is given.
 //!   POST /landed                 { words[19], leaves[], memos[], nullifiers[] } → replays a landed block and clears what it took
@@ -589,6 +590,12 @@ impl Leader {
         let mut id_in = publics.clone();
         id_in.extend(data.to_bytes());
         let id = hex::encode(blk::payload_hash(&id_in));
+        // a refusal of the checks below is remembered for this whole submission, its proof and memos with it
+        let mut sent_in = id_in;
+        sent_in.extend_from_slice(&proof);
+        sent_in.extend_from_slice(b["memos"].to_string().as_bytes());
+        sent_in.extend_from_slice(b["opMemos"].to_string().as_bytes());
+        let sent = hex::encode(blk::payload_hash(&sent_in));
         let mut backs = vec![];
         if let Some(h) = b["back"].as_str() {
             let v = hexv(&serde_json::Value::String(h.into()))?;
@@ -605,7 +612,7 @@ impl Leader {
             }
             return Ok(self.receipts[&id].clone());
         }
-        if let Some(e) = self.refused.get(&id) {
+        if let Some(e) = self.refused.get(&id).or_else(|| self.refused.get(&sent)) {
             return Err(e.clone());
         }
         if self.receipts.contains_key(&id) {
@@ -631,7 +638,7 @@ impl Leader {
                 if self.refused.len() >= MAX_REFUSED {
                     self.refused.clear();
                 }
-                self.refused.insert(id.clone(), e.clone());
+                self.refused.insert(sent, e.clone());
                 return Err(e);
             }
         };
@@ -1092,10 +1099,14 @@ fn tacit_block_agg_publics(b: &[u8]) -> Result<Vec<halo2_proofs::halo2curves::bn
 
 /// Who is asking: the socket's address or, behind a proxy whose edge sets it, True-Client-IP; failing that the last X-Forwarded-For entry, the one the
 /// proxy added (the first is whatever the client wrote). An IPv6 client is its /64, the rest of which a network gives to one customer.
+/// TACIT_NODE_CLIENT_HEADER names the header the edge sets itself in place of True-Client-IP; `none` where no edge sets one.
 fn client_ip(req: &tiny_http::Request, trust_proxy: bool) -> Option<std::net::IpAddr> {
-    let header = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string());
+    let header = |name: &str| req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string());
+    let edge = std::env::var("TACIT_NODE_CLIENT_HEADER").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "True-Client-IP".into());
     let seen: Option<std::net::IpAddr> = if trust_proxy {
-        header("True-Client-IP")
+        Some(edge.as_str())
+            .filter(|h| !h.eq_ignore_ascii_case("none"))
+            .and_then(header)
             .and_then(|v| v.trim().parse().ok())
             .or_else(|| header("X-Forwarded-For").and_then(|v| v.rsplit(',').next()?.trim().parse().ok()))
     } else {
@@ -1184,7 +1195,11 @@ pub fn serve(addr: &str, mut leader: Leader) -> Result<(), String> {
             let bearer = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str().to_string());
             let admin = match &token {
                 Some(t) => bearer.as_deref() == Some(&format!("Bearer {t}")),
-                None => req.remote_addr().is_some_and(|a| a.ip().is_loopback()),
+                None => {
+                    !trust_proxy
+                        && std::env::var("TACIT_NODE_LOOPBACK_ADMIN").is_ok_and(|v| v == "1")
+                        && req.remote_addr().is_some_and(|a| a.ip().is_loopback())
+                }
             };
             match leader.handle(&method, &url, &body, now, admin, ip) {
                 Ok(v) => (200, v),

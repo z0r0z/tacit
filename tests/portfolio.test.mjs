@@ -2,7 +2,7 @@
 // public part, a pool's liquidity counted once, and each group's worth; and the same rows by asset, for the Portfolio page.
 //   node tests/portfolio.test.mjs
 import assert from 'node:assert/strict';
-import { portfolio, placeOf, byAsset, marketRows } from '../dapp/portfolio.js';
+import { portfolio, placeOf, byAsset, marketRows, starfishRows, tideRows, mergeReads } from '../dapp/portfolio.js';
 
 let pass = 0;
 const ok = (name, c) => { assert.ok(c, name); pass++; console.log('  ok  ' + name); };
@@ -32,7 +32,7 @@ const items = [
   row('lpf-0', 6n * E18 / 10n, { unit: 'ETH', meta: 'private, farming', icons: ['a', 'b'], ring: true, open: 'farm/private-0' }),
   row('lp-0', E18 / 10n, { unit: 'ETH', meta: 'private, LP only', icons: ['a', 'b'], open: 'farm/private-0' }),
   row('lp-1', E18 / 4n, { unit: 'ETH', meta: 'private, LP only', icons: ['a', 'c'], open: 'farm/private-1' }),
-  row('pubf', 8n * E18 / 10n, { unit: 'ETH', meta: 'public, farming', ring: true, open: 'farm/public' }),
+  row('pubf', 8n * E18 / 10n, { unit: 'ETH', meta: 'public, in the old farm, earning points', ring: true, open: 'farm/public' }),
   row('rtac', 35n * E18, { unit: 'wTAC', meta: 'private, farm rewards' }),
   row('farm', 42n * E18, { unit: 'TAC', meta: 'about 0.005 ETH to claim' }),
   row('loans', 300n, { dec: 8, unit: 'cUSD', meta: '1 loan · 310%' }),
@@ -103,7 +103,7 @@ ok('nothing held is no groups', portfolio([], {}).length === 0 && portfolio(null
   ok('ether is one asset however it is wrapped, and so is bitcoin', places(a.ETH) === 'private:teth,pay:dev,bitcoin:tethbtc' && places(a.BTC) === 'private:cbtc,public:tacbtc,bitcoin:btc');
   ok('each dollar token is its own asset: two different dollars are never added together', a.cUSD.rows.length === 1 && a.USDT.rows.length === 1 && a.USDC.rows.length === 1 && a.TACD.rows.length === 1);
   ok('a token the page does not price is its own asset too', a.RUNE.rows.length === 1 && a.RUNE.usd === null);
-  ok('every row says which place it is in, by name, and the Tacit chain by its own', a.TAC.rows.map((r) => r.placeName).join() === 'Private,Tacit chain,Pay pool,Public,On Bitcoin');
+  ok('every row says which place it is in, by name, and the Tacit chain by its own', a.TAC.rows.map((r) => r.placeName).join() === 'V1 pool,Tacit chain,Pay pool,Public,On Bitcoin');
   ok("an asset's amount is its rows' added up, whatever places each is kept to", a.ETH.v === 125n * E18 / 100n + 4n * E18 / 10n + 7n * E18 / 1000n && a.ETH.dec === 18 && a.ETH.max === 4);
   ok('and it is worth its rows', Math.abs(a.ETH.usd - (1.25 + 0.4 + 0.007) * 3400) < 1e-6 && Math.abs(a.TAC.usd - (12000 + 1500 + 800) * 0.5) < 1e-6);
   ok('the most valuable asset comes first, and what has no worth comes last', pf.assets[0].name === 'TAC' && pf.assets.at(-1).usd === null && pf.assets.findIndex((x) => x.usd === null) > pf.assets.findIndex((x) => x.name === 'cUSD'));
@@ -128,23 +128,42 @@ ok('nothing held is no groups', portfolio([], {}).length === 0 && portfolio(null
     { pool: '0x111', vault: 'tac', r0: 10n * E18, r1: 40000n * E18, supply: 100n * E18, mine: E18 },                    // a hundredth of the TAC / ETH pool: twice 0.1 ETH
   ]);
   ok('a market row for each pool the wallet has shares in, and none for the rest', mk.map((r) => r.key).join() === 'publ-0xaaa,publ-0xbbb,publ-0xccc,publ-tac');
-  ok('the TAC / ETH pool is worth twice its ether, says it is not farmed, and opens the farm page', mk[3].v === E18 / 5n && mk[3].kind === 'eth' && mk[3].label === 'TAC / ETH'
-    && mk[3].where === 'public, not farmed' && mk[3].open === 'farm/public' && !mk[3].href && placeOf(mk[3]) === 'lp');
+  ok('the TAC / ETH pool is worth twice its ether, says it earns points, and opens the farm page', mk[3].v === E18 / 5n && mk[3].kind === 'eth' && mk[3].label === 'TAC / ETH'
+    && mk[3].where === 'public, earning points' && mk[3].open === 'farm/public' && !mk[3].href && placeOf(mk[3]) === 'lp');
   ok('worth its part of both sides in the quote, the vault token at its peg', mk[0].v === 3025n * E18 / 1000n && mk[0].dec === 18 && mk[0].kind === 'eth'
     && mk[1].v === 40n * U6 && mk[1].dec === 6 && mk[1].kind === 'usd' && mk[2].v === 15n * U6);
   ok('named by its pair, and it opens the vault page at its markets', mk[0].label === 'TACE / ETH' && mk[1].label === 'TACD / USDC' && mk[0].href === '/vault/#v=eth&pools' && mk[1].href === '/vault/#v=usd&pools');
   ok('nothing read is no rows', marketRows([]).length === 0 && marketRows(null).length === 0);
 
   const loose = mk.pop();   // the TAC / ETH pool's row, as the page makes it
-  const farmed = row('pubf', 8n * E18 / 10n, { unit: 'ETH', meta: 'public, farming', ring: true, open: 'farm/public' });
+  const farmed = row('pubf', 8n * E18 / 10n, { unit: 'ETH', meta: 'public, in the old farm, earning points', ring: true, open: 'farm/public' });
   const worth = (r) => (r.kind === 'usd' ? Number(r.v) / 10 ** r.dec : Number(r.v) / 10 ** r.dec * 3400);
   const pub = by(portfolio([farmed, loose, ...mk], { usd: worth, amount }));
   ok('liquidity held in the wallet is a position, not a public token', keys(pub.lp).join() === 'pubf,publ-tac,publ-0xaaa,publ-0xbbb,publ-0xccc' && !pub.public && placeOf({ key: 'publ-x', meta: 'public' }) === 'lp');
   const said = (key) => pub.lp.rows.find((r) => r.key === key).note;
-  ok('each says it is public, and whether a farm holds it', said('pubf') === 'public farm' && said('publ-tac') === 'public, not farmed' && said('publ-0xaaa') === 'public');
+  ok('each says it is public, and whether a farm holds it', said('pubf') === 'public farm' && said('publ-tac') === 'public, earning points' && said('publ-0xaaa') === 'public');
   ok('and is counted in what liquidity is worth', Math.abs(pub.lp.usd - ((0.8 + 0.2 + 3.025) * 3400 + 40 + 15)) < 1e-6);
   const pf = byAsset(Object.values(pub));
   ok('on the Portfolio page they stand with the other positions', pf.positions.length === 5 && pf.assets.length === 0);
+}
+
+// Starfish and the Tide Pool, as /spx/read-worker.js reads them
+{
+  const E8 = 10n ** 8n, kind = (r) => r.kind || null, worth = (r) => (r.usdPer != null ? Number(r.v) / 10 ** r.dec * r.usdPer : r.kind === 'eth' ? Number(r.v) / 10 ** r.dec * 3400 : null);
+  const read = mergeReads([
+    [{ asset: 1, units: String(2n * E8), coming: '0' }, { asset: 2, units: '0', coming: String(E8) }],
+    [{ asset: 1, units: String(E8), coming: '0' }],
+  ]);
+  const eth = read.find((r) => r.asset === 1);
+  ok('what two sign-ins hold on one chain is added up, asset by asset', read.length === 2 && BigInt(eth.units) === 3n * E8);
+  const sf = starfishRows(read, { wstUsd: 4000 });
+  ok('a Starfish row is in the Starfish place, and its amount is never kept in plain storage', sf.length > 0 && sf.every((r) => placeOf(r) === 'starfish' && r.sealed === true && r.noDelta === true));
+  const g2 = by(portfolio([row('teth', E18, { dec: 18, meta: 'private', core: true }), ...sf], { usd: worth, amount }));
+  ok('and it stands apart from the V1 pool', g2.starfish.rows.length > 0 && g2.private.rows.length === 1 && g2.starfish.name === 'Starfish' && g2.private.name === 'V1 pool');
+  ok('nothing read is no rows', starfishRows(null, {}).length === 0 && tideRows(null).length === 0 && mergeReads([]).length === 0);
+  const part = byAsset(portfolio([row('teth', null, { dec: 18, meta: 'private', core: true, kind: 'eth', label: 'ETH' }), row('dev', E18, { meta: 'private on this device', kind: 'eth', label: 'ETH' })], { usd: worth, amount }), { kind });
+  ok('an asset with a place unread has no total, and says what is known so far', part.assets[0].v === null && part.assets[0].soFar === E18);
+  ok('a vault is listed with loans, not with what is held', placeOf({ key: 'vault-usd' }) === 'owed');
 }
 
 console.log(`\n${pass} passed, 0 failed`);

@@ -434,12 +434,23 @@ func (c *Coordinator) AdminHandler() http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if a, err := netip.ParseAddr(host); err != nil || !a.Unmap().IsLoopback() {
+		if a, err := netip.ParseAddr(host); err != nil || !a.Unmap().IsLoopback() || !fromOperator(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// fromOperator: a request to a loopback name from a tool such as curl, which sends none of the headers a browser adds.
+func fromOperator(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	a, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	named := strings.EqualFold(host, "localhost") || (err == nil && a.IsLoopback())
+	return named && r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == ""
 }
 
 // Serve the API on addr (and the operator's endpoints on adminAddr, if given, which must be a loopback address) until

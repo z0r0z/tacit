@@ -14,9 +14,10 @@ contract DeployCbtcEscrowHelperTipForwarderCreateX is Script {
         address helper = vm.envOr("CBTC_ESCROW_HELPER", address(0x00000000689C71E690E5842dF088AF97F9d4f71b));
         bytes32 salt = vm.envBytes32("SALT_CBTC_ESCROW_HELPER_TIP_FORWARDER");
         address expected = vm.envAddress("EXPECTED_CBTC_ESCROW_HELPER_TIP_FORWARDER");
-        require(uint8(salt[20]) != 0x01, "salt byte[20] == 0x01 (redeploy-protection flag) - pick another");
         bytes memory initCode = abi.encodePacked(type(CbtcEscrowHelperTipForwarder).creationCode, abi.encode(helper));
         vm.startBroadcast();
+        (, address deployer,) = vm.readCallers();
+        require(address(bytes20(salt)) == deployer && salt[20] == 0x00, "salt must lead with the deployer's address, flag byte 0x00");
         address deployed = CREATEX.deployCreate3(salt, initCode);
         vm.stopBroadcast();
         console2.log("CbtcEscrowHelperTipForwarder deployed at:", deployed);

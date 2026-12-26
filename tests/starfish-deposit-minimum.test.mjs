@@ -16,7 +16,7 @@ const assets = [
 initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
 const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
 const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
-const { window } = new JSDOM('<form id="sfc-form"><button id="sfc-go"></button></form>');
+const { window } = new JSDOM('<form id="sfc-form"><button id="sfc-go"></button></form><a id="sfc-direct" hidden></a>');
 const $ = id => window.document.getElementById(id);
 const S = { root: {}, tab: 'deposit', fee: { assets } };
 let amount, calls = 0, cap = null;
@@ -26,7 +26,7 @@ const { paint, depositEstimate } = runInNewContext(
   'function paint() { const t = S.tab, b = null;\n' + part("const go = $('sfc-go')", "const bal = $('sfc-bal')") + '}\n' +
   part("$('sfc-form').addEventListener('submit'", "window.addEventListener('tacit:evm-accounts'") +
   ';({ paint, depositEstimate })', { V2_CONTRACTS,
-    $, S, VIRTUAL, feeShown, formatValue, capStop: () => cap, go: () => calls++,
+    $, S, VIRTUAL, feeShown, formatValue, directOn: () => false, capStop: () => cap, go: () => calls++,
     typed: () => amount, zapping: () => S.yield, swapping: () => S.swap,
     landing: () => S.yield ? V2_ASSETS[3] : S.asset,
   });

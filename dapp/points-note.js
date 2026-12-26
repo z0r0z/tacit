@@ -15,7 +15,7 @@ export function makePointsNote({ read, now = () => Date.now() }) {
     } catch { at = now() - 540e3; }
     return rate;
   }
-  const floor = (wei) => { const n = rate ? Math.floor(Number(wei) / 1e18 * rate) : 0; return n >= 1 ? `${n.toLocaleString('en-US')}+ points` : ''; };
+  const floor = (wei) => { const n = rate ? Math.floor(Number(wei) / 1e18 * rate) : 0; return n >= 1 ? `${String(n).replace(/\B(?=(?:\d{3})+$)/g, ',')}+ points` : ''; };
   const est = (wei, a = 'zswapeth') => (per[a] ? (Number(wei) / 1e18) * per[a] : 0);
   return { load, perEth: () => rate, floor, est };
 }

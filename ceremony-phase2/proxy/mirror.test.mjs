@@ -141,7 +141,7 @@ test('the window picks the ceremony\'s pins with CEREMONY, and refuses one it do
   const bad = start({ COORDINATOR_URL: up, CEREMONY: 'phase2' });
   assert.equal(await bad.ready, 'exit 1');
   assert.ok(await bad.said(/CEREMONY must be one of: praxis, phase1/));
-  assert.equal(await start({ COORDINATOR_URL: 'final', CEREMONY: 'phase1' }).ready, 'exit 1', 'the closed record is the Praxis ceremony\'s');
+  assert.equal(await start({ COORDINATOR_URL: 'final', CEREMONY: 'phase1' }).ready, 'up', 'the closed phase-1 record is served from ../final/phase1/ (final-bls.test.mjs)');
   const w = start({ COORDINATOR_URL: up, CEREMONY: 'phase1', COORDINATOR_KEY: P1.coordinator_pubkey, MIRROR_BUCKET: 'x' });
   assert.equal(await w.ready, 'up');
   const day = Math.floor(Date.now() / 86_400_000);

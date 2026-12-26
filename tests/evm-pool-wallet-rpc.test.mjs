@@ -616,6 +616,7 @@ await check('a record known to exist is asked of the next node when one answers 
 });
 
 await check('a busy or failing node\'s answer to a batch passes it over that once; only a refusal of batches as such is remembered', async () => {
+  const { forgetRests } = await import('../dapp/json-rpc.js');
   const err = (error) => ({ jsonrpc: '2.0', id: null, error });
   const replies = [
     ['busy', 429, err({ code: 429, message: 'Too Many Requests' }), true],
@@ -639,6 +640,7 @@ await check('a busy or failing node\'s answer to a batch passes it over that onc
     };
     const rpc = jsonRpc([name, 'other'], f);
     assert.deepEqual(await rpc.batch([{ method: 'm' }]), ['other'], name);
+    forgetRests();   // (a node that answered 429 or 5xx rests for a minute while another can be asked, as checked above: here that minute is over)
     if (again) assert.deepEqual(await rpc.batch([{ method: 'm' }]), [name], `${name}: asked again`);
     else await assert.rejects(rpc.batch([{ method: 'm' }]), /fetch failed/, `${name}: not asked again`);
     assert.equal(asked.filter((u) => u === name).length, again ? 2 : 1, name);
@@ -1381,6 +1383,7 @@ await check('notes under the dust floor are not kept, whoever pays them; with no
 // Two relays, k.test (the chain's own keeper, pinned to RELAYER) and k2.test (listed, pinned to RELAYER2), each with a fee to quote.
 const RELAYER2 = '0x' + 'b2'.repeat(20), K1 = 'https://k.test', K2 = 'https://k2.test', K2URL = K2 + '/evm-pool/keeper';   // K1, K2: the origins the stub tells apart
 function twoRelays(seed, { fee1 = '2000000000000', fee2 = '1000000000000', weights = {}, keepers = null } = {}) {
+  globalThis.__tacitRuledRelays?.clear();   // the relays an earlier case saw refuse a spend: left out for a day by every wallet on the page
   const s = spender(seed);
   s.bodies = { [K1]: [], [K2]: [] };
   s.quote = () => [200, { chainId: 8453, pool: POOLF, relayer: RELAYER, fee: fee1 }];
@@ -1643,7 +1646,7 @@ await check('with a single relay nothing changes: no quote is asked of any other
   assert.equal(s.proofs, 1);
 });
 
-await check('history is read from another relay when the first has none to give, and a spend still goes through the relay it was priced at', async () => {
+await check('history is asked only of the wallet\'s own relay: with it down the chain\'s logs give it, and no listed relay is asked', async () => {
   const keys = evmPoolKeys(zk, new Uint8Array(32).fill(78));
   const pool = fakePool();
   pool.sweep(keys, 1, 4000n); pool.tip += 5;
@@ -1656,8 +1659,8 @@ await check('history is read from another relay when the first has none to give,
   const w = makeEvmPoolWallet({ zk, keys, prove: null, store: null, keeper: K1, fetchImpl, chain: { chainId: 8453, pool: POOLF, router: ROUTERF, rpc: nodeOf(pool, seen), deployBlock: 1, confirmations: 0, relayer: RELAYER, keepers: [{ url: K2URL, relayer: RELAYER2 }] } });
   const s = await w.sync();
   assert.equal(s.balance, 4000n, 'the note was found');
-  assert.equal(seen.length, 0, 'from the feed of the second relay, with no chain logs read');
-  assert.equal(asked[0], K1, 'the first relay was asked first'); assert.ok(asked.includes(K2));
+  assert.ok(seen.length > 0, 'from the chain\'s logs');
+  assert.deepEqual([...new Set(asked)], [K1], 'the listed relay is not told what this wallet reads');
 });
 
 console.log(`\n${n} checks passed`);

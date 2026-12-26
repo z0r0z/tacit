@@ -11,7 +11,7 @@
 import { ageText } from '/starfish/tracker-core.js?cb=5a513525';
 import { CHAPTERS, STILLS } from '/starfish/glyph/chapters.js?cb=b73306a4';
 
-const WORKER = '/starfish/glyph/worker.js?cb=629ffb53', PLAYER = '/starfish/glyph/player.js?cb=8761df3f';
+const WORKER = '/starfish/glyph/worker.js?cb=91c07b20', PLAYER = '/starfish/glyph/player.js?cb=de1a0251';
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tracker = document.getElementById('sf-tracker');
 const offPage = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype;
@@ -40,6 +40,8 @@ function offThread() {
 // up to three workers, one fewer than the machine has cores; a picture's place is fixed when it is first near
 const places = Array.from({ length: offPage ? Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1)) : 1 }, () => null);
 const placeOf = (i) => (places[i % places.length] ||= offThread());
+// The starfish at the top is on the first screen: its worker and files are asked for now, not once a drawn frame has said the picture is near.
+if (offPage && document.getElementById('sf-hero') && !document.hidden) placeOf(0);
 
 /* ---- the pictures ---- */
 const pics = [];
@@ -222,6 +224,9 @@ function sync() {
     strip.dataset.state = height ? 'ok' : 'soon';
     $('sfl-height').textContent = height ? '#' + height : '--';
     $('sfl-notes').textContent = d.notes || (height ? '\u2026' : '--');
+    // the note count takes the whole history, which is read once the tracker is near the screen: on a first visit, until then, the strip shows the two figures it has
+    // (the height and the last landing, read at once) and no third one standing at "\u2026"
+    $('sfl-notes').parentElement.hidden = !!height && !d.notes && !tracker.classList.contains('sft-near');
     const age = $('sfl-age');
     if (since) age.dataset.since = since; else delete age.dataset.since;
     tick();
