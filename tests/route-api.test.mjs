@@ -306,6 +306,33 @@ await check('with no API gateway named the page is as it was', async () => {
   assert.equal(direct.length, 1); ROUTE.api = saved;
 });
 
+await check('Tide routes all four relay quotes privately and excludes neighboring paths and methods', async () => {
+  reset();
+  // Give this burst its own sender bucket, independent of earlier requests.
+  const previousIp = callerIp;
+  callerIp = '192.0.2.1';
+  try {
+    // Tide refuses direct requests when a path is outside the private route.
+    const quote = f({ fetchImpl: async () => { throw new Error('direct request refused'); } });
+    for (const suffix of ['', '-2', '-3', '-4']) {
+      const path = '/tide-move/quote' + suffix;
+      const r = await quote('https://api.test' + path);
+      assert.equal(r.status, 200, path);
+      const requests = worker.filter((req) => req.path.startsWith('/tide-move/'));
+      assert.equal(requests.length, 1, path);
+      assert.equal(requests[0].path, path);
+      assert.equal(requests[0].method, 'GET');
+      reset();
+    }
+    for (const suffix of ['-0', '-1', '-5', '-6', '-7', '-8', '-9', '-02', '-4/extra']) {
+      await assert.rejects(quote('https://api.test/tide-move/quote' + suffix), /direct request refused/);
+    }
+    await assert.rejects(quote('https://api.test/tide-move/quote-2', { method: 'POST' }), /direct request refused/);
+    assert.ok(!worker.some((req) => req.path.startsWith('/tide-move/')));
+    assert.equal(direct.length, 0);
+  } finally { callerIp = previousIp; }
+});
+
 srv.close(); globalThis.fetch = realFetch;
 console.log(`\n${n} checks passed`);
 process.exit(0);
